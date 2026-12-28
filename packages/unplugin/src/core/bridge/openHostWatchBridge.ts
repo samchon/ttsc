@@ -284,8 +284,7 @@ export function openHostWatchBridge(
     else {
       let refused = false;
       for (const key of keys) {
-        const module = project.modules.get(key);
-        if (module === undefined) continue;
+        const module = project.modules.get(key)!;
         const owed = (): boolean => project.owed.has(key);
         if (!moveSignal(project, module.signal, key, owed)) refused = true;
       }
@@ -301,9 +300,10 @@ export function openHostWatchBridge(
     delay: number,
   ): void => {
     cancel(project);
+    // A host that is told of a change can close its bridge in return.
+    if (projects.get(record) !== project) return;
     if (building || project.owed.size === 0) return;
-    const timer = later(() => {
-      if (project.timer !== timer) return;
+    project.timer = later(() => {
       let answered: readonly TtscWatchInput[] | undefined;
       for (const key of [...project.owed.keys()]) {
         const signal =
@@ -335,7 +335,6 @@ export function openHostWatchBridge(
       // Last, because it can report a change at once, which owes runs anew.
       if (answered !== undefined) reobserve(record, project, answered);
     }, delay);
-    project.timer = timer;
   };
 
   /** Some generation has read every change, so no probe has to run. */

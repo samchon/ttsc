@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { buildHostDeclaresPolling } from "../../../../../packages/unplugin/src/core/bridge/buildHostDeclaresPolling";
+import { createTransformCacheLease } from "../../../../../packages/unplugin/src/core/transform/cache/createTransformCacheLease";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
 import { createViteBuildLifecycle } from "../../../../../packages/unplugin/src/core/vite/createViteBuildLifecycle";
 
@@ -20,7 +21,11 @@ import { createViteBuildLifecycle } from "../../../../../packages/unplugin/src/c
  * @evidence contracts/testing.md#execution-ownership The named unplugin unit runs the real configuration consumers without a host, compiler or filesystem observer.
  */
 export function test_vite_build_preserves_declared_polling(): void {
-  const lifecycle = createViteBuildLifecycle(createTtscTransformCache());
+  const cache = createTtscTransformCache();
+  const lifecycle = createViteBuildLifecycle(cache, () => ({
+    cache,
+    lease: createTransformCacheLease(cache),
+  }));
   type Config = Parameters<typeof lifecycle.configure>[0];
   const build: NonNullable<Config["build"]> = {
     watch: { chokidar: { usePolling: false } },

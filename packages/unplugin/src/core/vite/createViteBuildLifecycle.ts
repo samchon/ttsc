@@ -1,6 +1,5 @@
 import type { TtscSharedBuildTransformCache } from "../transform/cache/TtscSharedBuildTransformCache";
 import type { TtscTransformCache } from "../transform/cache/TtscTransformCache";
-import { createTransformCacheLease } from "../transform/cache/createTransformCacheLease";
 import { resetTtscTransformCache } from "../transform/cache/resetTtscTransformCache";
 
 interface ViteBuildWatchConfiguration {
@@ -66,11 +65,8 @@ interface ViteBuildWatchConfiguration {
 export function createViteBuildLifecycle(
   /** The instance's own cache, which a server or a watching build resets. */
   own: TtscTransformCache,
-  /** Open what ordinary builds with equal options share; `own` if omitted. */
-  openShared: () => TtscSharedBuildTransformCache = () => ({
-    cache: own,
-    lease: createTransformCacheLease(own),
-  }),
+  /** Open what ordinary builds with equal options share, at the first use. */
+  openShared: () => TtscSharedBuildTransformCache,
 ) {
   let shared: TtscSharedBuildTransformCache | undefined;
   let held = false;

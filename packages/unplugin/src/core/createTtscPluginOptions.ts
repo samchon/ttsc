@@ -164,7 +164,7 @@ export function createTtscPluginOptions(
   // build reset the cache of their own at their own boundaries.
   const viteLifecycle = createViteBuildLifecycle(
     shared?.cache ?? rollup?.cache ?? system.createCache(),
-    meta.framework === "vite" ? openShared : undefined,
+    openShared,
   );
   const transformCache = (): TtscTransformCache => viteLifecycle.cache;
   const serveInputs = system.createServeInputs();
