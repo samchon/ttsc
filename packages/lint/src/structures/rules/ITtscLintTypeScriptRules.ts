@@ -405,7 +405,8 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Report an import whose every named specifier has an inline `type` modifier,
    * and hoist the modifiers into one top-level `import type {}`. An import with
-   * a default binding is accepted. Autofixable.
+   * a default binding is accepted. Autofixable, unless an import attribute
+   * other than a lone `resolution-mode` forbids `import type`.
    *
    * @reference https://typescript-eslint.io/rules/no-import-type-side-effects
    */

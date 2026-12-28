@@ -719,7 +719,7 @@ for (const key in numbers) {
 
 ### `typescript/no-import-type-side-effects`
 
-Report an import whose every named specifier has an inline `type` modifier, and hoist the modifiers into one top-level `import type {}`. An import with a default binding is accepted. Autofixable.
+Report an import whose every named specifier has an inline `type` modifier, and hoist the modifiers into one top-level `import type {}`. An import with a default binding is accepted. Autofixable, unless an import attribute other than a lone `resolution-mode` forbids `import type`.
 
 Example:
 
