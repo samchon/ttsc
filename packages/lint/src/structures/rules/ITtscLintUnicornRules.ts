@@ -4,6 +4,7 @@ import type {
 } from "../TtscLintRuleSetting";
 import type {
   ITtscLintUnicornBetterRegexRuleOptions,
+  ITtscLintUnicornCatchErrorNameRuleOptions,
   ITtscLintUnicornConsistentFunctionScopingRuleOptions,
   ITtscLintUnicornFilenameCaseRuleOptions,
   ITtscLintUnicornImportStyleRuleOptions,
@@ -51,12 +52,14 @@ export interface ITtscLintUnicornRules {
   "unicorn/better-regex"?: TtscLintRuleOptionsSetting<ITtscLintUnicornBetterRegexRuleOptions>;
 
   /**
-   * Enforce a canonical parameter name (`error`) in `catch` clauses. A name
-   * that ends in `error` or `Error` passes, and so does an unused `_`.
+   * Enforce one parameter name (`error`) in `catch` clauses and in the handlers
+   * of `promise.catch(handler)` and `promise.then(done, handler)`. A name that
+   * ends in `error` or `Error` passes, and so does an unused `_`. The fix
+   * renames the parameter with its uses.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/catch-error-name.md
    */
-  "unicorn/catch-error-name"?: TtscLintRuleSetting;
+  "unicorn/catch-error-name"?: TtscLintRuleOptionsSetting<ITtscLintUnicornCatchErrorNameRuleOptions>;
 
   /**
    * Prefer `assert.ok(value)` over the bare call `assert(value)` of the

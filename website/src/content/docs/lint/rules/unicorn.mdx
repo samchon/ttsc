@@ -157,7 +157,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 ### Other checks
 
 - [`unicorn/better-regex`](#rule-unicorn-better-regex): Rewrite regex literals into shorter, consistent, and safer form.
-- [`unicorn/catch-error-name`](#rule-unicorn-catch-error-name): Enforce a canonical parameter name in `catch` clauses.
+- [`unicorn/catch-error-name`](#rule-unicorn-catch-error-name): Enforce one parameter name (`error`) for a caught value.
 - [`unicorn/custom-error-definition`](#rule-unicorn-custom-error-definition): Require the constructor of an `Error` subclass to call `super(...)`.
 - [`unicorn/empty-brace-spaces`](#rule-unicorn-empty-brace-spaces): Reject whitespace inside empty `{}` braces.
 - [`unicorn/error-message`](#rule-unicorn-error-message): Require a non-empty `message` argument.
@@ -210,7 +210,9 @@ export default {
 
 ### `unicorn/catch-error-name`
 
-Enforce a canonical parameter name (`error`) in `catch` clauses. A name that ends in `error` or `Error` passes, and so does an unused `_`.
+Enforce one parameter name (`error`) in `catch` clauses and in the functions written as the handler of `promise.catch(handler)` and `promise.then(done, handler)`. A name that ends in `error` or `Error` passes, also with underscores behind it, and so does an unused `_`.
+
+The fix renames the parameter with its uses. Where `error` is taken, it adds underscores until the name is free.
 
 Example:
 
@@ -220,6 +222,13 @@ try {
 } catch (err) {
   void err;
 }
+```
+
+`name` sets another expected name, and `ignore` lists regular expressions in Go syntax for the names to allow:
+
+```jsonc
+// lint.config.json rule entry
+"unicorn/catch-error-name": ["error", { "name": "exception", "ignore": ["^cause$"] }]
 ```
 
 <a id="rule-unicorn-consistent-assert"></a>

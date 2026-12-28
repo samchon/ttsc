@@ -300,5 +300,14 @@
     "failures": [
       "a instanceof Map; with options \"\": reported = true, want false"
     ]
+  },
+  {
+    "issue": 3775,
+    "tests": [
+      "packages/lint/linthost/unicorn_catch_error_name_agrees_with_upstream_test.go"
+    ],
+    "failures": [
+      "p.then(f => f, (g: Error) => g);\" reports [], want [\"a\" \"b\" \"c\" \"d\" \"e\" \"g\"]"
+    ]
   }
 ]

@@ -51,6 +51,7 @@ import type {
 } from "./ITtscLintTypeScriptRuleOptions";
 import type {
   ITtscLintUnicornBetterRegexRuleOptions,
+  ITtscLintUnicornCatchErrorNameRuleOptions,
   ITtscLintUnicornConsistentFunctionScopingRuleOptions,
   ITtscLintUnicornFilenameCaseRuleOptions,
   ITtscLintUnicornImportStyleRuleOptions,
@@ -295,6 +296,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Built-in constructors whose instanceof checks are reported. */
   "unicorn/no-instanceof-builtins": ITtscLintUnicornNoInstanceofBuiltinsRuleOptions;
+
+  /** Expected name of a caught value and patterns of allowed names. */
+  "unicorn/catch-error-name": ITtscLintUnicornCatchErrorNameRuleOptions;
 }
 
 /**

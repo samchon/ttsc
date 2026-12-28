@@ -610,3 +610,27 @@ export interface ITtscLintUnicornNoInstanceofBuiltinsRuleOptions {
    */
   useErrorIsError?: boolean;
 }
+
+/**
+ * Options for `unicorn/catch-error-name`.
+ *
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/catch-error-name.md
+ * @evidence contracts/common.md#principled-implementation One expected name and a list of patterns for the names beside it are the two values that the native decoder reads.
+ * @evidence contracts/common.md#clear-and-simple-design The expected name and its exceptions are two independent members.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Exceptions are patterns of the caller rather than names built into the rule.
+ * @evidence contracts/common.md#meaningful-documentation Each member states its form, what it is compared with, and its default.
+ */
+export interface ITtscLintUnicornCatchErrorNameRuleOptions {
+  /**
+   * The expected name. A name that ends in it also passes.
+   *
+   * @default "error"
+   */
+  name?: string;
+
+  /**
+   * Go regular-expression strings. A parameter whose name matches one passes,
+   * also when only underscores behind the name prevent the match.
+   */
+  ignore?: readonly string[];
+}
