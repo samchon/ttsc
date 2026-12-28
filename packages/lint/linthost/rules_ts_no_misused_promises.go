@@ -199,12 +199,12 @@ func noMisusedPromisesSetOption(target *bool, configured *bool) {
 
 func noMisusedPromisesCheckBinary(ctx *Context, node *shimast.Node, options noMisusedPromisesOptions) {
   expression := node.AsBinaryExpression()
-  switch expression.OperatorToken.Kind {
-  case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+  switch operator := expression.OperatorToken.Kind; {
+  case isLogicalOperator(operator):
     if options.checksConditionals && !noMisusedPromisesConditionalOwnedByAncestor(node) {
       noMisusedPromisesCheckConditional(ctx, node, false)
     }
-  case shimast.KindEqualsToken:
+  case operator == shimast.KindEqualsToken:
     if options.variables &&
       noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, expression.Left, ctx.Checker.GetTypeAtLocation(expression.Left)) &&
       noMisusedPromisesReturnsThenable(ctx.Checker, expression.Right) {
@@ -223,18 +223,15 @@ func noMisusedPromisesConditionalOwnedByAncestor(node *shimast.Node) bool {
 // whether an ancestor's recursive conditional walk reaches node and whether
 // that walk is inside a test expression.
 func noMisusedPromisesConditionalContextFromAncestor(node *shimast.Node) (owned bool, tests bool) {
-  child, parent := node, node.Parent
-  for parent.Kind == shimast.KindParenthesizedExpression {
-    child, parent = parent, parent.Parent
-  }
+  child := skipParents(node)
+  parent := child.Parent
   switch parent.Kind {
   case shimast.KindPrefixUnaryExpression:
     negated := parent.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken
     return negated, negated
   case shimast.KindBinaryExpression:
     expression := parent.AsBinaryExpression()
-    switch expression.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+    if isLogicalOperator(expression.OperatorToken.Kind) {
       parentOwned, parentTests := noMisusedPromisesConditionalContextFromAncestor(parent)
       inTest := parentOwned && parentTests
       if expression.Left == child && expression.OperatorToken.Kind != shimast.KindQuestionQuestionToken {
@@ -256,8 +253,7 @@ func noMisusedPromisesCheckConditional(ctx *Context, expression *shimast.Node, t
   expression = stripParens(expression)
   if expression.Kind == shimast.KindBinaryExpression {
     binary := expression.AsBinaryExpression()
-    switch binary.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+    if isLogicalOperator(binary.OperatorToken.Kind) {
       if binary.OperatorToken.Kind != shimast.KindQuestionQuestionToken || testExpression {
         noMisusedPromisesCheckConditional(ctx, binary.Left, testExpression)
       }

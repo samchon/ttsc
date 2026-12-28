@@ -91,6 +91,32 @@ func isAssignmentOperator(kind shimast.Kind) bool {
   return false
 }
 
+// isLogicalOperator reports whether kind is `&&`, `||` or `??`, which give one of
+// their operands as it is.
+func isLogicalOperator(kind shimast.Kind) bool {
+  switch kind {
+  case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+    return true
+  }
+  return false
+}
+
+// isShortCircuitOperator reports whether the left side of the operator may keep
+// the right side from running, also as an assignment.
+func isShortCircuitOperator(kind shimast.Kind) bool {
+  switch kind {
+  case shimast.KindAmpersandAmpersandEqualsToken, shimast.KindBarBarEqualsToken, shimast.KindQuestionQuestionEqualsToken:
+    return true
+  }
+  return isLogicalOperator(kind)
+}
+
+// isCalculatingOperator reports whether kind makes a value of its own from both
+// operands. The logical operators, the comma and the assignments hand one on.
+func isCalculatingOperator(kind shimast.Kind) bool {
+  return kind != shimast.KindCommaToken && !isLogicalOperator(kind) && !isAssignmentOperator(kind)
+}
+
 // isUpdateOperator reports whether kind is `++` or `--`.
 func isUpdateOperator(kind shimast.Kind) bool {
   return kind == shimast.KindPlusPlusToken || kind == shimast.KindMinusMinusToken

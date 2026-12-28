@@ -613,11 +613,7 @@ func unusedPropertiesDeclarationIsExported(declaration *shimast.Node) bool {
 // TypeScript wrappers stay opaque: upstream inspects the member's direct
 // parent, so `(foo.a as any)()` is not treated as a call.
 func unusedPropertiesMemberKey(member *shimast.Node) (key unusedPropertiesKey, every bool) {
-  wrapped := member
-  for wrapped.Parent != nil && wrapped.Parent.Kind == shimast.KindParenthesizedExpression &&
-    wrapped.Parent.Expression() == wrapped {
-    wrapped = wrapped.Parent
-  }
+  wrapped := skipParents(member)
   if grand := wrapped.Parent; grand != nil {
     if grand.Kind == shimast.KindBinaryExpression {
       expression := grand.AsBinaryExpression()

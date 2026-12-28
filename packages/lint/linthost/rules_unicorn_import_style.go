@@ -459,7 +459,8 @@ func checkUnicornImportStyleCallExpression(ctx *Context, node *shimast.Node, opt
   if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
     return
   }
-  parent, child := unicornImportStyleEffectiveParent(node)
+  child := skipParents(node)
+  parent := child.Parent
   if parent == nil || parent.Kind != shimast.KindExpressionStatement {
     return
   }
@@ -551,38 +552,14 @@ func unicornImportStyleFirstArgument(call *shimast.CallExpression) *shimast.Node
 // the declarator path, so the bare dynamic-import listener skips an
 // import expression awaited directly inside a declarator initializer.
 func unicornImportStyleIsAssignedDynamicImport(importCall *shimast.Node) bool {
-  parent, child := unicornImportStyleEffectiveParent(importCall)
-  if parent == nil || parent.Kind != shimast.KindAwaitExpression {
+  child := skipParents(importCall)
+  await := child.Parent
+  if await == nil || await.Kind != shimast.KindAwaitExpression || await.Expression() != child {
     return false
   }
-  await := parent.AsAwaitExpression()
-  if await == nil || await.Expression != child {
-    return false
-  }
-  grandparent, awaited := unicornImportStyleEffectiveParent(parent)
-  if grandparent == nil || grandparent.Kind != shimast.KindVariableDeclaration {
-    return false
-  }
-  declaration := grandparent.AsVariableDeclaration()
-  return declaration != nil && stripParens(declaration.Initializer) == stripParens(awaited)
-}
-
-// unicornImportStyleEffectiveParent walks upward through parenthesized
-// expressions and returns the first structural ancestor plus the child
-// slot it holds, because ESTree (upstream's AST) has no parenthesized
-// nodes at all.
-func unicornImportStyleEffectiveParent(node *shimast.Node) (*shimast.Node, *shimast.Node) {
-  current := node
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    wrapper := parent.AsParenthesizedExpression()
-    if wrapper == nil || wrapper.Expression != current {
-      break
-    }
-    current = parent
-    parent = parent.Parent
-  }
-  return parent, current
+  awaited := skipParents(await)
+  declaration := awaited.Parent
+  return declaration != nil && declaration.Kind == shimast.KindVariableDeclaration && declaration.Initializer() == awaited
 }
 
 // unicornImportStyleAssignmentTargetStyles classifies the binding

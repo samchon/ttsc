@@ -44,9 +44,7 @@ func callbackPosition(fn *shimast.Node) (isCallback, bindsThis bool) {
     switch parent.Kind {
     case shimast.KindParenthesizedExpression, shimast.KindConditionalExpression:
     case shimast.KindBinaryExpression:
-      switch parent.AsBinaryExpression().OperatorToken.Kind {
-      case shimast.KindBarBarToken, shimast.KindAmpersandAmpersandToken, shimast.KindQuestionQuestionToken:
-      default:
+      if !isLogicalOperator(parent.AsBinaryExpression().OperatorToken.Kind) {
         return false, false
       }
     case shimast.KindPropertyAccessExpression:

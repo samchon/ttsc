@@ -13,21 +13,15 @@ import (
 // expression's value is consumed as a boolean (test of an if/while/for/
 // ternary, or operand of `!`).
 func isInBooleanContext(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
+  value := skipParents(node)
+  parent := value.Parent
   switch parent.Kind {
-  case shimast.KindIfStatement:
-    return parent.AsIfStatement().Expression == skipParents(node)
-  case shimast.KindWhileStatement:
-    return parent.AsWhileStatement().Expression == skipParents(node)
-  case shimast.KindDoStatement:
-    return parent.AsDoStatement().Expression == skipParents(node)
+  case shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindDoStatement:
+    return parent.Expression() == value
   case shimast.KindForStatement:
-    return parent.AsForStatement().Condition == skipParents(node)
+    return parent.AsForStatement().Condition == value
   case shimast.KindConditionalExpression:
-    return parent.AsConditionalExpression().Condition == skipParents(node)
+    return parent.AsConditionalExpression().Condition == value
   case shimast.KindPrefixUnaryExpression:
     return parent.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken
   }

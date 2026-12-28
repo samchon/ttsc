@@ -355,20 +355,8 @@ func noLoopFuncTopLoop(loop, excluded *shimast.Node, skippedIIFEs map[*shimast.N
 }
 
 func noLoopFuncIsEligibleIIFE(function *shimast.Node) bool {
-  if !isFunctionExpression(function) || hasAsyncModifier(function) || isGeneratorFunction(function) {
-    return false
-  }
-  expression := function
-  parent := expression.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression && parent.Expression() == expression {
-    expression = parent
-    parent = parent.Parent
-  }
-  if parent == nil || parent.Kind != shimast.KindCallExpression {
-    return false
-  }
-  call := parent.AsCallExpression()
-  return call != nil && stripParens(call.Expression) == function
+  return isFunctionExpression(function) && !hasAsyncModifier(function) && !isGeneratorFunction(function) &&
+    callOfFunction(function) != nil
 }
 
 func noLoopFuncInsideTypeQuery(node *shimast.Node) bool {

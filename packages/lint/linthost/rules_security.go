@@ -430,14 +430,8 @@ func isSecurityStaticExpression(ctx *Context, node *shimast.Node) bool {
     return true
   case shimast.KindBinaryExpression:
     expr := node.AsBinaryExpression()
-    if isAssignmentOperator(expr.OperatorToken.Kind) {
-      return false
-    }
-    switch expr.OperatorToken.Kind {
-    case shimast.KindCommaToken, shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      return false
-    }
-    return isSecurityStaticExpression(ctx, expr.Left) && isSecurityStaticExpression(ctx, expr.Right)
+    return isCalculatingOperator(expr.OperatorToken.Kind) &&
+      isSecurityStaticExpression(ctx, expr.Left) && isSecurityStaticExpression(ctx, expr.Right)
   case shimast.KindCallExpression:
     return isSecurityStaticCall(ctx, node.AsCallExpression())
   case shimast.KindPropertyAccessExpression:

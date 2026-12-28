@@ -226,7 +226,7 @@ func (a *unicornIsolatedFunctionsAnalysis) isolationReason(node *shimast.Node) s
 // `chrome.scripting.executeScript` / `browser.scripting.executeScript`.
 // Parentheses are transparent because ESTree drops them.
 func (a *unicornIsolatedFunctionsAnalysis) callArgumentReason(node *shimast.Node) string {
-  parent := unicornIsolatedFunctionsParent(node)
+  parent := skipParents(node).Parent
   if parent != nil && parent.Kind == shimast.KindCallExpression {
     call := parent.AsCallExpression()
     if call != nil && call.Arguments != nil {
@@ -292,7 +292,7 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
   case shimast.KindMethodDeclaration:
     property = node
   case shimast.KindFunctionExpression, shimast.KindArrowFunction:
-    parent := unicornIsolatedFunctionsParent(node)
+    parent := skipParents(node).Parent
     if parent == nil || parent.Kind != shimast.KindPropertyAssignment {
       return ""
     }
@@ -311,7 +311,7 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
   if object == nil || object.Kind != shimast.KindObjectLiteralExpression {
     return ""
   }
-  callNode := unicornIsolatedFunctionsParent(object)
+  callNode := skipParents(object).Parent
   if callNode == nil || callNode.Kind != shimast.KindCallExpression {
     return ""
   }
@@ -353,19 +353,6 @@ func unicornIsolatedFunctionsMethodObjectAccess(call *shimast.CallExpression, me
   return stripParens(access.Expression)
 }
 
-// unicornIsolatedFunctionsParent returns the ESTree-equivalent parent:
-// TypeScript-Go keeps ParenthesizedExpression nodes that ESLint's tree drops.
-func unicornIsolatedFunctionsParent(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  return parent
-}
-
 // findIsolationComment mirrors upstream's findComment: take the comment
 // directly preceding the function, walking up through variable, export, and
 // property declarations while no comment has been found yet. The first
@@ -395,12 +382,8 @@ func unicornIsolatedFunctionsCommentParent(node *shimast.Node) *shimast.Node {
   if node == nil {
     return nil
   }
-  wrapped := node
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    wrapped = parent
-    parent = parent.Parent
-  }
+  wrapped := skipParents(node)
+  parent := wrapped.Parent
   if parent == nil {
     return nil
   }

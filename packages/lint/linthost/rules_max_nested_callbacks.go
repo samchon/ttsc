@@ -65,10 +65,7 @@ func (maxNestedCallbacks) Check(ctx *Context, node *shimast.Node) {
 // isCallbackFunction reports whether the function node is an argument or
 // the callee of a call expression, looking through parentheses.
 func isCallbackFunction(fn *shimast.Node) bool {
-  parent := fn.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
+  parent := skipParents(fn).Parent
   return parent != nil && parent.Kind == shimast.KindCallExpression
 }
 

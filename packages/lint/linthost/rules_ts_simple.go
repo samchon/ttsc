@@ -117,10 +117,7 @@ func (noInvalidVoidType) Check(ctx *Context, node *shimast.Node) {
 // isValidVoidPosition reports whether a `void` type node stands where the type
 // has a meaning.
 func isValidVoidPosition(node *shimast.Node) bool {
-  for node.Parent.Kind == shimast.KindParenthesizedType {
-    node = node.Parent
-  }
-  parent := node.Parent
+  parent := typeNodePlace(node)
   switch parent.Kind {
   case shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
@@ -135,7 +132,7 @@ func isValidVoidPosition(node *shimast.Node) bool {
     shimast.KindFunctionType,
     shimast.KindConstructorType,
     shimast.KindIndexSignature:
-    return parent.Type() == node
+    return withoutTypeParens(parent.Type()) == node
   case shimast.KindTypePredicate:
     return true
   case shimast.KindTypeReference,
@@ -147,7 +144,7 @@ func isValidVoidPosition(node *shimast.Node) bool {
     // naming a type, so it is not in the list.
     return true
   case shimast.KindTypeParameter:
-    return parent.AsTypeParameterDeclaration().DefaultType == node
+    return withoutTypeParens(parent.AsTypeParameterDeclaration().DefaultType) == node
   case shimast.KindUnionType:
     return !slices.ContainsFunc(parent.AsUnionTypeNode().Types.Nodes, isNoVoidLikeConstituent) ||
       returnsForOverloads(parent)

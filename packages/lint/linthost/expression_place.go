@@ -6,6 +6,16 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
+// callOfFunction returns the call that has function as its callee, as in
+// `(function () {})()`, or nil. Only parentheses may stand between the two.
+func callOfFunction(function *shimast.Node) *shimast.Node {
+  callee := skipParents(function)
+  if call := callee.Parent; call != nil && call.Kind == shimast.KindCallExpression && call.Expression() == callee {
+    return call
+  }
+  return nil
+}
+
 // needsParensAt reports whether an expression of the given precedence, written
 // in the place of node, needs parentheses to stay the one operand that node is.
 // A fix asks it before it puts a looser expression there. A place that a pair

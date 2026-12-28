@@ -446,10 +446,7 @@ func analyzeFloatingPromise(
     return analyzeFloatingPromise(ctx, conditional.WhenTrue, options)
   case shimast.KindBinaryExpression:
     binary := node.AsBinaryExpression()
-    switch binary.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken,
-      shimast.KindQuestionQuestionToken:
+    if isLogicalOperator(binary.OperatorToken.Kind) {
       if result := analyzeFloatingPromise(ctx, binary.Left, options); result.unhandled {
         return result
       }
@@ -1330,14 +1327,8 @@ func floatingPromiseExpressionNeedsCandidateContext(
     shimast.KindTaggedTemplateExpression:
     return floatingPromiseCallNeedsCandidateContext(checker, node)
   case shimast.KindBinaryExpression:
-    binary := node.AsBinaryExpression()
-    switch binary.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken,
-      shimast.KindQuestionQuestionToken,
-      shimast.KindCommaToken:
-      return true
-    }
+    operator := node.AsBinaryExpression().OperatorToken.Kind
+    return isLogicalOperator(operator) || operator == shimast.KindCommaToken
   }
   return false
 }
@@ -2267,8 +2258,7 @@ func (flow *resolverFlow) visit(node *shimast.Node, in resolverPath) resolverPat
     expression := node.AsBinaryExpression()
     in = flow.visit(expression.Left, in)
     right := flow.visit(expression.Right, in)
-    switch expression.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+    if isLogicalOperator(expression.OperatorToken.Kind) {
       return joinResolverPaths(in, right)
     }
     return right

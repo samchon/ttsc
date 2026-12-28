@@ -130,17 +130,9 @@ func addsPath(node *shimast.Node) bool {
   case shimast.KindCallExpression:
     return node.AsCallExpression().QuestionDotToken != nil
   case shimast.KindBinaryExpression:
-    switch node.AsBinaryExpression().OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken,
-      shimast.KindQuestionQuestionToken,
-      shimast.KindAmpersandAmpersandEqualsToken,
-      shimast.KindBarBarEqualsToken,
-      shimast.KindQuestionQuestionEqualsToken:
-      return true
-    case shimast.KindEqualsToken:
-      return isDestructuringDefaultAssignment(node)
-    }
+    operator := node.AsBinaryExpression().OperatorToken.Kind
+    return isShortCircuitOperator(operator) ||
+      operator == shimast.KindEqualsToken && isDestructuringDefaultAssignment(node)
   }
   return false
 }

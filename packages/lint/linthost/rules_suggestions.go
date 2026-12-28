@@ -1241,10 +1241,7 @@ func noUnusedExpressionsDisallows(expr *shimast.Node, opts noUnusedExpressionsOp
     if bin == nil || bin.OperatorToken == nil {
       return false
     }
-    switch bin.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken,
-      shimast.KindQuestionQuestionToken:
+    if isLogicalOperator(bin.OperatorToken.Kind) {
       // ESTree LogicalExpression: only the right operand's value goes
       // unused, so `allowShortCircuit` defers to its classification.
       if opts.AllowShortCircuit {

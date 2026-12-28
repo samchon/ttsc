@@ -333,7 +333,7 @@ func unicornTemplateIndentShouldCheck(
     return true
   }
 
-  argument := unicornTemplateIndentOuterParenthesizedExpression(template)
+  argument := skipParents(template)
   parent := argument.Parent
   if parent == nil {
     return false
@@ -398,7 +398,7 @@ func unicornTemplateIndentNamePath(file *shimast.SourceFile, node *shimast.Node)
 }
 
 func unicornTemplateIndentIsJestInlineSnapshot(template *shimast.Node) bool {
-  template = unicornTemplateIndentOuterParenthesizedExpression(template)
+  template = skipParents(template)
   if template == nil || template.Parent == nil || template.Parent.Kind != shimast.KindCallExpression {
     return false
   }
@@ -428,17 +428,6 @@ func unicornTemplateIndentIsJestInlineSnapshot(template *shimast.Node) bool {
   expectCall := expectNode.AsCallExpression()
   return expectCall != nil && expectCall.QuestionDotToken == nil && expectCall.Arguments != nil &&
     len(expectCall.Arguments.Nodes) == 1 && identifierText(stripParens(expectCall.Expression)) == "expect"
-}
-
-func unicornTemplateIndentOuterParenthesizedExpression(node *shimast.Node) *shimast.Node {
-  for node != nil && node.Parent != nil && node.Parent.Kind == shimast.KindParenthesizedExpression {
-    parenthesized := node.Parent.AsParenthesizedExpression()
-    if parenthesized == nil || parenthesized.Expression != node {
-      break
-    }
-    node = node.Parent
-  }
-  return node
 }
 
 func unicornTemplateIndentCommentMatches(

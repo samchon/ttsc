@@ -191,10 +191,7 @@ func (noExtraNonNullAssertion) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNonNullExpression}
 }
 func (noExtraNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
-  outer := node
-  for outer.Parent.Kind == shimast.KindParenthesizedExpression {
-    outer = outer.Parent
-  }
+  outer := skipParents(node)
   parent := outer.Parent
   message := "Forbidden extra non-null assertion."
   if continuesChain(outer) && hasQuestionDot(parent) {

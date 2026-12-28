@@ -126,18 +126,14 @@ func (options noConfusingVoidExpressionOptions) placeThatReads(node *shimast.Nod
       }
     case shimast.KindBinaryExpression:
       binary := parent.AsBinaryExpression()
-      switch binary.OperatorToken.Kind {
-      case shimast.KindCommaToken:
+      switch operator := binary.OperatorToken.Kind; {
+      case operator == shimast.KindCommaToken:
         // `b` stands before a comma in `a, b, c`, which is `(a, b), c` here.
         if binary.Left == operand || isCommaBefore(parent) {
           return nil
         }
         return parent
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-        if binary.Left == operand {
-          return parent
-        }
-      default:
+      case !isLogicalOperator(operator) || binary.Left == operand:
         return parent
       }
     default:

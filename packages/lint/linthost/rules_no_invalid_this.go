@@ -79,14 +79,12 @@ func placeGivesReceiver(ctx *Context, function *shimast.Node, capIsConstructor b
       place = parent
     case shimast.KindBinaryExpression:
       expression := parent.AsBinaryExpression()
-      switch operator := expression.OperatorToken.Kind; operator {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      if isLogicalOperator(expression.OperatorToken.Kind) {
         place = parent
         continue
-      default:
-        if !isAssignmentOperator(operator) {
-          return false
-        }
+      }
+      if !isAssignmentExpression(parent) {
+        return false
       }
       target := unwrapReferenceExpression(expression.Left)
       _, member := referenceMemberParts(target)

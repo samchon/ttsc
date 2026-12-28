@@ -96,23 +96,18 @@ func unicornIsTypeCheck(condition *shimast.Node) bool {
     operation := condition.AsBinaryExpression()
     left, right := stripParens(operation.Left), stripParens(operation.Right)
     operator := operation.OperatorToken.Kind
-    switch operator {
-    case shimast.KindInstanceOfKeyword:
+    if operator == shimast.KindInstanceOfKeyword {
       return !unicornNamesErrorClass(right)
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      return unicornIsTypeCheck(left) && unicornIsTypeCheck(right)
-    case shimast.KindCommaToken:
-      return false
-    case shimast.KindEqualsEqualsEqualsToken,
-      shimast.KindEqualsEqualsToken,
-      shimast.KindExclamationEqualsEqualsToken,
-      shimast.KindExclamationEqualsToken:
-      if left.Kind == shimast.KindTypeOfExpression && stringLiteralText(right) == "undefined" ||
-        right.Kind == shimast.KindTypeOfExpression && stringLiteralText(left) == "undefined" {
-        return false
-      }
     }
-    return !isAssignmentOperator(operator) && (unicornIsTypeCheck(left) || unicornIsTypeCheck(right))
+    if isLogicalOperator(operator) {
+      return unicornIsTypeCheck(left) && unicornIsTypeCheck(right)
+    }
+    if isEqualityOperator(operator) &&
+      (left.Kind == shimast.KindTypeOfExpression && stringLiteralText(right) == "undefined" ||
+        right.Kind == shimast.KindTypeOfExpression && stringLiteralText(left) == "undefined") {
+      return false
+    }
+    return isCalculatingOperator(operator) && (unicornIsTypeCheck(left) || unicornIsTypeCheck(right))
   }
   return false
 }

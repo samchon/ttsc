@@ -132,11 +132,7 @@ var astSelectorAliases = map[string]astSelectorAlias{
   "logicalexpression": {
     kinds: []shimast.Kind{shimast.KindBinaryExpression},
     accepts: func(node *shimast.Node) bool {
-      switch node.AsBinaryExpression().OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-        return true
-      }
-      return false
+      return isLogicalOperator(node.AsBinaryExpression().OperatorToken.Kind)
     },
   },
   "updateexpression": {

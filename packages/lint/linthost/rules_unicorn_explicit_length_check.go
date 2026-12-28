@@ -187,11 +187,8 @@ func unicornIsComparedNegation(node *shimast.Node) bool {
     return false
   }
   binary := outer.Parent.AsBinaryExpression()
-  switch binary.OperatorToken.Kind {
-  case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken, shimast.KindCommaToken:
-    return false
-  }
-  return binary.Left == outer
+  operator := binary.OperatorToken.Kind
+  return binary.Left == outer && !isLogicalOperator(operator) && operator != shimast.KindCommaToken
 }
 
 // unicornIsConjunct reports whether node is an operand of `&&`.

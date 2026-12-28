@@ -555,8 +555,7 @@ func returnedObjects(node *shimast.Node) []*shimast.Node {
     return append(returnedObjects(conditional.WhenTrue), returnedObjects(conditional.WhenFalse)...)
   case shimast.KindBinaryExpression:
     binary := node.AsBinaryExpression()
-    switch binary.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken, shimast.KindCommaToken:
+    if operator := binary.OperatorToken.Kind; isLogicalOperator(operator) || operator == shimast.KindCommaToken {
       return append(returnedObjects(binary.Left), returnedObjects(binary.Right)...)
     }
   }

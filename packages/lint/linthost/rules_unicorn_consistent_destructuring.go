@@ -640,12 +640,7 @@ func unicornConsistentDestructuringIsGuardBoundary(node *shimast.Node) bool {
 // optional chain is capped by a ChainExpression wrapper upstream and
 // therefore does get a suggestion.
 func unicornConsistentDestructuringHasMemberParent(node *shimast.Node) bool {
-  wrapped := node
-  passedParens := false
-  for wrapped.Parent != nil && wrapped.Parent.Kind == shimast.KindParenthesizedExpression {
-    wrapped = wrapped.Parent
-    passedParens = true
-  }
+  wrapped := skipParents(node)
   parent := wrapped.Parent
   if parent == nil {
     return false
@@ -673,7 +668,7 @@ func unicornConsistentDestructuringHasMemberParent(node *shimast.Node) bool {
   if node.Flags&shimast.NodeFlagsOptionalChain != 0 {
     // A ChainExpression caps the optional chain unless the outer access
     // continues the same chain in object position.
-    if passedParens || !objectPosition {
+    if wrapped != node || !objectPosition {
       return false
     }
     return parent.Flags&shimast.NodeFlagsOptionalChain != 0

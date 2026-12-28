@@ -98,23 +98,33 @@ func checkReactJSXNoDuplicateProps(ctx *Context, node *shimast.Node) {
 }
 
 func checkReactNoArrayIndexKey(ctx *Context, node *shimast.Node) {
-  var holder, key *shimast.Node
-  if node.Kind == shimast.KindCallExpression {
-    arguments := node.Arguments()
-    if len(arguments) < 2 {
-      return
-    }
-    holder = objectProperty(stripParens(arguments[1]), "key")
-    if holder == nil || !reactCalls(ctx, node.AsCallExpression(), "createElement", "cloneElement") {
-      return
-    }
-    key = reactPropertyValue(holder)
-  } else if attr, ok := reactFindJSXAttr(reactJSXElementFromNode(node).attrs, "key"); ok {
-    holder, key = attr.node, reactJSXAttrExpression(attr)
-  }
+  holder, key := reactPropOf(ctx, node, "key", "createElement", "cloneElement")
   if reactKeySpellsIndex(ctx, key) {
     ctx.Report(holder, "Do not use array index as key.")
   }
+}
+
+// reactPropOf returns the attribute of a JSX element, or the property of the
+// options that a call of one of React's makers takes, that gives the prop, with
+// its value. The value is nil where the prop has none, and both are nil without
+// the prop.
+func reactPropOf(ctx *Context, node *shimast.Node, name string, makers ...string) (holder, value *shimast.Node) {
+  if node.Kind != shimast.KindCallExpression {
+    attr, _ := reactFindJSXAttr(reactJSXElementFromNode(node).attrs, name)
+    if attr.node == nil {
+      return nil, nil
+    }
+    return attr.node, jsxAttributeValue(attr.node)
+  }
+  arguments := node.Arguments()
+  if len(arguments) < 2 {
+    return nil, nil
+  }
+  holder = objectProperty(stripParens(arguments[1]), name)
+  if holder == nil || !reactCalls(ctx, node.AsCallExpression(), makers...) {
+    return nil, nil
+  }
+  return holder, reactPropertyValue(holder)
 }
 
 // reactPropertyValue returns the value that a property of an object literal
@@ -211,13 +221,8 @@ func reactOperatesOnIndex(ctx *Context, node *shimast.Node) bool {
     return reactIsIterationIndex(ctx, node)
   }
   binary := node.AsBinaryExpression()
-  switch operator := binary.OperatorToken.Kind; operator {
-  case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken, shimast.KindCommaToken:
-    return false
-  default:
-    return !isAssignmentOperator(operator) &&
-      (reactOperatesOnIndex(ctx, binary.Left) || reactOperatesOnIndex(ctx, binary.Right))
-  }
+  return isCalculatingOperator(binary.OperatorToken.Kind) &&
+    (reactOperatesOnIndex(ctx, binary.Left) || reactOperatesOnIndex(ctx, binary.Right))
 }
 
 // reactIterationIndexes gives the place of the index among the parameters of the
@@ -681,29 +686,13 @@ func reactIsFragmentTagName(node *shimast.Node) bool {
 }
 
 func checkReactStylePropObject(ctx *Context, node *shimast.Node) {
-  var holder, value *shimast.Node
-  if node.Kind == shimast.KindCallExpression {
-    arguments := node.Arguments()
-    if len(arguments) < 2 {
-      return
-    }
-    holder = objectProperty(stripParens(arguments[1]), "style")
-    if holder == nil || !reactCalls(ctx, node.AsCallExpression(), "createElement") {
-      return
-    }
-    value = reactPropertyValue(holder)
-  } else {
-    attr, ok := reactFindJSXAttr(reactJSXElementFromNode(node).attrs, "style")
-    if !ok {
-      return
-    }
-    holder, value = attr.node, jsxAttributeValue(attr.node)
-    if attr.boolean {
-      ctx.Report(holder, "Style prop value must be an object.")
-      return
-    }
+  holder, value := reactPropOf(ctx, node, "style", "createElement")
+  if holder == nil {
+    return
   }
-  if spellsPrimitive(ctx, value) {
+  // An attribute without a value gives `true`.
+  givesTrue := holder.Kind == shimast.KindJsxAttribute && holder.AsJsxAttribute().Initializer == nil
+  if givesTrue || spellsPrimitive(ctx, value) {
     ctx.Report(holder, "Style prop value must be an object.")
   }
 }
@@ -873,9 +862,7 @@ func reactIsArrayElement(node *shimast.Node) bool {
       return true
     case shimast.KindConditionalExpression:
     case shimast.KindBinaryExpression:
-      switch parent.AsBinaryExpression().OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken, shimast.KindCommaToken:
-      default:
+      if operator := parent.AsBinaryExpression().OperatorToken.Kind; !isLogicalOperator(operator) && operator != shimast.KindCommaToken {
         return false
       }
     default:

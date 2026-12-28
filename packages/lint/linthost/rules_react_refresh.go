@@ -531,15 +531,7 @@ func isReactRefreshConstantExpression(node *shimast.Node) bool {
   case shimast.KindPrefixUnaryExpression:
     return updateOperand(node) == nil
   case shimast.KindBinaryExpression:
-    switch operator := node.AsBinaryExpression().OperatorToken.Kind; operator {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken,
-      shimast.KindQuestionQuestionToken,
-      shimast.KindCommaToken:
-      return false
-    default:
-      return !isAssignmentOperator(operator)
-    }
+    return isCalculatingOperator(node.AsBinaryExpression().OperatorToken.Kind)
   }
   return false
 }

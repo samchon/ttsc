@@ -101,19 +101,13 @@ func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shima
 }
 
 // preferPromiseRejectErrorsIsPromiseExecutorFn reports whether `fn` is
-// the first argument of an enclosing `new Promise(...)` expression. The
-// walk strips parentheses the same way `isPromiseCallbackFunctionFor`
-// does in rules_promise.go so `new Promise(((_, reject) => …))` still
-// matches.
+// the first argument of an enclosing `new Promise(...)` expression, also in
+// parentheses: `new Promise(((_, reject) => …))`.
 func preferPromiseRejectErrorsIsPromiseExecutorFn(ctx *Context, fn *shimast.Node) bool {
   if fn == nil || !isFunctionLikeKind(fn) {
     return false
   }
-  cur := fn
-  for parent := cur.Parent; parent != nil && parent.Kind == shimast.KindParenthesizedExpression; parent = parent.Parent {
-    cur = parent
-  }
-  newExpr := cur.Parent
+  newExpr := skipParents(fn).Parent
   if newExpr == nil || newExpr.Kind != shimast.KindNewExpression {
     return false
   }

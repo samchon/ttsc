@@ -181,12 +181,7 @@ func solidDOMParent(element *shimast.Node) *shimast.Node {
     case shimast.KindJsxFragment, shimast.KindJsxExpression, shimast.KindArrayLiteralExpression:
     case shimast.KindBinaryExpression:
       binary := parent.AsBinaryExpression()
-      switch binary.OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      default:
-        return nil
-      }
-      if binary.Right != child {
+      if !isLogicalOperator(binary.OperatorToken.Kind) || binary.Right != child {
         return nil
       }
     case shimast.KindConditionalExpression:

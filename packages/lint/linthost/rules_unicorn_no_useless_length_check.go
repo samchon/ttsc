@@ -27,12 +27,8 @@ func (unicornNoUselessLengthCheck) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // The outermost expression of a chain answers for all of its operands.
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  if parent != nil && parent.Kind == shimast.KindBinaryExpression &&
-    parent.AsBinaryExpression().OperatorToken.Kind == operator {
+  parent := skipParents(node).Parent
+  if parent.Kind == shimast.KindBinaryExpression && parent.AsBinaryExpression().OperatorToken.Kind == operator {
     return
   }
   operands := unicornLogicalOperands(node, operator, nil)

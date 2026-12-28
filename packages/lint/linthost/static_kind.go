@@ -68,20 +68,18 @@ func (known staticKinds) read(ctx *Context, node *shimast.Node) staticKind {
     return known.either(ctx, conditional.WhenTrue, conditional.WhenFalse)
   case shimast.KindBinaryExpression:
     binary := node.AsBinaryExpression()
-    switch operator := binary.OperatorToken.Kind; operator {
-    case shimast.KindCommaToken:
+    switch operator := binary.OperatorToken.Kind; {
+    case operator == shimast.KindCommaToken:
       return known.of(ctx, binary.Right)
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+    case isLogicalOperator(operator):
       return known.either(ctx, binary.Left, binary.Right)
-    case shimast.KindPlusToken:
+    case operator == shimast.KindPlusToken:
       if known.of(ctx, binary.Left) == plainKind && known.of(ctx, binary.Right) == plainKind {
         return plainKind
       }
       return textKind
-    default:
-      if !isAssignmentOperator(operator) {
-        return plainKind
-      }
+    case isCalculatingOperator(operator):
+      return plainKind
     }
   }
   return unknownKind

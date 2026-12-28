@@ -1024,14 +1024,11 @@ func preferConstAssignmentCanInitialize(
     return false
   }
 
-  statementOwner := assignment
-  for statementOwner.Parent != nil && statementOwner.Parent.Kind == shimast.KindParenthesizedExpression {
-    statementOwner = statementOwner.Parent
-  }
-  if statementOwner.Parent == nil || statementOwner.Parent.Kind != shimast.KindExpressionStatement {
+  statement := skipParents(assignment).Parent
+  if statement == nil || statement.Kind != shimast.KindExpressionStatement {
     return false
   }
-  container := statementOwner.Parent.Parent
+  container := statement.Parent
   if container == nil {
     return false
   }

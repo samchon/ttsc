@@ -32,10 +32,7 @@ func (unicornNoNull) ValidateOptions(raw json.RawMessage) error {
   return err
 }
 func (unicornNoNull) Check(ctx *Context, node *shimast.Node) {
-  value := node
-  for value.Parent.Kind == shimast.KindParenthesizedExpression {
-    value = value.Parent
-  }
+  value := skipParents(node)
   switch value.Parent.Kind {
   case shimast.KindLiteralType:
     return

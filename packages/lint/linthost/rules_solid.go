@@ -986,19 +986,8 @@ func solidFunctionName(fn *shimast.Node) string {
 }
 
 func solidIsConditional(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  if node.Kind == shimast.KindConditionalExpression {
-    return true
-  }
-  if node.Kind == shimast.KindBinaryExpression {
-    switch node.AsBinaryExpression().OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      return true
-    }
-  }
-  return false
+  return node != nil && (node.Kind == shimast.KindConditionalExpression ||
+    node.Kind == shimast.KindBinaryExpression && isLogicalOperator(node.AsBinaryExpression().OperatorToken.Kind))
 }
 
 // solidHasChildren reports whether anything stands between the tags of an

@@ -87,9 +87,7 @@ func namesInitializerOf(binding, outer *lexicalBinding) bool {
         return false
       }
     case shimast.KindBinaryExpression:
-      switch parent.AsBinaryExpression().OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      default:
+      if !isLogicalOperator(parent.AsBinaryExpression().OperatorToken.Kind) {
         return false
       }
     default:

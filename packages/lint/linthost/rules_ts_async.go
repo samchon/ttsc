@@ -149,10 +149,10 @@ func functionsOfValue(node *shimast.Node) []*shimast.Node {
     return append(functionsOfValue(choice.WhenTrue), functionsOfValue(choice.WhenFalse)...)
   case shimast.KindBinaryExpression:
     expression := node.AsBinaryExpression()
-    switch expression.OperatorToken.Kind {
-    case shimast.KindCommaToken:
+    switch operator := expression.OperatorToken.Kind; {
+    case operator == shimast.KindCommaToken:
       return functionsOfValue(expression.Right)
-    case shimast.KindBarBarToken, shimast.KindAmpersandAmpersandToken, shimast.KindQuestionQuestionToken:
+    case isLogicalOperator(operator):
       return append(functionsOfValue(expression.Left), functionsOfValue(expression.Right)...)
     }
   }

@@ -38,7 +38,9 @@ func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
   if node == nil || ctx == nil || ctx.File == nil {
     return
   }
-  if node.Body() == nil || isCalledWhereItStands(node) {
+  // A function called where it stands wraps the code around it, so ESLint leaves
+  // it out by default.
+  if node.Body() == nil || callOfFunction(node) != nil {
     return
   }
   startLine := shimscanner.GetECMALineOfPosition(ctx.File, shimscanner.SkipTrivia(ctx.File.Text(), node.Pos()))
@@ -47,18 +49,6 @@ func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
   if lines > maxLinesPerFunctionLimit {
     ctx.Report(node, fmt.Sprintf("Function has too many lines (%d). Maximum allowed is %d.", lines, maxLinesPerFunctionLimit))
   }
-}
-
-// isCalledWhereItStands reports whether node is the callee of a call, as in
-// `(function () {})()`. Such a function wraps the code around it, so ESLint
-// leaves it out by default.
-func isCalledWhereItStands(node *shimast.Node) bool {
-  callee := node
-  for callee.Parent != nil && callee.Parent.Kind == shimast.KindParenthesizedExpression {
-    callee = callee.Parent
-  }
-  return callee.Parent != nil && callee.Parent.Kind == shimast.KindCallExpression &&
-    callee.Parent.AsCallExpression().Expression == callee
 }
 
 func init() {

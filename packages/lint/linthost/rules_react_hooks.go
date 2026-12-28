@@ -666,17 +666,6 @@ func firstConditionalHookAncestor(node *shimast.Node, stop *shimast.Node) *shima
   return nil
 }
 
-// isShortCircuitOperator reports whether the left side of the operator may keep
-// the right side from running, also as an assignment.
-func isShortCircuitOperator(operator shimast.Kind) bool {
-  switch operator {
-  case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken,
-    shimast.KindAmpersandAmpersandEqualsToken, shimast.KindBarBarEqualsToken, shimast.KindQuestionQuestionEqualsToken:
-    return true
-  }
-  return false
-}
-
 func functionContainsReactHookCall(node *shimast.Node) bool {
   found := false
   walkDescendants(node.Body(), func(child *shimast.Node) {

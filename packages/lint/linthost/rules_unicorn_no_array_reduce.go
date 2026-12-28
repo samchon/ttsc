@@ -108,15 +108,8 @@ func unicornIsSimpleOperation(callback *shimast.Node) bool {
     }
     result = stripParens(statements[0].Expression())
   }
-  if result == nil || result.Kind != shimast.KindBinaryExpression {
-    return false
-  }
-  switch operator := result.AsBinaryExpression().OperatorToken.Kind; operator {
-  case shimast.KindCommaToken, shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-    return false
-  default:
-    return !isAssignmentOperator(operator)
-  }
+  return result != nil && result.Kind == shimast.KindBinaryExpression &&
+    isCalculatingOperator(result.AsBinaryExpression().OperatorToken.Kind)
 }
 
 func init() {

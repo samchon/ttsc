@@ -130,11 +130,8 @@ func runsConditionally(ctx *Context, node *shimast.Node, blockOf testBlockOf, ki
       return true
     case shimast.KindBinaryExpression:
       binary := parent.AsBinaryExpression()
-      if binary.Right == child && binary.OperatorToken != nil {
-        switch binary.OperatorToken.Kind {
-        case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-          return true
-        }
+      if binary.Right == child && isLogicalOperator(binary.OperatorToken.Kind) {
+        return true
       }
     }
     for _, kind := range kinds {

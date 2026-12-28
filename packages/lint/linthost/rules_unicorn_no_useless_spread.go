@@ -41,10 +41,7 @@ func (unicornNoUselessSpread) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(array, "Don't copy an array that was just created.")
     return
   }
-  value := array
-  for value.Parent.Kind == shimast.KindParenthesizedExpression {
-    value = value.Parent
-  }
+  value := skipParents(array)
   if unicornTakesIterable(ctx, value) || unicornIsLooped(value) {
     ctx.Report(array, "Don't spread an iterable into an array where the iterable itself works.")
   }
