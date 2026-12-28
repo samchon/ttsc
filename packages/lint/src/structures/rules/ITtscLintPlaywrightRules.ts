@@ -258,9 +258,11 @@ export interface ITtscLintPlaywrightRules {
    * Prefer locator-based Playwright APIs (`page.locator(sel).click()`) over
    * page-level convenience methods (`page.click(selector)`).
    *
-   * The rule covers `click`, `dblclick`, `fill`, `check`, `uncheck`, `hover`,
-   * `press`, `selectOption`, `setInputFiles`, `textContent`, `innerText`,
-   * `innerHTML` and `isVisible`.
+   * The rule covers `check`, `click`, `dblclick`, `dispatchEvent`, `fill`,
+   * `focus`, `getAttribute`, `hover`, `innerHTML`, `innerText`, `inputValue`,
+   * `isChecked`, `isDisabled`, `isEditable`, `isEnabled`, `isHidden`,
+   * `isVisible`, `press`, `selectOption`, `setChecked`, `setInputFiles`, `tap`,
+   * `textContent` and `uncheck`.
    *
    * Page methods re-resolve the selector each call and skip the retry semantics
    * that make locators robust under animation.

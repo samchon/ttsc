@@ -100,15 +100,64 @@ func isExpectCallNode(ctx *Context, node *shimast.Node) bool {
   return false
 }
 
-// playwrightPageMethod returns the method that the chain calls on the page, or
-// "". The name of the page decides, since a fixture hands it to each test. A page
-// object keeps it in a member, as in `this.page.pause()`.
-func playwrightPageMethod(chain []string) string {
+// playwrightPageMethod returns the method that the call runs on a page or a frame
+// of Playwright, or "". The name decides, since a fixture hands the page to each
+// test.
+func playwrightPageMethod(ctx *Context, call *shimast.CallExpression, chain []string) string {
   last := len(chain) - 1
-  if last < 1 || strings.TrimPrefix(chain[last-1], "#") != "page" {
+  if last < 1 {
+    return ""
+  }
+  callee, ok := referenceMemberParts(unwrapReferenceExpression(call.Expression))
+  if !ok {
+    return ""
+  }
+  object := unwrapReferenceExpression(callee.object)
+  if object == nil {
+    return ""
+  }
+  // `site.loginPage` is usually a page object, whose methods are its own.
+  own := last == 1 || last == 2 && chain[0] == "this" || object.Kind == shimast.KindCallExpression
+  if !namesPlaywrightPage(strings.TrimPrefix(chain[last-1], "#"), own) || isNoPlaywrightPage(ctx, object) {
     return ""
   }
   return chain[last]
+}
+
+// namesPlaywrightPage reports whether name is `page` or `frame`, also with a
+// number or a letter behind it as in `page2` and `pageB`. With suffix, a name
+// that ends in `Page` or `Frame` counts too.
+func namesPlaywrightPage(name string, suffix bool) bool {
+  if suffix && (strings.HasSuffix(name, "Page") || strings.HasSuffix(name, "Frame")) {
+    return true
+  }
+  rest, ok := strings.CutPrefix(name, "page")
+  if !ok {
+    rest, ok = strings.CutPrefix(name, "frame")
+  }
+  return ok && (strings.Trim(rest, "0123456789") == "" || len(rest) == 1 && 'A' <= rest[0] && rest[0] <= 'Z')
+}
+
+// isNoPlaywrightPage reports whether node, or the constant it reads, is made as a
+// locator or an object of the project: `const nextPage = page.getByText("a")`,
+// `const loginPage = new LoginPage(page)`.
+func isNoPlaywrightPage(ctx *Context, node *shimast.Node) bool {
+  if node.Kind == shimast.KindIdentifier {
+    node = unwrapReferenceExpression(constantInitializer(ctx, node))
+  }
+  if node == nil || node.Kind != shimast.KindCallExpression {
+    return node != nil && node.Kind == shimast.KindNewExpression
+  }
+  chain := callChain(node)
+  if len(chain) < 2 {
+    return false
+  }
+  switch method := chain[len(chain)-1]; method {
+  case "locator", "frameLocator", "first", "last", "nth", "filter", "and", "or":
+    return true
+  default:
+    return strings.HasPrefix(method, "getBy")
+  }
 }
 
 func callArgument(call *shimast.CallExpression, index int) *shimast.Node {
@@ -168,42 +217,42 @@ func runPlaywrightSkippedTest(ctx *Context, root *shimast.Node) {
 }
 
 func runPlaywrightNoPagePause(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    return playwrightPageMethod(chain) == "pause"
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    return playwrightPageMethod(ctx, call, chain) == "pause"
   }, "Unexpected page.pause().")
 }
 
 func runPlaywrightNoWaitForTimeout(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    return playwrightPageMethod(chain) == "waitForTimeout"
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    return playwrightPageMethod(ctx, call, chain) == "waitForTimeout"
   }, "Unexpected page.waitForTimeout().")
 }
 
 func runPlaywrightNoWaitForNavigation(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    return playwrightPageMethod(chain) == "waitForNavigation"
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    return playwrightPageMethod(ctx, call, chain) == "waitForNavigation"
   }, "Unexpected page.waitForNavigation().")
 }
 
 func runPlaywrightNoWaitForSelector(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    return playwrightPageMethod(chain) == "waitForSelector"
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    return playwrightPageMethod(ctx, call, chain) == "waitForSelector"
   }, "Unexpected page.waitForSelector(). Use locators instead.")
 }
 
 func runPlaywrightNoEval(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    method := playwrightPageMethod(chain)
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    method := playwrightPageMethod(ctx, call, chain)
     return method == "$eval" || method == "$$eval"
   }, "Unexpected page eval helper.")
 }
 
 func runPlaywrightNoElementHandle(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
     if len(chain) < 2 || callsOwnMethod(chain) {
       return false
     }
-    switch playwrightPageMethod(chain) {
+    switch playwrightPageMethod(ctx, call, chain) {
     case "$", "$$":
       return true
     }
@@ -406,12 +455,15 @@ func runPlaywrightNoStandaloneExpect(ctx *Context, root *shimast.Node) {
 
 func runPlaywrightPreferLocator(ctx *Context, root *shimast.Node) {
   methods := map[string]bool{
-    "click": true, "dblclick": true, "fill": true, "check": true, "uncheck": true,
-    "hover": true, "press": true, "selectOption": true, "setInputFiles": true,
-    "textContent": true, "innerText": true, "innerHTML": true, "isVisible": true,
+    "check": true, "click": true, "dblclick": true, "dispatchEvent": true, "fill": true,
+    "focus": true, "getAttribute": true, "hover": true, "innerHTML": true, "innerText": true,
+    "inputValue": true, "isChecked": true, "isDisabled": true, "isEditable": true,
+    "isEnabled": true, "isHidden": true, "isVisible": true, "press": true,
+    "selectOption": true, "setChecked": true, "setInputFiles": true, "tap": true,
+    "textContent": true, "uncheck": true,
   }
-  reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    return methods[playwrightPageMethod(chain)]
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    return methods[playwrightPageMethod(ctx, call, chain)]
   }, "Prefer locator-based Playwright APIs.")
 }
 

@@ -267,8 +267,8 @@ func (securityDetectNoCSRFBeforeMethodOverride) Check(ctx *Context, _ *shimast.N
   seenCSRF := false
   forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
-    _, method, ok := propertyAccessParts(call.Expression)
-    if !ok {
+    object, method, ok := propertyAccessParts(call.Expression)
+    if !ok || (method != "csrf" && method != "methodOverride") || !readsExpress(ctx, object) {
       return
     }
     switch method {
@@ -280,6 +280,16 @@ func (securityDetectNoCSRFBeforeMethodOverride) Check(ctx *Context, _ *shimast.N
       }
     }
   })
+}
+
+// readsExpress reports whether node reads the module `express`, or a name that
+// says so.
+func readsExpress(ctx *Context, node *shimast.Node) bool {
+  if identifierText(unwrapReferenceExpression(node)) == "express" {
+    return true
+  }
+  member := securityModulePathOf(ctx, node)
+  return member != nil && member.module == "express" && len(member.path) == 0
 }
 
 type securityDetectNonLiteralFSFilename struct{}
@@ -446,7 +456,7 @@ type securityDetectUnsafeRegex struct{}
 
 func (securityDetectUnsafeRegex) Name() string { return securityRulePrefix + "detect-unsafe-regex" }
 func (securityDetectUnsafeRegex) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindRegularExpressionLiteral, shimast.KindNewExpression}
+  return []shimast.Kind{shimast.KindRegularExpressionLiteral, shimast.KindNewExpression, shimast.KindCallExpression}
 }
 func (securityDetectUnsafeRegex) Check(ctx *Context, node *shimast.Node) {
   pattern, flags := "", ""

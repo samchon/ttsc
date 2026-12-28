@@ -148,8 +148,8 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 ### Consistency
 
 - [`consistent-return`](#rule-consistent-return): Reject functions where some `return` statements return a value and others do not.
-- [`sort-imports`](#rule-sort-imports): Reject import specifiers within a single `import` declaration.
-- [`sort-keys`](#rule-sort-keys): Reject object-literal property keys.
+- [`sort-imports`](#rule-sort-imports): Reject import specifiers of a declaration that aren't alphabetically sorted.
+- [`sort-keys`](#rule-sort-keys): Reject object-literal property keys that aren't alphabetically sorted.
 
 ### Validation
 
@@ -760,7 +760,7 @@ alert("hi");
 
 Reject `Array(...)` and `new Array(...)` constructor calls in favor of array literals.
 
-A call with a single argument is left alone, because `Array(n)` makes `n` empty places while `[n]` holds one number. So is a call with type arguments, such as `new Array<string>()`.
+A call with a single argument that is no spread is left alone, because `Array(n)` makes `n` empty places while `[n]` holds one number. So is a call with type arguments, such as `new Array<string>()`.
 
 Example:
 

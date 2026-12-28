@@ -288,9 +288,9 @@ export interface ITtscLintCoreRules {
    * Reject `Array(...)` and `new Array(...)` calls with no argument or several,
    * in favor of array literals.
    *
-   * A call with a single argument is left alone, because `Array(n)` makes `n`
-   * empty places while `[n]` holds one number. So is a call with type
-   * arguments.
+   * A call with a single argument that is no spread is left alone, because
+   * `Array(n)` makes `n` empty places while `[n]` holds one number. So is a
+   * call with type arguments.
    *
    * @reference https://eslint.org/docs/latest/rules/no-array-constructor
    */

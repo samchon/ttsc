@@ -713,8 +713,14 @@ func isEffectCallback(node *shimast.Node) bool {
     return false
   }
   arguments := parent.Arguments()
-  return len(arguments) != 0 && arguments[0] == child &&
-    isNamedReactCallee(parent.AsCallExpression().Expression, "useEffect")
+  if len(arguments) == 0 || arguments[0] != child {
+    return false
+  }
+  switch reactCalleeName(parent.AsCallExpression().Expression) {
+  case "useEffect", "useLayoutEffect", "useInsertionEffect":
+    return true
+  }
+  return false
 }
 
 func functionBlockHasOwnReturn(fnNode *shimast.Node, body *shimast.Node) bool {

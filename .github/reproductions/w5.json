@@ -121,5 +121,27 @@
       "regexp/no-useless-quantifier has 0 findings for /(?:a+|b*)?/, want 1",
       "regexp/no-useless-character-class has 0 findings for /a[.]b/, want 1"
     ]
+  },
+  {
+    "issue": 3706,
+    "tests": [
+      "packages/lint/linthost/rules_report_the_forms_their_guides_name_test.go"
+    ],
+    "failures": [
+      "playwright/no-wait-for-timeout on",
+      "playwright/prefer-locator on",
+      "cypress/assertion-before-screenshot on",
+      "react/style-prop-object on",
+      "react/no-danger-with-children on",
+      "react/set-state-in-effect on",
+      "security/detect-no-csrf-before-method-override on"
+    ]
+  },
+  {
+    "issue": 3706,
+    "tests": [
+      "packages/lint/linthost/promise_and_security_rules_follow_paths_and_syntax_test.go"
+    ],
+    "failures": ["security/detect-unsafe-regex on"]
   }
 ]

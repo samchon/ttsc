@@ -4,7 +4,7 @@ Playwright end-to-end test rules from `eslint-plugin-playwright`, applied to Typ
 
 `test` and `expect` count when the file does not declare them, or when they are imported from `@playwright/test`. The import may give them another name or a namespace. Names imported from a project file or a fixture package and the result of `test.extend(...)` count too. Those of another test library do not.
 
-The rules about page methods know the page by its name: `page`, or a member such as `this.page`.
+The rules about page methods know a page or a frame by its name: `page` or `frame`, also with a number or a letter behind it as in `page2`, and a name that ends in `Page` or `Frame`, such as `adminPage` or `this.adminPage`. A constant made as a locator or with `new` is none.
 
 They guard Playwright-specific patterns that would otherwise compile and run silently: locator usage, web-first assertions, focused and slowed tests.
 
@@ -504,7 +504,7 @@ test("waits explicitly", async ({ page }) => {
 
 Prefer locator-based Playwright APIs (`page.locator(sel).click()`) over page-level convenience methods (`page.click(selector)`).
 
-The rule covers `click`, `dblclick`, `fill`, `check`, `uncheck`, `hover`, `press`, `selectOption`, `setInputFiles`, `textContent`, `innerText`, `innerHTML` and `isVisible`.
+The rule covers `check`, `click`, `dblclick`, `dispatchEvent`, `fill`, `focus`, `getAttribute`, `hover`, `innerHTML`, `innerText`, `inputValue`, `isChecked`, `isDisabled`, `isEditable`, `isEnabled`, `isHidden`, `isVisible`, `press`, `selectOption`, `setChecked`, `setInputFiles`, `tap`, `textContent` and `uncheck`.
 
 Page methods re-resolve the selector each call and skip the retry semantics that make locators robust under animation.
 

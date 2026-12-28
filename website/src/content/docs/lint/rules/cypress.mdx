@@ -38,7 +38,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 Require at least one Cypress assertion (e.g. `cy.should(...)`) before each `cy.screenshot()` call, so the captured screenshot reflects a stable application state.
 
-The assertion is a `should` or `and` in the chain before the screenshot, or at the end of the statement directly before it.
+The assertion is a `should` or `and` directly before the screenshot in its chain, or at the end of the statement before it. The first statement of a branch or a plain block follows the statement before that block.
 
 Example:
 

@@ -196,6 +196,9 @@ export interface ITtscLintReactRules {
    * Reject combining `dangerouslySetInnerHTML` with JSX children or a
    * `children` prop. React throws at runtime in this case.
    *
+   * A prop counts in JSX, in an object of the file that `{...props}` spreads,
+   * and in `React.createElement`.
+   *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-danger-with-children.md
    */
   "react/no-danger-with-children"?: TtscLintRuleSetting;
@@ -293,9 +296,9 @@ export interface ITtscLintReactRules {
   "react/rules-of-hooks"?: TtscLintRuleSetting;
 
   /**
-   * Report calls to recognized state-setter bindings whose nearest function is
-   * a recognized effect callback. Conditional branches are not exempted; the
-   * check does not prove that an effect loops at runtime.
+   * Report calls to state setters that the callback of `useEffect`,
+   * `useLayoutEffect` or `useInsertionEffect` makes itself. A call in a branch
+   * counts, while one in a function inside the callback does not.
    *
    * @reference https://react.dev/learn/you-might-not-need-an-effect
    */
@@ -313,12 +316,11 @@ export interface ITtscLintReactRules {
   "react/set-state-in-render"?: TtscLintRuleSetting;
 
   /**
-   * Reject string-form `style` values such as `style="color: red"` or
-   * `style={\`...`}`.
+   * Reject a literal text, number or truth value as the `style` prop, as in
+   * `style="color: red"`. A constant of the file that holds one counts too, and
+   * so does the `style` of `React.createElement`.
    *
-   * The native check reports statically known nonempty values and skips unknown
-   * expressions; it does not infer an expression's object type or execute
-   * React's runtime validation.
+   * The rule leaves every other expression alone and does not ask for its type.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/style-prop-object.md
    */

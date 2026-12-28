@@ -47,9 +47,9 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`react/only-export-components`](#rule-react-only-export-components): Keep React Fast Refresh component modules from exporting non-component values.
 - [`react/refs`](#rule-react-refs): Reject reading or writing `ref.current` during render.
 - [`react/rules-of-hooks`](#rule-react-rules-of-hooks): Enforce the Rules of Hooks: only call Hooks at the top level of a component or custom Hook.
-- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject `setState` calls that a `useEffect` body makes itself.
+- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject `setState` calls that the body of an effect makes itself.
 - [`react/set-state-in-render`](#rule-react-set-state-in-render): Reject calling `setState` during render.
-- [`react/style-prop-object`](#rule-react-style-prop-object): Reject a string as the `style` prop, as in `style="color: red"`.
+- [`react/style-prop-object`](#rule-react-style-prop-object): Reject a text, number or truth value as the `style` prop, as in `style="color: red"`.
 - [`react/use-memo`](#rule-react-use-memo): Reject `useMemo` callbacks that do not return a value.
 - [`react/void-dom-elements-no-children`](#rule-react-void-dom-elements-no-children): Reject `children` or `dangerouslySetInnerHTML` on void DOM elements.
 
@@ -347,6 +347,8 @@ const a = <div dangerouslySetInnerHTML={{ __html: html }} />;
 
 Reject combining `dangerouslySetInnerHTML` with JSX children or a `children` prop. React throws at runtime in this case.
 
+A prop counts in JSX, in an object of the file that `{...props}` spreads, and in `React.createElement`.
+
 Example:
 
 ```tsx
@@ -544,7 +546,7 @@ function Component({ enabled }: { enabled: boolean }) {
 
 ### `react/set-state-in-effect`
 
-Reject `setState` calls that a `useEffect` body makes itself, also under a condition. A call in a nested callback is accepted.
+Reject `setState` calls that the body of `useEffect`, `useLayoutEffect` or `useInsertionEffect` makes itself, also under a condition. A call in a nested callback is accepted.
 
 The state update schedules another render right after the first, and the renders loop when the effect depends on that state. The value almost always belongs in `useMemo` or derived state instead.
 
@@ -589,9 +591,9 @@ function Component() {
 
 ### `react/style-prop-object`
 
-Reject string-form `style` values such as `style="color: red"` or `style={\`...`}`.
+Reject a literal text, number or truth value as the `style` prop, as in `style="color: red"`. A constant of the file that holds one counts too, and so does the `style` of `React.createElement`.
 
-React expects a `{ camelCaseProp: value }` object and throws when a DOM element gets a string. The rule reports a constant string and leaves every other expression alone.
+React expects a `{ camelCaseProp: value }` object and throws when a DOM element gets a string. The rule leaves every other expression alone and does not ask for its type.
 
 Example:
 

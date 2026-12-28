@@ -131,10 +131,10 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"promise/catch-or-return", "p['then'](a); p.then(a)['catch'](b); p.then(a)[b]();", []string{"p['then'](a);"}},
     {"promise/always-return", "p['then'](() => { a(); }); p.then((x) => { globalThis.a = x; })['catch'](c);", []string{"() => { a(); }"}},
 
-    {"security/detect-unsafe-regex", `/(a+)+b/; /(?:a*?)+/; /([+]+)+/; new RegExp("(x+)+");`, []string{"/(a+)+b/", "/(?:a*?)+/", "/([+]+)+/", `new RegExp("(x+)+")`}},
+    {"security/detect-unsafe-regex", `/(a+)+b/; /(?:a*?)+/; /([+]+)+/; new RegExp("(x+)+"); RegExp("(y+)+");`, []string{"/(a+)+b/", "/(?:a*?)+/", "/([+]+)+/", `new RegExp("(x+)+")`, `RegExp("(y+)+")`}},
     {"security/detect-unsafe-regex", `/(a\+)+b/; /[+)+]/; /[\]+)+]/; /(a+)b+/; /\(a+\)+/;`, nil},
     {"security/detect-unsafe-regex", `/(a+b)*/; /(a*|b)+/; /((a+))+/; /(a{2,})+/; /(a+){2,}/; /(?<n>a+)*/; /[[a]b](c+)+/v;`, []string{"/(a+b)*/", "/(a*|b)+/", "/((a+))+/", "/(a{2,})+/", "/(a+){2,}/", "/(?<n>a+)*/", "/[[a]b](c+)+/v"}},
-    {"security/detect-unsafe-regex", `/^\d+(\.\d+)?$/; /(a+){2,5}/; /(a{2,5})+/; /(ab)+c+/; /(a{,}b)+/; /(a+)(b)+/; /a+)+/; /[[(]a+)+]/v; new RegExp(x); RegExp("(x+)+");`, nil},
+    {"security/detect-unsafe-regex", `/^\d+(\.\d+)?$/; /(a+){2,5}/; /(a{2,5})+/; /(ab)+c+/; /(a{,}b)+/; /(a+)(b)+/; /a+)+/; /[[(]a+)+]/v; new RegExp(x); RegExp(x); a.RegExp("(x+)+");`, nil},
 
     {"security/detect-bidi-characters", "a('\u061c'); // \u200e\nb`\u200f\u2069`; c('\u05d0');", []string{"\u061c", "\u200e", "\u200f", "\u2069"}},
 

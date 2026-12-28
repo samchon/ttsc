@@ -86,13 +86,12 @@ export interface ITtscLintSecurityRules {
   "security/detect-new-buffer"?: TtscLintRuleSetting;
 
   /**
-   * Detect a member call named `csrf`, such as `express.csrf()`, before one
-   * named `methodOverride` in the same file, which lets the CSRF token be
-   * bypassed.
+   * Detect a call of `express.csrf()` before one of `express.methodOverride()`
+   * in the same file, which lets the CSRF token be bypassed.
    *
-   * The rule compares the order in the source. It resolves neither the receiver
-   * nor the order in which the middleware runs, and does not read a bare
-   * `csrf()`.
+   * The object is named `express` or imported from that module, so a bare
+   * `csrf()` does not count. The rule compares the order in the source, not the
+   * order in which the middleware runs.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-no-csrf-before-method-override.md
    */
@@ -175,8 +174,8 @@ export interface ITtscLintSecurityRules {
   /**
    * Detect regular expressions with catastrophic backtracking potential
    * (ReDoS), which are groups repeated without bound that repeat a part without
-   * bound themselves. Regex literals and `new RegExp` with a literal pattern
-   * are read.
+   * bound themselves. Regex literals, and `RegExp` with a literal pattern with
+   * or without `new`, are read.
    *
    * Matching caller-controlled input against such a pattern can block the event
    * loop for seconds.

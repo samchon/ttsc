@@ -18,7 +18,7 @@ func (r reactRule) Visits() []shimast.Kind {
   switch r.name {
   case "no-find-dom-node", "no-is-mounted":
     return []shimast.Kind{shimast.KindCallExpression}
-  case "button-has-type", "no-array-index-key":
+  case "button-has-type", "no-array-index-key", "no-danger-with-children", "style-prop-object":
     return []shimast.Kind{shimast.KindJsxElement, shimast.KindJsxSelfClosingElement, shimast.KindCallExpression}
   case "no-direct-mutation-state":
     return []shimast.Kind{
@@ -107,18 +107,25 @@ func checkReactNoArrayIndexKey(ctx *Context, node *shimast.Node) {
     if holder == nil || !reactCalls(ctx, node.AsCallExpression(), "createElement", "cloneElement") {
       return
     }
-    switch holder.Kind {
-    case shimast.KindPropertyAssignment:
-      key = holder.Initializer()
-    case shimast.KindShorthandPropertyAssignment:
-      key = holder.Name()
-    }
+    key = reactPropertyValue(holder)
   } else if attr, ok := reactFindJSXAttr(reactJSXElementFromNode(node).attrs, "key"); ok {
     holder, key = attr.node, reactJSXAttrExpression(attr)
   }
   if reactKeySpellsIndex(ctx, key) {
     ctx.Report(holder, "Do not use array index as key.")
   }
+}
+
+// reactPropertyValue returns the value that a property of an object literal
+// gives, or nil for a method and an accessor.
+func reactPropertyValue(property *shimast.Node) *shimast.Node {
+  switch property.Kind {
+  case shimast.KindPropertyAssignment:
+    return property.Initializer()
+  case shimast.KindShorthandPropertyAssignment:
+    return property.Name()
+  }
+  return nil
 }
 
 // reactCalls reports whether call calls a function of React with one of the
@@ -282,11 +289,60 @@ func checkReactNoDanger(ctx *Context, node *shimast.Node) {
 }
 
 func checkReactNoDangerWithChildren(ctx *Context, node *shimast.Node) {
-  info := reactJSXElementFromNode(node)
-  attr, ok := reactFindJSXAttr(info.attrs, "dangerouslySetInnerHTML")
-  if ok && (reactJSXHasContent(info.children) || reactJSXHasAttr(info.attrs, "children")) {
-    ctx.Report(attr.node, "Do not use dangerouslySetInnerHTML with children.")
+  const message = "Do not use dangerouslySetInnerHTML with children."
+  if node.Kind == shimast.KindCallExpression {
+    arguments := node.Arguments()
+    if len(arguments) > 1 && reactPropsHold(ctx, arguments[1], "dangerouslySetInnerHTML", 0) &&
+      (len(arguments) > 2 || reactPropsHold(ctx, arguments[1], "children", 0)) &&
+      reactCalls(ctx, node.AsCallExpression(), "createElement") {
+      ctx.Report(node, message)
+    }
+    return
   }
+  info := reactJSXElementFromNode(node)
+  html := reactJSXProp(ctx, info, "dangerouslySetInnerHTML")
+  if html != nil && (reactJSXHasContent(info.children) || reactJSXProp(ctx, info, "children") != nil) {
+    ctx.Report(html, message)
+  }
+}
+
+// reactJSXProp returns the attribute of the element that gives the prop, which
+// may be a spread of an object the file spells, or nil.
+func reactJSXProp(ctx *Context, info reactJSXElementInfo, name string) *shimast.Node {
+  if attr, ok := reactFindJSXAttr(info.attrs, name); ok {
+    return attr.node
+  }
+  if info.opening == nil || info.opening.Attributes() == nil {
+    return nil
+  }
+  for _, attribute := range info.opening.Attributes().AsJsxAttributes().Properties.Nodes {
+    if attribute.Kind == shimast.KindJsxSpreadAttribute && reactPropsHold(ctx, attribute.Expression(), name, 0) {
+      return attribute
+    }
+  }
+  return nil
+}
+
+// reactPropsHold reports whether node is an object literal that spells the key,
+// or a constant that holds one. depth counts the spreads and constants already
+// followed, since two can name each other.
+func reactPropsHold(ctx *Context, node *shimast.Node, key string, depth int) bool {
+  node = unwrapReferenceExpression(node)
+  if node != nil && node.Kind == shimast.KindIdentifier {
+    node = unwrapReferenceExpression(constantInitializer(ctx, node))
+  }
+  if node == nil || node.Kind != shimast.KindObjectLiteralExpression || depth > 8 {
+    return false
+  }
+  if objectProperty(node, key) != nil {
+    return true
+  }
+  for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
+    if property.Kind == shimast.KindSpreadAssignment && reactPropsHold(ctx, property.Expression(), key, depth+1) {
+      return true
+    }
+  }
+  return false
 }
 
 func checkReactNoDirectMutationState(ctx *Context, node *shimast.Node) {
@@ -676,14 +732,52 @@ func reactMeaningfulJSXChildren(children *shimast.NodeList) []*shimast.Node {
 }
 
 func checkReactStylePropObject(ctx *Context, node *shimast.Node) {
-  info := reactJSXElementFromNode(node)
-  attr, ok := reactFindJSXAttr(info.attrs, "style")
-  if !ok || !attr.known {
-    return
+  var holder, value *shimast.Node
+  if node.Kind == shimast.KindCallExpression {
+    arguments := node.Arguments()
+    if len(arguments) < 2 {
+      return
+    }
+    holder = objectProperty(stripParens(arguments[1]), "style")
+    if holder == nil || !reactCalls(ctx, node.AsCallExpression(), "createElement") {
+      return
+    }
+    value = reactPropertyValue(holder)
+  } else {
+    attr, ok := reactFindJSXAttr(reactJSXElementFromNode(node).attrs, "style")
+    if !ok {
+      return
+    }
+    holder, value = attr.node, attr.node.AsJsxAttribute().Initializer
+    if value != nil && value.Kind == shimast.KindJsxExpression {
+      value = value.AsJsxExpression().Expression
+    }
+    if attr.boolean {
+      ctx.Report(holder, "Style prop value must be an object.")
+      return
+    }
   }
-  if attr.value != "" {
-    ctx.Report(attr.node, "Style prop value must be an object.")
+  if spellsPrimitive(ctx, value) {
+    ctx.Report(holder, "Style prop value must be an object.")
   }
+}
+
+// spellsPrimitive reports whether node, or the constant it reads, is a literal
+// text, number or truth value.
+func spellsPrimitive(ctx *Context, node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
+  if node != nil && node.Kind == shimast.KindIdentifier {
+    node = unwrapReferenceExpression(constantInitializer(ctx, node))
+  }
+  if node == nil {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindNumericLiteral,
+    shimast.KindBigIntLiteral, shimast.KindTrueKeyword, shimast.KindFalseKeyword:
+    return true
+  }
+  return false
 }
 
 func checkReactVoidDOMElementsNoChildren(ctx *Context, node *shimast.Node) {

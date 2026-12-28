@@ -22,8 +22,9 @@ export interface ITtscLintCypressRules {
   /**
    * Require a Cypress assertion before each `cy.screenshot()` call.
    *
-   * The assertion is a `should` or `and` in the chain before the screenshot, or
-   * at the end of the statement directly before it.
+   * The assertion is a `should` or `and` directly before the screenshot in its
+   * chain, or at the end of the statement before it. The first statement of a
+   * branch or a plain block follows the statement before that block.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/assertion-before-screenshot.md
    */

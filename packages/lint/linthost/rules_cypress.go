@@ -123,8 +123,8 @@ func (cypressAssertionBeforeScreenshot) Check(ctx *Context, node *shimast.Node) 
 }
 
 func cypressScreenshotHasAssertion(ctx *Context, node *shimast.Node) bool {
-  if slices.ContainsFunc(cypressCommandsBefore(ctx, node), isCypressAssertion) {
-    return true
+  if before := cypressCommandsBefore(ctx, node); len(before) != 0 {
+    return isCypressAssertion(before[len(before)-1])
   }
   previous := cypressPreviousStatement(cypressContainingStatement(node))
   return previous != nil && previous.Kind == shimast.KindExpressionStatement &&
@@ -150,14 +150,24 @@ func cypressContainingStatement(node *shimast.Node) *shimast.Node {
   return nil
 }
 
+// cypressPreviousStatement returns the statement in front of stmt. In front of
+// the first one in a branch or a plain block stands the statement before that
+// block. The body of a function or a loop has none, since it may run again.
 func cypressPreviousStatement(stmt *shimast.Node) *shimast.Node {
-  if stmt == nil || stmt.Parent == nil {
-    return nil
-  }
-  siblings := parentStatements(stmt.Parent)
-  for i, sibling := range siblings {
-    if sibling == stmt && i > 0 {
-      return siblings[i-1]
+  for stmt != nil {
+    block := stmt.Parent
+    siblings := parentStatements(block)
+    if index := slices.Index(siblings, stmt); index > 0 {
+      return siblings[index-1]
+    }
+    if block == nil || block.Kind != shimast.KindBlock || block.Parent == nil {
+      return nil
+    }
+    switch block.Parent.Kind {
+    case shimast.KindIfStatement, shimast.KindTryStatement, shimast.KindBlock, shimast.KindSourceFile, shimast.KindModuleBlock:
+      stmt = cypressContainingStatement(block)
+    default:
+      return nil
     }
   }
   return nil
