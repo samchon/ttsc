@@ -8,6 +8,7 @@ import (
   "slices"
   "strings"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
@@ -28,18 +29,18 @@ type GitCommand func(arguments []string, input string) ([]byte, error)
 
 // RunGit is the GitCommand of the git executable on PATH.
 //
-// @evidence contracts/common.md#principled-implementation Cmd.Output returns the printed bytes with the exit status or start failure as its error, which is what GitCommand asks for.
+// @evidence contracts/common.md#principled-implementation childprocess.Output returns the printed bytes with the exit status or start failure as its error, which is what GitCommand asks for, and does not wait for a daemon that Git leaves behind.
 // @evidence contracts/common.md#clear-and-simple-design It only runs the command; the question and the reading of the answer belong to GitIgnoredPaths.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A failure is returned, not turned into an empty answer here.
 // @evidence contracts/common.md#meaningful-documentation The comment names the executable that is run.
 // @evidence contracts/portability.md#os-neutral-implementation Executable and arguments go to os/exec separately, without a shell.
 // @evidence contracts/performance.md#efficient-algorithms One child process per call.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller decides when an answer can be kept.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Cmd.Output owns the child, its pipes and its copy goroutines until it returns.
+// @evidence contracts/performance.md#bound-retention-and-release-resources childprocess.Output owns the child, its pipes and its copy goroutines until it returns, a second after the end of the child at the latest.
 func RunGit(arguments []string, input string) ([]byte, error) {
   cmd := gitProcess(arguments, input, os.Environ())
   observation := e2etrace.BeginCommand(cmd, "Output")
-  out, err := cmd.Output()
+  out, err := childprocess.Output(cmd)
   observation.Result(err)
   return out, err
 }
