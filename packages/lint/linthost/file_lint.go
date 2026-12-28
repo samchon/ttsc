@@ -181,7 +181,7 @@ func (f *fileLint) prepare() {
       }
       engine.collectUnknownDirectiveRules(entry.directives)
       if entry.hasTypeRules {
-        if entry.typeFindingsValid && !f.lint.affected.contains(f.file) {
+        if entry.typeFindingsValid && !f.lint.affected.contains(f.file) && f.lint.modules.packagesStand(entry.typePackages) {
           cache.typeHits.Add(1)
         } else {
           f.scopes |= typeScope
@@ -348,7 +348,7 @@ func (f *fileLint) complete(ended int32) {
     if f.scopes&typeScope != 0 {
       types = bucket(typeScope)
       if !failed {
-        cache.updateTypeFindings(f.file, types)
+        cache.updateTypeFindings(f.file, types, f.typePackages())
       }
     }
     if f.scopes&observedScope != 0 {
@@ -376,6 +376,7 @@ func (f *fileLint) complete(ended int32) {
     f.entry.astFindings = append([]*Finding(nil), ast...)
     f.entry.typeFindings = append([]*Finding(nil), types...)
     f.entry.typeFindingsValid = true
+    f.entry.typePackages = f.typePackages()
     f.entry.hasTypeRules = scopes&typeScope != 0
     f.entry.hasUncacheableRules = scopes&uncacheableScope != 0
     if f.entry.hasObservedRules = scopes&observedScope != 0; f.entry.hasObservedRules {

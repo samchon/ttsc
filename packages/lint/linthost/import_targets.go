@@ -539,6 +539,8 @@ type externalReads struct {
   targets map[string]*importTarget
   // modules holds the text of each specifier the Program was asked for.
   modules map[string]struct{}
+  // packages holds the answer about each declaration file a rule asked for.
+  packages map[string]packageAnswer
   // isolatedDeclarations is the answer about that option, if a rule asked.
   isolatedDeclarations *bool
   // unwatched marks a read nothing confirms between cycles, such as of a

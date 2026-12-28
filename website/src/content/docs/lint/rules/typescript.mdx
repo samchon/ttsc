@@ -696,6 +696,35 @@ The scalar defaults ignore structural thenables, async IIFEs remain checked, and
 
 Acceptable sinks are `await`, a callable rejection handler, assignment, the configured `void` escape, and `return`.
 
+<a id="type-specifiers"></a>
+
+`allowForKnownSafeCalls` and `allowForKnownSafePromises` take a list of specifiers. A string names a type or a called function wherever it is declared. An object also says where:
+
+```jsonc
+// lint.config.json rule entry
+{
+  "typescript/no-floating-promises": [
+    "error",
+    {
+      "allowForKnownSafeCalls": [
+        { "from": "package", "name": ["it", "test"], "package": "node:test" }
+      ],
+      "allowForKnownSafePromises": [
+        "/^Safe/",
+        { "from": "file", "name": "Job", "path": "src/job.ts" },
+        { "from": "lib", "name": "PromiseLike" }
+      ]
+    }
+  ]
+}
+```
+
+- A name or a package between slashes, such as `"/^safe/i"`, is a regular expression in the RE2 syntax of Go. An invalid one is a configuration error.
+- A package has the `name` of the nearest `package.json` that holds one, not that of its folder. The name of a `declare module` block counts as well, and so does `semver` for `@types/semver`.
+- `"from": "file"` without a `path` means the files of the project, without its packages.
+
+Upstream compares only the name of a called function with a specifier from a file or a library. This rule compares the place too, as the upstream documentation describes.
+
 Example:
 
 ```ts
@@ -910,7 +939,7 @@ const fromMap = { ...map };
 
 Options:
 
-- `allow`: types that may be spread anywhere. Each entry is a name, or an object that also says where the type is declared (`from` with `"file"`, `"lib"` or `"package"`). A built-in type such as `string` counts as one of the library. The default is `[]`.
+- `allow`: types that may be spread anywhere. Each entry is a [specifier](#type-specifiers): a name, or an object that also says where the type is declared. A built-in type such as `string` counts as one of the library. The default is `[]`.
 
 ```jsonc
 // lint.config.json rule entry

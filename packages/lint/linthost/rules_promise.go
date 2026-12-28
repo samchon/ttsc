@@ -1874,57 +1874,8 @@ func isKnownSafePromiseCall(
     return false
   }
   callee := stripParens(node.Expression())
-  if valueMatchesSomeSpecifier(ctx, callee, specifiers) {
-    return true
-  }
-  return typeMatchesSomeSpecifier(ctx, ctx.Checker.GetTypeAtLocation(callee), specifiers)
-}
-
-func valueMatchesSomeSpecifier(
-  ctx *Context,
-  node *shimast.Node,
-  specifiers []typeOrValueSpecifier,
-) bool {
-  staticName, symbol := promiseValueNameAndSymbol(ctx.Checker, node)
-  for _, specifier := range specifiers {
-    if specifierMatchesSymbol(ctx, specifier, staticName, symbol) {
-      return true
-    }
-  }
-  return false
-}
-
-func promiseValueNameAndSymbol(
-  checker *shimchecker.Checker,
-  node *shimast.Node,
-) (string, *shimast.Symbol) {
-  node = stripParens(node)
-  var nameNode *shimast.Node
-  var staticName string
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    nameNode = node
-    staticName = identifierText(node)
-  case shimast.KindPropertyAccessExpression:
-    nameNode = node.Name()
-    staticName = identifierText(nameNode)
-  case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    switch access.ArgumentExpression.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      staticName = stringLiteralText(access.ArgumentExpression)
-      return staticName, checker.GetPropertyOfType(checker.GetTypeAtLocation(access.Expression), staticName)
-    }
-  }
-  if nameNode == nil {
-    // A called function, call result or computed member has no name.
-    return "", nil
-  }
-  symbol := checker.GetSymbolAtLocation(nameNode)
-  if symbol != nil && shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
-    symbol = checker.GetAliasedSymbol(symbol)
-  }
-  return staticName, symbol
+  t := ctx.Checker.GetTypeAtLocation(callee)
+  return valueMatchesSomeSpecifier(ctx, callee, t, specifiers) || typeMatchesSomeSpecifier(ctx, t, specifiers)
 }
 
 func isImmediatelyInvokedFunctionExpression(node *shimast.Node) bool {

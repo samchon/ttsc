@@ -47,12 +47,15 @@ func (c *fileASTCache) store(key, value any) {
 // Rules that read state outside the source keep their findings while everything
 // they recorded reading stands. Uncacheable contributor rules always re-run.
 type cachedFileLint struct {
-  resolved            ResolvedRuleConfig
-  astCache            *fileASTCache
-  directives          *lintInlineDirectives
-  astFindings         []*Finding
-  typeFindings        []*Finding
-  typeFindingsValid   bool
+  resolved          ResolvedRuleConfig
+  astCache          *fileASTCache
+  directives        *lintInlineDirectives
+  astFindings       []*Finding
+  typeFindings      []*Finding
+  typeFindingsValid bool
+  // typePackages holds the packages the type findings rest on. A name in a
+  // manifest can change without a type.
+  typePackages        []packageAnswer
   hasTypeRules        bool
   hasUncacheableRules bool
   ignored             bool
@@ -231,6 +234,17 @@ func (c *residentFileLintCache) confirmModules(modules programModules, files []*
   return true
 }
 
+// confirmPackages reports whether the Program still finds what the type rules of
+// files asked for in the same packages.
+func (c *residentFileLintCache) confirmPackages(modules programModules, files []*shimast.SourceFile) bool {
+  for _, file := range files {
+    if !modules.packagesStand(c.entries[file].typePackages) {
+      return false
+    }
+  }
+  return true
+}
+
 func (c *residentFileLintCache) store(file *shimast.SourceFile, entry cachedFileLint) {
   if c == nil || file == nil {
     return
@@ -268,7 +282,7 @@ func (c *residentFileLintCache) remove(file *shimast.SourceFile) {
   delete(c.entries, file)
 }
 
-func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, findings []*Finding) {
+func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, findings []*Finding, packages []packageAnswer) {
   if c == nil || file == nil {
     return
   }
@@ -276,6 +290,7 @@ func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, fin
   if entry, ok := c.entries[file]; ok {
     entry.typeFindings = append([]*Finding(nil), findings...)
     entry.typeFindingsValid = true
+    entry.typePackages = packages
     c.entries[file] = entry
   }
   c.mu.Unlock()

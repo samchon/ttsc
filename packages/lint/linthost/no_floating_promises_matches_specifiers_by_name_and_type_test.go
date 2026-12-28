@@ -31,7 +31,7 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
     {
       `{"allowForKnownSafeCalls":["run"]}`,
       "declare const api: { run(): Promise<void> }; declare const table: Record<string, () => Promise<void>>; declare const key: string; declare function load(): () => Promise<void>; api['run'](); api[`run`](); table['run'](); table[key](); load()(); (async () => {})();",
-      []string{"table[key]();", "load()();", "(async () => {})();"},
+      []string{"table['run']();", "table[key]();", "load()();", "(async () => {})();"},
     },
     {
       `{"allowForKnownSafeCalls":["load"]}`,
@@ -59,9 +59,10 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
       []string{"b();"},
     },
     {
-      `{"allowForKnownSafeCalls":[{"from":"package","name":"load"}]}`,
-      `declare module "pkg" { function load(): Promise<void>; } declare const a: typeof import("pkg").load; a();`,
-      []string{"a();"},
+      // A name before the call is that of the text, and the file that of the value.
+      `{"allowForKnownSafeCalls":[{"from":"file","name":["mine","other"],"path":"src/main.ts"},{"from":"lib","name":"near"}]}`,
+      "declare const mine: () => Promise<void>, near: () => Promise<void>; const api = { mine, other: mine }; mine(); near(); api.other();",
+      []string{"near();", "api.other();"},
     },
     {
       `{}`,

@@ -388,5 +388,15 @@
       "packages/lint/linthost/consistent_generic_constructors_agrees_with_upstream_test.go"
     ],
     "failures": ["reports [], want"]
+  },
+  {
+    "issue": 3807,
+    "tests": [
+      "packages/lint/linthost/type_specifiers_agree_with_upstream_test.go"
+    ],
+    "failures": [
+      "typescript/no-floating-promises with \"/^mine$/i\" reports 1 times on Mine, want 0",
+      "typescript/no-misused-spread with"
+    ]
   }
 ]

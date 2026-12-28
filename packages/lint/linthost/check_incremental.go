@@ -21,12 +21,15 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
+// Format 6 names the package of each declaration that a type finding rests on,
+// for the reason of format 5 (#3807).
+//
 // Format 5 names what the Program resolved each specifier to that an observed
 // rule asked for. A finding of an older state may rest on such an answer without
 // naming it, and would pass for one that stands (#3794). Since format 4 the
 // private build information of a state proves the binding of each ambiguous name
 // (#3225).
-const lintIncrementalStateFormat = 5
+const lintIncrementalStateFormat = 6
 
 // persistedLintState holds the findings of one check. The files a later check
 // must lint again are those that moved since its build information, so the
@@ -55,6 +58,7 @@ type persistedFileLint struct {
   AstFindings           []persistedFinding        `json:"astFindings,omitempty"`
   TypeFindings          []persistedFinding        `json:"typeFindings,omitempty"`
   TypeFindingsValid     bool                      `json:"typeFindingsValid,omitempty"`
+  TypePackages          []packageAnswer           `json:"typePackages,omitempty"`
   HasTypeRules          bool                      `json:"hasTypeRules,omitempty"`
   HasObservedRules      bool                      `json:"hasObservedRules,omitempty"`
   HasUncacheableRules   bool                      `json:"hasUncacheableRules,omitempty"`
@@ -223,12 +227,15 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     entry := cachedFileLint{
       ignored:             saved.Ignored,
       astFindings:         hydrateFindings(sf, saved.AstFindings),
-      typeFindings:        hydrateFindings(sf, saved.TypeFindings),
-      typeFindingsValid:   saved.TypeFindingsValid,
       hasTypeRules:        saved.HasTypeRules,
       hasObservedRules:    saved.HasObservedRules,
       hasUncacheableRules: saved.HasUncacheableRules,
       observedUnwatched:   saved.ObservedUnwatched,
+    }
+    if saved.TypeFindingsValid && (programModules{prog.tsProgram}).packagesStand(saved.TypePackages) {
+      entry.typeFindings = hydrateFindings(sf, saved.TypeFindings)
+      entry.typeFindingsValid = true
+      entry.typePackages = saved.TypePackages
     }
     if len(saved.UnknownDirectiveRules) > 0 {
       entry.directives = &lintInlineDirectives{
@@ -443,6 +450,7 @@ func (s *incrementalCheckSession) finish() {
       AstFindings:           dehydrateFindings(entry.astFindings),
       TypeFindings:          dehydrateFindings(entry.typeFindings),
       TypeFindingsValid:     entry.typeFindingsValid,
+      TypePackages:          entry.typePackages,
       HasTypeRules:          entry.hasTypeRules,
       HasObservedRules:      entry.hasObservedRules,
       HasUncacheableRules:   entry.hasUncacheableRules,

@@ -346,7 +346,8 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
     l.links = prog.linksFor(engine, l.files)
     if l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), l.links, standing) &&
       (!engine.hasObservedRules || l.state.fileCache.confirmImports(prog.importTargets, l.files) &&
-        l.state.fileCache.confirmModules(programModules{prog.tsProgram}, l.files)) {
+        l.state.fileCache.confirmModules(programModules{prog.tsProgram}, l.files)) &&
+      (!engine.hasTypeScopedRules || l.state.fileCache.confirmPackages(programModules{prog.tsProgram}, l.files)) {
       l.state.wholeHits.Add(1)
       l.state.cachedLinks = l.links
       l.findings = l.state.cachedFindings
