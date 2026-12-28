@@ -161,8 +161,8 @@ export interface TtscCachedProjectTransform {
 
   /**
    * Native resolved spellings whose divergence warning has been attempted in
-   * this generation. Recording precedes stderr writing; distinct physical
-   * aliases may retain separate keys, and stream failure does not remove one.
+   * this generation. Recording precedes the report; distinct physical aliases
+   * may retain separate keys, and a failure to report does not remove one.
    */
   divergentDeliveryReported?: Set<string>;
 

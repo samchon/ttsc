@@ -161,6 +161,9 @@ export async function captureTransformGeneration(props: {
   /** False for preparation, whose source read is not a host module delivery. */
   reportDivergence?: boolean;
 
+  /** Receives the report of a host rewrite; stderr when omitted. */
+  notice?: (text: string) => void;
+
   /** Optional delivery epoch to which this captured observation belongs. */
   deliveryEpoch?: number;
 
@@ -1010,7 +1013,7 @@ export async function captureTransformGeneration(props: {
           capturedSource?.ok === true &&
           capturedSource.hash === diskHash))
     )
-      reportDivergentDelivery(cached, props.currentFile);
+      reportDivergentDelivery(cached, props.currentFile, props.notice);
     // An adopted envelope failed either because the publication does not hold
     // on this disk or because this worker's own window moved around it, and
     // only the first speaks against the publication (samchon/ttsc#1479). The

@@ -113,6 +113,9 @@ export async function transformProject(props: {
   /** False for preparation, whose source read is not a host module delivery. */
   reportDivergence?: boolean;
 
+  /** Receives the report of a host rewrite; stderr when omitted. */
+  notice?: (text: string) => void;
+
   /**
    * Delivery pass this compile was started for; see
    * {@link TtscCachedProjectTransform.deliveryEpoch}.

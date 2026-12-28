@@ -85,6 +85,8 @@ export function matchesCachedSource(
    * rewrite.
    */
   reportDivergence = true,
+  /** Receives the report of a host rewrite; stderr when omitted. */
+  notice?: (text: string) => void,
 ): boolean {
   if (cached.snapshotDeliveryOnly === true)
     return TtscGenerationProof.sharesPass(cached, file, epoch);
@@ -140,7 +142,7 @@ export function matchesCachedSource(
     ) {
       return false;
     }
-    if (reportDivergence) reportDivergentDelivery(cached, file);
+    if (reportDivergence) reportDivergentDelivery(cached, file, notice);
   }
   if (pass) return true;
   if (

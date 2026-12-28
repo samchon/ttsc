@@ -58,6 +58,8 @@ export function selectCachedGenerationAction(props: {
   environment: NodeJS.ProcessEnv;
   /** False only for speculative source reads before an actual module delivery. */
   reportDivergence?: boolean;
+  /** Receives the report of a host rewrite; stderr when omitted. */
+  notice?: (text: string) => void;
   proof?: TtscGenerationProof.Transaction;
 }): "serve" | "retry" | "capture" {
   const result = props.cached.result;
@@ -84,6 +86,7 @@ export function selectCachedGenerationAction(props: {
       props.epoch,
       props.proof,
       props.reportDivergence,
+      props.notice,
     )
   ) {
     return "serve";

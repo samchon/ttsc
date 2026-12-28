@@ -139,5 +139,15 @@
       "tests/test-unplugin/src/features/transform/test_every_moved_observation_leaves_a_compiler_snapshot_usable.ts"
     ],
     "failures": ["an input that only moved leaves the snapshot usable"]
+  },
+  {
+    "issue": 3827,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_a_rewritten_module_is_reported_through_the_hosts_notice.ts"
+    ],
+    "with": [
+      "tests/test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject.ts"
+    ],
+    "failures": ["the compiling delivery tells the host"]
   }
 ]

@@ -354,6 +354,7 @@ async function runTransformTtsc(
         source,
         environment: compilerEnvironment,
         reportDivergence: !preparing,
+        notice: hooks?.notice,
       });
       if (action === "retry") {
         continue;
@@ -410,6 +411,7 @@ async function runTransformTtsc(
         currentFile: file,
         currentSource: source,
         reportDivergence: !preparing,
+        notice: hooks?.notice,
         // Stamp the pass this compile was started for, not the one it happens
         // to finish in: a boundary crossed mid-compile leaves the generation
         // belonging to the earlier pass, so the next pass re-proves it.
