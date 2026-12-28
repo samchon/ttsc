@@ -18,7 +18,7 @@ import (
 //  3. Read the advice of the message when `void` is no escape.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the rule on a checked Program with authored options and returns its findings.
-// @evidence contracts/testing.md#independent-expectations The option documentation of typescript-eslint decides which declaration each specifier names. A called member is found by its key, and a built-in type by no name, as in version 0.41.2.
+// @evidence contracts/testing.md#independent-expectations The option documentation of typescript-eslint decides which declaration each specifier names. A called member is found by its key, a built-in type by no name and an unresolved type by the name in the text, as in version 0.41.2.
 // @evidence contracts/testing.md#distinguishing-cases Each listed declaration stands beside one of another name, place or type.
 // @evidence contracts/testing.md#execution-ownership Every row checks one text held in memory by the lint Go process.
 func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
@@ -59,6 +59,13 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
       `{"allowForKnownSafeCalls":["string",{"from":"lib","name":["string","run"]}]}`,
       "declare const load: (() => Promise<void>) & string; declare const table: { [key in 'run']: () => Promise<void> }; load(); table.run();",
       []string{"load();", "table.run();"},
+    },
+    {
+      // A type that cannot be resolved keeps the name it is written by, and has
+      // no place.
+      `{"allowForKnownSafeCalls":["Missing",{"from":"file","name":"Absent"}]}`,
+      "interface Kept extends Promise<void> { catch: Missing; then: Absent } declare const p: Kept; p.catch(); p.then();",
+      []string{"p.then();"},
     },
     {
       `{"allowForKnownSafeCalls":[{"from":"file","name":["local","resolve"]}]}`,

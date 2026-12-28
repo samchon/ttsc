@@ -118,13 +118,8 @@ func typeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier typeOrVal
 }
 
 // wholeTypeMatchesSpecifier compares the name and the place of t itself. A type
-// goes by the name of its alias, and its place is that of the name. A type that
-// could not be resolved is an `any` under the name it was looked for by, and
-// meets nothing.
+// goes by the name of its alias, and its place is that of the name.
 func wholeTypeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier typeOrValueSpecifier) bool {
-  if t.Flags()&shimchecker.TypeFlagsAny != 0 {
-    return false
-  }
   name := t.Alias().Symbol()
   if name == nil {
     name = t.Symbol()
