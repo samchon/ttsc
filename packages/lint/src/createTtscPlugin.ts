@@ -444,9 +444,13 @@ const ABSENT_CANDIDATE = {
   realpath: null,
 } as const;
 
-/** An unreadable file still needs evaluation but supplies no cache key. */
+/**
+ * A file without `content` still needs evaluation but supplies no cache key. An
+ * `unreadable` path did not even tell whether something stands there.
+ */
 type ConfigCandidate =
   | typeof ABSENT_CANDIDATE
+  | { kind: "unreadable"; error: unknown; hash?: undefined; realpath: null }
   | { kind: "directory"; hash: string; realpath: string | null }
   | {
       kind: "file";
@@ -458,7 +462,7 @@ type ConfigCandidate =
 /** Explicit directories reach the evaluator so it can report the error. */
 type SelectedConfig = {
   file: string;
-  observed: Exclude<ConfigCandidate, typeof ABSENT_CANDIDATE>;
+  observed: Extract<ConfigCandidate, { kind: "directory" | "file" }>;
 };
 
 function hostInputRealpath(file: string): string | null {
@@ -482,8 +486,11 @@ function observeConfigCandidate(
   try {
     // Most candidates do not exist, and an exception costs more than the read.
     stat = fs.statSync(file, { throwIfNoEntry: false });
-  } catch {
-    // An unreadable candidate counts as absent.
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") {
+      return { kind: "unreadable", error, realpath: null };
+    }
   }
   if (stat === undefined) return ABSENT_CANDIDATE;
   const realpath = hostInputRealpath(file);
@@ -502,7 +509,11 @@ function observeConfigCandidate(
   }
 }
 
-/** Mirror native discovery and fingerprint every candidate before selecting. */
+/**
+ * Mirror native discovery and fingerprint every candidate before selecting. A
+ * candidate that cannot be read ends the search, because the walk would take a
+ * farther config in its place.
+ */
 function discoverLintConfigFile(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
   read: LintConfigEvaluator["readConfig"],
@@ -516,8 +527,14 @@ function discoverLintConfigFile(
   const hostInputRealpaths: Record<string, string | null> = {};
   const hostInputs: string[] = [];
   const inputs = { hostInputHashes, hostInputRealpaths, hostInputs };
-  const observe = (file: string): ConfigCandidate => {
+  const observe = (file: string) => {
     const observed = observeConfigCandidate(file, read);
+    if (observed.kind === "unreadable") {
+      throw new Error(
+        `@ttsc/lint: cannot read lint config file ${file}: ${(observed.error as Error).message}`,
+        { cause: observed.error },
+      );
+    }
     hostInputs.push(file);
     if (observed.hash !== undefined) hostInputHashes[file] = observed.hash;
     hostInputRealpaths[file] = observed.realpath;

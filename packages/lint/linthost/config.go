@@ -2102,13 +2102,22 @@ var lintConfigFileNames = []string{
 // findLintConfigFileFromWith walks upward from `dir` and returns the first
 // directory level holding exactly one lint config file. Two or more candidates
 // in the same directory is ambiguous and a hard error; an exhausted walk
-// returns "" so the caller can try the next discovery origin.
+// returns "" so the caller can try the next discovery origin. A candidate that
+// cannot be read is an error too, because the walk would take a farther config
+// in its place. `discoverLintConfigFile` in createTtscPlugin.ts decides alike.
 func findLintConfigFileFromWith(dir string, stat func(string) (os.FileInfo, error)) (string, error) {
   for {
     matches := make([]string, 0, 1)
     for _, name := range lintConfigFileNames {
       candidate := filepath.Join(dir, name)
-      if info, err := stat(candidate); err == nil && !info.IsDir() {
+      info, err := stat(candidate)
+      if err != nil {
+        if absentInput(err) {
+          continue
+        }
+        return "", fmt.Errorf("@ttsc/lint: cannot read lint config file %s: %w", candidate, err)
+      }
+      if !info.IsDir() {
         matches = append(matches, candidate)
       }
     }
