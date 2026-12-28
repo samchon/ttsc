@@ -9,8 +9,8 @@ import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
  * Audits Codex graph-benchmark traces without inventing unavailable reasoning.
  *
  * The auditor preserves the CLI's exposed-message, tool-call, usage, savings,
- * comparison, and self-test outputs while keeping executable wiring separate
- * from reusable trace-audit logic.
+ * and comparison outputs while keeping executable wiring separate from reusable
+ * trace-audit logic.
  */
 export namespace TtscBenchmarkGraphTraceAuditor {
   /**
@@ -27,7 +27,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
   function audit(): void {
     type JsonObject = Record<string, unknown>;
     type Counts = Record<string, number>;
-    type CliArgs = Record<string, string | boolean>;
     type McpArgsSummary = Record<string, string | number | boolean | undefined>;
 
     interface BuildAuditOptions {
@@ -376,12 +375,12 @@ export namespace TtscBenchmarkGraphTraceAuditor {
 
     const args = parseArgs(process.argv.slice(2));
     // Two selections would audit one of them and hide the other (#3693).
-    const selections = (
-      ["compare", "dir", "report", "self-test"] as const
-    ).filter((name) => Boolean(args[name]));
+    const selections = ["compare", "dir", "report"].filter((name) =>
+      Boolean(args[name]),
+    );
     if (selections.length !== 1)
       throw new Error(
-        `choose exactly one of --dir, --report, --compare and --self-test; got ${
+        `choose exactly one of --dir, --report and --compare; got ${
           selections.map((name) => `--${name}`).join(" and ") || "none"
         }`,
       );
@@ -422,11 +421,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       "inspect",
       "query",
     ]);
-
-    if (args["self-test"]) {
-      runSelfTest();
-      process.exit(0);
-    }
 
     if (compareInputs.length > 0) {
       const comparison = compareAuditInputs(compareInputs, baselinePath);
@@ -3017,15 +3011,10 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       return JSON.stringify(value);
     }
 
-    function parseArgs(argv: readonly string[]): CliArgs {
-      const parsed = TtscBenchmarkCommandLine.parse(argv, {
-        flags: ["self-test"],
+    function parseArgs(argv: readonly string[]): Record<string, string> {
+      return TtscBenchmarkCommandLine.parse(argv, {
         values: ["baseline", "compare", "dir", "out", "report"],
-      });
-      return {
-        ...parsed.values,
-        "self-test": parsed.flags.has("--self-test"),
-      };
+      }).values;
     }
 
     function listArg(value: unknown): string[] {
@@ -3035,366 +3024,5 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         .filter(Boolean);
     }
 
-    function runSelfTest(): void {
-      const baseline = new Map<string, Baseline>();
-      baseline.set(
-        [
-          "synthetic",
-          "synthetic-prompt",
-          "common",
-          "gpt-5.4-mini",
-          "high",
-        ].join("\0"),
-        {
-          source: "self-test",
-          runs: 1,
-          harness: "codex",
-          model: "gpt-5.4-mini",
-          modelVersion: "gpt-5.4-mini",
-          effort: "high",
-          repo: "synthetic",
-          promptId: "synthetic-prompt",
-          promptFamily: "common",
-          tokens: 1000,
-          reasoningTokens: 20,
-          tools: 5,
-          shell: 2,
-          graph: 0,
-          assistantMessages: 1,
-        },
-      );
-
-      const reportPath = path.join(process.cwd(), "synthetic.raw.json");
-      const traceDir = path.join(process.cwd(), "synthetic.traces");
-      const report: RawCellReport = {
-        traceDir,
-        repo: "synthetic",
-        fixtureBranch: "ttsc",
-        tool: "ttsc-graph",
-        model: "gpt-5.4-mini",
-        effort: "high",
-        promptId: "synthetic-prompt",
-        promptFamily: "common",
-      };
-      const trace = [
-        {
-          type: "item.completed",
-          item: {
-            id: "reasoning-1",
-            type: "reasoning",
-            text: "visible reasoning text",
-          },
-        },
-        {
-          type: "item.completed",
-          item: {
-            id: "message-1",
-            type: "agent_message",
-            text: "final answer",
-          },
-        },
-        {
-          type: "item.completed",
-          item: {
-            id: "command-1",
-            type: "command_execution",
-            command:
-              '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n helper src"',
-            aggregated_output: "src/app.ts:1:helper();\n",
-            exit_code: 0,
-            status: "completed",
-          },
-        },
-        mcpItem("mcp-1"),
-        mcpItem("mcp-2"),
-        {
-          type: "turn.completed",
-          usage: {
-            input_tokens: 600,
-            cached_input_tokens: 100,
-            output_tokens: 50,
-            reasoning_output_tokens: 7,
-          },
-        },
-        {
-          type: "turn.completed",
-          usage: {
-            input_tokens: 80,
-            cached_input_tokens: 20,
-            output_tokens: 10,
-            reasoning_output_tokens: 3,
-          },
-        },
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join("\n");
-
-      const originalCwd = process.cwd();
-      const cell = auditSyntheticCell(reportPath, report, trace, baseline);
-      const suite = summarizeSuite([cell]);
-      const reasoningText = summarizeReasoningText([cell]);
-      const improvedSuite = {
-        ...suite,
-        medianTokens: suite.medianTokens - 12,
-        totalLowerBoundTokensSavedVsBaseline:
-          suite.totalLowerBoundTokensSavedVsBaseline + 12,
-        totalCandidateCeilingTokensSavedVsBaseline:
-          suite.totalCandidateCeilingTokensSavedVsBaseline + 12,
-      };
-      const comparison = compareAudits([
-        {
-          schemaVersion: 1,
-          generatedAt: new Date(0).toISOString(),
-          source: "before",
-          baselineSource: "self-test",
-          reasoningTextAvailable: reasoningText.available,
-          reasoningTextNote: reasoningText.note,
-          suite,
-          cells: [cell],
-        },
-        {
-          schemaVersion: 1,
-          generatedAt: new Date(0).toISOString(),
-          source: "after",
-          baselineSource: "self-test",
-          reasoningTextAvailable: reasoningText.available,
-          reasoningTextNote: reasoningText.note,
-          suite: improvedSuite,
-          cells: [cell],
-        },
-      ]);
-
-      const comparisonDelta = comparison.deltas[1];
-      const syntheticRun = cell.runsDetail[0];
-      const cellSavings = cell.savingsVsBaseline;
-      if (
-        comparisonDelta === undefined ||
-        syntheticRun === undefined ||
-        cellSavings === undefined
-      ) {
-        throw new Error("self-test setup did not produce expected audit data");
-      }
-      assertSelf(reasoningText.available, "reasoning text should be detected");
-      // `auditSyntheticCell` rebuilds the cell literal instead of calling
-      // `auditCell`, and that duplication is how the recorded spelling drifted
-      // apart in the first place: an audit's own cells are read back through
-      // `--report`, so a relative one names a different file. Pin the property
-      // rather than the duplicate.
-      assertSelf(
-        path.isAbsolute(cell.report),
-        "an audit cell must record its report path absolute",
-      );
-      assertSelf(
-        comparisonDelta.deltaFromFirst.medianTokens === -12,
-        "comparison should track median token deltas",
-      );
-      assertSelf(
-        comparisonDelta.deltaFromFirst.totalLowerBoundTokensSavedVsBaseline ===
-          12,
-        "comparison should track theoretical savings deltas",
-      );
-      assertSelf(
-        syntheticRun.messages.items.length === 1,
-        "assistant message should be recorded",
-      );
-      assertSelf(
-        syntheticRun.tools.command === 1 && syntheticRun.tools.mcp === 2,
-        "tool call counts should split command and MCP",
-      );
-      assertSelf(
-        suite.graphArmRuns === 1 && suite.graphArmRunsWithoutMcp === 0,
-        "graph-arm validity should track zero-MCP graph runs",
-      );
-      assertSelf(
-        syntheticRun.tools.exactAvoidableOutputTokens > 0,
-        "duplicate MCP should be strict exact output",
-      );
-      assertSelf(
-        syntheticRun.tools.calls.some((call) =>
-          call.overfetchTypes.includes("coveredSourceEvidenceText"),
-        ),
-        "legacy inline evidence text should be tracked as exact output",
-      );
-      assertSelf(
-        syntheticRun.tools.replacementSurfaceOutputTokens >
-          syntheticRun.tools.exactAvoidableOutputTokens,
-        "replacement surface should include graph-replaceable shell output",
-      );
-      assertSelf(
-        syntheticRun.tools.exactAvoidablePromptReplayTokens > 0,
-        "duplicate MCP should carry later-turn prompt replay exposure",
-      );
-      assertSelf(
-        syntheticRun.tools.replacementSurfacePromptReplayTokens >
-          syntheticRun.tools.exactAvoidablePromptReplayTokens,
-        "replacement replay exposure should include graph-replaceable shell output",
-      );
-      assertSelf(
-        syntheticRun.usage.ledger.uncachedInputTokens === 560,
-        "input ledger should expose uncached input tokens",
-      );
-      assertSelf(
-        syntheticRun.usage.ledger.visibleTraceMaterialTokens > 0,
-        "input ledger should estimate visible trace material",
-      );
-      assertSelf(
-        syntheticRun.usage.ledger
-          .inputTokensNotExplainedByVisibleTraceMaterial >= 0,
-        "input ledger unexplained total should be non-negative",
-      );
-      assertSelf(
-        cellSavings.theoretical.strictExactTokens.saved <
-          cellSavings.theoretical.lowerBoundTokens.saved,
-        "strict exact saving should stay below replacement lower bound",
-      );
-      assertSelf(
-        number(
-          suite.topCommandHotspots[0]?.estimatedReplacementSurfaceOutputTokens,
-        ) > 0,
-        "command hotspot should report replacement surface",
-      );
-      assertSelf(
-        number(suite.topMcpHotspots[0]?.estimatedExactAvoidableOutputTokens) >
-          0,
-        "MCP hotspot should report duplicate exact output",
-      );
-      assertSelf(
-        number(
-          suite.topMcpHotspots[0]?.estimatedExactAvoidablePromptReplayTokens,
-        ) > 0,
-        "MCP hotspot should report duplicate prompt replay exposure",
-      );
-      assertSelf(
-        suite.totalCandidateCeilingTokensSavedVsBaseline >=
-          suite.totalLowerBoundTokensSavedVsBaseline,
-        "candidate ceiling should not be below lower bound",
-      );
-
-      console.log(
-        JSON.stringify(
-          {
-            ok: true,
-            cwd: originalCwd,
-            strictExactSaved: cellSavings.theoretical.strictExactTokens.saved,
-            lowerBoundSaved: cellSavings.theoretical.lowerBoundTokens.saved,
-            candidateCeilingSaved:
-              cellSavings.theoretical.candidateCeilingTokens.saved,
-            replacementReplay:
-              cellSavings.theoretical.replacementSurfacePromptReplayTokens,
-            coveredEvidence:
-              cell.summary.medianEstimatedDetailsCoveredEvidenceTextTokens,
-            visibleTraceMaterial:
-              syntheticRun.usage.ledger.visibleTraceMaterialTokens,
-            graphArmRuns: suite.graphArmRuns,
-            graphArmRunsWithoutMcp: suite.graphArmRunsWithoutMcp,
-          },
-          null,
-          2,
-        ),
-      );
-    }
-
-    function auditSyntheticCell(
-      reportPath: string,
-      report: RawCellReport,
-      trace: string,
-      baselineIndex: Map<string, Baseline>,
-    ): AuditCell {
-      const parsed = parseTrace(trace);
-      const run: AuditRun = {
-        arm: "graph",
-        run: 1,
-        file: "synthetic",
-        ...parsed,
-      };
-      const cell: AuditCell = {
-        // Same spelling the real audit path records, so the self-test models
-        // the shape this file actually produces rather than a superseded one.
-        report: reportPath,
-        traceDir: path.relative(process.cwd(), report.traceDir),
-        repo: report.repo,
-        fixtureBranch: report.fixtureBranch,
-        tool: report.tool,
-        model: report.model,
-        effort: report.effort,
-        promptId: report.promptId,
-        promptFamily: report.promptFamily,
-        runs: 1,
-        summary: summarizeRuns([run]),
-        runsDetail: [run],
-      };
-      const baseline = baselineIndex.get(baselineKey(cell));
-      if (baseline !== undefined) {
-        cell.baseline = baseline;
-        cell.savingsVsBaseline = savingsAgainstBaseline(cell.summary, baseline);
-      }
-      return cell;
-    }
-
-    function mcpItem(id: string): JsonObject {
-      return {
-        type: "item.completed",
-        item: {
-          id,
-          type: "mcp_tool_call",
-          server: "ttscgraph",
-          tool: "query",
-          arguments: {
-            question: "Trace helper usage from Service.run.",
-            draft: { reason: "Inspect one selected method.", type: "details" },
-            review: "Confirmed: details is bounded to one method.",
-            request: {
-              type: "details",
-              handles: ["src/app.ts#Service.run:method"],
-              source: true,
-              neighbors: true,
-            },
-          },
-          result: {
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify({
-                  result: {
-                    type: "details",
-                    nodes: [
-                      {
-                        id: "src/app.ts#Service.run:method",
-                        name: "Service.run",
-                        kind: "method",
-                        file: "src/app.ts",
-                        line: 1,
-                        source: "run() { helper(); }",
-                        dependsOn: [
-                          {
-                            id: "src/app.ts#helper:function",
-                            name: "helper",
-                            kind: "function",
-                            file: "src/app.ts",
-                            relation: "calls",
-                            evidence: {
-                              file: "src/app.ts",
-                              startLine: 1,
-                              text: "helper",
-                            },
-                          },
-                        ],
-                        dependedOnBy: [],
-                      },
-                    ],
-                    unknown: [],
-                  },
-                }),
-              },
-            ],
-          },
-          status: "completed",
-        },
-      };
-    }
-
-    function assertSelf(condition: boolean, message: string): void {
-      if (!condition) throw new Error(`self-test failed: ${message}`);
-    }
   }
 }

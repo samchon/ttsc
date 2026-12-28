@@ -15,7 +15,6 @@ pnpm --dir benchmarks/graph run start -- --project=typeorm --models=gpt-5.4-mini
 pnpm --dir benchmarks/graph run start -- --all --models=gpt-5.4-mini --arm=baseline --tools=baseline --prompt-family=all --runs=1 # baseline-only refresh
 pnpm --dir benchmarks/graph run start -- --all --models=gpt-5.4-mini --arm=graph --tools=ttsc-graph,codegraph,codebase-memory,serena --prompt-family=all --runs=1 # comparator sweep
 pnpm --dir benchmarks/graph run audit -- --dir=.work/graph/<timestamp>  # inspect Codex message/tool/reasoning ledger and baseline savings
-pnpm --dir benchmarks/graph run audit -- --self-test                    # verify audit parser and savings semantics
 pnpm --dir benchmarks/graph run analyze -- --report=<cell.raw.json>     # tool use per run, failed samples left out of medians
 pnpm --dir benchmarks/graph run structural -- --runs=5                  # structural graph metrics for packages/ttsc
 pnpm --dir benchmarks/graph run index-time -- --all                     # cold index build time per (tool x fixture), quiet host only
@@ -123,7 +122,7 @@ A command refuses an option or argument that it does not know, before it does an
 | `--keep-serena-project` | Keep `.serena/` after the run for inspection or reuse. |
 | `--tools ...` (index-time) | Select tools for `src/executable/index-time.ts`; defaults to `all`. |
 | `--reset-index` (index-time) | Replace the website `index` section instead of upserting cells into it. |
-| `--dir DIR` / `--report FILE` / `--compare A,B` / `--self-test` (audit) | Select what `src/executable/audit-codex-traces.ts` audits; exactly one is required. |
+| `--dir DIR` / `--report FILE` / `--compare A,B` (audit) | Select what `src/executable/audit-codex-traces.ts` audits; exactly one is required. |
 | `--baseline none` (audit) | Skip the published-baseline savings comparison. |
 | `--from DIR` / `--reset` / `--dry-run` (publish) | Fold a finished suite directory into the website JSON, replace instead of upsert, or preview without writing. |
 
