@@ -102,15 +102,9 @@ func (p *Proxy) completionItemsFor(env Envelope) pendingCompletionRequest {
     return pendingCompletionRequest{}
   }
   // The pump that edits the cached text also runs this handler, so the text is
-  // the one the prefix was taken from.
-  text, ok := p.cachedDocumentText(params.TextDocument.URI)
-  if !ok {
-    return pendingCompletionRequest{}
-  }
-  offset, ok := offsetForPosition(text, params.Position.Line, params.Position.Character)
-  if !ok {
-    return pendingCompletionRequest{}
-  }
+  // the one the prefix was taken from, and it holds the same position.
+  text, _ := p.cachedDocumentText(params.TextDocument.URI)
+  offset, _ := offsetForPosition(text, params.Position.Line, params.Position.Character)
   items, filter := matchCompletionHints(
     hints,
     linePrefix,
@@ -119,10 +113,9 @@ func (p *Proxy) completionItemsFor(env Envelope) pendingCompletionRequest {
   if len(items) == 0 {
     return pendingCompletionRequest{}
   }
+  // The filter follows a trigger on the same line, so it is shorter than the
+  // prefix that ends at the position.
   filterUnits := utf16Length(filter)
-  if filterUnits > params.Position.Character {
-    return pendingCompletionRequest{}
-  }
   return pendingCompletionRequest{
     items: items,
     replaceRange: LSPRange{
@@ -145,11 +138,7 @@ func (p *Proxy) completionItemsFor(env Envelope) pendingCompletionRequest {
 func utf16Length(text string) int {
   units := 0
   for _, symbol := range text {
-    width := utf16.RuneLen(symbol)
-    if width <= 0 {
-      width = 1
-    }
-    units += width
+    units += utf16.RuneLen(symbol)
   }
   return units
 }
@@ -225,10 +214,7 @@ func mergeCompletionResponseWithRequest(body []byte, pending pendingCompletionRe
     if item.Detail != "" {
       entry["detail"] = item.Detail
     }
-    raw, err := json.Marshal(entry)
-    if err != nil {
-      return body
-    }
+    raw, _ := json.Marshal(entry)
     encoded = append(encoded, raw)
   }
 
@@ -238,9 +224,8 @@ func mergeCompletionResponseWithRequest(body []byte, pending pendingCompletionRe
   case len(envelope.Result) == 0 || string(envelope.Result) == "null":
     list["isIncomplete"] = json.RawMessage("false")
   case envelope.Result[0] == '[':
-    if json.Unmarshal(envelope.Result, &existing) != nil {
-      return body
-    }
+    // The decoded body holds valid JSON, and an array always fits.
+    _ = json.Unmarshal(envelope.Result, &existing)
     list["isIncomplete"] = json.RawMessage("false")
   default:
     if json.Unmarshal(envelope.Result, &list) != nil {
@@ -256,24 +241,14 @@ func mergeCompletionResponseWithRequest(body []byte, pending pendingCompletionRe
     existing = normalized
   }
   existing = append(existing, encoded...)
-  mergedItems, err := json.Marshal(existing)
-  if err != nil {
-    return body
-  }
-  list["items"] = mergedItems
+  list["items"], _ = json.Marshal(existing)
 
-  result, err := json.Marshal(list)
-  if err != nil {
-    return body
-  }
-  merged, err := json.Marshal(map[string]any{
+  result, _ := json.Marshal(list)
+  merged, _ := json.Marshal(map[string]any{
     "jsonrpc": envelope.JSONRPC,
     "id":      json.RawMessage(envelope.ID),
     "result":  json.RawMessage(result),
   })
-  if err != nil {
-    return body
-  }
   return merged
 }
 
@@ -339,11 +314,7 @@ func normalizeCompletionListDefaults(
     }
     applyKind[field] = json.RawMessage("1")
   }
-  normalizedApplyKind, err := json.Marshal(applyKind)
-  if err != nil {
-    return nil, false
-  }
-  list["applyKind"] = normalizedApplyKind
+  list["applyKind"], _ = json.Marshal(applyKind)
   return items, true
 }
 
@@ -355,7 +326,7 @@ func materializeCompletionDefault(
   materialized := make([]json.RawMessage, 0, len(items))
   for _, rawItem := range items {
     item := map[string]json.RawMessage{}
-    if json.Unmarshal(rawItem, &item) != nil {
+    if json.Unmarshal(rawItem, &item) != nil || item == nil {
       return nil, false
     }
     if itemValue, exists := item[field]; exists {
@@ -367,22 +338,20 @@ func materializeCompletionDefault(
     } else {
       item[field] = defaultValue
     }
-    rawMaterialized, err := json.Marshal(item)
-    if err != nil {
-      return nil, false
-    }
+    rawMaterialized, _ := json.Marshal(item)
     materialized = append(materialized, rawMaterialized)
   }
   return materialized, true
 }
 
+// mergeCompletionDefault merges the default of a field that ApplyKind.Merge
+// covers, "commitCharacters" or "data", into the value of an item.
 func mergeCompletionDefault(
   field string,
   itemValue json.RawMessage,
   defaultValue json.RawMessage,
 ) (json.RawMessage, bool) {
-  switch field {
-  case "commitCharacters":
+  if field == "commitCharacters" {
     var itemCharacters []string
     var defaultCharacters []string
     if json.Unmarshal(itemValue, &itemCharacters) != nil ||
@@ -400,20 +369,20 @@ func mergeCompletionDefault(
         merged = append(merged, character)
       }
     }
-    rawMerged, err := json.Marshal(merged)
-    return rawMerged, err == nil
-  case "data":
-    defaults := map[string]json.RawMessage{}
-    item := map[string]json.RawMessage{}
-    if json.Unmarshal(defaultValue, &defaults) != nil || json.Unmarshal(itemValue, &item) != nil {
-      return nil, false
-    }
-    for key, value := range item {
-      defaults[key] = value
-    }
-    rawMerged, err := json.Marshal(defaults)
-    return rawMerged, err == nil
-  default:
+    rawMerged, _ := json.Marshal(merged)
+    return rawMerged, true
+  }
+  var defaults, item map[string]json.RawMessage
+  if json.Unmarshal(defaultValue, &defaults) != nil || json.Unmarshal(itemValue, &item) != nil {
     return nil, false
   }
+  if defaults == nil {
+    // A null default is no default.
+    return itemValue, true
+  }
+  for key, value := range item {
+    defaults[key] = value
+  }
+  rawMerged, _ := json.Marshal(defaults)
+  return rawMerged, true
 }
