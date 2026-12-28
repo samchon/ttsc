@@ -5,6 +5,7 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
+import { TtscBenchmarkGraphRequest } from "./TtscBenchmarkGraphRequest.ts";
 
 /**
  * Audits Codex graph-benchmark traces without inventing unavailable reasoning.
@@ -18,7 +19,8 @@ export namespace TtscBenchmarkGraphTraceAuditor {
    * Version of the rules behind the numbers of an audit.
    *
    * An audit of older rules is not compared. It is made anew from the reports
-   * that it names. Version 2 leaves failed runs out of the medians.
+   * that it names. Version 2 leaves failed runs out of the medians, knows a tour,
+   * and no longer judges source texts, which the server does not send.
    */
   const SCHEMA_VERSION = 2;
 
@@ -26,7 +28,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
   export function main(): void {
     type JsonObject = Record<string, unknown>;
     type Counts = Record<string, number>;
-    type McpArgsSummary = Record<string, string | number | boolean | undefined>;
 
     interface BuildAuditOptions {
       suiteDir: string | null;
@@ -111,92 +112,10 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       preview: string;
     }
 
-    interface GraphDetailsPayload {
-      kind: "details";
-      nodes: number;
-      unknown: number;
-      members: number;
-      dependencyRefs: number;
-      sourceChars: number;
-      estimatedSourceTokens: number;
-      signatureChars: number;
-      estimatedSignatureTokens: number;
-      memberSignatureChars: number;
-      estimatedMemberSignatureTokens: number;
-      dependencyChars: number;
-      estimatedDependencyTokens: number;
-      coveredEvidenceTextChars: number;
-      estimatedCoveredEvidenceTextTokens: number;
-      truncatedSources: number;
-    }
-
-    interface GraphTracePayload {
-      kind: "trace";
-      direction: unknown;
-      hops: number;
-      reached: number;
-      path: number;
-      candidates: number;
-      evidenceChars: number;
-      estimatedEvidenceTokens: number;
-      pathSignatureChars: number;
-      estimatedPathSignatureTokens: number;
-      truncated: boolean;
-    }
-
-    interface GraphLookupPayload {
-      kind: "lookup";
-      hits: number;
-      signatureChars: number;
-      estimatedSignatureTokens: number;
-    }
-
-    interface GraphOverviewPayload {
-      kind: "overview";
-      publicApi: number;
-      hotspots: number;
-      layers: number;
-    }
-
-    interface GraphOtherPayload {
-      kind: string;
-    }
-
-    type GraphPayload =
-      | GraphDetailsPayload
-      | GraphTracePayload
-      | GraphLookupPayload
-      | GraphOverviewPayload
-      | GraphOtherPayload;
-
-    function isGraphDetailsPayload(
-      payload: GraphPayload | undefined,
-    ): payload is GraphDetailsPayload {
-      return (
-        payload?.kind === "details" &&
-        "sourceChars" in payload &&
-        typeof payload.sourceChars === "number"
-      );
-    }
-
-    function isGraphTracePayload(
-      payload: GraphPayload | undefined,
-    ): payload is GraphTracePayload {
-      return (
-        payload?.kind === "trace" &&
-        "evidenceChars" in payload &&
-        typeof payload.evidenceChars === "number"
-      );
-    }
-
-    function isGraphLookupPayload(
-      payload: GraphPayload | undefined,
-    ): payload is GraphLookupPayload {
-      return (
-        payload?.kind === "lookup" &&
-        "signatureChars" in payload &&
-        typeof payload.signatureChars === "number"
-      );
+    /** Size of one part over all answers of a run. */
+    interface PartSize {
+      chars: number;
+      estimatedTokens: number;
     }
 
     interface PromptReplayEntry {
@@ -216,7 +135,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       class: string;
       command?: string;
       name?: string;
-      args?: McpArgsSummary;
+      args?: TtscBenchmarkGraphRequest.Choices;
       arguments?: unknown;
       inputKey?: string;
       inputChars: number;
@@ -229,18 +148,20 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       exitCode?: unknown;
       status?: unknown;
       graphReplaceable?: boolean;
-      graphPayload?: GraphPayload;
-      overfetchTypes?: string[];
+      graphPayload?: TtscBenchmarkGraphRequest.IAnswer;
+      overfetchTypes?: OverfetchType[];
       promptReplay?: PromptReplayEntry;
     }
 
+    /** A repeated call is an exact saving, and a broad trace is a candidate. */
+    type OverfetchType = "broadOpenTrace" | "duplicateMcpCall";
+
     interface OverfetchSignal {
       index: number;
-      type: string;
+      type: OverfetchType;
       tool: string;
       reason: string;
       estimatedOutputTokens: number;
-      estimatedCandidateTokens: number;
       exactAvoidable: boolean;
     }
 
@@ -257,7 +178,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       kind: ToolCall["kind"];
       class: string;
       label: string;
-      args: McpArgsSummary | undefined;
+      args: TtscBenchmarkGraphRequest.Choices | undefined;
       count: number;
       outputChars: number;
       estimatedOutputTokens: number;
@@ -419,13 +340,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
     )
       throw new Error(`baseline report is missing: ${baselinePath}`);
     const compareInputs = args.compare ? listArg(args.compare) : [];
-    const singleGraphToolNames = new Set([
-      "inspect_typescript_graph",
-      "inspect_typescript_source_flow",
-      "inspect_typescript_codebase",
-      "inspect",
-      "query",
-    ]);
     // The numbers that a stored audit must carry to be compared.
     const auditSuiteNumberKeys = [
       "cells",
@@ -771,7 +685,8 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           const payload = item.result ?? item.output ?? item.content ?? "";
           const output = stringifyPayload(payload);
           const contentText = extractMcpText(payload);
-          const args = summarizeMcpArgs(name, input);
+          // The question and the review of a call do not change its answer.
+          const key = TtscBenchmarkGraphRequest.of(name, input) ?? input;
           const call: ToolCall = {
             index: calls.length + 1,
             eventIndex,
@@ -780,9 +695,9 @@ export namespace TtscBenchmarkGraphTraceAuditor {
             kind: "mcp",
             class: "graph",
             name,
-            args,
+            args: TtscBenchmarkGraphRequest.choices(name, input),
             arguments: input,
-            inputKey: `${name}:${stableStringify(mcpInputKey(name, input))}`,
+            inputKey: `${name}:${stableStringify(key)}`,
             inputChars: jsonChars(input),
             contentTextChars: contentText.length,
             estimatedContentTextTokens: estimateTokens(contentText),
@@ -790,7 +705,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
             estimatedOutputTokens: estimateTokens(output),
             outputDigest: digest(output),
             outputPreview: oneLine(contentText || output).slice(0, 800),
-            graphPayload: analyzeGraphPayload(name, contentText),
+            graphPayload: TtscBenchmarkGraphRequest.measure(name, contentText),
             status: item.status,
           };
           calls.push(call);
@@ -884,7 +799,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           replacementSurfaceOutputTokens:
             estimatedReplaceableTokens + overfetch.exactAvoidableOutputTokens,
           exactAvoidableOutputTokens: overfetch.exactAvoidableOutputTokens,
-          duplicateMcpOutputTokens: overfetch.duplicateMcpOutputTokens,
           candidateOverfetchTokens: overfetch.candidateOverfetchTokens,
           promptReplayExposure,
           exactAvoidablePromptReplayTokens:
@@ -989,27 +903,18 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         medianEstimatedMcpContentTextTokens: median(
           runs.map((run) => run.tools.estimatedMcpContentTextTokens),
         ),
-        medianEstimatedDetailsSourceTokens: median(
-          runs.map(
-            (run) => run.tools.graphPayloadTotals.estimatedDetailsSourceTokens,
-          ),
+        medianEstimatedTourTokens: median(
+          runs.map((run) => run.tools.graphPayloadTotals.tour.estimatedTokens),
         ),
         medianEstimatedDetailsDependencyTokens: median(
           runs.map(
             (run) =>
-              run.tools.graphPayloadTotals.estimatedDetailsDependencyTokens,
-          ),
-        ),
-        medianEstimatedDetailsCoveredEvidenceTextTokens: median(
-          runs.map(
-            (run) =>
-              run.tools.graphPayloadTotals
-                .estimatedDetailsCoveredEvidenceTextTokens,
+              run.tools.graphPayloadTotals.detailsDependency.estimatedTokens,
           ),
         ),
         medianEstimatedTraceEvidenceTokens: median(
           runs.map(
-            (run) => run.tools.graphPayloadTotals.estimatedTraceEvidenceTokens,
+            (run) => run.tools.graphPayloadTotals.traceEvidence.estimatedTokens,
           ),
         ),
         medianGraphReplaceableCalls: median(
@@ -1023,9 +928,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         ),
         medianExactAvoidableOutputTokens: median(
           runs.map((run) => run.tools.exactAvoidableOutputTokens),
-        ),
-        medianDuplicateMcpOutputTokens: median(
-          runs.map((run) => run.tools.duplicateMcpOutputTokens),
         ),
         medianCandidateOverfetchTokens: median(
           runs.map((run) => run.tools.candidateOverfetchTokens),
@@ -1146,18 +1048,12 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         medianEstimatedMcpContentTextTokens: median(
           cells.map((cell) => cell.summary.medianEstimatedMcpContentTextTokens),
         ),
-        medianEstimatedDetailsSourceTokens: median(
-          cells.map((cell) => cell.summary.medianEstimatedDetailsSourceTokens),
+        medianEstimatedTourTokens: median(
+          cells.map((cell) => cell.summary.medianEstimatedTourTokens),
         ),
         medianEstimatedDetailsDependencyTokens: median(
           cells.map(
             (cell) => cell.summary.medianEstimatedDetailsDependencyTokens,
-          ),
-        ),
-        medianEstimatedDetailsCoveredEvidenceTextTokens: median(
-          cells.map(
-            (cell) =>
-              cell.summary.medianEstimatedDetailsCoveredEvidenceTextTokens,
           ),
         ),
         medianEstimatedTraceEvidenceTokens: median(
@@ -1175,9 +1071,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         ),
         medianExactAvoidableOutputTokens: median(
           cells.map((cell) => cell.summary.medianExactAvoidableOutputTokens),
-        ),
-        medianDuplicateMcpOutputTokens: median(
-          cells.map((cell) => cell.summary.medianDuplicateMcpOutputTokens),
         ),
         medianCandidateOverfetchTokens: median(
           cells.map((cell) => cell.summary.medianCandidateOverfetchTokens),
@@ -1560,28 +1453,20 @@ export namespace TtscBenchmarkGraphTraceAuditor {
     }
 
     function callCandidateOverfetchTokens(call: ToolCall): number {
-      const types = new Set(call.overfetchTypes ?? []);
-      if (types.has("batchedSourceNeighbors") || types.has("sourceNeighbors")) {
-        return sourceNeighborCandidateTokens(call);
-      }
-      if (types.has("broadOpenTrace") || types.has("wideLookup")) {
-        return call.estimatedOutputTokens;
-      }
-      return 0;
+      return call.overfetchTypes?.includes("broadOpenTrace")
+        ? call.estimatedOutputTokens
+        : 0;
     }
 
     function callExactAvoidableTokens(call: ToolCall): number {
-      const types = new Set(call.overfetchTypes ?? []);
-      if (types.has("duplicateMcpCall")) return call.estimatedOutputTokens;
-      if (types.has("coveredSourceEvidenceText")) {
-        return coveredEvidenceTokens(call);
-      }
-      return 0;
+      return call.overfetchTypes?.includes("duplicateMcpCall")
+        ? call.estimatedOutputTokens
+        : 0;
     }
 
     function summarizePromptReplayExposure(
       calls: ToolCall[],
-      typesByIndex: Record<number, string[]>,
+      typesByIndex: Record<number, OverfetchType[]>,
       turns: number,
     ) {
       const byCall: Record<number, PromptReplayEntry> = {};
@@ -1597,21 +1482,18 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       for (const call of calls) {
         const callTurn = number(call.turn) || turns;
         const laterTurns = Math.max(0, turns - callTurn);
-        const types = new Set(typesByIndex[call.index] ?? []);
-        const exactOutput = callExactAvoidableTokens({
+        const judged = {
           ...call,
-          overfetchTypes: [...types],
-        });
+          overfetchTypes: typesByIndex[call.index] ?? [],
+        };
+        const exactOutput = callExactAvoidableTokens(judged);
         const replacementOutput =
           call.graphReplaceable === true
             ? call.estimatedOutputTokens
             : exactOutput > 0
               ? exactOutput
               : 0;
-        const candidateOutput = callCandidateOverfetchTokens({
-          ...call,
-          overfetchTypes: [...types],
-        });
+        const candidateOutput = callCandidateOverfetchTokens(judged);
         const entry = {
           laterTurns,
           outputPromptReplayTokens: call.estimatedOutputTokens * laterTurns,
@@ -1751,12 +1633,10 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       );
       console.log(
         `graph output components ~= ${Math.round(
-          s.medianEstimatedDetailsSourceTokens,
-        )} details-source, ${Math.round(
+          s.medianEstimatedTourTokens,
+        )} tour, ${Math.round(
           s.medianEstimatedDetailsDependencyTokens,
-        )} details-dependencies (${Math.round(
-          s.medianEstimatedDetailsCoveredEvidenceTextTokens,
-        )} legacy inline evidence), ${Math.round(
+        )} details-dependencies, ${Math.round(
           s.medianEstimatedTraceEvidenceTokens,
         )} trace-evidence tokens/cell`,
       );
@@ -2083,94 +1963,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       return text.length > 120 ? `${text.slice(0, 117)}...` : text;
     }
 
-    function graphToolKind(
-      name: string,
-      requestType: unknown,
-    ):
-      | "entrypoints"
-      | "lookup"
-      | "path"
-      | "details"
-      | "overview"
-      | "skip"
-      | undefined {
-      if (singleGraphToolNames.has(name)) {
-        switch (requestType) {
-          case "entrypoints":
-            return "entrypoints";
-          case "lookup":
-            return "lookup";
-          case "trace":
-            return "path";
-          case "details":
-            return "details";
-          case "overview":
-            return "overview";
-          case "escape":
-            return "skip";
-          default:
-            return undefined;
-        }
-      }
-      return undefined;
-    }
-
-    function summarizeMcpArgs(name: string, input: unknown): McpArgsSummary {
-      const args = mcpRequestArgs(name, input);
-      const kind = graphToolKind(name, args.type);
-      if (kind === "details") {
-        return {
-          type: optionalString(args.type),
-          handles: Array.isArray(args.handles) ? args.handles.length : 0,
-          source: args.source === true,
-          neighbors: args.neighbors === true,
-          neighborLimit: number(args.neighborLimit),
-        };
-      }
-      if (kind === "path") {
-        return {
-          type: optionalString(args.type),
-          direction: optionalString(args.direction) ?? "forward",
-          focus: optionalString(args.focus) ?? "all",
-          path: typeof args.to === "string" && args.to.length > 0,
-          maxDepth: number(args.maxDepth),
-          maxNodes: number(args.maxNodes),
-        };
-      }
-      if (kind === "lookup" || kind === "entrypoints") {
-        return {
-          type: optionalString(args.type),
-          limit: number(args.limit),
-          queryChars: typeof args.query === "string" ? args.query.length : 0,
-        };
-      }
-      if (kind === "overview") {
-        return {
-          type: optionalString(args.type),
-          aspect: optionalString(args.aspect) ?? "all",
-        };
-      }
-      if (kind === "skip") {
-        return {
-          type: optionalString(args.type),
-          reasonChars: typeof args.reason === "string" ? args.reason.length : 0,
-        };
-      }
-      return {};
-    }
-
-    function mcpRequestArgs(name: string, input: unknown): JsonObject {
-      const args = isObject(input) ? input : {};
-      if (!singleGraphToolNames.has(name)) return args;
-      return isObject(args.request) ? args.request : {};
-    }
-
-    function mcpInputKey(name: string, input: unknown): unknown {
-      return singleGraphToolNames.has(name)
-        ? mcpRequestArgs(name, input)
-        : input;
-    }
-
     function isReasoningItem(type: string): boolean {
       return /reason|think/i.test(type);
     }
@@ -2231,360 +2023,73 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       return "";
     }
 
-    function analyzeGraphPayload(
-      name: string,
-      text: string,
-    ): GraphPayload | undefined {
-      const parsed = parseJsonObject(text);
-      if (parsed === undefined) return undefined;
-      const normalized = graphPayloadResult(name, parsed);
-      const kind = normalized.kind;
-      const payload = normalized.payload;
-      if (kind === "details") {
-        const nodes = objectArray(payload.nodes) ?? [];
-        const sourceChars = sum(
-          nodes.map((node) =>
-            typeof node.source === "string" ? node.source.length : 0,
-          ),
+    /** Sums the reported parts of all answers of the graph. */
+    function summarizeGraphPayloads(
+      calls: ToolCall[],
+    ): Record<TtscBenchmarkGraphRequest.Part, PartSize> {
+      const size = (part: TtscBenchmarkGraphRequest.Part): PartSize => {
+        const chars = sum(
+          calls.map((call) => call.graphPayload?.chars[part] ?? 0),
         );
-        const signatureChars = sum(
-          nodes.map((node) =>
-            typeof node.signature === "string" ? node.signature.length : 0,
-          ),
-        );
-        const memberLists = nodes.map(
-          (node) => objectArray(node.members) ?? [],
-        );
-        const members = memberLists.flat();
-        const memberSignatureChars = sum(
-          members.map((member) =>
-            typeof member.signature === "string" ? member.signature.length : 0,
-          ),
-        );
-        const dependencyChars = sum(
-          nodes.map(
-            (node) => jsonChars(node.dependsOn) + jsonChars(node.dependedOnBy),
-          ),
-        );
-        const dependencyRefs = sum(
-          nodes.map(
-            (node) =>
-              (Array.isArray(node.dependsOn) ? node.dependsOn.length : 0) +
-              (Array.isArray(node.dependedOnBy) ? node.dependedOnBy.length : 0),
-          ),
-        );
-        const coveredEvidenceTextChars =
-          coveredSourceEvidenceTextChars(payload);
-        const truncated = nodes.filter(
-          (node) => node.truncated === true,
-        ).length;
-        return {
-          kind: "details",
-          nodes: nodes.length,
-          unknown: Array.isArray(payload.unknown) ? payload.unknown.length : 0,
-          members: members.length,
-          dependencyRefs,
-          sourceChars,
-          estimatedSourceTokens: estimateTokensFromChars(sourceChars),
-          signatureChars,
-          estimatedSignatureTokens: estimateTokensFromChars(signatureChars),
-          memberSignatureChars,
-          estimatedMemberSignatureTokens:
-            estimateTokensFromChars(memberSignatureChars),
-          dependencyChars,
-          estimatedDependencyTokens: estimateTokensFromChars(dependencyChars),
-          coveredEvidenceTextChars,
-          estimatedCoveredEvidenceTextTokens: estimateTokensFromChars(
-            coveredEvidenceTextChars,
-          ),
-          truncatedSources: truncated,
-        };
-      }
-      if (kind === "path") {
-        const hops = objectArray(payload.hops) ?? [];
-        const reached = Array.isArray(payload.reached) ? payload.reached : [];
-        const path = objectArray(payload.path) ?? [];
-        const evidenceChars = sum(hops.map((hop) => jsonChars(hop.evidence)));
-        const pathSignatureChars = sum(
-          path.map((node) =>
-            typeof node.signature === "string" ? node.signature.length : 0,
-          ),
-        );
-        return {
-          kind: "trace",
-          direction: payload.direction ?? null,
-          hops: hops.length,
-          reached: reached.length,
-          path: path.length,
-          candidates: Array.isArray(payload.candidates)
-            ? payload.candidates.length
-            : 0,
-          evidenceChars,
-          estimatedEvidenceTokens: estimateTokensFromChars(evidenceChars),
-          pathSignatureChars,
-          estimatedPathSignatureTokens:
-            estimateTokensFromChars(pathSignatureChars),
-          truncated: payload.truncated === true,
-        };
-      }
-      if (kind === "lookup" || kind === "entrypoints") {
-        const hits = objectArray(payload.hits) ?? [];
-        const signatureChars = sum(
-          hits.map((hit) =>
-            typeof hit.signature === "string" ? hit.signature.length : 0,
-          ),
-        );
-        return {
-          kind: "lookup",
-          hits: hits.length,
-          signatureChars,
-          estimatedSignatureTokens: estimateTokensFromChars(signatureChars),
-        };
-      }
-      if (kind === "overview") {
-        return {
-          kind: "overview",
-          publicApi: Array.isArray(payload.publicApi)
-            ? payload.publicApi.length
-            : 0,
-          hotspots: Array.isArray(payload.hotspots)
-            ? payload.hotspots.length
-            : 0,
-          layers: Array.isArray(payload.layers) ? payload.layers.length : 0,
-        };
-      }
-      return { kind: name };
-    }
-
-    function graphPayloadResult(
-      name: string,
-      parsed: JsonObject,
-    ): {
-      kind:
-        | "entrypoints"
-        | "lookup"
-        | "path"
-        | "details"
-        | "overview"
-        | "skip"
-        | undefined;
-      payload: JsonObject;
-    } {
-      if (!singleGraphToolNames.has(name)) {
-        return { kind: undefined, payload: parsed };
-      }
-      const result = isObject(parsed.result) ? parsed.result : parsed;
-      switch (result.type) {
-        case "entrypoints":
-        case "lookup":
-        case "trace":
-        case "details":
-        case "overview":
-        case "escape":
-          return { kind: graphToolKind(name, result.type), payload: result };
-        default:
-          return { kind: undefined, payload: parsed };
-      }
-    }
-
-    function coveredSourceEvidenceTextChars(payload: JsonObject): number {
-      const nodes = objectArray(payload.nodes) ?? [];
-      const before = JSON.stringify(payload).length;
-      const copy = parseJsonObject(JSON.stringify(payload));
-      if (copy === undefined) return 0;
-      let removed = 0;
-      for (const node of objectArray(copy.nodes) ?? []) {
-        if (typeof node.source !== "string") continue;
-        const start = Number(node.line);
-        if (!Number.isFinite(start)) continue;
-        const end = start + node.source.split(/\r?\n/).length - 1;
-        for (const side of ["dependsOn", "dependedOnBy"]) {
-          const refs = objectArray(node[side]) ?? [];
-          for (const ref of refs) {
-            const evidence = ref.evidence;
-            if (!coveredBySource(evidence, node.file, start, end)) continue;
-            delete evidence.text;
-            removed++;
-          }
-        }
-      }
-      if (removed === 0) return 0;
-      return Math.max(0, before - JSON.stringify(copy).length);
-    }
-
-    function coveredBySource(
-      evidence: unknown,
-      file: unknown,
-      startLine: number,
-      endLine: number,
-    ): evidence is JsonObject {
-      if (
-        !isObject(evidence) ||
-        typeof evidence.text !== "string" ||
-        typeof evidence.file !== "string" ||
-        typeof file !== "string"
-      ) {
-        return false;
-      }
-      const start = Number(evidence.startLine);
-      const end = Number(evidence.endLine ?? evidence.startLine);
-      return (
-        Number.isFinite(start) &&
-        Number.isFinite(end) &&
-        evidence.file === file &&
-        start >= startLine &&
-        end <= endLine
-      );
-    }
-
-    function summarizeGraphPayloads(calls: ToolCall[]) {
-      const totals = {
-        detailsSourceChars: 0,
-        detailsDependencyChars: 0,
-        detailsCoveredEvidenceTextChars: 0,
-        detailsMemberSignatureChars: 0,
-        traceEvidenceChars: 0,
-        tracePathSignatureChars: 0,
-        lookupSignatureChars: 0,
+        return { chars, estimatedTokens: estimateTokensFromChars(chars) };
       };
-      for (const call of calls) {
-        const payload = call.graphPayload;
-        if (isGraphDetailsPayload(payload)) {
-          totals.detailsSourceChars += payload.sourceChars;
-          totals.detailsDependencyChars += payload.dependencyChars;
-          totals.detailsCoveredEvidenceTextChars +=
-            payload.coveredEvidenceTextChars;
-          totals.detailsMemberSignatureChars += payload.memberSignatureChars;
-        } else if (isGraphTracePayload(payload)) {
-          totals.traceEvidenceChars += payload.evidenceChars;
-          totals.tracePathSignatureChars += payload.pathSignatureChars;
-        } else if (isGraphLookupPayload(payload)) {
-          totals.lookupSignatureChars += payload.signatureChars;
-        }
-      }
       return {
-        ...totals,
-        estimatedDetailsSourceTokens: estimateTokensFromChars(
-          totals.detailsSourceChars,
-        ),
-        estimatedDetailsDependencyTokens: estimateTokensFromChars(
-          totals.detailsDependencyChars,
-        ),
-        estimatedDetailsCoveredEvidenceTextTokens: estimateTokensFromChars(
-          totals.detailsCoveredEvidenceTextChars,
-        ),
-        estimatedDetailsMemberSignatureTokens: estimateTokensFromChars(
-          totals.detailsMemberSignatureChars,
-        ),
-        estimatedTraceEvidenceTokens: estimateTokensFromChars(
-          totals.traceEvidenceChars,
-        ),
-        estimatedTracePathSignatureTokens: estimateTokensFromChars(
-          totals.tracePathSignatureChars,
-        ),
-        estimatedLookupSignatureTokens: estimateTokensFromChars(
-          totals.lookupSignatureChars,
-        ),
+        detailsDependency: size("detailsDependency"),
+        detailsMemberSignature: size("detailsMemberSignature"),
+        detailsSignature: size("detailsSignature"),
+        lookupSignature: size("lookupSignature"),
+        tour: size("tour"),
+        traceEvidence: size("traceEvidence"),
+        tracePathSignature: size("tracePathSignature"),
       };
     }
 
+    /**
+     * Finds the calls whose whole output was avoidable, or perhaps was.
+     *
+     * A call has one signal at most, because its output can be saved once
+     * (#3692).
+     */
     function analyzeMcpOverfetch(calls: ToolCall[]) {
       const seen = new Set<string | undefined>();
       const signals: OverfetchSignal[] = [];
-      const typesByIndex: Record<number, string[]> = {};
+      const typesByIndex: Record<number, OverfetchType[]> = {};
       let exactAvoidableOutputTokens = 0;
-      let duplicateMcpOutputTokens = 0;
       let candidateOverfetchTokens = 0;
-      calls.forEach((call) => {
-        if (call.kind !== "mcp") return;
-        const callIndex = call.index;
-        const add = (
-          type: string,
-          reason: string,
-          exact = false,
-          candidateTokens?: number,
-        ): void => {
-          const signal = {
-            index: callIndex,
+      for (const call of calls) {
+        if (call.kind !== "mcp") continue;
+        const add = (type: OverfetchType, reason: string): void => {
+          signals.push({
+            index: call.index,
             type,
             tool: call.name ?? "mcp_tool_call",
             reason,
             estimatedOutputTokens: call.estimatedOutputTokens,
-            estimatedCandidateTokens:
-              candidateTokens ?? call.estimatedOutputTokens,
-            exactAvoidable: exact,
-          };
-          signals.push(signal);
-          if (!typesByIndex[callIndex]) typesByIndex[callIndex] = [];
-          typesByIndex[callIndex].push(type);
-          if (!exact)
-            candidateOverfetchTokens +=
-              candidateTokens ?? call.estimatedOutputTokens;
+            exactAvoidable: type === "duplicateMcpCall",
+          });
+          typesByIndex[call.index] = [type];
         };
-
-        const key = call.inputKey;
-        if (seen.has(key)) {
-          duplicateMcpOutputTokens += call.estimatedOutputTokens;
+        if (seen.has(call.inputKey)) {
           exactAvoidableOutputTokens += call.estimatedOutputTokens;
-          add("duplicateMcpCall", "same tool arguments already appeared", true);
-          // The whole output is avoidable already, so no part of it can be a
-          // candidate as well (#3692).
-          return;
+          add("duplicateMcpCall", "same tool arguments already appeared");
+          continue;
         }
-        seen.add(key);
-        const covered = coveredEvidenceTokens(call);
-        if (covered > 0) {
-          exactAvoidableOutputTokens += covered;
-          add(
-            "coveredSourceEvidenceText",
-            "legacy edge evidence text duplicated returned implementation text",
-            true,
-            covered,
-          );
-        }
-
-        const args = call.args ?? {};
-        const kind = graphToolKind(call.name ?? "mcp_tool_call", args.type);
-        if (kind === "details") {
-          if (args.source && args.neighbors && number(args.handles) >= 2) {
-            add(
-              "batchedSourceNeighbors",
-              "legacy source bodies and both dependency directions requested for multiple handles",
-              false,
-              sourceNeighborCandidateTokens(call),
-            );
-          } else if (args.source && args.neighbors) {
-            add(
-              "sourceNeighbors",
-              "legacy source body and dependency map requested together",
-              false,
-              sourceNeighborCandidateTokens(call),
-            );
-          }
-          return;
-        }
-
+        seen.add(call.inputKey);
         if (
-          kind === "path" &&
-          !args.path &&
-          (number(args.maxNodes) >= 30 ||
-            number(args.maxDepth) >= 6 ||
-            call.outputChars >= 16_000)
+          TtscBenchmarkGraphRequest.isBroadTrace(
+            call.args ?? {},
+            call.outputChars,
+          )
         ) {
+          candidateOverfetchTokens += call.estimatedOutputTokens;
           add(
             "broadOpenTrace",
             "open trace returned a broad discovery payload; path traces are cheaper once target is known",
           );
-          return;
         }
-
-        if (kind === "lookup" && number(args.limit) > 12) {
-          add("wideLookup", "lookup limit exceeds the default shortlist size");
-        }
-      });
+      }
       return {
         exactAvoidableOutputTokens,
-        duplicateMcpOutputTokens,
         candidateOverfetchTokens,
         signals: signals
           .sort((a, b) => b.estimatedOutputTokens - a.estimatedOutputTokens)
@@ -2701,7 +2206,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           candidatePromptReplay,
       );
       return {
-        note: "Exact additional savings are deterministic output removals such as duplicate MCP calls and legacy inline evidence text. The lower bound subtracts measured graph-replaceable shell output plus exact avoidable output; this is a replacement surface, not proof that a graph arm has achieved the saving. Candidate savings are output-surface estimates for MCP overfetch patterns and require a follow-up benchmark before being claimed as achieved savings. Prompt replay fields count only later Codex turns exposed by turn.completed events; intra-turn replay is not separately exposed by the stream.",
+        note: "Exact additional savings are deterministic output removals such as duplicate MCP calls. The lower bound subtracts measured graph-replaceable shell output plus exact avoidable output; this is a replacement surface, not proof that a graph arm has achieved the saving. Candidate savings are output-surface estimates for MCP overfetch patterns and require a follow-up benchmark before being claimed as achieved savings. Prompt replay fields count only later Codex turns exposed by turn.completed events; intra-turn replay is not separately exposed by the stream.",
         exactAdditionalOutputTokens: exactAdditional,
         graphReplacementSurfaceOutputTokens:
           summary.medianEstimatedGraphReplaceableTokens,
@@ -2963,16 +2468,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       );
     }
 
-    function parseJsonObject(value: unknown): JsonObject | undefined {
-      if (typeof value !== "string" || value.trim() === "") return undefined;
-      try {
-        const parsed = JSON.parse(value);
-        return isObject(parsed) ? parsed : undefined;
-      } catch {
-        return undefined;
-      }
-    }
-
     function jsonChars(value: unknown): number {
       if (value === undefined) return 0;
       try {
@@ -2980,28 +2475,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       } catch {
         return 0;
       }
-    }
-
-    function coveredEvidenceTokens(call: ToolCall): number {
-      return isGraphDetailsPayload(call.graphPayload)
-        ? call.graphPayload.estimatedCoveredEvidenceTextTokens
-        : 0;
-    }
-
-    /**
-     * The covered evidence text lies inside the dependencies and is an exact
-     * saving already, so the candidate leaves it out (#3692).
-     */
-    function sourceNeighborCandidateTokens(call: ToolCall): number {
-      const payload = call.graphPayload;
-      if (!isGraphDetailsPayload(payload)) return call.estimatedOutputTokens;
-      const component =
-        payload.estimatedSourceTokens + payload.estimatedDependencyTokens;
-      return Math.max(
-        0,
-        (component > 0 ? component : call.estimatedOutputTokens) -
-          coveredEvidenceTokens(call),
-      );
     }
 
     function stableStringify(value: unknown): string {

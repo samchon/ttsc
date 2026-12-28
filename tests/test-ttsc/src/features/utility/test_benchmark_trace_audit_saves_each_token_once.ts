@@ -2,50 +2,15 @@ import assert from "node:assert/strict";
 
 import { auditBenchmarkTrace } from "../../internal/auditBenchmarkTrace";
 
-/** A `details` answer whose source and evidence are most of its text. */
-const call = (handle: string): object => ({
+/** A trace without a target, whose answer holds 4,000 characters. */
+const call = (from: string): object => ({
   type: "item.completed",
   item: {
-    id: handle,
+    id: from,
     type: "mcp_tool_call",
-    tool: "query",
-    arguments: {
-      request: {
-        type: "details",
-        handles: [handle],
-        source: true,
-        neighbors: true,
-      },
-    },
-    result: {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({
-            result: {
-              type: "details",
-              nodes: [
-                {
-                  file: "src/app.ts",
-                  line: 1,
-                  source: "x".repeat(4_000),
-                  dependsOn: [
-                    {
-                      evidence: {
-                        file: "src/app.ts",
-                        startLine: 1,
-                        text: "y".repeat(2_000),
-                      },
-                    },
-                  ],
-                  dependedOnBy: [],
-                },
-              ],
-            },
-          }),
-        },
-      ],
-    },
+    tool: "inspect_typescript_graph",
+    arguments: { request: { type: "trace", from, maxNodes: 30 } },
+    result: "x".repeat(4_000),
     status: "completed",
   },
 });
@@ -57,14 +22,14 @@ const turn = {
 /**
  * Verifies the audit promises no more savings than the run received (#3692).
  *
- * 1. Audit two different calls, whose answers repeat a text of their own source.
- * 2. Audit the same call twice.
+ * 1. Audit two different broad traces.
+ * 2. Audit the same broad trace twice.
  * 3. Compare both kinds of savings with the received output, in the turn itself
  *    and in the turn that replays it.
  *
  * @evidence contracts/testing.md#behavioral-verification The audit subtracts these numbers from the measured tokens of a run.
- * @evidence contracts/testing.md#independent-expectations A run can save an output token once. The bound comes from the outputs, not from the savings.
- * @evidence contracts/testing.md#distinguishing-cases Two different calls keep candidate savings, and the second of two equal calls has none left.
+ * @evidence contracts/testing.md#independent-expectations A run can save an output token once. The bound comes from the outputs, not from the savings, and 4,000 characters are 1,000 tokens.
+ * @evidence contracts/testing.md#distinguishing-cases Two different calls are candidates only. The second of two equal calls is an exact saving, and nothing of it is left as a candidate.
  * @evidence contracts/testing.md#execution-ownership The case owns two temporary traces and starts no process.
  */
 export async function test_benchmark_trace_audit_saves_each_token_once(): Promise<void> {
@@ -79,9 +44,8 @@ export async function test_benchmark_trace_audit_saves_each_token_once(): Promis
       exact: tools.exactAvoidableOutputTokens,
       candidate: tools.candidateOverfetchTokens,
       replayed: replay.allToolOutputPromptReplayTokens,
-      replaySavings:
-        replay.exactAvoidablePromptReplayTokens +
-        replay.candidateOverfetchPromptReplayTokens,
+      replayedExact: replay.exactAvoidablePromptReplayTokens,
+      replayedCandidate: replay.candidateOverfetchPromptReplayTokens,
     };
   };
   const different = await audit([call("a"), call("b")]);
@@ -91,11 +55,24 @@ export async function test_benchmark_trace_audit_saves_each_token_once(): Promis
       result.exact + result.candidate <= result.received,
       "the audit saves more output than the run received",
     );
-    assert.ok(result.replaySavings <= result.replayed);
+    assert.ok(
+      result.replayedExact + result.replayedCandidate <= result.replayed,
+    );
   }
-  // Each answer holds 1,000 tokens of source and 500 of repeated evidence.
-  assert.ok(different.exact >= 1_000 && different.exact < 1_100);
-  assert.ok(different.candidate >= 2_000 && different.candidate < 2_200);
-  assert.equal(equal.candidate, different.candidate / 2);
-  assert.ok(equal.exact > different.exact);
+  assert.deepEqual(different, {
+    received: 2_000,
+    exact: 0,
+    candidate: 2_000,
+    replayed: 2_000,
+    replayedExact: 0,
+    replayedCandidate: 2_000,
+  });
+  assert.deepEqual(equal, {
+    received: 2_000,
+    exact: 1_000,
+    candidate: 1_000,
+    replayed: 2_000,
+    replayedExact: 1_000,
+    replayedCandidate: 1_000,
+  });
 }

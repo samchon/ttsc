@@ -455,5 +455,18 @@
       "a suite report",
       "a cell of Claude Code alone"
     ]
+  },
+  {
+    "issue": 3945,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_trace_audit_reads_every_request_of_the_server.ts"
+    ],
+    "revert": ["benchmarks/graph/src/TtscBenchmarkGraphTraceAuditor.ts"],
+    "failures": [
+      "the audit misreads the graph server",
+      "entrypoints",
+      "the sums of the run",
+      "docs/a.md"
+    ]
   }
 ]
