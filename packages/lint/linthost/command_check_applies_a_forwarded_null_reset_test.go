@@ -51,7 +51,7 @@ func TestCommandCheckAppliesAForwardedNullReset(t *testing.T) {
   }
 
   code, stderr := check(`["--declaration","false","--declarationDir","null"]`)
-  if code != 0 || stderr != "" || strings.Contains(stderr, "TS5069") {
+  if code != 0 || stderr != "" {
     t.Fatalf("the forwarded reset did not apply: code=%d stderr=%q", code, stderr)
   }
   code, stderr = check(`["--declaration","false"]`)

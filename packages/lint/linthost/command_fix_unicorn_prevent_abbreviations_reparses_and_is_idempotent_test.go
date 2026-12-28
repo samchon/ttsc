@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "os"
   "path/filepath"
   "testing"
 )
@@ -23,13 +22,5 @@ func TestCommandFixUnicornPreventAbbreviationsReparsesAndIsIdempotent(t *testing
       t.Fatalf("fix pass %d mismatch: code=%d stdout=%q stderr=%q", pass, code, stdout, stderr)
     }
     assertFileText(t, filepath.Join(root, "src", "main.ts"), "const index = 0;\nconsole.log({ idx: index });\n")
-  }
-  got, err := os.ReadFile(filepath.Join(root, "src", "main.ts"))
-  if err != nil {
-    t.Fatalf("ReadFile: %v", err)
-  }
-  want := "const index = 0;\nconsole.log({ idx: index });\n"
-  if string(got) != want {
-    t.Fatalf("fixed source mismatch:\nwant %q\ngot  %q", want, string(got))
   }
 }

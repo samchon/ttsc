@@ -5,6 +5,9 @@ import "testing"
 // TestCommandCheckCorpusReportsUnknownRuleNames preserves the corpus warning
 // spelling and nonfatal status through the actual owning command front door.
 //
+// An unknown rule name does not make a project fail by itself. The engine
+// records the name, and the command warns while the known rules still run.
+//
 // @evidence contracts/testing.md#behavioral-verification Direct check loads the original made-up-rule:error config and clean typed ok source, returns zero and prints the complete single unknown-rule warning with no stdout.
 // @evidence contracts/testing.md#independent-expectations The literal unsupported rule cannot produce a finding; its full warning line, quoted name and trailing newline are the supported command warning contract, not an implementation-generated expectation.
 // @evidence contracts/testing.md#distinguishing-cases An unknown error-severity rule still permits a clean project; removing that config entry yields the adjacent zero-warning control on the same source and compiler options.
