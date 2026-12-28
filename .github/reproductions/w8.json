@@ -211,5 +211,13 @@
       "tests/test-unplugin/src/features/transform/test_the_adapter_reads_a_config_as_the_launcher_does.ts"
     ],
     "failures": ["the adapter: a null that a base only inherited clears nothing"]
+  },
+  {
+    "issue": 3879,
+    "tests": [
+      "tests/test-unplugin/src/features/adapters/test_an_error_in_a_retry_leaves_the_bridge_asking.ts"
+    ],
+    "with": ["tests/test-unplugin/src/internal/openSignalHost.ts"],
+    "failures": ["no error leaves a retry"]
   }
 ]

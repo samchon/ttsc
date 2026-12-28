@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { CallbackScope } from "ttsc/internal/callback-scope";
 
 import { createInputObserver } from "../observer/createInputObserver";
 import { projectMembershipDigest } from "../transform/project/projectMembershipDigest";
@@ -76,6 +77,10 @@ import { writeProjectRecordFile } from "./writeProjectRecordFile";
  * host build once more for nothing (samchon/ttsc#2669). Whatever such a build
  * did not need is not asked for again: the host no longer holds that module, or
  * asks the bridge before it serves it.
+ *
+ * A retry has no caller that could take an error. After one, nothing says what
+ * was still told or observed, so every module is owed a run and the retries go
+ * on.
  *
  * A module the host restored from its persistent cache was delivered by an
  * earlier process, so this one learns of it from its signal file. It moves once
@@ -176,10 +181,12 @@ export function openHostWatchBridge(
       project = {
         anonymous: false,
         changed: NOTHING,
+        delay: FIRST_SIGNAL_DELAY_MS,
         due: false,
         modules: new Map(),
         owed: new Map(),
         privateStorage: false,
+        retries: new CallbackScope(() => goOn(record)),
         signals: new Map(),
         watched: true,
       };
@@ -303,38 +310,71 @@ export function openHostWatchBridge(
     // A host that is told of a change can close its bridge in return.
     if (projects.get(record) !== project) return;
     if (building || project.owed.size === 0) return;
+    project.delay = delay;
     project.timer = later(() => {
-      let answered: readonly TtscWatchInput[] | undefined;
-      for (const key of [...project.owed.keys()]) {
-        const signal =
-          key === EVERY
-            ? projectSignals.ofProject(record)
-            : project.modules.get(key)?.signal;
-        // A deleted module has no run left to answer with.
-        if (signal === undefined || (key !== EVERY && !fs.existsSync(key)))
-          forget(project, key);
-        else if (
-          project.probe?.modules.includes(key) !== true &&
-          host.pooled === true &&
-          projectSignals.acknowledged(signal)
-        )
-          project.owed.delete(key);
-      }
-      // Whoever compiled the changes also told the modules they reach.
-      const probe = project.probe?.modules.some((key) => project.owed.has(key))
-        ? project.probe
-        : undefined;
-      if (project.due && (probe !== undefined || !waits(project.owed.keys()))) {
-        answered = recordedInputs(record, project.changed);
-        if (answered !== undefined) endProbe(project);
-        else if (probe !== undefined) askProbe(project, probe);
-      }
-      move(record, project, [...project.owed.keys()]);
-      schedule(record, project, Math.min(delay * 4, MAX_TIMER_DELAY_MS));
-      handOn(record, project);
-      // Last, because it can report a change at once, which owes runs anew.
-      if (answered !== undefined) reobserve(record, project, answered);
+      project.timer = undefined;
+      project.retries.run("a retry of a signal", () =>
+        retry(record, project, delay),
+      );
     }, delay);
+  };
+
+  /** Move the signals of what is still owed, and wait longer the next time. */
+  const retry = (
+    record: string,
+    project: BridgeProject,
+    delay: number,
+  ): void => {
+    let answered: readonly TtscWatchInput[] | undefined;
+    for (const key of [...project.owed.keys()]) {
+      const signal =
+        key === EVERY
+          ? projectSignals.ofProject(record)
+          : project.modules.get(key)?.signal;
+      // A deleted module has no run left to answer with.
+      if (signal === undefined || (key !== EVERY && !fs.existsSync(key)))
+        forget(project, key);
+      else if (
+        project.probe?.modules.includes(key) !== true &&
+        host.pooled === true &&
+        projectSignals.acknowledged(signal)
+      )
+        project.owed.delete(key);
+    }
+    // Whoever compiled the changes also told the modules they reach.
+    const probe = project.probe?.modules.some((key) => project.owed.has(key))
+      ? project.probe
+      : undefined;
+    if (project.due && (probe !== undefined || !waits(project.owed.keys()))) {
+      answered = recordedInputs(record, project.changed);
+      if (answered !== undefined) endProbe(project);
+      else if (probe !== undefined) askProbe(project, probe);
+    }
+    move(record, project, [...project.owed.keys()]);
+    schedule(record, project, following(delay));
+    handOn(record, project);
+    // Last, because it can report a change at once, which owes runs anew.
+    if (answered !== undefined) reobserve(record, project, answered);
+  };
+  /**
+   * Go on after a retry that failed (#3879).
+   *
+   * Nothing moves here, since that may be what failed. The inputs are dropped,
+   * so the next registration is compared with the disk although it can name the
+   * same generation.
+   */
+  const goOn = (record: string): void => {
+    const project = projects.get(record);
+    if (project === undefined) return;
+    project.inputs = undefined;
+    project.probe = undefined;
+    project.due = false;
+    for (const module of project.modules.values()) module.state = nextState();
+    for (const key of [EVERY, ...project.modules.keys()])
+      project.owed.set(key, pass);
+    // The retry may have started its next timer before it failed.
+    if (project.timer === undefined)
+      schedule(record, project, following(project.delay));
   };
 
   /** Some generation has read every change, so no probe has to run. */
@@ -624,7 +664,10 @@ export function openHostWatchBridge(
           raise(record, new Set([input]));
     },
     close: async () => {
-      for (const project of projects.values()) cancel(project);
+      for (const project of projects.values()) {
+        cancel(project);
+        project.retries.close();
+      }
       projects.clear();
       BRIDGES.delete(holds);
       building = false;
@@ -858,6 +901,9 @@ interface BridgeProject {
   /** The inputs heard to change since the registration; `undefined` for all. */
   changed: ReadonlySet<string> | undefined;
 
+  /** How long the timer that was started last waits, in milliseconds. */
+  delay: number;
+
   /** Whether a change waits for a generation that reads it. */
   due: boolean;
 
@@ -868,7 +914,7 @@ interface BridgeProject {
   };
 
   /** What the observer was last given, and the pass token it was given with. */
-  inputs?: readonly TtscWatchInput[];
+  inputs?: readonly TtscWatchInput[] | undefined;
   startedAt?: number | undefined;
 
   modules: Map<string, BridgeModule>;
@@ -885,6 +931,9 @@ interface BridgeProject {
    * serve them.
    */
   probe?: { asked: boolean; modules: string[] } | undefined;
+
+  /** Runs each retry, and goes on after one that failed. */
+  retries: CallbackScope;
 
   /** Every known module signal, with the module it runs. */
   signals: Map<string, string | undefined>;
@@ -931,6 +980,11 @@ const CHANGED_MODULE_DELAY_MS = 1_000;
 
 /** The longest delay a Node timer takes as given, in milliseconds. */
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+/** How long the retry after one that waited `delay` waits. */
+function following(delay: number): number {
+  return Math.min(delay * 4, MAX_TIMER_DELAY_MS);
+}
 
 /** The files of a set that another one lacks. */
 function without(
