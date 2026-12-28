@@ -88,7 +88,9 @@ export async function test_swagger_source_loader_operation_digests_follow_refere
         ]),
       );
     } catch (cause) {
-      failures.add(new Error(`Swagger digest input failed: ${name}`, { cause }));
+      failures.add(
+        new Error(`Swagger digest input failed: ${name}`, { cause }),
+      );
       return undefined;
     }
   };
