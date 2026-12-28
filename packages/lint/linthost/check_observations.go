@@ -2,16 +2,15 @@ package linthost
 
 import (
   "encoding/json"
-  "errors"
   "fmt"
   "maps"
-  "os"
   "path/filepath"
   "sort"
   "strings"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
@@ -272,9 +271,7 @@ func declaresNoInputs(mappers interface{ Dependencies() ([]string, error) }) boo
 
 // writeCheckObservations publishes before the owning Program is released.
 // Absent Programs and withdrawn readers publish false, never invented true.
-// The invocation owns its temporary file through close/rename and reports
-// non-missing cleanup errors alongside the original publication error.
-func (p *program) writeCheckObservations(name string) (resultErr error) {
+func (p *program) writeCheckObservations(name string) error {
   if !filepath.IsAbs(name) {
     return fmt.Errorf("@ttsc/lint: check observations path must be absolute: %q", name)
   }
@@ -337,21 +334,5 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
   if err != nil {
     return err
   }
-  temp, err := os.CreateTemp(filepath.Dir(name), ".lint-check-observations-*")
-  if err != nil {
-    return err
-  }
-  temporary := temp.Name()
-  defer func() {
-    if err := os.Remove(temporary); err != nil && !os.IsNotExist(err) {
-      resultErr = errors.Join(resultErr, err)
-    }
-  }()
-  if _, err = temp.Write(data); err != nil {
-    return errors.Join(err, temp.Close())
-  }
-  if err = temp.Close(); err != nil {
-    return err
-  }
-  return os.Rename(temporary, name)
+  return atomicfile.Write(name, data)
 }

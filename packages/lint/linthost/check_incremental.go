@@ -18,6 +18,7 @@ import (
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
@@ -404,7 +405,7 @@ func (s *incrementalCheckSession) finish() {
   }
   // No data says that the stored build information still describes the Program.
   if len(data) > 0 && !bytes.Equal(data, s.storedBuildInfo) {
-    if atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data) != nil {
+    if atomicfile.Write(filepath.Join(s.dir, "check.tsbuildinfo"), data) != nil {
       return
     }
     s.buildInfo = digestIncrementalFile(data)
@@ -485,7 +486,7 @@ func (s *incrementalCheckSession) finish() {
     state.Files[string(sf.FileName())] = saved
   }
   if encoded, err := json.Marshal(state); err == nil && !bytes.Equal(encoded, s.storedState) {
-    _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "lint-state.json"), encoded)
+    _ = atomicfile.Write(filepath.Join(s.dir, "lint-state.json"), encoded)
   }
 }
 
@@ -644,7 +645,7 @@ func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
   var out []string
   for _, rec := range directives.records {
     for _, raw := range rec.ruleList {
-      name := normalizeDirectiveRuleName(raw)
+      name := normalizeBuiltinRuleName(raw)
       if name == "" {
         continue
       }
@@ -664,35 +665,4 @@ func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
 func digestIncrementalFile(data []byte) string {
   sum := sha256.Sum256(data)
   return hex.EncodeToString(sum[:])
-}
-
-// incrementalStagingPrefix starts the name of a file whose writer has not
-// renamed it into place yet.
-const incrementalStagingPrefix = ".lint-inc-"
-
-func atomicWriteIncrementalFile(target string, data []byte) error {
-  dir := filepath.Dir(target)
-  temp, err := os.CreateTemp(dir, incrementalStagingPrefix+"*")
-  if err != nil {
-    return err
-  }
-  name := temp.Name()
-  cleanup := true
-  defer func() {
-    if cleanup {
-      _ = os.Remove(name)
-    }
-  }()
-  if _, err := temp.Write(data); err != nil {
-    _ = temp.Close()
-    return err
-  }
-  if err := temp.Close(); err != nil {
-    return err
-  }
-  if err := os.Rename(name, target); err != nil {
-    return err
-  }
-  cleanup = false
-  return nil
 }

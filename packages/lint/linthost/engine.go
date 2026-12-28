@@ -1148,28 +1148,10 @@ func (e *Engine) runsSerial() bool {
   return e == nil || e.serial || e.needsTypeChecker
 }
 
-// NewEngine returns an engine configured for `config`. Rules whose
-// severity is `off` have no file subscriptions; option validation still considers
-// declared variants. Active unknown names are recorded so the caller can surface
-// them as a configuration warning rather than a silent typo.
-//
-// Call ConfigError before execution; invalid declarations do not form a
-// usable engine. The registry and configuration must remain stable afterward.
-//
-// @evidence contracts/common.md#principled-implementation RuleConfig implements the resolver contract, so delegation preserves flat severity semantics under the same validation and binding rules.
-// @evidence contracts/common.md#clear-and-simple-design The flat-config constructor delegates to the single resolver-based constructor, avoiding a second dispatch implementation.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Flat configuration uses the supported resolver interface without exceptions for particular callers or rule names.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains disabled and unknown rules, the ConfigError requirement and input stability before the tags.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation The flat-config adapter introduces no native path or process policy; resolver-based construction and rule callbacks own their supported input operations.
-// @evidence contracts/performance.md#efficient-algorithms Delegation includes resolver construction over the whole file/project registry, config names, option validation and subscribed kinds; the wrapper does not make that work constant. RuleConfig supplies flat severity metadata without options payloads.
-// @evidence contracts/performance.md#reuse-equivalent-work The delegated constructor deduplicates identical per-rule option bytes within this construction. Each call returns a distinct configurable engine; this wrapper coordinates no cross-call sharing.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The newly created engine transfers to its caller with registry subscriptions, configuration and binding state; validation-only tables end at construction. The wrapper retains no history of returned engines and owns no native handle or task.
-func NewEngine(config RuleConfig) *Engine {
-  return NewEngineWithResolver(config)
-}
-
 // NewEngineWithResolver returns an engine configured by a resolver that can
-// vary rule severities per file.
+// vary rule severities per file. A rule whose severity is `off` everywhere has no
+// file subscriptions, but its options are validated. Active unknown names are
+// recorded, so the caller can warn of them.
 //
 // ResolveProjectRules failure stops construction before subsequent resolver
 // and rule metadata calls. Option validation failures are collected in
@@ -1417,7 +1399,7 @@ func (e *Engine) collectUnknownDirectiveRules(directives *lintInlineDirectives) 
   }
   for _, rec := range directives.records {
     for _, raw := range rec.ruleList {
-      name := normalizeDirectiveRuleName(raw)
+      name := normalizeBuiltinRuleName(raw)
       if name == "" {
         continue
       }
@@ -1468,20 +1450,6 @@ func (e *Engine) ConfigError() error {
   }
   return e.configError
 }
-
-// EnabledRules returns the engine's file-rule binding summary by name.
-// Severities describe the resolver's display projection, not necessarily
-// every file's resolved policy. The map is borrowed and must not be mutated.
-//
-// @evidence contracts/common.md#principled-implementation The stored display projection identifies bound file rules while per-file severity stays with ResolveRules, preserving the distinction between introspection and execution policy.
-// @evidence contracts/common.md#clear-and-simple-design The accessor exposes the existing binding summary without resolving synthetic files or mixing project-rule settings into it.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Introspection uses the actual bound metadata rather than a separately maintained rule list.
-// @evidence contracts/common.md#meaningful-documentation Native prose states file-rule scope, projected severity and borrowed-map ownership before its tags.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation EnabledRules returns a rule map and touches no filesystem path or process.
-// @evidenceExclude contracts/performance.md#efficient-algorithms EnabledRules is a single field read with no loop.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work EnabledRules keeps no cache and shares no computation.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources EnabledRules returns the engine's own map without copying; the engine owns it.
-func (e *Engine) EnabledRules() map[string]Severity { return e.enabled }
 
 // Run walks the source files supplied by the caller and returns the collected
 // findings. By default files are processed in parallel, bounded by

@@ -227,7 +227,7 @@ func (s *lintDisableState) apply(event lintDirectiveEvent) {
 // are NOT normalized — they fall through to the unknown-rule path and
 // surface as `Engine.UnknownRules()` so users see the migration loudly.
 func (s lintDisableState) matches(rule string) bool {
-  normalized := normalizeDirectiveRuleName(rule)
+  normalized := normalizeBuiltinRuleName(rule)
   if _, ok := s.rules[normalized]; ok {
     return true
   }
@@ -246,19 +246,15 @@ func (r lintDirectiveRules) matches(rule string) bool {
   if r.all {
     return rule != unicornNoAbusiveEslintDisableRule
   }
-  _, ok := r.rules[normalizeDirectiveRuleName(rule)]
+  _, ok := r.rules[normalizeBuiltinRuleName(rule)]
   return ok
 }
 
-// parseLintDirectiveComment strips comment delimiters from `raw` and
-// delegates to parseLintDirectiveLine. Returns (zero, false) when the
-// comment does not contain a recognized directive marker.
+// parseLintDirectiveComment reads the directive of one comment with its
+// delimiters. Returns (zero, false) when the comment does not contain a
+// recognized directive marker.
 func parseLintDirectiveComment(raw string) (lintDirective, bool) {
-  text := stripCommentDelimiters(raw)
-  if directive, ok := parseLintDirectiveLine(text); ok {
-    return directive, true
-  }
-  return lintDirective{}, false
+  return parseLintDirectiveLine(stripCommentDelimiters(raw))
 }
 
 // stripCommentDelimiters removes `//` and `/* … */` syntax from `raw` and
@@ -345,7 +341,7 @@ func parseDirectivePayload(payload string) parsedDirectivePayload {
     if strings.HasPrefix(field, "--") {
       break
     }
-    name := normalizeDirectiveRuleName(field)
+    name := normalizeBuiltinRuleName(field)
     if name != "" {
       rules[name] = struct{}{}
       ruleList = append(ruleList, name)
@@ -358,10 +354,4 @@ func parseDirectivePayload(payload string) parsedDirectivePayload {
     rules:    lintDirectiveRules{rules: rules},
     ruleList: ruleList,
   }
-}
-
-// normalizeDirectiveRuleName strips common ESLint namespace prefixes while
-// preserving the kebab/slash rule IDs diagnostics use.
-func normalizeDirectiveRuleName(name string) string {
-  return normalizeBuiltinRuleName(name)
 }

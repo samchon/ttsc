@@ -337,13 +337,9 @@ func loadSharingProgram(files ParsedFiles, cwd, tsconfig string, options loadPro
   return prog, diagnostics, err
 }
 
-// parseSubcommandFlags parses the shared flag set used by the `check`,
+// parseSubcommandFlagsWithIO parses the shared flag set used by the `check`,
 // `build`, and `fix`/`format` subcommands. Unknown flags are silently
 // stripped by `filterKnownFlags` before the standard FlagSet sees them.
-func parseSubcommandFlags(name string, args []string) (*subcommandOpts, error) {
-  return parseSubcommandFlagsWithIO(name, args, os.Stdout, os.Stderr)
-}
-
 func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Writer) (*subcommandOpts, error) {
   return parseSubcommandFlagsWithDirectory(name, args, stdout, stderr, resolveCwd)
 }

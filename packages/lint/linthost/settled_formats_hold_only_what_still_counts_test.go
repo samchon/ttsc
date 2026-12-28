@@ -132,11 +132,11 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
 
   day := 24 * time.Hour
   ages := map[string]time.Duration{
-    "own":                 90 * day,
-    "used":                30*day - time.Second,
-    "unused":              30 * day,
-    ".lint-inc-writing":   time.Hour - time.Second,
-    ".lint-inc-abandoned": time.Hour,
+    "own":                     90 * day,
+    "used":                    30*day - time.Second,
+    "unused":                  30 * day,
+    ".ttsc-staging-writing":   time.Hour - time.Second,
+    ".ttsc-staging-abandoned": time.Hour,
   }
   for name, age := range ages {
     file := filepath.Join(directory, name)
@@ -168,14 +168,14 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
   if info, err := os.Stat(s.path); err != nil || !info.ModTime().Equal(now) {
     t.Errorf("the unchanged store was used at %v, %v; want %v", info, err, now)
   }
-  if got, want := left(), []string{".lint-inc-abandoned", ".lint-inc-writing", "folder", "own", "unused", "used"}; !slices.Equal(got, want) {
+  if got, want := left(), []string{".ttsc-staging-abandoned", ".ttsc-staging-writing", "folder", "own", "unused", "used"}; !slices.Equal(got, want) {
     t.Errorf("an unchanged store left %q, want %q", got, want)
   }
   if err := os.Chtimes(s.path, now.Add(-90*day), now.Add(-90*day)); err != nil {
     t.Fatal(err)
   }
   s.prune(directory, now)
-  if got, want := left(), []string{".lint-inc-writing", "folder", "own", "used"}; !slices.Equal(got, want) {
+  if got, want := left(), []string{".ttsc-staging-writing", "folder", "own", "used"}; !slices.Equal(got, want) {
     t.Errorf("the collection left %q, want %q", got, want)
   }
   abandoned := filepath.Join(directory, "unused")
@@ -187,7 +187,7 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
   }
   s.add(numbered(3))
   s.save(now)
-  if got, want := left(), []string{".lint-inc-writing", "folder", "own", "used"}; !slices.Equal(got, want) {
+  if got, want := left(), []string{".ttsc-staging-writing", "folder", "own", "used"}; !slices.Equal(got, want) {
     t.Errorf("a changed store left %q, want %q", got, want)
   }
 
