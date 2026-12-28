@@ -124,7 +124,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-set-size`](#rule-unicorn-prefer-set-size): Prefer `Set#size` over `[...set].length`.
 - [`unicorn/prefer-simple-condition-first`](#rule-unicorn-prefer-simple-condition-first): Place identifier and strict-comparison gates before complex conditions in boolean `&&` / `||` chains.
 - [`unicorn/prefer-single-call`](#rule-unicorn-prefer-single-call): Prefer a single `push`, `unshift`, `classList.add`, `classList.remove` or `importScripts` with multiple arguments.
-- [`unicorn/prefer-spread`](#rule-unicorn-prefer-spread): Prefer spread over a single-argument `Array.from`.
+- [`unicorn/prefer-spread`](#rule-unicorn-prefer-spread): Prefer `[...items]` over `Array.from()`, `concat()`, `slice()`, `toSpliced()` and `split("")`.
 - [`unicorn/prefer-string-raw`](#rule-unicorn-prefer-string-raw): Prefer `String.raw` for path literals and other strings.
 - [`unicorn/prefer-string-replace-all`](#rule-unicorn-prefer-string-replace-all): Prefer `text.replaceAll()` over `text.replace()` with a global pattern.
 - [`unicorn/prefer-string-slice`](#rule-unicorn-prefer-string-slice): Prefer `String#slice` over the deprecated `substr` / `substring`.
@@ -2145,7 +2145,15 @@ xs.push(2);
 
 ### `unicorn/prefer-spread`
 
-Prefer spread (`[...items]`) over `Array.from(items)` with one argument. `Array.from({ length: 3 })` is not reported. The type of the argument is not read, so check that it is iterable.
+Prefer the spread operator over `Array.from(items)`, `items.concat(others)`, `items.slice()`, `items.toSpliced()` and `text.split("")`. The names of the methods decide, so a string with `concat` or `slice` is reported too. These calls pass:
+
+- `Array.from({ length: 3 })`, since a spread needs an iterable value. The type of any other argument is not read, so check that it is iterable.
+- `concat` on a text, a sum, the result of `join()`, or a name such as `Buffer`.
+- `slice` on `this`, on a new typed array or buffer, and on the names `arrayBuffer`, `blob`, `buffer` and `file`.
+
+The fix writes the spread. `concat` spreads an array and adds any other value, so its fix moves the leading arguments whose kind the source shows. For an unknown one, suggestions offer each reading. `split("")` cuts a character of two code units in half, so it has a suggestion unless the text is known to hold none.
+
+The upstream rule also reports a receiver in an optional chain, as in `a?.b.concat(c)`. Here it passes, since the chain may give `undefined`, which a spread refuses.
 
 Example:
 

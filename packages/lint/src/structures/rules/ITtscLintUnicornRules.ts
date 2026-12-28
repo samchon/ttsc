@@ -1148,9 +1148,13 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-single-call"?: TtscLintRuleSetting;
 
   /**
-   * Suggest spread for single-argument `Array.from` calls. An object literal
-   * such as `{ length: 3 }` is ignored, since a spread needs an iterable value.
-   * The type of any other argument is not read, so check that it is iterable.
+   * Prefer `[...items]` over `Array.from(items)`, `items.concat(others)`,
+   * `items.slice()`, `items.toSpliced()` and `text.split("")`. The names of the
+   * methods decide, so a string with `concat` or `slice` is reported too.
+   *
+   * An object literal in `Array.from({ length: 3 })` is ignored, since a spread
+   * needs an iterable value. The type of any other argument is not read, so
+   * check that it is iterable.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-spread.md
    */

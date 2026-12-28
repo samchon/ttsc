@@ -346,5 +346,12 @@
       "`utf8`)));\" reports []",
       "reports [\"JSON.parse(a.toString())\"], want []"
     ]
+  },
+  {
+    "issue": 3784,
+    "tests": [
+      "packages/lint/linthost/unicorn_prefer_spread_agrees_with_upstream_test.go"
+    ],
+    "failures": ["unicorn/prefer-spread: expected at least one applied fix"]
   }
 ]
