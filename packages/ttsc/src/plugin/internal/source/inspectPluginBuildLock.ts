@@ -291,7 +291,11 @@ function captureLegacyPluginBuildLockFence(
 ): PluginBuildLockProtocol.LegacyPluginBuildLockFence | null {
   let legacyMtimeMs: number;
   try {
-    legacyMtimeMs = fs.statSync(lockDir).mtimeMs;
+    const standing = fs.statSync(lockDir);
+    // A file can hold no fence. Each system refuses the rename below it with a
+    // code of its own, so the refusal is not provoked (samchon/ttsc#3805).
+    if (!standing.isDirectory()) return null;
+    legacyMtimeMs = standing.mtimeMs;
   } catch (error) {
     if (PluginBuildLockProtocol.isMissingPathError(error)) return null;
     throw error;
