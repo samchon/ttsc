@@ -39,16 +39,20 @@ const FOLDERS = [
  * hear, although another pattern entered it. No other pattern enters a hidden
  * folder or a package, so such a one is still heard alone.
  *
+ * The one exception holds the first folder of a pattern that starts outside a
+ * listed project. Nothing else tells that this first folder left or was
+ * replaced.
+ *
  * 1. Fail the first build and the listing after it, for projects with different
  *    patterns. The whole project is watched, since nothing names its members.
  *    Outside it, only the folders of the patterns are open.
  * 2. Report the members of each project. The folders of its patterns and of its
- *    members are open, and no other.
+ *    members are open, and no other but the exception.
  * 3. Leave an import of a missing file in a folder that no pattern reaches. That
  *    folder is open as well then. Create the file: one build starts.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology reads a real config and opens recorded watches over real folders.
- * @evidence contracts/testing.md#independent-expectations Each row names the opened folders by hand, from what its patterns can select.
+ * @evidence contracts/testing.md#independent-expectations Each row names the opened folders by hand, from what its patterns can select and from where they start outside the project.
  * @evidence contracts/testing.md#distinguishing-cases A pattern for one folder stands alone, beside, above and below a recursive one, inside and outside the project. A watch that enters every wildcard opens too many folders, and one that never enters below such a pattern misses those of the recursive one. A folder with a dot in its name stands alone, below a recursive pattern and beside one of its own. A hidden folder and a package are named beside a recursive pattern that enters neither.
  * @evidence contracts/testing.md#execution-ownership In-process topologies over a workspace of the test with recorded subscriptions. No process and no timer starts.
  */
@@ -122,9 +126,12 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
       waiting: ["app/node_modules/pkg.js"],
     },
     {
+      // Once the project is listed, the folder that holds a base outside it is
+      // open as well: only that one tells that the base left or was replaced.
+      // For the base `shared` it is the workspace itself, which no row names.
       name: "a dotted folder outside",
       include: ["../shared/v1.0"],
-      listed: ["app", "shared/v1.0"],
+      listed: ["app", "shared", "shared/v1.0"],
       waiting: ["shared/v1.0"],
     },
     {
@@ -136,7 +143,7 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
     {
       name: "a dotted folder outside with a pattern of its own",
       include: ["../shared/v1.0", "../shared/v1.0/**/*.ts"],
-      listed: ["app", ...dotted],
+      listed: ["app", "shared", ...dotted],
       waiting: dotted,
     },
   ];
