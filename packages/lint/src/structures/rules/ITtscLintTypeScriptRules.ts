@@ -142,10 +142,8 @@ export interface ITtscLintTypeScriptRules {
   "typescript/consistent-generic-constructors"?: TtscLintRuleSetting;
 
   /**
-   * Enforce one consistent shape for object types.
-   *
-   * By default the rule prefers `interface` over `type` aliases for plain
-   * object shapes.
+   * Prefer an `interface` over a `type` alias whose whole type is an object
+   * literal type. The rule takes no option to prefer `type`.
    *
    * @reference https://typescript-eslint.io/rules/consistent-type-definitions
    */
@@ -405,8 +403,9 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-for-in-array"?: TtscLintRuleSetting;
 
   /**
-   * Hoist inline `type` modifiers on individual imports into a single top-level
-   * `import type {}`. Autofixable.
+   * Report an import whose every named specifier has an inline `type` modifier,
+   * and hoist the modifiers into one top-level `import type {}`. An import with
+   * a default binding is accepted. Autofixable.
    *
    * @reference https://typescript-eslint.io/rules/no-import-type-side-effects
    */

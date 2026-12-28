@@ -35,7 +35,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-extra-non-null-assertion`](#rule-typescript-no-extra-non-null-assertion): Reject the repeated assertions `x!!` and `x!?.y`.
 - [`typescript/no-floating-promises`](#rule-typescript-no-floating-promises): Reject discarded built-in Promises, invalid rejection-handler chains, and Promise-bearing arrays.
 - [`typescript/no-for-in-array`](#rule-typescript-no-for-in-array): Reject `for (const k in arr)` where `arr` is an array, a tuple or another list with numeric keys and a `length`, such as a typed array or a string.
-- [`typescript/no-import-type-side-effects`](#rule-typescript-no-import-type-side-effects): Hoist inline `type` modifiers on individual imports into a single top-level `import type {}`.
+- [`typescript/no-import-type-side-effects`](#rule-typescript-no-import-type-side-effects): Prefer `import type {}` when every named specifier has an inline `type` modifier.
 - [`typescript/no-inferrable-types`](#rule-typescript-no-inferrable-types): Reject explicit type annotations that TypeScript can already infer from the initializer.
 - [`typescript/no-invalid-void-type`](#rule-typescript-no-invalid-void-type): Reject `void` used as anything other than a return type or a type argument.
 - [`typescript/no-magic-numbers`](#rule-typescript-no-magic-numbers): Reject unnamed number literals in expressions, TypeScript constants and literal types aside.
@@ -45,7 +45,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-misused-spread`](#rule-typescript-no-misused-spread): Reject spread expressions whose operand is syntactically wrong for the surrounding context.
 - [`typescript/no-mixed-enums`](#rule-typescript-no-mixed-enums): Reject `enum`s that mix numeric and string members.
 - [`typescript/no-namespace`](#rule-typescript-no-namespace): Reject `namespace` and `module Foo {}` declarations in `.ts` files.
-- [`typescript/no-non-null-asserted-nullish-coalescing`](#rule-typescript-no-non-null-asserted-nullish-coalescing): Reject `x! ?? y`, the `!` collapses `null | undefined` to a non-nullish value.
+- [`typescript/no-non-null-asserted-nullish-coalescing`](#rule-typescript-no-non-null-asserted-nullish-coalescing): Reject a non-null assertion on the left operand of `??`, as in `x! ?? y`.
 - [`typescript/no-non-null-asserted-optional-chain`](#rule-typescript-no-non-null-asserted-optional-chain): Reject `x?.y!`, the non-null assertion on the result of an optional chain.
 - [`typescript/no-non-null-assertion`](#rule-typescript-no-non-null-assertion): Reject postfix `!` non-null assertions altogether.
 - [`typescript/no-redundant-type-constituents`](#rule-typescript-no-redundant-type-constituents): Reject union and intersection constituents that the type system absorbs anyway.
@@ -101,7 +101,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/consistent-indexed-object-style`](#rule-typescript-consistent-indexed-object-style): Prefer `Record<K, V>` over a type with a single index signature.
 - [`typescript/consistent-type-assertions`](#rule-typescript-consistent-type-assertions): Prefer the `as` form of type assertions over the angle-bracket form `<T>expr`.
 - [`typescript/consistent-generic-constructors`](#rule-typescript-consistent-generic-constructors): Reject generic arguments that both the annotation and the constructor of a variable spell.
-- [`typescript/consistent-type-definitions`](#rule-typescript-consistent-type-definitions): Enforce one consistent shape for object types.
+- [`typescript/consistent-type-definitions`](#rule-typescript-consistent-type-definitions): Prefer an `interface` over a `type` alias of an object literal type.
 - [`typescript/consistent-type-exports`](#rule-typescript-consistent-type-exports): Require exports of types to use `export type { ... }` instead of the value form `export { ... }`.
 - [`typescript/consistent-type-imports`](#rule-typescript-consistent-type-imports): Require imports that only reference types to use `import type {}`.
 - [`typescript/sort-type-constituents`](#rule-typescript-sort-type-constituents): Require union and intersection type constituents to be listed in a canonical order.
@@ -316,9 +316,7 @@ const a: Map<string, number> = new Map<string, number>();
 
 ### `typescript/consistent-type-definitions`
 
-Enforce one consistent shape for object types.
-
-By default the rule prefers `interface` over `type` aliases for plain object shapes.
+Prefer an `interface` over a `type` alias whose whole type is an object literal type. The rule takes no option to prefer `type`.
 
 Example:
 
@@ -721,7 +719,7 @@ for (const key in numbers) {
 
 ### `typescript/no-import-type-side-effects`
 
-Hoist inline `type` modifiers on individual imports into a single top-level `import type {}`. Autofixable.
+Report an import whose every named specifier has an inline `type` modifier, and hoist the modifiers into one top-level `import type {}`. An import with a default binding is accepted. Autofixable.
 
 Example:
 
@@ -916,7 +914,7 @@ namespace Foo {
 
 ### `typescript/no-non-null-asserted-nullish-coalescing`
 
-Reject `x! ?? y`, the `!` collapses `null | undefined` to a non-nullish value, so the `??` branch is unreachable.
+Reject a non-null assertion on the left operand of `??`, as in `x! ?? y`. The assertion changes static checking but inserts no runtime guard, so the fallback can still execute.
 
 Example:
 
