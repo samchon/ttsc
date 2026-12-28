@@ -22,10 +22,12 @@ import {
  * 3. Let a process that had answered die under a request, in each way a death is
  *    noticed. The same request is answered by a successor.
  * 4. Let the successor die too: one error, and a later request is answered.
+ * 5. Close the session while a request waits for a dead process to be joined. Let
+ *    a dead process answer the request of its successor.
  *
  * @evidence contracts/testing.md#behavioral-verification The real session state opens, retires and replaces recorded ports; the settled requests, the opened ports and the outcome of close are read.
  * @evidence contracts/testing.md#independent-expectations Exit coordinates, messages and port counts are literals. A joined process holds nothing, so its end cannot concern another request; two starts for one request is the written limit.
- * @evidence contracts/testing.md#distinguishing-cases A joined end contrasts with a refused join, a first request with one after an answer, and one death with two. A peer that answers wrongly is not dead and belongs to the replacement case.
+ * @evidence contracts/testing.md#distinguishing-cases A joined end contrasts with a refused join, a first request with one after an answer, and one death with two. A closed session starts no successor, and a late answer of the dead process settles nothing. A peer that answers wrongly is not dead and belongs to the replacement case.
  * @evidence contracts/testing.md#execution-ownership Recorded ports and typed envelopes in this process; no program is started and every session is closed.
  */
 export async function test_ttscgraph_exited_native_child_restarts_session(): Promise<void> {
@@ -141,6 +143,49 @@ export async function test_ttscgraph_exited_native_child_restarts_session(): Pro
         await session.close();
       }
     });
+
+  await scene("a close during the join", async () => {
+    let release!: () => void;
+    const { session, ports } = sessionState(
+      new Promise<void>((resolve) => (release = resolve)),
+    );
+    const active = session.graph();
+    void active.catch(() => undefined);
+    (await admitted(ports)).events.exit(1, null);
+    await assert.rejects(active);
+    const waiting = session.graph();
+    void waiting.catch(() => undefined);
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    const closing = session.close();
+    release();
+    await assert.rejects(waiting, {
+      message: "@ttsc/graph: native session is closed",
+    });
+    await closing;
+    assert.equal(ports.length, 1, "a closed session started a successor");
+  });
+
+  await scene("an answer after death", async () => {
+    const { session, ports } = sessionState();
+    try {
+      const active = session.graph();
+      void active.catch(() => undefined);
+      const dead = await admitted(ports);
+      dead.events.exit(1, null);
+      await assert.rejects(active);
+      let settled = false;
+      const next = session.graph().finally(() => (settled = true));
+      const successor = await admitted(ports);
+      const id = Number(successor.writes.at(-1)!.id);
+      session.receive(dead.peer, emptyResponse(id));
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+      assert.equal(settled, false, "a dead process answered");
+      answer(session, successor);
+      assert.deepEqual((await next).nodes, []);
+    } finally {
+      await session.close();
+    }
+  });
   if (failures.length > 0)
     throw new AggregateError(failures, "native death recovery failed");
 }

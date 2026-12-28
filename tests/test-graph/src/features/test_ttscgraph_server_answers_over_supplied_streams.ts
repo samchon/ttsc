@@ -28,13 +28,14 @@ import {
  *    every other question or every one, one that refuses the project and an
  *    installation without a producer.
  * 3. Ping and list the tool while a question waits for a plugin's cold build, then
- *    finish the build, or end the input before it finished.
+ *    finish the build, or end the input before it finished. Ask a question that
+ *    the server reads only after its input ended.
  * 4. Let the server fail before it serves: the process ends at once with status 1
  *    and the reason, so its client is not left waiting.
  *
  * @evidence contracts/testing.md#behavioral-verification The default launcher command serves the real MCP SDK transport and tool over supplied streams; the JSON-RPC answers, started programs, status and diagnostics are read.
  * @evidence contracts/testing.md#independent-expectations The requests follow the MCP specification, and the declaration asked for is written in the shared contract's project and present in the server's recorded answer.
- * @evidence contracts/testing.md#distinguishing-cases Requests that need no graph contrast with ones that do; a clean end leaves no status, a failed one leaves 1, and a refused or uninstalled producer fails the call and not the server. A build that finishes answers its question, and one the end of the input stops starts no session.
+ * @evidence contracts/testing.md#distinguishing-cases Requests that need no graph contrast with ones that do; a clean end leaves no status, a failed one leaves 1, and a refused or uninstalled producer fails the call and not the server. A build that finishes answers its question, and one the end of the input stops starts no session. Neither does one that is read after that end.
  * @evidence contracts/testing.md#execution-ownership Streams, programs and the controller typia generates are supplied, so nothing is started and no transform is needed; each server's input is ended and its session joined.
  */
 export async function test_ttscgraph_server_answers_over_supplied_streams(): Promise<void> {
@@ -257,6 +258,15 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
         outcome,
       );
     }
+
+    const late = serve([initial]);
+    assert.deepEqual(await late.request("ping", {}), {});
+    const asked = late.call("details", model);
+    late.input.emit("end");
+    const refused = await asked;
+    assert.equal(refused.isError, true);
+    assert.match(JSON.stringify(refused), /server is closed/u);
+    assert.deepEqual([late.supplied.started, late.supplied.statuses], [[], []]);
 
     // 4. A server that cannot be built ends its process with the reason.
     const broken = serve([], undefined, undefined, undefined, () => {

@@ -67,10 +67,11 @@ const assertProjection = (
  * 2. Exercise single-file, repeated-file, nested, POSIX, drive, and UNC paths.
  * 3. Assert all three reducers retain IDs, files and links, then check the
  *    reducers' git-ignored drop counts.
+ * 4. Keep an external package outside of the root, and require its package path.
  *
  * @evidence contracts/testing.md#behavioral-verification All three authored reducers preserve literal file/id projections, distinct identities and links. Each reducer additionally drops the git-ignored generated node, reporting a drop count of one and keeping the authored node with its self edge.
  * @evidence contracts/testing.md#independent-expectations Legacy rerooting retains filenames and current relative spelling; literal fixture projections independently specify POSIX, drive and UNC expectations.
- * @evidence contracts/testing.md#distinguishing-cases Single, repeated and nested files, disjoint/case-distinct roots, drive/UNC paths, relative paths and generated nodes distinguish projection and filter policies.
+ * @evidence contracts/testing.md#distinguishing-cases Single, repeated and nested files, disjoint/case-distinct roots, a package outside of the root, drive/UNC paths, relative paths and generated nodes distinguish projection and filter policies.
  * @evidence contracts/testing.md#execution-ownership The named exported src/features entry calls authored operations through the unit loader; fixtures are in-memory and no installed artifact, native build or product process is needed.
  */
 export async function test_ttscgraph_viewer_reducers_preserve_legacy_absolute_filenames(): Promise<void> {
@@ -144,6 +145,11 @@ export async function test_ttscgraph_viewer_reducers_preserve_legacy_absolute_fi
       expected: ["/work/src/alpha.ts", "/Work/src/nested/beta.ts"],
     },
     {
+      name: "files on three Windows drives",
+      files: ["C:/a/x.ts", "D:/b/y.ts", "E:/c/z.ts"],
+      expected: ["C:/a/x.ts", "D:/b/y.ts", "E:/c/z.ts"],
+    },
+    {
       name: "current project-relative paths",
       files: ["src/alpha.ts", "src/nested/beta.ts"],
       expected: ["src/alpha.ts", "src/nested/beta.ts"],
@@ -213,6 +219,42 @@ export async function test_ttscgraph_viewer_reducers_preserve_legacy_absolute_fi
       result.links?.map(({ source, target }) => [source, target]),
       [["authored.ts#authored:function", "authored.ts#authored:function"]],
       `${reducer.name} retains the authored self-edge`,
+    );
+  }
+
+  const installed = "/elsewhere/node_modules/zod/index.d.ts";
+  const externalDump: ViewerRawDump = {
+    project: "external",
+    nodes: [
+      policyDump.nodes[0]!,
+      {
+        id: `${installed}#string:function`,
+        name: "string",
+        kind: "function",
+        file: installed,
+        external: true,
+      },
+    ],
+    edges: [
+      {
+        from: `${authored}#authored:function`,
+        to: `${installed}#string:function`,
+        kind: "calls",
+      },
+    ],
+  };
+  for (const reducer of reducers) {
+    const result = reducer.reduce(externalDump, { keepExternal: true });
+    assert.deepEqual(
+      result.nodes.map(({ id, file }) => [id, file]),
+      [
+        ["authored.ts#authored:function", "authored.ts"],
+        [
+          "node_modules/zod/index.d.ts#string:function",
+          "node_modules/zod/index.d.ts",
+        ],
+      ],
+      `${reducer.name} names a package by its own path`,
     );
   }
 }

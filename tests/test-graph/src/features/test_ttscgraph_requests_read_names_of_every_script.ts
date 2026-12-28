@@ -25,6 +25,8 @@ import { createSceneGraph } from "../internal/resolverGraph";
  * 5. Ask with a word directly behind or before an ASCII name and one of another
  *    script: every request answers as for the name alone. A sentence without a
  *    space after its period mentions nothing.
+ * 6. Mention a member of three parts, a name no declaration has and a declared
+ *    member behind an undeclared owner, each with a particle.
  *
  * @evidence contracts/testing.md#behavioral-verification The real splitter and the three real requests answer over the real memory index; words, hits, scores, mentions and the leading flow are compared.
  * @evidence contracts/testing.md#independent-expectations Words and names are authored by hand, and both scores are those the ASCII names of the lookup unit have.
@@ -182,4 +184,25 @@ export function test_ttscgraph_requests_read_names_of_every_script(): void {
     }).result.mentions,
     [],
   );
+
+  // 6.
+  const nested = createSceneGraph({
+    nodes: [
+      "src/shop.ts#Shop.Order.cancel:method",
+      "src/order.ts#주문.취소:method",
+    ],
+  });
+  for (const [query, handle, name] of [
+    ["Shop.Order.cancel을 찾아줘", "Shop.Order.cancel", "Shop.Order.cancel"],
+    ["gone.away를 찾아줘", "gone.away", undefined],
+    ["주문서.취소를 찾아줘", "주문서.취소", "주문.취소"],
+  ] as const)
+    assert.deepEqual(
+      runEntrypoints(nested, {
+        type: "entrypoints",
+        query,
+      }).result.mentions.map((mention) => [mention.handle, mention.node?.name]),
+      [[handle, name]],
+      query,
+    );
 }

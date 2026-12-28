@@ -112,6 +112,10 @@ export function suppliedGraphHost(supplied: {
   plugins?: () => readonly ITtscCapabilityPlugin[];
   /** Work a resident discovery waits for, such as a plugin's cold build. */
   building?: (signal: AbortSignal | undefined) => Promise<void>;
+  /** Whether a proof the resolver gave still stands; none does by default. */
+  current?: () => boolean;
+  /** Work the release of a proof waits for. */
+  releasing?: () => Promise<void>;
   /** Work the resolver's close waits for. */
   closing?: () => Promise<void>;
 }) {
@@ -176,9 +180,10 @@ export function suppliedGraphHost(supplied: {
         return {
           status: "resolved",
           plugins: plugins(),
-          isCurrent: async () => false,
+          isCurrent: async () => supplied.current?.() ?? false,
           release: async () => {
             released.proofs++;
+            await supplied.releasing?.();
           },
         };
       },

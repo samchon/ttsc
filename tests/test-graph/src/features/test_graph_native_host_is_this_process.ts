@@ -30,7 +30,8 @@ import { SuppliedChild } from "./internal/suppliedGraphHost";
  *    and cannot start, leave a task for the exit, write to each stream, record
  *    a status and exit.
  * 4. Repeat every start without an observer, with one, and with one that cannot
- *    write.
+ *    write. Observe a start whose event exceeds the limit of one event, and
+ *    start nothing over the process's own edge.
  *
  * @evidence contracts/testing.md#behavioral-verification The production host and its process observer run over a supplied edge, down to the two calls that start a program.
  * @evidence contracts/testing.md#independent-expectations Node's process object, the page in the package's source, the timer order and the supplied objects themselves state each expected value.
@@ -46,6 +47,10 @@ export async function test_graph_native_host_is_this_process(): Promise<void> {
   assert.equal(native.stdout, process.stdout);
   assert.ok(fs.existsSync(path.join(native.viewer, "index.html")));
   assert.equal(native.discover, resolveCapabilityPluginResolution);
+  // Node refuses a program without a name before it starts one.
+  assert.throws(() => native.spawn("", [], {}), {
+    code: "ERR_INVALID_ARG_VALUE",
+  });
   const [first, second] = [native.resolver(), native.resolver()];
   assert.ok(first instanceof CapabilityPluginResolver);
   assert.notEqual(first, second);
@@ -99,6 +104,27 @@ export async function test_graph_native_host_is_this_process(): Promise<void> {
       ...["process-attempt", "process-result"],
       ...["process-attempt", "process-result"],
     ]);
+
+    // An event of more than 64 MiB is left out and noted, and the program runs.
+    const excess = path.join(project, "excess");
+    fs.mkdirSync(excess);
+    const result = { pid: 7, status: 0, signal: null };
+    const { spawnSync: observed } = GraphProcessTrace.over({
+      spawn: undefined!,
+      spawnSync: (() => result) as unknown as typeof spawnSync,
+      root: () => excess,
+    });
+    assert.equal(observed("producer", ["a".repeat(64 * 1024 * 1024)]), result);
+    const [kept, noted, ...others] = fs.readdirSync(excess).sort();
+    assert.deepEqual([noted, others], [`${kept}.integrity`, []]);
+    assert.deepEqual(
+      fs
+        .readFileSync(path.join(excess, kept!), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).event),
+      ["process-result"],
+    );
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
   }

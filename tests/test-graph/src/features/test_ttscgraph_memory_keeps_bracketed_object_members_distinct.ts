@@ -12,7 +12,8 @@ import {
  *    empty/escaped keys, a bracket-text collision and namespace/class
  *    controls.
  * 2. Build memory from those producer coordinates.
- * 3. Require each member's actual lexical owner and distinct identity.
+ * 3. Require each member's actual lexical owner and distinct identity, and the
+ *    file for a member whose name has no opening bracket.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphMemory.from must preserve separate dotted-literal and nested method IDs and connect JSON-bracketed keys to the exact owner, including escaped Unicode and quotes.
  * @evidence contracts/testing.md#independent-expectations Literal authored simple names, qualified names and expected owner IDs encode the intended lexical tree independently of ownerKey's decoding.
@@ -34,6 +35,7 @@ export function test_ttscgraph_memory_keeps_bracketed_object_members_distinct():
     ['Names.api["["]', "[", "method", "Names.api"],
     ["Control", "Control", "class", undefined],
     ['Control.a[""]', 'a[""]', "method", "Control"],
+    ['Control."x"]', "x", "method", "file"],
   ] as const;
   const nodes: ResolverGraphNode[] = rows.map(
     ([qualifiedName, name, kind]) => ({
@@ -46,7 +48,7 @@ export function test_ttscgraph_memory_keeps_bracketed_object_members_distinct():
     }),
   );
   const graph = createSyntheticGraph(nodes);
-  assert.equal(graph.nodes.filter((node) => node.kind === "method").length, 8);
+  assert.equal(graph.nodes.filter((node) => node.kind === "method").length, 9);
   for (const [qualified, , kind, owner] of rows) {
     if (owner === undefined) continue;
     const id = `src/object.ts#${qualified}:${kind}`;
@@ -55,7 +57,11 @@ export function test_ttscgraph_memory_keeps_bracketed_object_members_distinct():
         .incoming(id)
         .filter((edge) => edge.kind === "contains")
         .map((edge) => edge.from),
-      [`src/object.ts#${owner}:${owner === "Control" ? "class" : "variable"}`],
+      [
+        owner === "file"
+          ? "src/object.ts"
+          : `src/object.ts#${owner}:${owner === "Control" ? "class" : "variable"}`,
+      ],
     );
   }
 }

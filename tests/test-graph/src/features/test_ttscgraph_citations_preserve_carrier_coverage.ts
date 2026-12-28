@@ -12,6 +12,7 @@ import {
  * 1. Index authored declarations with same-file citations, prose and bare tags.
  * 2. Look up exact addresses, Unicode, URL, operation, prose and symbol names.
  * 3. Compare complete and explicitly limited results and request tag details.
+ * 4. Look up a section that cites another address: it leads without its tag.
  *
  * @evidence contracts/testing.md#behavioral-verification The real application and graph memory select, rank, limit and project citation hits from independently authored declarations.
  * @evidence contracts/testing.md#independent-expectations Exact address text, five carrier names and their tags come from the authored fixture. The three-result bound must report truncation. The 52 broad carriers exceed the documented maximum of 50 by two.
@@ -69,6 +70,14 @@ export async function test_ttscgraph_citations_preserve_carrier_coverage(): Prom
         evidence(`${operation} Owns the coupon handler.`),
       ]),
       declaration("salePolicy"),
+      {
+        id: "docs/index.md#sales",
+        kind: "markdown_section",
+        name: "Sales",
+        file: "docs/index.md",
+        external: false,
+        docTags: [evidence("docs/pricing.md#other Read this first.")],
+      },
       ...Array.from({ length: 52 }, (_, index) =>
         declaration(`broad${index}`, [evidence(`${broad} Implements a part.`)]),
       ),
@@ -136,6 +145,10 @@ export async function test_ttscgraph_citations_preserve_carrier_coverage(): Prom
     details.nodes.find(({ name }) => name === "bareTag")?.docTags,
     [{ name: "review" }],
   );
+
+  // The tag of a hit says why it is there, and this one cites something else.
+  const [section] = (await lookup("docs/index.md#sales")).hits;
+  assert.deepEqual([section?.name, section?.docTags], ["Sales", undefined]);
 
   const all = await lookup(roster);
   assert.deepEqual(
