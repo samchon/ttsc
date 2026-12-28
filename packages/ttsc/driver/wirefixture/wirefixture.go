@@ -16,7 +16,7 @@ import (
 
 // Compare reports how the Go type of target, a pointer, differs from the
 // message name recorded in file. omit names members of the message that another
-// writer adds.
+// writer adds. A dot leads to a member of a member, as in telemetry.checkedFiles.
 //
 // The message must decode without an unknown member, set every member the type
 // can write at least once, and encode back to itself. A member renamed, added
@@ -35,7 +35,7 @@ func Compare(file, name string, target any, omit ...string) error {
   if err != nil {
     return err
   }
-  var messages map[string]map[string]json.RawMessage
+  var messages map[string]map[string]any
   if err := json.Unmarshal(text, &messages); err != nil {
     return err
   }
@@ -44,10 +44,15 @@ func Compare(file, name string, target any, omit ...string) error {
     return fmt.Errorf("%s records no message %q", file, name)
   }
   for _, member := range omit {
-    if _, ok := message[member]; !ok {
+    owner, path := message, strings.Split(member, ".")
+    last := len(path) - 1
+    for _, holder := range path[:last] {
+      owner, _ = owner[holder].(map[string]any)
+    }
+    if _, ok := owner[path[last]]; !ok {
       return fmt.Errorf("%s has no member %q to leave out", name, member)
     }
-    delete(message, member)
+    delete(owner, path[last])
   }
   // The members were read from JSON, so they are written back without an error.
   recorded, _ := json.Marshal(message)
