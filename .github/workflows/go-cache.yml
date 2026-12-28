@@ -109,9 +109,12 @@ jobs:
       - run: pnpm run test:go
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner != 'ubuntu-24.04-arm' }}
         continue-on-error: true
+        # The limits of test.yml: a test that hangs must not cost the snapshot.
+        timeout-minutes: 30
       - run: pnpm run test:go:race
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
         continue-on-error: true
+        timeout-minutes: 30
         env:
           CGO_ENABLED: "1"
       # The units compile their sources into a store that test.yml restores by
@@ -120,6 +123,7 @@ jobs:
         id: units
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.platform != '' }}
         continue-on-error: true
+        timeout-minutes: 30
       - uses: actions/cache/save@v6
         if: ${{ steps.units.outcome == 'success' || steps.units.outcome == 'failure' }}
         with:
@@ -132,8 +136,10 @@ jobs:
       - run: npm install --global yarn
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
       - uses: ./.github/actions/run-test-boundaries
+        id: compatibility
         if: ${{ steps.go-objects.outputs.hit != 'true' && (matrix.runner == 'windows-2025' || matrix.runner == 'ubuntu-latest') }}
         continue-on-error: true
+        timeout-minutes: 40
         with:
           cell: ${{ matrix.runner == 'windows-2025' && 'win32-x64' || 'linux-x64-typescript-7.1' }}
           node: 24.x
@@ -141,6 +147,12 @@ jobs:
           TTSC_CI_HEAD: ${{ github.sha }}
           TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
           TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
+      - name: Preserve boundary receipts and diagnostics
+        # A cancelled or stopped run is often one that hung.
+        if: ${{ always() && contains(fromJSON('["success", "failure", "cancelled"]'), steps.compatibility.outcome) }}
+        uses: ./.github/actions/preserve-test-boundaries
+        with:
+          cell: ${{ matrix.runner == 'windows-2025' && 'win32-x64' || 'linux-x64-typescript-7.1' }}
       - uses: actions/cache/save@v6
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
         with:
