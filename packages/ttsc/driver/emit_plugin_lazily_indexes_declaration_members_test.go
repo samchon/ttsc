@@ -97,6 +97,14 @@ func TestEmitPluginLazilyIndexesDeclarationMembers(t *testing.T) {
     t.Errorf("a declaration file outside the Program was indexed: %d files", len(other.indexedDecls))
   }
 
+  var none *originalMemberIndex
+  if none.contains(tsMember) || index.contains(nil) {
+    t.Error("a missing index or node named an original member")
+  }
+  if sources := newOriginalMemberIndex([]*shimast.SourceFile{tsFile}); sources.contains(dtsMember) || !sources.contains(tsMember) {
+    t.Error("an index without declaration files must know its own sources alone")
+  }
+
   ec := shimprinter.NewEmitContext()
   synthetic := ec.Factory.NewPropertyAccessExpression(
     ec.Factory.NewIdentifier("Foo"),
