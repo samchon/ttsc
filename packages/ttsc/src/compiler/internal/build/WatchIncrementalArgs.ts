@@ -46,7 +46,7 @@ export namespace WatchIncrementalArgs {
       RunBuildOptions,
       "isolateOutputsTo" | "privateOutputDestinations"
     >,
-    effective: ((name: string, aliases?: readonly string[]) => unknown) | null,
+    effective: ((name: string) => unknown) | null,
     buildInfoFile: string | (() => string | undefined) | undefined,
   ): string[] {
     if (buildInfoFile === undefined || effective === null) return [];

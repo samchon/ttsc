@@ -298,8 +298,7 @@ function cancelledError(signal: AbortSignal): Error {
 }
 
 function abortDetail(signal: AbortSignal): string {
-  const reason = signal.reason;
-  if (reason === undefined) return "";
+  const reason: unknown = signal.reason;
   try {
     return `: ${reason instanceof Error ? reason.message : String(reason)}`;
   } catch {

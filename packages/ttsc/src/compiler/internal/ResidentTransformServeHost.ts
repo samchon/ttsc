@@ -86,9 +86,10 @@ export class ResidentTransformServeHost {
       stream?.on("end", ended);
       stream?.on("close", ended);
       stream?.on("data", (chunk: Buffer) => {
-        if (this.pending === undefined) return;
-        this.pending[name].push(chunk);
-        this.settle();
+        const { pending } = this;
+        if (pending === undefined) return;
+        pending[name].push(chunk);
+        this.settle(pending);
       });
     }
     if (
@@ -201,9 +202,7 @@ export class ResidentTransformServeHost {
   }
 
   /** Resolve the pending generation once both of its frames arrived. */
-  private settle(): void {
-    const pending = this.pending;
-    if (pending === undefined) return;
+  private settle(pending: NonNullable<typeof this.pending>): void {
     if (!pending.stdout.found || !pending.stderr.found) return;
     const [markerAt, lineEnd] = pending.stdout.positions as [number, number];
     const errorEnd = pending.stderr.positions[0]!;

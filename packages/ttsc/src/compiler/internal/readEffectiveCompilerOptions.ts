@@ -66,7 +66,7 @@ import { spawnNative } from "./spawnNative";
  * @evidence contracts/common.md#clear-and-simple-design One returned reader exposes effective values to rootDir, runtime-profile and display consumers. Shared observed tokenization owns safe inspection admission, while native showConfig remains authoritative for response expansion and option values.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable safety inspection or rejected response arguments yield null instead of fabricated effective values; shared generated occurrence metadata determines option arity and boolean assignment, while the separate conservative response tokenizer does not replace native validation.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain precedence, response-file ownership, path bases and the null outcome before acknowledgment tags following documentation guidance.
- * @evidence contracts/performance.md#efficient-algorithms Visible arguments are projected once without requesting a child environment. Response mode also observes, decodes and hashes expanded response bytes and reprojects them before requesting the environment once. Complete capture, JSON parsing, binary selection and native launch costs remain part of this operation. Each query performs option-name and alias normalization and lookups. Config enum normalization adds value-text costs.
+ * @evidence contracts/performance.md#efficient-algorithms Visible arguments are projected once without requesting a child environment. Response mode also observes, decodes and hashes expanded response bytes and reprojects them before requesting the environment once. Complete capture, JSON parsing, binary selection and native launch costs remain part of this operation. Each query normalizes one option name and looks it up. Config enum normalization adds value-text costs.
  * @evidence contracts/performance.md#reuse-equivalent-work One invocation shares the argument projection or compiler-expanded result across option queries. A new invocation creates a reader because config and response-file state may change; with a store it takes the compiler's earlier answer for equal content.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources The returned closure retains the compiler-options reference, assignment Map and optional shown record until its caller discards it; they are not a deep snapshot of mutable configuration. The invocation owns no historical reader cache. Response inspection and spawnNative own synchronous observation/capture cleanup attempts; child duration and expanded/captured bytes have no ceiling supplied here.
@@ -80,7 +80,7 @@ export function readEffectiveCompilerOptions(
   environment?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv),
   compilerArgsCwd: string = project.root,
   records?: () => PluginContentIdentities.Store | undefined,
-): ((name: string, aliases?: readonly string[]) => unknown) | null {
+): ((name: string) => unknown) | null {
   const projected = readCompilerOptionValues(passthrough);
   let assignments = projected.values;
   let shown: Record<string, unknown> | undefined;
@@ -163,12 +163,8 @@ export function readEffectiveCompilerOptions(
     }
   }
   const compilerOptions = project.compilerOptions as Record<string, unknown>;
-  return (name, aliases = []) => {
-    const spec =
-      COMPILER_OPTIONS.get(name.toLowerCase()) ??
-      aliases
-        .map((alias) => COMPILER_OPTIONS.get(alias.toLowerCase()))
-        .find((candidate) => candidate !== undefined);
+  return (name) => {
+    const spec = COMPILER_OPTIONS.get(name.toLowerCase());
     const canonical = spec?.name ?? name;
     if (shown !== undefined) {
       if (Object.prototype.hasOwnProperty.call(shown, canonical)) {
