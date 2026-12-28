@@ -19,6 +19,8 @@ import (
 //  1. Give the dispatcher the arguments of each row under two package names.
 //  2. Require the status, the whole output and the start of the report, which
 //     is all of it when the row ends it with a line break.
+//  3. Ask a program that has no stamped version for it, as those that ttsc
+//     compiles from their sources.
 //
 // @evidence contracts/testing.md#behavioral-verification The dispatcher of all standalone utility hosts runs with the real build, transform and check behind it.
 // @evidence contracts/testing.md#independent-expectations Each status and report is an authored literal of the command contract.
@@ -64,5 +66,10 @@ func TestUtilityCommandAnswersWhatItCannotRun(t *testing.T) {
         t.Errorf("%s %q: status %d, output %q, report %q; want %d, %q, %q", name, row.args, status, &output, &report, row.status, wantOutput, wantReport)
       }
     }
+  }
+
+  var output, report bytes.Buffer
+  if status := utility.RunCommandWithIO("NAME", "", []string{"version"}, &output, &report); status != 0 || output.String() != "NAME dev\n" || report.Len() != 0 {
+    t.Errorf("a program without a stamped version answers %d, %q, %q", status, &output, &report)
   }
 }

@@ -33,7 +33,7 @@ func linkDirectory(t *testing.T, target, link string) {
 func runPlugin(t *testing.T, args ...string) (int, string, string) {
   t.Helper()
   var stdout, stderr bytes.Buffer
-  code := utility.RunCommandWithIO("@ttsc/banner", "0.0.1", args, &stdout, &stderr)
+  code := utility.RunCommandWithIO("@ttsc/banner", "", args, &stdout, &stderr)
   return code, stdout.String(), stderr.String()
 }
 

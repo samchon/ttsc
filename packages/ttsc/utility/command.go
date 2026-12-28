@@ -10,7 +10,11 @@ import (
 // are borrowed non-nil writers; build, transform and check retain their existing
 // host flags, project loading, plugin registration and command status policies.
 //
-// Metadata aliases use only the first argument and do not load a project.
+// Metadata aliases use only the first argument and do not load a project. A
+// program that ttsc compiles from its sources on the machine of the user has no
+// stamped version. It passes an empty one, and the metadata says dev instead of
+// a number that no release has.
+//
 // Empty argv and unknown first arguments return usage status 2. Metadata and
 // usage writes retain the entrypoints' existing unchecked write-error behavior.
 //
@@ -33,6 +37,9 @@ func RunCommandWithIO(packageName, version string, args []string, stdout, stderr
   }
   switch args[0] {
   case "-v", "--version", "version":
+    if version == "" {
+      version = "dev"
+    }
     fmt.Fprintf(stdout, "%s %s\n", packageName, version)
     return 0
   case "build":

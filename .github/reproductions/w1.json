@@ -97,5 +97,12 @@
       "tests/test-lint/src/features/config/test_a_stored_lint_config_is_refused_under_another_variable.ts"
     ],
     "failures": ["the first value of the variable answers for the second"]
+  },
+  {
+    "issue": 3920,
+    "tests": [
+      "packages/ttsc/test/utility/command_answers_what_it_cannot_run_test.go"
+    ],
+    "failures": ["a program without a stamped version answers"]
   }
 ]

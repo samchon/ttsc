@@ -24,7 +24,7 @@ func runPlugin(t *testing.T, args ...string) (int, string, string) {
   t.Helper()
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
   var stdout, stderr bytes.Buffer
-  code := utility.RunCommandWithIO("@ttsc/strip", "0.0.1", args, &stdout, &stderr)
+  code := utility.RunCommandWithIO("@ttsc/strip", "", args, &stdout, &stderr)
   return code, stdout.String(), stderr.String()
 }
 

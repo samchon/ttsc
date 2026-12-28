@@ -7,10 +7,9 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
-const version = "0.0.1"
-
 // main runs this standalone plugin and exits with its command status. The
-// linked registration remains in init.
+// linked registration remains in init. ttsc compiles this program on the machine
+// of the user, and nothing stamps a version, so it names none.
 //
 // These review grounds cover this private operation and its actual callees.
 // Go Evidence does not admit private declaration acknowledgment tags.
@@ -21,5 +20,5 @@ const version = "0.0.1"
 // Common: Meaningful documentation: The native comment names the exit status and the unchanged linked registration separately from these native review grounds.
 // Portability: OS-neutral implementation: Go's os package supplies native argv, streams and process exit semantics without a shell or path reconstruction.
 func main() {
-  os.Exit(utility.RunCommandWithIO("@ttsc/banner", version, os.Args[1:], os.Stdout, os.Stderr))
+  os.Exit(utility.RunCommandWithIO("@ttsc/banner", "", os.Args[1:], os.Stdout, os.Stderr))
 }
