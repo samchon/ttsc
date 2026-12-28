@@ -11,6 +11,7 @@ import (
 // lineSplitter collects the breaks of one node that keeps its tokens. The new
 // lines hang from the line that holds the node's first byte.
 type lineSplitter struct {
+  layouts    *lineLayouts
   ctx        *Context
   src        string
   columns    *lineColumns
@@ -22,11 +23,85 @@ type lineSplitter struct {
   edits                 []TextEdit
 }
 
-func newLineSplitter(ctx *Context, start, end int, opts PrintOptions) *lineSplitter {
-  return &lineSplitter{
-    ctx: ctx, src: ctx.File.Text(), columns: lineColumnsOf(ctx, opts.TabWidth),
-    start: start, end: end, width: opts.PrintWidth, tabWidth: opts.TabWidth,
+// lineLayouts keeps what one walk of a file decided about its nodes. A node waits
+// for every node around it, so asking anew for each of them would cost the square
+// of the nesting or more. Each question is answered once per node instead.
+type lineLayouts struct {
+  ctx             *Context
+  width, tabWidth int
+
+  waiting    map[*shimast.Node]bool
+  reflowed   map[*shimast.Node]bool
+  forced     map[*shimast.Node]bool
+  enclosing  map[*shimast.Node]*shimast.Node
+  patterns   map[*shimast.Node][]int
+  signatures map[*shimast.Node]*lineSplitter
+  // steps counts the nodes looked at to find the answers.
+  steps int
+}
+
+type lineLayoutsKey struct{ width, tabWidth int }
+
+// lineLayoutsOf returns the answers that the visits of one file walk share.
+func lineLayoutsOf(ctx *Context, opts PrintOptions) *lineLayouts {
+  key := lineLayoutsKey{opts.PrintWidth, opts.TabWidth}
+  if cached, ok := ctx.fileValue(key); ok {
+    return cached.(*lineLayouts)
   }
+  layouts := &lineLayouts{
+    ctx: ctx, width: opts.PrintWidth, tabWidth: opts.TabWidth,
+    waiting:    map[*shimast.Node]bool{},
+    reflowed:   map[*shimast.Node]bool{},
+    forced:     map[*shimast.Node]bool{},
+    enclosing:  map[*shimast.Node]*shimast.Node{},
+    patterns:   map[*shimast.Node][]int{},
+    signatures: map[*shimast.Node]*lineSplitter{},
+  }
+  ctx.setFileValue(key, layouts)
+  return layouts
+}
+
+// answerOnce returns the known answer for node, or finds and keeps it.
+func answerOnce[T any](l *lineLayouts, known map[*shimast.Node]T, node *shimast.Node, find func() T) T {
+  if answer, ok := known[node]; ok {
+    return answer
+  }
+  l.steps++
+  answer := find()
+  known[node] = answer
+  return answer
+}
+
+// line returns a splitter for the text from start to end.
+func (l *lineLayouts) line(start, end int) *lineSplitter {
+  return &lineSplitter{
+    layouts: l, ctx: l.ctx, src: l.ctx.File.Text(), columns: lineColumnsOf(l.ctx, l.tabWidth),
+    start: start, end: end, width: l.width, tabWidth: l.tabWidth,
+  }
+}
+
+// belowReflow is hasReflowAncestor for the nodes that the rule breaks itself.
+func (l *lineLayouts) belowReflow(node *shimast.Node) bool {
+  if node.Parent == nil {
+    return false
+  }
+  return answerOnce(l, l.reflowed, node, func() bool {
+    return isReflowKind(node.Parent.Kind) || l.belowReflow(node.Parent)
+  })
+}
+
+// spansLines reports whether a line ends between two places.
+func spansLines(file *shimast.SourceFile, from, to int) bool {
+  return lineStartOffset(file, from) != lineStartOffset(file, to)
+}
+
+// beginsLine reports whether only blanks stand in front of pos on its line.
+func beginsLine(file *shimast.SourceFile, pos int) bool {
+  src, first := file.Text(), lineStartOffset(file, pos)
+  for first < pos && (src[first] == ' ' || src[first] == '\t') {
+    first++
+  }
+  return first == pos
 }
 
 // overflows reports whether the text up to end stands on the node's first line
@@ -128,7 +203,8 @@ func (s *lineSplitter) report(node *shimast.Node) {
 // of the closing bracket. It returns nil for a node without members, and for one
 // with a member over several lines that would move and leave its inner lines
 // behind.
-func bracketBreaks(src string, node *shimast.Node) []int {
+func (l *lineLayouts) bracketBreaks(node *shimast.Node) []int {
+  src := l.ctx.File.Text()
   if node == nil || isJSDocGraft(node) {
     return nil
   }
@@ -151,8 +227,9 @@ func bracketBreaks(src string, node *shimast.Node) []int {
   }
   breaks := make([]int, 0, len(list.Nodes)+1)
   for _, member := range list.Nodes {
+    l.steps++
     first := shimscanner.SkipTrivia(src, member.Pos())
-    if !sliceContainsNewline(src, member.Pos(), first) && sliceContainsNewline(src, first, member.End()) {
+    if !spansLines(l.ctx.File, member.Pos(), first) && spansLines(l.ctx.File, first, member.End()) {
       return nil
     }
     breaks = append(breaks, member.Pos())
@@ -176,16 +253,17 @@ func opensOverLines(src string, node *shimast.Node) bool {
 
 // holdsForcedBreak reports whether Prettier prints a value over several lines at
 // any width: it holds a statement body or an object that its author broke.
-func holdsForcedBreak(src string, node *shimast.Node) bool {
+func (l *lineLayouts) holdsForcedBreak(node *shimast.Node) bool {
   if node == nil {
     return false
   }
+  l.steps++
   switch node.Kind {
   case shimast.KindObjectLiteralExpression:
-    return opensOverLines(src, node) || node.ForEachChild(func(member *shimast.Node) bool {
+    return opensOverLines(l.ctx.File.Text(), node) || node.ForEachChild(func(member *shimast.Node) bool {
       body := member.Body()
       return body != nil && isNonEmptyBlock(body) ||
-        member.Kind == shimast.KindPropertyAssignment && holdsForcedBreak(src, member.Initializer())
+        member.Kind == shimast.KindPropertyAssignment && l.holdsForcedBreak(member.Initializer())
     })
   case shimast.KindArrowFunction, shimast.KindFunctionExpression:
     body := node.Body()
@@ -194,7 +272,7 @@ func holdsForcedBreak(src string, node *shimast.Node) bool {
     shimast.KindParenthesizedExpression, shimast.KindAwaitExpression, shimast.KindNonNullExpression,
     shimast.KindAsExpression, shimast.KindSatisfiesExpression, shimast.KindPropertyAccessExpression,
     shimast.KindConditionalExpression, shimast.KindBinaryExpression:
-    return node.ForEachChild(func(child *shimast.Node) bool { return holdsForcedBreak(src, child) })
+    return node.ForEachChild(l.holdsForcedBreak)
   }
   return false
 }
@@ -264,10 +342,14 @@ func isPattern(node *shimast.Node) bool {
 // patternForcesBreak reports whether Prettier breaks a pattern at any width: an
 // object pattern does when a property holds a further pattern, unless it is the
 // parameter of a function or has a default, and what encloses it follows.
-func patternForcesBreak(pattern *shimast.Node) bool {
+func (l *lineLayouts) patternForcesBreak(pattern *shimast.Node) bool {
   if !isPattern(pattern) {
     return false
   }
+  return answerOnce(l, l.forced, pattern, func() bool { return l.findForcedPattern(pattern) })
+}
+
+func (l *lineLayouts) findForcedPattern(pattern *shimast.Node) bool {
   owner := pattern.Parent
   forces := pattern.Kind == shimast.KindObjectBindingPattern
   switch owner.Kind {
@@ -279,8 +361,9 @@ func patternForcesBreak(pattern *shimast.Node) bool {
     forces = forces && owner.Parent.Kind != shimast.KindCatchClause
   }
   return slices.ContainsFunc(pattern.AsBindingPattern().Elements.Nodes, func(element *shimast.Node) bool {
+    l.steps++
     name := element.Name()
-    return isPattern(name) && (forces && element.Initializer() == nil || patternForcesBreak(name))
+    return isPattern(name) && (forces && element.Initializer() == nil || l.patternForcesBreak(name))
   })
 }
 
@@ -299,30 +382,33 @@ func isComplexPattern(pattern *shimast.Node) bool {
 // patternBreaks returns where a pattern breaks, or nil when it stays as it is.
 // Below a node that the printer lays out as a whole a pattern stays, because
 // that printer has no layout for a declaration over several lines.
-func patternBreaks(ctx *Context, pattern *shimast.Node, opts PrintOptions) []int {
-  src := ctx.File.Text()
-  breaks := bracketBreaks(src, pattern)
-  if breaks == nil || hasReflowAncestor(pattern) {
+func (l *lineLayouts) patternBreaks(pattern *shimast.Node) []int {
+  return answerOnce(l, l.patterns, pattern, func() []int { return l.findPatternBreaks(pattern) })
+}
+
+func (l *lineLayouts) findPatternBreaks(pattern *shimast.Node) []int {
+  src := l.ctx.File.Text()
+  breaks := l.bracketBreaks(pattern)
+  if breaks == nil || l.belowReflow(pattern) {
     return nil
   }
   start := shimscanner.SkipTrivia(src, pattern.Pos())
-  line := newLineSplitter(ctx, start, pattern.End(), opts)
+  line := l.line(start, pattern.End())
   end := 0
   switch owner := pattern.Parent; owner.Kind {
   case shimast.KindVariableDeclaration:
     end = declaredPatternEnd(line, owner)
   case shimast.KindBindingElement, shimast.KindParameter:
     // Whatever encloses the pattern breaks first.
-    first := shimscanner.SkipTrivia(src, owner.Pos())
-    if strings.Trim(src[lineStartOffset(ctx.File, first):first], " \t") != "" {
+    if !beginsLine(l.ctx.File, shimscanner.SkipTrivia(src, owner.Pos())) {
       return nil
     }
-    end = memberPatternEnd(src, pattern, owner)
+    end = l.memberPatternEnd(pattern, owner)
   }
   if end == 0 {
     return nil
   }
-  if patternForcesBreak(pattern) {
+  if l.patternForcesBreak(pattern) {
     if slices.ContainsFunc(breaks, func(pos int) bool {
       return !sliceContainsNewline(src, pos, shimscanner.SkipTrivia(src, pos)) && !breaksAt(src, pos)
     }) {
@@ -330,11 +416,11 @@ func patternBreaks(ctx *Context, pattern *shimast.Node, opts PrintOptions) []int
     }
     return nil
   }
-  if sliceContainsNewline(src, start, pattern.End()) {
+  if spansLines(l.ctx.File, start, pattern.End()) {
     return nil
   }
   if owner := pattern.Parent; owner.Kind == shimast.KindVariableDeclaration && isComplexPattern(pattern) &&
-    holdsForcedBreak(src, owner.Initializer()) {
+    l.holdsForcedBreak(owner.Initializer()) {
     return breaks
   }
   if !line.overflows(end) {
@@ -395,9 +481,10 @@ func blockHeadEnd(src string, block *shimast.Node) int {
 
 // memberPatternEnd is declaredPatternEnd for a pattern in a list that is broken
 // already: up to the first break behind the pattern, or through its comma.
-func memberPatternEnd(src string, pattern, owner *shimast.Node) int {
+func (l *lineLayouts) memberPatternEnd(pattern, owner *shimast.Node) int {
+  src := l.ctx.File.Text()
   if typ := owner.Type(); pattern.Kind == shimast.KindArrayBindingPattern {
-    if breaks := bracketBreaks(src, typ); breaks != nil {
+    if breaks := l.bracketBreaks(typ); breaks != nil {
       return breaks[0]
     }
   }
@@ -412,43 +499,66 @@ func memberPatternEnd(src string, pattern, owner *shimast.Node) int {
   return owner.End()
 }
 
-// waitsForBrackets reports whether brackets around node or in front of it break
-// now. Node then moves to another column, so its own layout comes afterwards.
-func waitsForBrackets(ctx *Context, node *shimast.Node, opts PrintOptions) bool {
-  for child, parent := node, node.Parent; parent != nil && parent.Kind != shimast.KindBlock; child, parent = parent, parent.Parent {
-    var pattern *shimast.Node
-    switch parent.Kind {
-    case shimast.KindVariableDeclaration:
-      pattern = parent.Name()
-    case shimast.KindBindingElement:
-      pattern = parent.Parent
-    case shimast.KindParameter:
-      if signatureBreaks(ctx, parent.Parent, opts) {
-        return true
-      }
-      pattern = parent.Name()
-    case shimast.KindArrowFunction:
-      if parent.Body() == child && signatureBreaks(ctx, parent, opts) {
-        return true
-      }
-    case shimast.KindForOfStatement, shimast.KindForInStatement:
-      loop := parent.AsForInOrOfStatement()
-      if loop.Expression == child && loop.Initializer.Kind == shimast.KindVariableDeclarationList {
-        pattern = loop.Initializer.AsVariableDeclarationList().Declarations.Nodes[0].Name()
-      }
-    }
-    if isPattern(pattern) && patternBreaks(ctx, pattern, opts) != nil {
-      return true
-    }
+// waits reports whether something around node or in front of it breaks now. Node
+// then moves to another column, so its own layout comes afterwards.
+func (l *lineLayouts) waits(node *shimast.Node) bool {
+  if parent := node.Parent; parent == nil || parent.Kind == shimast.KindBlock {
+    return false
   }
-  return false
+  return answerOnce(l, l.waiting, node, func() bool { return l.breaksAround(node) || l.waits(node.Parent) })
 }
 
-// signatureBreaks reports whether the signature of a function breaks now.
-func signatureBreaks(ctx *Context, node *shimast.Node, opts PrintOptions) bool {
-  line := newLineSplitter(ctx, shimscanner.SkipTrivia(ctx.File.Text(), node.Pos()), node.End(), opts)
-  line.splitSignature(node)
-  return len(line.edits) > 0
+// breaksAround reports whether the parent of node breaks now at a place that
+// moves node.
+func (l *lineLayouts) breaksAround(node *shimast.Node) bool {
+  parent := node.Parent
+  var pattern *shimast.Node
+  switch parent.Kind {
+  case shimast.KindVariableDeclaration:
+    pattern = parent.Name()
+  case shimast.KindBindingElement:
+    pattern = parent.Parent
+  case shimast.KindParameter:
+    if len(l.signature(parent.Parent).edits) > 0 {
+      return true
+    }
+    pattern = parent.Name()
+  case shimast.KindArrowFunction:
+    return parent.Body() == node && len(l.signature(parent).edits) > 0
+  case shimast.KindForOfStatement, shimast.KindForInStatement:
+    loop := parent.AsForInOrOfStatement()
+    if loop.Expression == node && loop.Initializer.Kind == shimast.KindVariableDeclarationList {
+      pattern = loop.Initializer.AsVariableDeclarationList().Declarations.Nodes[0].Name()
+    }
+  }
+  return isPattern(pattern) && l.patternBreaks(pattern) != nil
+}
+
+// signature returns the breaks of a function's signature.
+func (l *lineLayouts) signature(node *shimast.Node) *lineSplitter {
+  return answerOnce(l, l.signatures, node, func() *lineSplitter {
+    line := l.line(shimscanner.SkipTrivia(l.ctx.File.Text(), node.Pos()), node.End())
+    line.splitSignature(node)
+    return line
+  })
+}
+
+// enclosingSignature returns the nearest function whose signature holds node: in
+// the type of a parameter, or in the type it returns.
+func (l *lineLayouts) enclosingSignature(node *shimast.Node) *shimast.Node {
+  parent := node.Parent
+  if parent == nil || parent.Kind == shimast.KindBlock {
+    return nil
+  }
+  return answerOnce(l, l.enclosing, node, func() *shimast.Node {
+    if parent.Kind == shimast.KindParameter {
+      return parent.Parent
+    }
+    if parent.FunctionLikeData() != nil && parent.Type() == node {
+      return parent
+    }
+    return l.enclosingSignature(parent)
+  })
 }
 
 // bracketPart is one bracketed part of a signature.
@@ -479,11 +589,11 @@ func (s *lineSplitter) splitParts(parts []bracketPart, shift int) {
 // decides: a pattern, also with an empty or named default, or a name with an
 // object type. The second result is false for every other list. behind is the end
 // of the text that follows the parameter on its line.
-func huggedParameter(src string, list *shimast.NodeList, params []*shimast.Node, behind int) ([]bracketPart, bool) {
+func (l *lineLayouts) huggedParameter(list *shimast.NodeList, params []*shimast.Node, behind int) ([]bracketPart, bool) {
   if len(params) != 1 {
     return nil, false
   }
-  param := params[0]
+  src, param := l.ctx.File.Text(), params[0]
   name, typ, value := param.Name(), param.Type(), param.Initializer()
   if typ != nil && isJSDocGraft(typ) {
     typ = nil
@@ -497,22 +607,22 @@ func huggedParameter(src string, list *shimast.NodeList, params []*shimast.Node,
     if !isObject || value != nil {
       return nil, false
     }
-    return []bracketPart{{node: typ, breaks: bracketBreaks(src, typ), free: true}}, true
+    return []bracketPart{{node: typ, breaks: l.bracketBreaks(typ), free: true}}, true
   }
   if value != nil && value.Kind != shimast.KindIdentifier &&
     ((value.Kind != shimast.KindObjectLiteralExpression && value.Kind != shimast.KindArrayLiteralExpression) ||
       firstBreakIn(src, value) != value.End()) {
     return nil, false
   }
-  pattern := bracketPart{node: name, breaks: bracketBreaks(src, name), through: behind}
+  pattern := bracketPart{node: name, breaks: l.bracketBreaks(name), through: behind}
   if name.Kind == shimast.KindObjectBindingPattern {
-    pattern.free = value == nil || patternForcesBreak(name)
+    pattern.free = value == nil || l.patternForcesBreak(name)
   } else {
-    pattern.free = patternForcesBreak(name)
+    pattern.free = l.patternForcesBreak(name)
   }
   parts := []bracketPart{pattern}
   if isObject || typ != nil && typ.Kind == shimast.KindTupleType {
-    breaks := bracketBreaks(src, typ)
+    breaks := l.bracketBreaks(typ)
     if name.Kind == shimast.KindArrayBindingPattern && breaks != nil {
       parts[0].through = breaks[0]
     }
@@ -531,7 +641,7 @@ func (s *lineSplitter) breaksBesideType(param *shimast.Node, behind int) bool {
     return false
   }
   start := shimscanner.SkipTrivia(s.src, typ.Pos())
-  if sliceContainsNewline(s.src, s.start, start) || !sliceContainsNewline(s.src, start, typ.End()) {
+  if spansLines(s.ctx.File, s.start, start) || !spansLines(s.ctx.File, start, typ.End()) {
     return false
   }
   var nested func(*shimast.Node) bool
@@ -608,27 +718,27 @@ func (s *lineSplitter) splitSignature(node *shimast.Node) {
   }
   // Below a node that the printer lays out as a whole nothing breaks unless the
   // line is too long.
-  free := !hasReflowAncestor(node)
+  free := !s.layouts.belowReflow(node)
   returns := bracketPart{node: typ, through: end}
   returnsObject := typ != nil && (typ.Kind == shimast.KindTypeLiteral || typ.Kind == shimast.KindMappedType)
   returnsOverLines := opensOverLines(s.src, typ)
   // A parameter over several lines keeps its columns, so the list stays.
-  overLines := sliceContainsNewline(s.src, s.start, closing)
+  overLines := spansLines(s.ctx.File, s.start, closing)
   if overLines && (!free || len(params) != 1 || !isPattern(params[0].Name())) {
     return
   }
-  patterns := free && slices.ContainsFunc(params, func(param *shimast.Node) bool { return patternForcesBreak(param.Name()) })
+  patterns := free && slices.ContainsFunc(params, func(param *shimast.Node) bool { return s.layouts.patternForcesBreak(param.Name()) })
   if !overLines && !patterns && !returnsOverLines && !s.overflows(end) {
     return
   }
   behind := end
   if returnsObject {
-    returns.breaks = bracketBreaks(s.src, typ)
+    returns.breaks = s.layouts.bracketBreaks(typ)
     if returnsOverLines || returns.breaks != nil {
       behind = shimscanner.SkipTrivia(s.src, typ.Pos()) + 1
     }
   }
-  parts, hugged := huggedParameter(s.src, list, params, behind)
+  parts, hugged := s.layouts.huggedParameter(list, params, behind)
   if overLines {
     if hugged && s.breaksBesideType(params[0], behind) {
       s.splitBrackets(parts[0].breaks)
@@ -642,17 +752,9 @@ func (s *lineSplitter) splitSignature(node *shimast.Node) {
   }
   // The type of a parameter and the returned type can contain signatures. Their
   // columns include what stands before them until the outer signature breaks.
-  line := lineStartOffset(s.ctx.File, s.start)
-  for child, parent := node, node.Parent; parent != nil && parent.Kind != shimast.KindBlock; child, parent = parent, parent.Parent {
-    outer := parent
-    if parent.Kind == shimast.KindParameter {
-      outer = parent.Parent
-    } else if parent.FunctionLikeData() == nil || parent.Type() != child {
-      continue
-    }
-    if shimscanner.SkipTrivia(s.src, outer.Pos()) >= line {
-      return
-    }
+  if outer := s.layouts.enclosingSignature(node); outer != nil &&
+    shimscanner.SkipTrivia(s.src, outer.Pos()) >= lineStartOffset(s.ctx.File, s.start) {
+    return
   }
   shift := 0
   if !forced && onlyReturns {
@@ -673,7 +775,7 @@ func (s *lineSplitter) splitSignature(node *shimast.Node) {
 // attributesBrace returns the end of the `{` of import attributes that can
 // break behind the named clause, or zero. Prettier keeps a lone `type` attribute
 // on the line of its module.
-func attributesBrace(src string, clause *shimast.Node) int {
+func (l *lineLayouts) attributesBrace(clause *shimast.Node) int {
   var attributes *shimast.Node
   switch clause.Kind {
   case shimast.KindNamedExports:
@@ -686,8 +788,8 @@ func attributesBrace(src string, clause *shimast.Node) int {
   if attributes == nil || isLoneTypeAttribute(attributes) {
     return 0
   }
-  breaks := bracketBreaks(src, attributes)
-  if breaks == nil || sliceContainsNewline(src, clause.End(), breaks[0]) {
+  breaks := l.bracketBreaks(attributes)
+  if breaks == nil || spansLines(l.ctx.File, clause.End(), breaks[0]) {
     return 0
   }
   return breaks[0]
@@ -717,7 +819,7 @@ func (s *lineSplitter) splitAttributes(attributes *shimast.Node) {
   if !endsDeclaration(attributes) {
     return
   }
-  breaks := bracketBreaks(s.src, attributes)
+  breaks := s.layouts.bracketBreaks(attributes)
   if breaks == nil || isLoneTypeAttribute(attributes) || !s.overflows(s.columns.textEnd(attributes.End())) {
     return
   }
@@ -732,7 +834,7 @@ func (s *lineSplitter) splitAttributes(attributes *shimast.Node) {
   }
   if clause != nil && (clause.Kind == shimast.KindNamedImports || clause.Kind == shimast.KindNamedExports) &&
     !isSingleSpecifierNamedClause(clause) && s.overflows(breaks[0]) &&
-    !sliceContainsNewline(s.src, shimscanner.SkipTrivia(s.src, clause.Pos()), clause.End()) {
+    !spansLines(s.ctx.File, shimscanner.SkipTrivia(s.src, clause.Pos()), clause.End()) {
     return
   }
   s.splitBrackets(breaks)

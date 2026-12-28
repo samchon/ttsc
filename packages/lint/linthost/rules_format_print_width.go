@@ -141,7 +141,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
     breakSyntaxLines(ctx, node, start, printOpts)
     return
   }
-  columns := lineColumnsOf(ctx, printOpts.TabWidth)
+  columns, layouts := lineColumnsOf(ctx, printOpts.TabWidth), lineLayoutsOf(ctx, printOpts)
   printOpts.StartingColumn = columns.at(start)
 
   // trailingWidth is the column span of the tokens that stay on the
@@ -150,7 +150,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // path and the layout budget must reserve those columns; otherwise
   // the rule emits a line that overflows by exactly the suffix.
   tail := columns.textEnd(end)
-  if brace := attributesBrace(src, node); brace > 0 {
+  if brace := layouts.attributesBrace(node); brace > 0 {
     tail = brace
   }
   trailingWidth := columns.at(tail) - columns.at(end)
@@ -212,7 +212,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  if waitsForBrackets(ctx, node, printOpts) {
+  if layouts.waits(node) {
     return
   }
 

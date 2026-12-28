@@ -137,10 +137,11 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
 // from their bodies so a long body cannot force a short header to split.
 func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOptions) {
   src := ctx.File.Text()
-  line := newLineSplitter(ctx, start, node.End(), opts)
+  layouts := lineLayoutsOf(ctx, opts)
+  line := layouts.line(start, node.End())
   switch node.Kind {
   case shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern:
-    line.splitBrackets(patternBreaks(ctx, node, opts))
+    line.splitBrackets(layouts.patternBreaks(node))
   case shimast.KindImportAttributes:
     line.splitAttributes(node)
   case shimast.KindBinaryExpression:
@@ -160,7 +161,7 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     } else {
       end = line.columns.textEnd(end)
     }
-    if !line.overflows(end) || hasReflowAncestor(node) || waitsForBrackets(ctx, node, opts) {
+    if !line.overflows(end) || layouts.belowReflow(node) || layouts.waits(node) {
       return
     }
     root := node.AsBinaryExpression()
@@ -214,8 +215,8 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
   case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction,
     shimast.KindMethodDeclaration, shimast.KindMethodSignature, shimast.KindConstructor,
     shimast.KindCallSignature, shimast.KindConstructSignature, shimast.KindFunctionType, shimast.KindConstructorType:
-    line.splitSignature(node)
-    if len(line.edits) > 0 && waitsForBrackets(ctx, node, opts) {
+    line = layouts.signature(node)
+    if len(line.edits) > 0 && layouts.waits(node) {
       return
     }
   }

@@ -10,7 +10,8 @@ import type { PrettierConformanceCase } from "../internal/PrettierConformanceCas
  * `TestFormatPrettierConformance` requires from `@ttsc/lint`.
  *
  * Both read one corpus. A text written from memory would otherwise pass for
- * Prettier's own, and a difference could outlive its reason.
+ * Prettier's own, and a difference could outlive its reason. The texts judge a
+ * new version of Prettier as well, so none is required by its number.
  *
  * 1. Give each source and its options to the installed Prettier.
  * 2. Require the recorded text, and one that a second format keeps.
@@ -22,7 +23,6 @@ import type { PrettierConformanceCase } from "../internal/PrettierConformanceCas
  * @evidence contracts/testing.md#execution-ownership This test-lint unit reads one checked-in file and calls Prettier in process, without configuration files or plugins.
  */
 export async function test_prettier_gives_every_text_of_the_format_corpus(): Promise<void> {
-  assert.match(version, /^3\.8\./, "the corpus records Prettier 3.8");
   const cases: PrettierConformanceCase[] = JSON.parse(
     fs.readFileSync(
       path.resolve(
@@ -58,7 +58,11 @@ export async function test_prettier_gives_every_text_of_the_format_corpus(): Pro
     else if ((await print(actual)) !== actual)
       failures.push(`${c.name}: Prettier changes its own text`);
   }
-  assert.deepEqual(failures, [], failures.join("\n\n"));
+  assert.deepEqual(
+    failures,
+    [],
+    `Prettier ${version} differs:\n\n${failures.join("\n\n")}`,
+  );
   for (const [kind, count] of Object.entries(seen))
     assert.notEqual(count, 0, `the corpus has no ${kind} case`);
 }

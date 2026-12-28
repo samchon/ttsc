@@ -64,9 +64,15 @@ func TestFormatMeasuresALongLineOnce(t *testing.T) {
   }
 }
 
-// measuredBytes lets print-width check every node of a source and returns how
-// many bytes it measured to find columns.
+// measuredBytes returns how many bytes print-width measures to find columns.
 func measuredBytes(t *testing.T, source string) int {
+  t.Helper()
+  return lineColumnsOf(checkPrintWidth(t, source), DefaultPrintOptions().TabWidth).read
+}
+
+// checkPrintWidth lets print-width check every node of a source and returns the
+// context, which holds what the visits shared.
+func checkPrintWidth(t *testing.T, source string) *Context {
   t.Helper()
   file, memo, rule := parseTS(t, source), &fileMemo{}, LookupRule("format/print-width")
   visits := map[shimast.Kind]bool{}
@@ -83,5 +89,5 @@ func measuredBytes(t *testing.T, source string) int {
     return false
   }
   file.AsNode().ForEachChild(visit)
-  return lineColumnsOf(ctx, DefaultPrintOptions().TabWidth).read
+  return ctx
 }
