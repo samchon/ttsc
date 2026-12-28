@@ -1044,22 +1044,18 @@ func formatTimingSeconds(duration time.Duration) string {
   return fmt.Sprintf("%.3fs", duration.Seconds())
 }
 
-// resolveCwd returns an absolute working directory. When `override` is
-// non-empty it is made absolute; otherwise the process working directory
-// is returned.
+// resolveCwd returns the project folder of a command, and an error that says
+// whether the option or the folder of the process failed.
 func resolveCwd(override string) (string, error) {
-  if override != "" {
-    abs, err := filepath.Abs(override)
-    if err != nil {
-      return "", fmt.Errorf("@ttsc/lint: --cwd: %w", err)
-    }
-    return abs, nil
-  }
-  wd, err := os.Getwd()
+  folder, err := hostcommand.WorkingDirectory(override, os.Getwd)
   if err != nil {
-    return "", fmt.Errorf("@ttsc/lint: cwd: %w", err)
+    source := "cwd"
+    if override != "" {
+      source = "--cwd"
+    }
+    return "", fmt.Errorf("@ttsc/lint: %s: %w", source, err)
   }
-  return wd, nil
+  return folder, nil
 }
 
 // isJavaScriptOutput reports whether `name` has a JavaScript output
