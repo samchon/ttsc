@@ -1,6 +1,5 @@
-import { createRequire, registerHooks } from "node:module";
+import { registerHooks } from "node:module";
 
-import { resolveNativePackagePath } from "../../../../../packages/ttsc/src/compiler/internal/project/resolveNativePackagePath";
 import { resolveTsconfigExtends } from "../../../../../packages/ttsc/src/compiler/internal/project/resolveTsconfigExtends";
 import { RuntimeLoaderCapabilities } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeLoaderCapabilities";
 import {
@@ -14,6 +13,10 @@ import {
 /**
  * Verifies package config selection keeps the path Node used before realpath.
  *
+ * Node follows the links of a found file by their text. Where the real path is
+ * no text, it reads another file with the same letters, and a project would
+ * take over the options of a config that it never named.
+ *
  * 1. Resolve a package export using its native require condition.
  * 2. On Linux, retarget that export's file alias to a raw byte path. Require
  *    Node's own error for a missing preset, and one line that names the skipped
@@ -24,7 +27,7 @@ import {
  *
  * @evidence contracts/testing.md#behavioral-verification Uses the normal project reader and Node package exports. Native require selects the declared condition and the lexical proof keeps the non-UTF-8 physical target from being read as another file before inherited options are read.
  * @evidence contracts/testing.md#independent-expectations The native byte target and its valid UTF-8 twin are separately authored. Explicit literals identify the intermediate export and valid result; a different fallback proves which condition selected the file. Release 0.41.2 ended with the same error of Node, without a line.
- * @evidence contracts/testing.md#distinguishing-cases The ordinary export runs everywhere. Linux distinguishes a raw target without a twin, which is skipped, from one with an equal-content UTF-8 twin, which is refused, including when a supported local hook adds the selecting condition after the worker already ran. A resolver error supplied by a hook is preserved, also one with the form of Node's failed lookup.
+ * @evidence contracts/testing.md#distinguishing-cases The ordinary export runs everywhere. Linux distinguishes a raw target without a twin, which is skipped, from one with an equal-content UTF-8 twin, which is refused, including when a supported local hook adds the selecting condition after the worker already ran. What a hook refuses belongs to a unit of its own.
  * @evidence contracts/testing.md#execution-ownership The unit owns the package tree and all raw entries. The config reader owns its real Node resolver witness and no Go or compiler host runs.
  */
 export function test_readprojectconfig_keeps_package_extends_lexical_authority(): void {
@@ -124,10 +127,8 @@ export function test_readprojectconfig_keeps_package_extends_lexical_authority()
     assert.throws(() => readProjectConfig({ cwd: root, tsconfig }), refusal);
     if (!RuntimeLoaderCapabilities.requireResolveConsultsHooks()) return;
 
-    let callerError = new Error("caller resolver refused the selection");
     const hooks = registerHooks({
       resolve(specifier, context, next) {
-        if (specifier === "preset/raw-settings") throw callerError;
         if (specifier === "preset/hooked-settings")
           return next(specifier, {
             ...context,
@@ -144,27 +145,6 @@ export function test_readprojectconfig_keeps_package_extends_lexical_authority()
       assert.throws(() => readProjectConfig({ cwd: root, tsconfig }), {
         message: `ttsc: extended config has no UTF-8 physical path: ${alias}`,
       });
-      // The second one has the form of Node's own failed lookup.
-      for (const refused of [
-        callerError,
-        Object.assign(new Error("caller resolver found nothing"), {
-          code: "ENOENT",
-          path: alias,
-          syscall: "lstat",
-        }),
-      ]) {
-        callerError = refused;
-        assert.throws(
-          () =>
-            resolveNativePackagePath(
-              createRequire(tsconfig),
-              tsconfig,
-              "preset/raw-settings",
-              "extended config",
-            ),
-          (error) => error === refused,
-        );
-      }
     } finally {
       hooks.deregister();
     }
