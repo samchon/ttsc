@@ -41,7 +41,7 @@ func (noUselessAssignment) Check(ctx *Context, node *shimast.Node) {
     }
     // If the second statement's RHS reads the first target, the
     // first write is load-bearing — skip.
-    if assignmentRhsReadsIdent(stmts[i+1], firstName) || otherCodeMayRead(ctx, stmts[i+1], firstName) {
+    if assignmentRhsReadsTarget(ctx, stmts[i+1], firstName) || otherCodeMayRead(ctx, stmts[i+1], firstName) {
       continue
     }
     ctx.Report(firstAssign, "Assignment to `"+firstName+"` is immediately overwritten without being read.")
@@ -75,11 +75,12 @@ func plainAssignmentTarget(stmt *shimast.Node) (string, *shimast.Node) {
   return name, stmt
 }
 
-// assignmentRhsReadsIdent reports whether the second statement's
-// assignment right-hand side references the same identifier name. A
+// assignmentRhsReadsTarget reports whether the second statement's
+// assignment right-hand side reads the variable it assigns to. A
 // `x = x + 1` style update reads the previous value, so the prior
-// assignment is not actually dead.
-func assignmentRhsReadsIdent(stmt *shimast.Node, name string) bool {
+// assignment is not actually dead. A name that a scope of the right side
+// declares anew, such as the parameter in `x = g((x) => x)`, is another variable.
+func assignmentRhsReadsTarget(ctx *Context, stmt *shimast.Node, name string) bool {
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
     return false
   }
@@ -95,13 +96,15 @@ func assignmentRhsReadsIdent(stmt *shimast.Node, name string) bool {
   if bin == nil || bin.Right == nil {
     return false
   }
+  scopes := lexicalScopesOf(ctx, stmt)
+  target := scopes.bindingNamed(stmt, name)
   found := false
   var walk func(n *shimast.Node)
   walk = func(n *shimast.Node) {
     if found || n == nil {
       return
     }
-    if identifierText(n) == name && namesValue(n) {
+    if identifierText(n) == name && namesValue(n) && scopes.bindingOf(n) == target {
       found = true
       return
     }
