@@ -147,44 +147,6 @@ func booleanContextPrecedenceFloor(node *shimast.Node) (shimast.OperatorPreceden
   return shimast.OperatorPrecedenceInvalid, false
 }
 
-// isInBooleanContext walks up the parent chain to determine whether the
-// expression's value is consumed as a boolean (test of an if/while/for/
-// ternary, or operand of `!`).
-func isInBooleanContext(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  switch parent.Kind {
-  case shimast.KindIfStatement:
-    return parent.AsIfStatement().Expression == skipParents(node)
-  case shimast.KindWhileStatement:
-    return parent.AsWhileStatement().Expression == skipParents(node)
-  case shimast.KindDoStatement:
-    return parent.AsDoStatement().Expression == skipParents(node)
-  case shimast.KindForStatement:
-    return parent.AsForStatement().Condition == skipParents(node)
-  case shimast.KindConditionalExpression:
-    return parent.AsConditionalExpression().Condition == skipParents(node)
-  case shimast.KindPrefixUnaryExpression:
-    return parent.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken
-  }
-  return false
-}
-
-// isBooleanCallArgument reports whether `node` is the first argument of a
-// built-in `Boolean(...)` call or `new Boolean(...)`. A shadowed converter can
-// observe the difference between a boolean argument and its original value.
-func isBooleanCallArgument(ctx *Context, node *shimast.Node) bool {
-  outer := skipParents(node)
-  parent := outer.Parent
-  if parent.Kind != shimast.KindCallExpression && parent.Kind != shimast.KindNewExpression {
-    return false
-  }
-  arguments := parent.Arguments()
-  return len(arguments) > 0 && arguments[0] == outer && readsBareGlobal(ctx, parent.Expression(), "Boolean")
-}
-
 // noUnsafeNegation: `!a in b` and `!a instanceof b` — the parser
 // applies the negation to `a`, not to the whole comparison.
 // https://eslint.org/docs/latest/rules/no-unsafe-negation

@@ -39,6 +39,20 @@ func tracedValue(ctx *Context, node *shimast.Node) *shimast.Node {
   }
 }
 
+// constantInitializer returns what the `const` that the identifier reads was set
+// to, or nil.
+func constantInitializer(ctx *Context, identifier *shimast.Node) *shimast.Node {
+  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
+  if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
+    return nil
+  }
+  declaration := binding.declaration.AsVariableDeclaration()
+  if declaration.Name() != binding.name || !shimast.IsConst(binding.declaration.Parent) {
+    return nil
+  }
+  return declaration.Initializer
+}
+
 // constantValue returns the primitive that an expression spells, with its kind:
 // a literal, a template or a concatenation of such values, and a name that
 // stands for one. It evaluates no call and no arithmetic.

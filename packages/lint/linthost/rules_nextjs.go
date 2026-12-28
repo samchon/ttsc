@@ -273,7 +273,7 @@ func nextjsNoCSSTags(ctx *Context, file *shimast.Node) {
       return
     }
     // The bundler cannot import a stylesheet that another host serves.
-    if !reactIsExternalURL(href) {
+    if !isExternalURL(href) {
       ctx.Report(opening, "Import stylesheets through Next.js-supported CSS imports instead of raw `<link>` tags.")
     }
   })

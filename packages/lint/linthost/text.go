@@ -50,6 +50,17 @@ func compareUTF16(left, right string) int {
   return slices.Compare(utf16.Encode([]rune(left)), utf16.Encode([]rune(right)))
 }
 
+// isExternalURL reports whether a URL names a scheme or a host, so that it can
+// leave the site of the page.
+func isExternalURL(value string) bool {
+  value = strings.TrimSpace(value)
+  if strings.HasPrefix(value, "//") {
+    return true
+  }
+  scheme, _, found := strings.Cut(value, ":")
+  return found && scheme != "" && !strings.ContainsAny(scheme, "/?#")
+}
+
 // firstLineBreak returns the first line break of text, `\r\n` or `\n`, or "" in
 // a text of one line.
 func firstLineBreak(text string) string {

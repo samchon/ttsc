@@ -548,7 +548,7 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
     return
   }
   // Without an href nothing opens.
-  if href, ok := reactFindJSXAttr(info.attrs, "href"); !ok || href.known && !reactIsExternalURL(href.value) {
+  if href, ok := reactFindJSXAttr(info.attrs, "href"); !ok || href.known && !isExternalURL(href.value) {
     return
   }
   rel, ok := reactFindJSXAttr(info.attrs, "rel")
@@ -598,17 +598,6 @@ func reactJSXAttrChoice(attr reactJSXAttr) *reactJSXChoice {
     choice.whenTrue, choice.whenFalse = choice.whenFalse, choice.whenTrue
   }
   return choice
-}
-
-// reactIsExternalURL reports whether a URL names a scheme or a host, so that it
-// can leave the site of the page.
-func reactIsExternalURL(value string) bool {
-  value = strings.TrimSpace(value)
-  if strings.HasPrefix(value, "//") {
-    return true
-  }
-  scheme, _, found := strings.Cut(value, ":")
-  return found && scheme != "" && !strings.ContainsAny(scheme, "/?#")
 }
 
 func checkReactJSXNoUselessFragment(ctx *Context, node *shimast.Node) {

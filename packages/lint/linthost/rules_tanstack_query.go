@@ -451,10 +451,6 @@ func mayResolveToNothing(checker *shimchecker.Checker, t *shimchecker.Type, seen
   })
 }
 
-func isUndefinedLike(node *shimast.Node) bool {
-  return node == nil || readsUndefined(node) || node.Kind == shimast.KindVoidExpression
-}
-
 func runPreferQueryOptions(ctx *Context, root *shimast.Node) {
   reportOptions := func(options *shimast.Node) {
     object := unwrapReferenceExpression(options)
