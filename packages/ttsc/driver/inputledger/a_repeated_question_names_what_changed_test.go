@@ -37,6 +37,7 @@ func TestARepeatedQuestionNamesWhatChanged(t *testing.T) {
     {"a read that succeeds later", Observation{ReadFile: &Read{}}, Observation{ReadFile: &Read{OK: true, Hash: "a"}}, FailureContentChanged},
     {"another text", Observation{ReadFile: &Read{OK: true, Hash: "a"}}, Observation{ReadFile: &Read{OK: true, Hash: "b"}}, FailureContentChanged},
     {"a new target", Observation{Realpath: &Realpath{}}, Observation{Realpath: &Realpath{OK: true, Path: filepath.Join(t.TempDir(), "target")}}, FailureRealpathChanged},
+    {"another target", Observation{Realpath: &Realpath{OK: true, Path: "/one"}}, Observation{Realpath: &Realpath{OK: true, Path: "/two"}}, FailureRealpathChanged},
     {"another kind", Observation{Stat: new("missing")}, Observation{Stat: new("file")}, FailureStatChanged},
   } {
     if _, failure := row.first.Merge(row.second); failure != row.want {
