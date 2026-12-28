@@ -33,6 +33,7 @@ package main
 
 import (
   "fmt"
+  "io"
   "os"
   "runtime/pprof"
 
@@ -41,27 +42,31 @@ import (
 )
 
 func main() {
-  // Opt-in CPU profile capture for the lint binary. Set
-  // `TTSC_LINT_CPUPROFILE=/path/to/out.prof` before running `ttsc check`
-  // to record where the in-process lint engine spends time on a real
-  // project. The file is flushed before the process exits; the binary's
-  // exit code is unchanged. NOTE: `os.Exit` skips deferred calls, so the
-  // profile must be stopped explicitly before exit — `defer
-  // pprof.StopCPUProfile()` would silently produce a zero-byte file.
+  os.Exit(runProfiled(os.Args[1:], linthost.Main, os.Stderr))
+}
+
+// runProfiled runs the command and returns its exit code, whatever becomes of
+// the profiles that were asked for.
+//
+// TTSC_LINT_CPUPROFILE names a file that records where the lint engine spends
+// its time on a real project, and TTSC_LINT_MEMPROFILE one for the heap that is
+// live at the end. Both are complete when runProfiled returns, because os.Exit
+// skips the deferred calls of its caller.
+func runProfiled(args []string, command func([]string) int, stderr io.Writer) int {
   var profileFile *os.File
   if path := os.Getenv("TTSC_LINT_CPUPROFILE"); path != "" {
     f, err := os.Create(path)
     if err != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: cannot create cpuprofile %q: %v\n", path, err)
+      fmt.Fprintf(stderr, "@ttsc/lint: cannot create cpuprofile %q: %v\n", path, err)
     } else if err := pprof.StartCPUProfile(f); err != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: pprof.StartCPUProfile: %v\n", err)
+      fmt.Fprintf(stderr, "@ttsc/lint: pprof.StartCPUProfile: %v\n", err)
       f.Close()
     } else {
       profileFile = f
     }
   }
-  stopWatchHeapProfiles := heapprofile.Watch(os.Args[1:])
-  code := linthost.Main(os.Args[1:])
+  stopWatchHeapProfiles := heapprofile.Watch(args)
+  code := command(args)
   if stopWatchHeapProfiles != nil {
     stopWatchHeapProfiles()
   }
@@ -72,13 +77,13 @@ func main() {
   if path := os.Getenv("TTSC_LINT_MEMPROFILE"); path != "" {
     f, err := os.Create(path)
     if err != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: cannot create memprofile %q: %v\n", path, err)
+      fmt.Fprintf(stderr, "@ttsc/lint: cannot create memprofile %q: %v\n", path, err)
     } else {
       if err := heapprofile.Write(f); err != nil {
-        fmt.Fprintf(os.Stderr, "@ttsc/lint: pprof.WriteHeapProfile: %v\n", err)
+        fmt.Fprintf(stderr, "@ttsc/lint: pprof.WriteHeapProfile: %v\n", err)
       }
       f.Close()
     }
   }
-  os.Exit(code)
+  return code
 }

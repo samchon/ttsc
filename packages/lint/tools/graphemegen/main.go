@@ -1,3 +1,4 @@
+// Command graphemegen writes the grapheme tables and the test data of UAX #29.
 package main
 
 import (
@@ -29,16 +30,18 @@ type propertyRange struct {
 func main() {
   root := flag.String("root", ".", "path to the packages/lint module")
   flag.Parse()
+  generate(*root, http.DefaultTransport)
+}
 
-  graphemeBreakData := fetch("auxiliary/GraphemeBreakProperty.txt")
-  derivedCoreData := fetch("DerivedCoreProperties.txt")
-  emojiData := fetch("emoji/emoji-data.txt")
-  graphemeBreakTest := fetch("auxiliary/GraphemeBreakTest.txt")
-  versionParts := strings.Split(unicodeVersion, ".")
-  if len(versionParts) < 2 {
-    panic(fmt.Sprintf("invalid Unicode version %q", unicodeVersion))
-  }
-  emojiVersion := strings.Join(versionParts[:2], ".")
+// generate writes the tables and the test data into the module at root, from the
+// files that transport brings. Nothing is written unless all of them hold.
+func generate(root string, transport http.RoundTripper) {
+  graphemeBreakData := fetch(transport, "auxiliary/GraphemeBreakProperty.txt")
+  derivedCoreData := fetch(transport, "DerivedCoreProperties.txt")
+  emojiData := fetch(transport, "emoji/emoji-data.txt")
+  graphemeBreakTest := fetch(transport, "auxiliary/GraphemeBreakTest.txt")
+  // Emoji data is versioned without the patch number.
+  emojiVersion := unicodeVersion[:strings.LastIndexByte(unicodeVersion, '.')]
 
   requireMarker("GraphemeBreakProperty.txt", graphemeBreakData, "GraphemeBreakProperty-"+unicodeVersion+".txt")
   requireMarker("DerivedCoreProperties.txt", derivedCoreData, "DerivedCoreProperties-"+unicodeVersion+".txt")
@@ -54,15 +57,15 @@ func main() {
     indicConjunctBreakRanges,
     extendedPictographicRanges,
   )
-  writeFile(filepath.Join(*root, "linthost", "grapheme_tables_gen.go"), generated)
+  writeFile(filepath.Join(root, "linthost", "grapheme_tables_gen.go"), generated)
   writeFile(
-    filepath.Join(*root, "test", "testdata", "unicode", unicodeVersion, "GraphemeBreakTest.txt"),
+    filepath.Join(root, "test", "testdata", "unicode", unicodeVersion, "GraphemeBreakTest.txt"),
     graphemeBreakTest,
   )
 }
 
-func fetch(relativeURL string) []byte {
-  client := &http.Client{Timeout: 30 * time.Second}
+func fetch(transport http.RoundTripper, relativeURL string) []byte {
+  client := &http.Client{Timeout: 30 * time.Second, Transport: transport}
   request, err := http.NewRequest(http.MethodGet, unicodeBaseURL+relativeURL, nil)
   if err != nil {
     panic(err)
