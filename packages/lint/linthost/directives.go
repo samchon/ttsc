@@ -257,28 +257,6 @@ func parseLintDirectiveComment(raw string) (lintDirective, bool) {
   return parseLintDirectiveLine(stripCommentDelimiters(raw))
 }
 
-// stripCommentDelimiters removes `//` and `/* … */` syntax from `raw` and
-// returns the trimmed inner text. Handles JSDoc-style `* ` prefix on the
-// first content line.
-func stripCommentDelimiters(raw string) string {
-  switch {
-  case strings.HasPrefix(raw, "//"):
-    return strings.TrimSpace(raw[2:])
-  case strings.HasPrefix(raw, "/*"):
-    text := raw[2:]
-    if strings.HasSuffix(text, "*/") {
-      text = text[:len(text)-2]
-    }
-    text = strings.TrimSpace(text)
-    if strings.HasPrefix(text, "*") {
-      text = strings.TrimSpace(text[1:])
-    }
-    return text
-  default:
-    return strings.TrimSpace(raw)
-  }
-}
-
 // parseLintDirectiveLine matches `text` against all recognized directive
 // markers in declaration order (longest suffix first to avoid prefix
 // ambiguity). Returns the first match found or (zero, false) if none match.

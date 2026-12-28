@@ -1265,7 +1265,7 @@ func unicornPreventAbbreviationsCanRenameBinding(
     return false
   }
   for _, reference := range binding.references {
-    if noFallthroughNodeIsJSXTagName(reference) {
+    if isJSXTagName(reference) {
       return false
     }
     if pos, end := tokenRange(ctx.File, reference); pos < 0 || end <= pos {

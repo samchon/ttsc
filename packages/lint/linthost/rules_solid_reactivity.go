@@ -142,7 +142,7 @@ func (n *solidReactiveNames) collectRow(container *shimast.Node) {
 // With a function for the key both can change in one row.
 func solidForSignals(opening *shimast.Node) (item, index bool) {
   for _, attribute := range opening.Attributes().Properties() {
-    if attribute.Kind != shimast.KindJsxAttribute || solidJSXAttrName(attribute) != "keyed" {
+    if attribute.Kind != shimast.KindJsxAttribute || jsxAttrName(attribute.Name()) != "keyed" {
       continue
     }
     keyed := attribute.AsJsxAttribute().Initializer
@@ -301,7 +301,7 @@ func (n *solidReactiveNames) rendersUncalled(container *shimast.Node) bool {
   }
   attribute := container.Parent
   return attribute.Kind == shimast.KindJsxAttribute && solidAttrOnDOM(attribute) &&
-    !strings.HasPrefix(solidJSXAttrName(attribute), "on")
+    !strings.HasPrefix(jsxAttrName(attribute.Name()), "on")
 }
 
 // destructuresUntracked reports whether target is a pattern that takes props or a

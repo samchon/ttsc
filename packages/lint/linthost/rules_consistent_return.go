@@ -75,13 +75,6 @@ func getterMayReturnUndefined(body *shimast.Node) bool {
   return completion.normal || completion.returnsNothing
 }
 
-// isConstantTrue reports whether a loop condition is a literal that always
-// holds, such as `true` or `1`.
-func isConstantTrue(node *shimast.Node) bool {
-  always, _ := literalTruthiness(node)
-  return always
-}
-
 func init() {
   Register(consistentReturn{})
 }

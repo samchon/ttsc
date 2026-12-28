@@ -19,7 +19,7 @@ import (
 //
 // Letters name the helpers: V isValueReference, W isValueReferenceIdentifier,
 // R unicornPreventAbbreviationsIsNameReference, B unicornMayNameABinding,
-// F noFallthroughIdentifierIsReference and T namesType.
+// F isEvaluatedIdentifier and T namesType.
 //
 // V accepts the reads and writes of a value alone, and T the names of types that
 // a scope resolves. The other four are written to be safe: each names the places
@@ -39,7 +39,7 @@ func TestEachNameHelperAcceptsItsPlacesOfAName(t *testing.T) {
     {"W", isValueReferenceIdentifier},
     {"R", unicornPreventAbbreviationsIsNameReference},
     {"B", unicornMayNameABinding},
-    {"F", noFallthroughIdentifierIsReference},
+    {"F", isEvaluatedIdentifier},
     {"T", namesType},
   }
   for _, row := range []struct{ source, want string }{

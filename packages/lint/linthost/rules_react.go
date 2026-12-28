@@ -302,7 +302,7 @@ func checkReactNoDangerWithChildren(ctx *Context, node *shimast.Node) {
   }
   info := reactJSXElementFromNode(node)
   html := reactJSXProp(ctx, info, "dangerouslySetInnerHTML")
-  if html != nil && (reactJSXHasContent(info.children) || reactJSXProp(ctx, info, "children") != nil) {
+  if html != nil && (len(jsxMeaningfulChildren(info.children)) != 0 || reactJSXProp(ctx, info, "children") != nil) {
     ctx.Report(html, message)
   }
 }
@@ -617,7 +617,7 @@ func checkReactJSXNoUselessFragment(ctx *Context, node *shimast.Node) {
     // The short form takes no key, so a keyed fragment has no shorter form.
     return
   }
-  meaningful := reactMeaningfulJSXChildren(children)
+  meaningful := jsxMeaningfulChildren(children)
   if len(meaningful) == 0 {
     ctx.Report(node, "Fragment wraps a single element — return the child directly.")
     return
@@ -691,36 +691,6 @@ func reactIsFragmentTagName(node *shimast.Node) bool {
   return false
 }
 
-// reactMeaningfulJSXChildren returns the JSX children that contribute rendered
-// output. Whitespace-only JsxText and empty JsxExpression nodes are skipped so
-// the caller sees only nodes that could replace the fragment.
-func reactMeaningfulJSXChildren(children *shimast.NodeList) []*shimast.Node {
-  if children == nil {
-    return nil
-  }
-  out := make([]*shimast.Node, 0, len(children.Nodes))
-  for _, child := range children.Nodes {
-    if child == nil {
-      continue
-    }
-    if child.Kind == shimast.KindJsxText {
-      if strings.TrimSpace(child.AsJsxText().Text) == "" {
-        continue
-      }
-      out = append(out, child)
-      continue
-    }
-    if child.Kind == shimast.KindJsxExpression {
-      expr := child.AsJsxExpression()
-      if expr == nil || expr.Expression == nil {
-        continue
-      }
-    }
-    out = append(out, child)
-  }
-  return out
-}
-
 func checkReactStylePropObject(ctx *Context, node *shimast.Node) {
   var holder, value *shimast.Node
   if node.Kind == shimast.KindCallExpression {
@@ -738,10 +708,7 @@ func checkReactStylePropObject(ctx *Context, node *shimast.Node) {
     if !ok {
       return
     }
-    holder, value = attr.node, attr.node.AsJsxAttribute().Initializer
-    if value != nil && value.Kind == shimast.KindJsxExpression {
-      value = value.AsJsxExpression().Expression
-    }
+    holder, value = attr.node, jsxAttributeValue(attr.node)
     if attr.boolean {
       ctx.Report(holder, "Style prop value must be an object.")
       return
@@ -775,7 +742,7 @@ func checkReactVoidDOMElementsNoChildren(ctx *Context, node *shimast.Node) {
   if !reactVoidDOMElement(info.tag) {
     return
   }
-  if reactJSXHasContent(info.children) || reactJSXHasAttr(info.attrs, "children", "dangerouslySetInnerHTML") {
+  if len(jsxMeaningfulChildren(info.children)) != 0 || reactJSXHasAttr(info.attrs, "children", "dangerouslySetInnerHTML") {
     ctx.Report(info.opening, "Void DOM elements must not receive children.")
   }
 }
@@ -797,52 +764,24 @@ type reactJSXElementInfo struct {
 
 func reactJSXElementFromNode(node *shimast.Node) reactJSXElementInfo {
   info := reactJSXElementInfo{}
-  if node == nil {
-    return info
-  }
-  switch node.Kind {
-  case shimast.KindJsxElement:
-    el := node.AsJsxElement()
-    if el == nil || el.OpeningElement == nil {
-      return info
-    }
-    info.opening = el.OpeningElement.AsNode()
-    info.tag = identifierText(el.OpeningElement.TagName())
-    info.attrs = reactJSXAttrs(el.OpeningElement.Attributes())
-    info.children = el.Children
-  case shimast.KindJsxSelfClosingElement:
-    el := node.AsJsxSelfClosingElement()
-    if el == nil {
-      return info
-    }
-    info.opening = node
-    info.tag = identifierText(el.TagName)
-    info.attrs = reactJSXAttrs(el.Attributes)
+  info.opening, info.children = jsxOpening(node)
+  if info.opening != nil {
+    info.tag = identifierText(info.opening.TagName())
+    info.attrs = reactJSXAttrs(info.opening)
   }
   return info
 }
 
-func reactJSXAttrs(node *shimast.Node) []reactJSXAttr {
-  if node == nil {
-    return nil
-  }
-  attrs := node.AsJsxAttributes()
-  if attrs == nil || attrs.Properties == nil {
-    return nil
-  }
-  out := make([]reactJSXAttr, 0, len(attrs.Properties.Nodes))
-  for _, prop := range attrs.Properties.Nodes {
-    // `{...props}` members are JsxSpreadAttribute nodes; casting them
-    // with AsJsxAttribute panics, so skip them like the nextjs and solid
-    // helpers do. Treating spreads as not providing any prop matches the
-    // upstream eslint-plugin-react defaults (jsx-ast-utils spreadStrict).
-    if prop == nil || prop.Kind != shimast.KindJsxAttribute {
+func reactJSXAttrs(opening *shimast.Node) []reactJSXAttr {
+  attributes := jsxAttributes(opening)
+  out := make([]reactJSXAttr, 0, len(attributes))
+  for _, prop := range attributes {
+    // Treating spreads as not providing any prop matches the upstream
+    // eslint-plugin-react defaults (jsx-ast-utils spreadStrict).
+    if prop.Kind != shimast.KindJsxAttribute {
       continue
     }
     attr := prop.AsJsxAttribute()
-    if attr == nil || attr.Name() == nil {
-      continue
-    }
     name := jsxAttrName(attr.Name())
     if name == "" {
       continue
@@ -926,31 +865,6 @@ func reactJSXAttrExpression(attr reactJSXAttr) *shimast.Node {
     return nil
   }
   return initializer.AsJsxExpression().Expression
-}
-
-func reactJSXHasContent(children *shimast.NodeList) bool {
-  if children == nil {
-    return false
-  }
-  for _, child := range children.Nodes {
-    if child == nil {
-      continue
-    }
-    if child.Kind == shimast.KindJsxText {
-      if strings.TrimSpace(child.AsJsxText().Text) != "" {
-        return true
-      }
-      continue
-    }
-    if child.Kind == shimast.KindJsxExpression {
-      expr := child.AsJsxExpression()
-      if expr == nil || expr.Expression == nil {
-        continue
-      }
-    }
-    return true
-  }
-  return false
 }
 
 func reactJSXNeedsKey(ctx *Context, node *shimast.Node) bool {

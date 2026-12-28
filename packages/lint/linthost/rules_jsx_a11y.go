@@ -38,65 +38,26 @@ type jsxElementInfo struct {
 
 func jsxElementFromNode(node *shimast.Node) jsxElementInfo {
   info := jsxElementInfo{attrs: map[string]jsxAttr{}}
-  if node == nil {
-    return info
-  }
-  switch node.Kind {
-  case shimast.KindJsxElement:
-    el := node.AsJsxElement()
-    if el == nil || el.OpeningElement == nil {
-      return info
-    }
-    info.opening = el.OpeningElement.AsNode()
-    info.tag = identifierText(el.OpeningElement.TagName())
-    info.attrs, info.spread = jsxAttrs(el.OpeningElement.Attributes())
-    info.children = el.Children
-  case shimast.KindJsxSelfClosingElement:
-    el := node.AsJsxSelfClosingElement()
-    if el == nil {
-      return info
-    }
-    info.opening = node
-    info.tag = identifierText(el.TagName)
-    info.attrs, info.spread = jsxAttrs(el.Attributes)
-  case shimast.KindJsxOpeningElement:
-    el := node.AsJsxOpeningElement()
-    if el == nil {
-      return info
-    }
-    info.opening = node
-    info.tag = identifierText(el.TagName)
-    info.attrs, info.spread = jsxAttrs(el.Attributes)
+  info.opening, info.children = jsxOpening(node)
+  if info.opening != nil {
+    info.tag = identifierText(info.opening.TagName())
+    info.attrs, info.spread = jsxAttrs(info.opening)
   }
   return info
 }
 
-// jsxAttrs collects the named attributes of a JSX attributes node. The
-// second result reports whether the list also contains a
-// JsxSpreadAttribute (`{...props}`); spread members carry an unknown prop
-// set and cannot be cast with AsJsxAttribute (the interface conversion
-// panics), so they are skipped here and surfaced through the flag.
-func jsxAttrs(node *shimast.Node) (map[string]jsxAttr, bool) {
+// jsxAttrs collects the named attributes of an opening tag. The second result
+// reports whether the list also contains a JsxSpreadAttribute (`{...props}`),
+// whose members are an unknown prop set.
+func jsxAttrs(opening *shimast.Node) (map[string]jsxAttr, bool) {
   out := map[string]jsxAttr{}
   spread := false
-  if node == nil {
-    return out, spread
-  }
-  attrs := node.AsJsxAttributes()
-  if attrs == nil || attrs.Properties == nil {
-    return out, spread
-  }
-  for _, prop := range attrs.Properties.Nodes {
-    if prop == nil || prop.Kind != shimast.KindJsxAttribute {
-      if prop != nil && prop.Kind == shimast.KindJsxSpreadAttribute {
-        spread = true
-      }
+  for _, prop := range jsxAttributes(opening) {
+    if prop.Kind != shimast.KindJsxAttribute {
+      spread = true
       continue
     }
     attr := prop.AsJsxAttribute()
-    if attr == nil || attr.Name() == nil {
-      continue
-    }
     name := jsxAttrName(attr.Name())
     if name == "" {
       continue
@@ -119,26 +80,6 @@ func jsxAttrValueIsAbsent(node *shimast.Node) bool {
   }
   expression := unwrapReferenceExpression(node.AsJsxExpression().Expression)
   return expression == nil || expression.Kind == shimast.KindNullKeyword || readsUndefined(expression)
-}
-
-func jsxAttrName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  if name := identifierText(node); name != "" {
-    return name
-  }
-  if node.Kind == shimast.KindJsxNamespacedName {
-    ns := node.AsJsxNamespacedName()
-    if ns != nil {
-      left := identifierText(ns.Namespace)
-      right := identifierText(ns.Name())
-      if left != "" && right != "" {
-        return left + ":" + right
-      }
-    }
-  }
-  return ""
 }
 
 func jsxAttrValue(node *shimast.Node) string {

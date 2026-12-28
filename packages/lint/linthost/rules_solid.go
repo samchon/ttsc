@@ -466,11 +466,11 @@ var solidHTMLTag = regexp.MustCompile(`(?i)<(?:!doctype\s+html|[a-z])[^>]*>`)
 
 func (s *solidState) reportInnerHTML(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    switch solidJSXAttrName(attr) {
+    switch jsxAttrName(attr.Name()) {
     case "dangerouslySetInnerHTML":
       ctx.Report(attr, "Solid has no `dangerouslySetInnerHTML`; use `innerHTML`.")
     case "innerHTML":
-      html, kind, _ := constantValue(ctx, solidJSXAttrExpression(attr))
+      html, kind, _ := constantValue(ctx, stripParens(jsxAttributeValue(attr)))
       switch opening := attr.Parent.Parent; {
       case kind != "string":
         ctx.Report(attr, "Avoid innerHTML in Solid JSX.")
@@ -510,7 +510,7 @@ func (s *solidState) reportEventHandlers(ctx *Context) {
     if !solidAttrOnDOM(attr) || !solidHandlerName.MatchString(name) {
       continue
     }
-    _, kind, _ := constantValue(ctx, solidJSXAttrExpression(attr))
+    _, kind, _ := constantValue(ctx, stripParens(jsxAttributeValue(attr)))
     if attr.AsJsxAttribute().Initializer == nil || kind == "string" || kind == "number" {
       ctx.Report(attr, "Solid renders this value as an attribute, not as an event handler; name it `attr:"+name+"` if that is meant.")
       continue
@@ -528,10 +528,10 @@ func (s *solidState) reportEventHandlers(ctx *Context) {
 func (s *solidState) reportArrayHandlers(ctx *Context) {
   for _, attr := range s.jsxAttrs {
     if !solidAttrOnDOM(attr) || !solidHandlerName.MatchString(identifierText(attr.Name())) &&
-      !strings.HasPrefix(solidJSXAttrName(attr), "on:") {
+      !strings.HasPrefix(jsxAttrName(attr.Name()), "on:") {
       continue
     }
-    if handler := tracedValue(ctx, solidJSXAttrExpression(attr)); handler != nil &&
+    if handler := tracedValue(ctx, stripParens(jsxAttributeValue(attr))); handler != nil &&
       handler.Kind == shimast.KindArrayLiteralExpression {
       ctx.Report(attr, "Passing an array as an event handler is type-unsafe.")
     }
@@ -612,7 +612,7 @@ func (s *solidState) reportScriptURLs(ctx *Context) {
     if identifierText(attr.Name()) == "" {
       continue
     }
-    value, kind, _ := constantValue(ctx, solidJSXAttrExpression(attr))
+    value, kind, _ := constantValue(ctx, stripParens(jsxAttributeValue(attr)))
     if kind != "string" {
       continue
     }
@@ -634,7 +634,7 @@ func (s *solidState) reportReactSpecificProps(ctx *Context) {
       continue
     }
     // A component may have a `className` of its own, which a rename would break.
-    switch solidJSXAttrName(attr) {
+    switch jsxAttrName(attr.Name()) {
     case "className":
       ctx.ReportFix(
         attr,
@@ -677,7 +677,7 @@ func solidAttrRenameEdits(file *shimast.SourceFile, attrNode *shimast.Node, name
 
 func (s *solidState) reportUnknownNamespaces(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    name := solidJSXAttrName(attr)
+    name := jsxAttrName(attr.Name())
     idx := strings.IndexByte(name, ':')
     if idx < 0 {
       continue
@@ -793,7 +793,7 @@ func solidMergesThroughProxy(ctx *Context, argument *shimast.Node) bool {
 
 func (s *solidState) reportPreferClassList(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    name := solidJSXAttrName(attr)
+    name := jsxAttrName(attr.Name())
     if name != "class" && name != "className" {
       continue
     }
@@ -801,7 +801,7 @@ func (s *solidState) reportPreferClassList(ctx *Context) {
     if solidOpeningHasAttr(attr.Parent.Parent, "classList") {
       continue
     }
-    expr := solidJSXAttrExpression(attr)
+    expr := stripParens(jsxAttributeValue(attr))
     if expr == nil || expr.Kind != shimast.KindCallExpression {
       continue
     }
@@ -891,10 +891,10 @@ func (s *solidState) reportSelfClosing(ctx *Context) {
 
 func (s *solidState) reportStyleProp(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    if solidJSXAttrName(attr) != "style" {
+    if jsxAttrName(attr.Name()) != "style" {
       continue
     }
-    expr := solidJSXAttrExpression(attr)
+    expr := stripParens(jsxAttributeValue(attr))
     if expr == nil {
       continue
     }
@@ -1001,15 +1001,6 @@ func solidIsConditional(node *shimast.Node) bool {
   return false
 }
 
-// solidJSXAttrName returns the name of a JSX attribute, with its namespace.
-func solidJSXAttrName(attr *shimast.Node) string {
-  name := attr.Name()
-  if name.Kind == shimast.KindJsxNamespacedName {
-    return identifierText(name.AsJsxNamespacedName().Namespace) + ":" + identifierText(name.Name())
-  }
-  return identifierText(name)
-}
-
 // solidHasChildren reports whether anything stands between the tags of an
 // element.
 func solidHasChildren(opening *shimast.Node) bool {
@@ -1021,7 +1012,7 @@ func solidHasChildren(opening *shimast.Node) bool {
 func solidEachProp(opening *shimast.Node, visit func(name string, node *shimast.Node)) {
   for _, attribute := range opening.Attributes().Properties() {
     if attribute.Kind == shimast.KindJsxAttribute {
-      visit(solidJSXAttrName(attribute), attribute)
+      visit(jsxAttrName(attribute.Name()), attribute)
       continue
     }
     if spread := stripParens(attribute.Expression()); spread != nil && spread.Kind == shimast.KindObjectLiteralExpression {
@@ -1046,20 +1037,6 @@ func solidOpeningHasAttr(opening *shimast.Node, name string) bool {
 // The tags `<a.b>` and `<a:b>` do not tell.
 func solidAttrOnDOM(attr *shimast.Node) bool {
   return solidIsDOMTag(identifierText(attr.Parent.Parent.TagName()))
-}
-
-func solidJSXAttrExpression(attrNode *shimast.Node) *shimast.Node {
-  attr := attrNode.AsJsxAttribute()
-  if attr == nil || attr.Initializer == nil {
-    return nil
-  }
-  if attr.Initializer.Kind == shimast.KindJsxExpression {
-    expr := attr.Initializer.AsJsxExpression()
-    if expr != nil {
-      return stripParens(expr.Expression)
-    }
-  }
-  return stripParens(attr.Initializer)
 }
 
 // solidJSXChildrenEmpty reports whether the children render nothing. JSX drops

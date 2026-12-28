@@ -254,7 +254,7 @@ func solidReturnsToHTML(opening *shimast.Node, tag, namespace string) bool {
     if attribute.Kind != shimast.KindJsxAttribute {
       continue
     }
-    name := strings.ToLower(solidJSXAttrName(attribute))
+    name := strings.ToLower(jsxAttrName(attribute.Name()))
     switch {
     case tag == "font" && (name == "color" || name == "face" || name == "size"):
       return true

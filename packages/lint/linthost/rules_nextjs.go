@@ -69,11 +69,11 @@ func nextjsInlineScriptID(ctx *Context, file *shimast.Node) {
     shimast.KindJsxElement,
     shimast.KindJsxSelfClosingElement,
   }, func(node *shimast.Node) {
-    opening := nextjsOpeningLike(node)
+    opening, children := jsxOpening(node)
     if !imports.scriptFromNextScript[nextjsJSXName(opening)] || nextjsJSXMayHaveAttr(opening, "id") {
       return
     }
-    if nextjsJSXHasAttr(opening, "dangerouslySetInnerHTML") || nextjsJSXElementHasContent(ctx.File, node) {
+    if nextjsJSXHasAttr(opening, "dangerouslySetInnerHTML") || len(jsxMeaningfulChildren(children)) != 0 {
       ctx.Report(opening, "Inline `next/script` content must include a stable `id` attribute.")
     }
   })
@@ -376,7 +376,7 @@ func nextjsNoScriptComponentInHead(ctx *Context, file *shimast.Node) {
       if child == node || (child.Kind != shimast.KindJsxElement && child.Kind != shimast.KindJsxSelfClosingElement) {
         return
       }
-      childOpening := nextjsOpeningLike(child)
+      childOpening, _ := jsxOpening(child)
       if imports.scriptFromNextScript[nextjsJSXName(childOpening)] {
         ctx.Report(childOpening, "Do not place `next/script` inside `next/head`.")
       }
@@ -414,8 +414,11 @@ func nextjsNoTitleInDocumentHead(ctx *Context, file *shimast.Node) {
       return
     }
     walkDescendants(node, func(child *shimast.Node) {
-      if child != node && (child.Kind == shimast.KindJsxElement || child.Kind == shimast.KindJsxSelfClosingElement) && nextjsJSXName(nextjsOpeningLike(child)) == "title" {
-        ctx.Report(nextjsOpeningLike(child), "Do not render `<title>` inside pages/_document Head.")
+      if child == node || (child.Kind != shimast.KindJsxElement && child.Kind != shimast.KindJsxSelfClosingElement) {
+        return
+      }
+      if childOpening, _ := jsxOpening(child); nextjsJSXName(childOpening) == "title" {
+        ctx.Report(childOpening, "Do not render `<title>` inside pages/_document Head.")
       }
     })
   })
@@ -529,19 +532,6 @@ func nextjsWalkOpeningLike(ctx *Context, visit func(*shimast.Node)) {
   }, visit)
 }
 
-func nextjsOpeningLike(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  switch node.Kind {
-  case shimast.KindJsxElement:
-    return node.AsJsxElement().OpeningElement
-  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement:
-    return node
-  }
-  return nil
-}
-
 func nextjsJSXName(opening *shimast.Node) string {
   if opening == nil {
     return ""
@@ -555,34 +545,10 @@ func nextjsJSXName(opening *shimast.Node) string {
   return ""
 }
 
-func nextjsJSXAttrs(opening *shimast.Node) []*shimast.Node {
-  var attrs *shimast.Node
-  switch {
-  case opening == nil:
-    return nil
-  case opening.Kind == shimast.KindJsxOpeningElement:
-    attrs = opening.AsJsxOpeningElement().Attributes
-  case opening.Kind == shimast.KindJsxSelfClosingElement:
-    attrs = opening.AsJsxSelfClosingElement().Attributes
-  }
-  if attrs == nil {
-    return nil
-  }
-  jsxs := attrs.AsJsxAttributes()
-  if jsxs == nil || jsxs.Properties == nil {
-    return nil
-  }
-  return jsxs.Properties.Nodes
-}
-
 func nextjsJSXAttr(opening *shimast.Node, name string) *shimast.Node {
-  for _, attrNode := range nextjsJSXAttrs(opening) {
-    if attrNode.Kind != shimast.KindJsxAttribute {
-      continue
-    }
-    attr := attrNode.AsJsxAttribute()
-    if shimast.NodeText(attr.Name()) == name {
-      return attrNode
+  for _, attribute := range jsxAttributes(opening) {
+    if attribute.Kind == shimast.KindJsxAttribute && jsxAttrName(attribute.Name()) == name {
+      return attribute
     }
   }
   return nil
@@ -595,7 +561,7 @@ func nextjsJSXHasAttr(opening *shimast.Node, name string) bool {
 // nextjsJSXMayHaveAttr reports whether an element has the attribute, or spreads
 // an object that can bring it. A rule about a missing attribute asks this.
 func nextjsJSXMayHaveAttr(opening *shimast.Node, name string) bool {
-  for _, attr := range nextjsJSXAttrs(opening) {
+  for _, attr := range jsxAttributes(opening) {
     if attr.Kind == shimast.KindJsxSpreadAttribute {
       return true
     }
@@ -622,34 +588,6 @@ func nextjsJSXAttrString(opening *shimast.Node, name string) string {
     }
   }
   return ""
-}
-
-func nextjsJSXElementHasContent(file *shimast.SourceFile, node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindJsxElement {
-    return false
-  }
-  children := node.AsJsxElement().Children
-  if children == nil {
-    return false
-  }
-  for _, child := range children.Nodes {
-    if child == nil {
-      continue
-    }
-    switch child.Kind {
-    case shimast.KindJsxText, shimast.KindJsxTextAllWhiteSpaces:
-      if strings.TrimSpace(nodeText(file, child)) != "" {
-        return true
-      }
-    case shimast.KindJsxExpression:
-      if child.AsJsxExpression().Expression != nil {
-        return true
-      }
-    default:
-      return true
-    }
-  }
-  return false
 }
 
 func nextjsIsInsideJSXElement(node *shimast.Node, name string) bool {

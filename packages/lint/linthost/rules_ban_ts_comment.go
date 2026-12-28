@@ -33,64 +33,6 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-// tsCommentJSWhitespace is the ECMAScript `\s` character class. The
-// upstream regexes run under JavaScript semantics where `\s` covers the
-// Unicode space separators and the BOM; Go's `\s` is ASCII-only, so the
-// class is spelled out to keep the port byte-faithful.
-const tsCommentJSWhitespace = `[\t\n\v\f\r \x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]`
-
-var (
-  // tsPragmaLineRegex matches the `@ts-check` / `@ts-nocheck` pragma form
-  // against the FULL line-comment text (`//...`): two or three leading
-  // slashes, optional whitespace, then the directive. Mirrors upstream's
-  // singleLinePragmaRegEx applied to `'//' + comment.value`.
-  tsPragmaLineRegex = regexp.MustCompile(`^///?` + tsCommentJSWhitespace + `*@ts-(?P<directive>check|nocheck)(?P<description>.*)$`)
-
-  // tsDirectiveLineRegex matches `@ts-expect-error` / `@ts-ignore` against
-  // a line comment's value (text after the opening `//`): any number of
-  // extra slashes, optional whitespace, then the directive.
-  tsDirectiveLineRegex = regexp.MustCompile(`^/*` + tsCommentJSWhitespace + `*@ts-(?P<directive>expect-error|ignore)(?P<description>.*)`)
-
-  // tsDirectiveBlockRegex matches `@ts-expect-error` / `@ts-ignore`
-  // against the last line of a block comment's value.
-  tsDirectiveBlockRegex = regexp.MustCompile(`^` + tsCommentJSWhitespace + `*(?:/|\*)*` + tsCommentJSWhitespace + `*@ts-(?P<directive>expect-error|ignore)(?P<description>.*)`)
-
-  // tsCommentLineBreakRegex splits block-comment values on the ECMAScript
-  // line terminators (upstream LINEBREAK_MATCHER).
-  tsCommentLineBreakRegex = regexp.MustCompile(`\r\n|[\r\n\x{2028}\x{2029}]`)
-)
-
-// tsCommentDirective is one recognized directive with the raw description
-// text that follows it (untrimmed, exactly as the upstream regex captures
-// it — descriptionFormat patterns match against this raw text).
-type tsCommentDirective struct {
-  directive   string // "check" | "nocheck" | "expect-error" | "ignore"
-  description string
-}
-
-// findTsDirectiveInComment classifies one comment token. `raw` is the full
-// comment text including delimiters. Returns nil when the comment carries
-// no supported directive.
-func findTsDirectiveInComment(kind shimast.Kind, raw string) *tsCommentDirective {
-  if kind == shimast.KindSingleLineCommentTrivia {
-    if match := tsPragmaLineRegex.FindStringSubmatch(raw); match != nil {
-      return &tsCommentDirective{directive: match[1], description: match[2]}
-    }
-    if match := tsDirectiveLineRegex.FindStringSubmatch(raw[2:]); match != nil {
-      return &tsCommentDirective{directive: match[1], description: match[2]}
-    }
-    return nil
-  }
-  // Block comment: only the last line can carry an effective directive,
-  // matching the compiler's scanner (and the upstream rule).
-  value := strings.TrimSuffix(raw[2:], "*/")
-  lines := tsCommentLineBreakRegex.Split(value, -1)
-  if match := tsDirectiveBlockRegex.FindStringSubmatch(lines[len(lines)-1]); match != nil {
-    return &tsCommentDirective{directive: match[1], description: match[2]}
-  }
-  return nil
-}
-
 // tsDirectivePolicy is the normalized evaluation mode for one directive.
 // At most one of `ban` and `requireDescription` is set; `format` is only
 // non-nil when `requireDescription` is set.

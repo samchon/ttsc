@@ -378,54 +378,6 @@ func parseJSDocBlock(src string, block jsdocBlock) parsedJSDocBlock {
   return parsed
 }
 
-// walkJSDocLines calls visit with the text of every line of a block that has
-// any: from the first character after the indentation and its `*` to the last
-// one. inCode tells the lines of a Markdown fence, whose text means nothing to
-// JSDoc.
-func walkJSDocLines(src string, block jsdocBlock, visit func(start, end int, inCode bool)) {
-  codeEnd := block.bodyStart
-  for lineStart := block.bodyStart; lineStart < block.bodyEnd; {
-    lineEnd := block.bodyEnd
-    if length := strings.IndexByte(src[lineStart:lineEnd], '\n'); length >= 0 {
-      lineEnd = lineStart + length
-    }
-    start, end := jsdocLineText(src, lineStart, lineEnd, lineEnd == block.bodyEnd)
-    inCode := lineStart < codeEnd
-    if text := src[start:end]; !inCode && (strings.HasPrefix(text, "```") || strings.HasPrefix(text, "~~~")) {
-      codeEnd = endOfMarkdownCode(src, block.bodyStart, start, block.bodyEnd)
-      inCode = true
-    }
-    if start < end {
-      visit(start, end, inCode)
-    }
-    lineStart = lineEnd + 1
-  }
-}
-
-// jsdocLineText returns the span of a line's text. The asterisks before the
-// slash that ends the comment are not part of its last line.
-func jsdocLineText(src string, start, end int, last bool) (int, int) {
-  const space = " \t\r"
-  skip := func() {
-    for start < end && strings.IndexByte(space, src[start]) >= 0 {
-      start++
-    }
-  }
-  skip()
-  if start < end && src[start] == '*' {
-    start++
-    skip()
-  }
-  text := strings.TrimRight(src[start:end], space)
-  if last {
-    open := strings.TrimRight(text, "*")
-    if trimmed := strings.TrimRight(open, space); open == "" || trimmed != open {
-      text = trimmed
-    }
-  }
-  return start, start + len(text)
-}
-
 func isJSDocTagNamePart(b byte) bool {
   return isJSDocTagByte(b) ||
     (b >= '0' && b <= '9') ||
