@@ -29,6 +29,7 @@ export function test_the_literal_root_of_a_glob_is_its_deepest_certain_directory
     [at("project", "api", "one.json"), at("project", "api")],
     // 2.
     [at("*.json"), volume],
+    [at("**", "*.json"), volume],
     [at("project", "*.json"), at("project")],
     [path.join("api", "*.json"), path.resolve("api")],
   ] as const)
