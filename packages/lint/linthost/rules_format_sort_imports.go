@@ -1,10 +1,11 @@
 package linthost
 
 import (
+  "cmp"
   "encoding/json"
   "fmt"
   "regexp"
-  "sort"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -300,6 +301,33 @@ func matchGroup(groups []sortImportsGroup, specifier string, typeOnly bool) int 
   return thirdPartyIdx
 }
 
+// moduleRank is the place of a declaration among its sorted neighbors: its
+// group, and within the group the text of its module specifier.
+type moduleRank struct {
+  group int
+  key   string
+}
+
+func rankModule(groups []sortImportsGroup, specifier string, typeOnly, caseSensitive bool) moduleRank {
+  return moduleRank{group: matchGroup(groups, specifier, typeOnly), key: foldCase(specifier, caseSensitive)}
+}
+
+func (r moduleRank) compare(other moduleRank) int {
+  return cmp.Or(cmp.Compare(r.group, other.group), cmp.Compare(r.key, other.key))
+}
+
+// gapTo returns what stands between two sorted declarations: a line break, and
+// a blank line where the order sets one between their groups. A group that no
+// declaration fell into still counts, so `[A, "", B]` with an empty A and B
+// that both fall through to a later group gives one blank line.
+func (r moduleRank) gapTo(next moduleRank, groups []sortImportsGroup, eol, indent string) string {
+  between := groups[r.group+1 : next.group+1]
+  if slices.ContainsFunc(between, func(group sortImportsGroup) bool { return group.sepBefore }) {
+    return eol + eol + indent
+  }
+  return eol + indent
+}
+
 // nodeBuiltinModules contains the exact Node.js built-in identifiers available
 // without the node: prefix. Subpaths are distinct modules, not arbitrary
 // descendants of a built-in basename. Prefix-only modules are handled separately.
@@ -450,11 +478,10 @@ type siDecl struct {
 // siEntry is a (possibly merged) import declaration ready to be grouped,
 // sorted, and emitted.
 type siEntry struct {
-  group     int
   specifier string
-  sortKey   string
   typeOnly  bool
   text      string
+  rank      moduleRank
 }
 
 // buildSortedImportBlock returns the canonical group/sort/merge representation
@@ -473,47 +500,19 @@ func buildSortedImportBlock(file *shimast.SourceFile, imports []*shimast.Node, s
   }
   entries := mergeImportDecls(decls, opts)
   for i := range entries {
-    entries[i].group = matchGroup(opts.groups, entries[i].specifier, entries[i].typeOnly)
-    entries[i].sortKey = foldCase(entries[i].specifier, opts.caseSensitive)
+    entries[i].rank = rankModule(opts.groups, entries[i].specifier, entries[i].typeOnly, opts.caseSensitive)
   }
-  sort.SliceStable(entries, func(i, j int) bool {
-    if entries[i].group != entries[j].group {
-      return entries[i].group < entries[j].group
-    }
-    return entries[i].sortKey < entries[j].sortKey
-  })
+  slices.SortStableFunc(entries, func(a, b siEntry) int { return a.rank.compare(b.rank) })
 
   var b strings.Builder
   indent := statementIndent(file, spans[0].start)
-  prevGroup := entries[0].group
   for i, e := range entries {
     if i > 0 {
-      if e.group != prevGroup && separatorBetween(opts.groups, prevGroup, e.group) {
-        // A blank line between groups is two line endings.
-        b.WriteString(opts.eol)
-        b.WriteString(opts.eol)
-      } else {
-        b.WriteString(opts.eol)
-      }
-      b.WriteString(indent)
+      b.WriteString(entries[i-1].rank.gapTo(e.rank, opts.groups, opts.eol, indent))
     }
     b.WriteString(e.text)
-    prevGroup = e.group
   }
   return b.String()
-}
-
-// separatorBetween reports whether a blank line should sit between two
-// consecutive (in sorted output) groups. Groups skipped because they had no
-// imports still contribute their sepBefore flag, so `[A, "", B]` with an empty
-// A and B that both fall through to a later group collapses to one blank line.
-func separatorBetween(groups []sortImportsGroup, prev, curr int) bool {
-  for k := prev + 1; k <= curr && k < len(groups); k++ {
-    if groups[k].sepBefore {
-      return true
-    }
-  }
-  return false
 }
 
 // parseImportDecl captures the merge-relevant shape of one import declaration.
@@ -735,7 +734,7 @@ func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, 
   }
   if len(specs) > 0 {
     b.WriteString("{ ")
-    b.WriteString(strings.Join(specs, ", "))
+    b.WriteString(joinSpecifiers(specs))
     b.WriteString(" }")
   }
   b.WriteString(" from ")
@@ -753,15 +752,11 @@ func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, 
 // binding cannot be both a value and a type import — and ordered value before
 // type, then by name. It reports false when one local name stands for two
 // imported names: dropping either would hide the author's error.
-func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) ([]string, bool) {
-  type spec struct {
-    name     string
-    imported string
-    isType   bool
-    text     string
-  }
+func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) ([]specifierEntry, bool) {
   index := make(map[string]int)
-  items := make([]spec, 0)
+  // imported holds the imported name of each entry.
+  var imported []string
+  var entries []specifierEntry
   for _, d := range group {
     for _, s := range d.named {
       text := s.text
@@ -776,31 +771,23 @@ func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) ([]s
         text = "type " + text
         isType = true
       }
-      cur := spec{name: s.sortKey, imported: s.imported, isType: isType, text: text}
+      cur := specifierEntry{key: foldCase(s.sortKey, caseSensitive), isType: isType, text: text}
       if at, dup := index[s.sortKey]; dup {
-        if items[at].imported != cur.imported {
+        if imported[at] != s.imported {
           return nil, false
         }
-        if items[at].isType && !cur.isType {
-          items[at] = cur
+        if entries[at].isType && !cur.isType {
+          entries[at] = cur
         }
         continue
       }
-      index[s.sortKey] = len(items)
-      items = append(items, cur)
+      index[s.sortKey] = len(entries)
+      entries = append(entries, cur)
+      imported = append(imported, s.imported)
     }
   }
-  sort.SliceStable(items, func(i, j int) bool {
-    if items[i].isType != items[j].isType {
-      return !items[i].isType
-    }
-    return foldCase(items[i].name, caseSensitive) < foldCase(items[j].name, caseSensitive)
-  })
-  texts := make([]string, len(items))
-  for i, it := range items {
-    texts[i] = it.text
-  }
-  return texts, true
+  slices.SortStableFunc(entries, specifierEntry.compare)
+  return entries, true
 }
 
 // importStatementText returns the import declaration's source text,
@@ -859,6 +846,16 @@ type specifierEntry struct {
   key    string
   isType bool
   text   string
+}
+
+func (e specifierEntry) compare(other specifierEntry) int {
+  if e.isType != other.isType {
+    if other.isType {
+      return -1
+    }
+    return 1
+  }
+  return cmp.Compare(e.key, other.key)
 }
 
 // reportNamedSpecifierSort reports a fix when an import's `{ a, b }` list
@@ -931,24 +928,17 @@ func sortedSpecifierListEdit(
       text:   src[start:spec.End()],
     })
   }
-  less := func(i, j int) bool {
-    if entries[i].isType != entries[j].isType {
-      return !entries[i].isType
-    }
-    return entries[i].key < entries[j].key
-  }
-  if sort.SliceIsSorted(entries, less) {
+  if slices.IsSortedFunc(entries, specifierEntry.compare) {
     return TextEdit{}, false
   }
-  sort.SliceStable(entries, less)
+  slices.SortStableFunc(entries, specifierEntry.compare)
   firstStart := shimscanner.SkipTrivia(src, specifiers[0].Pos())
   lastEnd := specifiers[len(specifiers)-1].End()
-  return TextEdit{Pos: firstStart, End: lastEnd, Text: joinSortedSpecifiers(entries)}, true
+  return TextEdit{Pos: firstStart, End: lastEnd, Text: joinSpecifiers(entries)}, true
 }
 
-// joinSortedSpecifiers returns the specifier texts joined with ", " in their
-// already-sorted order. The caller owns the sort; this is a formatting step only.
-func joinSortedSpecifiers(entries []specifierEntry) string {
+// joinSpecifiers returns the texts of the specifiers with ", " between them.
+func joinSpecifiers(entries []specifierEntry) string {
   texts := make([]string, len(entries))
   for i, e := range entries {
     texts[i] = e.text

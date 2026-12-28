@@ -2,7 +2,7 @@ package linthost
 
 import (
   "encoding/json"
-  "sort"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -205,8 +205,7 @@ func moduleBlockOf(stmt *shimast.Node) (*shimast.ModuleBlock, bool) {
 // reExportEntry is one re-export declaration of a run, ready to sort.
 type reExportEntry struct {
   index int
-  group int
-  key   string
+  rank  moduleRank
 }
 
 // sortReExportRuns rebuilds each out-of-order run of `export … from`
@@ -227,19 +226,14 @@ func (s exportSorter) sortReExportRuns(stmts []*shimast.Node, spans []statementS
     entries := make([]reExportEntry, len(run))
     for k, index := range run {
       decl := stmts[index].AsExportDeclaration()
-      specifier := stringLiteralText(decl.ModuleSpecifier)
       entries[k] = reExportEntry{
         index: index,
-        group: matchGroup(s.opts.groups, specifier, decl.IsTypeOnly),
-        key:   foldCase(specifier, s.opts.caseSensitive),
+        rank: rankModule(
+          s.opts.groups, stringLiteralText(decl.ModuleSpecifier), decl.IsTypeOnly, s.opts.caseSensitive,
+        ),
       }
     }
-    sort.SliceStable(entries, func(i, j int) bool {
-      if entries[i].group != entries[j].group {
-        return entries[i].group < entries[j].group
-      }
-      return entries[i].key < entries[j].key
-    })
+    slices.SortStableFunc(entries, func(a, b reExportEntry) int { return a.rank.compare(b.rank) })
     first, final := run[0], run[len(run)-1]
     start, end := spans[first].start, spans[final].end
     last := entries[len(entries)-1].index
@@ -247,16 +241,11 @@ func (s exportSorter) sortReExportRuns(stmts []*shimast.Node, spans []statementS
       continue
     }
     indent := statementIndent(s.file, start)
-    join := s.opts.eol + indent
-    separator := s.opts.eol + join
     changed := false
     var b strings.Builder
     for k, entry := range entries {
       if k > 0 {
-        gap := join
-        if entry.group != entries[k-1].group && separatorBetween(s.opts.groups, entries[k-1].group, entry.group) {
-          gap = separator
-        }
+        gap := entries[k-1].rank.gapTo(entry.rank, s.opts.groups, s.opts.eol, indent)
         changed = changed || s.src[spans[run[k-1]].end:spans[run[k]].start] != gap
         b.WriteString(gap)
       }
