@@ -23,7 +23,10 @@ import { nextTurn, openWatchWorker } from "../../internal/authorWatchChannel";
  */
 export async function test_a_watch_worker_sends_each_change_with_its_times(): Promise<void> {
   let closes = 0;
-  const quiet = openWatchWorker({ close: () => void ++closes });
+  const quiet = openWatchWorker(
+    { close: () => void ++closes },
+    { cwd: "/", files: [], reportRoots: false },
+  );
   assert.equal(
     quiet.tell.onProjectInputWatchRoots,
     undefined,

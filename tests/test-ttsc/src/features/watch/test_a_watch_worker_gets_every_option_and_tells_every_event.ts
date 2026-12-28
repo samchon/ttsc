@@ -10,16 +10,18 @@ import { openWatchClient } from "../../internal/authorWatchChannel";
  * every event the worker tells.
  *
  * An option left behind watches another project, and an event left behind loses
- * an edit.
+ * an edit. Roots that nobody listens for would be collected for nothing
+ * (samchon/ttsc#3119).
  *
  * 1. Open a watch with every option and a build callback: the worker gets all
- *    options and no callback.
+ *    options and no callback. It is asked for the watched roots, and without a
+ *    listener for them it is not.
  * 2. Tell each event: the launcher's callback hears it, in order.
  * 3. Tell an error: it arrives as an Error with its message and its cause.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client runs against an authored worker, and the case reads the options, the callbacks and the revision.
  * @evidence contracts/testing.md#independent-expectations Options and events are authored literals, and each expectation restates them.
- * @evidence contracts/testing.md#distinguishing-cases Every option has a value of its own, and each event has a callback of its own. A callback beside the options may not cross.
+ * @evidence contracts/testing.md#distinguishing-cases Every option has a value of its own, and each event has a callback of its own. A callback beside the options may not cross. A launcher without a listener for the roots stands beside the one with it.
  * @evidence contracts/testing.md#execution-ownership One in-process unit; no thread, compiler, watcher or timer starts.
  */
 export function test_a_watch_worker_gets_every_option_and_tells_every_event(): void {
@@ -60,6 +62,11 @@ export function test_a_watch_worker_gets_every_option_and_tells_every_event(): v
     { ...options, onBuild: () => undefined } as typeof options,
   );
   assert.deepEqual(worker.options, { ...options, reportRoots: true });
+  assert.deepEqual(
+    openWatchClient({}, options).worker.options,
+    { ...options, reportRoots: false },
+    "roots that nobody listens for are asked for",
+  );
 
   const edit = { kind: "compiler", path: "/project/main.ts" } as const;
   for (const event of [
