@@ -40,6 +40,14 @@ func TestRulesReadANullOptionAsAbsent(t *testing.T) {
       `{"ignore":null}`,
       `{"ignore":[null]}`,
     }},
+    {"unicorn/template-indent", "main.ts", "const a = /**/ `\none\n`;", 0, []string{`{"comments":[null]}`}},
+    {"unicorn/prevent-abbreviations", "main.ts", "const err = 1;", 1, []string{
+      `{"allowList":{"err":null}}`,
+      `{"ignore":[null]}`,
+      `{"replacements":{"zz":{"b":null}}}`,
+    }},
+    // A refused payload ends the test, so the rows with a null selector follow
+    // those whose count alone tells a wrong reading.
     {"unicorn/isolated-functions", "main.ts", "declare function makeSynchronous(fn: () => unknown): void; const a = [1]; makeSynchronous(() => a.length);", 1, []string{
       `null`,
       `{"functions":null}`,
@@ -50,11 +58,6 @@ func TestRulesReadANullOptionAsAbsent(t *testing.T) {
       `{"overrideGlobals":null}`,
     }},
     {"unicorn/isolated-functions", "main.ts", "const a = [1]; const b = /**/ () => a.length;", 0, []string{`{"comments":[null]}`}},
-    {"unicorn/prevent-abbreviations", "main.ts", "const err = 1;", 1, []string{
-      `{"allowList":{"err":null}}`,
-      `{"ignore":[null]}`,
-      `{"replacements":{"zz":{"b":null}}}`,
-    }},
     {"unicorn/string-content", "main.ts", `const a = "no";`, 1, []string{
       `{"patterns":{"no":{"suggest":"yes","fix":null,"caseSensitive":null,"message":null}}}`,
     }},
@@ -66,7 +69,6 @@ func TestRulesReadANullOptionAsAbsent(t *testing.T) {
       `{"functions":[null]}`,
       `{"selectors":[null]}`,
     }},
-    {"unicorn/template-indent", "main.ts", "const a = /**/ `\none\n`;", 0, []string{`{"comments":[null]}`}},
     {"unicorn/filename-case", "someFile.ts", "export {};\n", 1, []string{`{"case":null}`, `{"cases":null}`}},
   } {
     for _, options := range c.payloads {

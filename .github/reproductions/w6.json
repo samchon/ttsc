@@ -318,7 +318,7 @@
       "packages/lint/linthost/unicorn_explicit_length_check_agrees_with_upstream_test.go"
     ],
     "failures": [
-      "unicorn/explicit-length-check: want 1 findings in \"b(a.length < 1);\", got 0"
+      "unicorn/explicit-length-check: finding 0 range: want [2,"
     ]
   },
   {
@@ -327,7 +327,7 @@
       "packages/lint/linthost/unicorn_numeric_separators_style_agrees_with_upstream_test.go"
     ],
     "failures": [
-      "unicorn/numeric-separators-style: want 1 findings in \"f(1234567890);\", got 0"
+      "unicorn/numeric-separators-style: expected zero findings, got 1"
     ]
   },
   {

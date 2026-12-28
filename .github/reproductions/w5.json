@@ -419,7 +419,7 @@
     ],
     "failures": [
       "no-shadow on \"const A = 1; enum E { 'A' = 2, B }\" reports []",
-      "unicorn/consistent-assert on \"import assert from 'node:assert'; enum E { 'assert' = 1, B = assert(x) }\" reports [\"assert\"]"
+      "unicorn/consistent-assert on \"import assert from 'node:assert'; enum E { 'asserts' = 1, B = assert(x) }\" reports [], want [\"assert\"]"
     ]
   },
   {
@@ -478,7 +478,7 @@
       "unicorn/filename-case with {\"ignore\":[null]} reports 0 times",
       "unicorn/prevent-abbreviations with {\"ignore\":[null]} reports 0 times",
       "unicorn/template-indent with {\"comments\":[null]} reports 1 times",
-      "typescript/no-misused-promises with {\"checksVoidReturn\":null} reports 0 times, want 1"
+      "typescript/no-misused-promises with {\"checksVoidReturn\":null} reports 0 times in"
     ]
   },
   {
