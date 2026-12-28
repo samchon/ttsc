@@ -8,7 +8,7 @@ import { CompilerArtifactPreparation } from "../../../../utils/src/CompilerArtif
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verify ordinary E2E archive borrowing against real small file populations.
+ * Verifies ordinary E2E archive borrowing against real small file populations.
  *
  * These cases prove generation/content ownership decisions without pretending
  * to verify pnpm publication or installed compiler behavior. The actual E2E

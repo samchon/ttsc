@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { authorWatchHosts } from "../../internal/authorWatchHosts";
 
 /**
- * An old check must never resume after another command consumed its edits.
+ * Verifies an old check never resumes after another command consumed its edits.
  *
  * 1. Change output directories and return to the original. Exercise both duplicate
  *    checks followed by a transform and a shared check.

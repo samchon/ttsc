@@ -11,7 +11,8 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * An edit invalidates the listings that share its registered key (#3186).
+ * Verifies an edit invalidates every listing that shares its registered key
+ * (#3186).
  *
  * 1. Register two references with different spellings and a disjoint third.
  * 2. Deliver a change twice, each time followed by a root report.
