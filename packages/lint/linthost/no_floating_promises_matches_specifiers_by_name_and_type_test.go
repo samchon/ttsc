@@ -18,7 +18,7 @@ import (
 //  3. Read the advice of the message when `void` is no escape.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the rule on a checked Program with authored options and returns its findings.
-// @evidence contracts/testing.md#independent-expectations The option documentation of typescript-eslint decides which declaration each specifier names. A called member is found by its key, as in version 0.41.2.
+// @evidence contracts/testing.md#independent-expectations The option documentation of typescript-eslint decides which declaration each specifier names. A called member is found by its key, and a built-in type by no name, as in version 0.41.2.
 // @evidence contracts/testing.md#distinguishing-cases Each listed declaration stands beside one of another name, place or type.
 // @evidence contracts/testing.md#execution-ownership Every row checks one text held in memory by the lint Go process.
 func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
@@ -46,6 +46,19 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
       `{"allowForKnownSafePromises":["Marked"]}`,
       "interface Marked { marked: 1 } interface Other { other: 1 } declare const a: Promise<void> & Marked; declare const b: Promise<void> & Other; a; b;",
       []string{"b;"},
+    },
+    {
+      // An intersection goes by its alias, in the place of the alias.
+      `{"allowForKnownSafeCalls":[{"from":"file","name":"First"},{"from":"lib","name":"Second"}]}`,
+      "type First = (() => Promise<void>) & { first: 1 }; type Second = (() => Promise<void>) & { second: 1 }; declare const a: First, b: Second; a(); b();",
+      []string{"b();"},
+    },
+    {
+      // A type built into the compiler has no name here, and a member without a
+      // declaration is none of the library.
+      `{"allowForKnownSafeCalls":["string",{"from":"lib","name":["string","run"]}]}`,
+      "declare const load: (() => Promise<void>) & string; declare const table: { [key in 'run']: () => Promise<void> }; load(); table.run();",
+      []string{"load();", "table.run();"},
     },
     {
       `{"allowForKnownSafeCalls":[{"from":"file","name":["local","resolve"]}]}`,
