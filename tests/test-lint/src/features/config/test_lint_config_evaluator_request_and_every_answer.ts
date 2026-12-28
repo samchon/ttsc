@@ -242,13 +242,19 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
   }
   assert.deepEqual(snapshot(project), before, "the project changed");
 
-  // The compiler and the launcher, from the nearest anchor that has them. A
-  // project's own compiler serves a config outside it, its launcher does not.
+  // The compiler and the launcher, from the nearest anchor that has them. Both
+  // come from the project when a config outside it has none (samchon/ttsc#3683).
   const platform = `@typescript/typescript-${process.platform}-${process.arch}`;
   const executable = process.platform === "win32" ? "tsc.exe" : "tsc";
   for (const [name, installed, compiler, ttsx] of [
     ["everywhere", ["config", "project", "descriptor"], "config", "config"],
-    ["beside-the-config", ["project", "descriptor"], "project", "descriptor"],
+    ["project-only", ["project"], "project", "project"],
+    [
+      "project-before-descriptor",
+      ["project", "descriptor"],
+      "project",
+      "project",
+    ],
     ["descriptor-only", ["descriptor"], "descriptor", "descriptor"],
     ["nowhere", [], undefined, undefined],
   ] as const) {

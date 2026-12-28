@@ -1057,14 +1057,8 @@ export function evaluateConfigWithTtsx(
       "utf8",
     );
 
-    // The config comes first, so a project that pins its own ttsc gets it. This
-    // descriptor's own location comes second, because a fixture or a workspace
-    // that installs only the lint package cannot resolve ttsc from the config
-    // at all, and the descriptor always sits beside the host that loaded it.
-    const ttsxBinary = resolveTtsxLauncher(
-      [configPath, context.dirname],
-      host.env,
-    );
+    const anchors = configToolAnchors(configPath, context);
+    const ttsxBinary = resolveTtsxLauncher(anchors, host.env);
     // `--no-plugins` keeps this build hermetic: the loader only needs to
     // type-check and run the user's lint config to extract its plugin
     // entries. Loading the host project's transform/check plugins
@@ -1088,7 +1082,7 @@ export function evaluateConfigWithTtsx(
       "--no-cache",
       loaderPath,
     ];
-    const tsgoBinary = resolveConfigTsgo(configPath, context, host.env);
+    const tsgoBinary = resolveConfigTsgo(anchors, host.env);
     if (tsgoBinary) {
       args.unshift("--binary", tsgoBinary);
     }
@@ -1707,6 +1701,26 @@ function nodeConfigLoaderEnv(
 }
 
 /**
+ * The files from which the evaluator's launcher and compiler are looked up.
+ *
+ * The config comes first, because its own installation decides which toolchain
+ * its imports were written against. The project answers for a config outside
+ * its tree. The descriptor comes last, for a fixture or a workspace that
+ * installs the lint package alone. The native host asks the first two in the
+ * same order (`configToolAnchors` in `linthost/config.go`).
+ */
+function configToolAnchors(
+  configPath: string,
+  context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
+): string[] {
+  return [
+    configPath,
+    path.join(context.projectRoot, "package.json"),
+    context.dirname,
+  ];
+}
+
+/**
  * The native TypeScript compiler the config evaluator must run.
  *
  * The evaluator builds the loader in an ephemeral directory, so the child it
@@ -1722,10 +1736,9 @@ function nodeConfigLoaderEnv(
  * line of the config.
  *
  * The host has already resolved a compiler for the project it is linting, so
- * the answer is asked of the project rather than of the environment. The config
- * comes first and the descriptor's own location second, the same order and for
- * the same reason as {@link resolveTtsxLauncher}. An explicit `TTSC_TSGO_BINARY`
- * still wins, so an embedder that pins a compiler keeps pinning it.
+ * the answer is asked of the {@link configToolAnchors} rather than of the
+ * environment. An explicit `TTSC_TSGO_BINARY` still wins, so an embedder that
+ * pins a compiler keeps pinning it.
  *
  * Returning `undefined` leaves the child to resolve for itself, which is what
  * it did before: a project that cannot answer here could not answer there
@@ -1733,17 +1746,11 @@ function nodeConfigLoaderEnv(
  * package.
  */
 function resolveConfigTsgo(
-  configPath: string,
-  context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
+  anchors: readonly string[],
   env: NodeJS.ProcessEnv,
 ): string | undefined {
   const explicit = env.TTSC_TSGO_BINARY?.trim();
   if (explicit) return explicit;
-  const anchors = [
-    configPath,
-    path.join(context.projectRoot, "package.json"),
-    context.dirname,
-  ];
   for (const anchor of anchors) {
     const binary = tsgoBinaryFrom(anchor);
     if (binary !== undefined) return binary;

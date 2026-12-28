@@ -100,5 +100,12 @@
       "tests/test-lint/src/features/config/test_lint_config_evaluation_reads_before_it_resolves.ts"
     ],
     "failures": ["an answer stands although its request moved: a missing file"]
+  },
+  {
+    "issue": 3683,
+    "tests": [
+      "tests/test-lint/src/features/config/test_lint_config_evaluator_request_and_every_answer.ts"
+    ],
+    "failures": ["project-only"]
   }
 ]
