@@ -82,7 +82,7 @@ func TestLSPCompletionScopeIgnoresJSDocBytesInLiterals(t *testing.T) {
   for _, entry := range cases {
     offset := len(entry.text)
     if got := lexicalScopeAt(entry.text, offset); got != entry.want {
-      t.Errorf("%s: lexicalScopeAt(%q, %d) = %s, want %s", entry.name, entry.text, offset, got, entry.want)
+      t.Errorf("%s: lexicalScopeAt(%q, %d) = %d, want %d", entry.name, entry.text, offset, got, entry.want)
     }
     wantJSDoc := entry.want == lexicalScopeJSDoc
     if got := cursorInJSDoc(entry.text, offset); got != wantJSDoc {
@@ -92,17 +92,17 @@ func TestLSPCompletionScopeIgnoresJSDocBytesInLiterals(t *testing.T) {
 
   // A cursor before the opener is outside the block the opener will start.
   if got := lexicalScopeAt("/** @par", 0); got != lexicalScopeCode {
-    t.Errorf("a cursor before the opener is in %s, want code", got)
+    t.Errorf("a cursor before the opener is in %d, want code", got)
   }
   // The second `*` of an empty comment is part of its terminator.
   if got := lexicalScopeAt("/**/", 3); got != lexicalScopeBlockComment {
-    t.Errorf("a cursor inside an empty comment is in %s, want block comment", got)
+    t.Errorf("a cursor inside an empty comment is in %d, want block comment", got)
   }
   // A cursor inside a terminated regex literal is inside the literal, not in
   // the comment its bytes spell. Offset 15 is the second `*` of the character
   // class, the byte a backward search reads as an open doc comment.
   if got := lexicalScopeAt("const re = /[/**]/; @par", 15); got != lexicalScopeRegex {
-    t.Errorf("a cursor inside a regex literal is in %s, want regex", got)
+    t.Errorf("a cursor inside a regex literal is in %d, want regex", got)
   }
 
   // Out-of-range offsets stay refusals rather than panics, because the position

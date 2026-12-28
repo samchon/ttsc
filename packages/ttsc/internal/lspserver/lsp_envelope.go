@@ -143,21 +143,6 @@ func (e Envelope) IDKey() string {
   return idKeyFromRaw(e.ID)
 }
 
-// IDKeyFromRaw exposes the shared id-key normalizer to the public driver
-// compatibility layer without exporting the helper from that package.
-//
-// @evidence contracts/common.md#principled-implementation Delegation preserves Envelope.IDKey's correlation semantics for raw callers.
-// @evidence contracts/common.md#clear-and-simple-design The compatibility entry exposes the existing normalizer without duplicating parsing.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts This wrapper shares the owning parser rather than compensating for a conflicting implementation.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains the compatibility caller, following the documentation skill.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a string key and retains nothing.
-// @evidence contracts/performance.md#efficient-algorithms The shared decoder includes input-byte scanning, decoding buffers and numeric conversion or string quoting. Delegation preserves that raw-length/shape-dependent work and output allocation rather than making it constant-time.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure function of one raw id with nothing to share.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Derives a map key from raw JSON bytes only; it touches no path or file.
-func IDKeyFromRaw(raw json.RawMessage) string {
-  return idKeyFromRaw(raw)
-}
-
 // idKeyFromRaw normalizes a raw id payload the same way IDKey does so
 // every call site keyed on json.RawMessage produces a consistent key.
 // Without this shared helper, $/cancelRequest handling and pending

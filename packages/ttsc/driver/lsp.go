@@ -5,11 +5,7 @@
 // the originals at the call site.
 package driver
 
-import (
-  "encoding/json"
-
-  "github.com/samchon/ttsc/packages/ttsc/internal/lspserver"
-)
+import "github.com/samchon/ttsc/packages/ttsc/internal/lspserver"
 
 // LSPPosition locates text using zero-based lines and UTF-16 character offsets.
 //
@@ -509,10 +505,3 @@ var ParseEnvelope = lspserver.ParseEnvelope
 var RecoverPanicAs = lspserver.RecoverPanicAs
 var RunLSPServer = lspserver.RunLSPServer
 var DenyNpmInstall = lspserver.DenyNpmInstall
-
-// idKeyFromRaw normalizes a raw JSON-RPC id to a string map key. It is
-// exposed here (unexported) so tests can access it via go:linkname without
-// importing the internal package.
-func idKeyFromRaw(raw json.RawMessage) string {
-  return lspserver.IDKeyFromRaw(raw)
-}

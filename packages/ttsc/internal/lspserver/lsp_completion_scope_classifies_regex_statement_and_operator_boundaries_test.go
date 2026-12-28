@@ -62,7 +62,7 @@ func TestLSPCompletionScopeClassifiesRegexStatementAndOperatorBoundaries(t *test
 
   for _, entry := range cases {
     if got := lexicalScopeAt(entry.text, len(entry.text)); got != entry.want {
-      t.Errorf("%s: scope = %s, want %s", entry.name, got, entry.want)
+      t.Errorf("%s: scope = %d, want %d", entry.name, got, entry.want)
     }
   }
 }

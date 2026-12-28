@@ -665,17 +665,6 @@ func (fs *inputObservationFS) observedPaths() []string {
   return output
 }
 
-func (fs *inputObservationFS) observedAccessibleEntries(path string) bool {
-  key := fs.observationKey(path)
-  if key == "" {
-    return false
-  }
-  fs.mu.Lock()
-  defer fs.mu.Unlock()
-  observation, found := fs.observations[key]
-  return found && observation.proof.AccessibleEntries != nil
-}
-
 // mergeFrom joins a replay transaction into the compiler-time observation
 // set. Any predicate that changed between construction and replay becomes a
 // stable proof failure instead of authorizing output from mixed generations.

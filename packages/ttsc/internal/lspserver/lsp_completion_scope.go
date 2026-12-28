@@ -20,25 +20,6 @@ const (
   lexicalScopeRegex
 )
 
-func (scope lexicalScope) String() string {
-  switch scope {
-  case lexicalScopeLineComment:
-    return "line comment"
-  case lexicalScopeBlockComment:
-    return "block comment"
-  case lexicalScopeJSDoc:
-    return "jsdoc"
-  case lexicalScopeString:
-    return "string"
-  case lexicalScopeTemplate:
-    return "template"
-  case lexicalScopeRegex:
-    return "regex"
-  default:
-    return "code"
-  }
-}
-
 // cursorInJSDoc reports whether an offset sits inside a `/** */` block.
 //
 // Line comments are not considered: `// @evidence` is not a doc comment and a
