@@ -1,6 +1,7 @@
 import { TestProject } from "@ttsc/testing";
 import { createRequire } from "node:module";
 
+import { E2eProcessTrace } from "../../../../../../utils/src/E2eProcessTrace";
 import { isProcessRunning } from "../../../../../../utils/src/isProcessRunning";
 import { mapDrive } from "../../../../internal/mapDrive";
 import { reportMissingCapability } from "../../../../internal/reportMissingCapability";
@@ -159,6 +160,8 @@ async function checksKeepPrivateState(): Promise<void> {
 interface ProjectName {
   path: string;
   release?: () => void;
+  /** What the system itself says about watching the place, after a failure. */
+  describe?: () => string;
 }
 
 /** Another name of a project, through a link outside of it. */
@@ -171,8 +174,47 @@ function linkedName(root: string): ProjectName {
 /** The name of a project on a mapped drive, where this host can map one. */
 function sharedName(root: string): ProjectName | undefined {
   const drive = mapDrive(root);
-  if (drive === undefined) reportMissingCapability("watch-on-a-network-share");
-  return drive;
+  if (drive === undefined) {
+    reportMissingCapability("watch-on-a-network-share");
+    return undefined;
+  }
+  return { ...drive, describe: () => describeDriveWatch(drive.path) };
+}
+
+/**
+ * The errors with which Windows ends watches of a mapped drive, one alone and
+ * many at once. Node answers `UNKNOWN` for each code it does not know, and .NET
+ * keeps the code (samchon/ttsc#3717).
+ */
+function describeDriveWatch(directory: string): string {
+  const script = `
+    foreach ($count in 1, 40) {
+      $watchers = foreach ($index in 1..$count) {
+        $watcher = New-Object IO.FileSystemWatcher $env:TTSC_WATCHED
+        Register-ObjectEvent $watcher Error -SourceIdentifier "$count-$index"
+        $watcher.EnableRaisingEvents = $true
+        $watcher
+      }
+      Start-Sleep -Seconds 3
+      $ended = Get-Event | ForEach-Object {
+        $failure = $_.SourceEventArgs.GetException()
+        "$($failure.GetType().Name) $($failure.NativeErrorCode)"
+      }
+      "$count watches: $(@($ended).Count) ended. $(($ended | Sort-Object -Unique) -join ', ')"
+      Get-Event | Remove-Event
+      $watchers | ForEach-Object { $_.Dispose() }
+    }`;
+  const { stderr, stdout } = E2eProcessTrace.spawnSync(
+    "powershell",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      encoding: "utf8",
+      env: { ...process.env, TTSC_WATCHED: directory },
+      timeout: 60_000,
+      windowsHide: true,
+    },
+  );
+  return `${stdout}\n${stderr}`;
 }
 
 /** @param name What the user calls the project at the given physical root. */
@@ -202,6 +244,7 @@ async function emitsStayIncremental(
     await emitUnderName(root, named.path, version);
   } catch (error) {
     failures.push(error);
+    if (named.describe !== undefined) failures.push(new Error(named.describe()));
   }
   try {
     named.release?.();
