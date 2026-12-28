@@ -42,7 +42,7 @@ if (process.platform === "win32") {
   `;
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   let stderr = "";
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  child.stderr.setEncoding("utf8").on("data", (text) => { stderr += text; });
   const closed = new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`CIM observer exited ${code}: ${stderr}`)));

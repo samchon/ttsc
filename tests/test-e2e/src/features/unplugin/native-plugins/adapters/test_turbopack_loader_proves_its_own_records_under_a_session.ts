@@ -106,7 +106,9 @@ export async function test_turbopack_loader_proves_its_own_records_under_a_sessi
       },
     );
     let stderr = "";
-    child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+    child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr += text;
+    });
     child.once("error", reject);
     child.once("close", (status) =>
       status === 0 ? resolve() : reject(new Error(stderr)),

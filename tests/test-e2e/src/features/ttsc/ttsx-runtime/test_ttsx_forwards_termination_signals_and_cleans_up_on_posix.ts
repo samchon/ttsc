@@ -250,10 +250,9 @@ function runUntilSignaled(
     const timer = setTimeout(() => {
       fail(new Error(`ttsx ${entry} did not end:\n${output}`));
     }, 120_000);
-    child.stdout!.on("data", (chunk: Buffer) => {
-      const bytes = chunk.toString("utf8");
-      output += bytes;
-      stdout += bytes;
+    child.stdout!.setEncoding("utf8").on("data", (text: string) => {
+      output += text;
+      stdout += text;
       for (;;) {
         const newline = stdout.indexOf("\n");
         if (newline < 0) break;
@@ -269,8 +268,8 @@ function runUntilSignaled(
         }
       }
     });
-    child.stderr!.on("data", (chunk: Buffer) => {
-      output += chunk.toString("utf8");
+    child.stderr!.setEncoding("utf8").on("data", (text: string) => {
+      output += text;
     });
     child.once("error", fail);
     child.once("close", (code, received) => {

@@ -398,10 +398,10 @@ export async function observeColdPublicSessionCancellation(
       failures.push(error);
     }
   });
-  child.stderr!.on("data", (chunk) => {
-    stderr += String(chunk);
+  child.stderr!.setEncoding("utf8").on("data", (text: string) => {
+    stderr += text;
     try {
-      fs.appendFileSync(path.join(row.root, "stderr.log"), chunk);
+      fs.appendFileSync(path.join(row.root, "stderr.log"), text);
     } catch (error) {
       failures.push(error);
     }

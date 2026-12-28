@@ -117,13 +117,13 @@ export async function case_ttscgraph_line_peer_joins_actual_child_lifetimes(
         acquired = new Promise<void>((resolve) => {
           opened = resolve;
         });
-        observer.stdout.on("data", (chunk) => {
-          observerOutput += String(chunk);
+        observer.stdout.setEncoding("utf8").on("data", (text: string) => {
+          observerOutput += text;
           if (observerOutput.includes("ready")) initialized();
           if (observerOutput.includes("opened")) opened();
         });
-        observer.stderr.on("data", (chunk) => {
-          stderr += String(chunk);
+        observer.stderr.setEncoding("utf8").on("data", (text: string) => {
+          stderr += text;
         });
         descendantJoin = new Promise<void>((resolve, reject) => {
           observer!.once("error", (error) => {

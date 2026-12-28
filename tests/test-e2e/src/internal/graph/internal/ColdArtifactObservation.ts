@@ -169,8 +169,8 @@ export class ColdArtifactObservation {
         }
       }
     });
-    this.child.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
+    this.child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr += text;
     });
     this.closed = new Promise((resolve, reject) => {
       this.child.once("error", reject);

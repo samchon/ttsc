@@ -135,11 +135,11 @@ export async function deadCompilerClaimCorpus(props: {
     let stdout = "",
       stderr = "",
       error: Error | undefined;
-    child.stdout!.on("data", (data) => {
-      stdout += data;
+    child.stdout!.setEncoding("utf8").on("data", (text: string) => {
+      stdout += text;
     });
-    child.stderr!.on("data", (data) => {
-      stderr += data;
+    child.stderr!.setEncoding("utf8").on("data", (text: string) => {
+      stderr += text;
     });
     child.once("error", (caught) => {
       error = caught;
