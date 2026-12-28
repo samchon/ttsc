@@ -21,6 +21,10 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Both kinds of worker meet an in-place edit and an unconditional reload. A lost completion suppresses the next collection. A lost deadline suppresses the last release.
 // @evidence contracts/testing.md#execution-ownership Each Go subtest owns a scheduler, channels and a virtual clock. No process or system collector starts.
 func TestOneCollectionForABusyEdit(t *testing.T) {
+  // A size that a later runtime no longer reports must not end the host.
+  if size := heapBytes("/ttsc/unknown:bytes"); size != 0 {
+    t.Errorf("an unknown size reads as %d", size)
+  }
   for _, trigger := range []string{"reload", "idle"} {
     t.Run(trigger, func(t *testing.T) {
       synctest.Test(t, func(t *testing.T) {

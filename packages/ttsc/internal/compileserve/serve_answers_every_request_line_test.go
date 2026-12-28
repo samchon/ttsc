@@ -139,12 +139,15 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   if question(source) != "unknown" {
     t.Error("the Program of a config that is gone still answers")
   }
+  const lookups = `{"lookups":true}`
+  if gone, _ := ask(held, lookups); len(gone) != 1 || !gone[0].AnswersLookups || gone[0].Lookups != nil {
+    t.Errorf("the Program of a config that is gone names places: %+v", gone)
+  }
   held = &state{options: options}
   if question(source) != "unknown" {
     t.Error("a host that compiled nothing answers")
   }
 
-  const lookups = `{"lookups":true}`
   if unknown, _ := ask(held, lookups); len(unknown) != 1 || !unknown[0].AnswersLookups || unknown[0].Lookups != nil {
     t.Errorf("a host that compiled nothing names places: %+v", unknown)
   }

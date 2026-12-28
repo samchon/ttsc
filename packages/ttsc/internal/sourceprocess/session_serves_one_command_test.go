@@ -85,7 +85,17 @@ func TestSessionServesOneCommand(t *testing.T) {
   if code := serve([]string{"--result", filepath.Join(directory, "missing", "result.json")}, strings.NewReader("{\n"), io.Discard, io.Discard, never); code != 1 {
     t.Errorf("an unwritable record exits %d", code)
   }
+  // Another system has no job to enter, and Windows needs its name.
+  if code := Run([]string{"--inner"}, strings.NewReader(line), io.Discard, io.Discard); code != 2 {
+    t.Errorf("a helper without a job exits %d", code)
+  }
+  if code := Run(nil, strings.NewReader(line), io.Discard, io.Discard); code != 2 {
+    t.Errorf("a session without a result path exits %d", code)
+  }
   kept := result{Pid: 3}
+  if err := readResult(filepath.Join(directory, "missing.json"), &kept); !errors.Is(err, os.ErrNotExist) || kept.Pid != 3 {
+    t.Errorf("a missing record was read as %+v, %v", kept, err)
+  }
   if err := os.WriteFile(location, []byte(`{"pid":4`), 0600); err != nil {
     t.Fatal(err)
   }

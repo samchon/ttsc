@@ -2,6 +2,7 @@ package compileserve
 
 import (
   "bytes"
+  "path/filepath"
   "runtime/debug"
   "strings"
   "testing"
@@ -11,7 +12,8 @@ import (
 // compiler whose commit it was linked with and for no other one.
 //
 //  1. Compare the module record of a build with the commit a package declares.
-//  2. Start the command with too few arguments and with a relative executable.
+//  2. Start the command with too few arguments, with a relative executable and
+//     for a commit that nobody linked.
 //
 // @evidence contracts/testing.md#behavioral-verification The comparison and the command's own argument checks are called as Run calls them.
 // @evidence contracts/testing.md#independent-expectations Go's module reference defines the twelve digits a pseudo-version ends with.
@@ -44,5 +46,11 @@ func TestRunServesOnlyTheInstalledCompiler(t *testing.T) {
     if code := Run(args, strings.NewReader("{}\n"), &out, &stderr); code != 2 || out.Len() != 0 || stderr.Len() == 0 {
       t.Errorf("%v: %d %q %q", args, code, out.String(), stderr.String())
     }
+  }
+  // This build was linked with a real commit, so no compile starts for zeros.
+  var out, stderr bytes.Buffer
+  foreign := []string{filepath.Join(t.TempDir(), "tsc"), "7.1.2", strings.Repeat("0", 40), "-p"}
+  if code := Run(foreign, strings.NewReader("{}\n"), &out, &stderr); code != 0 || !strings.Contains(out.String(), `"declined":true`) || stderr.Len() != 0 {
+    t.Errorf("another compiler: %d %q %q", code, out.String(), stderr.String())
   }
 }

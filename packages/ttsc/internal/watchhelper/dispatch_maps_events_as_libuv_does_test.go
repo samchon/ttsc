@@ -77,4 +77,16 @@ func TestDispatchMapsEventsAsLibuvDoes(t *testing.T) {
   if len(h.watches) != 0 || len(h.descriptors) != 0 {
     t.Fatalf("an ended watch is forgotten: %v %v", h.watches, h.descriptors)
   }
+
+  // An event whose name is cut off is not reported under half a name.
+  out.Reset()
+  data = nil
+  h.watches[7] = map[int64]struct{}{1: {}}
+  add(7, unix.IN_MODIFY, "whole.ts")
+  add(7, unix.IN_MODIFY, "cut.ts")
+  h.dispatch(data[:len(data)-1])
+  h.out.Flush()
+  if got := out.String(); got != "{\"id\":1,\"type\":\"change\",\"name\":\"whole.ts\"}\n" {
+    t.Fatalf("a cut read was reported as %q", got)
+  }
 }

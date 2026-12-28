@@ -19,7 +19,8 @@ func named(lines []Response, name string) []Response {
 }
 
 // Shared watch descriptors: two subscriptions of one directory each hear its
-// events as rename/change responses until one is removed.
+// events as rename/change responses until one is removed. Removing the last one
+// ends the watch, and a later subscription opens it again.
 //
 // @evidence contracts/testing.md#behavioral-verification Both subscription IDs receive a rename response for native creation and a change response for modification; after removal of ID 1, deletion responses for the file contain only ID 2 with type rename. Actual libuv execution and exact native descriptor identity are not observed.
 // @evidence contracts/testing.md#independent-expectations The expected event types and subscription ids are literals from the helper protocol.
@@ -81,5 +82,23 @@ func TestSharedDescriptorsAndRemoval(t *testing.T) {
     if line.ID != 2 || line.Type != "rename" {
       t.Fatalf("after removal: %+v", removed)
     }
+  }
+
+  // Without a subscription the directory is quiet. A new one hears it again.
+  s.send(Request{Op: "remove", ID: 2})
+  s.sync(151)
+  later := filepath.Join(root, "b.ts")
+  if err := os.WriteFile(later, []byte("x"), 0o644); err != nil {
+    t.Fatal(err)
+  }
+  if lines := s.sync(103); len(lines) != 0 {
+    t.Fatalf("without a subscription: %+v", lines)
+  }
+  s.add(3, root)
+  if err := os.Remove(later); err != nil {
+    t.Fatal(err)
+  }
+  if lines := named(s.sync(104), "b.ts"); len(lines) != 1 || lines[0].ID != 3 {
+    t.Fatalf("after a new subscription: %+v", lines)
   }
 }
