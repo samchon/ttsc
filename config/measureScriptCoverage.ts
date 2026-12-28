@@ -9,9 +9,11 @@ import type { IUnitCoverage } from "./IUnitCoverage.ts";
  *
  * V8 reports, for each script a process ran, how often it entered each function
  * and each block in it. The population comes from the sources instead, so a
- * module that nothing imported counts with all its statements. A declaration
- * alone runs nothing and does not count. An arrow function without a block
- * counts by its expression.
+ * module that nothing imported counts with all its statements. A declaration,
+ * an import or a re-export runs nothing of its own and does not count, also in
+ * the CommonJS form. Neither does what the compiler adds without a place in the
+ * source, so a module of types has no statement. An arrow function without a
+ * block counts by its expression.
  *
  * V8 places its counts in the compiled text. A run of the same file compiled in
  * another form has another length and cannot be placed, so it is only counted.
@@ -28,9 +30,17 @@ export function measureScriptCoverage(
 ): { packages: Record<string, IUnitCoverage>; foreign: number } {
   const scripts = new Map<string, IScript>();
   for (const { owner, file, location, text } of sources) {
-    const starts = findStatements(text);
+    const locate = createLocator(text);
+    const starts: number[] = [];
+    const lines: number[] = [];
+    for (const start of findStatements(text)) {
+      const line = locate(start);
+      if (line === undefined) continue;
+      starts.push(start);
+      lines.push(line);
+    }
     const executed = new Uint8Array(starts.length);
-    scripts.set(location, { owner, file, text, starts, executed });
+    scripts.set(location, { owner, file, text, starts, lines, executed });
   }
   let foreign = 0;
   for (const run of runs)
@@ -47,14 +57,11 @@ export function measureScriptCoverage(
     }
 
   const packages: Record<string, IUnitCoverage> = {};
-  for (const { owner, file, text, starts, executed } of scripts.values()) {
+  for (const { owner, file, lines, executed } of scripts.values()) {
     const coverage = (packages[owner] ??= { statements: 0, missed: [] });
-    coverage.statements += starts.length;
-    if (executed.every(Boolean)) continue;
-    const locate = createLocator(text);
-    starts.forEach((start, index) => {
-      if (executed[index]) return;
-      coverage.missed.push({ file, line: locate(start), statements: 1 });
+    coverage.statements += lines.length;
+    lines.forEach((line, index) => {
+      if (!executed[index]) coverage.missed.push({ file, line, statements: 1 });
     });
   }
   return { packages, foreign };
@@ -96,6 +103,8 @@ interface IScript {
   text: string;
   /** Offset of each statement in the text, ascending. */
   starts: readonly number[];
+  /** Line of each statement in the authored source. */
+  lines: readonly number[];
   /** Whether any run executed the statement of the same index. */
   executed: Uint8Array;
 }
@@ -117,7 +126,8 @@ function findStatements(text: string): number[] {
       starts.push(node.body.getStart(source));
     ts.forEachChild(node, visit);
   };
-  visit(source);
+  for (const statement of source.statements)
+    if (!isModuleLink(statement)) visit(statement);
   return starts.sort((left, right) => left - right);
 }
 
@@ -131,6 +141,35 @@ function isInert(node: ts.Statement): boolean {
     ts.isImportDeclaration(node) ||
     ts.isExportDeclaration(node)
   );
+}
+
+/** Whether a statement of a CommonJS module was an import or a re-export. */
+function isModuleLink(node: ts.Statement): boolean {
+  if (ts.isVariableStatement(node))
+    return node.declarationList.declarations.every(
+      ({ initializer }) => initializer !== undefined && isRequired(initializer),
+    );
+  if (!ts.isExpressionStatement(node)) return false;
+  if (isRequired(node.expression)) return true;
+  if (!ts.isCallExpression(node.expression)) return false;
+  const { expression, arguments: values } = node.expression;
+  return (
+    ts.isPropertyAccessExpression(expression) &&
+    expression.name.text === "defineProperty" &&
+    values[0] !== undefined &&
+    ts.isIdentifier(values[0]) &&
+    values[0].text === "exports"
+  );
+}
+
+/** Whether a value is a required module, also inside a helper of the compiler. */
+function isRequired(node: ts.Expression): boolean {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression))
+    return false;
+  const { text } = node.expression;
+  if (text === "require") return true;
+  const [value] = node.arguments;
+  return text.startsWith("__") && value !== undefined && isRequired(value);
 }
 
 /**
@@ -172,8 +211,11 @@ function markExecuted(
   });
 }
 
-/** The line of the authored source for an offset of its compiled text. */
-function createLocator(text: string): (offset: number) => number {
+/**
+ * The line of the authored source for an offset of its compiled text, or
+ * nothing for text that the compiler added.
+ */
+function createLocator(text: string): (offset: number) => number | undefined {
   const encoded =
     /\/\/# sourceMappingURL=data:[^,]*;base64,([\w+/=]+)\s*$/.exec(text)?.[1];
   if (encoded === undefined)
@@ -193,6 +235,9 @@ function createLocator(text: string): (offset: number) => number {
     // The offsets of one file ascend.
     while (line + 1 < lines.length && lines[line + 1]! <= offset) ++line;
     const entry = map.findEntry(line, offset - lines[line]!);
-    return "originalLine" in entry ? entry.originalLine + 1 : 1;
+    // A line without a place answers the last place before it.
+    return "originalLine" in entry && entry.generatedLine === line
+      ? entry.originalLine + 1
+      : undefined;
   };
 }

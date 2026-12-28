@@ -19,10 +19,12 @@ import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase"
  *    authored source. A second source that nothing ran misses all of them.
  * 3. Report a run of the same file in another form, and one without block counts:
  *    neither proves a statement.
+ * 4. Measure a CommonJS module that nothing loads. Of its lines only the one that
+ *    was neither an import, a re-export nor added by the compiler counts.
  *
  * @evidence contracts/testing.md#behavioral-verification V8 runs the source and reports it, and the measurement of the unit runner reads that report.
  * @evidence contracts/testing.md#independent-expectations The statements and their lines are counted by hand from the text. The source map moves each line by ten.
- * @evidence contracts/testing.md#distinguishing-cases A branch taken by one run, a function never called with and without a block, a method, code after a return, declarations, a source nothing loads, another compiled form and a report without blocks.
+ * @evidence contracts/testing.md#distinguishing-cases A branch taken by one run, a function never called with and without a block, a method, code after a return, declarations, a source nothing loads, another compiled form, a report without blocks, and what the compiler makes of imports, re-exports and the module itself.
  * @evidence contracts/testing.md#execution-ownership An in-process unit in a thread of its own, which owns and ends its count.
  */
 export async function test_script_coverage_counts_statements_no_run_executed(): Promise<void> {
@@ -45,13 +47,7 @@ export async function test_script_coverage_counts_statements_no_run_executed(): 
     "pick(asked);",
   ];
   // Line 1 comes from line 11, and each later one from the next line.
-  const map = {
-    version: 3,
-    sources: ["source.ts"],
-    names: [],
-    mappings: `AAUA${";AACA".repeat(lines.length - 1)}`,
-  };
-  const text = `${lines.join("\n")}\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString("base64")}`;
+  const text = compiled(lines, `AAUA${";AACA".repeat(lines.length - 1)}`);
   const root = TestProject.tmpdir("ttsc-unit-coverage-");
   const ran = path.join(root, "ran.ts");
   const idle = path.join(root, "idle.ts");
@@ -104,4 +100,38 @@ export async function test_script_coverage_counts_statements_no_run_executed(): 
   ]);
   assert.equal(other.foreign, 1);
   assert.equal(other.packages["packages/idle"]!.missed.length, 9);
+
+  // The first two lines have no place in the source, as TypeScript emits them.
+  const links = compiled(
+    [
+      '"use strict";',
+      'Object.defineProperty(exports, "__esModule", { value: true });',
+      'const fs_1 = __importDefault(require("node:fs"));',
+      'require("./effect");',
+      'Object.defineProperty(exports, "x", { enumerable: true, get: function () { return x_1.x; } });',
+      "exports.value = fs_1.default;",
+    ],
+    ";;AAAA;AACA;AACA;AACA",
+  );
+  assert.deepEqual(
+    measureScriptCoverage(
+      [
+        {
+          owner: "packages/links",
+          file: "links.ts",
+          location: idle,
+          text: links,
+        },
+      ],
+      [],
+    ).packages,
+    { "packages/links": { statements: 1, missed: places("links.ts", 4) } },
+  );
+}
+
+/** A compiled text with the inline source map that the unit loader adds. */
+function compiled(lines: readonly string[], mappings: string): string {
+  const map = { version: 3, sources: ["source.ts"], names: [], mappings };
+  const encoded = Buffer.from(JSON.stringify(map)).toString("base64");
+  return `${lines.join("\n")}\n//# sourceMappingURL=data:application/json;base64,${encoded}`;
 }

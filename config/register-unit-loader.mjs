@@ -110,7 +110,8 @@ function rewriteCommonJsReExports(filename, source) {
         `Object.defineProperty(exports, ${JSON.stringify(name)}, { enumerable: true, get: function () { return ${binding}${access}; } });`,
       );
     }
-    return lines.join("\n");
+    // On one line, so that the source map still fits the lines below.
+    return lines.join(" ");
   });
 }
 
