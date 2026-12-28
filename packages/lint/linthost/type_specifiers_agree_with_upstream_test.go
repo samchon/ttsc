@@ -22,7 +22,7 @@ import (
 //     without a use matches nothing.
 //
 // @evidence contracts/testing.md#behavioral-verification The production cycle runs the rule over a loaded Program with each specifier, and its findings are counted.
-// @evidence contracts/testing.md#independent-expectations The rows follow the specifier tests of typescript-eslint 8.77.0 and the rules of Node.js for package names. A file of an installed package and a malformed specifier have the answers of version 0.41.2.
+// @evidence contracts/testing.md#independent-expectations The rows follow the specifier tests of typescript-eslint 8.77.0 and the rules of Node.js for package names. A file of an installed package, the place of an alias and a malformed specifier have the answers of version 0.41.2.
 // @evidence contracts/testing.md#distinguishing-cases Each name, flag, package and place that matches stands beside one that differs in that part alone.
 // @evidence contracts/testing.md#execution-ownership Every row checks a project that exists in memory, in the lint Go process.
 func TestTypeSpecifiersAgreeWithUpstream(t *testing.T) {
@@ -42,7 +42,7 @@ func TestTypeSpecifiersAgreeWithUpstream(t *testing.T) {
 interface Local extends Promise<void> {}
 `,
     "node_modules/alias/package.json":               `{"name":"@scope/real","types":"index.d.ts"}`,
-    "node_modules/alias/index.d.ts":                 "export interface Packaged extends Promise<void> {}\n",
+    "node_modules/alias/index.d.ts":                 "export interface Packaged extends Promise<void> {}\nexport type PackagedPart = Pick<Promise<void>, \"then\">;\n",
     "node_modules/alias/nested/package.json":        `{"type":"commonjs"}`,
     "node_modules/alias/nested/index.d.ts":          "export interface Nested extends Promise<void> {}\n",
     "node_modules/@types/scope__typed/package.json": `{"name":"@types/scope__typed","types":"index.d.ts"}`,
@@ -95,6 +95,10 @@ interface Local extends Promise<void> {}
     {"Own", inPackage(`"Own"`, `"other"`), false},
     {"Global", inPackage(`"Global"`, `"ambient"`), true},
     {"Global", inPackage(`"Global"`, `"global"`), false},
+    // An alias is declared where it is written, although the library declares the
+    // mapped type behind it.
+    {"PackagedPart", inPackage(`"PackagedPart"`, `"@scope/real"`), true},
+    {"Part", `{"from":"lib","name":"Part"}`, false},
     // The block exports the type. Upstream looks for that by a name alone.
     {"Local", inPackage(`"Local"`, `"ambient"`), true},
     {"Local", inPackage(`"Local"`, `"/^ambient$/"`), false},
@@ -126,10 +130,11 @@ interface Local extends Promise<void> {}
   } {
     project := maps.Clone(files)
     project["src/main.ts"] = `import type { Own } from "ambient";
-import type { Packaged } from "alias";
+import type { Packaged, PackagedPart } from "alias";
 import type { Nested } from "alias/nested";
 import type { Typed } from "@scope/typed";
 interface Mine extends Promise<void> {}
+type Part = Pick<Promise<void>, "then">;
 declare const value: ` + row.subject + `;
 value;
 `
@@ -138,7 +143,7 @@ value;
       want = 0
     }
     for rule, option := range rules {
-      engine, err := newRuleSnapshotEngine(rule, json.RawMessage(`{"`+option+`":[`+row.specifier+`]}`))
+      engine, err := newRuleSnapshotEngine(rule, json.RawMessage(`{"checkThenables":true,"`+option+`":[`+row.specifier+`]}`))
       if err != nil {
         t.Errorf("%s with %s: %v", rule, row.specifier, err)
         continue

@@ -121,10 +121,10 @@ func typeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier typeOrVal
 // wholeTypeMatchesSpecifier compares the name and the place of t itself. A type
 // goes by the name of its alias, and a type that the compiler has built in, such
 // as `string`, by its own. The latter has no declaration and counts as one of the
-// library. The file of a type is that of the name it goes by. A type that could
+// library. The place of a type is that of the name it goes by. A type that could
 // not be resolved meets nothing.
 func wholeTypeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier typeOrValueSpecifier) bool {
-  alias, symbol, intrinsic := t.Alias().Symbol(), t.Symbol(), ""
+  alias, intrinsic := t.Alias().Symbol(), ""
   switch flags := t.Flags(); {
   case flags&shimchecker.TypeFlagsIntrinsic != 0:
     intrinsic = t.AsIntrinsicType().IntrinsicName()
@@ -134,17 +134,14 @@ func wholeTypeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier type
   if t.Flags()&shimchecker.TypeFlagsAny != 0 && (alias != nil || intrinsic == "error") {
     return false
   }
-  name, place := alias, symbol
+  name := alias
   if name == nil {
-    name = symbol
-  }
-  if place == nil || specifier.From == "file" {
-    place = name
+    name = t.Symbol()
   }
   if !(name != nil && specifier.names(shimast.SymbolNameOf(name)) || intrinsic != "" && specifier.names(intrinsic)) {
     return false
   }
-  return specifier.anywhere || symbolMatchesSource(ctx, place, specifier)
+  return specifier.anywhere || symbolMatchesSource(ctx, name, specifier)
 }
 
 // valueMatchesSomeSpecifier reports whether callee, whose type is t, meets one of
