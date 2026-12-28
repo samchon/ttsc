@@ -26,11 +26,10 @@ export interface ITtscLintSecurityRules {
   "security/detect-bidi-characters"?: TtscLintRuleSetting;
 
   /**
-   * Detect recognized Buffer-style read/write method names called with literal
-   * `true` in the historical `noAssert` argument position.
+   * Detect Buffer reads and writes called with a literal `true` in the position
+   * of `noAssert`, which made Node before version 10 skip its bounds checks.
    *
-   * Receiver bindings and the installed Node version are not resolved; this is
-   * a source-pattern policy rather than proof of unchecked memory access.
+   * The rule goes by the method name and does not resolve the receiver.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-buffer-noassert.md
    */
@@ -51,22 +50,21 @@ export interface ITtscLintSecurityRules {
   "security/detect-child-process"?: TtscLintRuleSetting;
 
   /**
-   * Detect direct property assignments setting `.escapeMarkup = false`.
-   * Object-literal options and other escaping API names are not inspected, and
-   * the rule does not resolve the receiver to a particular template engine.
+   * Detect assignments of `false` to a member named `escapeMarkup`, which turns
+   * off HTML entity escaping in the template engines that have this option. An
+   * option in an object literal is not read.
    *
-   * When the property controls HTML escaping, disabling it can expose an XSS
-   * sink for caller-controlled strings.
+   * Result: an unguarded XSS sink for caller-controlled strings.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-disable-mustache-escape.md
    */
   "security/detect-disable-mustache-escape"?: TtscLintRuleSetting;
 
   /**
-   * Detect `eval(...)` calls whose argument the native static-expression
-   * recognizer cannot resolve.
+   * Detect `eval(...)` calls whose argument the source does not fix. A string,
+   * a join of strings, and a variable that keeps one are fixed.
    *
-   * The rule flags the call shape, not proven caller control or taint.
+   * The rule flags the call shape, not proven taint.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-eval-with-expression.md
    */
@@ -88,9 +86,13 @@ export interface ITtscLintSecurityRules {
   "security/detect-new-buffer"?: TtscLintRuleSetting;
 
   /**
-   * Detect a property call named `csrf` followed in source traversal by a
-   * property call named `methodOverride`. The native check does not resolve
-   * Express middleware registration, receiver identity, or execution order.
+   * Detect a member call named `csrf`, such as `express.csrf()`, before one
+   * named `methodOverride` in the same file, which lets the CSRF token be
+   * bypassed.
+   *
+   * The rule compares the order in the source. It resolves neither the receiver
+   * nor the order in which the middleware runs, and does not read a bare
+   * `csrf()`.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-no-csrf-before-method-override.md
    */
@@ -171,8 +173,10 @@ export interface ITtscLintSecurityRules {
   "security/detect-pseudoRandomBytes"?: TtscLintRuleSetting;
 
   /**
-   * Detect regex literals with catastrophic backtracking potential (ReDoS) —
-   * groups repeated without bound that repeat a part without bound themselves.
+   * Detect regular expressions with catastrophic backtracking potential
+   * (ReDoS), which are groups repeated without bound that repeat a part without
+   * bound themselves. Regex literals and `new RegExp` with a literal pattern
+   * are read.
    *
    * Matching caller-controlled input against such a pattern can block the event
    * loop for seconds.

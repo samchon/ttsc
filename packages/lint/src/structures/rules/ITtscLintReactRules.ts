@@ -193,8 +193,8 @@ export interface ITtscLintReactRules {
   "react/no-danger"?: TtscLintRuleSetting;
 
   /**
-   * Reject combining `dangerouslySetInnerHTML` with JSX children — React throws
-   * at runtime in this case.
+   * Reject combining `dangerouslySetInnerHTML` with JSX children or a
+   * `children` prop. React throws at runtime in this case.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-danger-with-children.md
    */
@@ -257,9 +257,16 @@ export interface ITtscLintReactRules {
   "react/no-unescaped-entities"?: TtscLintRuleSetting;
 
   /**
-   * Apply the native source-name/export policy to component-like modules,
-   * subject to the declared exemptions. This does not execute Fast Refresh or
-   * certify whether a runtime HMR boundary is valid.
+   * Keep React Fast Refresh component modules from exporting non-component
+   * values.
+   *
+   * In a file that exports a component, every other exported value is reported
+   * unless an option allows it. So are `export *`, a default export without a
+   * name, and a component that the file declares but never exports, when it
+   * exports no component at all.
+   *
+   * The rule reads `.tsx` and `.jsx` files, except those with `.test.`,
+   * `.spec.`, `.cy.` or `.stories.` in the name.
    *
    * @reference https://github.com/ArnaudBarre/eslint-plugin-react-refresh/blob/main/README.md
    */

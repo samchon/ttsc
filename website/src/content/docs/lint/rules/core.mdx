@@ -95,7 +95,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-restricted-syntax`](#rule-no-restricted-syntax): Reject only syntax matching configured TypeScript-Go AST selectors.
 - [`no-return-assign`](#rule-no-return-assign): Reject assignment expressions used as the operand of `return`, almost always a typo for `===`.
 - [`no-script-url`](#rule-no-script-url): Reject `javascript:` URLs in string literals, they execute their body as code on browser navigation.
-- [`no-self-assign`](#rule-no-self-assign): Reject `x = x` and destructuring forms.
+- [`no-self-assign`](#rule-no-self-assign): Reject `x = x` and destructuring forms that copy a value to itself.
 - [`no-self-compare`](#rule-no-self-compare): Reject comparing a value to itself.
 - [`no-sequences`](#rule-no-sequences): Reject comma expressions outside the heads of `for` statements.
 - [`no-setter-return`](#rule-no-setter-return): Reject returning a value from a setter, which is ignored.
@@ -130,7 +130,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`prefer-arrow-callback`](#rule-prefer-arrow-callback): Reject `function() { ... }` expressions passed as callback arguments, prefer the arrow form.
 - [`prefer-const`](#rule-prefer-const): Require `const` for variables that are never reassigned after declaration.
-- [`prefer-destructuring`](#rule-prefer-destructuring): Reject single-property and single-index variable declarations and assignments.
+- [`prefer-destructuring`](#rule-prefer-destructuring): Reject `const a = obj.a` and `x = arr[0]`, which destructuring would replace.
 - [`prefer-exponentiation-operator`](#rule-prefer-exponentiation-operator): Prefer the `**` operator over `Math.pow(base, exp)`.
 - [`prefer-for-of`](#rule-prefer-for-of): Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)` loop.
 - [`prefer-object-has-own`](#rule-prefer-object-has-own): Prefer `Object.hasOwn(obj, key)` over `Object.prototype.hasOwnProperty.call(obj, key)`.

@@ -4,6 +4,8 @@ Playwright end-to-end test rules from `eslint-plugin-playwright`, applied to Typ
 
 `test` and `expect` count when the file does not declare them, or when they are imported from `@playwright/test`. The import may give them another name or a namespace. Names imported from a project file or a fixture package and the result of `test.extend(...)` count too. Those of another test library do not.
 
+The rules about page methods know the page by its name: `page`, or a member such as `this.page`.
+
 They guard Playwright-specific patterns that would otherwise compile and run silently: locator usage, web-first assertions, focused and slowed tests.
 
 Source: [`eslint-plugin-playwright`](https://github.com/playwright-community/eslint-plugin-playwright) (MIT).
@@ -41,8 +43,8 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`playwright/prefer-locator`](#rule-playwright-prefer-locator): Prefer locator-based Playwright APIs over page-level convenience methods.
 - [`playwright/prefer-to-have-count`](#rule-playwright-prefer-to-have-count): Prefer `expect(locator).toHaveCount(n)` over asserting on `await locator.count()`.
-- [`playwright/prefer-to-have-length`](#rule-playwright-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` directly.
-- [`playwright/prefer-web-first-assertions`](#rule-playwright-prefer-web-first-assertions): Prefer Playwright web-first assertions over composed manual waits.
+- [`playwright/prefer-to-have-length`](#rule-playwright-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length`.
+- [`playwright/prefer-web-first-assertions`](#rule-playwright-prefer-web-first-assertions): Prefer Playwright web-first assertions over asserting on a value that the locator returned once.
 
 ### Require
 
