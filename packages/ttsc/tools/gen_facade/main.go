@@ -36,6 +36,7 @@ import (
   "strings"
   "sync"
 
+  "github.com/samchon/ttsc/packages/ttsc/tools/bridgetypes"
   "golang.org/x/mod/modfile"
   "golang.org/x/tools/go/packages"
 )
@@ -306,14 +307,14 @@ func newAliasIndex(bridges []bridge) aliasIndex {
         rhs := alias.Rhs()
         next, isAlias := rhs.(*types.Alias)
         if isAlias {
-          if key, ok := internalKey(next.Obj()); ok && coversType(export, next.TypeParams(), next.TypeArgs()) {
+          if key, ok := internalKey(next.Obj()); ok && bridgetypes.Forwards(export, next.TypeParams(), next.TypeArgs()) {
             add(key, ref)
           }
           alias = next
           continue
         }
         if named, isNamed := rhs.(*types.Named); isNamed {
-          if key, ok := internalKey(named.Obj()); ok && coversType(export, named.TypeParams(), named.TypeArgs()) {
+          if key, ok := internalKey(named.Obj()); ok && bridgetypes.Forwards(export, named.TypeParams(), named.TypeArgs()) {
             add(key, ref)
           }
         }
@@ -330,28 +331,6 @@ func internalKey(obj *types.TypeName) (string, bool) {
     return "", false
   }
   return obj.Pkg().Path() + "." + obj.Name(), true
-}
-
-// coversType checks that the bridge forwards its parameters in order and
-// accepts every argument the target allows. Instantiating in reverse also
-// substitutes references between parameters in dependent constraints (#3557).
-func coversType(export *types.Alias, target *types.TypeParamList, args *types.TypeList) bool {
-  params := export.TypeParams()
-  if params.Len() != args.Len() || params.Len() != target.Len() {
-    return false
-  }
-  if params.Len() == 0 {
-    return true
-  }
-  reverse := make([]types.Type, params.Len())
-  for i := range params.Len() {
-    if !types.Identical(params.At(i), args.At(i)) {
-      return false
-    }
-    reverse[i] = target.At(i)
-  }
-  _, err := types.Instantiate(nil, export, reverse, true)
-  return err == nil
 }
 
 // importSet assigns each imported package one local name in a facade file.

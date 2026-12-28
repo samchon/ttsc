@@ -102,7 +102,7 @@ populations.push(await run([
   ...(mode === "programs" ? [] : firstParty),
   ...(mode === "test" ? [] : programs),
   // Recursive Go patterns stop at nested module boundaries, including shims.
-  ...(mode === "programs" ? [] : ["shim/ast", "shim/compiler", "shim/vfs", "tools/gen_facade", "tools/gen_shims", "tools/shim_audit"]).map(
+  ...(mode === "programs" ? [] : ["shim/ast", "shim/compiler", "shim/vfs", "tools/bridgetypes", "tools/gen_facade", "tools/gen_shims", "tools/shim_audit"]).map(
     (name) => `./packages/ttsc/${name}/...`,
   ),
 ], undefined, mode === "programs" ? programs : [...firstParty, BRIDGES]));

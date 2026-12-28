@@ -67,6 +67,7 @@ import (
   "sort"
   "strings"
 
+  "github.com/samchon/ttsc/packages/ttsc/tools/bridgetypes"
   "golang.org/x/tools/go/packages"
 )
 
@@ -463,7 +464,7 @@ func (s shimSurface) collectAlias(export *types.Alias) {
     default:
       return
     }
-    if pkg, name, internal := namedInfo(t); internal && coversType(export, target, args) {
+    if pkg, name, internal := namedInfo(t); internal && bridgetypes.Forwards(export, target, args) {
       s.add(pkg, name)
     }
     alias, ok := t.(*types.Alias)
@@ -472,28 +473,6 @@ func (s shimSurface) collectAlias(export *types.Alias) {
     }
     t = alias.Rhs()
   }
-}
-
-// coversType checks that the bridge forwards its parameters in order and
-// accepts every argument the target allows. Instantiating in reverse also
-// substitutes references between parameters in dependent constraints (#3557).
-func coversType(export *types.Alias, target *types.TypeParamList, args *types.TypeList) bool {
-  params := export.TypeParams()
-  if params.Len() != args.Len() || params.Len() != target.Len() {
-    return false
-  }
-  if params.Len() == 0 {
-    return true
-  }
-  reverse := make([]types.Type, params.Len())
-  for i := range params.Len() {
-    if !types.Identical(params.At(i), args.At(i)) {
-      return false
-    }
-    reverse[i] = target.At(i)
-  }
-  _, err := types.Instantiate(nil, export, reverse, true)
-  return err == nil
 }
 
 // generatedEnums is the file of each shim that runFix owns.
