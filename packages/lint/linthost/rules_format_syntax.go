@@ -121,7 +121,7 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
 func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOptions) {
   src := ctx.File.Text()
   layouts := lineLayoutsOf(ctx, opts)
-  line := layouts.line(start, node.End())
+  line := layouts.line(node, start)
   switch node.Kind {
   case shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern:
     line.splitBrackets(layouts.patternBreaks(node))

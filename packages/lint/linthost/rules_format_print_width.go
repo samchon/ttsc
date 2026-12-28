@@ -223,7 +223,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // A node reflowed on a ternary-arm continuation line (`? expr` or
   // `: expr`) hangs its broken continuation under the arm's expression,
   // two columns past the `?`/`:` marker, not under the marker itself.
-  printOpts.BaseIndent = lineLeadingIndent(ctx.File, start, printOpts.TabWidth) +
+  printOpts.BaseIndent = hangingIndent(ctx.File, node, start, printOpts.TabWidth) +
     ternaryArmIndentBonus(ctx.File, start)
 
   printCtx := NewPrintContext(ctx.File, printOpts)
@@ -456,7 +456,8 @@ func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
 // hasSharedVariableDeclarationLine reports whether a declaration containing
 // node shares its opening or closing line with a sibling that holds its own
 // width decision. A braced body owns the layout of its statements
-// independently of an enclosing declaration.
+// independently of an enclosing declaration. Only the head of a `for` keeps
+// several values on one line; format/statement-split parts those of a statement.
 //
 // Compiler declaration order lets the check find adjacent gaps without
 // scanning the list. Delimiters and trivia in the gaps survive both edits. A

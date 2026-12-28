@@ -505,6 +505,23 @@
     "expected": "const first = 1;\nconst second = 2;\n"
   },
   {
+    "rule": "format/statement-split",
+    "name": "declarators-with-values",
+    "source": "const a = 1, b = 2;\nlet c, d = 3, e;\nlet f, g;\nfor (let i = 0, j = 1; i < j; i++) run(i);\n",
+    "expected": "const a = 1,\n  b = 2;\nlet c,\n  d = 3,\n  e;\nlet f, g;\nfor (let i = 0, j = 1; i < j; i++) run(i);\n"
+  },
+  {
+    "rule": "format/statement-split",
+    "name": "declarators-with-comments",
+    "source": "const a = 1, /* b */ b = 2;\nconst c = 1, // c\nd = 2;\nconst e = 1 /* e */, f = 2;\n",
+    "expected": "const a = 1,\n  /* b */ b = 2;\nconst c = 1, // c\n  d = 2;\nconst e = 1 /* e */,\n  f = 2;\n"
+  },
+  {
+    "name": "declarators-with-bodies",
+    "source": "const a = () => { run(); }, b = () => { stop(); };\nfunction f() {\n  const c = class { d() { run(); } }, e = 1;\n}\n",
+    "expected": "const a = () => {\n    run();\n  },\n  b = () => {\n    stop();\n  };\nfunction f() {\n  const c = class {\n      d() {\n        run();\n      }\n    },\n    e = 1;\n}\n"
+  },
+  {
     "rule": "format/ternary-nullish-parens",
     "name": "all-positions",
     "source": "const value = first ?? second ? third ?? fourth : fifth ?? sixth;\n",

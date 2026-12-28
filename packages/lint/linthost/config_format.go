@@ -34,7 +34,7 @@ import (
 //   - `format/ternary-nullish-parens`, always on, parenthesizes a `??` operand of a conditional expression.
 //   - `format/orphan-semi`, always on; under semi:false, merges a leading-semicolon ASI guard onto its statement.
 //   - `format/parameter-properties`, always on, breaks a constructor's parameter list when it has parameter properties.
-//   - `format/statement-split`, always on, driven by tabWidth/useTabs/endOfLine.
+//   - `format/statement-split`, always on, driven by printWidth/tabWidth/useTabs/endOfLine.
 //   - `format/indent`, always on, driven by tabWidth/useTabs/endOfLine.
 //   - `format/whitespace`, always on, driven by endOfLine.
 //   - `format/sort-imports`, opt-in by setting `sortImports`.
@@ -208,10 +208,15 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
   // and indent strings. Only the keys the user actually set are mirrored
   // in (same conditional shape as print-width's pwOpts), so defaults are
   // applied rule-side. The two rules share the same option surface
-  // collected once into layoutOpts above.
+  // collected once into layoutOpts above. Splitting also reads the width,
+  // because declarators without a value share a line while they fit.
   //
   // Distinct map instances so the two rule entries don't alias one blob.
-  out["format/statement-split"] = ruleEntry(cloneStringAnyMap(layoutOpts))
+  splitOpts := cloneStringAnyMap(layoutOpts)
+  if width, ok := pwOpts["printWidth"]; ok {
+    splitOpts["printWidth"] = width
+  }
+  out["format/statement-split"] = ruleEntry(splitOpts)
   out["format/indent"] = ruleEntry(cloneStringAnyMap(layoutOpts))
 
   // formatParameterProperties, always on. Force-breaks a constructor's

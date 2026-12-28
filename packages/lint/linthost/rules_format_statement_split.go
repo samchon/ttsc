@@ -17,6 +17,10 @@ import (
 // the lists from the file's sourceLayout and emits one finding that may
 // carry many TextEdits.
 //
+// The declarators of a variable statement part in the same way once one of them
+// has a value (`const a = 1,` and `b = 2;` below it). declaratorBreaks owns them,
+// and each statement is a finding of its own.
+//
 // Per-statement decision:
 //
 //  1. Find the statement's first non-trivia byte.
@@ -51,15 +55,21 @@ func (formatStatementSplit) Check(ctx *Context, node *shimast.Node) {
   eachStatementSplit(ctx, func(list statementList, _, pos, end int) {
     edits = append(edits, TextEdit{Pos: pos, End: end, Text: layout.eol + layout.indent(list.depth)})
   })
-  if len(edits) == 0 {
-    return
+  if len(edits) > 0 {
+    ctx.ReportRangeFix(
+      edits[0].Pos,
+      edits[0].End,
+      "Each statement must begin on its own line.",
+      edits...,
+    )
   }
-  ctx.ReportRangeFix(
-    edits[0].Pos,
-    edits[0].End,
-    "Each statement must begin on its own line.",
-    edits...,
-  )
+  for _, list := range sourceLayoutOf(ctx).lists {
+    for _, statement := range list.statements {
+      if breaks := declaratorBreaks(ctx, list, statement, layout); len(breaks) > 0 {
+        ctx.ReportRangeFix(breaks[0].Pos, breaks[0].End, "Each declarator must begin on its own line.", breaks...)
+      }
+    }
+  }
 }
 
 // eachStatementSplit calls split for every statement that gets a line of its own,

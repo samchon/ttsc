@@ -11,6 +11,7 @@ import (
 // lineSplitter collects the breaks of one node that keeps its tokens. The new
 // lines hang from the line that holds the node's first byte.
 type lineSplitter struct {
+  node       *shimast.Node
   layouts    *lineLayouts
   ctx        *Context
   src        string
@@ -82,12 +83,17 @@ func answerOnce[T any](l *lineLayouts, known map[*shimast.Node]T, node *shimast.
   return answer
 }
 
-// line returns a splitter for the text from start to end.
-func (l *lineLayouts) line(start, end int) *lineSplitter {
+// line returns a splitter for the text of node, which begins at start.
+func (l *lineLayouts) line(node *shimast.Node, start int) *lineSplitter {
   return &lineSplitter{
-    layouts: l, ctx: l.ctx, src: l.ctx.File.Text(), columns: lineColumnsOf(l.ctx, l.opts.TabWidth),
-    start: start, end: end, width: l.opts.PrintWidth, tabWidth: l.opts.TabWidth,
+    node: node, layouts: l, ctx: l.ctx, src: l.ctx.File.Text(), columns: lineColumnsOf(l.ctx, l.opts.TabWidth),
+    start: start, end: node.End(), width: l.opts.PrintWidth, tabWidth: l.opts.TabWidth,
   }
+}
+
+// indent returns the column from which the new lines hang.
+func (s *lineSplitter) indent() int {
+  return hangingIndent(s.ctx.File, s.node, s.start, s.tabWidth)
 }
 
 // statementLine says how a statement shares its line. Each one gets a line of its
@@ -109,6 +115,13 @@ func (l *lineLayouts) statementLineOf(node *shimast.Node) statementLine {
     switch parent.Kind {
     case shimast.KindSourceFile, shimast.KindBlock, shimast.KindModuleBlock, shimast.KindCaseClause, shimast.KindDefaultClause:
       return l.sharedLines()[node]
+    case shimast.KindVariableDeclarationList:
+      // A declarator that shares its line gets one of its own as well.
+      declarators := severalDeclarators(parent.Parent)
+      if declaratorsPart(l.ctx.File, lineColumnsOf(l.ctx, l.opts.TabWidth), l.opts.PrintWidth, declarators) &&
+        sharesDeclaratorLine(l.ctx.File, declarators, node) {
+        return statementLine{moves: true}
+      }
     }
     return l.statementLineOf(parent)
   })
@@ -242,8 +255,7 @@ func breaksAt(src string, pos int) bool {
 func (s *lineSplitter) insert(pos, end int, indent bool) {
   if s.newline == "" {
     layout := loadFormatLayout(s.ctx)
-    depth := lineLeadingIndent(s.ctx.File, s.start, layout.TabWidth) / layout.TabWidth
-    s.newline = layout.eol + layout.indent(depth)
+    s.newline = layout.eol + layout.indent(s.indent()/layout.TabWidth)
     s.continuation = s.newline + layout.indent(1)
   }
   text := s.newline
@@ -490,7 +502,7 @@ func (l *lineLayouts) findPatternBreaks(pattern *shimast.Node) []int {
     return nil
   }
   start := shimscanner.SkipTrivia(src, pattern.Pos())
-  line := l.line(start, pattern.End())
+  line := l.line(pattern, start)
   end := 0
   switch owner := pattern.Parent; owner.Kind {
   case shimast.KindVariableDeclaration:
@@ -643,7 +655,7 @@ func (l *lineLayouts) breaksAround(node *shimast.Node) bool {
 // signature returns the breaks of a function's signature.
 func (l *lineLayouts) signature(node *shimast.Node) *lineSplitter {
   return answerOnce(l, l.signatures, node, func() *lineSplitter {
-    line := l.line(shimscanner.SkipTrivia(l.ctx.File.Text(), node.Pos()), node.End())
+    line := l.line(node, shimscanner.SkipTrivia(l.ctx.File.Text(), node.Pos()))
     line.splitSignature(node)
     return line
   })
@@ -680,7 +692,7 @@ type bracketPart struct {
 // splitParts breaks the parts of a signature from left to right. Behind a broken
 // part the line begins anew with the closing bracket.
 func (s *lineSplitter) splitParts(parts []bracketPart, shift int) {
-  indent := lineLeadingIndent(s.ctx.File, s.start, s.tabWidth)
+  indent := s.indent()
   for _, part := range parts {
     if part.breaks == nil || !part.free && s.columns.at(part.through)+shift <= s.width {
       continue
@@ -870,7 +882,7 @@ func (s *lineSplitter) splitSignature(node *shimast.Node) {
       s.splitMember(param.Pos(), true)
     }
     s.splitClosingParen(closing)
-    shift = lineLeadingIndent(s.ctx.File, s.start, s.tabWidth) + 1 - s.columns.at(closing+1)
+    shift = s.indent() + 1 - s.columns.at(closing+1)
   }
   if !returnsOverLines {
     parts = append(parts, returns)

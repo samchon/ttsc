@@ -200,9 +200,11 @@ func joinClauseBody(
   // still reindent (#1139). Only an alwaysJoin clause can reach a multi-line
   // body; the others already abstained above.
   if hasLineBreak(src[bodyStart:bodyEnd]) {
-    edits = append(edits, reindentJoinedClauseBody(
-      ctx, src, gapStart, bodyStart, bodyEnd, layout,
-    )...)
+    // The first line lands on the header line, and Prettier prints the others
+    // relative to that. Measuring from the anchor token instead would charge
+    // the width of a `} ` prefix.
+    delta := lineLeadingIndent(ctx.File, gapStart, layout.TabWidth) - lineLeadingIndent(ctx.File, bodyStart, layout.TabWidth)
+    edits = append(edits, shiftLines(ctx, bodyStart, bodyEnd, delta, layout)...)
   }
   ctx.ReportRangeFix(
     gapStart,
@@ -212,38 +214,23 @@ func joinClauseBody(
   )
 }
 
-// reindentJoinedClauseBody returns the edits that move a hoisted body's
-// continuation lines by the same column delta its first line travels.
+// shiftLines returns the edits that move the lines behind the first one of a
+// text by delta columns, for a text whose first line moves to another column.
 //
-// The delta is the header line's own indent minus the indent of the line the
-// body currently starts on, because the body's first line lands on the header
-// line and Prettier prints its continuations relative to that. Measuring from
-// the anchor token instead would charge the width of a `} ` prefix and shift
-// every continuation line two columns too far.
-//
-// A line the shift must not touch is skipped, not made to abandon the join.
-// Abandoning is strictly worse: `format/indent` still moves the body's interior
-// to its post-join column, so the file settles on a hybrid layout Prettier never
+// A line the shift must not touch is skipped, not made to abandon the move.
+// Abandoning is strictly worse: `format/indent` still moves the statements in the
+// text to their new column, so the file settles on a hybrid layout Prettier never
 // emits, which is the very property this shift exists to remove. Three kinds of
 // line are skipped: one whose newline sits inside a string, template, or block
 // comment, where the bytes are content rather than layout; a blank one, which
 // has no column; and one whose indent is shorter than an outdent needs.
-func reindentJoinedClauseBody(
-  ctx *Context,
-  src string,
-  headerEnd int,
-  bodyStart int,
-  bodyEnd int,
-  layout formatLayout,
-) []TextEdit {
-  content := clauseJoinContentOf(ctx)
-  delta := lineLeadingIndent(ctx.File, headerEnd, layout.TabWidth) -
-    lineLeadingIndent(ctx.File, bodyStart, layout.TabWidth)
+func shiftLines(ctx *Context, start, end, delta int, layout formatLayout) []TextEdit {
   if delta == 0 {
     return nil
   }
+  src, content := ctx.File.Text(), clauseJoinContentOf(ctx)
   var edits []TextEdit
-  for offset := bodyStart; offset < bodyEnd; {
+  for offset := start; offset < end; {
     size := sourceLineBreakSize(src, offset)
     if size == 0 {
       offset++
@@ -256,10 +243,10 @@ func reindentJoinedClauseBody(
     }
     lineStart := offset
     indentEnd := lineStart
-    for indentEnd < bodyEnd && (src[indentEnd] == ' ' || src[indentEnd] == '\t') {
+    for indentEnd < end && (src[indentEnd] == ' ' || src[indentEnd] == '\t') {
       indentEnd++
     }
-    if indentEnd >= bodyEnd || sourceLineBreakSize(src, indentEnd) > 0 {
+    if indentEnd >= end || sourceLineBreakSize(src, indentEnd) > 0 {
       continue // a blank line carries no column
     }
     width := displayWidthFromColumn(src[lineStart:indentEnd], layout.TabWidth, 0) + delta

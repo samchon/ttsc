@@ -94,6 +94,8 @@ type sourceLayoutWalker struct {
 // no statements themselves, but the bodies of their clauses and members nest
 // one level below them. An object literal records no frame, because its braces
 // stand in expression position, where the printer or the source places them.
+// Several declarators hang one level below their statement, with every body in
+// them.
 func (w *sourceLayoutWalker) enter(node *shimast.Node) bool {
   if node == nil || isJSDocGraft(node) {
     return false
@@ -125,6 +127,10 @@ func (w *sourceLayoutWalker) enter(node *shimast.Node) bool {
     w.depth++
   case shimast.KindObjectLiteralExpression:
     w.depth++
+  case shimast.KindVariableStatement:
+    if len(severalDeclarators(node)) > 0 {
+      w.depth++
+    }
   case shimast.KindMethodDeclaration,
     shimast.KindPropertyDeclaration,
     shimast.KindGetAccessor,

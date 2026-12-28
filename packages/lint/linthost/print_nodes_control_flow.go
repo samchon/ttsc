@@ -222,8 +222,12 @@ func loneBlock(statements []*shimast.Node) *shimast.Node {
 }
 
 // printVariableStatement dispatches every initializer while preserving names,
-// type annotations, commas, modifiers, and the terminator verbatim.
+// type annotations, commas, modifiers, and the terminator verbatim. Several
+// declarators with a value get a line each, unless a comment stands between two.
 func printVariableStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
+  if declarators := severalDeclarators(node); assignsDeclarator(declarators) && !statementsHaveCommentBetween(ctx.Source, declarators) {
+    return printDeclarators(ctx, node, declarators)
+  }
   declarations := node.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
   values := make([]*shimast.Node, 0, len(declarations))
   for _, declaration := range declarations {
@@ -232,6 +236,33 @@ func printVariableStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     }
   }
   return printNodeAroundChildren(ctx, node, values)
+}
+
+// printDeclarators gives every declarator behind the first one a line, and
+// indents them all by one level.
+func printDeclarators(ctx *PrintContext, node *shimast.Node, declarators []*shimast.Node) (Doc, bool) {
+  first, last := declarators[0], declarators[len(declarators)-1]
+  head := ctx.Source[shimscanner.SkipTrivia(ctx.Source, node.Pos()):shimscanner.SkipTrivia(ctx.Source, first.Pos())]
+  suffix := ctx.Source[last.End():node.End()]
+  covered := !hasLineBreak(head) && !hasLineBreak(suffix)
+  parts := []Doc{Text(head)}
+  for i, declarator := range declarators {
+    var values []*shimast.Node
+    if value := declarator.Initializer(); value != nil {
+      values = append(values, value)
+    }
+    doc, childCovered := printNodeAroundChildren(ctx, declarator, values)
+    covered = covered && childCovered
+    if ctx.drops(covered) {
+      return doc, false
+    }
+    if i > 0 {
+      parts = append(parts, Text(","), Indent(ctx.indentUnit(), Hardline(), doc))
+    } else {
+      parts = append(parts, Indent(ctx.indentUnit(), doc))
+    }
+  }
+  return Concat(append(parts, Text(suffix))...), covered
 }
 
 // printThrowStatement preserves `throw` and its terminator while dispatching

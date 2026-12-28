@@ -90,6 +90,7 @@ func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
         "format/trailing-comma":         `{"mode":"es5"}`,
         "format/bracket-spacing":        `{"spacing":false}`,
         "format/print-width":            `{"printWidth":100,"tabWidth":4,"useTabs":true,"endOfLine":"crlf","trailingComma":"es5","bracketSpacing":false}`,
+        "format/statement-split":        `{"printWidth":100,"tabWidth":4,"useTabs":true,"endOfLine":"crlf"}`,
         "format/indent":                 `{"tabWidth":4,"useTabs":true,"endOfLine":"crlf"}`,
         "format/whitespace":             `{"endOfLine":"crlf"}`,
         "format/brace-continuation":     `{"endOfLine":"crlf"}`,

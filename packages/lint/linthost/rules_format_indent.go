@@ -486,6 +486,9 @@ func frameLineIsWhereDepthSays(
   if open < 0 || open > len(src) {
     return false
   }
+  if besideFirstDeclarator(file, frame, open) {
+    frameDepth-- // It opens on the line of the statement.
+  }
   return statementIndent(file, open) == layout.indent(frameDepth)
 }
 

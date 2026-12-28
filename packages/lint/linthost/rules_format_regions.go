@@ -15,8 +15,6 @@ type lineRegion struct {
   // tail is where the text ends that has to fit on the line behind end, or zero
   // for the end of the line.
   tail int
-  // shift is added to the indentation of the line.
-  shift int
   // chain is the chain that the region prints, or nil.
   chain *shimast.Node
   // print returns the text of the region. It is not covered when the region
@@ -61,7 +59,7 @@ func (l *lineLayouts) findRegion(node *shimast.Node) *TextEdit {
   }
   opts, tail := l.opts, src[region.end:region.tail]
   opts.StartingColumn = columns.at(region.start)
-  opts.BaseIndent = lineLeadingIndent(file, region.start, opts.TabWidth) + region.shift
+  opts.BaseIndent = hangingIndent(file, node, region.start, opts.TabWidth)
   text := strings.TrimSuffix(Print(Concat(doc, Text(tail)), opts), tail)
   if text == src[region.start:region.end] {
     return nil
@@ -284,7 +282,7 @@ func ownsAssigned(assignment, child *shimast.Node) bool {
 
 // valueRegion lays out the value behind an operator, whose left side is name.
 func (l *lineLayouts) valueRegion(node, name *shimast.Node) lineRegion {
-  file, src, value := l.ctx.File, l.ctx.File.Text(), assignedValue(node)
+  src, value := l.ctx.File.Text(), assignedValue(node)
   if value == nil || isJSDocGraft(value) || gapHasComment(src, value.Pos(), shimscanner.SkipTrivia(src, value.Pos())) {
     return lineRegion{}
   }
@@ -299,18 +297,6 @@ func (l *lineLayouts) valueRegion(node, name *shimast.Node) lineRegion {
   if isPattern(name) && (isComplexPattern(name) || l.patternBreaks(name) != nil) ||
     typ != nil && (isComplexType(typ) || l.breaksInside(typ)) {
     return lineRegion{}
-  }
-  if node.Kind == shimast.KindVariableDeclaration {
-    // Declarations on one line would change each other's columns.
-    declarations := node.Parent.AsVariableDeclarationList().Declarations.Nodes
-    index := slices.Index(declarations, node)
-    if index > 0 && !spansLines(file, declarations[index-1].End(), shimscanner.SkipTrivia(src, node.Pos())) ||
-      index+1 < len(declarations) && !spansLines(file, node.End(), shimscanner.SkipTrivia(src, declarations[index+1].Pos())) {
-      return lineRegion{}
-    }
-    if index == 0 && len(declarations) > 1 {
-      region.shift = l.opts.TabWidth
-    }
   }
   bare := withoutParens(src, value)
   if isChain(bare) {

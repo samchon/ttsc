@@ -415,5 +415,27 @@
       "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/modules (",
       "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/types ("
     ]
+  },
+  {
+    "issue": 3931,
+    "tests": [
+      "packages/lint/linthost/format_statement_split_parts_declarators_test.go"
+    ],
+    "failures": [
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/values (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/one_value_among_names (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/in_a_block (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/in_a_callback (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/behind_a_statement (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/comma_in_front (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/other_column (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/comment_behind_the_comma (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/lines_of_a_value_move_with_it (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/names_that_are_too_long (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/chain_in_the_first_value (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/call_in_the_first_value (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/function_bodies (",
+      "--- FAIL: TestFormatStatementSplitPartsDeclarators/class_body ("
+    ]
   }
 ]

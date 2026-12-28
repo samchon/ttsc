@@ -98,8 +98,7 @@ export interface Bravo {
       want: "interface Shape {\n  value: string;\n}\n",
     },
 
-    // Declarations that share a line. Two width decisions there would undo each
-    // other, so both abstain; one beside a plain binding is made.
+    // Declarators with a value part first, and then each value takes its width.
     {
       name: "two_calls_share_a_declaration_line",
       src: `declare function normal(positions: number[], ids: number[]): number[];
@@ -116,7 +115,8 @@ function demo(
   positions: number[],
   ids: number[],
 ) {
-  const a: number[] = normal(mesh.positions, ids), b: number[] = normal(positions, ids);
+  const a: number[] = normal(mesh.positions, ids),
+    b: number[] = normal(positions, ids);
 }
 const independent = standalone(
   "a long first argument",
@@ -124,10 +124,10 @@ const independent = standalone(
   "third",
 );
 const first = standalone(
-  "a long first argument",
-  "a long second argument",
-  "third",
-),
+    "a long first argument",
+    "a long second argument",
+    "third",
+  ),
   second = 0;
 `,
     },
@@ -136,16 +136,14 @@ const first = standalone(
       src: `const a = 0, b = standalone("a long first argument", "a long second argument", "third");
 const c = standalone("a long first argument", "a long second argument", "third"), d = "plain";
 `,
-      want: `const a = 0, b = standalone(
-  "a long first argument",
-  "a long second argument",
-  "third",
-);
+      want: `const a = 0,
+  b = standalone("a long first argument", "a long second argument", "third");
 const c = standalone(
-  "a long first argument",
-  "a long second argument",
-  "third",
-), d = "plain";
+    "a long first argument",
+    "a long second argument",
+    "third",
+  ),
+  d = "plain";
 `,
     },
 
