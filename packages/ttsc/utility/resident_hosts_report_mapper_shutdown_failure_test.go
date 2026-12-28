@@ -4,7 +4,6 @@ import (
   "bytes"
   "errors"
   "io"
-  "path/filepath"
   "strings"
   "sync/atomic"
   "testing"
@@ -47,20 +46,10 @@ func (m *refusingMapper) Close() error {
 // @evidence contracts/testing.md#distinguishing-cases A watch keeps its mapper until invalidation. A mutating check closes immediately. Both transform protocols must preserve their prior generation and admit a retry.
 // @evidence contracts/testing.md#execution-ownership This Go unit owns a temporary project, local plugin values and in-process connections. Each subtest closes its host before the final connection count.
 func TestResidentHostsReportMapperShutdownFailure(t *testing.T) {
-  root := t.TempDir()
-  writeCheckServeFile(t, filepath.Join(root, "tsconfig.json"), `{
-    "compilerOptions":{"lib":["es5"],"types":[],"skipDefaultLibCheck":true,"module":"esnext","moduleResolution":"bundler","target":"es2020","outDir":"dist"},
-    "files":["index.ts"],"contentMappers":[{"package":"sql-mapper","extensions":[".sql"]}]
-  }`)
-  writeCheckServeFile(t, filepath.Join(root, "node_modules", "sql-mapper", "package.json"),
-    `{"name":"sql-mapper","version":"1.0.0","typescript":{"contentMapper":{"exec":["mapper"]}}}`)
-  writeCheckServeFile(t, filepath.Join(root, "query.sql"), "name\n")
+  root := contentmapper.WriteProject(t)
   const source = "import { query } from './query.sql';\nexport const value: string = query.name;\n"
-  writeCheckServeFile(t, filepath.Join(root, "index.ts"), source)
   args := []string{"--cwd", root, "--tsgo-args", `["--runExternalCode"]`}
-  log := contentmapper.Serve(contentmapper.Mapper{Transform: func(_, content string) string {
-    return contentmapper.Query(content, "string")
-  }})
+  log := contentmapper.ServeColumn()
   refuse := func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error) {
     conn, err := log.Start(command, directory, stderr)
     if err != nil {

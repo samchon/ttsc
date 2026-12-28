@@ -26,7 +26,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Configured dynamic versus existing static and permission-disabled fixtures, changed versus absent schema, per-file completeness and malformed relative watched paths cover declaration and failure boundaries.
 // @evidence contracts/testing.md#execution-ownership This Go driver unit loads the native compiler in-process and answers the mapper protocol in the same process over a temporary project; the end-to-end suite owns a mapper's real process.
 func TestContentMapperDependenciesFollowTheUpstreamProject(t *testing.T) {
-  root := writeContentMapperProject(t)
+  root := contentmapper.WriteProject(t)
   schema := filepath.Join(root, "node_modules", "sql-mapper", "schema.txt")
   writeProjectFile(t, root, "node_modules/sql-mapper/schema.txt", "string")
   writeProjectFile(t, root, "node_modules/sql-mapper/package.json", `{"name":"sql-mapper","version":"1.0.0","typescript":{"contentMapper":{"exec":["mapper"],"dynamicConfig":true}}}`)

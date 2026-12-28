@@ -5,6 +5,7 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/test/contentmapper"
 )
 
 // TestPathReferencesObserveContentMapperFiles verifies that a triple-slash path
@@ -24,11 +25,11 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An extension the project maps and one it does not map share one module, so accepting every extension fails too.
 // @evidence contracts/testing.md#execution-ownership The driver unit owns one temporary mapper project, native Program and in-process mapper, and closes the Program.
 func TestPathReferencesObserveContentMapperFiles(t *testing.T) {
-  root := writeContentMapperProject(t)
+  root := contentmapper.WriteProject(t)
   writeProjectFile(t, root, "index.ts", "/// <reference path=\"./later.sql\" />\n/// <reference path=\"./bare\" />\n/// <reference path=\"./later.foreign\" />\nimport { query } from \"./query.sql\";\nexport const value: string = query.name;\n")
   program, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{
     TsgoArgs:           []string{"--runExternalCode"},
-    StartContentMapper: serveContentMapper().Start,
+    StartContentMapper: contentmapper.ServeColumn().Start,
   })
   if err != nil || program == nil || len(diags) != 0 {
     t.Fatalf("mapper load: %v %#v", err, diags)

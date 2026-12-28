@@ -37,8 +37,8 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning driver unit loads in-process Programs over a private temporary project and answers for its own mapper; it closes every Program and Session it opens.
 func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   runAlone(t)
-  root := writeContentMapperProject(t)
-  log := serveContentMapper()
+  root := contentmapper.WriteProject(t)
+  log := contentmapper.ServeColumn()
   options := driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: log.Start}
 
   program, diags, err := driver.LoadProgram(root, "tsconfig.json", options)

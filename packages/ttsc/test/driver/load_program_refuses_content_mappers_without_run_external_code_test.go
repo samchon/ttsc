@@ -4,6 +4,7 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/test/contentmapper"
 )
 
 // TestLoadProgramRefusesContentMappersWithoutRunExternalCode verifies that a
@@ -18,8 +19,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A driver that starts mappers by itself, or drops the compiler's gate, starts one or omits TS18068.
 // @evidence contracts/testing.md#execution-ownership The owning driver unit loads an in-process Program over a private temporary project and closes it when one is returned.
 func TestLoadProgramRefusesContentMappersWithoutRunExternalCode(t *testing.T) {
-  root := writeContentMapperProject(t)
-  log := serveContentMapper()
+  root := contentmapper.WriteProject(t)
+  log := contentmapper.ServeColumn()
 
   program, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{}, StartContentMapper: log.Start})
   if err != nil {

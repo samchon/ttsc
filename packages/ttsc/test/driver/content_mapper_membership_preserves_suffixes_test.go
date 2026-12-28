@@ -5,6 +5,7 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/test/contentmapper"
 )
 
 // TestContentMapperMembershipPreservesSuffixes verifies a native mapper root
@@ -21,8 +22,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Ordinary SQL import and an unimported Unicode root coexist; exact dotted I must remain and its unrelated lowercase i must not be invented. The installed adapter scenario owns add/remove invalidation.
 // @evidence contracts/testing.md#execution-ownership The driver unit owns one temporary mapper project, native Program and in-process mapper, and closes the Program on every acquired path.
 func TestContentMapperMembershipPreservesSuffixes(t *testing.T) {
-  root := writeContentMapperProject(t)
-  options := driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: serveContentMapper().Start}
+  root := contentmapper.WriteProject(t)
+  options := driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: contentmapper.ServeColumn().Start}
   writeProjectFile(t, root, "tsconfig.json", `{
     "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "strict": true },
     "include": ["*"],
