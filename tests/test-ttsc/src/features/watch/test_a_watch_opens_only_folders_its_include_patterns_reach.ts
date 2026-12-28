@@ -18,17 +18,25 @@ const FOLDERS = [
   "app/lib/part",
   "app/lib/part/deep",
   "app/sub",
+  "app/v1.0",
+  "app/v1.0/api",
   "shared",
   "shared/pkg",
   "shared/pkg/inner",
+  "shared/v1.0",
+  "shared/v1.0/api",
 ];
 
 /**
  * Verifies a watch opens no folder that no `include` pattern can select a file
- * from (samchon/ttsc#4048).
+ * from (samchon/ttsc#4048), and every folder that one can (samchon/ttsc#4052).
  *
  * `*.ts` selects files of one folder. The watch once opened every folder below
  * it as well, which costs one handle each where a watch hears one folder.
+ *
+ * The compiler reads `v1.0` as the name of a file. While nothing listed the
+ * project, the watch once took a folder of that name for one without folders to
+ * hear, although another pattern entered it.
  *
  * 1. Fail the first build and the listing after it, for projects with different
  *    patterns. The whole project is watched, since nothing names its members.
@@ -40,13 +48,14 @@ const FOLDERS = [
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology reads a real config and opens recorded watches over real folders.
  * @evidence contracts/testing.md#independent-expectations Each row names the opened folders by hand, from what its patterns can select.
- * @evidence contracts/testing.md#distinguishing-cases A pattern for one folder stands alone, beside, above and below a recursive one, inside and outside the project. A watch that enters every wildcard opens too many folders, and one that never enters below such a pattern misses those of the recursive one.
+ * @evidence contracts/testing.md#distinguishing-cases A pattern for one folder stands alone, beside, above and below a recursive one, inside and outside the project. A watch that enters every wildcard opens too many folders, and one that never enters below such a pattern misses those of the recursive one. A folder with a dot in its name stands alone, below a recursive pattern and beside one of its own.
  * @evidence contracts/testing.md#execution-ownership In-process topologies over a workspace of the test with recorded subscriptions. No process and no timer starts.
  */
 export async function test_a_watch_opens_only_folders_its_include_patterns_reach(): Promise<void> {
   const lib = ["app", "app/lib", "app/lib/part", "app/lib/part/deep"];
-  const project = [...lib, "app/sub"];
-  const shared = ["shared", "shared/pkg", "shared/pkg/inner"];
+  const project = [...lib, "app/sub", "app/v1.0", "app/v1.0/api"];
+  const dotted = ["shared/v1.0", "shared/v1.0/api"];
+  const shared = ["shared", "shared/pkg", "shared/pkg/inner", ...dotted];
   const main = "app/main.ts";
   const rows: {
     include: string[];
@@ -84,6 +93,29 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
       include: ["../shared/pkg/*.ts", "../shared/**/*.ts"],
       listed: ["app", ...shared],
       waiting: shared,
+    },
+    {
+      name: "a dotted folder below a recursive pattern",
+      include: ["v1.0", "**/*.ts"],
+      listed: project,
+    },
+    {
+      name: "a dotted folder outside",
+      include: ["../shared/v1.0"],
+      listed: ["app", "shared/v1.0"],
+      waiting: ["shared/v1.0"],
+    },
+    {
+      name: "a dotted folder outside below a recursive pattern",
+      include: ["../shared/v1.0", "../shared/**/*.ts"],
+      listed: ["app", ...shared],
+      waiting: shared,
+    },
+    {
+      name: "a dotted folder outside with a pattern of its own",
+      include: ["../shared/v1.0", "../shared/v1.0/**/*.ts"],
+      listed: ["app", ...dotted],
+      waiting: dotted,
     },
   ];
   const ledger = new TestFailureLedger();

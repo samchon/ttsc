@@ -224,5 +224,15 @@
     ],
     "with": ["tests/test-ttsc/src/internal/authorResidentCompiler.ts"],
     "failures": ["a save behind the first new change time"]
+  },
+  {
+    "issue": 4052,
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_a_watch_opens_only_folders_its_include_patterns_reach.ts"
+    ],
+    "failures": [
+      "linux: a dotted folder below a recursive pattern",
+      "linux: a dotted folder outside below a recursive pattern"
+    ]
   }
 ]

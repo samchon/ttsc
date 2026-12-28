@@ -1291,14 +1291,15 @@ export class WatchTopology {
       if (hears(base)) continue;
       if (WatchPaths.isDirectory(base)) {
         level.push(base);
+        // A literal entry such as `src/v1.0` can name a folder that another
+        // pattern enters (samchon/ttsc#4052).
         if (
-          !recursive ||
-          (ends(base) &&
-            // Nothing asks for a whole volume (samchon/ttsc#3471).
-            (path.dirname(base) === base ||
-              !entered.some((root) =>
-                WatchPaths.isPathWithin(root, base, this.lexicalIdentities),
-              )))
+          (!recursive || ends(base)) &&
+          // Nothing asks for a whole volume (samchon/ttsc#3471).
+          (path.dirname(base) === base ||
+            !entered.some((root) =>
+              WatchPaths.isPathWithin(root, base, this.lexicalIdentities),
+            ))
         )
           flat.add(base);
       } else awaited.push(base);
