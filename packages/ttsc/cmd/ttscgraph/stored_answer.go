@@ -190,7 +190,6 @@ func (a *storedAnswers) restore(named *string) *graphSession {
   if err != nil || !slices.Equal(projectRootFilesFromConfigs(configs, false), proof.Roots) {
     return nil
   }
-  session.disk = newDiskWitness(a.cwd)
   session.disk.begin()
   if !session.disk.holds(proof.Configs) || diskStatesChanged(session.disk, proof.Inputs) ||
     !session.disk.holds(proof.Sources) || !session.ignored.confirm(proof.Ignored, proof.Folders) {

@@ -29,12 +29,13 @@ import (
 //     are invalid, and prove the flag transport takes precedence and is
 //     consumed, because the launcher created that file for this process alone.
 //  4. Point the flag at a missing manifest and prove the command fails instead
-//     of silently serving a project without its declared plugins.
+//     of silently serving a project without its declared plugins. Require the
+//     same for a folder and for a manifest that cannot be removed.
 //     Give a malformed manifest and require a refusal before any host starts.
 //
 // @evidence contracts/testing.md#behavioral-verification The authored empty manifests yield a captured NativePluginSource and cleared parent manifest variables. The environment file wins over invalid JSON and remains present; the flag file wins over both invalid environment forms and is removed; a missing flag file gives a nonzero result naming the flag. TestLSPPluginManifestIsReadUpToItsLimit owns the size limit. Actual plugin entries, sidecars, file readability, and repeat launches are not asserted.
 // @evidence contracts/testing.md#independent-expectations The expected source selection, environment state and file transport are checked against literal manifests and variables the test sets.
-// @evidence contracts/testing.md#distinguishing-cases Legacy JSON, environment file and flag file use authored empty manifests; invalid competing transports distinguish precedence, and a missing flag target distinguishes admission failure. Environment-file retention contrasts with flag-file consumption.
+// @evidence contracts/testing.md#distinguishing-cases Legacy JSON, environment file and flag file use authored empty manifests; invalid competing transports distinguish precedence, and a missing flag target, a folder and a file that stays distinguish admission failure. Environment-file retention contrasts with flag-file consumption.
 // @evidence contracts/testing.md#execution-ownership This Go unit runs commands with their own host and streams. It directly creates/inspects private manifest files and restores authored environment transports through t.Setenv. Empty plugin lists select no native query, and the capturing host starts no process.
 func TestRunLSPUsesNativePluginManifestSource(t *testing.T) {
   t.Setenv("TTSC_LSP_PLUGINS_JSON", `{"plugins":[],"lspPlugins":[]}`)
@@ -116,6 +117,25 @@ func TestRunLSPUsesNativePluginManifestSource(t *testing.T) {
   }
   if !strings.Contains(stderrText, "--lsp-plugins-file") {
     t.Fatalf("expected the failing transport to be named, got %q", stderrText)
+  }
+
+  captured = lspserver.LSPServerOptions{}
+  folder := t.TempDir()
+  if code, stderrText := invoke("--lsp-plugins-file", folder); code != 2 ||
+    !strings.Contains(stderrText, "read --lsp-plugins-file: ") || captured.Source != nil {
+    t.Errorf("a folder served as a manifest: %d %q", code, stderrText)
+  }
+  // Windows, and a user such as root, may still remove the file.
+  held := writeManifest()
+  if err := os.Chmod(filepath.Dir(held), 0o500); err != nil {
+    t.Fatal(err)
+  }
+  t.Cleanup(func() { _ = os.Chmod(filepath.Dir(held), 0o700) })
+  if probe, err := os.CreateTemp(filepath.Dir(held), "probe"); err == nil {
+    _ = probe.Close()
+  } else if code, stderrText := invoke("--lsp-plugins-file", held); code != 2 ||
+    !strings.Contains(stderrText, "consume --lsp-plugins-file: ") || captured.Source != nil {
+    t.Errorf("a manifest that cannot be consumed started a host: %d %q", code, stderrText)
   }
 
   t.Setenv("TTSC_LSP_PLUGINS_JSON", "{invalid")

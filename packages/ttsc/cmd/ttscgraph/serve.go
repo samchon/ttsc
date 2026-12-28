@@ -287,11 +287,16 @@ func newGraphSessionWithArtifacts(
   options driver.LoadProgramOptions,
 ) (*graphSession, error) {
   session := unloadedGraphSession(cwd, tsconfig, options)
-  session.artifacts = artifacts
-  if err := session.reload(); err != nil {
+  if err := session.start(artifacts); err != nil {
     return nil, err
   }
   return session, nil
+}
+
+// start loads the Program of an unloaded session.
+func (s *graphSession) start(artifacts []graph.Artifact) error {
+  s.artifacts = artifacts
+  return s.reload()
 }
 
 // unloadedGraphSession is a session without a Program.
@@ -322,19 +327,23 @@ func openGraphSession(
   if session := answers.restore(named); session != nil {
     return session, nil
   }
-  session, err := newGraphSessionWithArtifacts(cwd, tsconfig, artifacts, options)
-  if err != nil {
+  session := unloadedGraphSession(cwd, tsconfig, options)
+  session.takeHost(host)
+  if err := session.start(artifacts); err != nil {
     return nil, err
   }
-  session.takeHost(host)
   return session, nil
 }
 
-// takeHost makes the session ask host for what lies outside its process.
+// takeHost makes an unloaded session ask host for what lies outside its process.
 func (s *graphSession) takeHost(host serveHost) {
   s.ignored.git = host.git
   s.ignored.environment = host.environment
   s.producer = host.producer
+  s.disk = newDiskWitness(s.cwd)
+  if host.read != nil {
+    s.disk.read = host.read
+  }
 }
 
 // adoptArtifacts makes what the request states the set this session applies,
@@ -563,6 +572,8 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   // records the edit, every failure leaves it unrecorded.
   s.unrecorded = true
   s.beginMapping(s.auxStates)
+  s.disk.beginLoad()
+  defer s.disk.endLoad()
   edits := make([]driver.SessionEdit, 0, len(paths))
   for _, path := range paths {
     edits = append(edits, driver.SessionEdit{Path: path, Content: changed[path].text})
@@ -587,9 +598,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     // The overlay was parsed from the decoded bytes already checked on disk.
     // Bind that comparison to the final source object. Capture still observes
     // fresh metadata and reads again if the original disk proof no longer holds.
-    if s.disk != nil {
-      s.disk.texts[path] = diskText{source: source, hash: edit.hash, state: edit.hash}
-    }
+    s.disk.texts[path] = newDiskText(source, edit.hash, edit.hash, edit.text)
   }
   if structure {
     err = s.captureEdits(paths)
@@ -657,13 +666,17 @@ func (s *graphSession) reloaded() (*graphChange, error) {
 // reload replaces the compiler session with one built from the disk. The files
 // the previous Program parsed serve the next one wherever they still read the
 // same text, so a new root file costs its own parse and not the project's
-// (samchon/ttsc#2218).
+// (samchon/ttsc#2218). The compiler reads through the witness, which hashes the
+// bytes it hands over, so the capture reads only what moved since.
 func (s *graphSession) reload() error {
   options := s.loadOptions
   if s.compiler != nil {
     options.LendFrom = s.compiler.Program()
   }
   s.beginMapping(nil)
+  options.ReadFile = s.disk.load
+  s.disk.beginLoad()
+  defer s.disk.endLoad()
   next, diags, err := driver.NewSession(s.cwd, s.tsconfig, options)
   if err != nil {
     return err
@@ -952,15 +965,14 @@ func invalidProjectError(diags []driver.Diagnostic) error {
 // something it can never reproduce.
 //
 // A source whose metadata still stands for the bytes compared before, and whose
-// resident object is the one compared, keeps that comparison.
+// resident object is the one compared, keeps that comparison. One the compiler
+// has just read is compared with that reading unless its metadata moved since.
 func hashProgramSources(disk *diskWitness, program *driver.Program) (map[string][sha256.Size]byte, map[string]string, error) {
   return hashSources(disk, program, program.TSProgram.SourceFiles())
 }
 
 // hashSources is hashProgramSources for the given sources of program.
 func hashSources(disk *diskWitness, program *driver.Program, sources []*shimast.SourceFile) (map[string][sha256.Size]byte, map[string]string, error) {
-  hashes := make(map[string][sha256.Size]byte)
-  digests := make(map[string]string)
   files := make(map[string]*shimast.SourceFile, len(sources))
   for _, source := range sources {
     // Virtual sources (tsgo's `bundled:///` libs) have no on-disk identity;
@@ -969,58 +981,67 @@ func hashSources(disk *diskWitness, program *driver.Program, sources []*shimast.
       files[string(source.FileName())] = source
     }
   }
-  if disk != nil {
-    disk.observe(slices.Collect(maps.Keys(files)))
-  }
-  for path, source := range files {
-    metadata := disk.stat(path)
-    if hash, ok := disk.proven(path, metadata); ok {
-      text := disk.texts[path]
-      if text.source == source && text.hash == hash {
-        hashes[path] = text.state
-        digests[path] = graph.Digest(hash)
-        continue
-      }
-    }
-    // Reading a directory is not the error of a missing file.
-    var content []byte
-    var rawHash [sha256.Size]byte
-    err := error(os.ErrNotExist)
-    if metadata.status != diskMissing && metadata.status != diskDirectory {
-      content, rawHash, err = disk.content(path, metadata)
-    }
-    if errors.Is(err, os.ErrNotExist) {
+  paths := slices.Sorted(maps.Keys(files))
+  disk.observe(paths)
+  texts := make([]diskText, len(paths))
+  failures := make([]error, len(paths))
+  forEachConcurrently(len(paths), func(index int) {
+    texts[index], failures[index] = compareSource(disk, program, paths[index], files[paths[index]])
+  })
+  hashes := make(map[string][sha256.Size]byte, len(paths))
+  digests := make(map[string]string, len(paths))
+  for index, path := range paths {
+    if err := failures[index]; errors.Is(err, os.ErrNotExist) {
       // The file vanished while the compiler session was loading. Hash the
       // resident text so the next snapshot revisits the path, observes the
       // deletion, and reloads instead of serving the vanished file forever.
-      hashes[path] = sha256.Sum256([]byte(source.Text()))
+      hashes[path] = sha256.Sum256([]byte(files[path].Text()))
       continue
-    }
-    if err != nil {
+    } else if err != nil {
       return nil, nil, fmt.Errorf("ttscgraph: read %s: %w", path, err)
     }
     // The bytes were read, so their digest is a fact regardless of whether they
     // match what the checker holds. When they do not, the manifest's text and
     // disk digests disagree, which is precisely what a consumer needs to see.
-    digests[path] = graph.Digest(rawHash)
-    // Compare disk identity with the compiler's original input. Mapped checker
-    // text can differ by design; upstream retains its pre-mapping text. The
-    // filesystem also strips BOMs and decodes UTF-16 before parsing.
-    decoded, _ := shimvfs.DecodeBytes(string(content))
-    expected := driver.ApplySourcePreambleToFile(path, decoded, program.SourcePreamble)
-    hashes[path] = rawHash
-    if shimast.SourceFileInputText(source) != expected {
-      // Force the next snapshot to revisit a file that changed while the
-      // compiler session was loading instead of blessing mismatched disk text.
-      mismatch := rawHash
-      mismatch[0] ^= 0xff
-      hashes[path] = mismatch
-    }
-    if disk != nil {
-      disk.texts[path] = diskText{source: source, hash: rawHash, state: hashes[path]}
-    }
+    hashes[path] = texts[index].state
+    digests[path] = graph.Digest(texts[index].hash)
+    disk.texts[path] = texts[index]
   }
   return hashes, digests, nil
+}
+
+// compareSource compares source with the bytes at path.
+func compareSource(disk *diskWitness, program *driver.Program, path string, source *shimast.SourceFile) (diskText, error) {
+  metadata := disk.stat(path)
+  if hash, ok := disk.proven(path, metadata); ok {
+    if text := disk.texts[path]; text.source == source && text.hash == hash {
+      return text, nil
+    }
+  }
+  file, ok := disk.parsed(path, metadata)
+  if !ok {
+    // Reading a directory is not the error of a missing file.
+    if metadata.status == diskMissing || metadata.status == diskDirectory {
+      return diskText{}, os.ErrNotExist
+    }
+    content, hash, err := disk.content(path, metadata)
+    if err != nil {
+      return diskText{}, err
+    }
+    file.hash = hash
+    file.text, _ = shimvfs.DecodeBytes(string(content))
+  }
+  // Compare disk identity with the compiler's original input. Mapped checker
+  // text can differ by design; upstream retains its pre-mapping text. The
+  // filesystem also strips BOMs and decodes UTF-16 before parsing.
+  expected := driver.ApplySourcePreambleToFile(path, file.text, program.SourcePreamble)
+  state := file.hash
+  if shimast.SourceFileInputText(source) != expected {
+    // Force the next snapshot to revisit a file that changed while the
+    // compiler session was loading instead of blessing mismatched disk text.
+    state[0] ^= 0xff
+  }
+  return newDiskText(source, file.hash, state, file.text), nil
 }
 
 func hashFiles(disk *diskWitness, paths []string) (map[string][sha256.Size]byte, error) {

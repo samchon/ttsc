@@ -88,6 +88,13 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
   cwd = shimtspath.ResolvePath(cwd)
   tsconfig := strings.TrimSpace(*tsconfigFlag)
 
+  disk := newDiskWitness(cwd)
+  if c.read != nil {
+    disk.read = c.read
+  }
+  options.ReadFile = disk.load
+  disk.beginLoad()
+  defer disk.endLoad()
   prog, diags, err := driver.LoadProgram(cwd, tsconfig, options)
   if err != nil {
     fmt.Fprintf(c.stderr, "ttscgraph: could not load %s/%s: %v\n", cwd, tsconfig, err)
@@ -98,7 +105,7 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
     return nil, 1
   }
 
-  prepared, err := prepareDump(prog, cwd, tsconfig, strings.TrimSpace(*artifactsFlag))
+  prepared, err := prepareDump(prog, disk, cwd, tsconfig, strings.TrimSpace(*artifactsFlag))
   if err != nil {
     fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
     _ = prog.Close()
@@ -109,8 +116,9 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
 }
 
 // prepareDump builds the graph of a loaded Program with the artifacts of the
-// file at artifactsPath and the evidence of where both came from.
-func prepareDump(prog *driver.Program, cwd, tsconfig, artifactsPath string) (*preparedDumpCommand, error) {
+// file at artifactsPath and the evidence of where both came from. disk is what the
+// Program was loaded through.
+func prepareDump(prog *driver.Program, disk *diskWitness, cwd, tsconfig, artifactsPath string) (*preparedDumpCommand, error) {
   settleDiagnostics(prog)
   g := graph.Build(prog)
   // The artifacts arrive from a plugin that parsed documents this Program never
@@ -123,7 +131,7 @@ func prepareDump(prog *driver.Program, cwd, tsconfig, artifactsPath string) (*pr
   }
   graph.ApplyArtifacts(g, artifacts)
   texts := graph.SourceTexts(prog)
-  origin, err := dumpOrigin(prog, texts, artifacts != nil)
+  origin, err := dumpOrigin(prog, disk, texts, artifacts != nil)
   if err != nil {
     return nil, err
   }
@@ -154,6 +162,7 @@ func (c command) encodeDump(prepared *preparedDumpCommand, ignored map[string]bo
 // never requested.
 func dumpOrigin(
   prog *driver.Program,
+  disk *diskWitness,
   texts map[string]string,
   askedForArtifacts bool,
 ) (graph.DumpOrigin, error) {
@@ -161,11 +170,11 @@ func dumpOrigin(
   if err != nil {
     return graph.DumpOrigin{}, err
   }
-  configHashes, err := hashFiles(nil, configFiles(configs))
+  configHashes, err := hashFiles(disk, configFiles(configs))
   if err != nil {
     return graph.DumpOrigin{}, err
   }
-  _, diskDigests, err := hashProgramSources(nil, prog)
+  _, diskDigests, err := hashProgramSources(disk, prog)
   if err != nil {
     return graph.DumpOrigin{}, err
   }

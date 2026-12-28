@@ -5,6 +5,7 @@ import (
   "context"
   "encoding/json"
   "errors"
+  "io"
   "os"
   "strings"
   "testing"
@@ -158,6 +159,14 @@ func TestResolveLaunchUsesNativeFlagAuthority(t *testing.T) {
   }
   if out.Len() != 0 || !strings.Contains(errOut.String(), "could not resolve working directory: unavailable-cwd") {
     t.Fatalf("unexpected cwd refusal: %q %q", out.String(), errOut.String())
+  }
+  // The launcher must not start a server from an answer it could not read.
+  reader, writer := io.Pipe()
+  _ = reader.Close()
+  c, _, report := newCommand(nil)
+  c.stdout = writer
+  if code := c.run([]string{"--ttsc-resolve-launch", "--help"}); code != 1 || !strings.Contains(report.String(), "write launch options: "+io.ErrClosedPipe.Error()) {
+    t.Errorf("an answer without a reader ended with %d: %q", code, report)
   }
   if os.Getenv("TTSC_LSP_PLUGINS_FILE") != "must-not-be-read" || os.Getenv("TTSC_LSP_PLUGINS_JSON") != "must-not-be-decoded" {
     t.Fatal("query consumed inherited manifest state")

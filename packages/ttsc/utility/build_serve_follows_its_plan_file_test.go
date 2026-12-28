@@ -54,6 +54,7 @@ func (buildServeChainProbe) EmitTransform(ctx driver.PluginContext) (driver.Plug
 //
 //  1. Emit two projects' sources, each through its own chain, and require the
 //     hash of both documents the plugins read.
+//     Break the plan file, and require a reply that says so and no emit.
 //  2. Import a source the plan does not name: nothing is written, and the reply
 //     names the source.
 //  3. Name it in the plan and ask again: the same Program emits it through its
@@ -120,6 +121,13 @@ func TestBuildServeFollowsItsPlanFile(t *testing.T) {
       t.Errorf("%s is not reported with its hash: %v, %v", file, first.HostInputs, hash)
     }
   }
+
+  writeCheckServeFile(t, plan, "{")
+  if broken := ask(checkServeRequest{}); broken.Status != 2 || !strings.Contains(broken.Stderr, "ttsc utility: ttsc driver: invalid TTSC_LINKED_TRANSFORM_PROJECTS") ||
+    broken.Telemetry.ProgramLoads != first.Telemetry.ProgramLoads || len(buildServeChains) != 0 {
+    t.Errorf("a broken plan = %#v, chains %v", broken, buildServeChains)
+  }
+  assign(at("lib", "a.ts"))
 
   main := at("src", "main.ts")
   writeCheckServeFile(t, main, "export { a } from \"../lib/a\";\nexport { b } from \"../lib/b\";\n")

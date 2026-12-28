@@ -79,8 +79,13 @@ func TestPreambleOutputGeneratedCoordinates(t *testing.T) {
       t.Fatalf("malformed map admitted: %q", malformed)
     }
   }
-  if _, err := shiftPreambleInlineMap("body\n"+preambleInlineMarker+"!", preambleInsertion{lines: 1}); err == nil {
-    t.Fatal("malformed inline map admitted")
+  if _, err := shiftPreambleMap(`{"version":3,"mappings":"!"}`, preambleInsertion{column: 1}); err == nil {
+    t.Fatal("malformed column admitted")
+  }
+  for _, malformed := range []string{"!", base64.StdEncoding.EncodeToString([]byte("{"))} {
+    if _, err := shiftPreambleInlineMap("body\n"+preambleInlineMarker+malformed, preambleInsertion{lines: 1}); err == nil {
+      t.Fatalf("malformed inline map admitted: %q", malformed)
+    }
   }
   if output, err := shiftPreambleInlineMap("body\n", preambleInsertion{lines: 7}); err != nil || output != "body\n" {
     t.Fatalf("map-free body changed: %q %v", output, err)

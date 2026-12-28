@@ -4,24 +4,25 @@ import (
   "bytes"
   "os"
   "path/filepath"
+  "runtime"
   "strings"
   "testing"
 )
 
 // TestPlatformCommandOperationFamilies verifies the command's metadata and invalid invocation operations directly.
 //
-// The six case identities retain their literal statuses and output assertions
+// The seven case identities retain their literal statuses and output assertions
 // while using the same run dispatcher that main calls. These cases finish
 // before native server or compiler startup and need no project fixture.
 //
-// 1. Register the six case names as sequential subtests.
+// 1. Register the seven case names as sequential subtests.
 // 2. Invoke actual run through isolated full-byte output writers.
 // 3. Assert every alias, status and diagnostic distinction.
 //
-// @evidence contracts/testing.md#behavioral-verification The six named private scenarios directly call run and preserve default help, all help/version aliases, the two invalid invocation categories and the arguments of the hidden process owner with their literal status and stream assertions.
+// @evidence contracts/testing.md#behavioral-verification The seven named private scenarios directly call run and preserve default help, all help/version aliases, the two invalid invocation categories the arguments of the hidden process owner and the end of the hidden watcher with their literal status and stream assertions.
 // @evidence contracts/testing.md#independent-expectations Existing literal help/banner/diagnostic fragments and zero/two statuses express the supported command contract independently of captured output; release metadata remains intentionally unconstrained.
 // @evidence contracts/testing.md#distinguishing-cases Empty argv, three help aliases, three version aliases and two rejection categories remain identifiable by their original case names. Private scenario documentation states each case's exact distinctions and oracle limits.
-// @evidence contracts/testing.md#execution-ownership This public default Go entry owns six sequential named scenarios in its implementation package. Each calls actual run without a producer, process host, compiler Program or project fixture. The Go adapter selects this aggregate; its claims include the actual private scenario inputs and assertions below, not additional independently selected entries.
+// @evidence contracts/testing.md#execution-ownership This public default Go entry owns seven sequential named scenarios in its implementation package. Each calls actual run without a producer, process host, compiler Program or project fixture. The Go adapter selects this aggregate; its claims include the actual private scenario inputs and assertions below, not additional independently selected entries.
 func TestPlatformCommandOperationFamilies(t *testing.T) {
   t.Run("TestCommandPrintsHelpAliases", scenarioTestCommandPrintsHelpAliases)
   t.Run("TestCommandPrintsHelpWithoutArgs", scenarioTestCommandPrintsHelpWithoutArgs)
@@ -29,6 +30,21 @@ func TestPlatformCommandOperationFamilies(t *testing.T) {
   t.Run("TestCommandRefusesCompilerCommands", scenarioTestCommandRefusesCompilerCommands)
   t.Run("TestCommandRejectsUnknown", scenarioTestCommandRejectsUnknown)
   t.Run("TestCommandForwardsSourceProcess", scenarioTestCommandForwardsSourceProcess)
+  t.Run("TestCommandServesTheWatchProtocol", scenarioTestCommandServesTheWatchProtocol)
+}
+
+// scenarioTestCommandServesTheWatchProtocol starts the native watcher with an
+// ended input. It ends with 0 where the helper has a watcher, and names the
+// missing support elsewhere.
+func scenarioTestCommandServesTheWatchProtocol(t *testing.T) {
+  want, reason := 2, "ttsc __watch: only Linux and Windows are supported\n"
+  if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
+    want, reason = 0, ""
+  }
+  code, stdout, stderr := capturePlatformCommand(t, "__watch")
+  if code != want || stdout != "" || stderr != reason {
+    t.Fatalf("watch mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+  }
 }
 
 // scenarioTestCommandForwardsSourceProcess verifies the hidden process owner receives only its own arguments.

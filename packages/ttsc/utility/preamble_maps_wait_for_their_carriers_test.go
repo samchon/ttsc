@@ -7,6 +7,7 @@ import (
   "strings"
   "testing"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -24,6 +25,8 @@ import (
 //  2. Write a declaration and then its map, and require the same.
 //  3. Write a script that carries its map inline, and require that map moved.
 //  4. Write a JSON output, which can hold no comment, and require its own text.
+//  5. Write broken maps after their script, inline and before their script, and
+//     require an error that names the map.
 //
 // @evidence contracts/testing.md#behavioral-verification The production writer pairs the outputs the compiler names for a loaded project and writes them.
 // @evidence contracts/testing.md#independent-expectations The preamble has one line, so each authored map moves by one generated line.
@@ -88,4 +91,19 @@ func TestPreambleMapsWaitForTheirCarriers(t *testing.T) {
   if text, err := os.ReadFile(output("data.json")); err != nil || string(text) != "{}\n" {
     t.Errorf("a JSON output holds %q, %v", text, err)
   }
+
+  // The last script moved by one line, so its map is read and refused.
+  refused := func(write shimcompiler.WriteFile, name, text, reason string) {
+    t.Helper()
+    if err := write(shimtspath.RootedFilePathFromAbsolute(output(name)), text, nil); err == nil || !strings.Contains(err.Error(), reason+" ") {
+      t.Errorf("%s with a broken map: %v, want %q", name, err, reason)
+    }
+  }
+  refused(write, "main.js.map", "{", "generated source map")
+  refused(write, "main.js", "body\n"+preambleInlineMarker+"!\n", "generated inline source map")
+  late, _ := makeSourcePreambleWriteFile(program)
+  if err := late(shimtspath.RootedFilePathFromAbsolute(output("main.js.map")), "{", nil); err != nil {
+    t.Errorf("a map that waits was refused: %v", err)
+  }
+  refused(late, "main.js", "body\n", "generated source map")
 }

@@ -22,12 +22,14 @@ var (
 )
 
 // command holds what one invocation reaches outside its own logic. main passes
-// the streams and the folder of the process.
+// the streams and the folder of the process. read reads one file of a dumped
+// project, for the compiler too; nil is os.ReadFile.
 type command struct {
   stdin  io.Reader
   stdout io.Writer
   stderr io.Writer
   getwd  func() (string, error)
+  read   func(string) ([]byte, error)
 }
 
 func main() {

@@ -10,6 +10,9 @@ import (
   "sync"
   "sync/atomic"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimvfs "github.com/microsoft/typescript-go/shim/vfs"
+
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
 )
 
@@ -59,7 +62,9 @@ func (m diskMetadata) precedes(reference int64) bool {
 // requests cannot make a newer write look older. A device without a reference
 // keeps the content comparison.
 //
-// A nil witness reads every file, as a one-shot dump does.
+// The compiler reads the disk through load, so a source it parsed has its hash
+// from the same read (samchon/ttsc#ISSUE). A witness that never began has no
+// reference and proves nothing, as in a one-shot dump.
 type diskWitness struct {
   root string
   // temporaries are the temporary directories that may hold the clock
@@ -73,9 +78,13 @@ type diskWitness struct {
   // when none qualifies, and nil until the first request decides it.
   clockParent *string
 
-  // mutex guards rows and observed, which one request's workers share.
+  // mutex guards rows, observed and loaded, which one request's workers share.
   mutex    sync.Mutex
   observed map[string]diskMetadata
+
+  // loaded holds what the compiler read since beginLoad, and is nil outside a
+  // load.
+  loaded map[string]loadedFile
 
   // metadata, linkMetadata, read and readlink are the native operations,
   // replaceable by tests. Workers call them concurrently.
@@ -91,12 +100,29 @@ type diskRow struct {
   hash     [sha256.Size]byte
 }
 
+// loadedFile is one file as the compiler read it. metadata precedes the read,
+// and text is decoded.
+type loadedFile struct {
+  metadata diskMetadata
+  hash     [sha256.Size]byte
+  text     string
+}
+
 // diskText is the comparison of one resident source object with the bytes that
 // hash to hash. It holds for that object only.
 type diskText struct {
-  source any
+  source *shimast.SourceFile
   hash   [sha256.Size]byte
   state  [sha256.Size]byte
+
+  // decodes tells that the input text of source is what the bytes decode to. A
+  // preamble makes it another one.
+  decodes bool
+}
+
+// newDiskText compares source with the decoded text of the bytes behind hash.
+func newDiskText(source *shimast.SourceFile, hash, state [sha256.Size]byte, decoded string) diskText {
+  return diskText{source: source, hash: hash, state: state, decodes: shimast.SourceFileInputText(source) == decoded}
 }
 
 func newDiskWitness(root string) *diskWitness {
@@ -175,11 +201,53 @@ func (w *diskWitness) observe(paths []string) {
   }
 }
 
+// beginLoad has the witness keep what load reads until endLoad. The capture that
+// follows the compiler's work ends within it.
+func (w *diskWitness) beginLoad() {
+  w.loaded = map[string]loadedFile{}
+}
+
+// endLoad drops the kept texts, which only their sources hold from then on.
+func (w *diskWitness) endLoad() {
+  w.loaded = nil
+}
+
+// load reads path for the compiler and returns its decoded text. A resident
+// source gives the text again while the metadata still stands for its bytes, so
+// a reload reads only the sources that moved.
+func (w *diskWitness) load(path string) (string, error) {
+  file := loadedFile{metadata: w.metadata(path)}
+  hash, proven := w.proven(path, file.metadata)
+  if held := w.texts[path]; proven && held.decodes && held.hash == hash {
+    file.hash, file.text = hash, shimast.SourceFileInputText(held.source)
+  } else {
+    content, hash, err := w.content(path, file.metadata)
+    if err != nil {
+      return "", err
+    }
+    file.hash = hash
+    file.text, _ = shimvfs.DecodeBytes(string(content))
+  }
+  w.mutex.Lock()
+  defer w.mutex.Unlock()
+  if w.loaded != nil {
+    w.loaded[path] = file
+  }
+  return file.text, nil
+}
+
+// parsed is path as the compiler read it, if it did not move since. A write
+// within the tick of its stamps does not show here. It has no row then, so the
+// next request reads the content.
+func (w *diskWitness) parsed(path string, metadata diskMetadata) (loadedFile, bool) {
+  w.mutex.Lock()
+  defer w.mutex.Unlock()
+  file, ok := w.loaded[path]
+  return file, ok && metadata.status == diskFile && file.metadata == metadata
+}
+
 // stat is path's metadata in this request.
 func (w *diskWitness) stat(path string) diskMetadata {
-  if w == nil {
-    return readDiskMetadata(path)
-  }
   w.mutex.Lock()
   metadata, ok := w.observed[path]
   w.mutex.Unlock()
@@ -191,7 +259,7 @@ func (w *diskWitness) stat(path string) diskMetadata {
 
 // proven is path's recorded hash while its metadata stands for the bytes.
 func (w *diskWitness) proven(path string, metadata diskMetadata) ([sha256.Size]byte, bool) {
-  if w == nil || !w.separable(metadata) {
+  if !w.separable(metadata) {
     return [sha256.Size]byte{}, false
   }
   w.mutex.Lock()
@@ -206,10 +274,6 @@ func (w *diskWitness) proven(path string, metadata diskMetadata) ([sha256.Size]b
 // content reads path, and records its hash when the metadata held still and
 // separable around the read.
 func (w *diskWitness) content(path string, before diskMetadata) ([]byte, [sha256.Size]byte, error) {
-  if w == nil {
-    content, err := os.ReadFile(path)
-    return content, sha256.Sum256(content), err
-  }
   content, err := w.read(path)
   hash := sha256.Sum256(content)
   stable := err == nil && w.separable(before) && w.metadata(path) == before
@@ -232,12 +296,17 @@ func (w *diskWitness) hash(path string) ([sha256.Size]byte, error) {
   if hash, ok := w.proven(path, metadata); ok {
     return hash, nil
   }
+  if file, ok := w.parsed(path, metadata); ok {
+    return file.hash, nil
+  }
   _, hash, err := w.content(path, metadata)
   return hash, err
 }
 
 // holds reports whether every file still has the content hash another process
-// recorded for it. Each one is read.
+// recorded for it. Each one is read, and only its hash is kept: an answer that
+// holds needs no text. A load that follows a moved file therefore reads again
+// what was read here before the move showed.
 func (w *diskWitness) holds(recorded map[string][sha256.Size]byte) bool {
   paths := slices.Collect(maps.Keys(recorded))
   w.observe(paths)
@@ -300,7 +369,7 @@ func (d *diskDirectories) answer(path string) *diskPathAnswer {
 // resolution candidates lie below directories that do not exist.
 func (d *diskDirectories) lacks(path string) bool {
   directory := filepath.Dir(path)
-  if d.disk == nil || directory == path {
+  if directory == path {
     return false
   }
   answer := d.answer(directory)
@@ -315,11 +384,7 @@ func (d *diskDirectories) lacks(path string) bool {
 func (d *diskDirectories) realpath(path string) string {
   answer := d.answer(path)
   answer.place.Do(func() {
-    readlink := os.Readlink
-    if d.disk != nil {
-      readlink = d.disk.readlink
-    }
-    answer.realpath = diskRealpathBelow(path, readlink, d.realpath)
+    answer.realpath = diskRealpathBelow(path, d.disk.readlink, d.realpath)
   })
   return answer.realpath
 }

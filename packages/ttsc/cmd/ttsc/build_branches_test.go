@@ -2,6 +2,7 @@ package main
 
 import (
   "errors"
+  "os"
   "path/filepath"
   "strings"
   "testing"
@@ -127,6 +128,16 @@ export { value };
   if code != 3 || !strings.Contains(errText, "build apply boom") {
     t.Fatalf("linked apply failure mismatch: code=%d stderr=%q", code, errText)
   }
+  // Provenance needs the hook before the emit, so its failure ends the build
+  // without a record that the launcher could take for a result.
+  provenance := filepath.Join(root, "provenance.json")
+  code, _, errText = captureCommand(t, func(c command) int {
+    c.plugins = &[]driver.PluginEntry{{Name: "error", Stage: "transform", Plugin: buildApplyErrorPlugin{}}}
+    return c.runBuild([]string{"--cwd", root, "--emit", "--outDir", "dist", "--emit-provenance-json", provenance})
+  })
+  if _, err := os.Stat(provenance); code != 3 || !strings.Contains(errText, "provenance failed: build apply boom") || !os.IsNotExist(err) {
+    t.Fatalf("provenance hook mismatch: code=%d stderr=%q record=%v", code, errText, err)
+  }
 
   code, _, errText = captureCommand(t, func(c command) int {
     return c.runBuild([]string{
@@ -155,10 +166,12 @@ export { value };
 
   // The launcher reuses emitted files only with their provenance, so a build
   // that could not record it does not pass for a successful one.
-  code, _, errText = captureCommand(t, func(c command) int {
-    return c.runBuild([]string{"--cwd", root, "--emit", "--outDir", "dist", "--emit-provenance-json", root})
-  })
-  if code != 3 || !strings.Contains(errText, "provenance write failed") {
-    t.Fatalf("provenance write mismatch: code=%d stderr=%q", code, errText)
+  for _, mode := range []string{"--emit", "--noEmit"} {
+    code, _, errText = captureCommand(t, func(c command) int {
+      return c.runBuild([]string{"--cwd", root, mode, "--outDir", "dist", "--emit-provenance-json", root})
+    })
+    if code != 3 || !strings.Contains(errText, "provenance write failed") {
+      t.Fatalf("%s: provenance write mismatch: code=%d stderr=%q", mode, code, errText)
+    }
   }
 }
