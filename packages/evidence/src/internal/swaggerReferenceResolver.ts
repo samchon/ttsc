@@ -31,15 +31,12 @@ interface IWalk {
    */
   open?: Set<string>;
 
-  /** Whether the value stands beside a reference, whose target is open. */
-  beside?: boolean;
-
   /** Characters that the text may still take. */
   budget?: { left: number };
 }
 
-/** A target written into its users, together with the group it belongs to. */
-type IWrittenTarget = { value: unknown; group: ReadonlySet<string> } & ITally;
+/** A target written into its users. */
+type IWrittenTarget = { value: unknown } & ITally;
 
 /** A written target, or one that its users name with its digest. */
 type ISettledTarget = IWrittenTarget | { digest: string };
@@ -64,9 +61,8 @@ const MAX_INLINE_SIZE: number = 1024 * 1024;
  * operation into another.
  *
  * Siblings of a `$ref` are kept and override what it names, as OpenAPI 3.1
- * says. A reference back to that target stays below such a key, but a component
- * outside of the target's group keeps its own text there. So the result does
- * not depend on the order of the operations.
+ * says. They are no part of the target. A reference to it below such a key
+ * names the target without the overrides, so it is written out there.
  *
  * An undeclared or malformed reference stays as written. Example, default,
  * const, enum and extension values are data and are copied.
@@ -198,7 +194,7 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
         const tally = emptyTally();
         const open = new Set([pointer]);
         const text = walk(value, { tally, group, open, budget });
-        texts.set(pointer, { value: text, group, ...tally });
+        texts.set(pointer, { value: text, ...tally });
       }
     } catch (error) {
       if (error instanceof OversizedTextError) return undefined;
@@ -228,9 +224,8 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
       spend(state, reference.reference.length);
       return { $ref: reference.reference, ...own };
     }
-    // The keys beside a reference are read as a part of its target.
+    const own = attributesOf(value, true, state);
     open?.add(target.pointer);
-    const own = attributesOf(value, true, { ...state, beside: true });
     const content = contentOf(target, state);
     open?.delete(target.pointer);
     // The decoded pointer, so that every spelling of it is one contract.
@@ -255,14 +250,6 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
       state.tally.components.add(result.digest);
       return undefined;
     }
-    // Beside a reference, a target of the same group can be open already.
-    const { beside, open } = state;
-    if (
-      beside &&
-      open &&
-      [...open].some((pointer) => result.group.has(pointer))
-    )
-      return { value: walk(target.value, { ...state, group: result.group }) };
     spend(state, result.size);
     for (const digest of result.components) state.tally.components.add(digest);
     return result;
@@ -290,7 +277,7 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
   };
 
   return (value: unknown, tally: ITally): unknown =>
-    walk(value, { tally, group: new Set(), open: new Set() });
+    walk(value, { tally, group: new Set() });
 };
 
 const emptyTally = (): ITally => ({ size: 0, components: new Set() });

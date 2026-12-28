@@ -25,7 +25,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual loadSwaggerOperations source over raw documents, using the real YAML parser and version upgrader, plus one marked 3.2 shared-anchor comparison. Exact operation digests distinguish original targets from final-token decoys; selected edits change the literal expected contract while decoy and unrelated edits leave it intact. Tuple relocation, allOf object merging, recursive guard identity and reference-shaped data are observable through those operation digests. The existing normalized-fragment test retains its pointer matrix with the default-server/no-authentication digest envelope.
  * @evidence contracts/testing.md#independent-expectations RFC 6901 establishes original local pointer selection and invalid escapes. Expected SHA-256 hashes use independently written canonical operation JSON with the OpenAPI default server and no-authentication envelope, not loader output or its serializer. Literal merged object properties and finite recursive boundaries state the selected contracts. Foreign/non-component allOf controls assert only that unrelated local edits cannot affect them: the standard upgrader's unresolved-allOf representation is not claimed to preserve a literal reference. This entry does not certify unsupported raw dialects or webhook operation materialization.
- * @evidence contracts/testing.md#distinguishing-cases Both raw versions cover plain/encoded prefixes and keys, plain/encoded nested targets, escaped names, missing/malformed/foreign/non-component references, a raw tuple item, plain/encoded self and mutual cycles, a key beside a reference that names the same target, allOf selected objects and unresolved controls. Author-written alias keys and alias-looking data contrast with private allocation; example/default/const/enum/extension objects containing $ref remain data. A YAML anchor shares one reference object between a schema and example data: only the schema occurrence resolves. Inline and component callbacks, a callback's component path item and a component link, all of which the converter copies, resolve while the example data in them stays data. Request/response content, path/operation/component parameters, response/component headers and body/response components carry schema references; 3.2 itemSchema and each dialect's additional operations retain their real holders. Unrelated component and webhook additions must not move selected or sibling digests.
+ * @evidence contracts/testing.md#distinguishing-cases Both raw versions cover plain/encoded prefixes and keys, plain/encoded nested targets, escaped names, missing/malformed/foreign/non-component references, a raw tuple item, plain/encoded self and mutual cycles, keys beside a reference that lead back to its target directly and through another schema, allOf selected objects and unresolved controls. Author-written alias keys and alias-looking data contrast with private allocation; example/default/const/enum/extension objects containing $ref remain data. A YAML anchor shares one reference object between a schema and example data: only the schema occurrence resolves. Inline and component callbacks, a callback's component path item and a component link, all of which the converter copies, resolve while the example data in them stays data. Request/response content, path/operation/component parameters, response/component headers and body/response components carry schema references; 3.2 itemSchema and each dialect's additional operations retain their real holders. Unrelated component and webhook additions must not move selected or sibling digests.
  * @evidence contracts/testing.md#execution-ownership The matching named src/features export uses maintained source directly in the unit runner's Node process, with no installed consumer, native build or product child. Each row/version/edit has its own load and failure label. Failed admission blocks only that load's dependent assertions; independent inputs continue. Unresolved-allOf comparisons blocked by a missing baseline are not coverage. Cleanup removes only this invocation's tracked temporary root and collects removal and absence failures separately. The function claim's existing src/features glob will select the added entry; runtime execution and exact scanner census must be verified separately when execution is authorized.
  */
 export async function test_swagger_source_loader_preserves_raw_reference_provenance(): Promise<void> {
@@ -221,6 +221,7 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
       normalized: true,
       schema: {
         $ref: "#/components/schemas/Node",
+        description: "Own",
         properties: { again: ref("#/components/schemas/Node") },
       },
       schemas: {
@@ -231,15 +232,45 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
         },
       },
     }),
-    // The keys override those of the target, and the target counts as open in
-    // them.
+    // The keys override those of the target here alone. The reference in them
+    // names the target as it is declared.
     expected: (selected) =>
       postText(
-        '{"description":' +
+        '{"description":"Own","properties":{"again":{"description":' +
           JSON.stringify(selected) +
-          ',"properties":{"again":' +
-          literalRefText("#/components/schemas/Node") +
-          '},"type":"object"}',
+          ',"properties":{"value":{"type":"string"}},"type":"object"}},"type":"object"}',
+      ),
+  });
+  rows.push({
+    name: "keys-beside-mutual-reference",
+    version: "3.2.0",
+    input: (selected) => ({
+      normalized: true,
+      schema: {
+        $ref: "#/components/schemas/A",
+        description: "Own",
+        properties: { again: ref("#/components/schemas/B") },
+      },
+      schemas: {
+        A: {
+          type: "object",
+          description: selected,
+          properties: { next: ref("#/components/schemas/B") },
+        },
+        B: {
+          type: "object",
+          properties: { parent: ref("#/components/schemas/A") },
+        },
+      },
+    }),
+    // `B` has the text that it has everywhere, down to the reference to itself.
+    expected: (selected) =>
+      postText(
+        '{"description":"Own","properties":{"again":{"properties":{"parent":{"description":' +
+          JSON.stringify(selected) +
+          ',"properties":{"next":' +
+          literalRefText("#/components/schemas/B") +
+          '},"type":"object"}},"type":"object"}},"type":"object"}',
       ),
   });
   for (const [name, reference, resolves] of [

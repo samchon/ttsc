@@ -143,5 +143,15 @@
       "packages/lint/linthost/promise_and_security_rules_follow_paths_and_syntax_test.go"
     ],
     "failures": ["security/detect-unsafe-regex on"]
+  },
+  {
+    "issue": 3713,
+    "tests": [
+      "tests/test-evidence/src/features/test_swagger_source_loader_preserves_raw_reference_provenance.ts"
+    ],
+    "failures": [
+      "3.2.0:keys-beside-reference:selected-edit:selected",
+      "3.2.0:keys-beside-mutual-reference:selected-edit:selected"
+    ]
   }
 ]
