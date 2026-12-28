@@ -1,0 +1,116 @@
+package linthost
+
+import (
+  "strings"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// TestReadersOfANameAgreeOnThePlaceWhereItStands verifies what each helper takes
+// an identifier for in every place that a name can have.
+//
+// Rules ask six helpers whether a name is a read of a value, a type or no
+// reference at all. They answer for different questions, so one of them must not
+// replace another before the places on which they differ are known.
+//
+//  1. Parse one text per place, in which the name `x` or `X` stands once.
+//  2. Ask every helper about that name and compare the ones that accept it.
+//
+// Letters name the helpers: V isValueReference, W isValueReferenceIdentifier,
+// R unicornPreventAbbreviationsIsNameReference, B unicornMayNameABinding,
+// F noFallthroughIdentifierIsReference and T namesType. W is known to be too
+// wide: it accepts a declared name, a member name and a JSX attribute.
+//
+// @evidence contracts/testing.md#behavioral-verification The parser of TypeScript-Go makes the identifier, and the helpers that the rules call answer for it.
+// @evidence contracts/testing.md#independent-expectations ECMAScript and TypeScript decide the role of each place. V must hold for the reads of a value alone and T for the names of types alone, and the comment above names where W departs from that.
+// @evidence contracts/testing.md#distinguishing-cases Neighboring rows move the name between the key and the value, the declaration and the read, or the type and the value of one construct.
+// @evidence contracts/testing.md#execution-ownership Each row parses one short text in the lint Go process without a Program.
+func TestReadersOfANameAgreeOnThePlaceWhereItStands(t *testing.T) {
+  readers := []struct {
+    letter  string
+    accepts func(*shimast.Node) bool
+  }{
+    {"V", isValueReference},
+    {"W", isValueReferenceIdentifier},
+    {"R", unicornPreventAbbreviationsIsNameReference},
+    {"B", unicornMayNameABinding},
+    {"F", noFallthroughIdentifierIsReference},
+    {"T", namesType},
+  }
+  for _, row := range []struct{ source, want string }{
+    // Reads and writes of a value.
+    {"x;", "VWRBF"},
+    {"x.a;", "VWRBF"},
+    {"({ a: x });", "VWRBF"},
+    {"({ x });", "VWRBF"},
+    {"({ [x]: 1 });", "VWRBF"},
+    {"let { a = x } = b;", "VWRBF"},
+    {"x = 1;", "VWRBF"},
+    {"[x] = a;", "VWRB"},
+    {"class A extends x {}", "VWRBF"},
+    {"export default x;", "VWRBF"},
+    {"<X />;", "VWRBF"},
+    {"<a b={x} />;", "VWRBF"},
+
+    // Names of members, keys and labels.
+    {"a.x;", ""},
+    {"({ x: 1 });", ""},
+    {"({ x() {} });", "W"},
+    {"class A { x = 1; }", "W"},
+    {"enum A { x }", "W"},
+    {"let { x: a } = b;", "W"},
+    {"<a x={1} />;", "W"},
+    {"<x />;", "BF"},
+    {"x: for (;;) {}", "F"},
+    {"for (;;) break x;", "F"},
+    {"let a: [x: B];", "WF"},
+
+    // Declared names.
+    {"let x;", "WR"},
+    {"let { x } = a;", "WRF"},
+    {"function f(x) {}", "WR"},
+    {"function x() {}", "WR"},
+    {"namespace x {}", "WR"},
+    {"type x = 1;", "WRF"},
+    {"import x from 'a';", "WR"},
+    {"import { x } from 'a';", "WR"},
+    {"import { x as a } from 'a';", "W"},
+
+    // Types and namespaces.
+    {"let a: x;", "RBFT"},
+    {"let a: x.B;", "WRBFT"},
+    {"let a: B.x;", "F"},
+    {"let a: typeof x;", "WRBFT"},
+    {"class A implements x {}", "WRBFT"},
+    {"interface A extends x {}", "WRBFT"},
+    {"type A = { [x]: 1 };", "VWRBFT"},
+    {"function f(a): x is B {}", "WRBF"},
+
+    // Names that are handed on.
+    {"import a = x.b;", "WRBF"},
+    {"export { x };", "WRBF"},
+    {"export { x } from 'a';", "WF"},
+    {"export { a as x };", "WF"},
+  } {
+    var name *shimast.Node
+    walkDescendants(parseTSXFile(t, "/virtual/test.tsx", row.source).AsNode(), func(node *shimast.Node) {
+      if strings.EqualFold(identifierText(node), "x") {
+        name = node
+      }
+    })
+    if name == nil {
+      t.Errorf("%q holds no name x", row.source)
+      continue
+    }
+    got := ""
+    for _, reader := range readers {
+      if reader.accepts(name) {
+        got += reader.letter
+      }
+    }
+    if got != row.want {
+      t.Errorf("the name in %q is read by %q, want %q", row.source, got, row.want)
+    }
+  }
+}
