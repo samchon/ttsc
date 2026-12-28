@@ -8,7 +8,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "regexp"
   "slices"
   "strings"
@@ -19,26 +18,12 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-type noInvalidThis struct{ optionsRule }
-
-type noInvalidThisOptions struct {
-  // CapIsConstructor takes a function with a capital name for one that `new`
-  // calls.
-  CapIsConstructor bool `json:"capIsConstructor"`
-}
-
-var noInvalidThisOptionsCache = newJSONOptionsCache(func() noInvalidThisOptions {
-  return noInvalidThisOptions{CapIsConstructor: true}
-})
+type noInvalidThis struct{}
 
 func (noInvalidThis) Name() string           { return "no-invalid-this" }
 func (noInvalidThis) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindThisKeyword} }
-func (noInvalidThis) ValidateOptions(raw json.RawMessage) error {
-  return noInvalidThisOptionsCache.validate(raw)
-}
 func (noInvalidThis) Check(ctx *Context, node *shimast.Node) {
-  options, _ := noInvalidThisOptionsCache.getForContext(ctx)
-  if owner := thisOwner(node); owner == nil || !hasReceiver(ctx, owner, options.CapIsConstructor) {
+  if owner := thisOwner(node); owner == nil || !hasReceiver(ctx, owner) {
     ctx.Report(node, "Unexpected 'this'.")
   }
 }
@@ -46,15 +31,15 @@ func (noInvalidThis) Check(ctx *Context, node *shimast.Node) {
 // hasReceiver reports whether owner, a result of thisOwner, runs with a value for
 // `this`. A member always does. A function does when it states one, or when its
 // name or its place shows how it is called.
-func hasReceiver(ctx *Context, owner *shimast.Node, capIsConstructor bool) bool {
+func hasReceiver(ctx *Context, owner *shimast.Node) bool {
   if owner.Kind != shimast.KindFunctionDeclaration && owner.Kind != shimast.KindFunctionExpression {
     return true
   }
   return slices.ContainsFunc(owner.Parameters(), func(parameter *shimast.Node) bool {
     return identifierText(parameter.Name()) == "this"
   }) ||
-    capIsConstructor && isConstructorName(identifierText(owner.Name())) ||
-    placeGivesReceiver(ctx, owner, capIsConstructor) ||
+    isConstructorName(identifierText(owner.Name())) ||
+    placeGivesReceiver(ctx, owner) ||
     hasThisTag(ctx, owner)
 }
 
@@ -68,9 +53,9 @@ func isConstructorName(name string) bool {
 // placeGivesReceiver reports whether the value of a function goes to a place that
 // calls it with a receiver. An expression that only chooses or returns the
 // function is looked through.
-func placeGivesReceiver(ctx *Context, function *shimast.Node, capIsConstructor bool) bool {
+func placeGivesReceiver(ctx *Context, function *shimast.Node) bool {
   namesConstructor := func(target *shimast.Node) bool {
-    return capIsConstructor && function.Name() == nil && isConstructorName(identifierText(target))
+    return function.Name() == nil && isConstructorName(identifierText(target))
   }
   for place := function; ; {
     value, parent := outsideWrappers(place)

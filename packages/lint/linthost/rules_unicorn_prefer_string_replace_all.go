@@ -5,10 +5,9 @@
 // The rule reads a call of `replace` with two arguments whose first one is a
 // regular expression with the flag `g`: a literal, a `RegExp` with its flags
 // written out, or a constant that holds one of them. It is reported on the name
-// of the method, and the fix writes `replaceAll`. A literal that stands for one
-// text becomes that text, as `/\./g` becomes `'.'`, also in a call that already
-// says `replaceAll`. Any flag beside `g`, `u` and `v` says something that a
-// string cannot, so such a literal stays.
+// of the method. In a call that already says `replaceAll`, a literal that stands
+// for one text is reported with that text, as `'.'` for `/\./g`. Any flag beside
+// `g`, `u` and `v` says something that a string cannot, so such a literal passes.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-string-replace-all.md
 package linthost
 
@@ -36,26 +35,19 @@ func (unicornPreferStringReplaceAll) Check(ctx *Context, node *shimast.Node) {
     arguments[1].Kind == shimast.KindSpreadElement || !matchesEveryOccurrence(ctx, arguments[0]) {
     return
   }
-  pattern := stripParens(arguments[0])
-  text, isText := regexpAsStringLiteral(ctx, pattern)
-  start, end := tokenRange(ctx.File, pattern)
-  literal := TextEdit{Pos: start, End: end, Text: text}
-  if method == "replaceAll" {
-    if !isText {
-      return
-    }
-    shown := text
-    if len(utf16.Encode([]rune(text))) >= 20 {
-      shown = "a string literal"
-    }
-    ctx.ReportFix(pattern, "This pattern can be replaced with "+shown+".", literal)
+  if method == "replace" {
+    ctx.Report(callee.Name(), "Prefer `String#replaceAll()` over `String#replace()`.")
     return
   }
-  edits := []TextEdit{{Pos: callee.Name().End(), End: callee.Name().End(), Text: "All"}}
-  if isText {
-    edits = append(edits, literal)
+  pattern := stripParens(arguments[0])
+  text, isText := regexpAsStringLiteral(ctx, pattern)
+  if !isText {
+    return
   }
-  ctx.ReportFix(callee.Name(), "Prefer `String#replaceAll()` over `String#replace()`.", edits...)
+  if len(utf16.Encode([]rune(text))) >= 20 {
+    text = "a string literal"
+  }
+  ctx.Report(pattern, "This pattern can be replaced with "+text+".")
 }
 
 // matchesEveryOccurrence reports whether node is known to be a regular

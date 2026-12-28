@@ -100,7 +100,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`typescript/consistent-indexed-object-style`](#rule-typescript-consistent-indexed-object-style): Prefer `Record<K, V>` over a type with a single index signature.
 - [`typescript/consistent-type-assertions`](#rule-typescript-consistent-type-assertions): Prefer the `as` form of type assertions over the angle-bracket form `<T>expr`.
-- [`typescript/consistent-generic-constructors`](#rule-typescript-consistent-generic-constructors): Require the type arguments of a new object on one side.
+- [`typescript/consistent-generic-constructors`](#rule-typescript-consistent-generic-constructors): Require the type arguments of a new object at the constructor.
 - [`typescript/consistent-type-definitions`](#rule-typescript-consistent-type-definitions): Prefer an `interface` over a `type` alias of an object literal type.
 - [`typescript/consistent-type-exports`](#rule-typescript-consistent-type-exports): Require exports of types to use `export type { ... }` instead of the value form `export { ... }`.
 - [`typescript/consistent-type-imports`](#rule-typescript-consistent-type-imports): Require imports that only reference types to use `import type {}`.
@@ -301,26 +301,15 @@ const value = <string>input;
 
 ### `typescript/consistent-generic-constructors`
 
-Require the type arguments of a new object on one side: at the constructor, as in `const a = new Map<K, V>()`, or with the option `"type-annotation"` in the annotation, as in `const a: Map<K, V> = new Map()`.
+Require the type arguments of a new object at the constructor, as in `const a = new Map<K, V>()`, and not in the annotation, as in `const a: Map<K, V> = new Map()`.
 
-The rule reads variables, properties, and the parameters of functions other than arrow functions. Arguments on both sides pass, and so does an annotation with another name, such as `ReadonlyMap<K, V>`. The annotation of a typed array stays.
-
-The fix moves the arguments. With the compiler option `isolatedDeclarations`, nothing is reported in favor of the constructor.
+The rule reads variables, properties, and the parameters of functions other than arrow functions. Arguments on both sides pass, and so does an annotation with another name, such as `ReadonlyMap<K, V>`. The annotation of a typed array stays. With the compiler option `isolatedDeclarations`, nothing is reported.
 
 Example:
 
 ```ts
 // reports: typescript/consistent-generic-constructors (error)
 const a: Map<string, number> = new Map();
-```
-
-Options: `"constructor"` (the default) or `"type-annotation"`.
-
-```jsonc
-// lint.config.json rule entry
-{
-  "typescript/consistent-generic-constructors": ["error", "type-annotation"]
-}
 ```
 
 <a id="rule-typescript-consistent-type-definitions"></a>
@@ -527,8 +516,6 @@ Such an expression may stand as a statement and before a comma, and there also b
 
 Type-aware via the Checker.
 
-The fix gives a short arrow function a block and takes the value out of a `return`. It is withheld when another value may be returned and when it would lose a comment.
-
 Example:
 
 ```ts
@@ -536,22 +523,6 @@ function writeAuditLog(): void {}
 
 // reports: typescript/no-confusing-void-expression (error)
 const a = writeAuditLog();
-```
-
-Options:
-
-- `ignoreArrowShorthand`: accept the body of a short arrow function, as in `() => log()`. The default is `false`.
-- `ignoreVoidOperator`: accept the operand of `void`, as in `take(void log())`. The fixes then mark the expression with `void` instead of moving it. The default is `false`.
-- `ignoreVoidReturningFunctions`: accept `return log()` and `() => log()` in a function whose declared or expected return type holds `void`. The default is `false`.
-
-```jsonc
-// lint.config.json rule entry
-{
-  "typescript/no-confusing-void-expression": [
-    "error",
-    { "ignoreVoidOperator": true }
-  ]
-}
 ```
 
 <a id="rule-typescript-no-deprecated"></a>
@@ -927,8 +898,6 @@ In an array literal and in the arguments of a call this is a string, which falls
 
 Type-aware via the Checker. One such part of a union or an intersection is enough.
 
-The rule suggests `await` for a promise and `Object.fromEntries()` for a map.
-
 Example:
 
 ```ts
@@ -936,20 +905,6 @@ declare const map: Map<string, number>;
 
 // reports: typescript/no-misused-spread (error)
 const fromMap = { ...map };
-```
-
-Options:
-
-- `allow`: types that may be spread anywhere. Each entry is a [specifier](#type-specifiers): a name, or an object that also says where the type is declared. A built-in type such as `string` counts as one of the library. The default is `[]`.
-
-```jsonc
-// lint.config.json rule entry
-{
-  "typescript/no-misused-spread": [
-    "error",
-    { "allow": [{ "from": "lib", "name": "string" }] }
-  ]
-}
 ```
 
 <a id="rule-typescript-no-mixed-enums"></a>

@@ -5,36 +5,22 @@
 //
 // The rule reads variables, properties, and the parameters of functions other
 // than arrow functions, as upstream does. It reports type arguments that stand
-// only on the side that the option does not want, and the fix moves them. Both
-// sides with arguments pass, and so do two different names. The annotation of a
-// typed array stays, because the arguments of its constructor say something else.
+// only in the annotation. Both sides with arguments pass, and so do two different
+// names. The annotation of a typed array stays, because the arguments of its
+// constructor say something else.
 //
 // With `isolatedDeclarations` the compiler asks for the annotation, and nothing is
-// reported in favor of the constructor.
+// reported.
 // https://typescript-eslint.io/rules/consistent-generic-constructors
 package linthost
 
 import (
-  "encoding/json"
-  "fmt"
   "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-type consistentGenericConstructors struct{ optionsRule }
-
-var consistentGenericConstructorsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (string, error) {
-  if len(raw) == 0 {
-    return "constructor", nil
-  }
-  side := ""
-  if err := textOption(&side)(raw); err != nil {
-    return "", fmt.Errorf("the option must be %w", err)
-  }
-  return side, validateOptionChoice("side", side, "constructor", "type-annotation")
-})
+type consistentGenericConstructors struct{}
 
 var typedArrayNames = []string{
   "Float32Array", "Float64Array", "Int16Array", "Int32Array", "Int8Array",
@@ -44,10 +30,6 @@ var typedArrayNames = []string{
 func (consistentGenericConstructors) Name() string {
   return "typescript/consistent-generic-constructors"
 }
-func (consistentGenericConstructors) ValidateOptions(raw json.RawMessage) error {
-  _, err := consistentGenericConstructorsOptionsCache.get(raw)
-  return err
-}
 
 // ReadsExternalState tells the engine that a finding rests on a compiler option.
 // The rule asks for no type.
@@ -56,27 +38,14 @@ func (consistentGenericConstructors) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindParameter}
 }
 func (consistentGenericConstructors) Check(ctx *Context, node *shimast.Node) {
-  side, err := consistentGenericConstructorsOptionsCache.getForContext(ctx)
-  value := stripParens(node.Initializer())
-  if err != nil || value == nil || value.Kind != shimast.KindNewExpression ||
+  value, annotation := stripParens(node.Initializer()), node.Type()
+  if value == nil || annotation == nil || value.Kind != shimast.KindNewExpression ||
     node.Kind == shimast.KindParameter && (node.Parent.Kind == shimast.KindArrowFunction || isParameterProperty(node)) {
     return
   }
   created := value.AsNewExpression()
-  class := stripParens(created.Expression)
-  if class.Kind != shimast.KindIdentifier {
-    return
-  }
-  annotation := node.Type()
-  if annotation == nil {
-    if side == "type-annotation" && created.TypeArguments != nil {
-      ctx.ReportFix(node, "The generic type arguments should be specified as part of the type annotation.",
-        typeArgumentsToAnnotation(ctx, node, created)...)
-    }
-    return
-  }
-  reference := withoutTypeParens(annotation)
-  if side != "constructor" || created.TypeArguments != nil || reference.Kind != shimast.KindTypeReference ||
+  class, reference := stripParens(created.Expression), withoutTypeParens(annotation)
+  if class.Kind != shimast.KindIdentifier || created.TypeArguments != nil || reference.Kind != shimast.KindTypeReference ||
     ctx.isolatedDeclarations() {
     return
   }
@@ -85,60 +54,7 @@ func (consistentGenericConstructors) Check(ctx *Context, node *shimast.Node) {
     slices.Contains(typedArrayNames, identifierText(class)) && namesGlobal(ctx, class) {
     return
   }
-  ctx.ReportFix(node, "The generic type arguments should be specified as part of the constructor type arguments.",
-    typeArgumentsToConstructor(ctx, node, created)...)
-}
-
-// typeArgumentsToAnnotation returns the edits that move the type arguments of
-// created into a new annotation of node, or nil in a text that the parser had to
-// repair.
-func typeArgumentsToAnnotation(ctx *Context, node *shimast.Node, created *shimast.NewExpression) []TextEdit {
-  if touchesSyntaxError(ctx.File, node) {
-    return nil
-  }
-  source, name := ctx.File.Text(), node.Name().End()
-  if node.Kind == shimast.KindPropertyDeclaration {
-    if mark := node.AsPropertyDeclaration().PostfixToken; mark != nil {
-      name = mark.End()
-    }
-  }
-  start, end := typeArgumentsRange(source, created.TypeArguments)
-  return []TextEdit{
-    {Pos: name, End: name, Text: ": " + nodeText(ctx.File, stripParens(created.Expression)) + source[start:end]},
-    {Pos: start, End: end},
-  }
-}
-
-// typeArgumentsToConstructor returns the edits that move the type arguments in
-// the annotation of node to created, or nil in a text that the parser had to
-// repair. The comments of the annotation move with them.
-func typeArgumentsToConstructor(ctx *Context, node *shimast.Node, created *shimast.NewExpression) []TextEdit {
-  if touchesSyntaxError(ctx.File, node) {
-    return nil
-  }
-  source, annotation := ctx.File.Text(), node.Type()
-  arguments := withoutTypeParens(annotation).AsTypeReferenceNode().TypeArguments
-  // The type begins right behind its colon.
-  colon, class := annotation.Pos()-1, created.Expression.End()
-  start, end := typeArgumentsRange(source, arguments)
-  text := ""
-  for _, comment := range slices.Concat(commentsBetween(ctx, annotation.Pos(), start), commentsBetween(ctx, end, annotation.End())) {
-    text += source[comment.pos:comment.end]
-    if comment.kind == shimast.KindSingleLineCommentTrivia {
-      text += lineBreakOf(source)
-    }
-  }
-  text += source[start:end]
-  if created.Arguments == nil {
-    text += "()"
-  }
-  return []TextEdit{{Pos: colon, End: annotation.End()}, {Pos: class, End: class, Text: text}}
-}
-
-// typeArgumentsRange returns where a list of type arguments begins and ends, its
-// angle brackets included.
-func typeArgumentsRange(source string, arguments *shimast.NodeList) (int, int) {
-  return arguments.Pos() - 1, shimscanner.SkipTrivia(source, arguments.End()) + 1
+  ctx.Report(node, "The generic type arguments should be specified as part of the constructor type arguments.")
 }
 
 func init() {

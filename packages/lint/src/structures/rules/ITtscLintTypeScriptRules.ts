@@ -4,13 +4,10 @@ import type {
 } from "../TtscLintRuleSetting";
 import type {
   ITtscLintTypeScriptBanTsCommentRuleOptions,
-  ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions,
   ITtscLintTypeScriptNoFloatingPromisesRuleOptions,
   ITtscLintTypeScriptNoMisusedPromisesRuleOptions,
-  ITtscLintTypeScriptNoMisusedSpreadRuleOptions,
   ITtscLintTypeScriptNoRestrictedTypesRuleOptions,
   ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions,
-  TtscLintTypeScriptConsistentGenericConstructorsSide,
 } from "./ITtscLintTypeScriptRuleOptions";
 
 /**
@@ -134,21 +131,19 @@ export interface ITtscLintTypeScriptRules {
   "typescript/consistent-type-assertions"?: TtscLintRuleSetting;
 
   /**
-   * Require the type arguments of a new object on one side: at the constructor,
-   * as in `const a = new Map<K, V>()`, or with the option `"type-annotation"`
-   * in the annotation, as in `const a: Map<K, V> = new Map()`.
+   * Require the type arguments of a new object at the constructor, as in
+   * `const a = new Map<K, V>()`, and not in the annotation alone, as in
+   * `const a: Map<K, V> = new Map()`.
    *
    * The rule reads variables, properties, and the parameters of functions other
    * than arrow functions. Arguments on both sides pass, and so does an
    * annotation with another name, such as `ReadonlyMap<K, V>`. The annotation
-   * of a typed array stays.
-   *
-   * The fix moves the arguments. With the compiler option
-   * `isolatedDeclarations`, nothing is reported in favor of the constructor.
+   * of a typed array stays. With the compiler option `isolatedDeclarations`,
+   * nothing is reported.
    *
    * @reference https://typescript-eslint.io/rules/consistent-generic-constructors
    */
-  "typescript/consistent-generic-constructors"?: TtscLintRuleOptionsSetting<TtscLintTypeScriptConsistentGenericConstructorsSide>;
+  "typescript/consistent-generic-constructors"?: TtscLintRuleSetting;
 
   /**
    * Prefer an `interface` over a `type` alias whose whole type is an object
@@ -296,13 +291,11 @@ export interface ITtscLintTypeScriptRules {
    * Such an expression may stand as a statement and before a comma, and there
    * also behind `&&`, `||` or `??` and in a branch of a ternary.
    *
-   * Type-aware via the Checker. The fix gives a short arrow function a block
-   * and takes the value out of a `return`. It is withheld when another value
-   * may be returned and when it would lose a comment.
+   * Type-aware via the Checker.
    *
    * @reference https://typescript-eslint.io/rules/no-confusing-void-expression
    */
-  "typescript/no-confusing-void-expression"?: TtscLintRuleOptionsSetting<ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions>;
+  "typescript/no-confusing-void-expression"?: TtscLintRuleSetting;
 
   /**
    * Reject references to declarations marked `@deprecated` in their JSDoc.
@@ -502,12 +495,11 @@ export interface ITtscLintTypeScriptRules {
    * iterable, an instance of a class or a class.
    *
    * Type-aware via the Checker. One such part of a union or an intersection is
-   * enough. The rule suggests `await` for a promise and `Object.fromEntries()`
-   * for a map.
+   * enough.
    *
    * @reference https://typescript-eslint.io/rules/no-misused-spread
    */
-  "typescript/no-misused-spread"?: TtscLintRuleOptionsSetting<ITtscLintTypeScriptNoMisusedSpreadRuleOptions>;
+  "typescript/no-misused-spread"?: TtscLintRuleSetting;
 
   /**
    * Reject `enum`s that mix numeric and string members, which makes the

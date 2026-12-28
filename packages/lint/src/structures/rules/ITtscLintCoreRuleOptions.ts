@@ -589,27 +589,6 @@ export interface ITtscLintCoreNoExtendNativeRuleOptions {
 }
 
 /**
- * `no-invalid-this` rule options.
- *
- * @reference https://eslint.org/docs/latest/rules/no-invalid-this
- *
- * @evidence contracts/common.md#principled-implementation The boolean decides only whether a capital marks a constructor; every other sign of a receiver comes from the code around the function.
- * @evidence contracts/common.md#clear-and-simple-design One field matches the only configurable distinction of the rule.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The option names a convention of function names instead of a list of excused functions.
- * @evidence contracts/common.md#meaningful-documentation The member names both forms that the convention covers and the true default, with a blank prose-to-tag line.
- */
-export interface ITtscLintCoreNoInvalidThisRuleOptions {
-  /**
-   * Accept `this` in a function whose name starts with a capital, and in an
-   * anonymous one that is assigned to such a variable. `new` calls them by
-   * convention.
-   *
-   * @default true
-   */
-  capIsConstructor?: boolean;
-}
-
-/**
  * Operator spelling accepted in a `no-mixed-operators` group.
  *
  * @evidence contracts/common.md#principled-implementation The literal union restricts group entries to recognized arithmetic, bitwise, relational, logical and conditional operator spellings.

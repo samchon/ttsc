@@ -14,7 +14,6 @@ import type {
   ITtscLintCoreNoEmptyFunctionRuleOptions,
   ITtscLintCoreNoEmptyRuleOptions,
   ITtscLintCoreNoExtendNativeRuleOptions,
-  ITtscLintCoreNoInvalidThisRuleOptions,
   ITtscLintCoreNoMixedOperatorsRuleOptions,
   ITtscLintCoreNoParamReassignRuleOptions,
   ITtscLintCoreNoPromiseExecutorReturnRuleOptions,
@@ -45,19 +44,14 @@ import type { ITtscLintStorybookNoUninstalledAddonsRuleOptions } from "./ITtscLi
 import type { ITtscLintTestingLibraryConsistentDataTestIdRuleOptions } from "./ITtscLintTestingLibraryRuleOptions";
 import type {
   ITtscLintTypeScriptBanTsCommentRuleOptions,
-  ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions,
   ITtscLintTypeScriptNoFloatingPromisesRuleOptions,
   ITtscLintTypeScriptNoMisusedPromisesRuleOptions,
-  ITtscLintTypeScriptNoMisusedSpreadRuleOptions,
   ITtscLintTypeScriptNoRestrictedTypesRuleOptions,
   ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions,
-  TtscLintTypeScriptConsistentGenericConstructorsSide,
 } from "./ITtscLintTypeScriptRuleOptions";
 import type {
   ITtscLintUnicornBetterRegexRuleOptions,
-  ITtscLintUnicornCatchErrorNameRuleOptions,
   ITtscLintUnicornConsistentFunctionScopingRuleOptions,
-  ITtscLintUnicornExplicitLengthCheckRuleOptions,
   ITtscLintUnicornFilenameCaseRuleOptions,
   ITtscLintUnicornImportStyleRuleOptions,
   ITtscLintUnicornIsolatedFunctionsRuleOptions,
@@ -66,8 +60,6 @@ import type {
   ITtscLintUnicornNoNullRuleOptions,
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
-  ITtscLintUnicornNumericSeparatorsStyleRuleOptions,
-  ITtscLintUnicornPreferExportFromRuleOptions,
   ITtscLintUnicornPreferNumberPropertiesRuleOptions,
   ITtscLintUnicornPreventAbbreviationsRuleOptions,
   ITtscLintUnicornStringContentRuleOptions,
@@ -123,9 +115,6 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Built-in prototypes exempt from the extension prohibition. */
   "no-extend-native": ITtscLintCoreNoExtendNativeRuleOptions;
-
-  /** Whether a function with a capital name counts as a constructor. */
-  "no-invalid-this": ITtscLintCoreNoInvalidThisRuleOptions;
 
   /** Operator groups and equal-precedence mixing policy. */
   "no-mixed-operators": ITtscLintCoreNoMixedOperatorsRuleOptions;
@@ -265,15 +254,6 @@ export interface ITtscLintRuleOptionsMap {
   /** Default-clause treatment in finite discriminant coverage. */
   "typescript/switch-exhaustiveness-check": ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions;
 
-  /** `typescript/no-confusing-void-expression` rule options. */
-  "typescript/no-confusing-void-expression": ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions;
-
-  /** `typescript/no-misused-spread` rule options. */
-  "typescript/no-misused-spread": ITtscLintTypeScriptNoMisusedSpreadRuleOptions;
-
-  /** `typescript/consistent-generic-constructors` rule option. */
-  "typescript/consistent-generic-constructors": TtscLintTypeScriptConsistentGenericConstructorsSide;
-
   /** Arrow-function participation in function-hoisting suggestions. */
   "unicorn/consistent-function-scoping": ITtscLintUnicornConsistentFunctionScopingRuleOptions;
 
@@ -315,18 +295,6 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Built-in constructors whose instanceof checks are reported. */
   "unicorn/no-instanceof-builtins": ITtscLintUnicornNoInstanceofBuiltinsRuleOptions;
-
-  /** Expected name of a caught value and patterns of allowed names. */
-  "unicorn/catch-error-name": ITtscLintUnicornCatchErrorNameRuleOptions;
-
-  /** Comparison that says a length is not zero. */
-  "unicorn/explicit-length-check": ITtscLintUnicornExplicitLengthCheckRuleOptions;
-
-  /** Digit groups of each kind of numeric literal. */
-  "unicorn/numeric-separators-style": ITtscLintUnicornNumericSeparatorsStyleRuleOptions;
-
-  /** Whether an import with another use passes. */
-  "unicorn/prefer-export-from": ITtscLintUnicornPreferExportFromRuleOptions;
 }
 
 /**

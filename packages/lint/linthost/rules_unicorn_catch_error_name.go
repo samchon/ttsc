@@ -5,92 +5,35 @@
 // The rule reads the parameter of a `catch` clause and of a function written in
 // place as the handler of a promise: the argument of `promise.catch(handler)`
 // and the second one of `promise.then(done, handler)`. The method name decides,
-// as upstream. A name that ends in the expected one says more, `parseError`,
+// as upstream. A name that ends in `error` or `Error` says more, `parseError`,
 // and one with underscores behind it keeps clear of an outer name, `error_`, so
-// both pass. So do an unused `_` and a name that a pattern of `ignore` matches.
-// A destructured parameter has no name.
+// both pass. So does an unused `_`. A destructured parameter has no name.
 //
-// The fix renames the parameter with its uses, and adds underscores until the
-// name is free. It is withheld when the option is no usable name, and when the
-// block declares the parameter again by `var`.
+// The message names the first of `error`, `error_` and so on that is free where
+// the parameter is declared and used.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/catch-error-name.md
 package linthost
 
 import (
-  "encoding/json"
-  "regexp"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-type unicornCatchErrorName struct{ optionsRule }
-
-type unicornCatchErrorNameOptions struct {
-  name   string
-  ignore []*regexp.Regexp
-}
-
-var unicornCatchErrorNameOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (unicornCatchErrorNameOptions, error) {
-  options := unicornCatchErrorNameOptions{name: "error"}
-  err := readRuleObject(raw, map[string]func(json.RawMessage) error{
-    "name":   textOption(&options.name),
-    "ignore": patternListOption(&options.ignore),
-  })
-  return options, err
-})
+type unicornCatchErrorName struct{}
 
 func (unicornCatchErrorName) Name() string { return "unicorn/catch-error-name" }
-func (unicornCatchErrorName) ValidateOptions(raw json.RawMessage) error {
-  _, err := unicornCatchErrorNameOptionsCache.get(raw)
-  return err
-}
 func (unicornCatchErrorName) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCatchClause, shimast.KindArrowFunction, shimast.KindFunctionExpression}
 }
 func (unicornCatchErrorName) Check(ctx *Context, node *shimast.Node) {
-  options, err := unicornCatchErrorNameOptionsCache.getForContext(ctx)
-  if err != nil {
-    return
+  if rename := unicornCatchRenameOf(ctx, node); rename != nil {
+    ctx.Report(rename.parameter, "The catch parameter `"+identifierText(rename.parameter)+"` should be named `"+rename.to+"`.")
   }
-  rename := unicornCatchRenameOf(ctx, options, node)
-  if rename == nil {
-    return
-  }
-  wanted := rename.to
-  if wanted == "" {
-    wanted = options.name
-  }
-  message := "The catch parameter `" + identifierText(rename.parameter) + "` should be named `" + wanted + "`."
-  if rename.to == "" {
-    ctx.Report(rename.parameter, message)
-    return
-  }
-  edits := []TextEdit{unicornCatchRenameEdit(ctx, rename.parameter, rename.to)}
-  for _, use := range rename.uses {
-    edits = append(edits, unicornCatchRenameEdit(ctx, use, rename.to))
-  }
-  ctx.ReportFix(rename.parameter, message, edits...)
-}
-
-// allows reports whether a caught value may have the name.
-func (options unicornCatchErrorNameOptions) allows(name string) bool {
-  for _, candidate := range []string{name, strings.TrimRight(name, "_")} {
-    if strings.HasSuffix(candidate, options.name) ||
-      strings.HasSuffix(candidate, upperUnicornPreventAbbreviationsFirst(options.name)) {
-      return true
-    }
-    for _, pattern := range options.ignore {
-      if pattern.MatchString(candidate) {
-        return true
-      }
-    }
-  }
-  return false
 }
 
 // unicornCatchRename is a parameter with another name than the expected one,
-// its uses, and the name to give it, which is empty when there is none.
+// its uses, and the name to give it.
 type unicornCatchRename struct {
   parameter *shimast.Node
   uses      []*shimast.Node
@@ -101,9 +44,12 @@ type unicornCatchRenamesKey struct{}
 
 // unicornCatchRenameOf returns the renaming of the parameter of owner, a clause
 // or a function, or nil when the parameter may stay.
-func unicornCatchRenameOf(ctx *Context, options unicornCatchErrorNameOptions, owner *shimast.Node) *unicornCatchRename {
+func unicornCatchRenameOf(ctx *Context, owner *shimast.Node) *unicornCatchRename {
   parameter := unicornCatchParameter(owner)
-  if parameter == nil || options.allows(identifierText(parameter)) {
+  if parameter == nil {
+    return nil
+  }
+  if name := strings.TrimRight(identifierText(parameter), "_"); strings.HasSuffix(name, "error") || strings.HasSuffix(name, "Error") {
     return nil
   }
   known := map[*shimast.Node]*unicornCatchRename{}
@@ -113,13 +59,11 @@ func unicornCatchRenameOf(ctx *Context, options unicornCatchErrorNameOptions, ow
   if rename, ok := known[owner]; ok {
     return rename
   }
-  uses, redeclared := unicornCatchUses(ctx, owner, parameter)
+  uses := unicornCatchUses(ctx, owner, parameter)
   var rename *unicornCatchRename
   if identifierText(parameter) != "_" || len(uses) != 0 {
     rename = &unicornCatchRename{parameter: parameter, uses: uses}
-    if !redeclared {
-      rename.to = unicornCatchFreeName(ctx, options, owner, rename)
-    }
+    rename.to = unicornCatchFreeName(ctx, owner, rename)
   }
   known[owner] = rename
   ctx.setFileValue(unicornCatchRenamesKey{}, known)
@@ -174,39 +118,24 @@ func unicornHandlesRejection(function *shimast.Node) bool {
   return false
 }
 
-// unicornCatchUses returns the identifiers in owner that stand for parameter,
-// and whether owner declares it again.
-func unicornCatchUses(ctx *Context, owner, parameter *shimast.Node) (uses []*shimast.Node, redeclared bool) {
-  scopes, name := lexicalScopesOf(ctx, owner), identifierText(parameter)
+// unicornCatchUses returns the identifiers in owner that stand for parameter.
+func unicornCatchUses(ctx *Context, owner, parameter *shimast.Node) []*shimast.Node {
+  scopes, name, uses := lexicalScopesOf(ctx, owner), identifierText(parameter), []*shimast.Node{}
   walkDescendants(owner, func(node *shimast.Node) {
-    if node == parameter || identifierText(node) != name {
+    if node == parameter || identifierText(node) != name || !namesValue(node) {
       return
     }
-    if binding := scopes.bindingOf(node); binding == nil || binding.name != parameter {
-      return
-    }
-    switch parent := node.Parent; {
-    case namesValue(node):
+    if binding := scopes.bindingOf(node); binding != nil && binding.name == parameter {
       uses = append(uses, node)
-    case parent.Kind == shimast.KindVariableDeclaration && parent.Name() == node,
-      parent.Kind == shimast.KindBindingElement && parent.Name() == node:
-      redeclared = true
     }
   })
-  return uses, redeclared
+  return uses
 }
 
-// unicornCatchFreeName returns the expected name, with underscores behind it
-// until neither the parameter nor one of its uses would meet another value of
-// that name, or "" when the option is no usable name.
-func unicornCatchFreeName(ctx *Context, options unicornCatchErrorNameOptions, owner *shimast.Node, rename *unicornCatchRename) string {
-  name := options.name
-  if !unicornPreventAbbreviationsValidIdentifier(name) {
-    name += "_"
-    if !unicornPreventAbbreviationsValidIdentifier(name) {
-      return ""
-    }
-  }
+// unicornCatchFreeName returns `error`, with underscores behind it until neither
+// the parameter nor one of its uses would meet another value of that name.
+func unicornCatchFreeName(ctx *Context, owner *shimast.Node, rename *unicornCatchRename) string {
+  name := "error"
   scopes := lexicalScopesOf(ctx, owner)
   taken := map[string]bool{}
   // A name that no scope declares is a global, which the parameter would hide.
@@ -215,9 +144,9 @@ func unicornCatchFreeName(ctx *Context, options unicornCatchErrorNameOptions, ow
       taken[text] = true
     }
   })
-  // A clause around this one may be renamed by the same run.
+  // A clause around this one is to be renamed as well.
   for around := owner.Parent; around != nil; around = around.Parent {
-    if outer := unicornCatchRenameOf(ctx, options, around); outer != nil {
+    if outer := unicornCatchRenameOf(ctx, around); outer != nil {
       for _, use := range outer.uses {
         taken[outer.to] = taken[outer.to] || nodeHolds(owner, use)
       }
@@ -248,16 +177,6 @@ func unicornCatchFreeName(ctx *Context, options unicornCatchErrorNameOptions, ow
     name += "_"
   }
   return name
-}
-
-// unicornCatchRenameEdit writes name over identifier. A shorthand property
-// keeps its key.
-func unicornCatchRenameEdit(ctx *Context, identifier *shimast.Node, name string) TextEdit {
-  start, end := tokenRange(ctx.File, identifier)
-  if identifier.Parent.Kind == shimast.KindShorthandPropertyAssignment {
-    name = identifierText(identifier) + ": " + name
-  }
-  return TextEdit{Pos: start, End: end, Text: name}
 }
 
 func init() {

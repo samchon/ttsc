@@ -1,9 +1,6 @@
 package linthost
 
-import (
-  "encoding/json"
-  "testing"
-)
+import "testing"
 
 // TestNoInvalidThisFollowsTheReceiverOfAFunction verifies that `this` in a
 // function is accepted only where the code shows a receiver for it.
@@ -14,30 +11,16 @@ import (
 //  1. Write one `this` into a function at each place that gives a receiver, and
 //     at the nearest place that gives none.
 //  2. Require one finding for the second kind and none for the first.
-//  3. Turn `capIsConstructor` off and require that a capital decides nothing.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the registered rule on parsed source, and only the number of findings is compared.
 // @evidence contracts/testing.md#independent-expectations The rows come from the valid and invalid cases that ESLint and typescript-eslint document for this rule: a module gives a plain call no receiver, and each built-in method takes one in the argument that ECMAScript names.
 // @evidence contracts/testing.md#distinguishing-cases Neighboring rows differ in one capital, argument, wrapper or comment that gives the receiver or takes it away.
 // @evidence contracts/testing.md#execution-ownership Every row parses one short text in the lint Go process without a Program.
 func TestNoInvalidThisFollowsTheReceiverOfAFunction(t *testing.T) {
-  type row struct {
+  for _, row := range []struct {
     source  string
     reports bool
-  }
-  assert := func(options string, rows []row) {
-    for _, row := range rows {
-      want := 0
-      if row.reports {
-        want = 1
-      }
-      if _, _, findings := runRuleFindingsSnapshot(t, "no-invalid-this", row.source, json.RawMessage(options)); len(findings) != want {
-        t.Errorf("no-invalid-this %s has %d findings on %q, want %d", options, len(findings), row.source, want)
-      }
-    }
-  }
-
-  assert("", []row{
+  }{
     // The function itself.
     {"function f() { this.a; }", true},
     {"function F() { this.a; }", false},
@@ -109,11 +92,13 @@ func TestNoInvalidThisFollowsTheReceiverOfAFunction(t *testing.T) {
     {"/** @this A */ let a = function () { this.b; };", false},
     {"/* @this A */ let a = function () { this.b; };", true},
     {"/** @this A */\n\nlet a = function () { this.b; };", true},
-  })
-
-  assert(`{"capIsConstructor":false}`, []row{
-    {"function F() { this.a; }", true},
-    {"let A = function () { this.b; };", true},
-    {"a.b = function () { this.c; };", false},
-  })
+  } {
+    want := 0
+    if row.reports {
+      want = 1
+    }
+    if _, _, findings := runRuleFindingsSnapshot(t, "no-invalid-this", row.source, nil); len(findings) != want {
+      t.Errorf("no-invalid-this has %d findings on %q, want %d", len(findings), row.source, want)
+    }
+  }
 }

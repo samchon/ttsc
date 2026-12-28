@@ -3,10 +3,10 @@
 // the other named checks, `assert.ok(value)` says what the bare `assert(value)`
 // leaves to the reader, so the rule asks for the named form.
 //
-// Each call whose callee is an import of that function is reported on the name,
-// and the fix adds `.ok`. The function is the default export of `node:assert`
-// and `node:assert/strict`, and the `strict` export of the former. A namespace
-// import and a type-only import are not the function, and the string name in
+// Each call whose callee is an import of that function is reported on the name.
+// The function is the default export of `node:assert` and `node:assert/strict`,
+// and the `strict` export of the former. A namespace import and a type-only
+// import are not the function, and the string name in
 // `import { "strict" as a }` is left out as upstream does.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/consistent-assert.md
 package linthost
@@ -29,8 +29,7 @@ func (unicornConsistentAssert) Check(ctx *Context, node *shimast.Node) {
     return
   }
   name := identifierText(callee)
-  ctx.ReportFix(callee, "Prefer `"+name+".ok(…)` over `"+name+"(…)`.",
-    TextEdit{Pos: callee.End(), End: callee.End(), Text: ".ok"})
+  ctx.Report(callee, "Prefer `"+name+".ok(…)` over `"+name+"(…)`.")
 }
 
 // isAssertFunctionImport reports whether binding is an import of the function

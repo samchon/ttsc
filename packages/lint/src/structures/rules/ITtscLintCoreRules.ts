@@ -9,7 +9,6 @@ import type {
   ITtscLintCoreNoEmptyFunctionRuleOptions,
   ITtscLintCoreNoEmptyRuleOptions,
   ITtscLintCoreNoExtendNativeRuleOptions,
-  ITtscLintCoreNoInvalidThisRuleOptions,
   ITtscLintCoreNoMixedOperatorsRuleOptions,
   ITtscLintCoreNoParamReassignRuleOptions,
   ITtscLintCoreNoPromiseExecutorReturnRuleOptions,
@@ -717,11 +716,10 @@ export interface ITtscLintCoreRules {
    *
    * An arrow function takes the `this` around it, so it does not count. A
    * computed member name and a decorator belong to the code around the class.
-   * Options: {@link ITtscLintCoreNoInvalidThisRuleOptions}.
    *
    * @reference https://eslint.org/docs/latest/rules/no-invalid-this
    */
-  "no-invalid-this"?: TtscLintRuleOptionsSetting<ITtscLintCoreNoInvalidThisRuleOptions>;
+  "no-invalid-this"?: TtscLintRuleSetting;
 
   /**
    * Reject irregular whitespace characters (zero-width space, non-breaking

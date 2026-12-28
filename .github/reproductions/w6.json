@@ -316,7 +316,7 @@
       "packages/lint/linthost/unicorn_explicit_length_check_agrees_with_upstream_test.go"
     ],
     "failures": [
-      "unicorn/explicit-length-check: expected at least one applied fix"
+      "unicorn/explicit-length-check: want 1 findings in \"b(a.length < 1);\", got 0"
     ]
   },
   {
@@ -325,7 +325,7 @@
       "packages/lint/linthost/unicorn_numeric_separators_style_agrees_with_upstream_test.go"
     ],
     "failures": [
-      "unicorn/numeric-separators-style: expected at least one applied fix"
+      "unicorn/numeric-separators-style: want 1 findings in \"f(1234567890);\", got 0"
     ]
   },
   {
@@ -334,7 +334,7 @@
       "packages/lint/linthost/unicorn_prefer_string_replace_all_agrees_with_upstream_test.go"
     ],
     "failures": [
-      "unicorn/prefer-string-replace-all: expected at least one finding"
+      "a.replace(/a/gi, b); gives [], want the message"
     ]
   },
   {
@@ -352,14 +352,16 @@
     "tests": [
       "packages/lint/linthost/unicorn_prefer_spread_agrees_with_upstream_test.go"
     ],
-    "failures": ["unicorn/prefer-spread: expected at least one applied fix"]
+    "failures": [
+      "a.split('');\" reports [], want [\"concat\" \"slice\" \"toSpliced\" \"split\"]"
+    ]
   },
   {
     "issue": 3788,
     "tests": [
       "packages/lint/linthost/unicorn_prefer_export_from_agrees_with_upstream_test.go"
     ],
-    "failures": ["settles as"]
+    "failures": ["export { a as b };\" reports [], want [\"a as b\"]"]
   },
   {
     "issue": 3793,
@@ -395,8 +397,7 @@
       "packages/lint/linthost/type_specifiers_agree_with_upstream_test.go"
     ],
     "failures": [
-      "typescript/no-floating-promises with \"/^mine$/i\" reports 1 times on Mine, want 0",
-      "typescript/no-misused-spread with"
+      "typescript/no-floating-promises with \"/^mine$/i\" reports 1 times on Mine, want 0"
     ]
   },
   {

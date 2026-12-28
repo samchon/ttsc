@@ -4,9 +4,7 @@ import type {
 } from "../TtscLintRuleSetting";
 import type {
   ITtscLintUnicornBetterRegexRuleOptions,
-  ITtscLintUnicornCatchErrorNameRuleOptions,
   ITtscLintUnicornConsistentFunctionScopingRuleOptions,
-  ITtscLintUnicornExplicitLengthCheckRuleOptions,
   ITtscLintUnicornFilenameCaseRuleOptions,
   ITtscLintUnicornImportStyleRuleOptions,
   ITtscLintUnicornIsolatedFunctionsRuleOptions,
@@ -15,8 +13,6 @@ import type {
   ITtscLintUnicornNoNullRuleOptions,
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
-  ITtscLintUnicornNumericSeparatorsStyleRuleOptions,
-  ITtscLintUnicornPreferExportFromRuleOptions,
   ITtscLintUnicornPreferNumberPropertiesRuleOptions,
   ITtscLintUnicornPreventAbbreviationsRuleOptions,
   ITtscLintUnicornStringContentRuleOptions,
@@ -57,16 +53,15 @@ export interface ITtscLintUnicornRules {
   /**
    * Enforce one parameter name (`error`) in `catch` clauses and in the handlers
    * of `promise.catch(handler)` and `promise.then(done, handler)`. A name that
-   * ends in `error` or `Error` passes, and so does an unused `_`. The fix
-   * renames the parameter with its uses.
+   * ends in `error` or `Error` passes, and so does an unused `_`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/catch-error-name.md
    */
-  "unicorn/catch-error-name"?: TtscLintRuleOptionsSetting<ITtscLintUnicornCatchErrorNameRuleOptions>;
+  "unicorn/catch-error-name"?: TtscLintRuleSetting;
 
   /**
    * Prefer `assert.ok(value)` over the bare call `assert(value)` of the
-   * function that `node:assert` exports. The fix adds `.ok`.
+   * function that `node:assert` exports.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/consistent-assert.md
    */
@@ -171,14 +166,14 @@ export interface ITtscLintUnicornRules {
   /**
    * Require `xs.length === 0` and `xs.length > 0` where code asks whether a
    * `.length` or `.size` is zero. A bare number as a condition, a `!` or
-   * `Boolean()` around it, and comparisons in another spelling are rewritten.
+   * `Boolean()` around it, and comparisons in another spelling are reported.
    *
    * The number in `text.length || 80` is ignored, and so are `this.length` and
    * a member of an optional chain.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/explicit-length-check.md
    */
-  "unicorn/explicit-length-check"?: TtscLintRuleOptionsSetting<ITtscLintUnicornExplicitLengthCheckRuleOptions>;
+  "unicorn/explicit-length-check"?: TtscLintRuleSetting;
 
   /**
    * Enforce a single case style (kebab / camel / snake / pascal) for source
@@ -371,7 +366,8 @@ export interface ITtscLintUnicornRules {
    * Reject `instanceof` with a constructor whose instances it cannot tell
    * reliably: an array of another realm is no instance of `Array`, and no
    * primitive is an instance of its wrapper. `Array`, `Function` and the
-   * wrappers are reported by default; the options select more constructors.
+   * wrappers are reported by default; the strategy `"strict"` adds the other
+   * built-in constructors.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-instanceof-builtins.md
    */
@@ -720,11 +716,11 @@ export interface ITtscLintUnicornRules {
   /**
    * Enforce `_` between groups of digits: three for a decimal number from five
    * digits on, four for a binary and an octal one, two for a hexadecimal one. A
-   * literal without `_` is reported too, unless an option leaves it alone.
+   * literal without `_` is reported too.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/numeric-separators-style.md
    */
-  "unicorn/numeric-separators-style"?: TtscLintRuleOptionsSetting<ITtscLintUnicornNumericSeparatorsStyleRuleOptions>;
+  "unicorn/numeric-separators-style"?: TtscLintRuleSetting;
 
   /**
    * Prefer `addEventListener` / `removeEventListener` over assigning to `on*`
@@ -903,12 +899,11 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `export { a } from "b"` over importing a name and exporting it
-   * again, by `export { a }`, `export default a` or `export const c = a`. The
-   * fix moves the name, and takes the import away with its last use.
+   * again, by `export { a }`, `export default a` or `export const c = a`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-export-from.md
    */
-  "unicorn/prefer-export-from"?: TtscLintRuleOptionsSetting<ITtscLintUnicornPreferExportFromRuleOptions>;
+  "unicorn/prefer-export-from"?: TtscLintRuleSetting;
 
   /**
    * Prefer `globalThis` over `window`, `self`, and `global`.
@@ -1172,9 +1167,9 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `text.replaceAll(pattern, value)` over `text.replace(pattern,
-   * value)` when the pattern is a regular expression with the flag `g`. A
-   * pattern that stands for one fixed text becomes a string, also in a call of
-   * `replaceAll`.
+   * value)` when the pattern is a regular expression with the flag `g`. In a
+   * call of `replaceAll`, prefer a string over a pattern that stands for one
+   * fixed text.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-string-replace-all.md
    */

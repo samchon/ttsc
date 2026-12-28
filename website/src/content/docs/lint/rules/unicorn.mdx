@@ -212,7 +212,7 @@ export default {
 
 Enforce one parameter name (`error`) in `catch` clauses and in the functions written as the handler of `promise.catch(handler)` and `promise.then(done, handler)`. A name that ends in `error` or `Error` passes, also with underscores behind it, and so does an unused `_`.
 
-The fix renames the parameter with its uses. Where `error` is taken, it adds underscores until the name is free.
+Where `error` is taken, the message names the first free one of `error_`, `error__` and so on.
 
 Example:
 
@@ -224,18 +224,11 @@ try {
 }
 ```
 
-`name` sets another expected name, and `ignore` lists regular expressions in Go syntax for the names to allow:
-
-```jsonc
-// lint.config.json rule entry
-"unicorn/catch-error-name": ["error", { "name": "exception", "ignore": ["^cause$"] }]
-```
-
 <a id="rule-unicorn-consistent-assert"></a>
 
 ### `unicorn/consistent-assert`
 
-Prefer `assert.ok(value)` over the bare call `assert(value)` of the function that `node:assert` and `node:assert/strict` export, whatever name the import gives it. A namespace import, a type-only import and an `assert` that the file does not import are not reported. The fix adds `.ok`.
+Prefer `assert.ok(value)` over the bare call `assert(value)` of the function that `node:assert` and `node:assert/strict` export, whatever name the import gives it. A namespace import, a type-only import and an `assert` that the file does not import are not reported.
 
 Example:
 
@@ -421,7 +414,7 @@ export const legacyMode = true;
 
 Require one spelling where code asks whether a `.length` or `.size` is zero: `xs.length === 0`, and `xs.length > 0`.
 
-The rule rewrites the bare number in a condition, a `!` or `Boolean()` around it, also through `&&` and `||`, and comparisons in another spelling, as `xs.length < 1`, `0 !== xs.length` and `!(xs.length > 0)`. In an `&&` outside a condition the number may be the result, so the comparison is a suggestion there. `!xs.length > 0` is reported without a rewrite.
+The rule reports the bare number in a condition, a `!` or `Boolean()` around it, also through `&&` and `||`, and comparisons in another spelling, as `xs.length < 1`, `0 !== xs.length` and `!(xs.length > 0)`. It reports the number in an `&&` outside a condition too, although it may be the result there.
 
 The number that `text.length || 80` gives is not reported, nor are `this.length` and a member of an optional chain, which may be `undefined`.
 
@@ -435,13 +428,6 @@ if (
 ) {
   void 0;
 }
-```
-
-`non-zero` selects the spelling for a length above zero. `"not-equal"` asks for `xs.length !== 0`:
-
-```jsonc
-// lint.config.json rule entry
-"unicorn/explicit-length-check": ["error", { "non-zero": "not-equal" }]
 ```
 
 <a id="rule-unicorn-filename-case"></a>
@@ -801,7 +787,7 @@ values.push(4);
 
 Reject `instanceof Array`, `instanceof Function`, and `instanceof` with the wrappers `String`, `Number`, `Boolean`, `BigInt` and `Symbol`. An array of another realm is no instance of the `Array` here, and a primitive is no instance of its wrapper.
 
-`Array` is rewritten to `Array.isArray(x)` and `Function` to `typeof x === 'function'`. For a wrapper the `typeof` comparison is a suggestion, because `new String("a")` is an instance of `String` and has the type `object`. A constructor that the file declares itself is not the built-in and is not reported, where the upstream rule reads the name alone.
+A constructor that the file declares itself is not the built-in and is not reported, where the upstream rule reads the name alone.
 
 Example:
 
@@ -813,11 +799,11 @@ if (x instanceof Array) {
 }
 ```
 
-With `{ "strategy": "strict" }`, the other built-in constructors are reported too: the errors, the collections, the buffers with their typed arrays, `Object`, `RegExp`, `Date`, `Promise`, `Proxy` and `FinalizationRegistry`. `include` adds names, and `exclude` removes names. `useErrorIsError` reports `instanceof Error` and rewrites it to `Error.isError(x)`:
+With `{ "strategy": "strict" }`, the other built-in constructors are reported too: the errors, the collections, the buffers with their typed arrays, `Object`, `RegExp`, `Date`, `Promise`, `Proxy` and `FinalizationRegistry`:
 
 ```jsonc
 // lint.config.json rule entry
-"unicorn/no-instanceof-builtins": ["error", { "strategy": "strict", "exclude": ["Date"], "useErrorIsError": true }]
+"unicorn/no-instanceof-builtins": ["error", { "strategy": "strict" }]
 ```
 
 <a id="rule-unicorn-no-invalid-fetch-options"></a>
@@ -1415,20 +1401,11 @@ const n = 1E10;
 
 Enforce `_` between groups of digits. A decimal number has groups of three from five digits on, a binary and an octal one groups of four, and a hexadecimal one groups of two. The integer and the exponent group from the right, the fraction from the left: `12_345.678_9e10_000`. A literal without `_` is reported too. A legacy octal such as `0777` is not, because it may hold no `_`.
 
-The fix writes the groups.
-
 Example:
 
 ```ts
 // reports: unicorn/numeric-separators-style (error)
 const big = 1_2345;
-```
-
-`onlyIfContainsSeparator` leaves literals without `_` alone. `number`, `binary`, `octal` and `hexadecimal` each take `groupLength`, `minimumDigits` and their own `onlyIfContainsSeparator`:
-
-```jsonc
-// lint.config.json rule entry
-"unicorn/numeric-separators-style": ["error", { "onlyIfContainsSeparator": true, "hexadecimal": { "groupLength": 4 } }]
 ```
 
 <a id="rule-unicorn-prefer-add-event-listener"></a>
@@ -1716,21 +1693,12 @@ const em = new EventEmitter();
 
 Prefer `export { a } from "b"` over importing a name and exporting it again. The rule reports each specifier of `export { a }`, also a renamed one, `export default a`, and `export const c = a` when nothing in the file reads `c`. A namespace has no form for a default export, so `export default ns` passes.
 
-The fix writes the name into an `export { … } from` of the same module and import attributes, or a new one, and takes the import away with its last use. The upstream rule ignores the attributes when it looks for such an export.
-
 Example:
 
 ```ts
 import { useState } from "react";
 // reports: unicorn/prefer-export-from (error)
 export { useState };
-```
-
-`ignoreUsedVariables` leaves an import alone when one of its names has another use:
-
-```jsonc
-// lint.config.json rule entry
-"unicorn/prefer-export-from": ["error", { "ignoreUsedVariables": true }]
 ```
 
 <a id="rule-unicorn-prefer-global-this"></a>
@@ -2159,8 +2127,6 @@ Prefer the spread operator over `Array.from(items)`, `items.concat(others)`, `it
 - `concat` on a text, a sum, the result of `join()`, or a name such as `Buffer`.
 - `slice` on `this`, on a new typed array or buffer, and on the names `arrayBuffer`, `blob`, `buffer` and `file`.
 
-The fix writes the spread. `concat` spreads an array and adds any other value, so its fix moves the leading arguments whose kind the source shows. For an unknown one, suggestions offer each reading. `split("")` cuts a character of two code units in half, so it has a suggestion unless the text is known to hold none.
-
 The upstream rule also reports a receiver in an optional chain, as in `a?.b.concat(c)`. Here it passes, since the chain may give `undefined`, which a spread refuses.
 
 Example:
@@ -2194,7 +2160,7 @@ const q = "C:\\Users\tme";
 
 Prefer `text.replaceAll(pattern, value)` over `text.replace(pattern, value)` when the pattern is a regular expression with the flag `g`: a literal, a `RegExp` with its flags written out, or a constant that holds one of them.
 
-The fix writes `replaceAll`. A literal that stands for one fixed text, as `/\./g` does, becomes a string, also in a call that already says `replaceAll`. A pattern with another flag than `g`, `u` and `v` stays a regular expression.
+In a call that already says `replaceAll`, a literal that stands for one fixed text, as `/\./g` does, is reported with the string for it. A pattern with another flag than `g`, `u` and `v` passes there.
 
 Example:
 

@@ -9,8 +9,7 @@ import "testing"
 // themselves, and two fixes of one file could write different breaks.
 //
 //  1. Suggest a missing case in files that begin with `\n` and with `\r\n`.
-//  2. Move a `break` into its block, and add an export below the one it leaves, in
-//     the same two files.
+//  2. Move a `break` into its block in the same two files.
 //  3. Require the first break of the file in each new line.
 //
 // @evidence contracts/testing.md#behavioral-verification Each rule runs through the engine, and its edits are applied to the source and compared whole.
@@ -34,11 +33,6 @@ func TestRuleFixesTakeTheFirstLineBreakOfAMixedFile(t *testing.T) {
       t, switchCaseBreakPositionRule,
       "switch (a) {"+row.first+"  case 1: {"+row.other+"    b();"+row.other+"  }"+row.other+"  break;"+row.other+"}",
       "switch (a) {"+row.first+"  case 1: {"+row.other+"    b();"+row.first+"    break;"+row.other+"  }"+row.other+"}",
-    )
-    assertFixSnapshot(
-      t, "unicorn/prefer-export-from",
-      "import { a } from 'e';"+row.first+"const b = 1;"+row.other+"export { a, b };"+row.other,
-      "const b = 1;"+row.other+"export { b };"+row.first+"export { a } from 'e';"+row.other,
     )
   }
 }
