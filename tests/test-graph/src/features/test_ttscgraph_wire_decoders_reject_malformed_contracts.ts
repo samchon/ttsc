@@ -74,13 +74,14 @@ export function test_ttscgraph_wire_decoders_reject_malformed_contracts(): void 
   const old: ITtscGraphDump = {
     ...dump,
     provenance: { ...dump.provenance, schemaVersion: saved },
-    nodes: ["openOrder", "closeOrder"].map((name) => ({
+    nodes: ["openOrder", "closeOrder"].map((name, index) => ({
       id: `src/a.ts#${name}:function`,
       name,
       kind: "function" as const,
       file: "src/a.ts",
       external: false,
       exported: true,
+      evidence: { startLine: index + 1 },
     })),
     edges: [
       {
