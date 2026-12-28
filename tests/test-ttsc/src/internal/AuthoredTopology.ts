@@ -55,7 +55,12 @@ export class AuthoredTopology {
     private readonly root: string,
     members: Members,
     options: Partial<Options> = {},
-    system: {
+    private readonly system: {
+      /**
+       * What the system calls an edit: `rename`, as for a new or replaced file,
+       * or `change`, as for a write in place.
+       */
+      event?: "change" | "rename";
       /** Throws where the system would refuse to watch the directory. */
       refuse?: (location: string) => void;
       /** Takes the errors that the watch tells. */
@@ -187,7 +192,7 @@ export class AuthoredTopology {
       if (parent === entry) return false;
       entry = parent;
     }
-    deliverWatchEvent(this.watchers, entry, "rename");
+    deliverWatchEvent(this.watchers, entry, this.system.event ?? "rename");
     return true;
   }
 }

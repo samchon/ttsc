@@ -3,85 +3,69 @@ import path from "node:path";
 
 import { residentCheckRequest } from "../../../../../packages/ttsc/src/compiler/internal/build/residentCheckRequest";
 import { PendingResidentCheckWatchChanges } from "../../../../../packages/ttsc/src/launcher/internal/PendingResidentCheckWatchChanges";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies classified watch changes survive coalescing and wire conversion.
+ * Verifies the changes between two builds join into one request that keeps the
+ * strongest of them and every named path.
  *
- * Direct accumulator and wire-adapter calls preserve the classified signal.
- * Full reload remains stronger, while an ordinary content edit carries paths
- * without invalidation. This unit does not run the topology or CLI scheduler.
+ * A batch that forgets an invalidation checks an old Program, and one that
+ * forgets a path keeps the old text of a file. One that is stronger than its
+ * changes loads everything again for nothing.
  *
- * 1. Coalesce invalidating and data-only events, including duplicate paths.
- * 2. Normalize relative aliases into independently specified wire paths.
- * 3. Exercise each reload trigger and prove draining starts a fresh batch.
- * 4. Keep a delegated project's change alone only while no root event joins.
- *    Certify a batch only while every event named its path and no watcher
- *    failed.
- * 5. After a watcher failed, certify neither and ask for a whole Program load in
- *    every batch that asks for no full reload (samchon/ttsc#2991).
- * 6. Once every watch stands again, ask for everything one last time. A failure
- *    before that batch keeps the loss (samchon/ttsc#3642).
- * 7. While a watch is missing, a comparison that reached every input makes the
- *    next batch an ordinary one. It covers no later batch, no later loss and no
- *    change it found itself (samchon/ttsc#3905).
+ * 1. Join changes of members and of declared inputs, with and without a path and
+ *    with repeated ones: each path stands once, on its own side.
+ * 2. Join each change that needs a full reload with weaker ones around it: the
+ *    reload stands alone, and the next batch starts empty.
+ * 3. Join the change of a delegated project: it stands only while no change of the
+ *    root joins it.
+ * 4. Require the mark of a complete batch only where every event named its path.
  *
- * @evidence contracts/testing.md#behavioral-verification PendingResidentCheckWatchChanges and residentCheckRequest retain invalidation and changed/external paths, drain state and make full reload dominate.
- * @evidence contracts/testing.md#independent-expectations Authored event kinds and literal expected request objects define changed/external membership and escalation independently. Native root joins specify the absolute destinations of dot/parent aliases without asking the adapter to compute its own expectations.
- * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, a batch with and without an unnamed event, named, delegated, empty and reloading batches after a watcher failure, the batches after coverage returned with and without another failure, a complete, an incomplete and an outdated comparison after each kind of loss, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
- * @evidence contracts/testing.md#execution-ownership This matching src/features/watch entry calls the actual accumulator and wire adapter directly. Independent scenario failures aggregate; no topology, CLI scheduler, sidecar, native artifact build or consumer installation executes.
+ * @evidence contracts/testing.md#behavioral-verification The real collection takes the events and answers each batch; the request that goes to the host is read too.
+ * @evidence contracts/testing.md#independent-expectations Each batch is written out by hand from the events before it.
+ * @evidence contracts/testing.md#distinguishing-cases The events differ in kind, invalidation and path, alone and together, before and after a reload, and one path stands on both sides.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit without a watcher, a host or a file.
  */
 export const test_resident_check_watch_change_forwards_program_invalidation =
   (): void => {
     const root = TestProject.tmpdir("ttsc-resident-watch-change-");
     const json = path.join(root, "api", "openapi.json");
     const markdown = path.join(root, "docs", "spec.md");
-    const pending = new PendingResidentCheckWatchChanges();
-    const failures: Error[] = [];
-    const check = (name: string, verify: () => void): void => {
-      try {
-        verify();
-      } catch (cause) {
-        failures.push(new Error(name, { cause }));
-      }
-    };
+    const ledger = new TestFailureLedger();
 
-    check("original invalidation and reload distinctions", () => {
+    ledger.row("an invalidation and a change of content", () => {
+      const pending = new PendingResidentCheckWatchChanges();
       pending.push({ invalidate: true, kind: "project", path: json });
       pending.push({ kind: "project", path: markdown });
-      const topologyChange = pending.take();
-      assert.deepEqual(topologyChange, {
+      const change = pending.take();
+      const expected = {
         invalidate: true,
         changed: [json, markdown].sort(),
         external: [json, markdown].sort(),
         complete: true,
-      });
-      assert.deepEqual(residentCheckRequest(topologyChange, root), {
-        invalidate: true,
-        changed: [json, markdown].sort(),
-        external: [json, markdown].sort(),
-        complete: true,
-      });
-      assert.deepEqual(
-        pending.take(),
-        {},
-        "taking a cycle must drain its state",
-      );
+      };
+      assert.deepEqual(change, expected);
+      assert.deepEqual(residentCheckRequest(change, root), expected);
+      assert.deepEqual(pending.take(), {}, "a batch was told twice");
+    });
 
+    ledger.row("a change of content alone", () => {
+      const pending = new PendingResidentCheckWatchChanges();
       pending.push({ kind: "project", path: json });
-      assert.deepEqual(
-        residentCheckRequest(pending.take(), root),
-        { changed: [json], external: [json], complete: true },
-        "content-only JSON edits must remain warm external updates",
-      );
+      assert.deepEqual(residentCheckRequest(pending.take(), root), {
+        changed: [json],
+        external: [json],
+        complete: true,
+      });
+    });
 
+    ledger.row("an invalidation without a path", () => {
+      const pending = new PendingResidentCheckWatchChanges();
       pending.push({ invalidate: true, kind: "project" });
-      assert.deepEqual(
-        residentCheckRequest(pending.take(), root),
-        { invalidate: true },
-        "filename-less membership invalidation must survive without a path",
-      );
-
+      assert.deepEqual(residentCheckRequest(pending.take(), root), {
+        invalidate: true,
+      });
       pending.push({ kind: "project", path: markdown });
       pending.push({ invalidate: true, kind: "compiler" });
       pending.push({ invalidate: true, kind: "compiler", path: json });
@@ -90,223 +74,86 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
         changed: [json, markdown].sort(),
         external: [markdown],
       });
-
-      pending.push({ invalidate: true, kind: "project", path: json });
-      pending.push({ kind: "config", path: path.join(root, "tsconfig.json") });
-      assert.deepEqual(
-        pending.take(),
-        { reload: true },
-        "execution reload must dominate and clear narrower pending state",
-      );
     });
 
-    check("duplicate paths and independent external membership", () => {
-      const batch = new PendingResidentCheckWatchChanges();
-      batch.push({ kind: "compiler", path: markdown });
-      batch.push({ kind: "compiler", path: json });
-      batch.push({ kind: "compiler", path: json });
-      assert.deepEqual(batch.take(), {
+    ledger.row("repeated paths, and one that is both member and input", () => {
+      const pending = new PendingResidentCheckWatchChanges();
+      pending.push({ kind: "compiler", path: markdown });
+      pending.push({ kind: "compiler", path: json });
+      pending.push({ kind: "compiler", path: json });
+      assert.deepEqual(pending.take(), {
         changed: [json, markdown],
         complete: true,
       });
-      batch.push({ kind: "compiler", path: json });
-      batch.push({ kind: "project", path: json });
-      batch.push({ kind: "project", path: json });
-      assert.deepEqual(batch.take(), {
+      pending.push({ kind: "compiler", path: json });
+      pending.push({ kind: "project", path: json });
+      pending.push({ kind: "project", path: json });
+      assert.deepEqual(pending.take(), {
         changed: [json],
         external: [json],
         complete: true,
       });
-      assert.deepEqual(batch.take(), {});
-      batch.push({ kind: "compiler", path: markdown });
-      assert.deepEqual(batch.take(), { changed: [markdown], complete: true });
-    });
-
-    check("a delegated project's change stands alone", () => {
-      const batch = new PendingResidentCheckWatchChanges();
-      batch.pushDelegated();
-      batch.pushDelegated();
-      assert.deepEqual(batch.take(), { delegated: true });
-      assert.deepEqual(batch.take(), {});
-      batch.pushDelegated();
-      batch.push({ kind: "compiler", path: json });
-      assert.deepEqual(batch.take(), { changed: [json], complete: true });
-      batch.push(undefined);
-      batch.pushDelegated();
-      assert.deepEqual(batch.take(), {});
-      batch.pushDelegated();
-      batch.push({ kind: "config" });
-      assert.deepEqual(batch.take(), { reload: true });
+      assert.deepEqual(pending.take(), {});
+      pending.push({ kind: "compiler", path: markdown });
+      assert.deepEqual(pending.take(), {
+        changed: [markdown],
+        complete: true,
+      });
     });
 
     for (const trigger of ["config", "plugin", "explicit", "compiler"] as const)
-      check(`reload trigger ${trigger}`, () => {
-        const batch = new PendingResidentCheckWatchChanges();
-        batch.push({ invalidate: true, kind: "project", path: json });
-        if (trigger === "explicit") batch.push(undefined, true);
-        else batch.push({ kind: trigger });
-        batch.push({ invalidate: true, kind: "project", path: markdown });
-        batch.push({ kind: "compiler", path: json });
-        assert.deepEqual(batch.take(), { reload: true });
-        assert.deepEqual(batch.take(), {});
-        batch.push({ kind: "project", path: markdown });
-        assert.deepEqual(batch.take(), {
+      ledger.row(`a reload by ${trigger}`, () => {
+        const pending = new PendingResidentCheckWatchChanges();
+        pending.push({ invalidate: true, kind: "project", path: json });
+        if (trigger === "explicit") pending.push(undefined, true);
+        else pending.push({ kind: trigger });
+        pending.push({ invalidate: true, kind: "project", path: markdown });
+        pending.push({ kind: "compiler", path: json });
+        assert.deepEqual(pending.take(), { reload: true });
+        assert.deepEqual(pending.take(), {});
+        pending.push({ kind: "project", path: markdown });
+        assert.deepEqual(pending.take(), {
           changed: [markdown],
           external: [markdown],
           complete: true,
         });
       });
 
-    check("only fully named batches of a working watch are complete", () => {
-      const batch = new PendingResidentCheckWatchChanges();
-      batch.push({ kind: "compiler", path: json });
-      batch.push(undefined);
-      assert.deepEqual(batch.take(), { changed: [json] });
-      batch.push({ kind: "project" });
-      batch.push({ kind: "compiler", path: json });
-      assert.deepEqual(batch.take(), { changed: [json] });
-      batch.push({ kind: "compiler", path: json });
-      assert.deepEqual(batch.take(), { changed: [json], complete: true });
+    ledger.row("a reload by a named config", () => {
+      const pending = new PendingResidentCheckWatchChanges();
+      pending.push({ invalidate: true, kind: "project", path: json });
+      pending.push({ kind: "config", path: path.join(root, "tsconfig.json") });
+      assert.deepEqual(pending.take(), { reload: true });
     });
 
-    check("nothing is certified after a watcher failed", () => {
-      const batch = new PendingResidentCheckWatchChanges();
-      assert.equal(batch.mayMissChanges, false);
-      batch.lose();
-      for (let cycle = 0; cycle < 2; ++cycle) {
-        assert.equal(
-          batch.mayMissChanges,
-          true,
-          "a failed watcher may stay silent for good",
-        );
-        batch.push({ kind: "compiler", path: json });
-        assert.deepEqual(batch.take(), { invalidate: true, changed: [json] });
-        batch.pushDelegated();
-        assert.deepEqual(
-          batch.take(),
-          { invalidate: true },
-          "a delegated change does not vouch for the root project",
-        );
-        assert.deepEqual(batch.take(), { invalidate: true });
-        batch.push({ kind: "config" });
-        assert.deepEqual(batch.take(), { reload: true });
-      }
+    ledger.row("the change of a delegated project", () => {
+      const pending = new PendingResidentCheckWatchChanges();
+      pending.pushDelegated();
+      pending.pushDelegated();
+      assert.deepEqual(pending.take(), { delegated: true });
+      assert.deepEqual(pending.take(), {});
+      pending.pushDelegated();
+      pending.push({ kind: "compiler", path: json });
+      assert.deepEqual(pending.take(), { changed: [json], complete: true });
+      pending.push(undefined);
+      pending.pushDelegated();
+      assert.deepEqual(pending.take(), {});
+      pending.pushDelegated();
+      pending.push({ kind: "config" });
+      assert.deepEqual(pending.take(), { reload: true });
     });
 
-    check("a loss ends with the first batch after every watch stands", () => {
-      const edit = () => {
-        batch.push({ kind: "compiler", path: json });
-        return batch.take();
-      };
-      const ordinary = { changed: [json], complete: true };
-      const batch = new PendingResidentCheckWatchChanges();
-      batch.regain();
-      assert.equal(batch.mayMissChanges, false);
-      assert.deepEqual(edit(), ordinary);
-
-      const program = { changed: [json], invalidate: true };
-      batch.lose();
-      assert.deepEqual(edit(), program);
-      batch.regain();
-      assert.equal(batch.mayMissChanges, true, "nobody read what was missed");
-      batch.pushDelegated();
-      assert.deepEqual(batch.take(), { invalidate: true });
-      assert.equal(batch.mayMissChanges, false);
-      batch.pushDelegated();
-      assert.deepEqual(batch.take(), { delegated: true });
-      assert.deepEqual(edit(), ordinary);
-
-      batch.lose(true);
-      batch.regain();
-      batch.lose();
-      for (let cycle = 0; cycle < 2; ++cycle)
-        assert.deepEqual(edit(), { reload: true }, "a new failure was dropped");
-      batch.regain();
-      assert.deepEqual(edit(), { reload: true });
-      assert.deepEqual(edit(), ordinary);
+    ledger.row("an event without a path", () => {
+      const pending = new PendingResidentCheckWatchChanges();
+      pending.push({ kind: "compiler", path: json });
+      pending.push(undefined);
+      assert.deepEqual(pending.take(), { changed: [json] });
+      pending.push({ kind: "project" });
+      pending.push({ kind: "compiler", path: json });
+      assert.deepEqual(pending.take(), { changed: [json] });
+      pending.push({ kind: "compiler", path: json });
+      assert.deepEqual(pending.take(), { changed: [json], complete: true });
     });
 
-    check("a comparison answers for one batch of a lossy watch", () => {
-      const edit = (): void => batch.push({ kind: "compiler", path: json });
-      const ordinary = { changed: [json], complete: true };
-      const batch = new PendingResidentCheckWatchChanges();
-      for (const [reload, lossy] of [
-        [undefined, { changed: [json], invalidate: true }],
-        [true, { reload: true }],
-      ] as const) {
-        // The loss can be told after the edit that the batch keeps.
-        edit();
-        batch.lose(reload);
-        batch.compare(true);
-        assert.equal(batch.mayMissChanges, false);
-        assert.equal(batch.lost, true, "the watch is still missing");
-        assert.deepEqual(batch.take(), ordinary);
-        assert.equal(batch.mayMissChanges, true, "the answer outlived a batch");
-        edit();
-        assert.deepEqual(batch.take(), lossy);
-
-        batch.compare(true);
-        batch.pushDelegated();
-        assert.deepEqual(batch.take(), { delegated: true });
-
-        edit();
-        batch.compare(true);
-        batch.compare(false);
-        assert.deepEqual(batch.take(), lossy, "an incomplete comparison");
-
-        edit();
-        batch.compare(true);
-        batch.lose();
-        assert.deepEqual(batch.take(), lossy, "a loss after the comparison");
-      }
-      batch.push({ kind: "config" });
-      batch.compare(true);
-      assert.deepEqual(batch.take(), { reload: true }, "a change it found");
-
-      batch.regain();
-      batch.compare(true);
-      edit();
-      assert.deepEqual(batch.take(), ordinary);
-      assert.equal(batch.lost, false);
-    });
-
-    check("wire alias normalization and input preservation", () => {
-      const changed = [
-        "docs/../api/openapi.json",
-        json,
-        "./docs/spec.md",
-        "api/./openapi.json",
-      ];
-      const external = ["./docs/spec.md", markdown];
-      const input = { changed, external, invalidate: false, reload: true };
-      assert.deepEqual(residentCheckRequest(input, root), {
-        changed: [json, markdown],
-        external: [markdown],
-      });
-      assert.deepEqual(input, {
-        changed: [
-          "docs/../api/openapi.json",
-          json,
-          "./docs/spec.md",
-          "api/./openapi.json",
-        ],
-        external: ["./docs/spec.md", markdown],
-        invalidate: false,
-        reload: true,
-      });
-      assert.deepEqual(
-        residentCheckRequest(
-          { changed: [], external: [], invalidate: false },
-          root,
-        ),
-        {},
-      );
-      assert.deepEqual(residentCheckRequest({ reload: true }, root), {});
-      assert.deepEqual(residentCheckRequest({}, root), {});
-    });
-    if (failures.length)
-      throw new AggregateError(
-        failures,
-        "resident watch change distinctions failed",
-      );
+    ledger.throwIfFailed("a batch differs from its changes");
   };

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/internal/watch/SilentImportScan";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -42,7 +43,7 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
   const runtime = "library/jsx-runtime";
 
   // 1.
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   for (const [name, text, checked, jsx, expected] of [
     ["effect.ts", effect, true, undefined, "library"],
     ["effect.mts", effect, true, undefined, "library"],
@@ -62,7 +63,7 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
     ["ignored.tsx", "// @ts-ignore\n", true, runtime, runtime],
     ["both.tsx", binding, false, runtime, `library\n${runtime}`],
   ] as const)
-    try {
+    ledger.row(name, () =>
       assert.equal(
         new SilentImportScan().read(
           write(name, text),
@@ -71,10 +72,8 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
           jsx,
         ),
         expected,
-      );
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
+      ),
+    );
 
   // 2.
   for (const [name, first, second, expected] of [
@@ -82,7 +81,7 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
     ["another fingerprint", "1", "2", "latter"],
     ["no fingerprint", undefined, undefined, "latter"],
   ] as const)
-    try {
+    ledger.row(name, () => {
       const scan = new SilentImportScan();
       const read = (text: string, fingerprint: string | undefined): string =>
         scan.read(
@@ -92,9 +91,7 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
         );
       assert.equal(read("former", first), "former");
       assert.equal(read("latter", second), expected);
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
+    });
 
   // 3.
   const scan = new SilentImportScan();
@@ -124,7 +121,7 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
     ["its repair", more, effects("./part"), 0, "untyped"],
     ["the former members", few, undefined, 2, "part"],
   ] as const)
-    try {
+    ledger.row(name, () => {
       members.visits = 0;
       if (edit !== undefined) member("app/main.ts", edit, name);
       assert.equal(
@@ -143,9 +140,7 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
           .join("\n"),
       );
       assert.equal(members.visits, visits, "visits of all members");
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
+    });
 
   // 4.
   const resting = new SilentImportScan();
@@ -161,7 +156,7 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
     ["no runtime", false, undefined, "library\nstyle"],
     ["checked once more", true, undefined, "style"],
   ] as const)
-    try {
+    ledger.row(name, () =>
       assert.equal(
         resting.read(
           unmoved,
@@ -170,18 +165,10 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
           jsx,
         ),
         expected,
-      );
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      failures
-        .map(({ cause, message }) => `${message}: ${String(cause)}`)
-        .join("\n"),
+      ),
     );
+
+  ledger.throwIfFailed("the scan named a wrong set of imports");
 }
 
 /** The members of a Program, counting how often all of them are visited. */
