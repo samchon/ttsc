@@ -246,5 +246,17 @@
     "failures": [
       "invalid package configuration for unnamed: invalid exports subpath key"
     ]
+  },
+  {
+    "issue": 3747,
+    "tests": [
+      "tests/test-factory/src/features/printer/test_printer_keeps_a_less_than_apart_from_every_text_that_could_close_it.ts"
+    ],
+    "failures": [
+      "f((yield (a < b)), (c > (d)));: ",
+      "f({ x: (a < b), [c > (d)]: 1 });: ",
+      "var { x = (a < b), y, [c > (d)]: z } = o;: ",
+      "f([x = (a < b), y[c > (d)]] = o);: "
+    ]
   }
 ]

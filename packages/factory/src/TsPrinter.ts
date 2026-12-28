@@ -1,5 +1,6 @@
 import type {
   BinaryExpression,
+  BindingElement,
   Block,
   ConditionalExpression,
   Expression,
@@ -11,6 +12,7 @@ import type {
   ModuleBody,
   ModuleDeclaration,
   Node,
+  ObjectLiteralElement,
   SourceFile,
   Statement,
   TypeNode,
@@ -646,7 +648,9 @@ export class TsPrinter {
       case "ObjectLiteralExpression":
         return this.delim(
           "{",
-          node.properties.map((p) => this.emit(p, assignmentTarget)),
+          node.properties.map((_, index) =>
+            this.objectLiteralElement(node.properties, index, assignmentTarget),
+          ),
           "}",
           {
             space: true,
@@ -1614,7 +1618,9 @@ export class TsPrinter {
       case "ObjectBindingPattern":
         return this.delim(
           "{",
-          node.elements.map((e) => this.emit(e)),
+          node.elements.map((_, index) =>
+            this.objectBindingElement(node.elements, index),
+          ),
           "}",
           {
             space: true,
@@ -3063,6 +3069,12 @@ export class TsPrinter {
       result =
         this.expressionPrecedence(expression.whenFalse) >
           ExpressionPrecedence.Comma && this.hasOpenLess(expression.whenFalse);
+    } else if (expression.kind === "YieldExpression") {
+      result =
+        expression.expression !== undefined &&
+        this.expressionPrecedence(expression.expression) >
+          ExpressionPrecedence.Comma &&
+        this.hasOpenLess(expression.expression);
     } else if (expression.kind === "ArrowFunction") {
       result =
         expression.body.kind !== "Block" &&
@@ -3122,11 +3134,138 @@ export class TsPrinter {
                   this.parenthesizedExpression(element.expression),
                 ]),
               )
-            : this.parenthesizedExpression(element);
+            : this.closedLess(element, assignmentTarget);
         }
       }
       return this.expressionForDisallowedComma(element, assignmentTarget);
     });
+  }
+
+  /**
+   * Parenthesize an expression that leaves a `<` open. The default of a
+   * destructuring target takes the parentheses alone, because the grammar
+   * refuses a parenthesized target that carries one.
+   */
+  private closedLess(expression: Expression, assignmentTarget: boolean): Doc {
+    if (assignmentTarget) {
+      if (expression.kind === "PartiallyEmittedExpression")
+        return this.withComments(
+          expression,
+          this.closedLess(expression.expression, assignmentTarget),
+        );
+      if (
+        expression.kind === "BinaryExpression" &&
+        expression.operator === SyntaxKind.EqualsToken
+      )
+        return this.withComments(
+          expression,
+          concat([
+            this.emit(expression.left, true),
+            " = ",
+            this.parenthesizedExpression(expression.right),
+          ]),
+        );
+    }
+    return this.parenthesizedExpression(expression);
+  }
+
+  /**
+   * Emit one member of an object literal, parenthesizing a value that leaves a
+   * `<` open when a later name closes it.
+   */
+  private objectLiteralElement(
+    properties: readonly ObjectLiteralElement[],
+    index: number,
+    assignmentTarget: boolean,
+  ): Doc {
+    const property: ObjectLiteralElement = properties[index]!;
+    const value: Expression | undefined =
+      property.kind === "PropertyAssignment"
+        ? property.initializer
+        : property.kind === "ShorthandPropertyAssignment"
+          ? property.objectAssignmentInitializer
+          : property.kind === "SpreadAssignment"
+            ? property.expression
+            : undefined;
+    if (
+      value === undefined ||
+      !this.hasOpenLess(value) ||
+      !this.laterNameClosesTypeList(properties, index)
+    )
+      return this.emit(property, assignmentTarget);
+    return this.withComments(
+      property,
+      concat([
+        property.kind === "PropertyAssignment"
+          ? concat([this.emit(property.name), ": "])
+          : property.kind === "ShorthandPropertyAssignment"
+            ? concat([this.emit(property.name), " = "])
+            : "...",
+        this.closedLess(value, assignmentTarget),
+      ]),
+    );
+  }
+
+  /** The same for one element of an object binding pattern. */
+  private objectBindingElement(
+    elements: readonly BindingElement[],
+    index: number,
+  ): Doc {
+    const element: BindingElement = elements[index]!;
+    return element.initializer !== undefined &&
+      this.hasOpenLess(element.initializer) &&
+      this.laterNameClosesTypeList(elements, index)
+      ? this.withComments(
+          element,
+          concat([
+            element.propertyName
+              ? concat([this.emit(element.propertyName), ": "])
+              : "",
+            this.emit(element.name),
+            " = ",
+            this.parenthesizedExpression(element.initializer),
+          ]),
+        )
+      : this.emit(element);
+  }
+
+  /**
+   * Whether a computed name after `index` closes a type list that a `<` before
+   * it opened.
+   *
+   * TypeScript reads `{ x: a < b, [c > (d)]: 1 }` as the call `a<b, [c>(d)`,
+   * because its type parser recovers from the missing `]`. Only shorthand names
+   * can stand between, since any other member holds a token that ends the
+   * list.
+   */
+  private laterNameClosesTypeList(
+    members: readonly (ObjectLiteralElement | BindingElement)[],
+    index: number,
+  ): boolean {
+    for (let next: number = index + 1; next < members.length; ++next) {
+      const member = members[next]!;
+      if (
+        member.kind === "ShorthandPropertyAssignment"
+          ? member.objectAssignmentInitializer === undefined
+          : member.kind === "BindingElement" &&
+            member.propertyName === undefined &&
+            member.initializer === undefined &&
+            member.dotDotDotToken === undefined &&
+            member.name.kind === "Identifier"
+      )
+        continue;
+      const name: Node | undefined =
+        member.kind === "BindingElement"
+          ? member.propertyName
+          : member.kind === "SpreadAssignment"
+            ? undefined
+            : member.name;
+      return (
+        name?.kind === "ComputedPropertyName" &&
+        this.containsClosingOpener(name)
+      );
+    }
+    return false;
   }
 
   /**
