@@ -61,6 +61,35 @@ defaults:
     shell: bash
 
 jobs:
+  # Runs the formatters of package.json and prints what they change, so that the
+  # text can be applied by hand. It goes away with this workflow.
+  format:
+    name: format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      # gofmt comes with Go, and gen:flags reads the native options through it.
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run format
+      # A formatter that fails on one file has written the others.
+      - name: Print the changes
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code
   reproduce:
     name: reproductions (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
