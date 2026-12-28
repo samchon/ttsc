@@ -333,7 +333,9 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     args := []string{"--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects"}
 
     var stdout, stderr bytes.Buffer
-    status := fixtureProcess.checkProject(append([]string{"--tsconfig", filepath.Join(app, "tsconfig.json")}, args...), &stdout, &stderr, suppliedPackages(), nil)
+    status := fixtureProcess.checkProject(append([]string{
+      "--tsconfig", filepath.Join(app, "tsconfig.json"), "--check-observations-json", filepath.Join(root, "check.json"),
+    }, args...), &stdout, &stderr, suppliedPackages(), nil)
     warnsOnce("one check", status, stderr.String())
 
     opts, err := parseFixtureFlags("check-serve", args, nil, nil)
