@@ -1,5 +1,19 @@
 {
-  "typescript": {},
+  "typescript": {
+    "packages/banner": 4,
+    "packages/evidence": 1,
+    "packages/factory": 12,
+    "packages/graph": 117,
+    "packages/lint": 50,
+    "packages/metro": 2,
+    "packages/paths": 0,
+    "packages/playground": 547,
+    "packages/strip": 4,
+    "packages/ttsc": 998,
+    "packages/unplugin": 90,
+    "packages/vscode": 16,
+    "packages/wasm": 8
+  },
   "go": {
     "packages/banner/driver": 0,
     "packages/banner/plugin": 1,
