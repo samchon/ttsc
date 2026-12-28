@@ -22,8 +22,9 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  *    the imported `TS2322` once without `[no-var]` or `TS7006`.
  * 2. Fix the imported `TS2322`, then disable each sibling's `no-debugger` via its
  *    own `lint.config.ts`, reusing the single resident Program throughout.
- * 3. Break a sibling's config while the consumer has a type error; require both
- *    reports from the resident host and no recovery check, then repair them.
+ * 3. Give the consumer a type error, break a sibling's config, then change the
+ *    type error. Require both reports from the resident host after each of the
+ *    last two, one reply for each step and no recovery check. Repair them.
  * 4. Remove the packages from the workspace manifest (falling back to the
  *    consumer's `no-var`), then restore them.
  *
@@ -195,18 +196,34 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     assert.equal(linkedReplies[0]!.reused, true, raw);
 
     // The host reports its finished type check beside the config error, so no
-    // second compiler checks the Program again (#2136).
-    const broken = await cycle(() => {
-      write("src/broken.ts", 'export const broken: number = "wrong";\n');
-      write("packages/fixture-link/lint.config.ts", "export default {\n");
-    });
-    assert.match(broken, /\[ttsc\] watch build failed/, broken);
-    assert.equal(broken.match(/TS2322/g)?.length, 1, broken);
+    // second compiler checks the Program again (#2136). Each step writes one
+    // file: the events of two writes can be heard so far apart that each starts
+    // a build of its own.
+    const failsOnce = (output: string): void => {
+      assert.match(output, /\[ttsc\] watch build failed/, output);
+      assert.equal(output.match(/TS2322/g)?.length, 1, output);
+      assert.doesNotMatch(raw, /\[ttsc:debug\] recovery check/, raw);
+      const answered = replies(raw);
+      assert.equal(answered.length, 1, raw);
+      assert.equal(answered[0]!.pid, residentPid, raw);
+    };
+    failsOnce(
+      await cycle(() =>
+        write("src/broken.ts", 'export const broken: number = "wrong";\n'),
+      ),
+    );
+    const broken = await cycle(() =>
+      write("packages/fixture-link/lint.config.ts", "export default {\n"),
+    );
+    failsOnce(broken);
     assert.match(broken, /fixture-link[/\\]lint\.config\.ts/, broken);
-    assert.doesNotMatch(raw, /\[ttsc:debug\] recovery check/, raw);
-    const brokenReplies = replies(raw);
-    assert.equal(brokenReplies.length, 1, raw);
-    assert.equal(brokenReplies[0]!.pid, residentPid, raw);
+    // The changed source is checked while the config is still broken.
+    const edited = await cycle(() =>
+      write("src/broken.ts", "export const broken: string = 1;\n"),
+    );
+    failsOnce(edited);
+    assert.match(edited, /'number' is not assignable to type 'string'/, edited);
+    assert.match(edited, /fixture-link[/\\]lint\.config\.ts/, edited);
 
     const repaired = await cycle(() => {
       fs.rmSync(path.join(root, "src", "broken.ts"));
