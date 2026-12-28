@@ -127,6 +127,17 @@
     ]
   },
   {
+    "issue": 3916,
+    "tests": [
+      "tests/test-ttsc/src/features/source-plugin/test_witnessed_load_answers_hold_no_value_of_a_variable.ts"
+    ],
+    "with": [
+      "tests/utils/src/internal/environmentDigest.ts",
+      "tests/utils/src/internal/filesHolding.ts"
+    ],
+    "failures": ["a published answer: value"]
+  },
+  {
     "issue": 3986,
     "tests": [
       "tests/test-ttsc/src/features/source-plugin/test_inspectpluginbuildlock_ends_only_an_owner_proven_dead.ts",

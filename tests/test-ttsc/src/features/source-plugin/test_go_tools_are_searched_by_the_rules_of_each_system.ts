@@ -4,6 +4,7 @@ import { GoEnvironmentReading } from "../../../../../packages/ttsc/src/plugin/in
 import { GoToolResolution } from "../../../../../packages/ttsc/src/plugin/internal/source/GoToolResolution";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { goToolchainCandidates } from "../../../../../packages/ttsc/src/plugin/internal/source/goToolchainCandidates";
+import { environmentDigest } from "../../../../utils/src/internal/environmentDigest";
 
 /**
  * Verifies the places a Go tool, a toolchain version and the Go settings file
@@ -100,7 +101,7 @@ export function test_go_tools_are_searched_by_the_rules_of_each_system(): void {
       platform,
     });
   }
-  assert.deepEqual([...witness.values()], ['[""]']);
+  assert.deepEqual([...witness.values()], [environmentDigest("")]);
 
   // 2. A native program precedes every wrapper, wherever each one lies.
   for (const [binary, PATHEXT, files, location, wrapper] of [

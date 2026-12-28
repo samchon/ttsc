@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { EnvironmentInputDigests } from "../../../compiler/internal/input/EnvironmentInputDigests";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import { GoToolRuns } from "./GoToolRuns";
@@ -417,12 +418,16 @@ export namespace PluginBuildEnvironmentWitness {
    * value can reveal an ABA interval hidden by initial/final snapshots; a value
    * never observed here is not detected by this record.
    *
-   * @evidence contracts/common.md#principled-implementation First observed native lookup inputs remain paired with the digest and are compared with current host inputs before publication and reuse.
-   * @evidence contracts/common.md#clear-and-simple-design Disjoint environment keys share the existing caller-owned witness and validation boundary.
+   * The plugin cache stores these records, so the record holds a digest of the
+   * value (samchon/ttsc#3916). A stored row that holds a plain value matches no
+   * digest, and the answer of the next reading replaces its file.
+   *
+   * @evidence contracts/common.md#principled-implementation First observed native lookup inputs remain paired with the digest and are compared with current host inputs before publication and reuse. The digest of an unset variable differs from the one of an empty value.
+   * @evidence contracts/common.md#clear-and-simple-design Disjoint environment keys share the existing caller-owned witness and validation boundary. `EnvironmentInputDigests` owns the stored form of a value.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual observed variables qualify native selection without writing the parent's shared environment or inventing a tool identity.
    * @evidence contracts/common.md#meaningful-documentation The prose distinguishes lookup-time authority from request and final snapshots.
    * @evidence contracts/portability.md#os-neutral-implementation Native executable selection supplies the variable value it observed; holds uses lowercase-name matching on Windows and direct name lookup elsewhere, without writing host variables.
-   * @evidence contracts/performance.md#efficient-algorithms Name qualification/map indexing and JSON serialization process supplied name/value bytes on every observation, including repeats. Equal observations keep the first value; a different value sets the refusal sentinel, with no native subprocess or file-content read here.
+   * @evidence contracts/performance.md#efficient-algorithms Name qualification/map indexing and one hash process supplied name/value bytes on every observation, including repeats. Equal observations keep the first value; a different value sets the refusal sentinel, with no native subprocess or file-content read here.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated equal observations reuse the first signature; a different observation refuses the complete reading.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns and releases the record; this operation retains no process or environment handle.
    */
@@ -433,7 +438,7 @@ export namespace PluginBuildEnvironmentWitness {
   ): void {
     if (witness === undefined) return;
     const key = ENVIRONMENT_PREFIX + name;
-    const recorded = JSON.stringify([value ?? null]);
+    const recorded = EnvironmentInputDigests.digest(value ?? null);
     if (witness.has(key) && witness.get(key) !== recorded)
       witness.set(key, UNWITNESSABLE);
     else if (!witness.has(key)) witness.set(key, recorded);
@@ -921,7 +926,7 @@ export namespace PluginBuildEnvironmentWitness {
     if (file.startsWith(ENVIRONMENT_PREFIX)) {
       const name = file.slice(ENVIRONMENT_PREFIX.length);
       const value = (read ?? environmentReader(process))(name);
-      return JSON.stringify([value ?? null]);
+      return EnvironmentInputDigests.digest(value ?? null);
     }
     if (file.startsWith(LINK_PREFIX))
       return linkSignature(file.slice(LINK_PREFIX.length));
