@@ -5,9 +5,13 @@ import (
   "net/http"
   "net/http/httptest"
   "net/url"
+  "os"
+  "path/filepath"
   "strings"
   "sync/atomic"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
 // TestPreparePolicies verifies the limits a preparation enforces on its
@@ -17,6 +21,10 @@ import (
 //  2. Follow each kind of redirect, through the client and as a value.
 //  3. Take the storage totals to each limit and one byte past it.
 //  4. Declare one body or one byte more than the pack holds.
+//  5. Serve bytes that are longer than the declared pack or no ZIP, and declare
+//     a body the pack does not hold.
+//  6. Prepare without a staging folder of the overlay, and repair a pack whose
+//     body belongs to two actions.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs the production preparation against loopback servers that count what reaches them.
 // @evidence contracts/testing.md#independent-expectations Eight packs, five requests, 8 GiB admitted and 5 GiB in preparation are written out as literals.
@@ -129,5 +137,63 @@ func TestPreparePolicies(t *testing.T) {
   declared.FileCount = 2
   if admittedPack(store, declared, counted.manifest.Actions) {
     t.Error("a pack that declares another body is admitted")
+  }
+
+  for name, row := range map[string]struct {
+    change   func(*packageartifacts.Manifest)
+    reason   string
+    requests int
+  }{
+    "address": {func(manifest *packageartifacts.Manifest) { manifest.Packs[0].URL = "http://127.0.0.1\x7f/" }, "invalid artifact pack URL", 0},
+    "longer":  {func(manifest *packageartifacts.Manifest) { manifest.Packs[0].Length-- }, "exceeds compressed byte limit", 1},
+    "body":    {func(manifest *packageartifacts.Manifest) { manifest.Actions[0].OutputID = strings.Repeat("0", 64) }, "contains an unexpected body", 1},
+    "no ZIP": {func(manifest *packageartifacts.Manifest) {
+      server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("no archive")) }))
+      t.Cleanup(server.Close)
+      pack := &manifest.Packs[0]
+      pack.URL, pack.SHA256, pack.Length = server.URL, digestBytes([]byte("no archive")), int64(len("no archive"))
+    }, "is not a ZIP", 1},
+  } {
+    changed := newPackFixture(t, "archive")
+    row.change(&changed.manifest)
+    store := changed.open(t, t.TempDir())
+    receipt, err := preparePacks(ctx, store, changed.manifest, []string{"base"})
+    if err == nil || !strings.Contains(err.Error(), row.reason) || receipt.Requests != row.requests || receipt.DownloadedPacks != 0 {
+      t.Errorf("%s: %+v %v", name, receipt, err)
+    }
+    if packs, err := os.ReadDir(filepath.Join(store.path, "base", "packs")); err != nil || len(packs) != 0 {
+      t.Errorf("%s: a refused pack left %v: %v", name, packs, err)
+    }
+  }
+
+  shared := newPackFixture(t, "archive")
+  other := shared.manifest.Actions[0]
+  other.ActionID = strings.Repeat("e", 64)
+  foreign := other
+  foreign.ActionID, foreign.OutputID, foreign.Pack = strings.Repeat("d", 64), strings.Repeat("0", 64), "foreign"
+  shared.manifest.Actions = append(shared.manifest.Actions, other, foreign)
+  repaired := shared.open(t, t.TempDir())
+  if err := repaired.root.Remove("overlay/staging"); err != nil {
+    t.Fatal(err)
+  }
+  for _, damage := range []bool{true, false} {
+    if _, err := preparePacks(ctx, repaired, shared.manifest, []string{"base"}); err != nil {
+      t.Fatal(err)
+    }
+    if damage {
+      if err := repaired.root.Remove("base/packs/base-" + shared.manifest.Packs[0].SHA256 + "/bodies/" + shared.outputs[0]); err != nil {
+        t.Fatal(err)
+      }
+    }
+  }
+  if shared.requests.Load() != 2 {
+    t.Errorf("a preparation and a repair sent %d requests", shared.requests.Load())
+  }
+  for _, action := range []string{shared.actions[0], other.ActionID} {
+    if _, location, found, err := repaired.get(action); err != nil || !found {
+      t.Errorf("action %s after the repair: %v %v", action[:1], found, err)
+    } else if body, err := os.ReadFile(location); err != nil || string(body) != "archive" {
+      t.Errorf("action %s holds %q: %v", action[:1], body, err)
+    }
   }
 }

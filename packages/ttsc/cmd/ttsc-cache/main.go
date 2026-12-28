@@ -66,9 +66,7 @@ func run(arguments []string, input io.Reader, output io.Writer) error {
   packName := flags.String("pack-name", "", "safe transport pack name")
   outputDir := flags.String("out", "", "publisher output directory")
   receiptName := flags.String("receipt-name", "", "optional local per-build usage receipt ID")
-  if err := flags.Parse(arguments); err != nil {
-    return err
-  }
+  flags.Parse(arguments)
   if *merge {
     if *plan == "" || *rootPath != "" || *manifestPath != "" || *manifestDigest != "" || *prepare || *packNames != "" || *tupleMode || *goBinary != "" || *seal || *verify || *actionGraph != "" || *packageReceipts != "" || *release != "" || *sourceCommit != "" || *packURLBase != "" || *packName != "" || *outputDir != "" || *receiptName != "" {
       return errors.New("supply only -merge and -plan for release union")

@@ -21,6 +21,8 @@ import (
 // 2. Read every response and compare IDs, capabilities, paths and body metadata.
 // 3. Break headers, base64 and framing with matching and mismatched digests. Reopen the store and require the earlier hit. Check that lookup errors leave the receipt consistent.
 // 4. Break the response of a hit, and require its error and the same hit afterwards.
+// 5. Break the startup and the closing response.
+// 6. Close with storage that cannot be counted, and with receipts that cannot be written.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the production protocol loop against an actual temporary store, parses its public JSON responses, reads the post-close local usage receipt and reopens the store after a failure.
 // @evidence contracts/testing.md#independent-expectations The cacheprog Request and Response fields, identical in Go 1.26 and 1.27, the extra request separator, and SHA-256 of literal bytes define expected framing and identities.
@@ -287,6 +289,49 @@ func TestCacheProtocol(t *testing.T) {
     })
     if err := fail(t, strings.NewReader(requestLine(2, "get", action, nil, 0)), destination); !errors.Is(err, broken) {
       t.Fatalf("a broken response returned %v", err)
+    }
+  })
+  for name, last := range map[string]int{"startup": 1, "closing": 2} {
+    t.Run(name, func(t *testing.T) {
+      broken, answers := errors.New("client response pipe closed"), 0
+      destination := writeFunc(func(value []byte) (int, error) {
+        if answers++; answers == last {
+          return 0, broken
+        }
+        return len(value), nil
+      })
+      if err := fail(t, strings.NewReader(requestLine(1, "close", nil, nil, 0)), destination); !errors.Is(err, broken) || answers != last {
+        t.Fatalf("a broken response returned %v after %d answers", err, answers)
+      }
+    })
+  }
+  t.Run("receipt", func(t *testing.T) {
+    // A build never fails for its diagnostics.
+    caseStore, err := openArtifactStore(root, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    defer caseStore.close()
+    caseStore.receiptName, caseStore.maxEntries = strings.Repeat("c", 32), 0
+    closing := func() {
+      t.Helper()
+      var output bytes.Buffer
+      if err := serve(strings.NewReader(requestLine(1, "close", nil, nil, 0)), &output, caseStore); err != nil || !strings.Contains(output.String(), `{"ID":1}`) {
+        t.Fatalf("a close was answered %q: %v", output.String(), err)
+      }
+    }
+    closing()
+    written := filepath.Join(caseStore.path, "receipts", caseStore.receiptName)
+    var usage usageReceipt
+    if raw, err := os.ReadFile(written); err != nil || json.Unmarshal(raw, &usage) != nil || usage.Storage != nil {
+      t.Fatalf("a receipt without storage totals: %s %v", raw, err)
+    }
+    if err := os.RemoveAll(filepath.Dir(written)); err != nil {
+      t.Fatal(err)
+    }
+    closing()
+    if _, err := os.Stat(written); !os.IsNotExist(err) {
+      t.Fatalf("a receipt was written without its folder: %v", err)
     }
   })
 }
