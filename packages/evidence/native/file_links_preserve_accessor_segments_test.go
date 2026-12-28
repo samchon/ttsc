@@ -20,7 +20,8 @@ import "testing"
  */
 func TestFileLinksPreserveAccessorSegments(t *testing.T) {
   assertSatisfied(t, runIndexRule, map[string]string{
-    "src/a # b.ts":   `export class Service { run(): void {} static "prototype.run"(): void {} static "a/b" = 1; }`,
+    // Equal messages are joined, so members with one display name need lines of their own.
+    "src/a # b.ts":   "export class Service {\n  run(): void {}\n  static \"prototype.run\"(): void {}\n  static \"a/b\" = 1;\n}\n",
     "docs/review.md": "## Review\n<!--\n@link ../src/a%20%23%20b.ts#Service.prototype.run Checks instance behavior.\n@link ..\\src\\a%20%23%20b.ts#Service[\"prototype.run\"] Checks the static literal.\n@link ../src/a%20%23%20b.ts#Service[\"a/b\"] Checks the literal field.\n-->\n",
   }, `{"claims":[{"type":"markdown","files":["docs/review.md"],"symbol":"h2","reference":{"type":"typescript","files":["src/**"],"symbol":["function","property"]}}]}`,
     owedUnit{"TypeScript function", "Service.prototype.run"},

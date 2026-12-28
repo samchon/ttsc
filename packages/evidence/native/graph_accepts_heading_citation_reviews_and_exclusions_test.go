@@ -86,5 +86,5 @@ export function applyCoupons(coupons: readonly string[]): readonly string[] {
     t.Fatalf("each claim must report once, got:\n%s", strings.Join(bare, "\n"))
   }
   assertProblemContains(t, bare, "Missing acknowledgement for 'docs/requirements.md#coupon-stacking' (Markdown H2 '")
-  assertProblemContains(t, bare, "has not acknowledged 2 of 2 checklist item(s): 'docs/principles.md#show', 'docs/principles.md#pace'.")
+  assertProblemContains(t, bare, "has not acknowledged 2 of 2 checklist item(s): 'docs/principles.md#pace', 'docs/principles.md#show'.")
 }
