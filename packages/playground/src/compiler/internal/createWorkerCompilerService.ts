@@ -27,6 +27,7 @@ import { installDependenciesIntoMemFS } from "../installDependenciesIntoMemFS";
 import { mapDiagnostic } from "../mapDiagnostic";
 import { normalizeError } from "../normalizeError";
 import { pickEmittedJS } from "../pickEmittedJS";
+import { describeError } from "./describeError";
 import { isSameVirtualPath } from "./isSameVirtualPath";
 import { joinUnder } from "./joinUnder";
 import { parseLintDiagnostics } from "./parseLintDiagnostics";
@@ -291,7 +292,7 @@ export function createWorkerCompilerService(
         output: "ts",
       });
     } catch (error) {
-      return { ok: false, result: operationError(messageOf(error)) };
+      return { ok: false, result: operationError(describeError(error)) };
     }
     if (raw.code !== 0) {
       const diagnostics = (
@@ -415,7 +416,7 @@ export function createWorkerCompilerService(
         tsconfig: tsconfigPath,
       });
     } catch (error) {
-      return { diagnostics: [pluginFailureDiagnostic(messageOf(error))] };
+      return { diagnostics: [pluginFailureDiagnostic(describeError(error))] };
     }
     const diagnostics = parseLintDiagnostics(raw.stderr, source, (file) =>
       isSameVirtualPath(joinUnder(workDir, file), entryPath),
@@ -483,18 +484,6 @@ function pluginFailureMessage(
     raw.stdout.trim() ||
     `ttsc: ${name} ${verb} plugin failed (exit code ${raw.code})`
   );
-}
-
-/** Message of a rejected plugin call. */
-function messageOf(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (
-    error &&
-    typeof error === "object" &&
-    "message" in (error as Record<string, unknown>)
-  )
-    return String((error as { message: unknown }).message);
-  return String(error);
 }
 
 /**

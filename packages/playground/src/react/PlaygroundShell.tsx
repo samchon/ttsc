@@ -6,6 +6,7 @@ import {
 } from "lz-string";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { describeError } from "../compiler/internal/describeError";
 import { normalizeError } from "../compiler/normalizeError";
 import { BUILT_IN_PLAYGROUND_PACKAGES } from "../npm/BUILT_IN_PLAYGROUND_PACKAGES";
 import { collectExternalPackageNames } from "../npm/collectExternalPackageNames";
@@ -412,7 +413,7 @@ export function PlaygroundShell({
               packageName: requested[0],
               completed: 0,
               total: requested.length,
-              message: describeUnknownError(error),
+              message: describeError(error),
             });
             const progressTimer = window.setTimeout(() => {
               if (
@@ -692,17 +693,12 @@ export function PlaygroundShell({
       // Host-level exceptions (worker transport blip, wasm rejection)
       // surface as a synthetic diagnostic so the diagnostics strip
       // doesn't say "0 errors" while the result pane shows an error.
-      const message =
-        typeof result.value === "string"
-          ? result.value
-          : (((result.value as { message?: string })?.message ??
-              "ttsc: unexpected error") as string);
       fromCompile.push({
         line: 1,
         column: 1,
         length: 1,
         severity: "error",
-        message,
+        message: describeError(result.value),
         code: "TTSC_RUNTIME",
       });
     }
@@ -744,15 +740,7 @@ export function PlaygroundShell({
         <span className="text-red-400 text-3xl">⚠</span>
         <h1 className="text-lg font-mono">Playground failed to boot.</h1>
         <pre className="max-w-xl whitespace-pre-wrap break-words font-mono text-[12px] text-slate-500">
-          {(() => {
-            const e = bootError;
-            if (e instanceof Error) return `${e.name}: ${e.message}`;
-            try {
-              return JSON.stringify(e, null, 2);
-            } catch {
-              return String(e);
-            }
-          })()}
+          {describeError(bootError)}
         </pre>
         <button
           onClick={() => {
@@ -961,15 +949,6 @@ export function PlaygroundShell({
 
 function defaultResultCaption(_options: ITransformOptions): string {
   return "dist/playground.js";
-}
-
-function describeUnknownError(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
 }
 
 function wait(ms: number): Promise<void> {
