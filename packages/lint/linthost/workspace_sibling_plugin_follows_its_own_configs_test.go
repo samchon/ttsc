@@ -14,11 +14,12 @@ import (
 //
 //  1. Write one package per row with a tsconfig and the files it needs.
 //  2. Resolve the entry. Its configFile names the config that declared it.
-//  3. Require an error for a cycle, an unknown key and a broken manifest.
+//  3. Require an error for a cycle, an unknown key, a broken manifest and a path
+//     that cannot be looked up. A package without an answer would pass unlinted.
 //
 // @evidence contracts/testing.md#behavioral-verification The resolver reads real files and returns the entry the sibling's rules load from.
 // @evidence contracts/testing.md#independent-expectations Each declaration carries its own configFile, so the answer names the config that won.
-// @evidence contracts/testing.md#distinguishing-cases A base reached twice differs from a cycle, a later base from an earlier one, an own empty list from none, and a transform that belongs to the lint package from one that does not.
+// @evidence contracts/testing.md#distinguishing-cases A base reached twice differs from a cycle, a later base from an earlier one, an own empty list from none, and a transform that belongs to the lint package from one that does not. A name with a NUL is an invalid argument on every system, while the missing manifests are absent.
 // @evidence contracts/testing.md#execution-ownership Resolution alone runs in process. Linting a sibling belongs to the workspace check cases.
 func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
   runBesideOthers(t)
@@ -128,6 +129,14 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
       "tool/package.json": `{"name":"other"}`,
       "tool/index.js":     "",
     }},
+    {name: "a file of a package with a broken manifest", fail: "parse ", files: map[string]string{
+      "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool/index.js"}]}}`,
+      "tool/package.json": `{`,
+      "tool/index.js":     "",
+    }},
+    {name: "a path that no system looks up", fail: "read ", files: map[string]string{
+      "tsconfig.json": `{"compilerOptions":{"plugins":[{"transform":"./tool\u0000"}]}}`,
+    }},
   } {
     directory := filepath.Join(t.TempDir(), "package")
     for name, content := range row.files {
@@ -154,5 +163,10 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     if got != row.want {
       t.Errorf("%s: entry = %s, want %s", row.name, got, row.want)
     }
+  }
+
+  // The package of a sibling is asked for by its folder alone.
+  if declares, err := packageManifestDeclaresLint("no\x00folder", newConsultedWorkspaceInputs(nil)); declares || err == nil {
+    t.Errorf("a folder that no system looks up: declares %t with %v, want an error", declares, err)
   }
 }

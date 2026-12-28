@@ -543,7 +543,11 @@ func resolveSiblingLintPlugin(
     if !ok || strings.TrimSpace(transform) == "" {
       continue
     }
-    if !isLintPluginTransform(transform, item.baseDir, consulted) {
+    lints, err := isLintPluginTransform(transform, item.baseDir, consulted)
+    if err != nil {
+      return nil, false, err
+    }
+    if !lints {
       continue
     }
     if enabled, ok := item.config["enabled"].(bool); ok && !enabled {
@@ -589,14 +593,17 @@ func validateSiblingLintPluginEntry(entry map[string]any) error {
   return nil
 }
 
-func isLintPluginTransform(transform, baseDir string, consulted *consultedWorkspaceInputs) bool {
+// isLintPluginTransform reports whether a transform names @ttsc/lint, by its
+// package or by a path into it. A package that cannot be read is an error, since
+// the sibling would otherwise pass without its rules.
+func isLintPluginTransform(transform, baseDir string, consulted *consultedWorkspaceInputs) (bool, error) {
   normalized := strings.ReplaceAll(strings.TrimSpace(transform), "\\", "/")
   if normalized == "@ttsc/lint" || strings.HasPrefix(normalized, "@ttsc/lint/") {
-    return true
+    return true, nil
   }
   if !filepath.IsAbs(transform) && normalized != "." && normalized != ".." &&
     !strings.HasPrefix(normalized, "./") && !strings.HasPrefix(normalized, "../") {
-    return false
+    return false, nil
   }
   resolved := transform
   if !filepath.IsAbs(resolved) {
@@ -604,29 +611,44 @@ func isLintPluginTransform(transform, baseDir string, consulted *consultedWorksp
   }
   resolved = filepath.Clean(resolved)
   start := resolved
-  if info, err := consulted.Stat(resolved); err != nil || !info.IsDir() {
+  if info, err := consulted.Stat(resolved); err != nil && !absentInput(err) {
+    return false, fmt.Errorf("@ttsc/lint: read %s: %w", resolved, err)
+  } else if err != nil || !info.IsDir() {
     start = filepath.Dir(resolved)
   }
   for dir := start; ; dir = filepath.Dir(dir) {
-    pkgPath := filepath.Join(dir, "package.json")
-    info, err := consulted.Stat(pkgPath)
-    if err == nil && info.Mode().IsRegular() {
-      data, readErr := consulted.ReadFile(pkgPath)
-      if readErr != nil {
-        return false
-      }
-      var manifest struct {
-        Name string `json:"name"`
-      }
-      if packagemanifest.Unmarshal(data, &manifest) == nil {
-        return manifest.Name == "@ttsc/lint"
-      }
-      return false
+    var manifest struct {
+      Name string `json:"name"`
+    }
+    found, err := readSiblingManifest(filepath.Join(dir, "package.json"), packagemanifest.Unmarshal, &manifest, consulted)
+    if err != nil || found {
+      return manifest.Name == "@ttsc/lint", err
     }
     if dir == filepath.Dir(dir) {
-      return false
+      return false, nil
     }
   }
+}
+
+// readSiblingManifest decodes the manifest at path into manifest. It reports
+// false when no file stands there, and an error when that cannot be told or the
+// file has no answer.
+func readSiblingManifest(path string, unmarshal func([]byte, any) error, manifest any, consulted *consultedWorkspaceInputs) (bool, error) {
+  info, err := consulted.Stat(path)
+  if err != nil && !absentInput(err) {
+    return false, fmt.Errorf("@ttsc/lint: read %s: %w", path, err)
+  }
+  if err != nil || !info.Mode().IsRegular() {
+    return false, nil
+  }
+  data, err := consulted.ReadFile(path)
+  if err != nil {
+    return false, fmt.Errorf("@ttsc/lint: read %s: %w", path, err)
+  }
+  if err := unmarshal(data, manifest); err != nil {
+    return false, fmt.Errorf("@ttsc/lint: parse %s: %w", path, err)
+  }
+  return true, nil
 }
 
 type siblingPackageManifest struct {
@@ -659,20 +681,11 @@ func packageManifestDeclaresLint(pkgDir string, consulted *consultedWorkspaceInp
     {name: "package.json", unmarshal: packagemanifest.Unmarshal},
     {name: "package.yaml", unmarshal: yaml.Unmarshal},
   } {
-    manifestPath := filepath.Join(dir, candidate.name)
-    info, err := consulted.Stat(manifestPath)
-    if err != nil || !info.Mode().IsRegular() {
-      continue
-    }
-    data, readErr := consulted.ReadFile(manifestPath)
-    if readErr != nil {
-      return false, fmt.Errorf("@ttsc/lint: read %s: %w", manifestPath, readErr)
-    }
     var manifest siblingPackageManifest
-    if err := candidate.unmarshal(data, &manifest); err != nil {
-      return false, fmt.Errorf("@ttsc/lint: parse %s: %w", manifestPath, err)
+    found, err := readSiblingManifest(filepath.Join(dir, candidate.name), candidate.unmarshal, &manifest, consulted)
+    if err != nil || found {
+      return manifest.declaresLint(), err
     }
-    return manifest.declaresLint(), nil
   }
   return false, nil
 }

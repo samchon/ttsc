@@ -41,8 +41,11 @@ func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs, 
   logicalDir := filepath.Dir(config)
   configDir := realProjectPath(logicalDir)
   if logicalDir != configDir {
-    root, manifest := findWorkspaceManifest(logicalDir, inputs)
-    if manifest != nil && !workspaceContainsFile(root, configDir) {
+    root, manifest, err := findWorkspaceManifest(logicalDir, inputs)
+    if err != nil {
+      return nil, err
+    }
+    if root != "" && !workspaceContainsFile(root, configDir) {
       projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs, cache)
       if err != nil {
         return nil, err
@@ -56,12 +59,12 @@ func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs, 
       }
     }
   }
-  root, manifest := findWorkspaceManifest(configDir, inputs)
+  root, manifest, err := findWorkspaceManifest(configDir, inputs)
+  if err != nil {
+    return nil, err
+  }
   if root == "" {
     return &workspaceProjects{}, nil
-  }
-  if manifest == nil {
-    return nil, nil
   }
   projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs, cache)
   if projects != nil {
@@ -70,20 +73,22 @@ func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs, 
   return projects, err
 }
 
-// findWorkspaceManifest keeps an unreadable nearest manifest distinct from an
-// absent workspace. Only absence permits installed-source filtering without
-// workspace metadata.
-func findWorkspaceManifest(dir string, inputs *consultedWorkspaceInputs) (string, []byte) {
+// findWorkspaceManifest returns the root and the manifest of the nearest
+// workspace, or no root without one. A manifest that cannot be read is an error:
+// without the packages it lists, the sources of another project would be linted
+// with the rules of this one.
+func findWorkspaceManifest(dir string, inputs *consultedWorkspaceInputs) (string, []byte, error) {
   for ; ; dir = filepath.Dir(dir) {
-    manifest, err := inputs.ReadFile(filepath.Join(dir, "pnpm-workspace.yaml"))
+    path := filepath.Join(dir, "pnpm-workspace.yaml")
+    manifest, err := inputs.ReadFile(path)
     if err == nil {
-      return realProjectPath(dir), manifest
+      return realProjectPath(dir), manifest, nil
     }
     if !absentInput(err) {
-      return dir, nil
+      return "", nil, fmt.Errorf("@ttsc/lint: read %s: %w", path, err)
     }
     if dir == filepath.Dir(dir) {
-      return "", nil
+      return "", nil, nil
     }
   }
 }
