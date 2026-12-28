@@ -96,6 +96,14 @@ func TestReactRefreshReadsEveryKindOfExport(t *testing.T) {
     {"/virtual/main.js", "", "import R from 'react'; " + plain, "", nil},
     {"/virtual/main.js", `{"checkJS":true}`, "import R from 'react'; " + plain, reactRefreshNamedExportMessage, []string{"a"}},
     {"/virtual/main.js", `{"checkJS":true}`, "import R from 'preact'; " + plain, "", nil},
+    // The compiler reads an extension in any case. The words before it are names.
+    {"/virtual/App.TSX", "", plain, reactRefreshNamedExportMessage, []string{"a"}},
+    {"/virtual/App.JSX", "", plain, reactRefreshNamedExportMessage, []string{"a"}},
+    {"/virtual/App.test.TSX", "", plain, "", nil},
+    {"/virtual/App.TS", "", plain, "", nil},
+    {"/virtual/App.JS", "", "import R from 'react'; " + plain, "", nil},
+    {"/virtual/App.JS", `{"checkJS":true}`, "import R from 'react'; " + plain, reactRefreshNamedExportMessage, []string{"a"}},
+    {"/virtual/App.JS", `{"checkJS":true}`, "import R from 'preact'; " + plain, "", nil},
     // The option adds `.js` files, as its page states. Upstream makes it take
     // the `.tsx` files without a React import away.
     {main, `{"checkJS":true}`, plain, reactRefreshNamedExportMessage, []string{"a"}},

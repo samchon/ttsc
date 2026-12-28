@@ -2,6 +2,7 @@ package linthost
 
 import (
   "encoding/json"
+  "path"
   "slices"
   "strings"
 
@@ -118,13 +119,13 @@ func shouldScanReactRefreshFile(fileName string, checkJS bool) bool {
     strings.Contains(fileName, ".stories.") {
     return false
   }
-  return strings.HasSuffix(fileName, ".tsx") ||
-    strings.HasSuffix(fileName, ".jsx") ||
-    (checkJS && strings.HasSuffix(fileName, ".js"))
+  // The compiler reads an extension in any case, `App.TSX` like `App.tsx`.
+  extension := strings.ToLower(path.Ext(fileName))
+  return extension == ".tsx" || extension == ".jsx" || reactRefreshRequiresReactImport(fileName, checkJS)
 }
 
 func reactRefreshRequiresReactImport(fileName string, checkJS bool) bool {
-  return checkJS && strings.HasSuffix(fileName, ".js")
+  return checkJS && strings.ToLower(path.Ext(fileName)) == ".js"
 }
 
 func (s *reactRefreshScan) handleStatement(stmt *shimast.Node) {

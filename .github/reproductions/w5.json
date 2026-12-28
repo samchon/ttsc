@@ -449,5 +449,12 @@
       "react/jsx-no-script-url on \"<a href={('javascript:a')} />;",
       "react/jsx-no-target-blank on \"<a target={('_blank')} href='https://a.b' />;"
     ]
+  },
+  {
+    "issue": 4003,
+    "tests": [
+      "packages/lint/linthost/react_refresh_reads_every_kind_of_export_test.go"
+    ],
+    "failures": ["/virtual/App.TSX", "/virtual/App.JSX", "/virtual/App.JS {\"checkJS\":true} on \"import R from 'react';"]
   }
 ]
