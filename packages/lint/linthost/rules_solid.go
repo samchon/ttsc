@@ -160,21 +160,13 @@ func (s *solidState) collectImport(decl *shimast.ImportDeclaration) {
     return
   }
   s.hasSolid = true
-  if decl.ImportClause == nil {
-    return
-  }
-  bindings := decl.ImportClause.AsImportClause().NamedBindings
-  if bindings == nil {
-    return
-  }
-  if bindings.Kind == shimast.KindNamespaceImport {
-    s.solidNamespaces[identifierText(bindings.Name())] = true
-    return
-  }
-  for _, specNode := range bindings.AsNamedImports().Elements.Nodes {
-    spec := specNode.AsImportSpecifier()
-    if local := identifierText(spec.Name()); local != "" {
-      s.solidImport[local] = cmp.Or(solidImportName(spec.PropertyName), local)
+  names, _ := importedNamesOf(decl)
+  for _, imported := range names {
+    switch imported.node.Kind {
+    case shimast.KindNamespaceImport:
+      s.solidNamespaces[identifierText(imported.local)] = true
+    case shimast.KindImportSpecifier:
+      s.solidImport[identifierText(imported.local)] = imported.name
     }
   }
 }
@@ -192,10 +184,9 @@ func (s *solidState) reportImports(ctx *Context) {
     }
     named := clause.NamedBindings.AsNamedImports()
     for _, specNode := range named.Elements.Nodes {
-      spec := specNode.AsImportSpecifier()
-      imported := cmp.Or(solidImportName(spec.PropertyName), identifierText(spec.Name()))
+      imported := takenName(specNode)
       correct := solidPreferredSource(imported)
-      if clause.IsTypeOnly() || spec.IsTypeOnly {
+      if clause.IsTypeOnly() || specNode.IsTypeOnly() {
         correct = solidPreferredTypeSource(imported)
       }
       if correct == "" || correct == source || source == "solid-js" && solidMovedToCore(imported) {
@@ -921,16 +912,6 @@ func (s *solidState) reportStyleProp(ctx *Context) {
       }
     }
   }
-}
-
-func solidImportName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  if name := identifierText(node); name != "" {
-    return name
-  }
-  return stringLiteralText(node)
 }
 
 // solidMayBeComponent reports whether a function that holds JSX is a component,

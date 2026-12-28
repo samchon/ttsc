@@ -475,52 +475,24 @@ func nextjsCollectImports(file *shimast.Node) nextjsImports {
     switch mod {
     case "next/head":
       imports.importsNextHead = append(imports.importsNextHead, stmt)
-      nextjsCollectDefaultImportName(decl, imports.headFromNextHead)
+      nextjsCollectImportName(decl, "default", imports.headFromNextHead)
     case "next/document":
       imports.importsNextDocument = append(imports.importsNextDocument, stmt)
-      nextjsCollectNamedImportName(decl, "Head", imports.headFromNextDocument)
+      nextjsCollectImportName(decl, "Head", imports.headFromNextDocument)
     case "next/script":
-      nextjsCollectDefaultImportName(decl, imports.scriptFromNextScript)
+      nextjsCollectImportName(decl, "default", imports.scriptFromNextScript)
     }
   }
   return imports
 }
 
-func nextjsCollectDefaultImportName(decl *shimast.ImportDeclaration, names map[string]bool) {
-  if decl == nil || decl.ImportClause == nil {
-    return
-  }
-  clause := decl.ImportClause.AsImportClause()
-  if clause != nil && clause.Name() != nil {
-    names[identifierText(clause.Name())] = true
-  }
-  // `import { default as Script }` binds the default export as well.
-  nextjsCollectNamedImportName(decl, "default", names)
-}
-
-func nextjsCollectNamedImportName(decl *shimast.ImportDeclaration, imported string, names map[string]bool) {
-  if decl == nil || decl.ImportClause == nil {
-    return
-  }
-  clause := decl.ImportClause.AsImportClause()
-  if clause == nil || clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
-    return
-  }
-  for _, spec := range named.Elements.Nodes {
-    s := spec.AsImportSpecifier()
-    if s == nil {
-      continue
-    }
-    importedName := identifierText(s.Name())
-    if s.PropertyName != nil {
-      importedName = shimast.NodeText(s.PropertyName)
-    }
-    if importedName == imported {
-      names[identifierText(s.Name())] = true
+// nextjsCollectImportName adds the local names of an export of the module that
+// decl imports.
+func nextjsCollectImportName(decl *shimast.ImportDeclaration, exported string, names map[string]bool) {
+  imported, _ := importedNamesOf(decl)
+  for _, name := range imported {
+    if name.name == exported {
+      names[identifierText(name.local)] = true
     }
   }
 }

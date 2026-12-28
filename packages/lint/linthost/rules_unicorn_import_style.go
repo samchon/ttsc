@@ -295,15 +295,7 @@ func unicornImportStyleImportDeclarationStyles(declaration *shimast.ImportDeclar
     case shimast.KindNamedImports:
       if named := bindings.AsNamedImports(); named != nil && named.Elements != nil {
         for _, element := range named.Elements.Nodes {
-          specifier := element.AsImportSpecifier()
-          if specifier == nil {
-            continue
-          }
-          imported := specifier.PropertyName
-          if imported == nil {
-            imported = specifier.Name()
-          }
-          if identifierText(imported) == "default" {
+          if unquotedTakenName(element) == "default" {
             styles = unicornImportStyleAppend(styles, unicornImportStyleDefault)
           } else {
             styles = unicornImportStyleAppend(styles, unicornImportStyleNamed)

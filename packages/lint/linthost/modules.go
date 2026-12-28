@@ -136,11 +136,7 @@ func modulePathOfBinding(ctx *Context, binding *lexicalBinding) *modulePath {
   case shimast.KindImportClause, shimast.KindNamespaceImport:
     found = importedModulePath(declaration)
   case shimast.KindImportSpecifier:
-    imported := declaration.AsImportSpecifier().PropertyName
-    if imported == nil {
-      imported = declaration.Name()
-    }
-    found = importedModulePath(declaration).member(shimast.NodeText(imported))
+    found = importedModulePath(declaration).member(takenName(declaration))
   case shimast.KindImportEqualsDeclaration:
     if reference := declaration.AsImportEqualsDeclaration().ModuleReference; reference != nil &&
       reference.Kind == shimast.KindExternalModuleReference {
@@ -214,7 +210,9 @@ func readsGetBuiltinModule(ctx *Context, call *shimast.Node) bool {
 // `default`, `*` for all of them, or the name that the module exports. A name
 // without a node of its own has a range.
 type importedName struct {
-  name     string
+  name string
+  // local is the name that an import binds. A re-export binds none.
+  local    *shimast.Node
   node     *shimast.Node
   pos      int
   end      int
@@ -230,6 +228,19 @@ func (imported importedName) report(ctx *Context, message string) {
   ctx.ReportRange(imported.pos, imported.end, message)
 }
 
+// takenName returns the name that an import or export specifier takes from its
+// module, which `a`, `"a"` and `a as b` spell.
+func takenName(specifier *shimast.Node) string {
+  return moduleExportNameText(specifier.PropertyNameOrName())
+}
+
+// unquotedTakenName is takenName without the names in quotes, for which it
+// returns "". Upstream leaves them out of `unicorn/import-style` and
+// `unicorn/consistent-assert`.
+func unquotedTakenName(specifier *shimast.Node) string {
+  return identifierText(specifier.PropertyNameOrName())
+}
+
 // importedNamesOf returns the names that an import declaration takes, and
 // whether it takes types alone. An import for its effects takes none.
 func importedNamesOf(declaration *shimast.ImportDeclaration) ([]importedName, bool) {
@@ -241,23 +252,19 @@ func importedNamesOf(declaration *shimast.ImportDeclaration) ([]importedName, bo
   clauseTypeOnly := clauseNode.IsTypeOnly()
   names := make([]importedName, 0)
   if name := clause.Name(); name != nil {
-    names = append(names, importedName{name: "default", node: name, typeOnly: clauseTypeOnly})
+    names = append(names, importedName{name: "default", local: name, node: name, typeOnly: clauseTypeOnly})
   }
   if bindings := clause.NamedBindings; bindings != nil {
     switch bindings.Kind {
     case shimast.KindNamespaceImport:
-      names = append(names, importedName{name: "*", node: bindings, typeOnly: clauseTypeOnly})
+      names = append(names, importedName{name: "*", local: bindings.Name(), node: bindings, typeOnly: clauseTypeOnly})
     case shimast.KindNamedImports:
       for _, element := range bindings.AsNamedImports().Elements.Nodes {
-        specifier := element.AsImportSpecifier()
-        imported := specifier.PropertyName
-        if imported == nil {
-          imported = specifier.Name()
-        }
         names = append(names, importedName{
-          name:     moduleExportNameText(imported),
+          name:     takenName(element),
+          local:    element.Name(),
           node:     element,
-          typeOnly: clauseTypeOnly || specifier.IsTypeOnly,
+          typeOnly: clauseTypeOnly || element.IsTypeOnly(),
         })
       }
     }
@@ -282,15 +289,10 @@ func reexportedNamesOf(
   named := clause.AsNamedExports()
   names := make([]importedName, 0, len(named.Elements.Nodes))
   for _, element := range named.Elements.Nodes {
-    specifier := element.AsExportSpecifier()
-    imported := specifier.PropertyName
-    if imported == nil {
-      imported = specifier.Name()
-    }
     names = append(names, importedName{
-      name:     moduleExportNameText(imported),
+      name:     takenName(element),
       node:     element,
-      typeOnly: declarationTypeOnly || specifier.IsTypeOnly,
+      typeOnly: declarationTypeOnly || element.IsTypeOnly(),
     })
   }
   return names, declarationTypeOnly || allTypeOnly(names)

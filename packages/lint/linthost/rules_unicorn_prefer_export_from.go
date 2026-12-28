@@ -165,10 +165,9 @@ func unicornImportedNames(ctx *Context, declaration *shimast.Node) []unicornImpo
     })
   }
   for _, specifier := range clause.NamedBindings.Elements() {
-    exported := specifier.PropertyNameOrName()
     names = append(names, unicornImportedName{
       name: specifier.Name(), node: specifier, declaration: declaration,
-      exported: shimast.NodeText(exported), text: nodeText(ctx.File, exported), isType: isType || specifier.AsImportSpecifier().IsTypeOnly,
+      exported: takenName(specifier), text: nodeText(ctx.File, specifier.PropertyNameOrName()), isType: isType || specifier.AsImportSpecifier().IsTypeOnly,
     })
   }
   return names

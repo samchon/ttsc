@@ -203,34 +203,18 @@ func (s *testingLibraryState) collectImport(node *shimast.Node) {
   if strings.HasPrefix(module, "@testing-library/") {
     s.hasTestingLibrary = true
   }
-  if decl.ImportClause == nil {
-    return
-  }
-  clause := decl.ImportClause.AsImportClause()
-  if name := identifierText(clause.Name()); name != "" {
-    s.imported[name] = importedTestingLibraryPath(module, "default")
-  }
-  bindings := clause.NamedBindings
-  if bindings == nil {
-    return
-  }
-  switch bindings.Kind {
-  case shimast.KindNamedImports:
-    for _, spec := range bindings.AsNamedImports().Elements.Nodes {
-      imported := moduleExportNameText(spec.AsImportSpecifier().PropertyName)
-      if imported == "" {
-        imported = identifierText(spec.Name())
-      }
-      s.imported[identifierText(spec.Name())] = importedTestingLibraryPath(module, imported)
-    }
-  case shimast.KindNamespaceImport:
-    s.imported[identifierText(bindings.Name())] = importedTestingLibraryPath(module, "default")
+  names, _ := importedNamesOf(decl)
+  for _, imported := range names {
+    s.imported[identifierText(imported.local)] = importedTestingLibraryPath(module, imported.name)
   }
 }
 
 // importedTestingLibraryPath returns the path of an export of a module. The
 // default export stands for the whole module, as a namespace import does.
 func importedTestingLibraryPath(module, name string) []string {
+  if name == "*" {
+    name = "default"
+  }
   switch module {
   case "react", "react-dom/test-utils", "preact/test-utils", "react-test-renderer":
     // Testing Library hands on this `act`.

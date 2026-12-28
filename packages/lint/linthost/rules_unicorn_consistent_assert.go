@@ -43,11 +43,7 @@ func isAssertFunctionImport(binding *lexicalBinding) bool {
   switch binding.declaration.Kind {
   case shimast.KindImportClause:
   case shimast.KindImportSpecifier:
-    imported := binding.declaration.PropertyNameOrName()
-    if imported.Kind != shimast.KindIdentifier {
-      return false
-    }
-    exported = identifierText(imported)
+    exported = unquotedTakenName(binding.declaration)
   default:
     return false
   }

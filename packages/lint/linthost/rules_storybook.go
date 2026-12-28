@@ -343,15 +343,8 @@ func (storybookNoStoriesOf) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindImportSpecifier}
 }
 func (storybookNoStoriesOf) Check(ctx *Context, node *shimast.Node) {
-  spec := node.AsImportSpecifier()
-  if spec != nil &&
-    storybookImportSpecifierImportedName(spec) == "storiesOf" &&
-    slices.Contains(storybookStoriesOfModules, storybookImportSpecifierModule(node)) {
-    reported := spec.Name()
-    if spec.PropertyName != nil {
-      reported = spec.PropertyName
-    }
-    ctx.Report(reported, "storiesOf is deprecated and should not be used.")
+  if takenName(node) == "storiesOf" && slices.Contains(storybookStoriesOfModules, importedModulePath(node).module) {
+    ctx.Report(node.PropertyNameOrName(), "storiesOf is deprecated and should not be used.")
   }
 }
 
@@ -992,75 +985,20 @@ func storybookHasStoriesOfImport(file *shimast.SourceFile) bool {
   return storybookHasNamedImport(file, "storiesOf", storybookStoriesOfModules...)
 }
 
-func storybookImportSpecifierModule(node *shimast.Node) string {
-  for current := node; current != nil; current = current.Parent {
-    if current.Kind != shimast.KindImportDeclaration {
-      continue
-    }
-    decl := current.AsImportDeclaration()
-    if decl == nil {
-      return ""
-    }
-    return storybookLiteralString(decl.ModuleSpecifier)
-  }
-  return ""
-}
-
+// storybookHasNamedImport reports whether the file imports the export name of one
+// of the modules.
 func storybookHasNamedImport(file *shimast.SourceFile, name string, modules ...string) bool {
-  wantedModules := map[string]struct{}{}
-  for _, module := range modules {
-    wantedModules[module] = struct{}{}
-  }
   if file == nil || file.Statements == nil {
     return false
   }
-  for _, stmt := range file.Statements.Nodes {
-    if stmt == nil || stmt.Kind != shimast.KindImportDeclaration {
-      continue
+  return slices.ContainsFunc(file.Statements.Nodes, func(stmt *shimast.Node) bool {
+    if stmt.Kind != shimast.KindImportDeclaration ||
+      !slices.Contains(modules, stringLiteralText(stmt.AsImportDeclaration().ModuleSpecifier)) {
+      return false
     }
-    decl := stmt.AsImportDeclaration()
-    if decl == nil {
-      continue
-    }
-    if _, ok := wantedModules[storybookLiteralString(decl.ModuleSpecifier)]; !ok {
-      continue
-    }
-    if storybookImportHasSpecifier(decl, name) {
-      return true
-    }
-  }
-  return false
-}
-
-func storybookImportHasSpecifier(decl *shimast.ImportDeclaration, name string) bool {
-  if decl == nil || decl.ImportClause == nil {
-    return false
-  }
-  clause := decl.ImportClause.AsImportClause()
-  if clause == nil || clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return false
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
-    return false
-  }
-  for _, item := range named.Elements.Nodes {
-    spec := item.AsImportSpecifier()
-    if spec != nil && storybookImportSpecifierImportedName(spec) == name {
-      return true
-    }
-  }
-  return false
-}
-
-func storybookImportSpecifierImportedName(spec *shimast.ImportSpecifier) string {
-  if spec == nil {
-    return ""
-  }
-  if spec.PropertyName != nil {
-    return moduleExportNameText(spec.PropertyName)
-  }
-  return identifierText(spec.Name())
+    names, _ := importedNamesOf(stmt.AsImportDeclaration())
+    return slices.ContainsFunc(names, func(imported importedName) bool { return imported.name == name })
+  })
 }
 
 func storybookHasCsf4MetaCall(file *shimast.SourceFile) bool {
