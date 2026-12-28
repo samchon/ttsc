@@ -2,11 +2,15 @@
 
 package lspserver
 
-import "strings"
+import (
+  "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
+)
 
 func newProjectInputGlobSubject(location string) projectInputGlobSubject {
   return projectInputGlobSubject{
     found:    true,
-    segments: strings.Split(projectInputPathKey(realProjectInputPath(location)), "/"),
+    segments: strings.Split(pathidentity.Key(pathidentity.Real(location)), "/"),
   }
 }

@@ -153,7 +153,7 @@ func (s *NativePluginSource) clientProjectURI(uri string) string {
   if err != nil {
     return uri
   }
-  if projectInputPathKey(realProjectInputPath(location)) != key {
+  if pathidentity.Key(pathidentity.Real(location)) != key {
     return uri
   }
   return projectInputFileURI(client)
@@ -164,7 +164,7 @@ func (s *NativePluginSource) clientProjectURI(uri string) string {
 // project at all, which is the one case where there is nothing to translate to.
 func (s *NativePluginSource) clientProjectIdentity() (string, string) {
   s.clientProjectOnce.Do(func() {
-    client := projectInputFilesystemPath(strings.TrimSpace(s.clientTsconfig))
+    client := pathidentity.Plain(strings.TrimSpace(s.clientTsconfig))
     if client == "" {
       return
     }
@@ -173,7 +173,7 @@ func (s *NativePluginSource) clientProjectIdentity() (string, string) {
       // host to work in. When it named none, the host was started from that
       // directory and inherited it, so the process directory is not a guess
       // here — it is the same answer by another route.
-      base := projectInputFilesystemPath(strings.TrimSpace(s.clientCwd))
+      base := pathidentity.Plain(strings.TrimSpace(s.clientCwd))
       absolute, err := filepath.Abs(filepath.Join(base, client))
       if err != nil {
         return
@@ -181,7 +181,7 @@ func (s *NativePluginSource) clientProjectIdentity() (string, string) {
       client = absolute
     }
     s.clientProject = client
-    s.clientProjectKey = projectInputPathKey(realProjectInputPath(client))
+    s.clientProjectKey = pathidentity.Key(pathidentity.Real(client))
   })
   return s.clientProject, s.clientProjectKey
 }

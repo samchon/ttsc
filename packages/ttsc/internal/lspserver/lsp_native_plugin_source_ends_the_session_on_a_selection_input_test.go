@@ -9,6 +9,7 @@ import (
   "strings"
   "testing"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
@@ -139,10 +140,10 @@ func TestNativePluginSourceEndsTheSessionOnASelectionInput(t *testing.T) {
     watchers[watcher.GlobPattern.BaseURI+" "+watcher.GlobPattern.Pattern] = true
   }
   for _, want := range []string{
-    projectInputFileURI(realProjectInputPath(rules)) + " *",
-    projectInputFileURI(realProjectInputPath(module)) + " *",
-    projectInputFileURI(realProjectInputPath(root)) + " *",
-    projectInputFileURI(realProjectInputPath(root)) + " node_modules/pkg/*",
+    projectInputFileURI(pathidentity.Real(rules)) + " *",
+    projectInputFileURI(pathidentity.Real(module)) + " *",
+    projectInputFileURI(pathidentity.Real(root)) + " *",
+    projectInputFileURI(pathidentity.Real(root)) + " node_modules/pkg/*",
   } {
     if !watchers[want] {
       t.Fatalf("no children watcher %q among %v", want, watchers)

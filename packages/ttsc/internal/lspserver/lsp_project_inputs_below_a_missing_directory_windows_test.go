@@ -5,6 +5,8 @@ package lspserver
 import (
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // TestLSPProjectInputsBelowAMissingDirectory verifies that names below a
@@ -25,7 +27,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership An in-process Go unit over two temporary directories. The flag is a property of Windows directories, and a volume that refuses it skips.
 func TestLSPProjectInputsBelowAMissingDirectory(t *testing.T) {
   ordinary, sensitive := t.TempDir(), t.TempDir()
-  if queryProjectInputDirectoryCaseSensitivity(ordinary) {
+  if pathidentity.CaseIn(ordinary) != pathidentity.CaseIgnored {
     t.Skip("the temporary directory tells names apart by letter case")
   }
   enableProjectInputCaseSensitivity(t, sensitive)
@@ -35,10 +37,10 @@ func TestLSPProjectInputsBelowAMissingDirectory(t *testing.T) {
     {`rules\Below\A.json`, `rules\below\A.json`},
     {`Rules\**\*.JSON`, `rules\**\*.json`},
   } {
-    if left, right := projectInputPathKey(filepath.Join(ordinary, row.left)), projectInputPathKey(filepath.Join(ordinary, row.right)); left != right {
+    if left, right := pathidentity.Key(filepath.Join(ordinary, row.left)), pathidentity.Key(filepath.Join(ordinary, row.right)); left != right {
       t.Errorf("one place has the keys %s and %s", left, right)
     }
-    if left, right := projectInputPathKey(filepath.Join(sensitive, row.left)), projectInputPathKey(filepath.Join(sensitive, row.right)); left == right {
+    if left, right := pathidentity.Key(filepath.Join(sensitive, row.left)), pathidentity.Key(filepath.Join(sensitive, row.right)); left == right {
       t.Errorf("%s and %s share the key %s", row.left, row.right, left)
     }
   }

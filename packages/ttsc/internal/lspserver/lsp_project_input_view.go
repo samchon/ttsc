@@ -170,9 +170,9 @@ func probeOnce[K comparable, V any](probes *projectInputProbes, held map[K]V, ke
   return answer
 }
 
-// realPath is realProjectInputPath.
+// realPath is pathidentity.Real.
 func (probes *projectInputProbes) realPath(location string) string {
-  return probeOnce(probes, probes.reals, location, func() string { return realProjectInputPath(location) })
+  return probeOnce(probes, probes.reals, location, func() string { return pathidentity.Real(location) })
 }
 
 // realEntryPath is realProjectInputEntryPath. Entries of one directory share
@@ -182,9 +182,9 @@ func (probes *projectInputProbes) realEntryPath(location string) string {
   return filepath.Join(probes.realPath(directory), name)
 }
 
-// pathKey is projectInputPathKey.
+// pathKey is pathidentity.Key.
 func (probes *projectInputProbes) pathKey(location string) string {
-  return probeOnce(probes, probes.keys, location, func() string { return projectInputPathKey(location) })
+  return probeOnce(probes, probes.keys, location, func() string { return pathidentity.Key(location) })
 }
 
 // directoryDigest is projectInputReloadDirectoryDigest. A view counts the same

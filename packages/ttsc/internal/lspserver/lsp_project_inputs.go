@@ -437,18 +437,18 @@ func (s *NativePluginSource) flattenProjectInputsLocked() LSPProjectInputSnapsho
       root = snapshot.Root
     }
     for _, file := range snapshot.Files {
-      files[projectInputPathKey(file)] = file
+      files[pathidentity.Key(file)] = file
     }
     for _, pattern := range snapshot.Globs {
-      globs[projectInputPathKey(pattern)] = pattern
+      globs[pathidentity.Key(pattern)] = pattern
     }
     for _, file := range snapshot.ReloadFiles {
-      fileKey := projectInputPathKey(file)
+      fileKey := pathidentity.Key(file)
       reloadFiles[fileKey] = file
       reloadFileDigests[fileKey] = snapshot.ReloadFileDigests[fileKey]
     }
     for _, directory := range snapshot.ReloadDirectories {
-      directoryKey := projectInputPathKey(directory)
+      directoryKey := pathidentity.Key(directory)
       digest := snapshot.ReloadDirectoryDigests[directoryKey]
       names := snapshot.ReloadDirectoryEntries[directoryKey]
       if known, claimed := reloadDirectoryDigests[directoryKey]; claimed &&
@@ -512,14 +512,14 @@ func normalizeLSPProjectInputSnapshot(
       snapshot.Root,
     )
   }
-  root := filepath.ToSlash(realProjectInputPath(snapshot.Root))
+  root := filepath.ToSlash(pathidentity.Real(snapshot.Root))
   if strings.TrimSpace(expectedRoot) != "" &&
-    projectInputPathKey(root) !=
-      projectInputPathKey(realProjectInputPath(expectedRoot)) {
+    pathidentity.Key(root) !=
+      pathidentity.Key(pathidentity.Real(expectedRoot)) {
     return LSPProjectInputSnapshot{}, fmt.Errorf(
       "root %q differs from selected project root %q",
       root,
-      filepath.ToSlash(realProjectInputPath(expectedRoot)),
+      filepath.ToSlash(pathidentity.Real(expectedRoot)),
     )
   }
   // A dangling parent can leave the physical and declared paths identical.
@@ -543,7 +543,7 @@ func normalizeLSPProjectInputSnapshot(
         key, known := entries[location]
         if !known {
           entry := filepath.ToSlash(realProjectInputEntryPath(location))
-          key = projectInputPathKey(entry)
+          key = pathidentity.Key(entry)
           entries[location] = key
           if _, held := links[key]; !held {
             links[key] = projectInputLink{entry: entry, target: target}
@@ -559,11 +559,11 @@ func normalizeLSPProjectInputSnapshot(
   }
   add := func(paths map[string]string, declared string, resolved projectInputResolution, glob, reload bool) {
     physical := filepath.ToSlash(resolved.path)
-    paths[projectInputPathKey(physical)] = physical
-    native := filepath.Clean(projectInputFilesystemPath(declared))
+    paths[pathidentity.Key(physical)] = physical
+    native := filepath.Clean(pathidentity.Plain(declared))
     spelling := filepath.ToSlash(native)
     if spelling != physical {
-      paths[projectInputPathKey(spelling)] = spelling
+      paths[pathidentity.Key(spelling)] = spelling
     } else if resolved.complete {
       // A successful physical lookup already ruled out a substitution.
       return
@@ -614,7 +614,7 @@ func normalizeLSPProjectInputSnapshot(
     spellings := map[string]string{}
     add(spellings, directory, resolveProjectInputPath(directory), false, true)
     entry := filepath.ToSlash(realProjectInputEntryPath(directory))
-    spellings[projectInputPathKey(entry)] = entry
+    spellings[pathidentity.Key(entry)] = entry
     for key, normalized := range spellings {
       counted := names
       if _, known := reloadDirectories[key]; known &&
@@ -663,7 +663,7 @@ func normalizeLSPProjectInputSnapshot(
   }
   for _, file := range reloadFiles {
     out.ReloadFiles = append(out.ReloadFiles, file)
-    key := projectInputPathKey(file)
+    key := pathidentity.Key(file)
     digest, ok := projectInputSnapshotDigest(snapshot.ReloadFileDigests, file)
     if !ok {
       if snapshot.ReloadFileDigests != nil {
@@ -684,7 +684,7 @@ func normalizeLSPProjectInputSnapshot(
   }
   for _, directory := range reloadDirectories {
     out.ReloadDirectories = append(out.ReloadDirectories, directory)
-    key := projectInputPathKey(directory)
+    key := pathidentity.Key(directory)
     digest, ok := projectInputSnapshotDigest(
       snapshot.ReloadDirectoryDigests,
       directory,
@@ -812,7 +812,7 @@ func projectInputSnapshotsEqual(
   left LSPProjectInputSnapshot,
   right LSPProjectInputSnapshot,
 ) bool {
-  if projectInputPathKey(left.Root) != projectInputPathKey(right.Root) ||
+  if pathidentity.Key(left.Root) != pathidentity.Key(right.Root) ||
     !maps.Equal(left.links, right.links) ||
     len(left.Files) != len(right.Files) ||
     len(left.Globs) != len(right.Globs) ||
@@ -821,33 +821,33 @@ func projectInputSnapshotsEqual(
     return false
   }
   for index := range left.Files {
-    if projectInputPathKey(left.Files[index]) !=
-      projectInputPathKey(right.Files[index]) {
+    if pathidentity.Key(left.Files[index]) !=
+      pathidentity.Key(right.Files[index]) {
       return false
     }
   }
   for index := range left.Globs {
-    if projectInputPathKey(left.Globs[index]) !=
-      projectInputPathKey(right.Globs[index]) {
+    if pathidentity.Key(left.Globs[index]) !=
+      pathidentity.Key(right.Globs[index]) {
       return false
     }
   }
   for index := range left.ReloadFiles {
-    if projectInputPathKey(left.ReloadFiles[index]) !=
-      projectInputPathKey(right.ReloadFiles[index]) {
+    if pathidentity.Key(left.ReloadFiles[index]) !=
+      pathidentity.Key(right.ReloadFiles[index]) {
       return false
     }
-    key := projectInputPathKey(left.ReloadFiles[index])
+    key := pathidentity.Key(left.ReloadFiles[index])
     if left.ReloadFileDigests[key] != right.ReloadFileDigests[key] {
       return false
     }
   }
   for index := range left.ReloadDirectories {
-    if projectInputPathKey(left.ReloadDirectories[index]) !=
-      projectInputPathKey(right.ReloadDirectories[index]) {
+    if pathidentity.Key(left.ReloadDirectories[index]) !=
+      pathidentity.Key(right.ReloadDirectories[index]) {
       return false
     }
-    key := projectInputPathKey(left.ReloadDirectories[index])
+    key := pathidentity.Key(left.ReloadDirectories[index])
     if left.ReloadDirectoryDigests[key] != right.ReloadDirectoryDigests[key] ||
       !sameReloadDirectoryEntries(left.ReloadDirectoryEntries[key], right.ReloadDirectoryEntries[key]) {
       return false
@@ -867,13 +867,13 @@ func preserveProjectInputReloadFingerprints(
     }
   }
   for _, file := range current.ReloadFiles {
-    key := projectInputPathKey(file)
+    key := pathidentity.Key(file)
     if digest := baseline.ReloadFileDigests[key]; digest != "" {
       current.ReloadFileDigests[key] = digest
     }
   }
   for _, directory := range current.ReloadDirectories {
-    key := projectInputPathKey(directory)
+    key := pathidentity.Key(directory)
     digest, held := baseline.ReloadDirectoryDigests[key]
     if !held {
       continue
@@ -904,13 +904,13 @@ func projectInputReloadFingerprintsAreCurrent(
     }
   }
   for _, file := range snapshot.ReloadFiles {
-    key := projectInputPathKey(file)
+    key := pathidentity.Key(file)
     if snapshot.ReloadFileDigests[key] != projectInputReloadFileDigest(file) {
       return false
     }
   }
   for _, directory := range snapshot.ReloadDirectories {
-    key := projectInputPathKey(directory)
+    key := pathidentity.Key(directory)
     if snapshot.ReloadDirectoryDigests[key] !=
       projectInputReloadDirectoryDigest(directory, snapshot.ReloadDirectoryEntries[key]) {
       return false
@@ -929,11 +929,11 @@ func projectInputSnapshotDigest(
   if digest, ok := fingerprints[location]; ok {
     return digest, true
   }
-  wanted := projectInputPathKey(location)
+  wanted := pathidentity.Key(location)
   for candidate, digest := range fingerprints {
-    if projectInputPathKey(candidate) == wanted ||
-      projectInputPathKey(realProjectInputPath(candidate)) == wanted ||
-      projectInputPathKey(realProjectInputEntryPath(candidate)) == wanted {
+    if pathidentity.Key(candidate) == wanted ||
+      pathidentity.Key(pathidentity.Real(candidate)) == wanted ||
+      pathidentity.Key(realProjectInputEntryPath(candidate)) == wanted {
       return digest, true
     }
   }
@@ -1008,7 +1008,7 @@ func projectInputReloadDirectoryDigest(directory string, names []string) string 
 // directory: the names given, in order and without the missing ones, or all of
 // them when names is nil. The launcher computes the same digest.
 func projectInputReloadDirectoryTopologyDigest(directory string, names []string) string {
-  native := projectInputFilesystemPath(directory)
+  native := pathidentity.Plain(directory)
   missing := func() string {
     digest := sha256.Sum256([]byte("missing\x00"))
     return fmt.Sprintf("%x", digest[:])
@@ -1059,7 +1059,7 @@ func projectInputReloadDirectoryTopologyDigest(directory string, names []string)
 }
 
 func projectInputReloadFileDigest(location string) string {
-  native := projectInputFilesystemPath(location)
+  native := pathidentity.Plain(location)
   info, err := os.Lstat(native)
   if err != nil {
     missing := sha256.Sum256([]byte("missing\x00"))
@@ -1120,8 +1120,20 @@ func projectInputEntryIsLink(location string, mode os.FileMode) bool {
   return err == nil
 }
 
-func realProjectInputPath(location string) string {
-  return resolveProjectInputPath(location).path
+// projectInputPhysicalPathKey is the path of a reload directory as its digest
+// holds it. The launcher writes the same text in LSPProjectInputDigest.ts, which
+// folds the names of a missing directory on Windows alone.
+func projectInputPhysicalPathKey(location string) string {
+  physical, below, _ := pathidentity.NearestExisting(location)
+  missing := filepath.Join(below...)
+  if runtime.GOOS == "windows" && missing != "" && pathidentity.CaseIn(physical) == pathidentity.CaseIgnored {
+    missing = strings.ToLower(missing)
+  }
+  key := filepath.ToSlash(filepath.Join(physical, missing))
+  if key == filepath.ToSlash(filepath.VolumeName(physical)) {
+    return key + "/"
+  }
+  return key
 }
 
 // A suffix restored after an ancestor lookup can include a dangling link.
@@ -1132,32 +1144,16 @@ type projectInputResolution struct {
 }
 
 func resolveProjectInputPath(location string) projectInputResolution {
-  absolute, err := filepath.Abs(projectInputFilesystemPath(location))
-  if err != nil {
-    return projectInputResolution{path: filepath.Clean(filepath.FromSlash(location))}
-  }
-  probe := absolute
-  suffix := []string{}
-  for {
-    resolved, err := physicalProjectInputPath(probe)
-    if err == nil {
-      for index := len(suffix) - 1; index >= 0; index-- {
-        resolved = filepath.Join(resolved, suffix[index])
-      }
-      return projectInputResolution{path: filepath.Clean(resolved), complete: len(suffix) == 0}
-    }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      return projectInputResolution{path: filepath.Clean(absolute)}
-    }
-    suffix = append(suffix, filepath.Base(probe))
-    probe = parent
+  physical, below, found := pathidentity.NearestExisting(location)
+  return projectInputResolution{
+    path:     filepath.Join(physical, filepath.Join(below...)),
+    complete: found && len(below) == 0,
   }
 }
 
 func realProjectInputEntryPath(location string) string {
   directory, name := splitProjectInputEntryPath(location)
-  return filepath.Join(realProjectInputPath(directory), name)
+  return filepath.Join(pathidentity.Real(directory), name)
 }
 
 // splitProjectInputEntryPath returns the directory that holds the entry and the
@@ -1165,23 +1161,8 @@ func realProjectInputEntryPath(location string) string {
 // trailing separator, which would name the directory as an entry of itself
 // (#3814).
 func splitProjectInputEntryPath(location string) (directory, name string) {
-  native := filepath.Clean(projectInputFilesystemPath(location))
+  native := filepath.Clean(pathidentity.Plain(location))
   return filepath.Dir(native), filepath.Base(native)
-}
-
-func projectInputFilesystemPath(location string) string {
-  if runtime.GOOS != "windows" {
-    return filepath.FromSlash(location)
-  }
-  normalized := strings.ReplaceAll(location, "/", `\`)
-  if strings.HasPrefix(strings.ToLower(normalized), `\\?\unc\`) {
-    return `\\` + normalized[8:]
-  }
-  if strings.HasPrefix(normalized, `\\?\`) &&
-    isWindowsDrivePath(normalized[4:]) {
-    return normalized[4:]
-  }
-  return normalized
 }
 
 func matchProjectInputGlob(

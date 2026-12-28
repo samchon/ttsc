@@ -8,6 +8,7 @@ import (
   "strings"
   "testing"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
@@ -166,8 +167,8 @@ func TestPluginSelectionInputsJudgeEveryEntry(t *testing.T) {
         t.Fatal(err)
       }
       if row.name == "sources" {
-        known := filepath.Join(selection.directories[projectInputPathKey(realProjectInputPath(directory))].path, row.name)
-        selection.directories[projectInputPathKey(known)] = &pluginSelectionDirectory{path: known, listing: true}
+        known := filepath.Join(selection.directories[pathidentity.Key(pathidentity.Real(directory))].path, row.name)
+        selection.directories[pathidentity.Key(known)] = &pluginSelectionDirectory{path: known, listing: true}
         row.add(t, known)
       } else {
         if !selection.current() {

@@ -6,6 +6,8 @@ import (
   "os"
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // TestPluginSelectionInputsFollowDirectoryCaseSemantics verifies a plugin
@@ -30,8 +32,8 @@ import (
 func TestPluginSelectionInputsFollowDirectoryCaseSemantics(t *testing.T) {
   sensitive := t.TempDir()
   enableProjectInputCaseSensitivity(t, sensitive)
-  if enabled, known := tryQueryProjectInputDirectoryCaseSensitivity(sensitive); !known || !enabled {
-    t.Fatalf("case-sensitive fixture premise is unconfirmed: enabled=%v known=%v", enabled, known)
+  if answer := pathidentity.CaseIn(sensitive); answer != pathidentity.CaseTold {
+    t.Fatalf("case-sensitive fixture premise is unconfirmed: answer=%d", answer)
   }
   recorded := filepath.Join(sensitive, "Foo.go")
   if err := os.WriteFile(recorded, []byte("package main\n"), 0o644); err != nil {
@@ -60,8 +62,8 @@ func TestPluginSelectionInputsFollowDirectoryCaseSemantics(t *testing.T) {
   }
 
   ordinary := t.TempDir()
-  if enabled, known := tryQueryProjectInputDirectoryCaseSensitivity(ordinary); !known || enabled {
-    t.Fatalf("case-insensitive fixture premise is unconfirmed: enabled=%v known=%v", enabled, known)
+  if answer := pathidentity.CaseIn(ordinary); answer != pathidentity.CaseIgnored {
+    t.Fatalf("case-insensitive fixture premise is unconfirmed: answer=%d", answer)
   }
   file := filepath.Join(ordinary, "Bar.go")
   if err := os.WriteFile(file, []byte("package main\n"), 0o644); err != nil {
