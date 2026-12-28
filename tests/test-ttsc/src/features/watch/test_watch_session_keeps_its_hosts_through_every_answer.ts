@@ -16,7 +16,8 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  *    failed question means unknown.
  * 3. Break the first host's transport: its exit is awaited, the one-shot check
  *    answers, and the next cycle starts one new host. A failure without the
- *    host's TypeScript report runs the compiler once.
+ *    host's TypeScript report runs the compiler once. The host of a transform
+ *    falls back alike and leaves the check host alone.
  * 4. Refuse the exit: nothing follows it, in this cycle or the next.
  * 5. Ask whether the last cycle read a file as it is: each host that answers is
  *    asked, but not one that has yet to hear of a change of that file. Only a
@@ -124,8 +125,38 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
   } finally {
     await watch.session.close().catch(() => {});
   }
+  await replacesTheHostOfATransform();
   await asksWhoeverHoldsAText();
   await asksWhoAnsweredLast();
+}
+
+/** Break the transport of a transform's host beside a check host. */
+async function replacesTheHostOfATransform(): Promise<void> {
+  const { compile, lint, log, open, reported, sources } = authorWatchHosts();
+  const [a, b] = sources;
+  const watch = open([lint, compile]);
+  try {
+    watch.answer("lint", reported, reported, reported);
+    watch.answer("compile", reported, new Error("pipe closed"), reported);
+    await watch.cycle({});
+    const fallen = await watch.cycle({ changed: [a] });
+    assert.equal(fallen.status, 0);
+    assert.match(fallen.stdout, /compile one-shot/);
+    assert.deepEqual(log, [
+      'lint {"changed":["a.ts"]}',
+      'compile {"changed":["a.ts"]}',
+      "compile exits",
+      "compile runs check",
+    ]);
+    await watch.cycle({ changed: [b] });
+    assert.deepEqual(log, [
+      'lint {"changed":["b.ts"]}',
+      "compile starts check-serve",
+      'compile {"changed":["b.ts"]}',
+    ]);
+  } finally {
+    await watch.session.close();
+  }
 }
 
 /** Ask where the imports the last cycle left unresolved are looked for. */

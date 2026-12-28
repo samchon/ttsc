@@ -14,6 +14,8 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  *    starts.
  * 2. Name a response file that cannot be read: the cycle fails with that reason
  *    and runs nothing.
+ * 3. Ask for a command that needs no project beside a running host: the compiler
+ *    answers it, and the host ends before the cycle does.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs one whole cycle for each command; the plugin's commands and hosts are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each verb is the one the authored option asks for, and an unreadable selection leaves nothing to run.
@@ -43,6 +45,16 @@ export async function test_watch_session_keeps_no_host_for_a_command_that_ends()
     assert.equal(unread.status, 2);
     assert.match(unread.stderr, /project selection unavailable/);
     assert.equal(log.length, 1, log.join("\n"));
+
+    // 3.
+    await watch.cycle({ reload: true });
+    assert.equal(watch.starts.length, 1);
+    const printed = await watch.cycle(
+      {},
+      { passthrough: ["--all"], tsconfig: "absent.json" },
+    );
+    assert.match(printed.stdout, /tsc one-shot/);
+    assert.deepEqual(log, ["tsc runs check", "lint exits"]);
   } finally {
     await watch.session.close();
   }

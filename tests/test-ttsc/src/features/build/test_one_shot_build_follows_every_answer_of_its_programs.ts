@@ -78,6 +78,8 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     stdout?: string;
   };
   let log: string[] = [];
+  /** What the load hears about building the check's own host. */
+  let spared: boolean | undefined;
   const build = (
     plugins: ITtscLoadedNativePlugin[],
     options: RunBuildOptions,
@@ -85,6 +87,7 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     unloadable?: Error,
   ) => {
     log = [];
+    spared = undefined;
     const edges: BuildEdges = {
       node: () => process.execPath,
       plugins: function* (request) {
@@ -94,6 +97,8 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
           "only a format needs no transform host",
         );
         if (unloadable !== undefined) throw unloadable;
+        const spares = request.skipStandaloneCheck;
+        if (typeof spares === "function") spared = spares(plugins);
         return { nativePlugins: plugins } as unknown as ReturnType<
           typeof loadProjectPlugins
         >;
@@ -383,6 +388,9 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       assert.deepEqual(log, programs);
       assert.equal(result.status, status);
       assert.equal(result.checkFailed === true, rejected.includes(name));
+      // Only a check inside another host needs no host of its own built.
+      if (plugins.length !== 0)
+        assert.equal(spared, programs.includes("banner check"));
     });
 
   // Plugins that do not load end the build. The compiler still checks.
