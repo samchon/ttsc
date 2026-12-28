@@ -684,10 +684,6 @@ export namespace SourcePluginWorkspace {
     projectRoot = dir,
     cwd = systemTempOutsideProject(projectRoot, [dir]),
   ): GoModInfo {
-    if (!fs.existsSync(path.join(dir, "go.mod"))) {
-      return emptyGoModInfo();
-    }
-
     // `go mod edit` takes the file as an argument, so the tool runs from a
     // private parent outside the project, normally the system temporary
     // directory, rather than from `dir`: a copy of an external
@@ -861,9 +857,9 @@ export namespace SourcePluginWorkspace {
     return {
       modulePath: record.modulePath,
       directives,
-      replacements: directives
-        .map(jsonReplacementToGoModReplacement)
-        .filter((replacement) => replacement !== null),
+      replacements: directives.flatMap(({ Old }) =>
+        Old?.Path === undefined ? [] : [{ modulePath: Old.Path }],
+      ),
     };
   }
 
@@ -880,18 +876,6 @@ export namespace SourcePluginWorkspace {
             return field === undefined || typeof field === "string";
           })),
     );
-  }
-
-  function jsonReplacementToGoModReplacement(
-    replacement: NonNullable<GoModJson["Replace"]>[number],
-  ): GoModReplacement | null {
-    const modulePath = replacement.Old?.Path;
-    if (modulePath === undefined) {
-      return null;
-    }
-    return {
-      modulePath,
-    };
   }
 
   /**
@@ -1046,28 +1030,13 @@ export namespace SourcePluginWorkspace {
 
   function walkForGoMod(dir: string, out: string[]): void {
     OwnedSynchronousProcess.checkpoint();
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    let hasGoMod = false;
-    for (const entry of entries) {
-      OwnedSynchronousProcess.checkpoint();
-      if (entry.isFile() && entry.name === "go.mod") {
-        hasGoMod = true;
-      }
-    }
-    if (hasGoMod) {
+    // These folders belong to this package, so one that cannot be listed is an
+    // error: a build without its modules would fail with a puzzling message.
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    if (entries.some((entry) => entry.isFile() && entry.name === "go.mod"))
       out.push(dir);
-    }
-    for (const entry of entries) {
-      OwnedSynchronousProcess.checkpoint();
-      if (!entry.isDirectory()) continue;
-      if (GoSourceInputs.shouldPruneDirectory(entry.name)) continue;
-      walkForGoMod(path.join(dir, entry.name), out);
-    }
+    for (const entry of entries)
+      if (entry.isDirectory()) walkForGoMod(path.join(dir, entry.name), out);
   }
 
   const TTSC_GO_MODULE_PATH = "github.com/samchon/ttsc/packages/ttsc";

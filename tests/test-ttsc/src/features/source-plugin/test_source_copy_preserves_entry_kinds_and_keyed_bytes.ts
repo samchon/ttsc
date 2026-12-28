@@ -21,7 +21,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Copy the tree and compare literal paths and file bytes.
  * 3. Remove the refused link, then compare the collected files and the digest the
  *    copy returned with a reading of both trees.
- * 4. Give the copy a regular file as its source, which it refuses.
+ * 4. Copy the tree while two folders of it are sources of their own, one of them
+ *    to another place. Only the one the copy covers gets a digest, the one its
+ *    own copy would return.
+ * 5. Give the copy a regular file as its source, which it refuses.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual SourcePluginWorkspace.materialize copies vendor/lib/dist/build source, the worktree .git file and notes~/notes.txt while leaving out repository/cache directories, backup/archive files and a directory link. The digest it returns equals the source's and the copy's.
  * @evidence contracts/testing.md#independent-expectations Authored literal relative paths and file contents define the expected copy independently of the filter and digest. Digest equality supplements these byte assertions and does not generate their expectations.
@@ -156,6 +159,30 @@ export function test_source_copy_preserves_entry_kinds_and_keyed_bytes(): void {
     );
   assert.equal(digest, pluginSourceDigest(source));
   assert.equal(digest, pluginSourceDigest(copied));
+  // One reading serves a source inside the source, if it lands in place.
+  const nested = {
+    copies: new Map([
+      [path.join(source, "vendor"), path.join(root, "again", "vendor")],
+      [path.join(source, "lib"), path.join(root, "elsewhere")],
+    ]),
+    digests: new Map<string, string>(),
+  };
+  assert.equal(
+    SourcePluginWorkspace.materialize(source, path.join(root, "again"), nested),
+    digest,
+  );
+  assert.deepEqual(
+    [...nested.digests],
+    [
+      [
+        path.join(source, "vendor"),
+        SourcePluginWorkspace.materialize(
+          path.join(source, "vendor"),
+          path.join(root, "alone"),
+        ),
+      ],
+    ],
+  );
   // A source that names a file is refused by its kind, not copied as nothing.
   assert.throws(
     () =>

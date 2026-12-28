@@ -128,19 +128,10 @@ export namespace PluginBuildEnvironmentWitness {
         const recursive = raw !== undefined;
         let anchor = projectRoot;
         if (raw !== undefined) {
-          while (raw.length !== 0) {
-            const spelling = raw.toString();
-            if (Buffer.from(spelling).equals(raw)) {
-              anchor = spelling;
-              break;
-            }
-            const separator = raw.lastIndexOf(47);
-            if (separator <= 0) {
-              anchor = "/";
-              break;
-            }
-            raw = raw.subarray(0, separator);
-          }
+          // The root itself always has a spelling.
+          while (!Buffer.from(raw.toString()).equals(raw))
+            raw = raw.subarray(0, Math.max(raw.lastIndexOf(47), 1));
+          anchor = raw.toString();
         } else if (path.isAbsolute(location)) {
           anchor = path.resolve(location);
         }
@@ -163,7 +154,7 @@ export namespace PluginBuildEnvironmentWitness {
       try {
         return RuntimeFilesystem.realpathWitness(location);
       } catch {
-        if (location === "/") return location;
+        // Its parent may resolve, and the root always does.
       }
     }
   }
