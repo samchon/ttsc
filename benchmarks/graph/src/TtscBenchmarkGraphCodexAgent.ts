@@ -154,9 +154,14 @@ export namespace TtscBenchmarkGraphCodexAgent {
     return `${lines.join("\n")}\n`;
   }
 
-  /** Writes a literal string of TOML, which keeps the path of Windows. */
+  /**
+   * Writes a basic string of TOML.
+   *
+   * Its escapes are those of JSON. A literal string has none, so an apostrophe
+   * in a path would end it.
+   */
   function quote(value: string): string {
-    return `'${value}'`;
+    return JSON.stringify(value);
   }
 
   function secondsOf(

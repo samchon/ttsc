@@ -24,7 +24,7 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *
  * @evidence contracts/testing.md#behavioral-verification The case enters where the command of each agent does, and reads what the runner and the operator read afterwards.
  * @evidence contracts/testing.md#independent-expectations The answers are streams in the form that each agent documents, with counts chosen here.
- * @evidence contracts/testing.md#distinguishing-cases Only the graph arm may hold a server. A trace of an earlier run must go, and a login must be there for the agent and gone after it. One refused start is repeated, and an arm that is only refused reports the reason of the system.
+ * @evidence contracts/testing.md#distinguishing-cases Only the graph arm may hold a server, whose checkout has an apostrophe in its name (#3936). A trace of an earlier run must go, and a login must be there for the agent and gone after it. One refused start is repeated, and an arm that is only refused reports the reason of the system.
  * @evidence contracts/testing.md#execution-ownership The case supplies the home, the checkout, the variables and the agents. It starts no process and spends nothing.
  */
 export async function test_benchmark_agents_share_one_harness(): Promise<void> {
@@ -53,8 +53,11 @@ interface IAgent {
   /** Home that a started agent sees. */
   homeOf(environment: NodeJS.ProcessEnv): string;
 
-  /** Whether the configuration of a started agent names codegraph. */
-  serves(home: string, args: readonly string[]): boolean;
+  /** Text of the configuration that a started agent reads. */
+  configurationOf(home: string, args: readonly string[]): string;
+
+  /** Part of that text that names codegraph. */
+  server: string;
 
   /** Stream of an agent that called the graph so many times. */
   answer(calls: number): unknown[];
@@ -75,13 +78,9 @@ const AGENTS: readonly IAgent[] = [
       assert.equal(HOME, USERPROFILE);
       return HOME!;
     },
-    serves: (_home, args) =>
-      Object.hasOwn(
-        JSON.parse(
-          fs.readFileSync(args[args.indexOf("--mcp-config") + 1]!, "utf8"),
-        ).mcpServers,
-        "codegraph",
-      ),
+    configurationOf: (_home, args) =>
+      fs.readFileSync(args[args.indexOf("--mcp-config") + 1]!, "utf8"),
+    server: '"codegraph":{',
     answer: (calls) => [
       {
         type: "assistant",
@@ -114,12 +113,15 @@ const AGENTS: readonly IAgent[] = [
     home: ["auth.json", "config.toml"],
     report: { model: "gpt-5.4-mini" },
     homeOf: ({ CODEX_HOME }) => CODEX_HOME!,
-    serves: (home) => {
+    configurationOf: (home) => {
       const text = fs.readFileSync(path.join(home, "config.toml"), "utf8");
-      const serves = text.includes("\n[mcp_servers.codegraph]\n");
-      assert.equal(text.includes("\nstartup_timeout_sec = 30\n"), serves);
-      return serves;
+      assert.equal(
+        text.includes("\nstartup_timeout_sec = 30\n"),
+        text.includes("\n[mcp_servers.codegraph]\n"),
+      );
+      return text;
     },
+    server: "\n[mcp_servers.codegraph]\n",
     answer: (calls) => [
       ...Array.from({ length: calls }, () => ({
         type: "item.completed",
@@ -139,7 +141,7 @@ const AGENTS: readonly IAgent[] = [
 
 async function measure(agent: IAgent): Promise<void> {
   const root = TestProject.tmpdir("harness-");
-  const [checkout, directory, home] = ["checkout", "agents", "home"].map(
+  const [checkout, directory, home] = ["it's here", "agents", "home"].map(
     (name) => path.join(root, name),
   ) as [string, string, string];
   for (const folder of [checkout, directory, home]) fs.mkdirSync(folder);
@@ -172,7 +174,10 @@ async function measure(agent: IAgent): Promise<void> {
       });
     }
     const seen = agent.homeOf(options.env!);
-    const serves = agent.serves(seen, args);
+    const configuration = agent.configurationOf(seen, args);
+    const serves = configuration.includes(agent.server);
+    // JSON and TOML escape a string between double quotes in the same way.
+    assert.equal(configuration.includes(JSON.stringify(checkout)), serves);
     started.push([command, fs.readdirSync(seen).sort(), serves]);
     const child = new AuthoredHostProcess(
       { line: (line) => inputs.push(line) },
