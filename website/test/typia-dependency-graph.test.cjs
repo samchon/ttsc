@@ -73,6 +73,59 @@ test("Typia browser packs derive one fail-fast dependency graph", async (t) => {
     }
   });
 
+  await t.test("strings and comments neither hide nor name an import", () => {
+    const fixture = createFixture();
+    try {
+      writePackage(fixture, "typia", {
+        source: [
+          'export const open = "/*";',
+          'export { value } from "first-dependency";',
+          'export const close = "*/";',
+          'export const quoted = "import value from \'in-a-string\';";',
+          "export const pattern = /[/*]/;",
+          "// import value from 'in-a-comment';",
+          'export type Lazy = typeof import("second-dependency");',
+          "",
+        ].join("\n"),
+      });
+      for (const name of ["first-dependency", "second-dependency"])
+        writePackage(fixture, name, { source: "export const value = 1;\n" });
+      const closure = fixtureGraph(fixture).collect("source");
+      assert.deepEqual([...closure.packages.keys()].sort(), [
+        "first-dependency",
+        "second-dependency",
+        "typia",
+      ]);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("a broken nearest package is no missing one", () => {
+    const fixture = createFixture();
+    try {
+      const root = writePackage(fixture, "typia", {
+        source: 'export { value } from "first-dependency";\n',
+      });
+      writePackage(fixture, "first-dependency", {
+        source: "export const value = 1;\n",
+      });
+      const nearest = path.join(root, "node_modules", "first-dependency");
+      fs.mkdirSync(nearest, { recursive: true });
+      const graph = fixtureGraph(fixture);
+      // A folder without a manifest is no package, so the outer one is taken.
+      assert.ok(graph.collect("source").packages.has("first-dependency"));
+
+      const manifest = path.join(nearest, "package.json");
+      fs.writeFileSync(manifest, "{");
+      assert.throws(() => graph.collect("source"), {
+        message: `[typia-graph] unreadable package.json: ${fs.realpathSync(manifest)}`,
+      });
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   await t.test("a newly exported public subpath is discovered", () => {
     const fixture = createFixture();
     try {
