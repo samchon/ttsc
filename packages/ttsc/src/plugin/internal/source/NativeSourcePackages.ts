@@ -630,7 +630,6 @@ export namespace NativeSourcePackages {
     realpath?: (directory: string) => string;
   }): Package[] {
     const entries = [...new Set(opts.entries)];
-    if (entries.length === 0) return [];
     OwnedSynchronousProcess.checkpoint();
     const result = spawnGoTool(
       opts.goBinary,
