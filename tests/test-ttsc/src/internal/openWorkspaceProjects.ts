@@ -60,6 +60,13 @@ export function openWorkspaceProjects(
   const refuse = (name: string): void => {
     if (refusals.delete(name)) throw new Error("refused");
   };
+  const pauses = new Map<string, () => Promise<void>>();
+  /** The wait of a call that the test keeps under way, if it does. */
+  const paused = (name: string): Promise<void> | undefined => {
+    const wait = pauses.get(name);
+    pauses.delete(name);
+    return wait?.();
+  };
   const config = (name: string) => path.join(root, name, "tsconfig.json");
   const nameOf = (file: string) => path.basename(path.dirname(file));
   const message = (error: unknown) => (error as Error).message;
@@ -171,8 +178,11 @@ export function openWorkspaceProjects(
       refresh: async (...args) => {
         const given = [...args];
         while (given.at(-1) === undefined) given.pop();
-        log.push(`${name} refresh ${JSON.stringify(given)}`);
+        const line = `${name} refresh ${JSON.stringify(given)}`;
+        log.push(line);
         refuse(`${name} refresh ${args[0]}`);
+        const wait = paused(line);
+        if (wait !== undefined) await wait;
       },
       setDescriptorInputs: async (files, since) =>
         void log.push(
@@ -234,6 +244,10 @@ export function openWorkspaceProjects(
                 run: async (given: RunBuildOptions, change = {}) => {
                   name = nameOf(given.tsconfig!);
                   const report = begin(given, change);
+                  const wait = paused(
+                    `${name} check ${JSON.stringify(change)}`,
+                  );
+                  if (wait !== undefined) await wait;
                   for (const publish of publications(given, report))
                     await publish();
                   return end(report);
@@ -264,6 +278,25 @@ export function openWorkspaceProjects(
       return release;
     },
     opened,
+    /**
+     * Keep one refresh, or one check of a session, under way.
+     *
+     * @param line The transcript line of the call.
+     * @returns When the call began, and what lets it answer or fail.
+     */
+    pause: (line: string) => {
+      const begun = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<void>();
+      pauses.set(line, () => {
+        begun.resolve();
+        return answer.promise;
+      });
+      return {
+        begun: begun.promise,
+        resume: (failure?: Error): void =>
+          failure === undefined ? answer.resolve() : answer.reject(failure),
+      };
+    },
     workspaces,
     take: () => log.splice(0),
     watch,
