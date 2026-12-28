@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "os"
   "path/filepath"
   "testing"
 
@@ -59,12 +60,12 @@ func TestLoadProgramRestoresTheConfigOwnerOfAGeneratedWrapper(t *testing.T) {
   }
   check("direct load", direct, len(diags), err, owner)
 
-  options, ok := parseLSPCommandOptions("lsp-diagnostics", []string{
+  options, ok := parseLSPCommandOptionsWithIO("lsp-diagnostics", []string{
     "--cwd", root,
     "--tsconfig", wrapper,
-  })
+  }, os.Stderr)
   if !ok {
-    t.Fatal("parseLSPCommandOptions rejected the wrapper invocation")
+    t.Fatal("parseLSPCommandOptionsWithIO rejected the wrapper invocation")
   }
   cold, diags, closeCold, err := acquireProgram(options, false)
   if closeCold != nil {

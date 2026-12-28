@@ -219,22 +219,23 @@ func newDocumentEngine(rules RuleResolver, format bool, cwd string) *Engine {
   return engine
 }
 
-// commandEngine returns the engine of a fix or format command on target.
-func commandEngine(opts *lspCommandOptions, target string) (*Engine, error) {
+// commandEngine returns the rules and the engine of a fix or format command on
+// target.
+func commandEngine(opts *lspCommandOptions, target string) (RuleResolver, *Engine, error) {
   format := opts.command == commandFormatDocument
   rules, generation, err := loadEditorRules(opts, format)
   if err != nil {
-    return nil, err
+    return nil, nil, err
   }
   if !format {
     engine := opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
-    return engine, engine.ConfigError()
+    return rules, engine, engine.ConfigError()
   }
   engine, err := opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd)
   if err != nil {
-    return nil, err
+    return nil, nil, err
   }
-  return engine, engine.ConfigError()
+  return rules, engine, engine.ConfigError()
 }
 
 // bindEditorCycle attaches the file cache, project results and dependency graph

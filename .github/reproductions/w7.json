@@ -275,5 +275,29 @@
       "build of a config that does not exist: code=2",
       "transform of a config that does not exist: code=2"
     ]
+  },
+  {
+    "issue": 3796,
+    "tests": [
+      "packages/lint/linthost/lsp_command_copy_follows_its_project_test.go"
+    ],
+    "failures": [
+      "everything in the package: the rule read the types map[first:any second:any]",
+      "the base of the tsconfig above: no edit, code=0",
+      "the lint config above: no edit, code=2",
+      "the tsconfig above: no edit, code=2"
+    ]
+  },
+  {
+    "issue": 3797,
+    "tests": [
+      "packages/lint/linthost/lsp_command_copy_follows_its_project_test.go"
+    ],
+    "os": ["linux", "darwin"],
+    "failures": [
+      "a link without a target: no edit, code=2",
+      "a read-only directory: no edit, code=2",
+      "a forbidden directory: no edit, code=2"
+    ]
   }
 ]

@@ -8,7 +8,6 @@ import (
   "flag"
   "fmt"
   "io"
-  "io/fs"
   "net/url"
   "os"
   "path/filepath"
@@ -22,9 +21,9 @@ import (
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
-  "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
 )
 
 const (
@@ -187,8 +186,8 @@ func lspCodeActionKinds() []string {
 }
 
 // RunLSPCommandIDs prints the workspace/executeCommand ids owned by @ttsc/lint.
-// It acquires no project. Serialization failures return 2 and output failures
-// return 3; the caller owns the standard streams.
+// It acquires no project. Output failures return 3; the caller owns the standard
+// streams.
 //
 // @evidence contracts/common.md#principled-implementation The shared lint command registry supplies the exact advertised identifiers, and the ordinary JSON writer preserves serialization/output failures as nonzero exit status.
 // @evidence contracts/common.md#clear-and-simple-design This verb exposes registry data only; command dispatch and project evaluation remain separate responsibilities.
@@ -342,7 +341,7 @@ func computeLSPDiagnostics(opts *lspCommandOptions) (lspDiagnosticsResult, int) 
   }
   result := lspDiagnosticsResult{Document: []lspDiagnostic{}}
   positions := lspPositions{}
-  for _, finding := range filterFindingsForPath(found.lint, mustFilePathFromURI(opts.uri)) {
+  for _, finding := range filterFindingsForPath(found.lint, found.target) {
     result.Document = append(result.Document, positions.diagnostic(finding))
   }
   if prog != nil && prog.projectCycle != nil && len(prog.projectCycle.results.byName) > 0 {
@@ -415,9 +414,8 @@ func computeLSPCodeActions(opts *lspCommandOptions) ([]lspCodeAction, int) {
   if code != 0 {
     return nil, code
   }
-  target := mustFilePathFromURI(opts.uri)
-  lintFindings := filterLintFindings(filterFindingsForPath(found.lint, target))
-  formatFindings := filterFormatFindings(filterFindingsForPath(found.format, target))
+  lintFindings := filterLintFindings(filterFindingsForPath(found.lint, found.target))
+  formatFindings := filterFormatFindings(filterFindingsForPath(found.format, found.target))
   var actions []lspCodeAction
   if acceptsQuickFix {
     actions = append(actions, lspSuggestionCodeActions(opts, lintFindings, quickFixRange)...)
@@ -477,15 +475,6 @@ func RunLSPExecuteCommand(args []string) int {
 }
 
 func (p *lintProcess) runLSPExecuteCommandWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-  if stdin == nil {
-    stdin = strings.NewReader("")
-  }
-  if stdout == nil {
-    stdout = io.Discard
-  }
-  if stderr == nil {
-    stderr = io.Discard
-  }
   opts, ok := parseLSPCommandOptionsWithIO("lsp-execute-command", args, stderr)
   if !ok {
     return 2
@@ -499,7 +488,8 @@ func (p *lintProcess) runLSPExecuteCommandWithIO(args []string, stdin io.Reader,
 }
 
 // executeLSPCommand runs one lint-owned command and returns the workspace edit.
-// A nil edit with code 0 is a command that changed nothing.
+// A nil edit with code 0 is a command that changed nothing. It reads stdin only
+// for a live document that opts does not hold.
 func executeLSPCommand(opts *lspCommandOptions, stdin io.Reader) (any, int) {
   stderr := opts.stderrWriter()
   if opts.command != commandLintFixAll &&
@@ -528,9 +518,6 @@ func executeLSPCommand(opts *lspCommandOptions, stdin io.Reader) (any, int) {
     if opts.inlineContent != nil {
       content = *opts.inlineContent
     } else {
-      if stdin == nil {
-        stdin = strings.NewReader("")
-      }
       body, err := io.ReadAll(stdin)
       if err != nil {
         fmt.Fprintf(stderr, "@ttsc/lint lsp-execute-command: read --content-stdin: %v\n", err)
@@ -543,14 +530,7 @@ func executeLSPCommand(opts *lspCommandOptions, stdin io.Reader) (any, int) {
   return lspWorkspaceEditForCommand(opts)
 }
 
-func parseLSPCommandOptions(name string, args []string) (*lspCommandOptions, bool) {
-  return parseLSPCommandOptionsWithIO(name, args, os.Stderr)
-}
-
 func parseLSPCommandOptionsWithIO(name string, args []string, stderr io.Writer) (*lspCommandOptions, bool) {
-  if stderr == nil {
-    stderr = io.Discard
-  }
   fs := flag.NewFlagSet(name, flag.ContinueOnError)
   fs.SetOutput(stderr)
   cwd := fs.String("cwd", "", "")
@@ -595,6 +575,8 @@ func parseLSPCommandOptionsWithIO(name string, args []string, stderr io.Writer) 
 // lspDocumentFindings are the findings one request collected. Each list can
 // also name other files and rules of the other kind; the caller filters them.
 type lspDocumentFindings struct {
+  // target is the path of the requested document.
+  target string
   lint   []*Finding
   format []*Finding
 }
@@ -619,6 +601,7 @@ func lspFindings(opts *lspCommandOptions, lint bool, format bool) (lspDocumentFi
     fmt.Fprintln(stderr, err)
     return found, nil, nil, 2
   }
+  found.target = target
   rules, generation, err := loadEditorRules(opts, format)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -672,14 +655,6 @@ func lspFindings(opts *lspCommandOptions, lint bool, format bool) (lspDocumentFi
     }
   }
   return found, prog, closeProgram, 0
-}
-
-func mustFilePathFromURI(uri string) string {
-  target, err := filePathFromURI(uri)
-  if err != nil {
-    return ""
-  }
-  return target
 }
 
 func filterFindingsForPath(findings []*Finding, target string) []*Finding {
@@ -816,10 +791,8 @@ func lspSuggestionCodeActions(
   sourceHashes := make(map[*shimast.SourceFile]string)
   positions := lspPositions{}
   for _, finding := range findings {
-    if finding == nil || finding.File == nil || len(finding.Suggestions) == 0 {
-      continue
-    }
-    if !lspRangesOverlap(requestedRange, positions.span(finding.File, finding.Pos, finding.End)) {
+    if len(finding.Suggestions) == 0 ||
+      !lspRangesOverlap(requestedRange, positions.span(finding.File, finding.Pos, finding.End)) {
       continue
     }
     sourceHash, ok := sourceHashes[finding.File]
@@ -828,14 +801,8 @@ func lspSuggestionCodeActions(
       sourceHashes[finding.File] = sourceHash
     }
     for index, suggestion := range finding.Suggestions {
-      if suggestion.Title == "" || len(suggestion.Edits) == 0 {
-        continue
-      }
-      uriArg, err := json.Marshal(opts.uri)
-      if err != nil {
-        continue
-      }
-      selectionArg, err := json.Marshal(lspSuggestionSelection{
+      uriArg, _ := json.Marshal(opts.uri)
+      selectionArg, _ := json.Marshal(lspSuggestionSelection{
         Rule:            finding.Rule,
         Message:         finding.Message,
         Pos:             finding.Pos,
@@ -845,9 +812,6 @@ func lspSuggestionCodeActions(
         SourceHash:      sourceHash,
         Fingerprint:     lspSuggestionFingerprint(finding, suggestion),
       })
-      if err != nil {
-        continue
-      }
       actions = append(actions, lspCodeAction{
         Title: suggestion.Title,
         Kind:  "quickfix.ttsc",
@@ -934,22 +898,40 @@ func lspSuggestionFingerprint(finding *Finding, suggestion Suggestion) string {
   return fmt.Sprintf("%x", sha256.Sum256(payload))
 }
 
-func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, int) {
+// lspCommandTarget returns the document of a command, or false with the code of
+// a command that has none: a document of a dependency gets no edit, and one
+// outside the project is refused.
+//
+// Only the containment is asked of the physical paths, so a linked or short
+// spelling of either side cannot smuggle a document in. The returned path keeps
+// the LOGICAL spelling of the URI, which is the one the Program and the copy of
+// the project use for a link inside the project (samchon/ttsc#614).
+func lspCommandTarget(opts *lspCommandOptions) (target string, code int, ok bool) {
   stderr := opts.stderrWriter()
   target, err := filePathFromURI(opts.uri)
   if err != nil {
     fmt.Fprintln(stderr, err)
-    return nil, 2
+    return "", 2, false
+  }
+  if lspProjectTargetHasSegment(opts, "node_modules") {
+    return "", 0, false
   }
   physicalCwd := realProjectPath(opts.cwd)
   physicalTarget := realProjectPath(target)
-  if _, ok := projectRelativePath(physicalCwd, physicalTarget); !ok {
+  if _, inside := projectRelativePath(physicalCwd, physicalTarget); !inside {
     fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
-    return nil, 2
+    return "", 2, false
   }
-  if lspProjectTargetHasSegment(opts, "node_modules") {
-    return nil, 0
+  return target, 0, true
+}
+
+func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, int) {
+  stderr := opts.stderrWriter()
+  target, code, ok := lspCommandTarget(opts)
+  if !ok {
+    return nil, code
   }
+  physicalTarget := realProjectPath(target)
   selection, err := suggestionSelectionArgument(opts.argumentsJSON)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -966,14 +948,14 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
     return nil, code
   }
   for _, finding := range filterFindingsForPath(found.lint, physicalTarget) {
-    if finding == nil || finding.Rule != selection.Rule ||
+    if finding.Rule != selection.Rule ||
       finding.Message != selection.Message ||
       finding.Pos != selection.Pos || finding.End != selection.End ||
       selection.SuggestionIndex >= len(finding.Suggestions) {
       continue
     }
     suggestion := finding.Suggestions[selection.SuggestionIndex]
-    if suggestion.Title != selection.Title || finding.File == nil ||
+    if suggestion.Title != selection.Title ||
       lspSourceHash(finding.File.Text()) != selection.SourceHash ||
       lspSuggestionFingerprint(finding, suggestion) != selection.Fingerprint {
       continue
@@ -1019,33 +1001,16 @@ func suggestionSelectionArgument(raw string) (lspSuggestionSelection, error) {
 
 func lspWorkspaceEditForCommand(opts *lspCommandOptions) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
-  target, err := filePathFromURI(opts.uri)
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2
-  }
-  if lspProjectTargetHasSegment(opts, "node_modules") {
-    return nil, 0
-  }
-  // Containment is the only physical guard: resolve both sides so a symlinked
-  // or short-name spelling of either cannot smuggle the target outside cwd.
-  // `target` itself stays in its LOGICAL (URI) spelling for everything that
-  // indexes into the temp workspace below — the temp tree materializes a
-  // project-internal symlink/junction under its logical name, so resolving the
-  // target to its physical destination here would address a path the temp tree
-  // never created (samchon/ttsc#614).
-  physicalCwd := realProjectPath(opts.cwd)
-  physicalTarget := realProjectPath(target)
-  if _, ok := projectRelativePath(physicalCwd, physicalTarget); !ok {
-    fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
-    return nil, 2
+  target, code, ok := lspCommandTarget(opts)
+  if !ok {
+    return nil, code
   }
   original, ok := readSourceText(target)
   if !ok {
     fmt.Fprintf(stderr, "@ttsc/lint: cannot read %s\n", target)
     return nil, 2
   }
-  engine, err := commandEngine(opts, target)
+  rules, engine, err := commandEngine(opts, target)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
@@ -1053,7 +1018,7 @@ func lspWorkspaceEditForCommand(opts *lspCommandOptions) (*lspWorkspaceEdit, int
   if opts.command == commandFormatDocument && engine.formatsAlone() {
     return lspFormatText(opts, target, original, engine)
   }
-  return lspWorkspaceEditForSeededCommand(opts, target, original, nil, engine)
+  return lspWorkspaceEditForSeededCommand(opts, target, original, nil, rules, engine)
 }
 
 // lspWorkspaceEditForSeededCommand runs a command over the whole project while
@@ -1071,98 +1036,61 @@ func lspWorkspaceEditForSeededCommand(
   target string,
   original string,
   sourceOverlay *string,
+  rules RuleResolver,
   engine *Engine,
 ) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
   if !engine.hasUncacheableRules {
     return lspOverlayCommand(opts, target, original, sourceOverlay, engine)
   }
-  // These private transitions observe the existing operations, including
-  // cleanup. They do not add a deadline or replace the command's response.
-  observation := newLintTraceInvocation()
-  observation.record("lsp-command-workspace-started", map[string]any{
-    "command": opts.command, "cwd": opts.cwd, "tsconfig": opts.tsconfig, "target": target,
-  })
-  // Pass the LOGICAL cwd/target so the temp workspace is indexed by the
-  // project's logical layout (a project-internal symlink or junction keeps its
-  // logical name). Physical resolution stays inside prepareLSPCommandWorkspace
-  // for the copy source and inside tempPathFor's boundary-alias fallback.
   work := opts.process.commands()
-  tempRoot, tempTarget, tempTsconfig, cleanup, err := prepareLSPCommandWorkspace(
-    opts.cwd, opts.tsconfig, target, systemTemporaryFolders(), work,
-  )
-  observation.record("lsp-command-workspace-returned", map[string]any{
-    "tempRoot": tempRoot, "target": tempTarget, "tsconfig": tempTsconfig, "error": fmt.Sprint(err),
-  })
+  copied, err := copyCommandProject(opts.cwd, systemTemporaryFolders(), work)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  defer func() {
-    observation.record("lsp-command-cleanup-started", map[string]any{"tempRoot": tempRoot})
-    cleanup()
-    observation.record("lsp-command-cleanup-returned", map[string]any{"tempRoot": tempRoot})
-  }()
-
+  defer copied.remove()
+  tempTarget := copied.path(opts.cwd, target)
   if sourceOverlay != nil {
-    if err := os.MkdirAll(filepath.Dir(tempTarget), 0o755); err != nil {
-      fmt.Fprintf(stderr, "@ttsc/lint: create dirty-buffer directory: %v\n", err)
-      return nil, 2
-    }
-    if err := os.WriteFile(tempTarget, []byte(*sourceOverlay), 0o600); err != nil {
+    // The document may never have been saved, nor its directory made.
+    err := errors.Join(
+      os.MkdirAll(filepath.Dir(tempTarget), 0o755),
+      os.WriteFile(tempTarget, []byte(*sourceOverlay), 0o600),
+    )
+    if err != nil {
       fmt.Fprintf(stderr, "@ttsc/lint: seed dirty buffer %s: %v\n", target, err)
       return nil, 2
     }
   }
+  tempTsconfig := opts.tsconfig
+  if filepath.IsAbs(tempTsconfig) {
+    tempTsconfig = copied.path(opts.cwd, tempTsconfig)
+  }
 
-  pluginsJSON := remapLSPPluginsJSONForTempWorkspace(opts.pluginsJSON, opts.cwd, tempRoot)
-  observation.record("lsp-command-rules-started", map[string]any{"tempRoot": tempRoot})
-  // The copy serves one command. Its rules bypass the daemon's memo, whose one
-  // slot belongs to the real project (#2272).
-  formats := opts.command == commandFormatDocument
-  rules, err := loadRules(pluginsJSON, tempRoot, tempTsconfig)
-  rules, err = orFormatDefaults(rules, err, formats)
-  observation.record("lsp-command-rules-returned", map[string]any{"error": fmt.Sprint(err)})
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2
-  }
-  // The seeded command's Program opens in the temporary workspace, and its
-  // engine serves this command alone.
-  if formats {
-    engine, err = (*editorLintState)(nil).formatEngineFor(rules, 0, target, tempRoot)
+  // The rules are valid, because the engine of the project accepted them. The
+  // engine of the copy serves this command alone.
+  rules = copied.rules(rules)
+  if opts.command == commandFormatDocument {
+    engine, _ = (*editorLintState)(nil).formatEngineFor(rules, 0, target, copied.root)
   } else {
-    engine = newDocumentEngine(rules, false, tempRoot)
+    engine = newDocumentEngine(rules, false, copied.root)
   }
-  if err == nil {
-    err = engine.ConfigError()
-  }
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2
-  }
-  needsRuleChecker := engine.needsStandalone
   maxPasses := maxFixPasses
   if opts.command == commandFormatDocument {
     maxPasses = maxFormatPasses
   }
   converged := false
   // One Program serves every pass and follows the document each pass wrote.
-  observation.record("lsp-command-program-started", map[string]any{"needsRuleChecker": needsRuleChecker})
   work.load()
-  prog, parseDiags, err := loadProgram(tempRoot, tempTsconfig, loadProgramOptions{
+  prog, parseDiags, err := loadProgram(copied.root, tempTsconfig, loadProgramOptions{
+    fs:               copied.files(osvfs.FS()),
     forceNoEmit:      true,
-    needsRuleChecker: needsRuleChecker,
+    needsRuleChecker: engine.needsStandalone,
     parsedFiles:      shimcompiler.NewParsedFileCache(),
     projectIdentity:  opts.projectIdentity,
     process:          opts.process,
   })
-  observation.record("lsp-command-program-returned", map[string]any{"parseDiagnostics": len(parseDiags), "error": fmt.Sprint(err)})
-  defer func() {
-    observation.record("lsp-command-program-close-started", nil)
-    prog.close()
-    observation.record("lsp-command-program-close-returned", nil)
-  }()
+  defer prog.close()
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return nil, 2
@@ -1192,16 +1120,13 @@ func lspWorkspaceEditForSeededCommand(
     // Keep full project-rule/checker authority, but do not execute file rules
     // for sibling documents whose findings this command cannot return or edit.
     // CLI format still owns its project-wide file walk.
-    observation.record("lsp-command-cycle-started", map[string]any{"pass": pass})
     findings := filterFindingsForPath(prog.runDocumentWriteScopedCycle(engine, targetFile), tempTarget)
-    observation.record("lsp-command-cycle-returned", map[string]any{"pass": pass, "findings": len(findings)})
     if opts.command == commandFormatDocument {
       findings = filterFormatFindings(findings)
     } else {
       findings = filterLintFindings(findings)
     }
-    fixed, err := applyFindingFixes(tempRoot, findings)
-    observation.record("lsp-command-fixes-returned", map[string]any{"pass": pass, "fixed": fixed, "error": fmt.Sprint(err)})
+    fixed, err := applyFindingFixes(copied.root, findings)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return nil, 3
@@ -1244,24 +1169,11 @@ func lspWorkspaceEditForSeededCommand(
 // no-op (no fixable findings, or text unchanged after convergence).
 func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
-  target, err := filePathFromURI(opts.uri)
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2
+  target, code, ok := lspCommandTarget(opts)
+  if !ok {
+    return nil, code
   }
-  // Guard rails mirror lspWorkspaceEditForCommand: skip targets outside the
-  // project root or inside node_modules.
-  physicalCwd := realProjectPath(opts.cwd)
-  physicalTarget := realProjectPath(target)
-  if _, ok := projectRelativePath(physicalCwd, physicalTarget); !ok {
-    fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
-    return nil, 2
-  }
-  if lspProjectTargetHasSegment(opts, "node_modules") {
-    return nil, 0
-  }
-
-  engine, err := commandEngine(opts, target)
+  rules, engine, err := commandEngine(opts, target)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
@@ -1271,17 +1183,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     // files. Seed the dirty text into the temporary project so the checker,
     // findings, fix ranges, and final WorkspaceEdit all describe the same
     // editor document.
-    // Pass the LOGICAL target: the seeded command indexes it into the temp
-    // workspace (which mirrors the project's logical layout), so a
-    // project-internal symlink/junction must keep its logical name here too.
-    sourceOverlay := content
-    return lspWorkspaceEditForSeededCommand(
-      opts,
-      target,
-      content,
-      &sourceOverlay,
-      engine,
-    )
+    return lspWorkspaceEditForSeededCommand(opts, target, content, &content, rules, engine)
   }
   return lspFormatText(opts, target, content, engine)
 }
@@ -1294,12 +1196,8 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
 func lspFormatText(opts *lspCommandOptions, target string, content string, engine *Engine) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
   // The parser takes a rooted file name: the normalized, forward-slash form of
-  // `target`, which filePathFromURI made absolute.
-  name, ok := shimtspath.TryRootedFilePathFromAbsolute(target)
-  if !ok {
-    fmt.Fprintf(stderr, "@ttsc/lint: LSP format target is not a rooted path: %s\n", target)
-    return nil, 2
-  }
+  // `target`. filePathFromURI made it absolute, so it always has one.
+  name, _ := shimtspath.TryRootedFilePathFromAbsolute(target)
   formatter := fileFormatter{engine: engine, currentDirectory: opts.cwd, cycle: &cycleMemo{}}
   if opts.resident.editor != nil {
     formatter.settled = opts.resident.editor.settledFormats
@@ -1379,187 +1277,6 @@ func workspaceEditForFullDocument(uri string, original string, next string) *lsp
   }}}}
 }
 
-// prepareLSPCommandWorkspace copies the project of a command below the first of
-// temporaries that lies outside it, or below the installation's own folder. It
-// counts the copied files in work.
-func prepareLSPCommandWorkspace(cwd string, tsconfig string, target string, temporaries []string, work *lspCommandWork) (string, string, string, func(), error) {
-  physicalCwd := realProjectPath(cwd)
-  project := filepath.Join(physicalCwd, "tsconfig.json")
-  tempBase := ""
-  for _, temporary := range temporaries {
-    if tempBase = configloaderscratch.PrivateTempBase(project, temporary); tempBase != "" {
-      break
-    }
-  }
-  if tempBase == "" {
-    // The copy skips node_modules, so the installation's private directory
-    // cannot receive a copy of itself.
-    tempBase = configloaderscratch.InstallationTemp(project)
-  }
-  if tempBase == "" {
-    return "", "", "", nil, fmt.Errorf("@ttsc/lint: no private LSP workspace outside %s", cwd)
-  }
-  tempRoot, err := configloaderscratch.CreateOwnedTempDir(tempBase, "ttsc-lint-lsp-")
-  if err != nil {
-    return "", "", "", nil, fmt.Errorf("@ttsc/lint: create LSP temp workspace: %w", err)
-  }
-  cleanup := func() { _ = os.RemoveAll(tempRoot) }
-  if _, ok := tempPathFor(cwd, tempRoot, target); !ok {
-    cleanup()
-    return "", "", "", nil, fmt.Errorf("@ttsc/lint: LSP command target %s is outside cwd %s", target, cwd)
-  }
-  // Copy from the resolved (physical) cwd so a symlinked or short-name project
-  // root still descends into the real tree; the copy reproduces the project's
-  // LOGICAL layout, which tempPathFor above indexes into by the logical cwd.
-  if err := copyLSPCommandWorkspace(physicalCwd, tempRoot, work); err != nil {
-    cleanup()
-    return "", "", "", nil, err
-  }
-  if err := linkNearestNodeModules(tempRoot, physicalCwd); err != nil {
-    cleanup()
-    return "", "", "", nil, err
-  }
-  tempTarget, _ := tempPathFor(cwd, tempRoot, target)
-  tempTsconfig := tsconfig
-  if filepath.IsAbs(tsconfig) {
-    if mapped, ok := tempPathFor(cwd, tempRoot, tsconfig); ok {
-      tempTsconfig = mapped
-    }
-  }
-  return tempRoot, tempTarget, tempTsconfig, cleanup, nil
-}
-
-func copyLSPCommandWorkspace(src string, dst string, work *lspCommandWork) error {
-  seenDirs := map[string]struct{}{}
-  return filepath.WalkDir(src, func(current string, entry fs.DirEntry, walkErr error) error {
-    if walkErr != nil {
-      return walkErr
-    }
-    if current == src {
-      return nil
-    }
-    rel, err := filepath.Rel(src, current)
-    if err != nil {
-      return err
-    }
-    if shouldSkipLSPCommandWorkspaceDir(entry.Name()) {
-      if entry.Name() == "node_modules" && filepath.Dir(current) != src {
-        // A nested dependency scope belongs to that copied package, not the
-        // command's root. Preserve its actual imports and ambient types by
-        // linking the original scope, without copying or modifying modules.
-        info, err := os.Stat(current)
-        if err != nil {
-          return err
-        }
-        if info.IsDir() {
-          if err := linkNearestNodeModules(filepath.Dir(filepath.Join(dst, rel)), filepath.Dir(current)); err != nil {
-            return err
-          }
-        }
-      }
-      if entry.IsDir() {
-        return filepath.SkipDir
-      }
-      // A skipped directory that is a reparse point (a symlinked or junctioned
-      // node_modules/.git) is dropped without materializing its contents. A
-      // junction reports ModeSymlink on current toolchains and ModeIrregular on
-      // older ones, so check both bits.
-      if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-        return nil
-      }
-    }
-    return copyLSPCommandWorkspaceEntry(current, filepath.Join(dst, rel), seenDirs, work)
-  })
-}
-
-func copyLSPCommandWorkspaceEntry(src string, dst string, seenDirs map[string]struct{}, work *lspCommandWork) error {
-  info, err := os.Stat(src)
-  if err != nil {
-    return err
-  }
-  mode := info.Mode()
-  if info.IsDir() {
-    linkInfo, err := os.Lstat(src)
-    if err != nil {
-      return err
-    }
-    // A directory that is itself a reparse point — a symlink OR an NTFS
-    // junction — is not descended into by filepath.WalkDir, so its contents
-    // must be materialized here under the LOGICAL name. Go reports a junction as
-    // ModeSymlink on current toolchains but as ModeIrregular on older ones;
-    // treat either bit as a link so the copy is correct regardless of version.
-    // A plain directory (neither bit) is created empty and left for WalkDir to
-    // descend (samchon/ttsc#614).
-    isLink := linkInfo.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0
-    if isLink {
-      // resolveDirLink chases the symlink/junction via os.Readlink, which
-      // resolves junctions that neither ModeSymlink nor EvalSymlinks expose on
-      // older toolchains. The real path keys the cycle guard, scoped to the
-      // active recursion branch (defer delete) so sibling aliases pointing at
-      // one real directory (e.g. `src-a -> real-src` and `src-b -> real-src` in
-      // different tsconfig entries) each get materialized; the test
-      // `TestLSPExecuteCommandMaterializesDuplicateSymlinkedDirectories` pins
-      // this contract.
-      realDir := resolveDirLink(src)
-      if _, ok := seenDirs[realDir]; ok {
-        return nil
-      }
-      seenDirs[realDir] = struct{}{}
-      defer delete(seenDirs, realDir)
-    }
-    if err := os.MkdirAll(dst, mode.Perm()); err != nil {
-      return err
-    }
-    if !isLink {
-      return nil
-    }
-    entries, err := os.ReadDir(src)
-    if err != nil {
-      return err
-    }
-    for _, entry := range entries {
-      if shouldSkipLSPCommandWorkspaceDir(entry.Name()) {
-        if entry.Name() == "node_modules" {
-          if err := linkNearestNodeModules(dst, src); err != nil {
-            return err
-          }
-        }
-        continue
-      }
-      if err := copyLSPCommandWorkspaceEntry(
-        filepath.Join(src, entry.Name()),
-        filepath.Join(dst, entry.Name()),
-        seenDirs,
-        work,
-      ); err != nil {
-        return err
-      }
-    }
-    return nil
-  }
-  if !mode.IsRegular() {
-    return nil
-  }
-  data, err := os.ReadFile(src)
-  if err != nil {
-    return err
-  }
-  if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-    return err
-  }
-  work.copyFile()
-  return os.WriteFile(dst, data, mode.Perm()|0o200)
-}
-
-func shouldSkipLSPCommandWorkspaceDir(name string) bool {
-  switch name {
-  case ".git", ".hg", ".svn", "node_modules":
-    return true
-  default:
-    return false
-  }
-}
-
 func pathHasSegment(file string, segment string) bool {
   for _, part := range strings.Split(filepath.Clean(file), string(filepath.Separator)) {
     if part == segment {
@@ -1578,9 +1295,6 @@ func projectPathHasSegment(cwd string, file string, segment string) bool {
 }
 
 func lspProjectTargetHasSegment(opts *lspCommandOptions, segment string) bool {
-  if opts.uri == "" {
-    return false
-  }
   target, err := filePathFromURI(opts.uri)
   if err != nil {
     return false
@@ -1593,72 +1307,12 @@ func lspProjectTargetHasSegment(opts *lspCommandOptions, segment string) bool {
 }
 
 func lspProjectTargetOutsideCwd(opts *lspCommandOptions) bool {
-  if opts.uri == "" {
-    return false
-  }
   target, err := filePathFromURI(opts.uri)
   if err != nil {
     return false
   }
   _, ok := projectRelativePath(realProjectPath(opts.cwd), realProjectPath(target))
   return !ok
-}
-
-func remapLSPPluginsJSONForTempWorkspace(raw string, cwd string, tempRoot string) string {
-  if strings.TrimSpace(raw) == "" {
-    return raw
-  }
-  var entries []map[string]any
-  if err := json.Unmarshal([]byte(raw), &entries); err != nil {
-    return raw
-  }
-  changed := false
-  for _, entry := range entries {
-    config, ok := entry["config"].(map[string]any)
-    if !ok {
-      continue
-    }
-    configFile, ok := config["configFile"].(string)
-    if !ok || !filepath.IsAbs(configFile) {
-      continue
-    }
-    mapped, ok := tempPathFor(cwd, tempRoot, configFile)
-    if !ok {
-      continue
-    }
-    config["configFile"] = mapped
-    changed = true
-  }
-  if !changed {
-    return raw
-  }
-  next, err := json.Marshal(entries)
-  if err != nil {
-    return raw
-  }
-  return string(next)
-}
-
-// tempPathFor maps a project `file` to its location inside the temp workspace,
-// which mirrors the project's LOGICAL layout. It therefore prefers the logical
-// relative path: a project-internal symlink or junction (src -> real-src),
-// materialized by copyLSPCommandWorkspace under its logical name, must be
-// addressed the same way here — resolving `file` physically would point at a
-// spelling (real-src/main.ts) the temp tree never created (samchon/ttsc#614).
-// Only when cwd and file don't share a logical prefix — an incidental boundary
-// alias such as a Windows 8.3 short cwd or macOS /tmp -> /private/tmp, where the
-// two spellings can independently pick either alias — does it fall back to
-// realProjectPath to reconcile them. Containment guards resolve physically and
-// live at the call sites, not here.
-func tempPathFor(cwd string, tempRoot string, file string) (string, bool) {
-  if rel, ok := projectRelativePath(cwd, file); ok {
-    return filepath.Join(tempRoot, rel), true
-  }
-  rel, ok := projectRelativePath(realProjectPath(cwd), realProjectPath(file))
-  if !ok {
-    return "", false
-  }
-  return filepath.Join(tempRoot, rel), true
 }
 
 func projectRelativePath(cwd string, file string) (string, bool) {
@@ -1752,9 +1406,6 @@ func byteOffsetToLSPPosition(text string, offset int) lspPosition {
   line, character := 0, 0
   for i := 0; i < offset; {
     r, size := utf8.DecodeRuneInString(text[i:])
-    if r == utf8.RuneError && size == 0 {
-      break
-    }
     if i+size > offset {
       break
     }
@@ -1771,11 +1422,7 @@ func byteOffsetToLSPPosition(text string, offset int) lspPosition {
       line++
       character = 0
     default:
-      if n := utf16.RuneLen(r); n > 0 {
-        character += n
-      } else {
-        character++
-      }
+      character += utf16.RuneLen(r)
     }
     i += size
   }
@@ -1818,17 +1465,8 @@ func (p lspPositions) span(file *shimast.SourceFile, pos, end int) lspRange {
 }
 
 func writeJSONWithIO(stdout, stderr io.Writer, value any) int {
-  if stdout == nil {
-    stdout = io.Discard
-  }
-  if stderr == nil {
-    stderr = io.Discard
-  }
-  data, err := json.Marshal(value)
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return 2
-  }
+  // Every answer is made of strings, numbers and their collections.
+  data, _ := json.Marshal(value)
   if _, err := fmt.Fprintln(stdout, string(data)); err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: write JSON output: %v\n", err)
     return 3
