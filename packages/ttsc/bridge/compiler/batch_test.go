@@ -17,6 +17,7 @@ import (
 //     and end is never called.
 //  3. Ask a gate whose hook returns nil callbacks with TTSC_BATCH=1; assert
 //     that it still returns a non-nil callable no-op.
+//  4. Ask BeginBatch, which has no gate, and call both callbacks it returns.
 //
 // @evidence contracts/testing.md#behavioral-verification Exercises the gate behind BeginBatchOnce with a recording hook across unset, non-"1", repeated, concurrent and nil-callback cases, and the exported operations without a marker.
 // @evidence contracts/testing.md#independent-expectations Exact "1" marker activation, a single begin call per process, reusable programBound callback, zero end calls and non-nil no-op fallbacks come directly from the batch hook contract.
@@ -127,5 +128,14 @@ func TestBeginBatchOnceHonorsMarkerAndBeginsAtMostOnce(t *testing.T) {
     if beginCalls != 1 {
       t.Fatalf("beginCalls = %d, want 1", beginCalls)
     }
+  })
+
+  t.Run("an entry without a gate returns both callables", func(t *testing.T) {
+    bound, end := BeginBatch()
+    if bound == nil || end == nil {
+      t.Fatalf("BeginBatch returned nil: bound=%v end=%v", bound != nil, end != nil)
+    }
+    bound()
+    end()
   })
 }

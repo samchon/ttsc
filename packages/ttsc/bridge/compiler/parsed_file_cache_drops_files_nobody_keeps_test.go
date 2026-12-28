@@ -36,6 +36,8 @@ func TestParsedFileCacheDropsFilesNobodyKeeps(t *testing.T) {
     files[i] = &innerast.SourceFile{}
     cache.store(key, files[i])
   }
+  // A second report of the newest version adds none.
+  cache.store(key, files[len(files)-1])
   oldest, newer := files[0], files[16]
   gap, single := options("gap.ts"), options("single.ts")
   cache.store(gap, oldest)

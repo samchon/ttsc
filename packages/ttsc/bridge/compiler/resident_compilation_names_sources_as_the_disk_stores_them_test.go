@@ -94,6 +94,11 @@ func TestResidentCompilationNamesSourcesAsTheDiskStoresThem(t *testing.T) {
     {name: "a saved target of a link", files: linked, links: links, report: "/project/packages/linked/main.d.ts", loads: never},
     {name: "a renamed target of a link", files: linked, links: links,
       from: "/project/packages/linked/main.d.ts", to: "/project/packages/linked/Main.d.ts", report: "/project/packages/linked/main.d.ts", loads: corrected},
+    {name: "a renamed target of a linked type package", files: map[string]string{
+      "/project/tsconfig.json": selected, "/project/src/a.ts": "/// <reference types=\"linked\" />\nexport {};\n",
+      "/project/packages/linked/index.d.ts": "declare const linked: number;\n",
+    }, links: map[string]string{"/project/node_modules/@types/linked": "/project/packages/linked"},
+      from: "/project/packages/linked", to: "/project/packages/Linked", report: "/project/packages/linked/index.d.ts", loads: corrected},
     {name: "a file beside the target in its renamed folder", files: linked, links: links,
       from: "/project/packages/linked", to: "/project/packages/Linked", report: "/project/packages/linked/part.d.ts", loads: corrected},
     {name: "a renamed file beside the target of a link", files: linked, links: links,
