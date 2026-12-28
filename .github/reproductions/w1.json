@@ -70,5 +70,18 @@
       "tests/test-ttsc/src/features/watch/test_watch_topology_hears_an_output_nothing_emits_any_more.ts"
     ],
     "failures": ["the deletion of a freed output is not heard"]
+  },
+  {
+    "issue": 3898,
+    "tests": [
+      "packages/lint/linthost/a_failed_config_names_the_files_that_repair_it_test.go"
+    ],
+    "moved": {
+      "packages/ttsc/driver/pathidentity/key.go": "package pathidentity\n\n// Real stands for the package that the base does not have. A temporary folder\n// of the Linux runner is its own physical path.\nfunc Real(path string) string { return path }"
+    },
+    "failures": [
+      "load 0 waits for [",
+      "load 0 observed [], want 4 inputs"
+    ]
   }
 ]
