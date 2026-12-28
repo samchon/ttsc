@@ -54,7 +54,7 @@ func TestPathsFromOutsideGetARootOrAnError(t *testing.T) {
     "file:///work/dir/../a.ts#L1": "/work/a.ts",
     "file:///work/%C3%A9.ts":      "/work/é.ts",
   }
-  nameless := []string{"", "file://", "file:a.ts", "https://example.com/a.ts", "untitled:Untitled-1", "file:///%zz"}
+  nameless := []string{"", "file://", "file://server", "file:a.ts", "https://example.com/a.ts", "untitled:Untitled-1", "file:///%zz"}
   if windows {
     addresses = map[string]string{
       "file:///c:/work/a%20b.ts":     `c:\work\a b.ts`,
