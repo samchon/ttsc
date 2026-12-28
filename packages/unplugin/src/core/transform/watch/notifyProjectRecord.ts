@@ -423,6 +423,8 @@ function recordOf(
   inputs: readonly TtscWatchInput[],
 ): TtscProjectRecord {
   const dependencies = cached.externalDependencyInputs ?? [];
+  const directories =
+    cached.overtaken?.projectDirectories ?? cached.projectDirectories;
   const environmentInputs =
     cached.result.type === "exception"
       ? undefined
@@ -446,16 +448,14 @@ function recordOf(
       : {}),
     inputs: {},
     membership:
-      cached.projectDirectories === undefined
+      directories === undefined
         ? null
         : {
             digest: membershipRecordDigest(
               cached.membershipPolicy,
-              cached.projectDirectories,
+              directories,
             ),
-            directories: cached.projectDirectories.map(
-              (directory) => directory.path,
-            ),
+            directories: directories.map((directory) => directory.path),
             policy: cached.membershipPolicy,
           },
     root: cached.projectRoot,

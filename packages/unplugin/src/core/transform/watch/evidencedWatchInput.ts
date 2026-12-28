@@ -26,6 +26,10 @@ import type { TtscWatchInputState } from "./TtscWatchInputState";
  * whether another observation is appropriate. No current byte read here
  * manufactures evaluation-time state.
  *
+ * An error that the project overtook is about the state before its compile
+ * (`TtscOvertakenState`), so that state is recorded and a later repair differs
+ * from it (samchon/ttsc#4035).
+ *
  * @param spell The registration spelling callback. Predicate lookup uses the
  *   native absolute lexical input; hash dictionaries use physical identity or
  *   project keys without discarding the predicate's original spelling.
@@ -66,29 +70,35 @@ export function evidencedWatchInput(
       },
     };
   }
+  // The project left the state of these two during the compile, so what the
+  // compiler read counts, and not what the capture read after it.
+  const { overtaken } = cached;
   const observation =
-    cached.snapshotDeliveryOnly === true
+    cached.snapshotDeliveryOnly === true || overtaken !== undefined
       ? (envelopeGraphIndexes(state, cached).inputObservations.get(spelling) ??
         cached.externalInputObservations?.[spelling])
       : cached.externalInputObservations?.[spelling];
+  const dependency = overtaken?.dependencies.get(spelling);
+  const externalHash =
+    dependency !== undefined
+      ? (dependency.hash ?? MISSING_INPUT_STATE)
+      : Object.prototype.hasOwnProperty.call(external, identity)
+        ? external[identity]
+        : undefined;
   const missing =
     observation?.fileExists === false ||
     state.graph?.inputProofs.get(spelling)?.hash === null ||
-    external[identity] === MISSING_INPUT_STATE;
+    externalHash === MISSING_INPUT_STATE;
   const projectKey = toProjectKey(
     cached.projectRoot,
     input,
     state.identityContext,
   );
-  const externalHash = Object.prototype.hasOwnProperty.call(external, identity)
-    ? external[identity]
-    : undefined;
-  const projectHash = Object.prototype.hasOwnProperty.call(
-    cached.inputHashes,
-    projectKey,
-  )
-    ? cached.inputHashes[projectKey]
-    : undefined;
+  const projectHash = [overtaken?.inputHashes, cached.inputHashes].find(
+    (hashes) =>
+      hashes !== undefined &&
+      Object.prototype.hasOwnProperty.call(hashes, projectKey),
+  )?.[projectKey];
   const graphRealpaths = cached.externalInputRealpaths ?? {};
   const projection =
     cached.result.type === "exception"

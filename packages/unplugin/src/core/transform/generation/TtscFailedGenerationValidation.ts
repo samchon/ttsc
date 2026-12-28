@@ -2,6 +2,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscFailedGenerationInputState } from "./TtscFailedGenerationInputState";
+import type { TtscOvertakenState } from "./TtscOvertakenState";
 
 /**
  * Filesystem comparison baseline that may authorize replacing a terminal failed
@@ -38,6 +39,12 @@ export interface TtscFailedGenerationValidation {
 
   /** On-disk project hashes the final attempt's walk recorded. */
   projectInputHashes: Readonly<Record<string, string>>;
+
+  /**
+   * What the inputs held before the compile, for an error that the project
+   * overtook. It never decides about a retry, which compares the later state.
+   */
+  overtaken?: TtscOvertakenState;
 
   /** Coherence and exact failure state of the final project walk. */
   projectWalkComplete: boolean;

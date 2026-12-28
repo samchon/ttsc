@@ -1162,6 +1162,15 @@ export async function captureTransformGeneration(props: {
         cached,
         declaredInputs,
         inputStates: captureFailedGenerationInputStates(cached, failures),
+        ...(result.type === "success" || cached.projectHeldStill !== false
+          ? {}
+          : {
+              overtaken: {
+                dependencies: dependencyWitness,
+                inputHashes: before.hashes,
+                projectDirectories: before.projectDirectories,
+              },
+            }),
         projectInputHashes,
         projectWalkComplete: walkSnapshotComplete(
           inputSnapshot,

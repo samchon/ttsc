@@ -281,5 +281,15 @@
       "tests/test-ttsc/src/features/ttscserver/test_vscode_server_launch_command_uses_command_mode.ts"
     ],
     "failures": ["cmd.exe expands no name between exclamation marks"]
+  },
+  {
+    "issue": 4035,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_an_overtaken_error_is_handed_over_with_the_state_it_is_about.ts"
+    ],
+    "with": [
+      "tests/test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject.ts"
+    ],
+    "failures": ["what a host finds changed when the error is told"]
   }
 ]

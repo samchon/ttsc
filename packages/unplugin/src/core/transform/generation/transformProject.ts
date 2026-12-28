@@ -275,8 +275,12 @@ export async function transformProject(props: {
     rejected = disposition.rejected;
     moved = disposition.moved;
     // A failed compile the project moved under twice still names its own
-    // diagnostics, which say more than an unstable-generation error.
+    // diagnostics, which say more than an unstable-generation error. They are
+    // about a state that is gone, so the host watches from that one.
     if (disposition.kind === "diagnostic") {
+      cached.overtaken = TRANSFORM_FAILED_GENERATION_VALIDATIONS.get(
+        cached.result,
+      )?.overtaken;
       return cached;
     }
     if (disposition.kind === "terminal") {

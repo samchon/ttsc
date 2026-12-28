@@ -3,6 +3,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import type { TtscCompilerMembershipHint } from "../generation/TtscCompilerMembershipHint";
 import type { TtscGenerationProofFailure } from "../generation/TtscGenerationProofFailure";
+import type { TtscOvertakenState } from "../generation/TtscOvertakenState";
 import type { TtscProjectDirectorySnapshot } from "../project/TtscProjectDirectorySnapshot";
 import type { TtscProjectMutationTracker } from "../tracker/TtscProjectMutationTracker";
 import type { TtscCompilerArgumentsWitness } from "../tsconfig/TtscCompilerArgumentsWitness";
@@ -259,6 +260,16 @@ export interface TtscCachedProjectTransform {
    * publisher read them (samchon/ttsc#1458).
    */
   projectHeldStill?: boolean;
+
+  /**
+   * The state before the compile, set only on an error that is told although
+   * the project moved during its last attempt. A host is handed this state, so
+   * it finds the difference and asks again (samchon/ttsc#4035). A terminal
+   * unstable generation goes without it: that error is repeated without a
+   * compile until the later state changes, and asking again would only repeat
+   * it.
+   */
+  overtaken?: TtscOvertakenState;
 
   /**
    * Combined reusable-generation proof: stable project/config observations,
