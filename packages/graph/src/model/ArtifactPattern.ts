@@ -53,8 +53,8 @@ export namespace ArtifactPattern {
   }
 
   /**
-   * Accept every path a pattern can match, by its text around the wildcards. The
-   * path is given in its `comparable` spelling.
+   * Accept every path a pattern can match, by its text around the wildcards.
+   * The path is given in its `comparable` spelling.
    *
    * @evidence contracts/common.md#principled-implementation A path that a pattern matches starts with the text before its first wildcard and ends with the text after its last one.
    * @evidence contracts/common.md#clear-and-simple-design One predicate per pattern, a plain comparison for a pattern without wildcards.

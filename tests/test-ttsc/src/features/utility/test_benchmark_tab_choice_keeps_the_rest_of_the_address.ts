@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import TtscWebsiteBenchmarkGraphSearchParam from "../../../../../website/src/components/benchmark/graph/TtscWebsiteBenchmarkGraphSearchParam.ts";
 
 /**
- * Verifies a chosen benchmark tab changes only its own parameter of the address.
+ * Verifies a chosen benchmark tab changes only its own parameter of the
+ * address.
  *
  * A reader comes to a section of the page by its hash and shares the address
  * after a choice. Without the hash the link leads to the top of the page.

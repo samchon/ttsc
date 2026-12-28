@@ -129,11 +129,11 @@ export namespace ArtifactInputs {
    * The state of every input, as one comparable string.
    *
    * Files are hashed by content so same-size edits with restored modification
-   * times remain observable; a caller that compares repeatedly passes the states
-   * that keep a hash while the file's metadata stands for its bytes. Directory
-   * membership is walked conservatively from declared roots, and leaves out only
-   * the names that end as no declared pattern does; matching remains the
-   * sidecar's responsibility.
+   * times remain observable; a caller that compares repeatedly passes the
+   * states that keep a hash while the file's metadata stands for its bytes.
+   * Directory membership is walked conservatively from declared roots, and
+   * leaves out only the names that end as no declared pattern does; matching
+   * remains the sidecar's responsibility.
    *
    * @evidence contracts/common.md#principled-implementation The fingerprint includes input paths and regular-file bytes; sorted records make enumeration order irrelevant while missing paths retain an explicit marker.
    * @evidence contracts/common.md#clear-and-simple-design File state and conservative directory traversal share one record representation before the final digest.
@@ -160,8 +160,8 @@ export namespace ArtifactInputs {
   }
 
   /**
-   * The file states of one publication's inputs, made by whoever asks first, and
-   * undefined for inputs without a file or directory.
+   * The file states of one publication's inputs, made by whoever asks first,
+   * and undefined for inputs without a file or directory.
    *
    * @evidence contracts/common.md#principled-implementation The states belong to the input list they were made for, so a list with other files never borrows a hash.
    * @evidence contracts/common.md#clear-and-simple-design One lookup serves the publication that fills the states and the checks that read them.

@@ -77,9 +77,10 @@ export namespace ArtifactFreshness {
   /**
    * Whether changed sources can add to a published set.
    *
-   * A complete generation names every source without saying which of them moved,
-   * so its sources count from the time the set was asked for. The first request
-   * of a session therefore asks once, unless a source changed while it ran.
+   * A complete generation names every source without saying which of them
+   * moved, so its sources count from the time the set was asked for. The first
+   * request of a session therefore asks once, unless a source changed while it
+   * ran.
    *
    * A pattern is matched by its fixed ends alone. That can ask once too often,
    * and never misses a source the sidecar would match.

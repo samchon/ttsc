@@ -12,11 +12,11 @@ import { AuthoredBackendReview } from "../../internal/AuthoredBackendReview";
  * A correction follows a round with findings. A calibration breaks one file,
  * and the ledger must be able to bring the file back whatever stops the run.
  *
- * 1. Send corrections with one wrong argument at a time, then the three
- *    accepted operations.
+ * 1. Send corrections with one wrong argument at a time, then the three accepted
+ *    operations.
  * 2. Send every edit phase in the states that do not allow it.
- * 3. Break a file in a calibration, and look at the state that the runner
- *    saves before and after the write.
+ * 3. Break a file in a calibration, and look at the state that the runner saves
+ *    before and after the write.
  * 4. Restore it wrongly and exactly, and replace an unfinished calibration.
  *
  * @evidence contracts/testing.md#behavioral-verification The case sends the tool calls of the measured agent, and compares the files, the retained edits and what the runner is asked to save.

@@ -34,11 +34,12 @@ import type { TtscLintDaemon } from "./TtscLintDaemon";
  */
 export namespace ArtifactPublication {
   /**
-   * Discover configured publishers and synchronously publish their artifact set.
-   * Input identity is captured before the graph-nodes verbs to avoid accepting a
-   * concurrent document edit as already represented by an older answer. Both
-   * verbs use one captured compiler environment; exchange paths distinguish
-   * compiler argument and permission contexts for the same project.
+   * Discover configured publishers and synchronously publish their artifact
+   * set. Input identity is captured before the graph-nodes verbs to avoid
+   * accepting a concurrent document edit as already represented by an older
+   * answer. Both verbs use one captured compiler environment; exchange paths
+   * distinguish compiler argument and permission contexts for the same
+   * project.
    *
    * @evidence contracts/common.md#principled-implementation Capability discovery and each sidecar's project-inputs/graph-nodes verbs remain the authorities for plugin selection and artifact meaning.
    * @evidence contracts/common.md#clear-and-simple-design The one-shot path composes discovery, input capture and publication through helpers also used by resident requests.
@@ -102,10 +103,10 @@ export namespace ArtifactPublication {
    * The same answer, asked of sidecars this caller keeps open.
    *
    * A one-shot has nothing to amortize — its process exits after one question —
-   * so `publish` stays a spawn per verb and stays synchronous, which is what its
-   * three CLI callers are. A resident session asks both verbs again every time a
-   * document moves, and that is where a process, a plugin load and a Program per
-   * question stopped being affordable.
+   * so `publish` stays a spawn per verb and stays synchronous, which is what
+   * its three CLI callers are. A resident session asks both verbs again every
+   * time a document moves, and that is where a process, a plugin load and a
+   * Program per question stopped being affordable.
    *
    * A daemon that cannot answer falls back to the direct command for that
    * plugin, so the answer is the same one either way and only its cost differs.
@@ -114,7 +115,8 @@ export namespace ArtifactPublication {
    *
    * Compiler environment capture precedes asynchronous discovery. The optional
    * environment supplies inherited invocation context; explicit permission is
-   * applied once, and the daemon and fallback receive that same captured value.
+   * applied once, and the daemon and fallback receive that same captured
+   * value.
    *
    * Once every publisher answered, each daemon is told to drop its Program,
    * which no later publication reads (samchon/ttsc#2518).

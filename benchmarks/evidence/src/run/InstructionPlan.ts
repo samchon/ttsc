@@ -228,7 +228,9 @@ export namespace InstructionPlan {
         !GoalRecord.isSealed(goal) ||
         goal.name !== pause.afterGoal
       )
-        throw new Error("Plain review pause does not match its completed Goal.");
+        throw new Error(
+          "Plain review pause does not match its completed Goal.",
+        );
       if (verdict === undefined) {
         if (
           !latest ||

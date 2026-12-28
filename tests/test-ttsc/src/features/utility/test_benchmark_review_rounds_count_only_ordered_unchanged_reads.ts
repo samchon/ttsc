@@ -13,8 +13,8 @@ import { AuthoredBackendReview } from "../../internal/AuthoredBackendReview";
  *
  * 1. Send the requests of one round in and out of order, and compare each answer.
  * 2. Change a file in each state of a round, and send the next request.
- * 3. Finish a round as dry with a calibration that misses one condition at a
- *    time, and then with the exact one.
+ * 3. Finish a round as dry with a calibration that misses one condition at a time,
+ *    and then with the exact one.
  *
  * @evidence contracts/testing.md#behavioral-verification The case sends the tool calls of the measured agent and compares the answer, the retained round and the returned bytes.
  * @evidence contracts/testing.md#independent-expectations The reading order, the counts and every answer are written by hand; the workspace holds a file outside the scope that no answer may name.

@@ -98,8 +98,8 @@ export class TtscBenchmarkGraphAgentRoot {
   /**
    * Runs an agent to its end and captures its output.
    *
-   * It never blocks the loop as `spawnSync` would, so every arm and run can be in
-   * flight at once.
+   * It never blocks the loop as `spawnSync` would, so every arm and run can be
+   * in flight at once.
    *
    * An agent past its limit is ended with its descendants, and its output so far
    * is the result. That a kill was refused must not cost the paid samples of the

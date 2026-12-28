@@ -10,8 +10,8 @@ import { AuthoredBackendReview } from "../../internal/AuthoredBackendReview";
  * (#3856).
  *
  * After the dry round the runner runs `check-watch` and then `test`, both on
- * the sealed workspace. A generator or gate in the shell of the agent would
- * run beside the runner's own, so it ends the run.
+ * the sealed workspace. A generator or gate in the shell of the agent would run
+ * beside the runner's own, so it ends the run.
  *
  * 1. Request commands in the phases and states that do not allow them.
  * 2. Complete a dry review with the two gates, and with one of them wrong.
