@@ -15,7 +15,7 @@ import { parseTtsxCLI } from "../../../../../packages/ttsc/src/launcher/internal
  *
  * @evidence contracts/testing.md#behavioral-verification The actual launcher parser returns ordered preload and tail arrays and throws its own mode/value errors; assertions detect the historical projection bug beyond the shared schema parser.
  * @evidence contracts/testing.md#independent-expectations Node-style arguments after an entry belong to that program, one immediate optional separator is consumed, and each pre-entry require value retains argv order; unsupported one-shot watch/build and missing values independently require explicit errors.
- * @evidence contracts/testing.md#distinguishing-cases Six spaced/inline/mixed preload forms, all seven original terminal/separator tails and the original side-effect --mode/probe tail, non-separated generator flags, post-entry watch/build/require, pre-entry refusals, terminal recovery from malformed flags and typed launcher values, original spaced target/module and bare pretty compiler flags, and both uppercase project spellings and the original long --project configs/app.json request cover both ownership directions.
+ * @evidence contracts/testing.md#distinguishing-cases Six spaced/inline/mixed preload forms, all seven original terminal/separator tails and the original side-effect --mode/probe tail, non-separated generator flags, post-entry watch/build/require, pre-entry refusals, terminal recovery from malformed flags with the entry and option values told apart, typed launcher values, original spaced target/module and bare pretty compiler flags, and both uppercase project spellings and the original long --project configs/app.json request cover both ownership directions.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttsx-runtime; it calls only the exported parseTtsxCLI (its terminal-request and watch helpers are reached through it) on in-memory argv arrays, with no project, compiler, preload execution or process.
  */
 export function test_parse_ttsx_cli_preserves_preload_order_program_arguments_and_early_rejections() {
@@ -160,6 +160,21 @@ export function test_parse_ttsx_cli_preserves_preload_order_program_arguments_an
   assert.equal(parseTtsxCLI(["--version", "src/main.ts"]), "version");
   assert.equal(parseTtsxCLI(["--HELP", "-r"]), "help");
   assert.equal(parseTtsxCLI(["-Version", "-r"]), "version");
+  // A request after the entry is the program's. The other tokens before the
+  // entry are values, a response file and nothing at all.
+  const malformed = ["--checkers", "x"];
+  for (const before of [
+    ["@options.txt", "", "--target=es2022"],
+    ["--target", "es2022", "--noEmit", "false"],
+    ["-P", "x.json", "--no-cache", "--checkers=y"],
+    ["--checkers", "null"],
+  ]) {
+    assert.equal(parseTtsxCLI([...malformed, ...before, "--help"]), "help");
+    assert.throws(
+      () => parseTtsxCLI([...malformed, ...before, "src/main.ts", "--help"]),
+      /--checkers/,
+    );
+  }
   const options = record([
     "--cwd",
     "project",

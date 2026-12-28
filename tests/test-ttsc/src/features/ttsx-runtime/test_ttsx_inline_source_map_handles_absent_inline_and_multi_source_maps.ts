@@ -19,7 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * wrapped; and a multi-source map must have each relative source absolutized
  * against the map's own directory.
  *
- * 1. Check plain text, missing maps, later arrivals and inline encodings.
+ * 1. Check plain text, missing maps, later arrivals and inline encodings. Serve
+ *    text without an emit, and trailers that hold no map.
  * 2. Assert a two-source map uses the sibling fallback directory, then move the
  *    unchanged map to its referenced subdirectory and check both URLs. Replace
  *    that map under the same text with ones whose sources are URLs, then with
@@ -129,6 +130,27 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
       reinlined,
     );
 
+    // Text of no emit, and a trailer that is no map, stay as they are.
+    assert.equal(
+      inlineServedSourceMap(alreadyInline, undefined, sourceFile),
+      alreadyInline,
+    );
+    for (const url of [
+      " ",
+      "data:application/json",
+      "data:text/plain,{}",
+      "data:application/json,%",
+      "data:application/json,[]",
+      "data:application/json,{",
+    ]) {
+      const source = `exports.x = 1;\n//# sourceMappingURL=${url}`;
+      assert.equal(
+        inlineServedSourceMap(source, path.join(dir, "bad.js"), sourceFile),
+        source,
+        url,
+      );
+    }
+
     // 2. Multi-source map → each relative source absolutized against map dir.
     const multiEmitted = path.join(dir, "multi.js");
     const referencedMap = path.join(dir, "maps", "multi.js.map");
@@ -199,6 +221,8 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
         ["webpack://app/a.ts", path.join(dir, "b.ts")],
         ["webpack://app/a.ts", pathToFileURL(path.join(dir, "b.ts")).href],
       ],
+      // The format lets a producer leave a source unnamed.
+      [undefined, [null, "https://host/b.ts"], ["null", "https://host/b.ts"]],
     ]) {
       fs.writeFileSync(
         referencedMap,

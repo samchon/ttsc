@@ -499,6 +499,16 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   assert.deepEqual(shared, given, "a worker keys as its program does");
 
   // 4. A JavaScript entry has no build of its own.
+  const preloaded = new AuthoredLauncherSystem();
+  await run(preloaded, [...options, "-r", "./early.cjs", "bin.js", "-r", "x"]);
+  assert.deepEqual(preloaded.programs[0]!.args, [
+    "--disable-warning=ExperimentalWarning",
+    "-r",
+    at("early.cjs"),
+    at("bin.js"),
+    "-r",
+    "x",
+  ]);
   const script = new AuthoredLauncherSystem(() => ({ code: 5 }));
   assert.deepEqual(
     await run(script, [...options, "--no-cache", "bin.js", "--project", "x"]),
