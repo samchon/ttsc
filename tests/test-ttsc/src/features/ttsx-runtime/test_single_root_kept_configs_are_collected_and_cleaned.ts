@@ -23,7 +23,8 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  * 2. A checked build of a script outside `include` keeps its own config there and
  *    collects the stale one.
  * 3. Build it again, after an edit of its config, and beside a second script. An
- *    unchanged config stays the same file.
+ *    unchanged config stays the same file. A folder at its name, and a file in
+ *    the place of the part, leave the build with a config of its own.
  * 4. `ttsc clean` in the package removes the part, and so does
  *    `TtscCompiler.clean`, even with `TTSC_CACHE_DIR` naming another root. The
  *    command, with and without `--cache-dir`, also removes the recorded answers
@@ -31,7 +32,7 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual buildSingleRootProject, runTtsc clean and TtscCompiler.clean on a real workspace layout and observes only the files left in the package's cache.
  * @evidence contracts/testing.md#independent-expectations The expected directory is spelled from the package path and the documented layout names, and a forty-day-old modification time is past the thirty-day entry age by construction.
- * @evidence contracts/testing.md#distinguishing-cases A stale config and the build's own fresh one separate collection from wiping; an unchanged, an edited and a second root's config are separate; the CLI and the API, with the default and another cache root, are each clean's own lane.
+ * @evidence contracts/testing.md#distinguishing-cases A stale config and the build's own fresh one separate collection from wiping; an unchanged, an edited and a second root's config are separate; an occupied name and an unusable part stop at the missing compiler, as every other build here; the CLI and the API, with the default and another cache root, are each clean's own lane.
  * @evidence contracts/testing.md#execution-ownership The test owns its temporary workspace; the build is given a compiler path that does not exist, so it stops after keeping its config without starting a compiler, and the root is removed in finally.
  */
 export function test_single_root_kept_configs_are_collected_and_cleaned(): void {
@@ -69,25 +70,30 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
     fs.writeFileSync(stale, "{}\n");
     const longAgo = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
     fs.utimesSync(stale, longAgo, longAgo);
+    /** Build a source as far as the compiler that is missing. */
+    const build = (source: string): void =>
+      assert.throws(
+        () =>
+          buildSingleRootProject({
+            source,
+            tsconfig: path.join(pkg, "tsconfig.json"),
+            projectRoot: pkg,
+            key: "kept",
+            emitDir: path.join(root, "run", "emit"),
+            checked: true,
+            role: "entry",
+            options: { binary: path.join(root, "missing-native-compiler") },
+            runtime: {
+              directory: path.join(root, "store"),
+              runDir: path.join(root, "run"),
+              defer: () => undefined,
+            },
+          }),
+        /missing-native-compiler/,
+      );
     /** Keep the config of a source, and list the kept ones. */
     const keep = (source: string): string[] => {
-      assert.throws(() =>
-        buildSingleRootProject({
-          source,
-          tsconfig: path.join(pkg, "tsconfig.json"),
-          projectRoot: pkg,
-          key: "kept",
-          emitDir: path.join(root, "run", "emit"),
-          checked: true,
-          role: "entry",
-          options: { binary: path.join(root, "missing-native-compiler") },
-          runtime: {
-            directory: path.join(root, "store"),
-            runDir: path.join(root, "run"),
-            defer: () => undefined,
-          },
-        }),
-      );
+      build(source);
       return fs
         .readdirSync(kept)
         .filter((name) => name.includes(".tsconfig.json"));
@@ -118,6 +124,20 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
     fs.writeFileSync(second, "export {};\n");
     assert.equal(keep(second).length, 2);
     assert.equal(fs.readFileSync(file, "utf8"), text);
+    // Neither state of the part may cost the build, nor may it be replaced.
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    build(script);
+    assert.deepEqual(fs.readdirSync(file), []);
+    fs.rmdirSync(file);
+    const aside = path.join(root, "aside");
+    fs.renameSync(kept, aside);
+    fs.writeFileSync(kept, "occupied\n");
+    build(script);
+    assert.equal(fs.readFileSync(kept, "utf8"), "occupied\n");
+    fs.rmSync(kept);
+    fs.renameSync(aside, kept);
+    assert.equal(keep(script).length, 2);
     // Dependencies above that place would join the config's type search.
     const foreign = path.join(path.dirname(kept), "node_modules");
     fs.mkdirSync(foreign);
