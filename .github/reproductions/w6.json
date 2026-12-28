@@ -398,5 +398,26 @@
       "typescript/no-floating-promises with \"/^mine$/i\" reports 1 times on Mine, want 0",
       "typescript/no-misused-spread with"
     ]
+  },
+  {
+    "issue": 3816,
+    "tests": [
+      "tests/test-playground/src/features/test_collect_external_package_names_tells_a_block_from_an_object.ts"
+    ],
+    "failures": ["packages of \"x = 1"]
+  },
+  {
+    "issue": 3839,
+    "tests": [
+      "packages/ttsc/internal/graph/signatures_end_where_the_own_body_opens_test.go"
+    ],
+    "failures": ["signature of defaults:function = "]
+  },
+  {
+    "issue": 3848,
+    "tests": [
+      "tests/test-playground/src/features/test_collect_external_package_names_preserves_javascript_lexical_semantics.ts"
+    ],
+    "failures": ["a malformed literal ends at an escaped"]
   }
 ]
