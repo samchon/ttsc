@@ -2868,7 +2868,9 @@ export namespace BuildExecution {
         });
         nativePlugins = pluginLoad.nativePlugins;
       } else {
-        yield options.onDescriptorInputs?.([], Date.now());
+        // Without a handler nothing delays the sources behind it.
+        if (options.onDescriptorInputs !== undefined)
+          yield options.onDescriptorInputs([], Date.now());
         yield options.onWatchInputs?.([], undefined, {});
       }
     } catch (error) {
