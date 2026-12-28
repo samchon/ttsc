@@ -1453,30 +1453,13 @@ func collectLocalExportNames(
 ) map[string][]exportedName {
   exports := map[string][]exportedName{}
   for _, statement := range statements.Nodes {
-    if statement.Kind != shimast.KindExportDeclaration {
-      continue
-    }
-    declaration := statement.AsExportDeclaration()
-    if declaration.ModuleSpecifier != nil ||
-      declaration.ExportClause == nil ||
-      declaration.ExportClause.Kind != shimast.KindNamedExports {
-      continue
-    }
-    named := declaration.ExportClause.AsNamedExports()
-    for _, element := range named.Elements.Nodes {
-      specifier := element.AsExportSpecifier()
-      localNode := specifier.PropertyName
-      if localNode == nil {
-        localNode = specifier.Name()
-      }
-      local := declarationName(localNode)
-      public := declarationName(specifier.Name())
-      if local == "" || public == "" || public == "default" {
+    for _, exported := range localExports(statement) {
+      if exported.Public == "default" {
         continue
       }
-      exports[local] = append(exports[local], exportedName{
-        Public:   public,
-        TypeOnly: declaration.IsTypeOnly || specifier.IsTypeOnly,
+      exports[exported.Local] = append(exports[exported.Local], exportedName{
+        Public:   exported.Public,
+        TypeOnly: exported.TypeOnly,
       })
     }
   }

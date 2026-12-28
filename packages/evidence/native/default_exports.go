@@ -25,24 +25,15 @@ func collectDefaultExportBindings(statements *shimast.NodeList) map[string]expor
         bindings[local] = exportedName{Public: local}
       }
     }
-    if statement.Kind != shimast.KindExportDeclaration {
-      continue
-    }
-    declaration := statement.AsExportDeclaration()
-    if declaration.ModuleSpecifier != nil || declaration.ExportClause == nil || declaration.ExportClause.Kind != shimast.KindNamedExports {
-      continue
-    }
-    for _, element := range declaration.ExportClause.AsNamedExports().Elements.Nodes {
-      specifier := element.AsExportSpecifier()
-      if declarationName(specifier.Name()) != "default" {
+    for _, exported := range localExports(statement) {
+      if exported.Public != "default" {
         continue
       }
-      name := declarationName(element.PropertyNameOrName())
-      typeOnly := declaration.IsTypeOnly || specifier.IsTypeOnly
-      if previous, exists := bindings[name]; exists {
+      typeOnly := exported.TypeOnly
+      if previous, exists := bindings[exported.Local]; exists {
         typeOnly = typeOnly && previous.TypeOnly
       }
-      bindings[name] = exportedName{Public: name, TypeOnly: typeOnly}
+      bindings[exported.Local] = exportedName{Public: exported.Local, TypeOnly: typeOnly}
     }
   }
   return bindings

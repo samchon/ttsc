@@ -154,8 +154,14 @@ func collectPublicSurface(file *shimast.SourceFile) publicSurface {
   for _, statement := range file.Statements.Nodes {
     switch statement.Kind {
     case shimast.KindExportDeclaration:
-      for _, alias := range localExportAliases(statement) {
-        expose(alias.Local, alias.Public)
+      for _, exported := range localExports(statement) {
+        // `export { x as default }` exposes `x` without giving it an addressable
+        // name, which is the same state `export default x` produces.
+        public := exported.Public
+        if public == "default" {
+          public = ""
+        }
+        expose(exported.Local, public)
       }
     case shimast.KindExportAssignment:
       assignment := statement.AsExportAssignment()
@@ -252,47 +258,6 @@ func topLevelDeclaredNames(statement *shimast.Node) []declaredName {
   default:
     return nil
   }
-}
-
-// exportAlias is one entry of an export list: the local declaration it names,
-// and the public name it gives that declaration.
-//
-// Public is empty for `export { x as default }`, which exposes `x` without
-// giving it an addressable name — the same state `export default x` produces.
-type exportAlias struct {
-  Local  string
-  Public string
-}
-
-// localExportAliases lists the exposures an export list creates, skipping any
-// list that re-exports from another module.
-//
-// The result is a slice rather than a local-keyed map because one local may be
-// exported under several names. Collapsing those to one would drop every name
-// but the last, and a file legitimately named after a dropped name would then
-// be reported.
-func localExportAliases(statement *shimast.Node) []exportAlias {
-  aliases := []exportAlias{}
-  declaration := statement.AsExportDeclaration()
-  if declaration.ModuleSpecifier != nil ||
-    declaration.ExportClause == nil ||
-    declaration.ExportClause.Kind != shimast.KindNamedExports {
-    return aliases
-  }
-  named := declaration.ExportClause.AsNamedExports()
-  for _, element := range named.Elements.Nodes {
-    specifier := element.AsExportSpecifier()
-    local := declarationName(element.PropertyNameOrName())
-    public := declarationName(specifier.Name())
-    if local == "" || public == "" {
-      continue
-    }
-    if public == "default" {
-      public = ""
-    }
-    aliases = append(aliases, exportAlias{Local: local, Public: public})
-  }
-  return aliases
 }
 
 func isDefaultExported(node *shimast.Node) bool {
