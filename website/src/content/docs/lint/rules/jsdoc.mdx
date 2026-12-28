@@ -4,7 +4,7 @@ Documentation-comment validation rules.
 
 This family bundles `eslint-plugin-jsdoc` content checks (tag names, parameter coverage, descriptions) with the lone `eslint-plugin-tsdoc` syntax check (`jsdoc/tsdoc-syntax`).
 
-Both target `/** ... */` comments. The content checks read `.ts`, `.tsx`, `.mts` and `.cts` files only.
+Both target `/** ... */` comments, in TypeScript and in JavaScript files. Only [`jsdoc/no-types`](#rule-jsdoc-no-types) leaves JavaScript out.
 
 The TSDoc syntax check is too small to justify a dedicated family.
 
@@ -112,6 +112,8 @@ export async function load(): Promise<void> {}
 
 Reject JSDoc type braces in TypeScript sources, since the surrounding TypeScript already carries the type. `@throws` may keep its type, which no signature carries.
 
+The rule reads `.ts`, `.tsx`, `.mts` and `.cts` files only. In a JavaScript file the braces are the only place of a type, and the compiler reads them there.
+
 Example:
 
 ```ts
@@ -170,7 +172,7 @@ export function register(handler: () => void): void {
 
 ### `jsdoc/require-description`
 
-Require JSDoc blocks to include a leading block-level description, every documented identifier should explain itself. `@description` counts as one, and a block with `@inheritDoc` needs none.
+Require JSDoc blocks to include a leading block-level description, every documented identifier should explain itself. `@description` counts as one, and a block with `@inheritDoc` needs none. Neither does a block that only speaks to the compiler: one with `@type`, `@satisfies`, `@import` or a JSX pragma such as `@jsxImportSource`.
 
 Example:
 

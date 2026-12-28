@@ -13,6 +13,8 @@ import (
 type jsdocLintRule struct {
   name  string
   check func(*Context, string, parsedJSDocBlock)
+  // typeScriptOnly keeps the rule out of JavaScript files.
+  typeScriptOnly bool
 }
 
 type jsdocCheckTagNamesHintRule struct{}
@@ -71,7 +73,8 @@ func (r jsdocLintRule) Visits() []shimast.Kind {
 }
 
 func (r jsdocLintRule) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || r.check == nil || !isTypeScriptSourceName(string(ctx.File.FileName())) {
+  if ctx == nil || ctx.File == nil || r.check == nil ||
+    r.typeScriptOnly && !isTypeScriptSourceName(string(ctx.File.FileName())) {
     return
   }
   src := ctx.File.Text()
@@ -680,8 +683,12 @@ func checkJSDocRequireDescription(ctx *Context, _ string, block parsedJSDocBlock
     return
   }
   for _, tag := range block.tags {
+    switch tag.lowerName {
     // The description is the one of the declaration it inherits from.
-    if tag.lowerName == "inheritdoc" {
+    case "inheritdoc":
+      return
+    // The block speaks to the compiler and documents nothing.
+    case "type", "satisfies", "import", "jsx", "jsxfrag", "jsximportsource", "jsxruntime":
       return
     }
   }
@@ -748,7 +755,8 @@ func init() {
   registerBuiltInProjectCompanion(jsdocCheckTagNamesHintRule{})
   Register(jsdocLintRule{name: "jsdoc/check-values", check: checkJSDocCheckValues})
   Register(jsdocLintRule{name: "jsdoc/empty-tags", check: checkJSDocEmptyTags})
-  Register(jsdocLintRule{name: "jsdoc/no-types", check: checkJSDocNoTypes})
+  // The braces of a JavaScript file are the only place of its types.
+  Register(jsdocLintRule{name: "jsdoc/no-types", check: checkJSDocNoTypes, typeScriptOnly: true})
   Register(jsdocLintRule{name: "jsdoc/reject-any-type", check: checkJSDocRejectAnyType})
   Register(jsdocLintRule{name: "jsdoc/reject-function-type", check: checkJSDocRejectFunctionType})
   Register(jsdocLintRule{name: "jsdoc/require-description", check: checkJSDocRequireDescription})
