@@ -5,8 +5,8 @@
 package linthost
 
 import (
+  "cmp"
   "slices"
-  "sort"
   "strings"
   "sync"
 
@@ -68,9 +68,6 @@ func forEachFileComment(ctx *Context, visit func(kind shimast.Kind, pos, end int
 // disjoint and ordered, and so are the comments they hold. A gap without a
 // comment opener is not scanned.
 func forEachCommentToken(file *shimast.SourceFile, visit func(kind shimast.Kind, pos, end int)) {
-  if file == nil || visit == nil {
-    return
-  }
   text := file.Text()
   if !hasCommentOpener(text) {
     return
@@ -146,12 +143,7 @@ func parserOpaqueTokenSpans(file *shimast.SourceFile) []sourceSpan {
     node.ForEachChild(childCB)
   }
   walk(file.AsNode())
-  sort.Slice(spans, func(i, j int) bool {
-    if spans[i].pos != spans[j].pos {
-      return spans[i].pos < spans[j].pos
-    }
-    return spans[i].end < spans[j].end
-  })
+  slices.SortFunc(spans, func(a, b sourceSpan) int { return cmp.Compare(a.pos, b.pos) })
   if len(spans) < 2 {
     return spans
   }

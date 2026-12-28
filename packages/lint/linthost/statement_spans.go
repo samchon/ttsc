@@ -59,13 +59,10 @@ type statementSpan struct {
 func computeStatementSpans(src string, stmts []*shimast.Node, fileHeader bool) []statementSpan {
   spans := make([]statementSpan, len(stmts))
   boundary := 0
-  if len(stmts) > 0 && stmts[0] != nil {
+  if len(stmts) > 0 {
     boundary = stmts[0].Pos()
   }
   for i, stmt := range stmts {
-    if stmt == nil {
-      continue
-    }
     tokenStart := shimscanner.SkipTrivia(src, stmt.Pos())
     leading := tokenStart
     detached := false
@@ -121,11 +118,8 @@ func scanTriviaComments(src string, from, to int) ([]triviaComment, bool) {
       comments = append(comments, triviaComment{start: j, end: k})
       j = k
     case strings.HasPrefix(src[j:to], "/*"):
-      k := strings.Index(src[j+2:to], "*/")
-      if k < 0 {
-        return comments, true
-      }
-      end := j + 2 + k + 2
+      // The statement behind the trivia shows that the comment ends.
+      end := j + 2 + strings.Index(src[j+2:to], "*/") + 2
       comments = append(comments, triviaComment{start: j, end: end, block: true})
       j = end
     default:

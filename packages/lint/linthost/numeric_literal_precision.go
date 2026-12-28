@@ -16,8 +16,12 @@ var (
   smallestRoundedDecimalMagnitudeBig = big.NewInt(smallestRoundedDecimalMagnitude)
 )
 
+// normalizedDecimalLiteral is a decimal literal other than zero.
 type normalizedDecimalLiteral struct {
-  coefficient       string
+  // coefficient holds the digits the literal asks for: the significant ones,
+  // without the trailing zeroes of an integer, which only place the point.
+  coefficient string
+  // magnitude is the power of ten of the first significant digit.
   magnitude         *big.Int
   significantDigits string
 }
@@ -26,22 +30,11 @@ type normalizedDecimalLiteral struct {
 // conversion preserves the significant digits requested by a numeric literal.
 // It handles every Number spelling while leaving BigInt literals alone.
 func numericLiteralLosesPrecision(text string) bool {
-  clean := strings.TrimSpace(text)
-  if strings.IndexByte(clean, '_') >= 0 {
-    clean = strings.ReplaceAll(clean, "_", "")
-  }
-  if clean == "" {
+  // Only the suffix of a BigInt is an n.
+  if strings.ContainsAny(text, "nN") {
     return false
   }
-  if last := clean[len(clean)-1]; last == 'n' || last == 'N' {
-    return false
-  }
-  if clean[0] == '+' || clean[0] == '-' {
-    clean = clean[1:]
-  }
-  if clean == "" {
-    return false
-  }
+  clean := strings.TrimLeft(strings.ReplaceAll(text, "_", ""), "+-")
 
   // Exact IEEE-754 double fast path: every integer strictly below 2^53 is
   // represented without precision loss, so short plain decimal integers
@@ -58,7 +51,7 @@ func numericLiteralLosesPrecision(text string) bool {
   }
 
   literal, ok := normalizeDecimalLiteral(clean)
-  if !ok || literal.significantDigits == "" {
+  if !ok {
     return false
   }
   if literal.magnitude.Cmp(largestFiniteDecimalMagnitudeBig) > 0 ||
@@ -107,11 +100,8 @@ func isShortExactRadixInteger(digits string, base int) bool {
     return sig <= 13 // 16^13 - 1 = 2^52 - 1 < 2^53
   case 8:
     return sig <= 17 // 8^17 - 1 = 2^51 - 1 < 2^53
-  case 2:
-    return sig <= 53 // 2^53 - 1
-  default:
-    return false
   }
+  return sig <= 53 // 2^53 - 1
 }
 
 func nonDecimalInteger(text string) (base int, digits string, ok bool) {
@@ -140,85 +130,37 @@ func nonDecimalInteger(text string) (base int, digits string, ok bool) {
 }
 
 func integerLiteralLosesPrecision(digits string, base int) bool {
-  intended, ok := new(big.Int).SetString(digits, base)
-  if !ok {
-    return false
-  }
+  // The parser ends a literal at the first digit its base does not have.
+  intended, _ := new(big.Int).SetString(digits, base)
   stored, _ := new(big.Float).SetInt(intended).Float64()
   actual := new(big.Rat).SetFloat64(stored)
   return actual == nil || actual.Cmp(new(big.Rat).SetInt(intended)) != 0
 }
 
+// normalizeDecimalLiteral reads a decimal literal. It returns false for zero and
+// for a literal that ends behind its exponent sign, which the parser keeps.
 func normalizeDecimalLiteral(text string) (normalizedDecimalLiteral, bool) {
-  coefficientText := text
-  exponent := new(big.Int)
-  if index := strings.IndexAny(text, "eE"); index >= 0 {
-    if strings.IndexAny(text[index+1:], "eE") >= 0 {
-      return normalizedDecimalLiteral{}, false
-    }
-    coefficientText = text[:index]
-    exponentText := text[index+1:]
-    if exponentText == "" {
-      return normalizedDecimalLiteral{}, false
-    }
-    if exponentText[0] == '+' || exponentText[0] == '-' {
-      if len(exponentText) == 1 {
-        return normalizedDecimalLiteral{}, false
-      }
-    }
-    if _, ok := exponent.SetString(exponentText, 10); !ok {
+  digits, exponentText, scientific := strings.Cut(strings.ToLower(text), "e")
+  magnitude := new(big.Int)
+  if scientific {
+    if _, ok := magnitude.SetString(exponentText, 10); !ok {
       return normalizedDecimalLiteral{}, false
     }
   }
-
-  decimalPoints := 0
-  decimalPoint := -1
-  digits := make([]byte, 0, len(coefficientText))
-  for index := 0; index < len(coefficientText); index++ {
-    char := coefficientText[index]
-    if char == '.' {
-      decimalPoints++
-      decimalPoint = index
-      continue
-    }
-    if char < '0' || char > '9' {
-      return normalizedDecimalLiteral{}, false
-    }
-    digits = append(digits, char)
-  }
-  if decimalPoints > 1 || len(digits) == 0 {
+  integer, fraction, hasPoint := strings.Cut(digits, ".")
+  integer = strings.TrimLeft(integer, "0")
+  digits = integer + fraction
+  significantDigits := strings.TrimLeft(digits, "0")
+  if significantDigits == "" {
     return normalizedDecimalLiteral{}, false
   }
-
-  significantDigits := strings.TrimLeft(string(digits), "0")
-  if significantDigits == "" {
-    return normalizedDecimalLiteral{}, true
+  coefficient := significantDigits
+  if !hasPoint {
+    coefficient = strings.TrimRight(coefficient, "0")
   }
-
-  var coefficient string
-  var baseMagnitude int
-  if decimalPoint < 0 {
-    trimmed := strings.TrimLeft(coefficientText, "0")
-    coefficient = strings.TrimRight(trimmed, "0")
-    baseMagnitude = len(trimmed) - 1
-  } else {
-    trimmed := strings.TrimLeft(coefficientText, "0")
-    point := strings.IndexByte(trimmed, '.')
-    if point == 0 {
-      coefficient = strings.TrimLeft(trimmed[1:], "0")
-      baseMagnitude = len(coefficient) - len(trimmed)
-    } else {
-      coefficient = strings.ReplaceAll(trimmed, ".", "")
-      baseMagnitude = point - 1
-    }
-  }
-
-  magnitude := new(big.Int).Add(exponent, big.NewInt(int64(baseMagnitude)))
-  return normalizedDecimalLiteral{
-    coefficient:       coefficient,
-    magnitude:         magnitude,
-    significantDigits: significantDigits,
-  }, true
+  leadingZeroes := len(digits) - len(significantDigits)
+  magnitude.Add(magnitude, big.NewInt(int64(len(integer)-1-leadingZeroes)))
+  return normalizedDecimalLiteral{coefficient: coefficient, magnitude: magnitude, significantDigits: significantDigits}, true
 }
 
 func decimalLiteralValue(significantDigits string, magnitude int) *big.Rat {
@@ -254,9 +196,6 @@ func roundFloatToDecimalPrecision(value float64, precision int) (string, int) {
     quotient.Quo(quotient, big.NewInt(10))
     coefficient = quotient.String()
     magnitude++
-  }
-  if len(coefficient) < precision {
-    coefficient = strings.Repeat("0", precision-len(coefficient)) + coefficient
   }
   return coefficient, magnitude
 }

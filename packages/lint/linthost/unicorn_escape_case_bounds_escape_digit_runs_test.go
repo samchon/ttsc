@@ -23,7 +23,7 @@ import "testing"
 //
 // @evidence contracts/testing.md#behavioral-verification assertRuleFindingRanges verifies exact literal ranges or no findings, exposing overlong raw escape scanning.
 // @evidence contracts/testing.md#independent-expectations JavaScript fixed x/u digit widths and braced code-point termination independently establish the authored matching tokens under the uppercase escape policy.
-// @evidence contracts/testing.md#distinguishing-cases Canonical escapes followed by literal a-f letters stay clean; lowercase/mixed digits and one-digit braces report, while digit-only forms do not.
+// @evidence contracts/testing.md#distinguishing-cases Canonical escapes followed by literal a-f letters stay clean; lowercase/mixed digits and one-digit braces report, while digit-only forms and unfinished ones in a regular expression do not.
 // @evidence contracts/testing.md#execution-ownership TestUnicornEscapeCaseBoundsEscapeDigitRuns owns the explicit source matrix and any named t.Run variants as one discoverable Go unit entry. Parsing and actual engine calls share the Go test process; no installed consumer, native compilation or child product host is needed.
 func TestUnicornEscapeCaseBoundsEscapeDigitRuns(t *testing.T) {
   cases := []struct {
@@ -87,6 +87,16 @@ func TestUnicornEscapeCaseBoundsEscapeDigitRuns(t *testing.T) {
     {
       name:   "digits-only escapes",
       source: "const s = \"\\x41\\u0041\\u{41}\";\n",
+    },
+    // Without the u flag, a regular expression reads these as plain letters.
+    {
+      name:   "escapes without enough digits in a regular expression",
+      source: "const r = [/\\x/, /\\xa/, /\\xag/, /\\uabc/, /\\uabcg/, /\\u{/, /\\u{}/, /\\u{ab/, /\\u{ag}/];\n",
+    },
+    {
+      name:    "whole escapes in a regular expression",
+      source:  "const r = [/\\xab/, /\\uabcd/, /\\u{ab}/u];\n",
+      markers: []string{"/\\xab/", "/\\uabcd/", "/\\u{ab}/u"},
     },
   }
   for _, test := range cases {
