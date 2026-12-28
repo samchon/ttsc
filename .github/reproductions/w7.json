@@ -360,5 +360,16 @@
       "--- FAIL: TestFormatRulesSeeEveryLineTerminator/parent_of_several_lines_with_a_paragraph_separator (",
       "--- FAIL: TestFormatRulesSeeEveryLineTerminator/one_parameter_per_line_with_a_line_separator ("
     ]
+  },
+  {
+    "issue": 4005,
+    "tests": [
+      "packages/lint/linthost/lint_commands_end_their_options_at_two_dashes_test.go"
+    ],
+    "failures": [
+      "check: outDir \"dist\", tsconfig \"other.json\"",
+      "format: outDir \"dist\", tsconfig \"other.json\"",
+      "a transform with its file behind the dashes: code"
+    ]
   }
 ]

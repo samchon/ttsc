@@ -34,6 +34,7 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
+  "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
 )
 
 // RunCheck implements `@ttsc/lint check`: typecheck + lint, no emit.
@@ -179,7 +180,7 @@ func (p *lintProcess) transformFile(args []string, stdout, stderr io.Writer, fil
   tsgoArgsRaw := fs.String("tsgo-args", "", "JSON array of forwarded tsgo CLI flags")
   _ = fs.Bool("diagnostics", false, "print @ttsc/lint diagnostics timing")
   _ = fs.Bool("extendedDiagnostics", false, "print @ttsc/lint diagnostics timing")
-  if err := fs.Parse(filterKnownFlags(args, LintFlagAllowList)); err != nil {
+  if err := fs.Parse(hostcommand.Filter(args, LintFlagAllowList, fs)); err != nil {
     return 2
   }
   if *file == "" {
@@ -339,7 +340,7 @@ func loadSharingProgram(files ParsedFiles, cwd, tsconfig string, options loadPro
 
 // parseSubcommandFlagsWithIO parses the shared flag set used by the `check`,
 // `build`, and `fix`/`format` subcommands. Unknown flags are silently
-// stripped by `filterKnownFlags` before the standard FlagSet sees them.
+// stripped by `hostcommand.Filter` before the standard FlagSet sees them.
 func parseSubcommandFlagsWithIO(name string, args []string, stdout, stderr io.Writer) (*subcommandOpts, error) {
   return parseSubcommandFlagsWithDirectory(name, args, stdout, stderr, resolveCwd)
 }
@@ -373,22 +374,14 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
   checkObservationsJSON := ""
   checkIncrementalDir := ""
   workspaceProjects := false
-  known := LintFlagAllowList
   if name == "check" || name == "check-serve" {
-    known = make(map[string]bool, len(LintFlagAllowList)+3)
-    for key, value := range LintFlagAllowList {
-      known[key] = value
-    }
     fs.BoolVar(&workspaceProjects, "workspace-projects", false, "return sibling workspace projects for separate checks")
-    known["workspace-projects"] = false
   }
   if name == "check" {
     fs.StringVar(&checkObservationsJSON, "check-observations-json", "", "private absolute check input result path")
-    known["check-observations-json"] = true
     fs.StringVar(&checkIncrementalDir, "check-incremental-dir", "", "private absolute incremental check state directory")
-    known["check-incremental-dir"] = true
   }
-  if err := fs.Parse(filterKnownFlags(args, known)); err != nil {
+  if err := fs.Parse(hostcommand.Filter(args, LintFlagAllowList, fs)); err != nil {
     return nil, err
   }
   if checkObservationsJSON != "" && !filepath.IsAbs(checkObservationsJSON) {
@@ -943,46 +936,6 @@ func warnUnknownRules(w io.Writer, unknown []string) {
     }
     fmt.Fprintf(w, "@ttsc/lint: ignoring unknown rule %q\n", name)
   }
-}
-
-// filterKnownFlags strips flags from `args` that are not present in `known`.
-// The `known` map value is true when the flag takes a separate value token
-// (e.g. `--tsconfig tsconfig.json`) and false for boolean flags. Unknown
-// flags are silently dropped along with their value token when present.
-// This lets the host forward a superset of flags without confusing the
-// standard library's FlagSet.
-func filterKnownFlags(args []string, known map[string]bool) []string {
-  out := make([]string, 0, len(args))
-  for i := 0; i < len(args); i++ {
-    arg := args[i]
-    if !strings.HasPrefix(arg, "-") || arg == "-" {
-      out = append(out, arg)
-      continue
-    }
-    name := strings.TrimLeft(arg, "-")
-    hasValue := strings.Contains(name, "=")
-    if index := strings.Index(name, "="); index >= 0 {
-      name = name[:index]
-    }
-    // Lower-cased to match the one normalization the schema uses when it
-    // generates this allow-list (`normalizeFlagToken` in
-    // packages/ttsc/src/flags/normalizeFlagToken.ts): TypeScript's option parser matches
-    // names case-insensitively, so an exact-spelling lookup here would stop
-    // recognising a flag the launcher already resolved.
-    needsValue, ok := known[strings.ToLower(name)]
-    if !ok {
-      if !hasValue && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-        i++
-      }
-      continue
-    }
-    out = append(out, arg)
-    if needsValue && !hasValue && i+1 < len(args) {
-      i++
-      out = append(out, args[i])
-    }
-  }
-  return out
 }
 
 // collectDiagnostics collects tsgo typecheck diagnostics and lint findings
