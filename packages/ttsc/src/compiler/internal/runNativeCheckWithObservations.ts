@@ -270,9 +270,9 @@ function parseObservations(
 
 /**
  * The compiler's legacy projection is paired, including two nulls for a
- * negative lookup (driver.legacyProofFromObservation). Check it before a
- * different phase can supply a missing predicate for the same name (#3305).
- * Only the predicates are replayed when the runtime stores this build.
+ * negative lookup (inputledger.Observation.Legacy). Check it before a different
+ * phase can supply a missing predicate for the same name (#3305). Only the
+ * predicates are replayed when the runtime stores this build.
  */
 function legacyProofHolds(
   graph: NonNullable<TtscBuildResult["graph"]>,
