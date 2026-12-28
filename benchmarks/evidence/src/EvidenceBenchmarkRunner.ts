@@ -9,6 +9,9 @@ import { EvidenceBenchmarkReviewLedger } from "./EvidenceBenchmarkReviewLedger";
 import { EvidenceBenchmarkRuntime } from "./EvidenceBenchmarkRuntime";
 import { EvidenceBenchmarkSpawn } from "./EvidenceBenchmarkSpawn";
 import { EvidenceBenchmarkSupervision } from "./EvidenceBenchmarkSupervision";
+import { GoalRecord } from "./run/GoalRecord";
+import { InstructionPlan } from "./run/InstructionPlan";
+import { TokenUsage } from "./run/TokenUsage";
 import type { ITtscEvidenceBenchmarkCheckpointStorage } from "./structures/ITtscEvidenceBenchmarkCheckpointStorage";
 import type { ITtscEvidenceBenchmarkCodexHome } from "./structures/ITtscEvidenceBenchmarkCodexHome";
 import type { ITtscEvidenceBenchmarkExecutable } from "./structures/ITtscEvidenceBenchmarkExecutable";
@@ -22,7 +25,6 @@ import type { ITtscEvidenceBenchmarkRunProps } from "./structures/ITtscEvidenceB
 import type { ITtscEvidenceBenchmarkRunState } from "./structures/ITtscEvidenceBenchmarkRunState";
 import type { ITtscEvidenceBenchmarkTokenUsage } from "./structures/ITtscEvidenceBenchmarkTokenUsage";
 import type { EvidenceBenchmarkArm } from "./typings/EvidenceBenchmarkArm";
-import type { EvidenceBenchmarkReviewScope } from "./typings/EvidenceBenchmarkReviewScope";
 
 /**
  * Executes the retained Codex Goal sequence for one benchmark cell.
@@ -47,7 +49,7 @@ export namespace EvidenceBenchmarkRunner {
       arm,
       nextInstructionIndex: 0,
       status: "ready",
-      threadTokenUsage: zeroUsage(),
+      threadTokenUsage: TokenUsage.zero(),
       goals: [],
       instructionPlan: EvidenceBenchmarkInstruction.plan(arm),
       checkpoints: [],
@@ -98,7 +100,7 @@ export namespace EvidenceBenchmarkRunner {
         : EvidenceBenchmarkInstruction.plan(state.arm);
     const entries: ITtscEvidenceBenchmarkInstructionPlanEntry[] =
       state.instructionPlan;
-    validateInstructionPlan(state, entries);
+    InstructionPlan.assertResumable(state, entries);
     const undecidedPause = state.supervisionPauses?.at(-1);
     if (
       state.arm === "plain" &&
@@ -157,22 +159,7 @@ export namespace EvidenceBenchmarkRunner {
         workspace: props.cwd,
         state,
       });
-      const pause = state.supervisionPauses?.at(-1);
-      const previous = state.goals.find(
-        (goal) => goal.index === state.nextInstructionIndex - 1,
-      );
-      if (
-        pause === undefined ||
-        pause.resumedAt !== undefined ||
-        pause.verdict === undefined ||
-        previous === undefined ||
-        pause.afterGoal !== previous.name ||
-        pause.goalIndex !== previous.index
-      )
-        throw new Error(
-          "Plain review-verdict resume lacks its exact retained Goal boundary.",
-        );
-      pause.resumedAt = new Date().toISOString();
+      state.supervisionPauses!.at(-1)!.resumedAt = new Date().toISOString();
     }
     if (state.nextInstructionIndex >= entries.length) {
       const recoverableCleanup: boolean = isRecoverableCompletedCleanup(state);
@@ -182,7 +169,7 @@ export namespace EvidenceBenchmarkRunner {
         return state;
       }
       try {
-        validateCompletedState(state, entries);
+        InstructionPlan.assertCompleted(state, entries);
         if (recoverableCleanup) delete state.interruption;
         state.status = "completed";
       } catch (error) {
@@ -230,32 +217,19 @@ export namespace EvidenceBenchmarkRunner {
       const warning = state.operatorWarnings?.find(
         (record) => record.instructionIndex === state.nextInstructionIndex,
       );
-      const { prescribedText, continuationText, objectiveText } =
-        EvidenceBenchmarkInstruction.objective({
+      const record: ITtscEvidenceBenchmarkGoalRecord = GoalRecord.open({
+        index: state.nextInstructionIndex,
+        entry,
+        objective: EvidenceBenchmarkInstruction.objective({
           arm: state.arm,
           instructionsRoot: props.instructionsRoot,
           entry:
             warning === undefined
               ? entry
               : { ...entry, reviewFeedback: warning.feedback },
-        });
-      const record: ITtscEvidenceBenchmarkGoalRecord = {
-        index: state.nextInstructionIndex,
-        name: entry.name,
-        relativePath: entry.relativePath,
-        prescribedText,
-        continuationText,
-        objectiveText,
-        goal: null,
-        terminalTurnId: null,
-        terminalTurnCompleted: false,
-        threadIdle: false,
-        tokenUsageTurnId: null,
-        tokenUsageStart: structuredClone(state.threadTokenUsage),
-        tokenUsageEnd: null,
-        tokenUsage: zeroUsage(),
-        elapsedMs: 0,
-      };
+        }),
+        usage: state.threadTokenUsage,
+      });
       state.goals.push(record);
       return record;
     };
@@ -370,9 +344,6 @@ export namespace EvidenceBenchmarkRunner {
       | "checkpointed"
       | "awaiting-review-verdict"
       | "interrupted";
-    let reviewBoundary:
-      | { scope: EvidenceBenchmarkReviewScope; attempt: number }
-      | undefined;
     let outcome: Outcome | undefined;
     const reviewCommandAbort = new AbortController();
     const requests = new EvidenceBenchmarkRequestTable((message) =>
@@ -528,7 +499,7 @@ export namespace EvidenceBenchmarkRunner {
       });
       const value: Record<string, unknown> = object(response);
       const goal: Record<string, unknown> = object(value.goal);
-      validateNativeGoal(record, goal, threadId);
+      GoalRecord.assertNative(record, goal, threadId);
       record.goal = goal;
       publish();
     };
@@ -564,7 +535,9 @@ export namespace EvidenceBenchmarkRunner {
           return;
         }
       }
-      if (!usageAdvanced(state.threadTokenUsage, record.tokenUsageStart)) {
+      if (
+        !TokenUsage.advanced(state.threadTokenUsage, record.tokenUsageStart)
+      ) {
         finish("interrupted", {
           name: "EvidenceBenchmarkTokenCheckpointError",
           message:
@@ -584,13 +557,13 @@ export namespace EvidenceBenchmarkRunner {
         });
         return;
       }
-      record.elapsedMs = nativeGoalElapsedMs(state, record);
+      record.elapsedMs = GoalRecord.elapsedMs(state, record);
       advancing = true;
       record.tokenUsageEnd = structuredClone(state.threadTokenUsage);
-      record.tokenUsage = subtract(
+      record.tokenUsage = TokenUsage.subtract(
         record.tokenUsageEnd,
         record.tokenUsageStart,
-      );
+      )!;
       if (
         record.index === 0 &&
         record.name === "backend-start" &&
@@ -640,7 +613,7 @@ export namespace EvidenceBenchmarkRunner {
         await publication;
         if (outcome !== undefined) return;
       }
-      reviewBoundary =
+      const reviewBoundary =
         state.arm === "plain"
           ? EvidenceBenchmarkInstruction.reviewBoundary(entries[record.index]!)
           : undefined;
@@ -721,7 +694,7 @@ export namespace EvidenceBenchmarkRunner {
             );
           if (
             usage !== undefined &&
-            (!sameUsage(usage, state.threadTokenUsage) ||
+            (!TokenUsage.same(usage, state.threadTokenUsage) ||
               params.turnId !== previous?.tokenUsageTurnId)
           )
             throw new Error(
@@ -763,7 +736,7 @@ export namespace EvidenceBenchmarkRunner {
                   );
             const exact: boolean =
               retained !== undefined &&
-              sameUsage(usage, state.threadTokenUsage) &&
+              TokenUsage.same(usage, state.threadTokenUsage) &&
               retained.tokenUsageTurnId === params.turnId &&
               (currentHasCheckpoint ||
                 (retained.goal?.status === "complete" &&
@@ -772,7 +745,10 @@ export namespace EvidenceBenchmarkRunner {
                   retained.threadIdle &&
                   retained.tokenUsageTurnId === retained.terminalTurnId &&
                   retained.tokenUsageEnd !== null &&
-                  sameUsage(retained.tokenUsageEnd, state.threadTokenUsage)));
+                  TokenUsage.same(
+                    retained.tokenUsageEnd,
+                    state.threadTokenUsage,
+                  )));
             if (exact) {
               publish();
               return;
@@ -795,8 +771,11 @@ export namespace EvidenceBenchmarkRunner {
               record.terminalTurnId === null &&
               !record.terminalTurnCompleted &&
               record.tokenUsageEnd === null &&
-              sameUsage(usage, state.threadTokenUsage) &&
-              usageAdvanced(state.threadTokenUsage, record.tokenUsageStart);
+              TokenUsage.same(usage, state.threadTokenUsage) &&
+              TokenUsage.advanced(
+                state.threadTokenUsage,
+                record.tokenUsageStart,
+              );
             if (resumedMidTurn) {
               record.tokenUsageTurnId = params.turnId;
               publish();
@@ -810,7 +789,7 @@ export namespace EvidenceBenchmarkRunner {
               supersededObjectiveText !== undefined &&
               record.goal === null &&
               record.tokenUsageTurnId === null &&
-              sameUsage(usage, state.threadTokenUsage)
+              TokenUsage.same(usage, state.threadTokenUsage)
             ) {
               supersededUsageTurnId = params.turnId;
               publish();
@@ -818,12 +797,12 @@ export namespace EvidenceBenchmarkRunner {
             }
             if (
               currentCanAdoptReplay &&
-              usageAdvanced(usage, state.threadTokenUsage)
+              TokenUsage.advanced(usage, state.threadTokenUsage)
             ) {
               if (
                 resumeUsageReplay !== undefined &&
                 (resumeUsageReplay.turnId !== params.turnId ||
-                  !sameUsage(resumeUsageReplay.usage, usage))
+                  !TokenUsage.same(resumeUsageReplay.usage, usage))
               )
                 throw new Error(
                   "Codex emitted conflicting interrupted-turn token replays.",
@@ -836,7 +815,7 @@ export namespace EvidenceBenchmarkRunner {
             }
             if (
               retained === undefined ||
-              !sameUsage(usage, state.threadTokenUsage) ||
+              !TokenUsage.same(usage, state.threadTokenUsage) ||
               retained.tokenUsageTurnId !== params.turnId
             )
               throw new Error(
@@ -892,9 +871,9 @@ export namespace EvidenceBenchmarkRunner {
             record.goal === null &&
             record.tokenUsageTurnId === null &&
             supersededUsageTurnId !== undefined &&
-            isRetainedGoalStatus(goal.status) &&
+            GoalRecord.isRetainedStatus(goal.status) &&
             goal.threadId === state.sessionId &&
-            sameNativeGoalObjective(goal.objective, supersededObjectiveText)
+            GoalRecord.sameObjective(goal.objective, supersededObjectiveText)
           ) {
             resumeSnapshot = structuredClone(goal);
             resumeSnapshotRecordIndex = record.index;
@@ -913,15 +892,18 @@ export namespace EvidenceBenchmarkRunner {
                 previous.threadIdle &&
                 previous.tokenUsageTurnId === previous.terminalTurnId &&
                 previous.tokenUsageEnd !== null &&
-                usageAdvanced(
+                TokenUsage.advanced(
                   previous.tokenUsageEnd,
                   previous.tokenUsageStart,
                 ) &&
-                sameUsage(
+                TokenUsage.same(
                   previous.tokenUsage,
-                  subtract(previous.tokenUsageEnd, previous.tokenUsageStart),
+                  TokenUsage.subtract(
+                    previous.tokenUsageEnd,
+                    previous.tokenUsageStart,
+                  )!,
                 ) &&
-                sameUsage(previous.tokenUsageEnd, state.threadTokenUsage);
+                TokenUsage.same(previous.tokenUsageEnd, state.threadTokenUsage);
           const undispatched: boolean =
             record.goal === null &&
             previousBoundaryComplete &&
@@ -929,15 +911,15 @@ export namespace EvidenceBenchmarkRunner {
             !record.terminalTurnCompleted &&
             record.tokenUsageTurnId === null &&
             record.tokenUsageEnd === null &&
-            sameUsage(record.tokenUsageStart, state.threadTokenUsage) &&
-            sameUsage(record.tokenUsage, zeroUsage()) &&
+            TokenUsage.same(record.tokenUsageStart, state.threadTokenUsage) &&
+            TokenUsage.same(record.tokenUsage, TokenUsage.zero()) &&
             goal.status === "active" &&
             goal.tokensUsed === 0 &&
             goal.timeUsedSeconds === 0;
           if (undispatched) {
             if (previous?.goal !== null && previous?.goal !== undefined)
-              validateNativeGoal(previous, previous.goal, state.sessionId);
-            validateNativeGoal(record, goal, state.sessionId);
+              GoalRecord.assertNative(previous, previous.goal, state.sessionId);
+            GoalRecord.assertNative(record, goal, state.sessionId);
             record.goal = structuredClone(goal);
             resumeSnapshot = structuredClone(goal);
             resumeSnapshotRecordIndex = record.index;
@@ -958,13 +940,13 @@ export namespace EvidenceBenchmarkRunner {
             !record.threadIdle &&
             record.tokenUsageTurnId !== null &&
             record.tokenUsageEnd === null &&
-            sameUsage(record.tokenUsage, zeroUsage()) &&
-            usageAdvanced(state.threadTokenUsage, record.tokenUsageStart);
+            TokenUsage.same(record.tokenUsage, TokenUsage.zero()) &&
+            TokenUsage.advanced(state.threadTokenUsage, record.tokenUsageStart);
           if (nativeCompletedInterruptedGoal) {
             if (retainedGoal === null)
               throw new Error("Retained active Goal is missing.");
-            validateNativeGoal(record, retainedGoal, state.sessionId);
-            validateNativeGoal(record, goal, state.sessionId);
+            GoalRecord.assertNative(record, retainedGoal, state.sessionId);
+            GoalRecord.assertNative(record, goal, state.sessionId);
             resumeSnapshot = structuredClone(goal);
             resumeSnapshotRecordIndex = record.index;
             resumeNativeCompletedInterruptedGoal = true;
@@ -981,8 +963,8 @@ export namespace EvidenceBenchmarkRunner {
             throw new Error(
               "Codex resume Goal snapshot does not match an exact retained boundary.",
             );
-          validateNativeGoal(retained, retained.goal, state.sessionId);
-          validateNativeGoal(retained, goal, state.sessionId);
+          GoalRecord.assertNative(retained, retained.goal, state.sessionId);
+          GoalRecord.assertNative(retained, goal, state.sessionId);
           resumeSnapshot = structuredClone(goal);
           resumeSnapshotRecordIndex = retained.index;
           resumeSnapshotPending = false;
@@ -990,7 +972,7 @@ export namespace EvidenceBenchmarkRunner {
           publish();
           return;
         }
-        validateNativeGoal(record, goal, state.sessionId);
+        GoalRecord.assertNative(record, goal, state.sessionId);
         record.goal = goal;
         const status: unknown = record.goal.status;
         if (status === "complete") {
@@ -1311,8 +1293,8 @@ export namespace EvidenceBenchmarkRunner {
               record.goal !== null ||
               record.tokenUsageTurnId !== null ||
               goal.threadId !== sessionId ||
-              !isRetainedGoalStatus(goal.status) ||
-              !sameNativeGoalObjective(goal.objective, supersededObjectiveText)
+              !GoalRecord.isRetainedStatus(goal.status) ||
+              !GoalRecord.sameObjective(goal.objective, supersededObjectiveText)
             )
               finish("interrupted", {
                 name: "EvidenceBenchmarkResumeInterruption",
@@ -1348,11 +1330,14 @@ export namespace EvidenceBenchmarkRunner {
               !previous.threadIdle ||
               previous.tokenUsageTurnId !== previous.terminalTurnId ||
               previous.tokenUsageEnd === null ||
-              !usageAdvanced(
+              !TokenUsage.advanced(
                 previous.tokenUsageEnd,
                 previous.tokenUsageStart,
               ) ||
-              !sameUsage(previous.tokenUsageEnd, state.threadTokenUsage) ||
+              !TokenUsage.same(
+                previous.tokenUsageEnd,
+                state.threadTokenUsage,
+              ) ||
               resumeSnapshotRecordIndex !== previous.index ||
               resumeSnapshot.status !== "complete" ||
               goal.status !== "complete"
@@ -1366,23 +1351,23 @@ export namespace EvidenceBenchmarkRunner {
                 nativeGoalSnapshot: resumeSnapshot,
               });
             else {
-              validateNativeGoal(previous, previous.goal, sessionId);
-              validateNativeGoal(previous, resumeSnapshot, sessionId);
-              validateNativeGoal(previous, goal, sessionId);
+              GoalRecord.assertNative(previous, previous.goal, sessionId);
+              GoalRecord.assertNative(previous, resumeSnapshot, sessionId);
+              GoalRecord.assertNative(previous, goal, sessionId);
               resumeReconciled = true;
               await flushResumeLifecycle();
               if (outcome === undefined) await beginGoal();
             }
           } else {
-            validateNativeGoal(record, record.goal, sessionId);
-            validateNativeGoal(record, resumeSnapshot, sessionId);
-            validateNativeGoal(record, goal, sessionId);
+            GoalRecord.assertNative(record, record.goal, sessionId);
+            GoalRecord.assertNative(record, resumeSnapshot, sessionId);
+            GoalRecord.assertNative(record, goal, sessionId);
             if (
               resumeSnapshotRecordIndex !== record.index ||
-              !isRetainedGoalStatus(goal.status) ||
+              !GoalRecord.isRetainedStatus(goal.status) ||
               (resumeSnapshot.status === "complete" &&
                 goal.status !== "complete") ||
-              !isRetainedGoalStatus(record.goal.status)
+              !GoalRecord.isRetainedStatus(record.goal.status)
             )
               finish("interrupted", {
                 name: "EvidenceBenchmarkResumeInterruption",
@@ -1429,7 +1414,7 @@ export namespace EvidenceBenchmarkRunner {
               if (outcome === undefined) {
                 if (
                   resumeAdoptedUndispatchedGoal ||
-                  isInterruptedGoalStatus(goal.status)
+                  GoalRecord.isInterruptedStatus(goal.status)
                 )
                   await beginGoal();
                 else await advance();
@@ -1465,7 +1450,7 @@ export namespace EvidenceBenchmarkRunner {
         previous.threadIdle &&
         previous.tokenUsageTurnId === previous.terminalTurnId &&
         previous.tokenUsageEnd !== null &&
-        sameUsage(previous.tokenUsageEnd, state.threadTokenUsage);
+        TokenUsage.same(previous.tokenUsageEnd, state.threadTokenUsage);
       const retainedTurnId: string | null =
         record.tokenUsageTurnId ??
         (previousOwnsCheckpoint ? (previous?.tokenUsageTurnId ?? null) : null);
@@ -1532,8 +1517,8 @@ export namespace EvidenceBenchmarkRunner {
         record.threadIdle ||
         record.tokenUsageTurnId === null ||
         record.tokenUsageEnd !== null ||
-        !sameUsage(record.tokenUsage, zeroUsage()) ||
-        !usageAdvanced(state.threadTokenUsage, record.tokenUsageStart) ||
+        !TokenUsage.same(record.tokenUsage, TokenUsage.zero()) ||
+        !TokenUsage.advanced(state.threadTokenUsage, record.tokenUsageStart) ||
         object(thread.status, false)?.type !== "idle"
       )
         throw new Error(
@@ -1614,26 +1599,6 @@ export namespace EvidenceBenchmarkRunner {
             ? "completed"
             : "interrupted"
       : "interrupted";
-    if (state.status === "awaiting-review-verdict") {
-      if (reviewBoundary === undefined)
-        throw new Error("Review-verdict pause omitted its completed Goal.");
-      const goal: ITtscEvidenceBenchmarkGoalRecord | undefined =
-        state.goals.find(
-          (candidate) => candidate.index === state.nextInstructionIndex - 1,
-        );
-      const pause = state.supervisionPauses?.at(-1);
-      if (
-        goal === undefined ||
-        pause === undefined ||
-        pause.scope !== reviewBoundary.scope ||
-        pause.attempt !== reviewBoundary.attempt ||
-        pause.afterGoal !== goal.name ||
-        pause.goalIndex !== goal.index ||
-        pause.verdict !== undefined ||
-        pause.resumedAt !== undefined
-      )
-        throw new Error("Review-verdict pause omitted its Goal record.");
-    }
     // Inspection happens only after the measured app-server has exited. That
     // process record counts wall time from spawn to exit, so judging while it
     // was still alive would put the inspector's minutes inside the cell's
@@ -1675,7 +1640,7 @@ export namespace EvidenceBenchmarkRunner {
         effort: props.effort,
         startedAt: new Date().toISOString(),
         elapsedMs: 0,
-        tokenUsage: zeroUsage(),
+        tokenUsage: TokenUsage.zero(),
         logRelativePath: EvidenceBenchmarkInspection.DIRECTORY,
         stageLogRelativePath: "",
       };
@@ -1849,328 +1814,6 @@ export namespace EvidenceBenchmarkRunner {
     });
   }
 
-  function validateCompletedState(
-    state: ITtscEvidenceBenchmarkRunState,
-    entries: readonly ITtscEvidenceBenchmarkInstructionPlanEntry[],
-  ): void {
-    if (
-      state.nextInstructionIndex !== entries.length ||
-      state.goals.length !== entries.length
-    )
-      throw new Error("Codex retained an invalid completed cursor.");
-    const nativeStart: number = state.nativeThreadStartInstructionIndex ?? 0;
-    if (
-      !Number.isSafeInteger(nativeStart) ||
-      nativeStart < 0 ||
-      nativeStart >= entries.length ||
-      (nativeStart !== 0 &&
-        (nativeStart !== 1 ||
-          state.checkpoints?.some(
-            (checkpoint) => checkpoint.name === "backend-start",
-          ) !== true))
-    )
-      throw new Error("Codex retained an invalid native thread boundary.");
-    entries.forEach((entry, index) => {
-      const record: ITtscEvidenceBenchmarkGoalRecord | undefined =
-        state.goals.find((candidate) => candidate.index === index);
-      const previous: ITtscEvidenceBenchmarkGoalRecord | undefined =
-        index === 0
-          ? undefined
-          : state.goals.find((candidate) => candidate.index === index - 1);
-      if (
-        record === undefined ||
-        record.name !== entry.name ||
-        record.relativePath !== entry.relativePath ||
-        record.objectiveText !==
-          `${record.prescribedText}\n\n${record.continuationText}` ||
-        (index >= nativeStart
-          ? record.goal?.threadId !== state.sessionId
-          : typeof record.goal?.threadId !== "string") ||
-        !sameNativeGoalObjective(
-          record.goal?.objective,
-          record.objectiveText,
-        ) ||
-        record.goal?.status !== "complete" ||
-        record.terminalTurnId === null ||
-        !record.terminalTurnCompleted ||
-        !record.threadIdle ||
-        record.tokenUsageTurnId !== record.terminalTurnId ||
-        record.tokenUsageEnd === null ||
-        !usageAdvanced(record.tokenUsageEnd, record.tokenUsageStart) ||
-        !sameUsage(
-          record.tokenUsage,
-          subtract(record.tokenUsageEnd, record.tokenUsageStart),
-        ) ||
-        (index === 0 || index === nativeStart
-          ? !sameUsage(record.tokenUsageStart, zeroUsage())
-          : previous?.tokenUsageEnd === null ||
-            previous?.tokenUsageEnd === undefined ||
-            !sameUsage(record.tokenUsageStart, previous.tokenUsageEnd))
-      )
-        throw new Error("Codex retained an invalid completed Goal.");
-    });
-    const last: ITtscEvidenceBenchmarkGoalRecord | undefined = state.goals.find(
-      (candidate) => candidate.index === entries.length - 1,
-    );
-    if (
-      last?.tokenUsageEnd === null ||
-      last?.tokenUsageEnd === undefined ||
-      !sameUsage(state.threadTokenUsage, last.tokenUsageEnd)
-    )
-      throw new Error("Codex retained invalid total measurements.");
-    const terminal: ITtscEvidenceBenchmarkProcessRecord | undefined =
-      state.processes.at(-1);
-    if (
-      terminal === undefined ||
-      ((terminal.exitCode !== 0 || terminal.signal !== null) &&
-        terminal.shutdownForced !== true)
-    )
-      throw new Error("Codex retained an invalid terminal process.");
-  }
-
-  function validateInstructionPlan(
-    state: ITtscEvidenceBenchmarkRunState,
-    entries: readonly ITtscEvidenceBenchmarkInstructionPlanEntry[],
-  ): void {
-    const legacy: boolean = entries.some(
-      (entry) => entry.kind === "legacy-base",
-    );
-    if (legacy) {
-      const expected = EvidenceBenchmarkInstruction.legacyPlan(state.arm);
-      if (
-        entries.length !== expected.length ||
-        entries.some(
-          (entry, index) =>
-            entry.kind !== "legacy-base" ||
-            entry.name !== expected[index]?.name ||
-            entry.relativePath !== expected[index]?.relativePath ||
-            entry.reviewScope !== undefined ||
-            entry.reviewAttempt !== undefined ||
-            entry.reviewFeedback !== undefined,
-        ) ||
-        (state.supervisionPauses?.length ?? 0) !== 0
-      )
-        throw new Error("Retained legacy instruction plan changed.");
-    } else {
-      const base: ITtscEvidenceBenchmarkInstructionPlanEntry[] =
-        EvidenceBenchmarkInstruction.plan(state.arm);
-      const retainedBase = entries.filter((entry) => entry.kind === "base");
-      if (
-        retainedBase.length !== base.length ||
-        retainedBase.some(
-          (entry, index) =>
-            entry.name !== base[index]?.name ||
-            entry.relativePath !== base[index]?.relativePath ||
-            entry.reviewScope !== undefined ||
-            entry.reviewAttempt !== undefined ||
-            entry.reviewFeedback !== undefined,
-        )
-      )
-        throw new Error("Retained benchmark base instruction plan changed.");
-      let supplementCount = 0;
-      for (const scope of ["backend", "frontend", "overall"] as const) {
-        // The arms do not share a scope list. Evidence has two review scopes
-        // and no third, so its plan carries `overall-final` with no
-        // `overall-review` before it, and demanding one here would refuse the
-        // arm's own base plan. The expectation comes from the base plan rather
-        // than from the retained entries, so a plan that dropped a review its
-        // arm does have is still refused.
-        if (!base.some((entry) => entry.name === `${scope}-review`)) {
-          if (entries.some((entry) => entry.reviewScope === scope))
-            throw new Error("Retained review supplementation plan is invalid.");
-          continue;
-        }
-        const review: number = entries.findIndex(
-          (entry) => entry.kind === "base" && entry.name === `${scope}-review`,
-        );
-        const final: number = entries.findIndex(
-          (entry) => entry.kind === "base" && entry.name === `${scope}-final`,
-        );
-        const supplements = entries.slice(review + 1, final);
-        supplementCount += supplements.length;
-        if (
-          review < 0 ||
-          final <= review ||
-          supplements.some(
-            (entry, index) =>
-              state.arm !== "plain" ||
-              entry.kind !== "review-supplement" ||
-              entry.name !== `${scope}-remind-${index + 1}` ||
-              entry.relativePath !== `plain/${scope}/remind.md` ||
-              entry.reviewScope !== scope ||
-              entry.reviewAttempt !== index + 1 ||
-              entry.reviewFeedback?.trim().length === 0,
-          ) ||
-          supplements.length >
-            EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT
-        )
-          throw new Error("Retained review supplementation plan is invalid.");
-      }
-      if (entries.length !== base.length + supplementCount)
-        throw new Error("Retained review supplementation plan is invalid.");
-    }
-    if (
-      state.nextInstructionIndex < 0 ||
-      state.nextInstructionIndex > entries.length ||
-      state.goals.some(
-        (goal) =>
-          goal.index < 0 ||
-          goal.index >= entries.length ||
-          goal.name !== entries[goal.index]?.name ||
-          goal.relativePath !== entries[goal.index]?.relativePath,
-      ) ||
-      new Set(state.goals.map((goal) => goal.index)).size !== state.goals.length
-    )
-      throw new Error("Retained Goals do not match the instruction plan.");
-    for (let index = 0; index < state.nextInstructionIndex; ++index) {
-      const goal = state.goals.find((candidate) => candidate.index === index);
-      if (
-        goal?.goal?.status !== "complete" ||
-        goal.terminalTurnId === null ||
-        !goal.terminalTurnCompleted ||
-        !goal.threadIdle ||
-        goal.tokenUsageTurnId !== goal.terminalTurnId ||
-        goal.tokenUsageEnd === null
-      )
-        throw new Error("Retained completed Goal prefix is invalid.");
-    }
-    if (state.goals.some((goal) => goal.index > state.nextInstructionIndex))
-      throw new Error("Retained Goals extend beyond the current cursor.");
-    validateReviewTransitions(state, entries);
-  }
-
-  function validateReviewTransitions(
-    state: ITtscEvidenceBenchmarkRunState,
-    entries: readonly ITtscEvidenceBenchmarkInstructionPlanEntry[],
-  ): void {
-    const completedBoundaries = entries
-      .slice(0, state.nextInstructionIndex)
-      .map((entry, goalIndex) => ({
-        goalIndex,
-        boundary: EvidenceBenchmarkInstruction.reviewBoundary(entry),
-      }))
-      .filter(
-        (
-          value,
-        ): value is {
-          goalIndex: number;
-          boundary: { scope: EvidenceBenchmarkReviewScope; attempt: number };
-        } => value.boundary !== undefined,
-      );
-    const pauses = state.supervisionPauses ?? [];
-    if (state.arm === "evidence") {
-      if (pauses.length !== 0)
-        throw new Error("Evidence run retained a Plain review decision.");
-      return;
-    }
-    if (pauses.length !== completedBoundaries.length)
-      throw new Error("Plain review boundaries do not match retained pauses.");
-    pauses.forEach((pause, index) => {
-      const completed = completedBoundaries[index]!;
-      const goal = state.goals.find(
-        (candidate) => candidate.index === completed.goalIndex,
-      );
-      const verdict = pause.verdict;
-      const latest = index === pauses.length - 1;
-      if (
-        pause.scope !== completed.boundary.scope ||
-        pause.attempt !== completed.boundary.attempt ||
-        pause.goalIndex !== completed.goalIndex ||
-        pause.afterGoal !== entries[completed.goalIndex]?.name ||
-        goal?.name !== pause.afterGoal ||
-        goal.terminalTurnId === null ||
-        !goal.terminalTurnCompleted ||
-        !goal.threadIdle
-      )
-        throw new Error(
-          "Plain review pause does not match its completed Goal.",
-        );
-      if (verdict === undefined) {
-        if (
-          !latest ||
-          (state.status !== "awaiting-review-verdict" &&
-            (state.status !== "running" || state.interruption !== undefined)) ||
-          pause.resumedAt !== undefined ||
-          state.nextInstructionIndex !== pause.goalIndex + 1
-        )
-          throw new Error("Plain review pause lacks its required verdict.");
-        return;
-      }
-      const next = entries[pause.goalIndex + 1];
-      const pendingResume =
-        latest &&
-        state.status === "awaiting-review-verdict" &&
-        state.nextInstructionIndex === pause.goalIndex + 1;
-      if (
-        verdict.scope !== pause.scope ||
-        verdict.attempt !== pause.attempt ||
-        verdict.goalIndex !== pause.goalIndex ||
-        verdict.terminalTurnId !== goal.terminalTurnId ||
-        // Final is reached by passing, or by failing the last permitted
-        // supplementation. `quality-failed` remains valid so that a run
-        // retained under the earlier behaviour still validates.
-        ((verdict.decision === "pass" || verdict.action === "final") &&
-          (verdict.action !== "final" ||
-            next?.kind !== "base" ||
-            next.name !== `${pause.scope}-final` ||
-            (verdict.decision !== "pass" &&
-              pause.attempt <
-                EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT))) ||
-        ((verdict.decision === "fail" || verdict.action === "retry") &&
-          verdict.action !== "quality-failed" &&
-          verdict.action !== "final" &&
-          (verdict.decision !== "fail" ||
-            verdict.action !== "retry" ||
-            next?.kind !== "review-supplement" ||
-            next.reviewScope !== pause.scope ||
-            next.reviewAttempt !== pause.attempt + 1 ||
-            next.reviewFeedback !== verdict.feedback)) ||
-        (pendingResume
-          ? pause.resumedAt !== undefined
-          : verdict.action === "quality-failed"
-            ? // Retained history once the run continued past it. The scope
-              // still ended on the last permitted attempt and still failed,
-              // and that is what stays checkable; the rest described a run
-              // that stopped there, which this one no longer does.
-              verdict.decision !== "fail" ||
-              pause.attempt !==
-                EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT ||
-              (latest &&
-                (state.status !== "quality-failed" ||
-                  pause.resumedAt !== undefined ||
-                  state.nextInstructionIndex !== pause.goalIndex + 1))
-            : pause.resumedAt === undefined)
-      )
-        throw new Error("Plain review verdict transition is invalid.");
-    });
-  }
-
-  function nativeGoalElapsedMs(
-    state: ITtscEvidenceBenchmarkRunState,
-    record: ITtscEvidenceBenchmarkGoalRecord,
-  ): number {
-    const cumulative: unknown = record.goal?.timeUsedSeconds;
-    const previous: ITtscEvidenceBenchmarkGoalRecord | undefined =
-      record.index === 0
-        ? undefined
-        : state.goals.find((candidate) => candidate.index === record.index - 1);
-    const baseline: unknown =
-      record.index === state.nativeThreadStartInstructionIndex
-        ? 0
-        : (previous?.goal?.timeUsedSeconds ?? 0);
-    if (
-      typeof cumulative !== "number" ||
-      !Number.isFinite(cumulative) ||
-      cumulative < 0 ||
-      typeof baseline !== "number" ||
-      !Number.isFinite(baseline) ||
-      baseline < 0 ||
-      cumulative < baseline
-    )
-      throw new Error("Codex retained an invalid native Goal time boundary.");
-    return (cumulative - baseline) * 1_000;
-  }
-
   function isRecoverableCompletedCleanup(
     state: ITtscEvidenceBenchmarkRunState,
   ): boolean {
@@ -2240,46 +1883,8 @@ export namespace EvidenceBenchmarkRunner {
     };
   }
 
-  function validateNativeGoal(
-    record: ITtscEvidenceBenchmarkGoalRecord,
-    goal: Record<string, unknown>,
-    threadId: string,
-  ): void {
-    if (
-      goal.threadId !== threadId ||
-      !sameNativeGoalObjective(goal.objective, record.objectiveText)
-    )
-      throw new Error(
-        "Native Goal does not match the retained thread and objective.",
-      );
-  }
-
-  function sameNativeGoalObjective(actual: unknown, expected: string): boolean {
-    if (typeof actual !== "string") return false;
-    const canonicalize = (value: string): string =>
-      value.replace(/\r\n/gu, "\n").replace(/[\r\n]+$/u, "");
-    return canonicalize(actual) === canonicalize(expected);
-  }
-
-  function isRetainedGoalStatus(value: unknown): boolean {
-    return (
-      value === "active" ||
-      value === "complete" ||
-      isInterruptedGoalStatus(value)
-    );
-  }
-
-  function isInterruptedGoalStatus(value: unknown): boolean {
-    return (
-      value === "paused" ||
-      value === "blocked" ||
-      value === "usageLimited" ||
-      value === "budgetLimited"
-    );
-  }
-
   function canOwnInterruptedUsageReplay(value: unknown): boolean {
-    return value === "active" || isInterruptedGoalStatus(value);
+    return value === "active" || GoalRecord.isInterruptedStatus(value);
   }
 
   /**
@@ -2331,78 +1936,7 @@ export namespace EvidenceBenchmarkRunner {
   function tokenUsage(
     params: Record<string, unknown>,
   ): ITtscEvidenceBenchmarkTokenUsage | undefined {
-    const tokenUsage: Record<string, unknown> | undefined = object(
-      params.tokenUsage,
-      false,
-    );
-    const total: Record<string, unknown> | undefined = object(
-      tokenUsage?.total,
-      false,
-    );
-    if (total === undefined) return undefined;
-    return typia.is<ITtscEvidenceBenchmarkTokenUsage>(total)
-      ? total
-      : undefined;
-  }
-
-  function subtract(
-    endpoint: ITtscEvidenceBenchmarkTokenUsage,
-    baseline: ITtscEvidenceBenchmarkTokenUsage,
-  ): ITtscEvidenceBenchmarkTokenUsage {
-    return {
-      totalTokens: endpoint.totalTokens - baseline.totalTokens,
-      inputTokens: endpoint.inputTokens - baseline.inputTokens,
-      cachedInputTokens:
-        endpoint.cachedInputTokens - baseline.cachedInputTokens,
-      cacheWriteInputTokens:
-        endpoint.cacheWriteInputTokens - baseline.cacheWriteInputTokens,
-      outputTokens: endpoint.outputTokens - baseline.outputTokens,
-      reasoningOutputTokens:
-        endpoint.reasoningOutputTokens - baseline.reasoningOutputTokens,
-    };
-  }
-
-  function usageAdvanced(
-    endpoint: ITtscEvidenceBenchmarkTokenUsage,
-    baseline: ITtscEvidenceBenchmarkTokenUsage,
-  ): boolean {
-    const fields: readonly (keyof ITtscEvidenceBenchmarkTokenUsage)[] = [
-      "totalTokens",
-      "inputTokens",
-      "cachedInputTokens",
-      "cacheWriteInputTokens",
-      "outputTokens",
-      "reasoningOutputTokens",
-    ];
-    return (
-      endpoint.totalTokens > baseline.totalTokens &&
-      fields.every((field) => endpoint[field] >= baseline[field])
-    );
-  }
-
-  function sameUsage(
-    left: ITtscEvidenceBenchmarkTokenUsage,
-    right: ITtscEvidenceBenchmarkTokenUsage,
-  ): boolean {
-    return (
-      left.totalTokens === right.totalTokens &&
-      left.inputTokens === right.inputTokens &&
-      left.cachedInputTokens === right.cachedInputTokens &&
-      left.cacheWriteInputTokens === right.cacheWriteInputTokens &&
-      left.outputTokens === right.outputTokens &&
-      left.reasoningOutputTokens === right.reasoningOutputTokens
-    );
-  }
-
-  function zeroUsage(): ITtscEvidenceBenchmarkTokenUsage {
-    return {
-      totalTokens: 0,
-      inputTokens: 0,
-      cachedInputTokens: 0,
-      cacheWriteInputTokens: 0,
-      outputTokens: 0,
-      reasoningOutputTokens: 0,
-    };
+    return TokenUsage.read(object(params.tokenUsage, false)?.total);
   }
 
   function normalizeInterruption(

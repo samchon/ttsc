@@ -5,6 +5,7 @@ import typia from "typia";
 
 import { EvidenceBenchmarkCheckpoint } from "./EvidenceBenchmarkCheckpoint";
 import { EvidenceBenchmarkInstruction } from "./EvidenceBenchmarkInstruction";
+import { ReviewTransition } from "./run/ReviewTransition";
 import type { ITtscEvidenceBenchmarkInputIdentity } from "./structures/ITtscEvidenceBenchmarkInputIdentity";
 import type { ITtscEvidenceBenchmarkRunState } from "./structures/ITtscEvidenceBenchmarkRunState";
 import type { ITtscEvidenceBenchmarkSupervisionVerdict } from "./structures/ITtscEvidenceBenchmarkSupervisionVerdict";
@@ -228,32 +229,14 @@ export namespace EvidenceBenchmarkSupervision {
     if (feedback !== undefined)
       throw new Error("A review verdict cannot inject text into the cell.");
 
-    // A scope that exhausts its supplementations proceeds to its Final rather
-    // than ending the cell. Which attempt a scope stopped converging on is
-    // still the measurement, and the retained `decision` keeps it: a verdict
-    // reaching Final with `fail` says the review was never proven. What the
-    // cell then builds downstream stays measurable, and a campaign comparing
-    // two arms keeps both of them building the same application.
-    const action: ITtscEvidenceBenchmarkSupervisionVerdict["action"] =
-      submitted.decision === "pass" ||
-      pause.attempt >= EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT
-        ? "final"
-        : "retry";
-    if (action === "retry") {
-      const attempt: number = pause.attempt + 1;
-      const entry = {
-        name: `${pause.scope}-remind-${attempt}`,
-        relativePath: `plain/${pause.scope}/remind.md`,
-        kind: "review-supplement" as const,
-        reviewScope: pause.scope,
-        reviewAttempt: attempt,
-      };
+    const step = ReviewTransition.next(pause, submitted.decision);
+    if (step.action === "retry") {
       EvidenceBenchmarkInstruction.objective({
         arm: "plain",
         instructionsRoot: props.instructionsRoot,
-        entry,
+        entry: step.entry,
       });
-      plan.splice(retained.state.nextInstructionIndex, 0, entry);
+      plan.splice(retained.state.nextInstructionIndex, 0, step.entry);
     }
 
     const workspace: ITtscEvidenceBenchmarkWorkspaceIdentity =
@@ -276,7 +259,7 @@ export namespace EvidenceBenchmarkSupervision {
       scope: pause.scope,
       attempt: pause.attempt,
       decision: submitted.decision,
-      action,
+      action: step.action,
       decidedAt: new Date().toISOString(),
       goalIndex: goal.index,
       terminalTurnId: goal.terminalTurnId!,
@@ -310,35 +293,20 @@ export namespace EvidenceBenchmarkSupervision {
       goal.terminalTurnId === null ||
       goal.terminalTurnCompleted !== true ||
       goal.threadIdle !== true ||
-      verdict.scope !== pause.scope ||
-      verdict.attempt !== pause.attempt ||
-      verdict.goalIndex !== goal.index ||
-      verdict.terminalTurnId !== goal.terminalTurnId
+      !ReviewTransition.judges(verdict, pause, goal.terminalTurnId)
     )
       throw new Error(
         "Review-verdict resume lacks an exact retained decision.",
       );
     assertHistory(props.runRoot, props.state);
-    const next =
-      props.state.instructionPlan?.[props.state.nextInstructionIndex];
     if (
-      // Final is reached either by passing or by exhausting the bound, so the
-      // decision is not constrained here; the continuation is.
-      // `quality-failed` is the same continuation under the earlier behaviour:
-      // a run retained with it resumes into that scope's Final.
-      ((verdict.action === "final" || verdict.action === "quality-failed") &&
-        (next?.kind !== "base" ||
-          next.name !== `${pause.scope}-final` ||
-          (verdict.decision !== "pass" &&
-            pause.attempt <
-              EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT))) ||
-      (verdict.action === "retry" &&
-        (verdict.decision !== "fail" ||
-          verdict.feedback !== undefined ||
-          next?.kind !== "review-supplement" ||
-          next.reviewScope !== pause.scope ||
-          next.reviewAttempt !== pause.attempt + 1 ||
-          next.reviewFeedback !== undefined))
+      !ReviewTransition.leadsTo(
+        pause,
+        verdict,
+        props.state.instructionPlan?.[props.state.nextInstructionIndex],
+      ) ||
+      // A supplement that carries text of the judge is refused before it runs.
+      (verdict.action === "retry" && verdict.feedback !== undefined)
     )
       throw new Error(
         "Review verdict does not match its retained continuation.",

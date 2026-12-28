@@ -7,6 +7,7 @@ import typia from "typia";
 import { collectEvidenceBenchmarkApiCost } from "./EvidenceBenchmarkApiCost";
 import { EvidenceBenchmarkLayout } from "./EvidenceBenchmarkLayout";
 import { EvidenceBenchmarkStageLog } from "./EvidenceBenchmarkStageLog";
+import { TokenUsage } from "./run/TokenUsage";
 import type { ITtscEvidenceBenchmarkApiCost } from "./structures/ITtscEvidenceBenchmarkApiCost";
 import type {
   ITtscEvidenceBenchmarkReport,
@@ -473,7 +474,7 @@ const summarizeRun = (
     file.state,
   );
   const workElapsedMs: number = threadElapsedMs + inspection.elapsedMs;
-  const totalUsage: ITtscEvidenceBenchmarkTokenUsage = addTokenUsage(
+  const totalUsage: ITtscEvidenceBenchmarkTokenUsage = TokenUsage.add(
     totalTokenUsage(file.state, detached),
     inspection.tokenUsage,
   );
@@ -693,7 +694,7 @@ const collectRunApiCost = (
       stageLogs: runStageLogs(file),
       model: file.cell.model,
       initial:
-        file.cell.reviewLedger === "backend" ? emptyTokenUsage() : initial,
+        file.cell.reviewLedger === "backend" ? TokenUsage.zero() : initial,
       expected: file.state.threadTokenUsage,
       strict,
     });
@@ -798,7 +799,7 @@ const totalTokenUsage = (
   return state.goals
     .filter((goal) => goal.index < nativeStart)
     .reduce(
-      (total, goal) => addTokenUsage(total, completeGoalUsage(goal)),
+      (total, goal) => TokenUsage.add(total, completeGoalUsage(goal)),
       structuredClone(state.threadTokenUsage),
     );
 };
@@ -826,29 +827,6 @@ const completeGoalUsage = (
     reasoningOutputTokens: usage.reasoningOutputTokens,
   };
 };
-
-const addTokenUsage = (
-  left: ITtscEvidenceBenchmarkTokenUsage,
-  right: ITtscEvidenceBenchmarkTokenUsage,
-): ITtscEvidenceBenchmarkTokenUsage => ({
-  totalTokens: left.totalTokens + right.totalTokens,
-  inputTokens: left.inputTokens + right.inputTokens,
-  cachedInputTokens: left.cachedInputTokens + right.cachedInputTokens,
-  cacheWriteInputTokens:
-    left.cacheWriteInputTokens + right.cacheWriteInputTokens,
-  outputTokens: left.outputTokens + right.outputTokens,
-  reasoningOutputTokens:
-    left.reasoningOutputTokens + right.reasoningOutputTokens,
-});
-
-const emptyTokenUsage = (): ITtscEvidenceBenchmarkTokenUsage => ({
-  totalTokens: 0,
-  inputTokens: 0,
-  cachedInputTokens: 0,
-  cacheWriteInputTokens: 0,
-  outputTokens: 0,
-  reasoningOutputTokens: 0,
-});
 
 const stageMeasurements = (
   state: IDashboardState,
@@ -971,10 +949,10 @@ const inspectionCost = (
       (total, inspection) => ({
         attempts: total.attempts + 1,
         failures: total.failures + (inspection.failure === undefined ? 0 : 1),
-        tokenUsage: addTokenUsage(total.tokenUsage, inspection.tokenUsage),
+        tokenUsage: TokenUsage.add(total.tokenUsage, inspection.tokenUsage),
         elapsedMs: total.elapsedMs + inspection.elapsedMs,
       }),
-      { attempts: 0, failures: 0, tokenUsage: emptyTokenUsage(), elapsedMs: 0 },
+      { attempts: 0, failures: 0, tokenUsage: TokenUsage.zero(), elapsedMs: 0 },
     );
 
 const correctedInstructionElapsed = (

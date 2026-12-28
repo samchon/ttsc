@@ -1,5 +1,6 @@
 import fs from "node:fs";
 
+import { TokenUsage } from "./run/TokenUsage";
 import type { ITtscEvidenceBenchmarkApiCost } from "./structures/ITtscEvidenceBenchmarkApiCost";
 import type { ITtscEvidenceBenchmarkTokenUsage } from "./structures/ITtscEvidenceBenchmarkTokenUsage";
 
@@ -97,7 +98,7 @@ export const collectEvidenceBenchmarkApiCost = (
     return unavailable(props, "native stage logs are missing");
 
   let observed: ITtscEvidenceBenchmarkTokenUsage = structuredClone(
-    props.initial ?? emptyUsage(),
+    props.initial ?? TokenUsage.zero(),
   );
   let amountUsd: number = 0;
   let requests: number = 0;
@@ -105,7 +106,7 @@ export const collectEvidenceBenchmarkApiCost = (
   let longContextRequests: number = 0;
   let replayedUpdates: number = 0;
   let invalid: string | undefined;
-  let reachedExpected: boolean = sameUsage(observed, props.expected);
+  let reachedExpected: boolean = TokenUsage.same(observed, props.expected);
   forEachLine(stageLogs, (line) => {
     if (invalid !== undefined || reachedExpected) return;
     if (!line.includes('"method":"thread/tokenUsage/updated"')) return;
@@ -113,12 +114,10 @@ export const collectEvidenceBenchmarkApiCost = (
     if (update === null) return;
     // Context compaction can emit `last.totalTokens` without advancing any
     // cumulative counter. It is not part of the retained usage being priced.
-    if (sameUsage(update.total, observed)) return;
-    const usage: ITtscEvidenceBenchmarkTokenUsage | null = subtractUsage(
-      update.total,
-      observed,
-    );
-    if (usage === null || !sameUsage(usage, update.last)) {
+    if (TokenUsage.same(update.total, observed)) return;
+    const usage: ITtscEvidenceBenchmarkTokenUsage | undefined =
+      TokenUsage.subtract(update.total, observed);
+    if (usage === undefined || !TokenUsage.same(usage, update.last)) {
       // Two drivers on one thread write two cumulative counters into one
       // stream, so a line can report a total this walk has already passed or
       // one whose step does not match the request it carries. Such a line
@@ -135,7 +134,7 @@ export const collectEvidenceBenchmarkApiCost = (
       return;
     }
     observed = update.total;
-    reachedExpected = sameUsage(observed, props.expected);
+    reachedExpected = TokenUsage.same(observed, props.expected);
     const long: boolean = usage.inputTokens >= LONG_CONTEXT_THRESHOLD_TOKENS;
     const price: ITokenPrice = long ? prices.long : prices.short;
     amountUsd += calculateRequestCost(usage, price);
@@ -145,7 +144,7 @@ export const collectEvidenceBenchmarkApiCost = (
   });
   if (invalid !== undefined)
     return unavailable(props, `${invalid} in ${stageLogs.join(", ")}`);
-  if (!sameUsage(observed, props.expected))
+  if (!TokenUsage.same(observed, props.expected))
     return unavailable(
       props,
       `per-request usage ${JSON.stringify(observed)} does not match retained usage ${JSON.stringify(props.expected)}`,
@@ -197,49 +196,14 @@ const readUsageUpdate = (line: string): ITokenUsageUpdate | null => {
   }
   if (!isRecord(value) || !isRecord(value.params)) return null;
   const tokenUsage: unknown = value.params.tokenUsage;
-  if (
-    !isRecord(tokenUsage) ||
-    !isRecord(tokenUsage.total) ||
-    !isRecord(tokenUsage.last)
-  )
-    return null;
-  const total: ITtscEvidenceBenchmarkTokenUsage | null = readUsage(
+  if (!isRecord(tokenUsage)) return null;
+  const total: ITtscEvidenceBenchmarkTokenUsage | undefined = TokenUsage.read(
     tokenUsage.total,
   );
-  const last: ITtscEvidenceBenchmarkTokenUsage | null = readUsage(
+  const last: ITtscEvidenceBenchmarkTokenUsage | undefined = TokenUsage.read(
     tokenUsage.last,
   );
-  return total === null || last === null ? null : { total, last };
-};
-
-const readUsage = (
-  value: Record<string, unknown>,
-): ITtscEvidenceBenchmarkTokenUsage | null => {
-  const keys: readonly (keyof ITtscEvidenceBenchmarkTokenUsage)[] = [
-    "totalTokens",
-    "inputTokens",
-    "cachedInputTokens",
-    "cacheWriteInputTokens",
-    "outputTokens",
-    "reasoningOutputTokens",
-  ];
-  if (
-    keys.some(
-      (key) =>
-        typeof value[key] !== "number" ||
-        !Number.isSafeInteger(value[key]) ||
-        (value[key] as number) < 0,
-    )
-  )
-    return null;
-  return {
-    totalTokens: value.totalTokens as number,
-    inputTokens: value.inputTokens as number,
-    cachedInputTokens: value.cachedInputTokens as number,
-    cacheWriteInputTokens: value.cacheWriteInputTokens as number,
-    outputTokens: value.outputTokens as number,
-    reasoningOutputTokens: value.reasoningOutputTokens as number,
-  };
+  return total === undefined || last === undefined ? null : { total, last };
 };
 
 const validateUsage = (
@@ -293,45 +257,6 @@ const forEachLine = (
   }
   if (remainder.length !== 0) closure(remainder);
 };
-
-const emptyUsage = (): ITtscEvidenceBenchmarkTokenUsage => ({
-  totalTokens: 0,
-  inputTokens: 0,
-  cachedInputTokens: 0,
-  cacheWriteInputTokens: 0,
-  outputTokens: 0,
-  reasoningOutputTokens: 0,
-});
-
-const subtractUsage = (
-  current: ITtscEvidenceBenchmarkTokenUsage,
-  previous: ITtscEvidenceBenchmarkTokenUsage,
-): ITtscEvidenceBenchmarkTokenUsage | null => {
-  const difference: ITtscEvidenceBenchmarkTokenUsage = {
-    totalTokens: current.totalTokens - previous.totalTokens,
-    inputTokens: current.inputTokens - previous.inputTokens,
-    cachedInputTokens: current.cachedInputTokens - previous.cachedInputTokens,
-    cacheWriteInputTokens:
-      current.cacheWriteInputTokens - previous.cacheWriteInputTokens,
-    outputTokens: current.outputTokens - previous.outputTokens,
-    reasoningOutputTokens:
-      current.reasoningOutputTokens - previous.reasoningOutputTokens,
-  };
-  return Object.values(difference).some((value) => value < 0)
-    ? null
-    : difference;
-};
-
-const sameUsage = (
-  left: ITtscEvidenceBenchmarkTokenUsage,
-  right: ITtscEvidenceBenchmarkTokenUsage,
-): boolean =>
-  left.totalTokens === right.totalTokens &&
-  left.inputTokens === right.inputTokens &&
-  left.cachedInputTokens === right.cachedInputTokens &&
-  left.cacheWriteInputTokens === right.cacheWriteInputTokens &&
-  left.outputTokens === right.outputTokens &&
-  left.reasoningOutputTokens === right.reasoningOutputTokens;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;

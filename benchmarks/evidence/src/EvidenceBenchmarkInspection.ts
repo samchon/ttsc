@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EvidenceBenchmarkStageLog } from "./EvidenceBenchmarkStageLog";
+import { TokenUsage } from "./run/TokenUsage";
 import type { ITtscEvidenceBenchmarkCodexHome } from "./structures/ITtscEvidenceBenchmarkCodexHome";
 import type { ITtscEvidenceBenchmarkGoalRecord } from "./structures/ITtscEvidenceBenchmarkGoalRecord";
 import type { ITtscEvidenceBenchmarkInspection } from "./structures/ITtscEvidenceBenchmarkInspection";
@@ -252,14 +253,7 @@ export namespace EvidenceBenchmarkInspection {
     );
     const events: IInspectionEvents = readEvents(props.stdout);
     const cost: Pick<IResult, "threadId" | "tokenUsage"> = {
-      tokenUsage: events.tokenUsage ?? {
-        totalTokens: 0,
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        cacheWriteInputTokens: 0,
-        outputTokens: 0,
-        reasoningOutputTokens: 0,
-      },
+      tokenUsage: events.tokenUsage ?? TokenUsage.zero(),
       ...(events.threadId === undefined ? {} : { threadId: events.threadId }),
     };
     try {
@@ -380,7 +374,7 @@ export namespace EvidenceBenchmarkInspection {
           result.tokenUsage =
             result.tokenUsage === undefined
               ? usage
-              : addUsage(result.tokenUsage, usage);
+              : TokenUsage.add(result.tokenUsage, usage);
         } catch (error) {
           result.invalidUsage ??=
             error instanceof Error ? error.message : String(error);
@@ -474,22 +468,6 @@ export namespace EvidenceBenchmarkInspection {
       cacheWriteInputTokens,
       outputTokens,
       reasoningOutputTokens,
-    };
-  }
-
-  function addUsage(
-    left: ITtscEvidenceBenchmarkTokenUsage,
-    right: ITtscEvidenceBenchmarkTokenUsage,
-  ): ITtscEvidenceBenchmarkTokenUsage {
-    return {
-      totalTokens: left.totalTokens + right.totalTokens,
-      inputTokens: left.inputTokens + right.inputTokens,
-      cachedInputTokens: left.cachedInputTokens + right.cachedInputTokens,
-      cacheWriteInputTokens:
-        left.cacheWriteInputTokens + right.cacheWriteInputTokens,
-      outputTokens: left.outputTokens + right.outputTokens,
-      reasoningOutputTokens:
-        left.reasoningOutputTokens + right.reasoningOutputTokens,
     };
   }
 

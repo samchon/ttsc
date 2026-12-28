@@ -13,6 +13,7 @@ import { EvidenceBenchmarkRuntime } from "../EvidenceBenchmarkRuntime";
 import { EvidenceBenchmarkStageLog } from "../EvidenceBenchmarkStageLog";
 import { EvidenceBenchmarkToolchain } from "../EvidenceBenchmarkToolchain";
 import { EvidenceBenchmarkWorkspace } from "../EvidenceBenchmarkWorkspace";
+import { TokenUsage } from "../run/TokenUsage";
 import { sanitizeBenchmarkEnvironment } from "../sanitizeBenchmarkEnvironment";
 import type { ITtscEvidenceBenchmarkCheckpoint } from "../structures/ITtscEvidenceBenchmarkCheckpoint";
 import type { ITtscEvidenceBenchmarkInputIdentity } from "../structures/ITtscEvidenceBenchmarkInputIdentity";
@@ -460,7 +461,7 @@ const runFromBackendStartCheckpoint = async (props: {
     instructionPlan: EvidenceBenchmarkInstruction.plan(requested.arm),
     threadTokenUsage:
       requested.reviewLedger === "backend"
-        ? emptyTokenUsage()
+        ? TokenUsage.zero()
         : structuredClone(start.tokenUsageEnd),
     nativeThreadStartInstructionIndex: 1,
     goals: [structuredClone(start)],
@@ -802,16 +803,6 @@ export const parseEvidenceBenchmarkArguments = (
     reviewLedger,
   };
 };
-
-const emptyTokenUsage =
-  (): ITtscEvidenceBenchmarkRunState["threadTokenUsage"] => ({
-    totalTokens: 0,
-    inputTokens: 0,
-    cachedInputTokens: 0,
-    cacheWriteInputTokens: 0,
-    outputTokens: 0,
-    reasoningOutputTokens: 0,
-  });
 
 /** Distinguishes an explicit checkpoint-source launch ID from a retained run. */
 export const shouldResumeEvidenceBenchmark = (props: {
