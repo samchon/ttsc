@@ -36,16 +36,12 @@ import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
 import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
 import { TtscBenchmarkGraphStep } from "./TtscBenchmarkGraphStep.ts";
-import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
+import { TtscBenchmarkGraphToolIndex } from "./TtscBenchmarkGraphToolIndex.ts";
 import { TtscBenchmarkGraphWebsiteReport } from "./TtscBenchmarkGraphWebsiteReport.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
 
 /** Runs and publishes cold graph index build-time benchmarks. */
 export namespace TtscBenchmarkGraphIndexTime {
-  const { ignore, removeInside } = TtscBenchmarkGraphFixture;
-  const { SERENA_ANSWERS, codebaseMemory, codegraph, serena } =
-    TtscBenchmarkGraphToolCommand;
-
   /**
    * Runs the cold graph index build-time benchmark command.
    *
@@ -282,40 +278,6 @@ export namespace TtscBenchmarkGraphIndexTime {
       repoDir,
       tool,
     }: IRunIndexCellOptions): IIndexCell {
-      if (tool === TOOL_SERENA) {
-        // serena does ship a build step -- `serena project index`, which its own
-        // docs recommend for larger projects -- and the harness had never run it.
-        // A benchmark that withholds a tool's prescribed setup measures the
-        // withholding, so it is timed here like every other tool.
-        //
-        // `project create` comes first because `index` needs a project config, and
-        // it interviews the operator about every language it detects (VS Code
-        // detects twenty-two). Headless, that interview is an EOF and the command
-        // aborts, so every optional language is declined on stdin. Only the index
-        // itself is timed; the interview is setup, not work.
-        ignore(repoDir, ".serena/");
-        removeInside(repoDir, ".serena");
-        try {
-          step.run(...serena(parsed.values, ["project", "create", repoDir]), {
-            label: `serena project create ${project}`,
-            logBase: path.join(outDir, `serena-create-${project}`),
-            cwd: repoDir,
-            input: SERENA_ANSWERS,
-          });
-          const ms = step.time(
-            ...serena(parsed.values, ["project", "index"]),
-            {
-              label: `serena project index ${project}`,
-              logBase: path.join(outDir, `serena-index-${project}`),
-              cwd: repoDir,
-              input: SERENA_ANSWERS,
-            },
-          );
-          return { project, tool, buildMs: ms };
-        } finally {
-          removeInside(repoDir, ".serena");
-        }
-      }
       if (tool === TOOL_TTSC) {
         if (dumpBinary === null)
           throw new Error("ttsc-graph dump binary was not built");
@@ -333,67 +295,25 @@ export namespace TtscBenchmarkGraphIndexTime {
         );
         return { project, tool, buildMs: ms };
       }
-      if (tool === TOOL_CODEGRAPH) {
-        ignore(repoDir, ".codegraph/");
-        removeInside(repoDir, ".codegraph");
-        try {
-          const ms = step.time(...codegraph(["init", repoDir]), {
-            label: `codegraph init ${project}`,
-            logBase: path.join(outDir, `codegraph-index-${project}`),
-          });
-          return { project, tool, buildMs: ms };
-        } finally {
-          removeInside(repoDir, ".codegraph");
-        }
+      const request: TtscBenchmarkGraphToolIndex.IRequest = {
+        tool,
+        project,
+        directory: repoDir,
+        outDirectory: outDir,
+        options: parsed.values,
+        step,
+      };
+      const mode = process.env.TTSC_BENCH_CBM_MODE;
+      try {
+        return {
+          project,
+          tool,
+          buildMs: TtscBenchmarkGraphToolIndex.build(request),
+          ...(tool === TOOL_CODEBASE_MEMORY && mode ? { mode } : {}),
+        };
+      } finally {
+        TtscBenchmarkGraphToolIndex.remove(request);
       }
-      if (tool === TOOL_CODEBASE_MEMORY) {
-        ignore(repoDir, ".codebase-memory/");
-        removeInside(repoDir, ".codebase-memory");
-        const cacheDir = path.join(
-          outDir,
-          "codebase-memory-cache",
-          filenamePart(project),
-        );
-        fs.rmSync(cacheDir, { recursive: true, force: true });
-        fs.mkdirSync(cacheDir, { recursive: true });
-        try {
-          const ms = step.time(
-            ...codebaseMemory(parsed.values, [
-              "cli",
-              "index_repository",
-              JSON.stringify({
-                repo_path: repoDir,
-                // codebase-memory-mcp index mode: full (default) | moderate |
-                // fast. `fast` is the only mode that can index large repos
-                // (vscode) on a 64 GB host without the full mode's blowup.
-                ...(process.env.TTSC_BENCH_CBM_MODE
-                  ? { mode: process.env.TTSC_BENCH_CBM_MODE }
-                  : {}),
-              }),
-            ]),
-            {
-              label: `codebase-memory index ${project}`,
-              logBase: path.join(outDir, `codebase-memory-index-${project}`),
-              env: {
-                CBM_CACHE_DIR: cacheDir,
-                CBM_LOG_LEVEL: process.env.CBM_LOG_LEVEL ?? "warn",
-              },
-            },
-          );
-          return {
-            project,
-            tool,
-            buildMs: ms,
-            ...(process.env.TTSC_BENCH_CBM_MODE
-              ? { mode: process.env.TTSC_BENCH_CBM_MODE }
-              : {}),
-          };
-        } finally {
-          removeInside(repoDir, ".codebase-memory");
-          fs.rmSync(cacheDir, { recursive: true, force: true });
-        }
-      }
-      throw new Error(`unknown tool ${tool}`);
     }
 
     function buildDumpBinary(): string {
@@ -614,10 +534,6 @@ export namespace TtscBenchmarkGraphIndexTime {
         .split(",")
         .map((entry) => entry.trim())
         .filter(Boolean);
-    }
-
-    function filenamePart(value: string): string {
-      return String(value).replace(/[^a-zA-Z0-9._-]+/g, "_");
     }
 
     function isJsonRecord(value: unknown): value is JsonRecord {
