@@ -139,8 +139,11 @@ func runBoundaryRuleProgramIn(
   if len(diagnostics) != 0 {
     t.Fatalf("%s loadProgram diagnostics: %+v", ruleName, diagnostics)
   }
-  if program == nil || engine.NeedsTypeChecker() {
-    t.Fatalf("%s requires a Program and no checker", ruleName)
+  if program == nil {
+    t.Fatalf("%s requires a Program", ruleName)
+  }
+  if engine.NeedsTypeChecker() {
+    t.Errorf("%s asks for a checker", ruleName)
   }
   return program.runLintCycle(engine)
 }

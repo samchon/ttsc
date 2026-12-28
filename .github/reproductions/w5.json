@@ -239,6 +239,7 @@
     "tests": [
       "packages/lint/linthost/boundaries_rules_follow_a_path_alias_test.go"
     ],
+    "with": ["packages/lint/linthost/boundaries_helpers_test.go"],
     "failures": [
       "element-types {\"elements\":",
       "external {\"allow\":\"react\"} reports"
