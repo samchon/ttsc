@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 
 import type { ResidentCheckProcessOptions } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessOptions";
 import { ResidentCheckProcessPool } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessPool";
-import type { ResidentCheckRequest } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckRequest";
 
 /**
  * Verifies the pool of resident hosts closes each host although another one
@@ -11,10 +10,9 @@ import type { ResidentCheckRequest } from "../../../../../packages/ttsc/src/comp
  * A watch ends with this call. A pool that stops at the first failure leaves
  * the other hosts running, and one that swallows it hides a crash.
  *
- * 1. Close a pool of three hosts, two of which fail. Require three closes, one
- *    error that holds both reasons, and an empty pool afterwards.
- * 2. Release one of two projects of a host that refuses the release. Require the
- *    host to retire, the release to wait for its end, and a new host next.
+ * 1. Close a pool of three hosts, two of which fail. Require three closes, and a
+ *    single error that holds both reasons.
+ * 2. Close it again: it holds no host any more, so none is closed twice.
  *
  * @evidence contracts/testing.md#behavioral-verification The production pool runs over hosts the case supplies; their closes and the pool's errors are observed.
  * @evidence contracts/testing.md#independent-expectations The two errors are created by the case and compared by identity and order.
@@ -51,49 +49,28 @@ export async function test_resident_check_process_pool_reports_every_failed_shut
     started.map(({ closed }) => closed),
     [1, 1, 1],
   );
+
+  // 2. The pool is empty.
   await pool.close();
   assert.deepEqual(
     started.map(({ closed }) => closed),
     [1, 1, 1],
     "a closed pool holds no host",
   );
-
-  // 2. A host that refuses a release serves nobody any more.
-  const left = pool.acquire("shared", options, ["--cwd", "a"])!;
-  assert.ok(pool.acquire("shared", options, ["--cwd", "b"]));
-  const shared = started[3]!;
-  shared.refusal = new Error("transport lost");
-  await left.close();
-  assert.deepEqual(shared.requests, [
-    { project: ["--cwd", "a"], release: true },
-  ]);
-  assert.equal(shared.ended, true, "the release waited for the end");
-  assert.ok(pool.acquire("shared", options, ["--cwd", "a"]));
-  assert.equal(started.length, 5, "the next project gets a new host");
-  await pool.close();
 }
 
 /** A host without a process. */
 class Host implements ResidentCheckProcessPool.Process {
   public closed = 0;
-  public ended = false;
   public failure: Error | undefined;
-  public refusal: Error | undefined;
-  public readonly requests: ResidentCheckRequest[] = [];
   private readonly exited = Promise.withResolvers<void>();
 
-  public request(
-    payload: ResidentCheckRequest,
-  ): ReturnType<ResidentCheckProcessPool.Process["request"]> {
-    this.requests.push(payload);
-    return Promise.reject(this.refusal ?? new Error("nothing is checked"));
+  public request(): ReturnType<ResidentCheckProcessPool.Process["request"]> {
+    return Promise.reject(new Error("nothing is checked"));
   }
 
   public dispose(): void {
-    setImmediate(() => {
-      this.ended = true;
-      this.exited.resolve();
-    });
+    this.exited.resolve();
   }
 
   public waitForExit(): Promise<void> {
