@@ -55,6 +55,10 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     {"import a from 'e' with { type: 'json' };\nexport { a };\nexport { b } from 'e' with { type: 'json' };\n", "export { b, default as a } from 'e' with { type: 'json' };\n"},
     // A type stays a type, and values that were loaded for it stay loaded.
     {"import type { a } from 'e';\nexport { a };\n", "export { type a } from 'e';\n"},
+    {"import type a from 'e';\nexport { a };\n", "export { type default as a } from 'e';\n"},
+    {"import type * as a from 'e';\nexport { a };\n", "export type * as a from 'e';\n"},
+    {"import type { a } from 'e';\n{ const a = 1; b(a); }\nexport { a };\n", "{ const a = 1; b(a); }\nexport { type a } from 'e';\n"},
+    {"import type { a } from 'e';\nlet b: a;\nexport { a };\n", "import type { a } from 'e';\nlet b: a;\nexport { type a } from 'e';\n"},
     {"import { type a } from 'e';\nexport { a as b };\nexport { c } from 'e';\nexport type { d } from 'e';\n", "export { c } from 'e';\nexport type { d, a as b } from 'e';\n"},
     {"import { a } from 'e';\nexport { a };\nexport type { b } from 'e';\n", "export { a } from 'e';\nexport type { b } from 'e';\n"},
     {"import { a } from 'e';\nexport type { a };\n", "import { a } from 'e';\nexport { type a } from 'e';\n"},
