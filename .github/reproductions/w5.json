@@ -207,5 +207,14 @@
       "default of \"enum Level {}",
       "Outer.Space.Level of \"export namespace Outer.Space { export enum Level {} }"
     ]
+  },
+  {
+    "issue": 3783,
+    "tests": [
+      "packages/lint/linthost/promise_and_security_rules_follow_paths_and_syntax_test.go"
+    ],
+    "failures": [
+      "promise/always-return on \"p.then(() => { switch (a) { case 1: break; default: process.exit(); } });"
+    ]
   }
 ]

@@ -82,14 +82,6 @@ func (noFallthrough) ValidateOptions(raw json.RawMessage) error {
   return cmp.Or(validatePatternOptions(raw, "commentPattern"), noFallthroughOptionsCache.validate(raw))
 }
 func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
-  sw := node.AsSwitchStatement()
-  if sw == nil || sw.CaseBlock == nil || ctx.File == nil {
-    return
-  }
-  block := sw.CaseBlock.AsCaseBlock()
-  if block == nil || block.Clauses == nil {
-    return
-  }
   opts, _ := noFallthroughOptionsCache.getForContext(ctx)
   pattern := noFallthroughDefaultCommentPattern
   if opts.CommentPattern != "" {
@@ -97,14 +89,10 @@ func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
       pattern = custom
     }
   }
-  clauses := block.Clauses.Nodes
+  clauses := node.AsSwitchStatement().CaseBlock.AsCaseBlock().Clauses.Nodes
   for i := 0; i+1 < len(clauses); i++ {
-    clause := clauses[i].CaseOrDefaultClauseData()
     next := clauses[i+1]
-    if clause == nil || next == nil {
-      continue
-    }
-    stmts := clauseStatements(clause)
+    stmts := clauses[i].CaseOrDefaultClauseData().Statements.Nodes
     // ESLint calls this `isSwitchExitReachable`: the code path segment at
     // the end of the case's consequent is reachable, i.e. the statement
     // list can complete normally.
@@ -125,15 +113,6 @@ func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
       ctx.ReportRange(commentPos, commentEnd, "Found a comment that would permit fallthrough, but case cannot fall through.")
     }
   }
-}
-
-// clauseStatements returns a clause's statement list, tolerating nil
-// intermediates on malformed parses.
-func clauseStatements(clause *shimast.CaseOrDefaultClauseBase) []*shimast.Node {
-  if clause == nil || clause.Statements == nil {
-    return nil
-  }
-  return clause.Statements.Nodes
 }
 
 // noFallthroughHasBlankLinesBetween reports whether at least one blank
@@ -168,16 +147,11 @@ func noFallthroughMarkerComment(
   pattern *regexp.Regexp,
 ) (pos, end int, ok bool) {
   text := file.Text()
-  if len(stmts) == 1 && stmts[0] != nil && stmts[0].Kind == shimast.KindBlock {
-    if block := stmts[0].AsBlock(); block != nil {
-      from := blockInteriorStart(text, block)
-      closeBrace := block.End() - 1 // exclusive End covers the `}` token
-      if from >= 0 && closeBrace > from {
-        if p, e, found := lastCommentInTrivia(text, from, closeBrace); found &&
-          isNoFallthroughMarker(text[p:e], pattern) {
-          return p, e, true
-        }
-      }
+  if len(stmts) == 1 && stmts[0].Kind == shimast.KindBlock {
+    // The exclusive end covers the `}` token.
+    if p, e, found := lastCommentInTrivia(text, blockInteriorStart(text, stmts[0]), stmts[0].End()-1); found &&
+      isNoFallthroughMarker(text[p:e], pattern) {
+      return p, e, true
     }
   }
   nextToken := shimscanner.SkipTrivia(text, next.Pos())
@@ -191,22 +165,12 @@ func noFallthroughMarkerComment(
 // blockInteriorStart returns the offset just past a block's last interior
 // token: after the final statement when the block has one, otherwise
 // after the opening `{`. The region from there to the closing brace is
-// trivia-only. Returns -1 when the block shape is malformed.
-func blockInteriorStart(text string, block *shimast.Block) int {
-  if block.Statements != nil {
-    if nodes := block.Statements.Nodes; len(nodes) > 0 {
-      last := nodes[len(nodes)-1]
-      if last == nil {
-        return -1
-      }
-      return last.End()
-    }
+// trivia-only.
+func blockInteriorStart(text string, block *shimast.Node) int {
+  if statements := block.Statements(); len(statements) > 0 {
+    return statements[len(statements)-1].End()
   }
-  openBrace := shimscanner.SkipTrivia(text, block.Pos())
-  if openBrace < 0 || openBrace >= len(text) || text[openBrace] != '{' {
-    return -1
-  }
-  return openBrace + 1
+  return shimscanner.SkipTrivia(text, block.Pos()) + 1
 }
 
 // isNoFallthroughMarker reports whether one raw comment token (delimiters
@@ -227,42 +191,29 @@ func isNoFallthroughMarker(raw string, pattern *regexp.Regexp) bool {
 // here because it trims and strips JSDoc stars, which would let anchored
 // custom patterns match text ESLint would reject.)
 func commentInnerText(raw string) string {
-  switch {
-  case strings.HasPrefix(raw, "//"):
+  if strings.HasPrefix(raw, "//") {
     return raw[2:]
-  case strings.HasPrefix(raw, "/*"):
-    inner := raw[2:]
-    inner = strings.TrimSuffix(inner, "*/")
-    return inner
-  default:
-    return raw
   }
+  return strings.TrimSuffix(strings.TrimPrefix(raw, "/*"), "*/")
 }
 
 // lastCommentInTrivia scans the trivia-only region text[from:to) and
 // returns the source range of the last comment token in it. Both regions
 // this rule inspects — between a clause end and the next case keyword,
 // and between a block's last token and its closing brace — contain only
-// whitespace and comments by construction, so a local scan is exact. The
-// scan bails out on any unexpected non-trivia byte instead of guessing.
+// whitespace and comments, so a local scan is exact.
 func lastCommentInTrivia(text string, from, to int) (pos, end int, ok bool) {
-  if from < 0 || to > len(text) || from >= to {
-    return 0, 0, false
-  }
   i := from
   for i < to {
-    c := text[i]
     switch {
-    case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f':
-      i++
-    case c == '/' && i+1 < to && text[i+1] == '/':
+    case text[i] == '/' && i+1 < to && text[i+1] == '/':
       start := i
       i += 2
       for i < to && text[i] != '\n' && text[i] != '\r' {
         i++
       }
       pos, end, ok = start, i, true
-    case c == '/' && i+1 < to && text[i+1] == '*':
+    case text[i] == '/' && i+1 < to && text[i+1] == '*':
       start := i
       i += 2
       for i < to {
@@ -273,19 +224,8 @@ func lastCommentInTrivia(text string, from, to int) (pos, end int, ok bool) {
         i++
       }
       pos, end, ok = start, i, true
-    case c >= 0x80:
-      // Exotic Unicode whitespace (NBSP, U+2028, …) is legal trivia;
-      // skip the whole rune. Any other non-ASCII byte here would mean
-      // the region was not trivia-only, and the rune skip is still the
-      // safest way to keep scanning without splitting a code point.
-      i++
-      for i < to && text[i]&0xC0 == 0x80 {
-        i++
-      }
     default:
-      // Not a trivia byte: the region assumption was violated
-      // (malformed parse). Stop rather than misattribute comments.
-      return pos, end, ok
+      i++
     }
   }
   return pos, end, ok
@@ -364,56 +304,57 @@ func (c *caseCompletion) hasCompletion() bool {
   return c.normal || c.returns || c.throws || len(c.breaks) > 0 || len(c.continues) > 0
 }
 
-// statementListCompletion runs the completion analysis over a statement
+// completionAnalysis computes how statements can complete. exits, when set,
+// names statements that end the function in a way the syntax does not tell.
+type completionAnalysis struct {
+  exits func(stmt *shimast.Node) bool
+}
+
+func statementListCompletion(stmts []*shimast.Node) caseCompletion {
+  return completionAnalysis{}.list(stmts)
+}
+
+func statementCompletion(stmt *shimast.Node, labels []string) caseCompletion {
+  return completionAnalysis{}.statement(stmt, labels)
+}
+
+// list runs the completion analysis over a statement
 // list executed in order. Once a statement cannot complete normally the
 // remainder of the list is unreachable: it neither restores normal
 // completion nor contributes escapes (an unreachable `break` can never
 // execute, matching ESLint's unreachable-segment tracking).
-func statementListCompletion(stmts []*shimast.Node) caseCompletion {
+func (a completionAnalysis) list(stmts []*shimast.Node) caseCompletion {
   out := caseCompletion{normal: true}
   for _, stmt := range stmts {
-    if stmt == nil {
-      continue
-    }
     if !out.normal {
       break
     }
-    r := statementCompletion(stmt, nil)
+    r := a.statement(stmt, nil)
     out.mergeAbrupt(r)
     out.normal = r.normal
   }
   return out
 }
 
-// statementCompletion computes how a single statement can complete.
+// statement computes how a single statement can complete.
 // `labels` carries the label names bound to this statement by directly
 // wrapping labeled statements, so loops can absorb `continue L` / `break L`
 // aimed at themselves. Evaluated expressions are inspected for throwable
 // nodes and abrupt generator resumptions; nested function, class-field, and
 // static-block code paths remain isolated from the enclosing case.
-func statementCompletion(stmt *shimast.Node, labels []string) caseCompletion {
-  if stmt == nil {
-    return caseCompletion{normal: true}
+func (a completionAnalysis) statement(stmt *shimast.Node, labels []string) caseCompletion {
+  if a.exits != nil && a.exits(stmt) {
+    expression := executableNodeCompletion(stmt)
+    return caseCompletion{returns: true, throws: expression.throws}
   }
   switch stmt.Kind {
   case shimast.KindReturnStatement:
-    ret := stmt.AsReturnStatement()
-    expression := expressionCompletion{}
-    if ret != nil {
-      expression = executableNodeCompletion(ret.Expression)
-    }
-    return caseCompletion{
-      returns: true,
-      throws:  expression.throws,
-    }
+    expression := executableNodeCompletion(stmt.Expression())
+    return caseCompletion{returns: true, throws: expression.throws}
   case shimast.KindThrowStatement:
     // Evaluating the operand may throw first, and the statement itself
     // always produces a throw completion. Both reach the same catch edge.
-    throw := stmt.AsThrowStatement()
-    expression := expressionCompletion{}
-    if throw != nil {
-      expression = executableNodeCompletion(throw.Expression)
-    }
+    expression := executableNodeCompletion(stmt.Expression())
     return caseCompletion{returns: expression.returns, throws: true}
   case shimast.KindBreakStatement:
     out := caseCompletion{}
@@ -424,19 +365,15 @@ func statementCompletion(stmt *shimast.Node, labels []string) caseCompletion {
     out.addContinue(identifierText(stmt.AsContinueStatement().Label))
     return out
   case shimast.KindBlock:
-    block := stmt.AsBlock()
-    if block == nil || block.Statements == nil {
-      return caseCompletion{normal: true}
-    }
-    return statementListCompletion(block.Statements.Nodes)
+    return a.list(stmt.Statements())
   case shimast.KindIfStatement:
-    return ifCompletion(stmt.AsIfStatement())
+    return a.branch(stmt.AsIfStatement())
   case shimast.KindLabeledStatement:
-    return labeledCompletion(stmt.AsLabeledStatement(), labels)
+    return a.labeled(stmt.AsLabeledStatement(), labels)
   case shimast.KindWhileStatement:
     s := stmt.AsWhileStatement()
     constTrue, constFalse := literalTruthiness(s.Expression)
-    return loopCompletion(
+    return a.loop(
       s.Statement,
       labels,
       constTrue,
@@ -448,7 +385,7 @@ func statementCompletion(stmt *shimast.Node, labels []string) caseCompletion {
   case shimast.KindDoStatement:
     s := stmt.AsDoStatement()
     constTrue, constFalse := literalTruthiness(s.Expression)
-    return loopCompletion(
+    return a.loop(
       s.Statement,
       labels,
       constTrue,
@@ -464,7 +401,7 @@ func statementCompletion(stmt *shimast.Node, labels []string) caseCompletion {
       // `for (;;)` loops forever unless something breaks out.
       constTrue, constFalse = true, false
     }
-    out := loopCompletion(
+    out := a.loop(
       s.Statement,
       labels,
       constTrue,
@@ -479,7 +416,7 @@ func statementCompletion(stmt *shimast.Node, labels []string) caseCompletion {
     // The iterated collection may be empty, so the loop always offers
     // normal completion — identical to a non-constant loop test.
     s := stmt.AsForInOrOfStatement()
-    out := loopCompletion(
+    out := a.loop(
       s.Statement,
       labels,
       false,
@@ -492,12 +429,12 @@ func statementCompletion(stmt *shimast.Node, labels []string) caseCompletion {
     mergeExpressionCompletion(&out, executableNodeCompletion(s.Expression))
     return out
   case shimast.KindSwitchStatement:
-    return switchCompletion(stmt.AsSwitchStatement(), labels)
+    return a.switched(stmt.AsSwitchStatement())
   case shimast.KindTryStatement:
-    return tryCompletion(stmt.AsTryStatement())
+    return a.protected(stmt.AsTryStatement())
   case shimast.KindWithStatement:
     s := stmt.AsWithStatement()
-    out := statementCompletion(s.Statement, nil)
+    out := a.statement(s.Statement, nil)
     mergeExpressionCompletion(&out, executableNodeCompletion(s.Expression))
     return out
   default:
@@ -509,23 +446,20 @@ func statementCompletion(stmt *shimast.Node, labels []string) caseCompletion {
   }
 }
 
-// ifCompletion: an `if` without `else` can always complete normally (the
+// branch: an `if` without `else` can always complete normally (the
 // condition may be false); with an `else`, normal completion requires at
 // least one branch to complete normally. Conditions are not constant-
 // folded, matching ESLint's code path analysis which folds only loop
 // tests.
-func ifCompletion(s *shimast.IfStatement) caseCompletion {
-  if s == nil {
-    return caseCompletion{normal: true}
-  }
-  then := statementCompletion(s.ThenStatement, nil)
+func (a completionAnalysis) branch(s *shimast.IfStatement) caseCompletion {
+  then := a.statement(s.ThenStatement, nil)
   expression := executableNodeCompletion(s.Expression)
   if s.ElseStatement == nil {
     then.normal = true
     mergeExpressionCompletion(&then, expression)
     return then
   }
-  els := statementCompletion(s.ElseStatement, nil)
+  els := a.statement(s.ElseStatement, nil)
   out := caseCompletion{
     normal:  then.normal || els.normal,
     returns: expression.returns,
@@ -536,19 +470,13 @@ func ifCompletion(s *shimast.IfStatement) caseCompletion {
   return out
 }
 
-// labeledCompletion: `L: stmt` completes normally when the body does, or
+// labeled: `L: stmt` completes normally when the body does, or
 // when a `break L` escapes the body (control resumes right after the
 // labeled statement). The label is added to the body's label set so a
 // directly-labeled loop can absorb `continue L` itself.
-func labeledCompletion(s *shimast.LabeledStatement, labels []string) caseCompletion {
-  if s == nil {
-    return caseCompletion{normal: true}
-  }
+func (a completionAnalysis) labeled(s *shimast.LabeledStatement, labels []string) caseCompletion {
   name := identifierText(s.Label)
-  if name == "" {
-    return statementCompletion(s.Statement, labels)
-  }
-  inner := statementCompletion(s.Statement, append(labels, name))
+  inner := a.statement(s.Statement, append(labels, name))
   if inner.hasBreak(name) {
     inner.normal = true
   }
@@ -557,13 +485,13 @@ func labeledCompletion(s *shimast.LabeledStatement, labels []string) caseComplet
   return inner
 }
 
-// loopCompletion is the shared engine for `while`, `do/while`, `for`,
+// loop is the shared engine for `while`, `do/while`, `for`,
 // `for-in`, and `for-of` bodies. Loop tests are constant-folded only for
 // simple literals (`true`, `1`, `"x"`, `null`, …), matching ESLint's
 // `getBooleanValueIfSimpleConstant`. The loop absorbs unlabeled breaks
 // and continues plus the labeled forms naming the loop itself (via
 // `labels`); everything else escapes to the enclosing construct.
-func loopCompletion(
+func (a completionAnalysis) loop(
   body *shimast.Node,
   labels []string,
   constTrue, constFalse, isDoWhile bool,
@@ -574,7 +502,7 @@ func loopCompletion(
     // execute. The test is still evaluated once before normal completion.
     return caseCompletion{normal: true, returns: test.returns, throws: test.throws}
   }
-  r := statementCompletion(body, nil)
+  r := a.statement(body, nil)
   exitByBreak := r.hasBreak("")
   iterationEnds := r.normal || r.hasContinue("")
   for _, l := range labels {
@@ -611,86 +539,55 @@ func loopCompletion(
   return r
 }
 
-// switchCompletion: a nested `switch` completes normally when it has no
+// switched: a nested `switch` completes normally when it has no
 // `default` (the discriminant may match nothing), when its final clause
 // completes normally (falling off the end), or when any reachable `break`
-// targets it. Labeled breaks naming the switch (via `labels`) are
-// absorbed the same way; `continue` never targets a switch and passes
-// through.
-func switchCompletion(s *shimast.SwitchStatement, labels []string) caseCompletion {
-  if s == nil {
-    return caseCompletion{normal: true}
-  }
+// targets it. labeled absorbs the breaks that name the switch, and `continue`
+// never targets a switch.
+func (a completionAnalysis) switched(s *shimast.SwitchStatement) caseCompletion {
   discriminant := executableNodeCompletion(s.Expression)
   out := caseCompletion{normal: true, returns: discriminant.returns, throws: discriminant.throws}
-  if s.CaseBlock == nil {
+  clauses := s.CaseBlock.AsCaseBlock().Clauses.Nodes
+  if len(clauses) == 0 {
     return out
   }
-  block := s.CaseBlock.AsCaseBlock()
-  if block == nil || block.Clauses == nil || len(block.Clauses.Nodes) == 0 {
-    return out
-  }
-  clauses := block.Clauses.Nodes
   hasDefault := false
   exitByBreak := false
   lastNormal := false
   out.normal = false
   for i, clauseNode := range clauses {
-    if clauseNode == nil {
-      continue
-    }
     if clauseNode.Kind == shimast.KindDefaultClause {
       hasDefault = true
     }
-    clause := clauseNode.CaseOrDefaultClauseData()
     if clauseNode.Kind == shimast.KindCaseClause {
       mergeExpressionCompletion(&out, executableNodeCompletion(clauseNode.AsCaseClause().Expression))
     }
-    r := statementListCompletion(clauseStatements(clause))
-    if r.hasBreak("") {
-      exitByBreak = true
-    }
-    for _, l := range labels {
-      if r.hasBreak(l) {
-        exitByBreak = true
-      }
-    }
+    r := a.list(clauseNode.CaseOrDefaultClauseData().Statements.Nodes)
+    exitByBreak = exitByBreak || r.hasBreak("")
     if i == len(clauses)-1 {
       lastNormal = r.normal
     }
     out.mergeAbrupt(r)
   }
   out.removeBreak("")
-  for _, l := range labels {
-    out.removeBreak(l)
-  }
   out.normal = !hasDefault || lastNormal || exitByBreak
   return out
 }
 
-// tryCompletion composes normal, return, throw, break, and continue paths.
+// protected composes normal, return, throw, break, and continue paths.
 // A catch contributes only when the protected block has a reachable throw
 // edge. A reachable finally runs for every completion from try/catch; its
 // abrupt completions override the incoming completion, while an ordinary
 // finally path preserves it.
-func tryCompletion(s *shimast.TryStatement) caseCompletion {
-  if s == nil {
-    return caseCompletion{normal: true}
-  }
-  tryC := blockNodeCompletion(s.TryBlock)
-  var catchC caseCompletion
-  hasCatch := false
-  if s.CatchClause != nil {
-    if clause := s.CatchClause.AsCatchClause(); clause != nil {
-      hasCatch = true
-      catchC = blockNodeCompletion(clause.Block)
-      mergeExpressionCompletion(&catchC, executableNodeCompletion(clause.VariableDeclaration))
-    }
-  }
+func (a completionAnalysis) protected(s *shimast.TryStatement) caseCompletion {
+  tryC := a.list(s.TryBlock.Statements())
   main := tryC
-  if hasCatch && tryC.throws {
+  if s.CatchClause != nil && tryC.throws {
     // The catch consumes every throw from the protected block and replaces
     // those paths with the catch block's possible completions.
+    clause := s.CatchClause.AsCatchClause()
+    catchC := a.list(clause.Block.Statements())
+    mergeExpressionCompletion(&catchC, executableNodeCompletion(clause.VariableDeclaration))
     main.throws = false
     main.normal = tryC.normal || catchC.normal
     main.mergeAbrupt(catchC)
@@ -703,7 +600,7 @@ func tryCompletion(s *shimast.TryStatement) caseCompletion {
     // loop), so execution never enters the finally block.
     return caseCompletion{}
   }
-  finallyC := blockNodeCompletion(s.FinallyBlock)
+  finallyC := a.list(s.FinallyBlock.Statements())
   out := caseCompletion{}
   if finallyC.normal {
     out.mergeAbrupt(main)
@@ -711,18 +608,6 @@ func tryCompletion(s *shimast.TryStatement) caseCompletion {
   out.mergeAbrupt(finallyC)
   out.normal = main.normal && finallyC.normal
   return out
-}
-
-// blockNodeCompletion analyzes a *BlockNode (try/catch/finally bodies).
-func blockNodeCompletion(node *shimast.Node) caseCompletion {
-  if node == nil {
-    return caseCompletion{normal: true}
-  }
-  block := node.AsBlock()
-  if block == nil || block.Statements == nil {
-    return caseCompletion{normal: true}
-  }
-  return statementListCompletion(block.Statements.Nodes)
 }
 
 // executableNodeCompletion mirrors ESLint's expression-level code-path
@@ -738,23 +623,12 @@ func executableNodeCompletion(node *shimast.Node) expressionCompletion {
     return expressionCompletion{}
   }
   if node.Kind == shimast.KindExpressionWithTypeArguments {
-    if node.Parent != nil &&
-      ((node.Parent.Kind >= shimast.KindFirstJSDocNode && node.Parent.Kind <= shimast.KindLastJSDocNode) ||
-        (node.Parent.Kind >= shimast.KindFirstJSDocTagNode && node.Parent.Kind <= shimast.KindLastJSDocTagNode)) {
+    // The `implements` clause of a class names types.
+    if node.Parent.Kind == shimast.KindHeritageClause &&
+      node.Parent.AsHeritageClause().Token != shimast.KindExtendsKeyword {
       return expressionCompletion{}
     }
-    if node.Parent == nil || node.Parent.Kind != shimast.KindHeritageClause {
-      expression := node.AsExpressionWithTypeArguments()
-      if expression == nil {
-        return expressionCompletion{}
-      }
-      return executableNodeCompletion(expression.Expression)
-    }
-    return runtimeHeritageExpressionCompletion(node)
-  }
-  if (node.Kind >= shimast.KindFirstJSDocNode && node.Kind <= shimast.KindLastJSDocNode) ||
-    (node.Kind >= shimast.KindFirstJSDocTagNode && node.Kind <= shimast.KindLastJSDocTagNode) {
-    return expressionCompletion{}
+    return executableNodeCompletion(node.Expression())
   }
   if node.Kind >= shimast.KindFirstTypeNode && node.Kind <= shimast.KindLastTypeNode {
     return expressionCompletion{}
@@ -807,36 +681,10 @@ func mergeExpressionCompletion(completion *caseCompletion, expression expression
   completion.throws = completion.throws || expression.throws
 }
 
-// runtimeHeritageExpressionCompletion retains the value expression in
-// a class extends clause while excluding interface heritage and implements
-// clauses, which are type-only even though they share the same AST node kind.
-func runtimeHeritageExpressionCompletion(node *shimast.Node) expressionCompletion {
-  if node == nil || node.Parent == nil || node.Parent.Kind != shimast.KindHeritageClause {
-    return expressionCompletion{}
-  }
-  clauseNode := node.Parent
-  clause := clauseNode.AsHeritageClause()
-  if clause == nil || clause.Token != shimast.KindExtendsKeyword || clauseNode.Parent == nil {
-    return expressionCompletion{}
-  }
-  if clauseNode.Parent.Kind != shimast.KindClassDeclaration &&
-    clauseNode.Parent.Kind != shimast.KindClassExpression {
-    return expressionCompletion{}
-  }
-  expression := node.AsExpressionWithTypeArguments()
-  if expression == nil {
-    return expressionCompletion{}
-  }
-  return executableNodeCompletion(expression.Expression)
-}
-
 // classElementHeaderCompletion keeps class member bodies and field
 // initializers in their own code paths while retaining immediately evaluated
 // decorators and computed property names in the enclosing class evaluation.
 func classElementHeaderCompletion(node *shimast.Node) expressionCompletion {
-  if node == nil {
-    return expressionCompletion{}
-  }
   completion := expressionCompletion{}
   if modifiers := node.Modifiers(); modifiers != nil {
     for _, modifier := range modifiers.Nodes {
@@ -847,13 +695,10 @@ func classElementHeaderCompletion(node *shimast.Node) expressionCompletion {
   return completion
 }
 
-// noFallthroughIdentifierIsReference excludes declaration names, property
-// names, and statement labels. Every remaining identifier is a value read,
+// noFallthroughIdentifierIsReference excludes declaration names and property
+// names. Every remaining identifier is a value read,
 // matching the first-throwable-node rule used by ESLint inside try blocks.
 func noFallthroughIdentifierIsReference(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil {
-    return true
-  }
   parent := node.Parent
   switch parent.Kind {
   case shimast.KindJsxAttribute,
@@ -866,31 +711,17 @@ func noFallthroughIdentifierIsReference(node *shimast.Node) bool {
     return !isDestructuringAssignmentTarget(parent)
   case shimast.KindSpreadElement, shimast.KindSpreadAssignment:
     return !isDestructuringAssignmentTarget(parent)
-  case shimast.KindPropertyAccessExpression:
-    access := parent.AsPropertyAccessExpression()
-    return access == nil || access.Name() != node
-  case shimast.KindPropertyAssignment:
-    assignment := parent.AsPropertyAssignment()
-    return assignment == nil || assignment.Name() != node
   case shimast.KindBindingElement:
     element := parent.AsBindingElement()
-    if element == nil || (element.Name() != node && element.PropertyName != node) {
-      return true
+    if element.Name() == node && element.Initializer == nil {
+      return element.DotDotDotToken == nil && parent.Parent.Kind == shimast.KindObjectBindingPattern
     }
-    if element.PropertyName == node || element.DotDotDotToken != nil {
-      return false
-    }
-    if element.Initializer != nil {
-      return true
-    }
-    return parent.Parent != nil && parent.Parent.Kind == shimast.KindObjectBindingPattern
-  case shimast.KindVariableDeclaration:
-    declaration := parent.AsVariableDeclaration()
-    return declaration == nil || declaration.Name() != node
-  case shimast.KindParameter:
-    parameter := parent.AsParameterDeclaration()
-    return parameter == nil || parameter.Name() != node
-  case shimast.KindFunctionDeclaration,
+    return element.PropertyName != node
+  case shimast.KindPropertyAccessExpression,
+    shimast.KindPropertyAssignment,
+    shimast.KindVariableDeclaration,
+    shimast.KindParameter,
+    shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
     shimast.KindClassDeclaration,
     shimast.KindClassExpression,
@@ -902,15 +733,6 @@ func noFallthroughIdentifierIsReference(node *shimast.Node) bool {
     shimast.KindEnumMember,
     shimast.KindModuleDeclaration:
     return parent.Name() != node
-  case shimast.KindLabeledStatement:
-    statement := parent.AsLabeledStatement()
-    return statement == nil || statement.Label != node
-  case shimast.KindBreakStatement:
-    statement := parent.AsBreakStatement()
-    return statement == nil || statement.Label != node
-  case shimast.KindContinueStatement:
-    statement := parent.AsContinueStatement()
-    return statement == nil || statement.Label != node
   }
   return true
 }
@@ -921,11 +743,8 @@ func noFallthroughIdentifierIsReference(node *shimast.Node) bool {
 // evaluated attribute and child expressions remain traversable.
 func noFallthroughNodeIsJSXTagName(node *shimast.Node) bool {
   current := node
-  for current != nil && current.Parent != nil && current.Parent.Kind == shimast.KindPropertyAccessExpression {
+  for current.Parent.Kind == shimast.KindPropertyAccessExpression {
     current = current.Parent
-  }
-  if current == nil || current.Parent == nil {
-    return false
   }
   switch current.Parent.Kind {
   case shimast.KindJsxOpeningElement,
@@ -954,63 +773,18 @@ func literalTruthiness(expr *shimast.Node) (constTrue, constFalse bool) {
   case shimast.KindRegularExpressionLiteral:
     return true, false
   case shimast.KindStringLiteral:
-    if lit := expr.AsStringLiteral(); lit != nil {
-      return lit.Text != "", lit.Text == ""
-    }
+    return expr.Text() != "", expr.Text() == ""
   case shimast.KindNumericLiteral:
-    if lit := expr.AsNumericLiteral(); lit != nil {
-      if value, err := strconv.ParseFloat(lit.Text, 64); err == nil {
-        return value != 0, value == 0
-      }
+    if value, err := strconv.ParseFloat(expr.Text(), 64); err == nil {
+      return value != 0, value == 0
     }
   case shimast.KindBigIntLiteral:
-    if lit := expr.AsBigIntLiteral(); lit != nil {
-      return bigIntLiteralTruthiness(lit.Text)
-    }
+    // The scanner writes binary and octal literals as decimal ones, so any of
+    // these characters is a digit.
+    nonZero := strings.ContainsAny(expr.Text(), "123456789abcdefABCDEF")
+    return nonZero, !nonZero
   }
   return false, false
-}
-
-// bigIntLiteralTruthiness determines zero/non-zero without converting the
-// value to a fixed-width integer. The scanner can preserve any accepted
-// radix prefix, digit separators, and arbitrarily wide values.
-func bigIntLiteralTruthiness(text string) (constTrue, constFalse bool) {
-  if !strings.HasSuffix(text, "n") {
-    return false, false
-  }
-  digits := strings.ReplaceAll(strings.TrimSuffix(text, "n"), "_", "")
-  base := byte(10)
-  if len(digits) >= 2 && digits[0] == '0' {
-    switch digits[1] {
-    case 'b', 'B':
-      base, digits = 2, digits[2:]
-    case 'o', 'O':
-      base, digits = 8, digits[2:]
-    case 'x', 'X':
-      base, digits = 16, digits[2:]
-    }
-  }
-  if digits == "" {
-    return false, false
-  }
-  nonZero := false
-  for i := 0; i < len(digits); i++ {
-    digit := digits[i]
-    value := byte(255)
-    switch {
-    case digit >= '0' && digit <= '9':
-      value = digit - '0'
-    case digit >= 'a' && digit <= 'f':
-      value = digit - 'a' + 10
-    case digit >= 'A' && digit <= 'F':
-      value = digit - 'A' + 10
-    }
-    if value >= base {
-      return false, false
-    }
-    nonZero = nonZero || value != 0
-  }
-  return nonZero, !nonZero
 }
 
 func init() {
