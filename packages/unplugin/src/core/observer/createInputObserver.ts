@@ -242,11 +242,11 @@ export function createInputObserver(
   // Whether the observer has opened: an owner registered before it is not
   // observed, since no root anchors its project scope yet.
   let opened = false;
-  let projectRoot: string | undefined;
+  let projectRoot!: string;
   // The project root in both of its spellings: the owner names it as it was
   // configured, while an input a resolver arrives at is spelled physically,
   // and the project scope hears both under the name it was opened on.
-  let project: TtscProjectSpellings | undefined;
+  let project!: TtscProjectSpellings;
   // The directories ttsc itself writes into for the project, none of which
   // holds an input (`ttscWriteDirectories`, samchon/ttsc#1952).
   let ownWrites: ReturnType<typeof ttscWriteDirectories> = {
@@ -329,7 +329,6 @@ export function createInputObserver(
   // A child's case policy cannot fold a sensitive ancestor (#3401).
   const watchPathKey = (file: string): string => {
     const parent = path.dirname(file);
-    if (parent === file) return filesystemPathIdentityKey(file, platform);
     const { key, sensitive } = factsFor(parent);
     const name = normalizeHostInputName(
       path.basename(file),
@@ -584,18 +583,13 @@ export function createInputObserver(
     // the clock has not moved back, so an idle poll writes nothing.
     let referenceMinted = false;
     let contentMinted = false;
-    const first = contentEntries.values().next().value;
     const mintContentReference = (): void => {
-      if (first === undefined || contentMinted) return;
       contentMinted = true;
-      refreshProcessClockReference(
-        projectRoot ?? first.file,
-        contentFilesystem,
-      );
+      refreshProcessClockReference(projectRoot, contentFilesystem);
       referenceMinted = true;
     };
     // Asked only when the answer is used, because asking consumes it.
-    if (first !== undefined && clockMoved()) mintContentReference();
+    if (contentEntries.size !== 0 && clockMoved()) mintContentReference();
     // An entry whose separable signature still equals the one recorded when
     // its content last held needs no read (samchon/ttsc#1965). A poll tick or
     // an event recheck of unchanged inputs then costs metadata alone.
@@ -662,7 +656,6 @@ export function createInputObserver(
       ? new Map<string, Set<string>>()
       : undefined;
     for (const entry of current) {
-      if (entries.get(entry.file) !== entry) continue;
       const baseline = baselines.get(entry.file);
       let removedCondition = false;
       let contentHeld = true;
@@ -691,10 +684,7 @@ export function createInputObserver(
           );
         } else if (state?.codec === "tree") {
           if (!referenceMinted) {
-            refreshProcessClockReference(
-              projectRoot ?? entry.file,
-              contentFilesystem,
-            );
+            refreshProcessClockReference(projectRoot, contentFilesystem);
             referenceMinted = true;
           }
           changed = !pluginSourceHolds(
@@ -770,8 +760,7 @@ export function createInputObserver(
   const passesOver = (file: string): boolean => {
     // A cache unresolvable at open, its root then missing, is named once an
     // event shows the root exists.
-    if (!ownWrites.complete && projectRoot !== undefined)
-      ownWrites = ttscWriteDirectories(projectRoot);
+    if (!ownWrites.complete) ownWrites = ttscWriteDirectories(projectRoot);
     return ownWriteFilter.passesOver(ownWrites.directories, file);
   };
 
@@ -972,7 +961,6 @@ export function createInputObserver(
     // instead; the project root itself is the pinned scope's.
     if (
       external &&
-      project !== undefined &&
       (pathIsWithin(project.spelling, root) ||
         pathIsWithin(project.physical, root))
     ) {
@@ -1031,7 +1019,6 @@ export function createInputObserver(
 
   /** Hand a scope that can no longer observe its root to the bounded poll. */
   function failScope(scope: WatchScope): void {
-    if (scope.failed) return;
     scope.failed = true;
     const watcher = scope.watcher;
     scope.watcher = undefined;
@@ -1097,9 +1084,8 @@ export function createInputObserver(
   };
 
   // The compiler can spell an input under either root of a linked project.
-  const componentRoot = (entry: InputEntry): string | undefined => {
+  const componentRoot = (entry: InputEntry): string => {
     if (entry.externalRoot !== undefined) return entry.externalRoot;
-    if (project === undefined) return undefined;
     return project.spelling !== project.physical &&
       !pathIsWithin(entry.file, project.spelling)
       ? project.physical
@@ -1132,7 +1118,6 @@ export function createInputObserver(
         // A Linux subscription replays its opening window as a change,
         // even if a rename introduced a new link (#3316, #3350).
         const root = componentRoot(entry);
-        if (root === undefined) continue;
         const key = root + "\0" + path.dirname(entry.file);
         if (!siblings.has(key)) {
           const files = linkedComponents(entry.file, root, components);
@@ -1151,15 +1136,12 @@ export function createInputObserver(
           retargeted.add(entry);
       }
       for (const file of linked) {
-        const link = links.get(file);
-        if (link === undefined) continue;
-        for (const entry of retargetedInputs(file, link))
+        for (const entry of retargetedInputs(file, links.get(file)!))
           if (!chunk.includes(entry)) pending.add(entry);
       }
       check(chunk, (change) => {
         for (const owner of change.reload) {
-          const registration = ownerRegistrations.get(owner);
-          if (registration === undefined) continue;
+          const registration = ownerRegistrations.get(owner)!;
           if (reloadInputs !== undefined) {
             let files = reloadInputs.get(owner);
             if (files === undefined || reload.get(owner) !== registration) {
@@ -1171,10 +1153,8 @@ export function createInputObserver(
           }
           reload.set(owner, registration);
         }
-        for (const owner of change.invalidate) {
-          const registration = ownerRegistrations.get(owner);
-          if (registration !== undefined) invalidate.set(owner, registration);
-        }
+        for (const owner of change.invalidate)
+          invalidate.set(owner, ownerRegistrations.get(owner)!);
       });
       if (offset < wave.length) {
         flushTimer = setTimeout(flush, 0);
@@ -1253,8 +1233,7 @@ export function createInputObserver(
           pollIterator = polled.values();
           next = pollIterator.next();
         }
-        if (next.done) break;
-        selected.add(next.value);
+        selected.add(next.value as InputEntry);
       }
       // Files reached through one linked directory share one topology check.
       // Content edits remain event-driven; retargeting a junction does not
@@ -1271,8 +1250,7 @@ export function createInputObserver(
           linkIterator = links.entries();
           next = linkIterator.next();
         }
-        if (next.done) break;
-        const [file, link] = next.value;
+        const [file, link] = next.value as [string, LinkedPath];
         for (const entry of retargetedInputs(file, link)) selected.add(entry);
       }
       const probes = [...selected];
@@ -1297,7 +1275,6 @@ export function createInputObserver(
   // under the physical root is heard under that name, and the scope's
   // directory-level backend admits the directories leading to it.
   const namedInProject = (file: string): string | undefined => {
-    if (projectRoot === undefined || project === undefined) return undefined;
     const below = relativeToProject(file, project);
     if (below === undefined) return undefined;
     const named = path.join(projectRoot, below);
@@ -1320,7 +1297,7 @@ export function createInputObserver(
       requirePolling(entry);
     const root = projectRoot;
     const named = namedInProject(entry.file);
-    if (root !== undefined && named !== undefined) {
+    if (named !== undefined) {
       bindAlias(entry, named);
       bindRenameAncestors(entry, named);
       if (!bindScope(root, entry, false, named)) requirePolling(entry);
@@ -1361,7 +1338,7 @@ export function createInputObserver(
         link.inputs.add(entry);
         entry.links.add(entry.file);
         const namedTarget = namedInProject(target);
-        if (root !== undefined && namedTarget !== undefined) {
+        if (namedTarget !== undefined) {
           // The project scope hears the target; a directory-level backend
           // needs its spelling as well.
           bindAlias(entry, namedTarget);
@@ -1378,48 +1355,49 @@ export function createInputObserver(
         }
       }
     }
-    const anchor = componentRoot(entry);
-    if (root !== undefined && anchor !== undefined) {
-      const directories = linkedComponents(entry.file, anchor, componentLinks);
-      if (directories === undefined) return requirePolling(entry);
-      for (const linkedFile of directories) {
-        bindAlias(entry, linkedFile);
-        let link = links.get(linkedFile);
-        if (link === undefined) {
-          link = { target: realpath(linkedFile), inputs: new Set() };
-          if (links.size === 0) linkIterator = undefined;
-          links.set(linkedFile, link);
-        }
-        link.inputs.add(entry);
-        entry.links.add(linkedFile);
-        if (link.target === undefined) {
-          requirePolling(entry);
-          continue;
-        }
-        // A backend that resolves the link reports the entry under the link's
-        // target, a spelling no other alias covers while the entry is missing.
-        const targetFile = path.join(
-          link.target,
-          path.relative(linkedFile, entry.file),
-        );
-        if (target === undefined) entry.physical = targetFile;
-        bindAlias(entry, targetFile);
-        bindRenameAncestors(entry, targetFile);
-        const namedTargetFile = namedInProject(targetFile);
-        if (namedTargetFile !== undefined) {
-          bindAlias(entry, namedTargetFile);
-          bindRenameAncestors(entry, namedTargetFile);
-        }
-        if (
-          !bindScope(
-            namedTargetFile === undefined ? link.target : root,
-            entry,
-            namedTargetFile === undefined,
-            namedTargetFile ?? targetFile,
-          )
-        )
-          requirePolling(entry);
+    const directories = linkedComponents(
+      entry.file,
+      componentRoot(entry),
+      componentLinks,
+    );
+    if (directories === undefined) return requirePolling(entry);
+    for (const linkedFile of directories) {
+      bindAlias(entry, linkedFile);
+      let link = links.get(linkedFile);
+      if (link === undefined) {
+        link = { target: realpath(linkedFile), inputs: new Set() };
+        if (links.size === 0) linkIterator = undefined;
+        links.set(linkedFile, link);
       }
+      link.inputs.add(entry);
+      entry.links.add(linkedFile);
+      if (link.target === undefined) {
+        requirePolling(entry);
+        continue;
+      }
+      // A backend that resolves the link reports the entry under the link's
+      // target, a spelling no other alias covers while the entry is missing.
+      const targetFile = path.join(
+        link.target,
+        path.relative(linkedFile, entry.file),
+      );
+      if (target === undefined) entry.physical = targetFile;
+      bindAlias(entry, targetFile);
+      bindRenameAncestors(entry, targetFile);
+      const namedTargetFile = namedInProject(targetFile);
+      if (namedTargetFile !== undefined) {
+        bindAlias(entry, namedTargetFile);
+        bindRenameAncestors(entry, namedTargetFile);
+      }
+      if (
+        !bindScope(
+          namedTargetFile === undefined ? link.target : root,
+          entry,
+          namedTargetFile === undefined,
+          namedTargetFile ?? targetFile,
+        )
+      )
+        requirePolling(entry);
     }
   };
 
