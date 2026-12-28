@@ -79,6 +79,17 @@ export namespace ITtscWebsiteBenchmark {
     referenceOnly?: boolean;
   }
 
+  /** One operation of a project: the legacy tool against the fastest ttsc run. */
+  export interface Headline {
+    op: string;
+    baselineLabel: string;
+    fastLabel: string;
+    baselineMs: number;
+    fastMs: number;
+    factor: number;
+    note: string;
+  }
+
   export type MeasurementOptions = Partial<
     Pick<Measurement, "branch" | "tool" | "op" | "threading">
   >;

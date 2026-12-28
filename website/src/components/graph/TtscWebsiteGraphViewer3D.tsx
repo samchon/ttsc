@@ -34,11 +34,10 @@ const {
 interface Example {
   id: string;
   label: string;
-  note?: string;
 }
 
 const EXAMPLES: Example[] = [
-  { id: "vscode", label: "VS Code", note: "6,093 files" },
+  { id: "vscode", label: "VS Code" },
   { id: "excalidraw", label: "Excalidraw" },
   { id: "typeorm", label: "TypeORM" },
   { id: "vue", label: "Vue" },
@@ -315,7 +314,6 @@ export default function TtscWebsiteGraphViewer3D({
                     ? "bg-[#3178c6] text-white shadow-[0_5px_14px_rgba(49,120,198,0.22)]"
                     : "text-slate-500 hover:bg-[#eaf4ff] hover:text-[#235a97]"
                 }`}
-                title={ex.note}
               >
                 {ex.label}
               </button>

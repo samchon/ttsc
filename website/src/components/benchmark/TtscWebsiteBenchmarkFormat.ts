@@ -19,11 +19,6 @@ function measurementMs(measurement: BenchmarkMeasurement): number {
   return sampleMin(measurement.samples);
 }
 
-/** Wall-clock min for the `@ttsc/lint` sidecar timing, if recorded. */
-function lintMs(measurement: BenchmarkMeasurement): number {
-  return sampleMin(measurement.lintSamples);
-}
-
 /** Wall-clock min for the native `@ttsc/lint` plugin timing, if recorded. */
 function lintPluginMs(measurement: BenchmarkMeasurement): number {
   return sampleMin(measurement.lintPluginSamples);
@@ -62,6 +57,43 @@ function findMeasurement(
   );
 }
 
+/** The first matching cell, unless it holds no sample. */
+function findMeasured(
+  measurements: BenchmarkMeasurement[],
+  options: FindOptions,
+): BenchmarkMeasurement | undefined {
+  const measurement = findMeasurement(measurements, options);
+  return measurement && measurementMs(measurement) > 0
+    ? measurement
+    : undefined;
+}
+
+/** The ESLint run of the legacy toolchain, whichever operation it is filed as. */
+function findLegacyEslint(
+  measurements: BenchmarkMeasurement[],
+): BenchmarkMeasurement | undefined {
+  return measurements.find(
+    (m) =>
+      m.branch === "legacy" && m.tool === "eslint" && measurementMs(m) > 0,
+  );
+}
+
+/** CLI flag that asks for a threading variant. The default needs none. */
+function formatFlag(threading: ITtscWebsiteBenchmark.Threading): string {
+  switch (threading) {
+    case "single":
+      return "--singleThreaded";
+    case "checkers2":
+      return "--checkers 2";
+    case "checkers4":
+      return "--checkers 4";
+    case "checkers8":
+      return "--checkers 8";
+    case "multi":
+      return "";
+  }
+}
+
 function deriveSpeedups(measurements: BenchmarkMeasurement[]): Speedup[] {
   const out: Speedup[] = [];
   const legacyBuild = findMeasurement(measurements, {
@@ -74,18 +106,7 @@ function deriveSpeedups(measurements: BenchmarkMeasurement[]): Speedup[] {
     op: "noEmit",
     threading: "multi",
   });
-  const eslint =
-    findMeasurement(measurements, {
-      branch: "legacy",
-      tool: "eslint",
-      op: "eslint",
-      threading: "multi",
-    }) ??
-    findMeasurement(measurements, {
-      branch: "legacy",
-      tool: "eslint",
-      threading: "multi",
-    });
+  const eslint = findLegacyEslint(measurements);
 
   const push = (
     id: string,
@@ -257,11 +278,13 @@ function headlineSpeedup(speedups: Speedup[]): Speedup | undefined {
 
 const TtscWebsiteBenchmarkFormat = {
   deriveSpeedups,
+  findLegacyEslint,
+  findMeasured,
   findMeasurement,
   formatDuration,
+  formatFlag,
   formatMultiplier,
   headlineSpeedup,
-  lintMs,
   lintPluginMs,
   measurementMs,
   transformHostMs,

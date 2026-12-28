@@ -8,10 +8,11 @@ import TtscWebsiteBenchmarkHostPanel from "./TtscWebsiteBenchmarkHostPanel";
 import useTtscWebsiteBenchmarkPerformanceData from "./useTtscWebsiteBenchmarkPerformanceData";
 
 const {
-  findMeasurement,
+  findLegacyEslint,
+  findMeasured,
   formatDuration,
+  formatFlag,
   formatMultiplier,
-  lintMs,
   lintPluginMs,
   measurementMs,
   transformHostMs,
@@ -648,10 +649,6 @@ function TableHeader({
   );
 }
 
-type MeasurementOptions = Partial<
-  Pick<BenchmarkMeasurement, "branch" | "tool" | "op" | "threading">
->;
-
 interface OperationRow {
   label: string;
   measurement: BenchmarkMeasurement;
@@ -758,7 +755,7 @@ function lintRowsForProject(
     op,
     threading: "multi",
   });
-  const eslint = findLegacyEslint(measurements, op);
+  const eslint = findLegacyEslint(measurements);
 
   if (tsc && eslint)
     rows.push({
@@ -858,7 +855,7 @@ function lintRowsForProject(
     const adjustedTotalMs = directLintTiming
       ? totalMs
       : ttscMs + lintOverheadMs;
-    const flagSuffix = formatFlagLabel(threading);
+    const flagSuffix = formatFlag(threading);
     const baseLabel = "ttsc + @ttsc/lint";
     const label = estimated
       ? `${baseLabel} (${flagSuffix}, delta est.)`
@@ -1058,42 +1055,6 @@ function lintRatioParts(baselineMs: number, row: LintRow): LintRatioParts {
   return { total: `${total} total`, lint };
 }
 
-function findMeasured(
-  measurements: BenchmarkMeasurement[],
-  options: MeasurementOptions,
-): BenchmarkMeasurement | undefined {
-  const measurement = findMeasurement(measurements, options);
-  return measurement && measurementMs(measurement) > 0
-    ? measurement
-    : undefined;
-}
-
-function findLegacyEslint(
-  measurements: BenchmarkMeasurement[],
-  op: Operation,
-): BenchmarkMeasurement | undefined {
-  return (
-    findMeasured(measurements, {
-      branch: "legacy",
-      tool: "eslint",
-      op,
-      threading: "multi",
-    }) ??
-    findMeasured(measurements, {
-      branch: "legacy",
-      tool: "eslint",
-      op: "eslint",
-      threading: "multi",
-    }) ??
-    measurements.find(
-      (measurement) =>
-        measurement.branch === "legacy" &&
-        measurement.tool === "eslint" &&
-        measurementMs(measurement) > 0,
-    )
-  );
-}
-
 function FormatTab({ report }: { report: BenchmarkReport }) {
   const projects = report.projects.filter(hasComparableFormat);
   const hero = bestFormatProject(report);
@@ -1210,28 +1171,12 @@ function formatRowsForProject(project: BenchmarkProject): OperationRow[] {
     );
     if (ttscFormat)
       rows.push({
-        label: `ttsc format ${formatFlagLabel(threading)}`.trim(),
+        label: `ttsc format ${formatFlag(threading)}`.trim(),
         measurement: ttscFormat,
         color: ttscBarColor(threading),
       });
   }
   return rows;
-}
-
-/** CLI flag suffix for a threading variant, used by chart labels. */
-function formatFlagLabel(threading: Threading): string {
-  switch (threading) {
-    case "single":
-      return "--singleThreaded";
-    case "checkers2":
-      return "--checkers 2";
-    case "checkers4":
-      return "--checkers 4";
-    case "checkers8":
-      return "--checkers 8";
-    case "multi":
-      return "";
-  }
 }
 
 function hasComparableFormat(project: BenchmarkProject): boolean {
