@@ -19,11 +19,12 @@ import { observerWaves } from "../../internal/observerWaves";
  *    report.
  * 3. Fail one comparison once and assert that unchanged inputs report nobody.
  * 4. Let the consumer refuse a report, and assert that the next one names every
- *    owner.
+ *    owner. Let it first forget an owner, register it again or dispose of the
+ *    observer, and assert that a withdrawn owner is not named.
  *
  * @evidence contracts/testing.md#behavioral-verification The observer compares real files. The failing comparison is one whose recorded state cannot be read, and the consumer throws by itself.
  * @evidence contracts/testing.md#independent-expectations An input that nothing can compare may have changed, so its owner has to run again. The others are answered by what the case wrote to the disk.
- * @evidence contracts/testing.md#distinguishing-cases Both callbacks, a lasting and a passing error, an error of the comparison and one of the consumer, and a changed and an unchanged input beside the failing one.
+ * @evidence contracts/testing.md#distinguishing-cases Both callbacks, a lasting and a passing error, an error of the comparison and one of the consumer, a withdrawn and a renewed owner, and a changed and an unchanged input beside the failing one.
  * @evidence contracts/testing.md#execution-ownership One in-process unit on temporary folders. The case tells events and polls itself. It hears the errors that nobody caught, and leaves that event again.
  */
 export async function test_an_error_in_a_watch_callback_leaves_the_observer_answering(): Promise<void> {
@@ -69,8 +70,43 @@ export async function test_an_error_in_a_watch_callback_leaves_the_observer_answ
         );
       }),
     );
+    // What the consumer does with an owner before it refuses the report. The
+    // error ends every condition, that of a new registration among them.
+    for (const [act, told] of [
+      ["forget", [["broken.ts", "first.ts"]]],
+      ["register", [["broken.ts", "first.ts", "second.ts"]]],
+      ["dispose", []],
+    ] as const)
+      await ledger.rowAsync(`${callback}: ${act}, then an error`, () =>
+        withObserver(callback, async ({ edit, fire, project, reports }) => {
+          project.refusals = 1;
+          project.beforeRefusal = (owner) => owner[act]();
+          edit("second.ts");
+          await fire();
+          assert.deepEqual(
+            reports,
+            told,
+            "only an owner that is still registered is told again",
+          );
+        }),
+      );
   }
   ledger.throwIfFailed("an error in a watch callback");
+}
+
+/** What the consumer can do with the owner of `second.ts`. */
+interface SecondOwner {
+  dispose(): void;
+  forget(): void;
+  register(): void;
+}
+
+interface Faults {
+  /** Runs in the consumer before each error it throws. */
+  beforeRefusal?: (owner: SecondOwner) => void;
+  failures: number;
+  refusals: number;
+  unreadable: boolean;
 }
 
 /** Three inputs of three owners, which bear the names of their inputs. */
@@ -80,7 +116,7 @@ async function withObserver(
     edit(name: string): void;
     /** Run the callback once, with every input due. */
     fire(): Promise<void>;
-    project: { failures: number; refusals: number; unreadable: boolean };
+    project: Faults;
     /** The owners of each report. */
     reports: string[][];
   }) => Promise<void>,
@@ -90,13 +126,23 @@ async function withObserver(
   );
   for (const name of ["first.ts", "second.ts"])
     fs.writeFileSync(path.join(root, name), "before");
-  const project = { failures: 0, refusals: 0, unreadable: false };
+  const project: Faults = { failures: 0, refusals: 0, unreadable: false };
   const reports: string[][] = [];
   let notify: ((type: string, name: string) => void) | undefined;
   let poll: (() => void) | undefined;
   const observer = createInputObserver(
     ({ reload }) => {
-      if (project.refusals-- > 0) throw new Error("the consumer refused");
+      if (project.refusals-- > 0) {
+        project.beforeRefusal?.({
+          dispose: () => void observer.dispose(),
+          forget: () => observer.forget(owner("second.ts")),
+          register: () =>
+            observer.replace(owner("second.ts"), [
+              { file: path.join(root, "second.ts") },
+            ]),
+        });
+        throw new Error("the consumer refused");
+      }
       reports.push([...reload].map((owner) => path.basename(owner)).sort());
     },
     {
@@ -116,12 +162,12 @@ async function withObserver(
       },
     },
   );
+  const owner = (name: string) => path.join(root, "owners", name);
   const uncaught: unknown[] = [];
   const hear = (error: unknown) => uncaught.push(error);
   process.on("uncaughtException", hear);
   try {
     observer.open(root, callback === "poll");
-    const owner = (name: string) => path.join(root, "owners", name);
     for (const name of ["first.ts", "second.ts"])
       observer.replace(owner(name), [{ file: path.join(root, name) }]);
     const broken = path.join(root, "broken.ts");

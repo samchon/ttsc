@@ -221,8 +221,8 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   Dispose clears registrations/timers but retains the opened root and permits
  *   later delivery to reacquire scopes. A registration that fails is withdrawn
  *   and leaves the owner's earlier one in force. A consumer that throws
- *   out of a report is told once more, together with every other owner, and its
- *   second error ends the process.
+ *   out of a report is told once more, together with every other owner whose
+ *   registration is still in force, and its second error ends the process.
  */
 export function createInputObserver(
   onChanged: (change: InputObserverChange) => void,
@@ -588,12 +588,12 @@ export function createInputObserver(
    * stays found, for the report that follows an error.
    */
   const report = (found: ReturnType<typeof createFoundChanges>): void => {
-    const change = found.take();
-    if (change === undefined) return;
+    const taken = found.take();
+    if (taken === undefined) return;
     try {
-      onChanged(change);
+      onChanged(taken.change);
     } catch (error) {
-      waveFound.add(change);
+      waveFound.add(taken.change, taken.found);
       throw error;
     }
   };
