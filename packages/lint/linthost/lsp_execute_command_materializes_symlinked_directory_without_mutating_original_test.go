@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "os"
   "path/filepath"
   "testing"
 )
@@ -21,8 +20,8 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Fix-all stages a symlinked source directory and returns the literal source rewrite while both linked and backing reads retain the original.
 // @evidence contracts/testing.md#independent-expectations The original/fixed fixture texts independently define edit correctness and non-mutation across the supplied directory alias.
-// @evidence contracts/testing.md#distinguishing-cases The whole src directory is a symlink to real-src, so a staging copy that preserved the link would either miss the file or write through to the backing directory; the literal let rewrite must be returned and both the link path and backing file must still read the original var text. The test skips where symlinks cannot be created.
-// @evidence contracts/testing.md#execution-ownership Creates a real symlink for the src directory and calls run lsp-execute-command with fix-all in process, once on the overlay and once on the temporary copy; the test is skipped where symlinks cannot be created, and no editor or built host is started.
+// @evidence contracts/testing.md#distinguishing-cases The whole src directory is a symlink to real-src, so a staging copy that preserved the link would either miss the file or write through to the backing directory; the literal let rewrite must be returned and both the link path and backing file must still read the original var text.
+// @evidence contracts/testing.md#execution-ownership Creates a real link for the src directory, a junction where Windows refuses a symlink, and calls run lsp-execute-command with fix-all in process, once on the overlay and once on the temporary copy; no editor or built host is started.
 func TestLSPExecuteCommandMaterializesSymlinkedDirectoryWithoutMutatingOriginal(t *testing.T) {
   root := t.TempDir()
   source := "var legacy = 1;\nJSON.stringify(legacy);\nexport {};\n"
@@ -40,9 +39,7 @@ func TestLSPExecuteCommandMaterializesSymlinkedDirectoryWithoutMutatingOriginal(
   realFile := filepath.Join(realDir, "main.ts")
   writeFile(t, realFile, source)
   linkDir := filepath.Join(root, "src")
-  if err := os.Symlink(realDir, linkDir); err != nil {
-    t.Skipf("symlink unavailable: %v", err)
-  }
+  linkDirectory(t, realDir, linkDir)
   linkFile := filepath.Join(linkDir, "main.ts")
   uri := lintTestFileURI(t, linkFile)
 

@@ -2,7 +2,6 @@ package linthost
 
 import (
   "encoding/json"
-  "os"
   "path/filepath"
   "reflect"
   "testing"
@@ -16,24 +15,20 @@ import (
 //
 // A host must be able to discard old option-derived dependencies after a
 // config change, and two lexical spellings of a linked project must not create
-// separate watcher ownership. This test uses a directory symlink where the
-// platform permits one and otherwise keeps the option-reconciliation half.
+// separate watcher ownership. The project is selected through a directory link.
 //
 //  1. Publish an initial exact path and glob from enabled rule options.
 //  2. Publish a replacement config with different patterns.
 //  3. Assert no old pattern leaks and the snapshot uses the real project root.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual successive project input publications replace old Markdown/JSON patterns with new Markdown/YAML patterns and share the physical root; where permitted the selected root is a real directory symlink.
+// @evidence contracts/testing.md#behavioral-verification Actual successive project input publications replace old Markdown/JSON patterns with new Markdown/YAML patterns and share the physical root, although the selected root is a real directory link.
 // @evidence contracts/testing.md#independent-expectations Authored old/new relative patterns and standard-library EvalSymlinks of the physical temporary directory independently specify exact first and replacement lists, supplementing original product-normalizer expectations.
-// @evidence contracts/testing.md#distinguishing-cases Different files/glob extensions distinguish replacing from accumulating old dependencies; symlink identity is exercised when native permission allows creation, while original option reconciliation always remains exercised.
-// @evidence contracts/testing.md#execution-ownership Real resolver binding, public publisher and native temporary filesystem identity execute in-process with cleanup. Optional symlink permission behavior is preserved explicitly; no watcher, native plugin producer or installed consumer is claimed.
+// @evidence contracts/testing.md#distinguishing-cases Different files/glob extensions distinguish replacing from accumulating old dependencies; the linked root distinguishes the physical project from the spelling it was selected by.
+// @evidence contracts/testing.md#execution-ownership Real resolver binding, public publisher and native temporary filesystem identity execute in-process with cleanup. The link is a junction where Windows refuses a symlink; no watcher, native plugin producer or installed consumer is claimed.
 func TestProjectInputSnapshotReconcilesOptionsAndPhysicalPaths(t *testing.T) {
   physicalRoot := t.TempDir()
-  selectedRoot := physicalRoot
-  link := filepath.Join(t.TempDir(), "linked-project")
-  if err := os.Symlink(physicalRoot, link); err == nil {
-    selectedRoot = link
-  }
+  selectedRoot := filepath.Join(t.TempDir(), "linked-project")
+  linkDirectory(t, physicalRoot, selectedRoot)
 
   name := projectInputSnapshotRule{}.Name()
 

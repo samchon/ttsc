@@ -1,0 +1,21 @@
+package linthost
+
+import (
+  "os"
+  "runtime"
+  "testing"
+)
+
+// linkDirectory makes link name the directory target, both absolute. A Windows
+// account may lack the privilege for a symbolic link, and a junction needs none.
+// So no case has to be left out.
+func linkDirectory(t *testing.T, target, link string) {
+  t.Helper()
+  err := os.Symlink(target, link)
+  if err != nil && runtime.GOOS == "windows" {
+    err = createWindowsJunction(link, target)
+  }
+  if err != nil {
+    t.Fatalf("link %s to %s: %v", link, target, err)
+  }
+}

@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "os"
   "path/filepath"
   "testing"
 )
@@ -20,8 +19,8 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Fix-all targets the second of two directory aliases for one backing source and returns its edit while retaining the original backing bytes.
 // @evidence contracts/testing.md#independent-expectations The fixture-selected second alias, literal fixed text and authored backing source establish independent alias and non-mutation expectations.
-// @evidence contracts/testing.md#distinguishing-cases Two aliases (src-a, src-b) point at one real directory and the tsconfig lists only the second, so a staging copy that de-duplicates globally by real path would leave src-b/main.ts missing; the literal let rewrite and unchanged var text through both the alias and the backing file distinguish it. The test skips where symlinks cannot be created.
-// @evidence contracts/testing.md#execution-ownership Creates two real directory symlinks and calls run lsp-execute-command with fix-all in process, once on the overlay and once on the temporary copy; the test is skipped where symlinks cannot be created, and no editor or built host is started.
+// @evidence contracts/testing.md#distinguishing-cases Two aliases (src-a, src-b) point at one real directory and the tsconfig lists only the second, so a staging copy that de-duplicates globally by real path would leave src-b/main.ts missing; the literal let rewrite and unchanged var text through both the alias and the backing file distinguish it.
+// @evidence contracts/testing.md#execution-ownership Creates two real directory links, junctions where Windows refuses a symlink, and calls run lsp-execute-command with fix-all in process, once on the overlay and once on the temporary copy; no editor or built host is started.
 func TestLSPExecuteCommandMaterializesDuplicateSymlinkedDirectories(t *testing.T) {
   root := t.TempDir()
   source := "var legacy = 1;\nJSON.stringify(legacy);\nexport {};\n"
@@ -38,12 +37,8 @@ func TestLSPExecuteCommandMaterializesDuplicateSymlinkedDirectories(t *testing.T
   realDir := filepath.Join(root, "real-src")
   realFile := filepath.Join(realDir, "main.ts")
   writeFile(t, realFile, source)
-  if err := os.Symlink(realDir, filepath.Join(root, "src-a")); err != nil {
-    t.Skipf("symlink unavailable: %v", err)
-  }
-  if err := os.Symlink(realDir, filepath.Join(root, "src-b")); err != nil {
-    t.Skipf("second symlink unavailable: %v", err)
-  }
+  linkDirectory(t, realDir, filepath.Join(root, "src-a"))
+  linkDirectory(t, realDir, filepath.Join(root, "src-b"))
   linkFile := filepath.Join(root, "src-b", "main.ts")
   uri := lintTestFileURI(t, linkFile)
 

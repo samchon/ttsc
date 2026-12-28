@@ -16,8 +16,8 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Actual computeProjectInputs parses a response through a real directory link and must retain both lexical argument locators in Files and ReloadFiles, rather than only the current target paths.
 // @evidence contracts/testing.md#independent-expectations Authored link and response names prescribe the locator spellings; native SameFile independently checks that the selected project root remains the project, not the argument directory.
-// @evidence contracts/testing.md#distinguishing-cases Contrasts linked argument context with a separate physical project root; common invocation-context tests retain ordinary response edits and empty/null suppression. This case skips only when the actual filesystem cannot create the link.
-// @evidence contracts/testing.md#execution-ownership One Go unit owns temporary response/config files, a directory link, restored transport variables and real in-process rule/input dispatch. Cleanup removes the link before its owning temporary directory; no compiler executable, consumer installation or fake filesystem is used.
+// @evidence contracts/testing.md#distinguishing-cases Contrasts linked argument context with a separate physical project root; common invocation-context tests retain ordinary response edits and empty/null suppression.
+// @evidence contracts/testing.md#execution-ownership One Go unit owns temporary response/config files, a directory link, which is a junction where Windows refuses a symlink, restored transport variables and real in-process rule/input dispatch. Cleanup removes the link before its owning temporary directory; no compiler executable, consumer installation or fake filesystem is used.
 func TestProjectInputsPreserveArgumentLocators(t *testing.T) {
   root := t.TempDir()
   project, base := filepath.Join(root, "project"), filepath.Join(root, "arguments")
@@ -26,9 +26,7 @@ func TestProjectInputsPreserveArgumentLocators(t *testing.T) {
   writeFile(t, filepath.Join(base, "args.rsp"), "--strict true\n")
   seedLintRules(t, project, map[string]string{"no-var": "error"})
   alias := filepath.Join(root, "alias")
-  if err := os.Symlink(base, alias); err != nil {
-    t.Skipf("filesystem refused directory symlink: %v", err)
-  }
+  linkDirectory(t, base, alias)
   t.Cleanup(func() { _ = os.Remove(alias) })
   t.Setenv(tsgoArgsEnv, `["@args.rsp"]`)
   t.Setenv(tsgoArgsCwdEnv, alias)
