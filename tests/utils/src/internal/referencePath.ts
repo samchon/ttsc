@@ -62,8 +62,9 @@ export function referencePath(
     for (const entry of waiting.get(value) ?? [])
       visit(entry.value, "<weak value>", entry.map);
   };
-  const visitWeakly = (map: object, entries: readonly IEntry[]): void => {
-    for (const { key, value } of entries) {
+  const visitWeakly = (map: object, entries: ArrayLike<IEntry>): void => {
+    // The inspector lists them in an array without a prototype.
+    for (const { key, value } of Array.from(entries)) {
       const lives =
         typeof key === "symbol" ||
         builtins.has(key) ||
@@ -103,7 +104,8 @@ export function referencePath(
       )
         for (const [by, next] of inspector.internalsOf(value))
           if (by === PENDING) hidden ??= value;
-          else if (by === ENTRIES) visitWeakly(value, next as IEntry[]);
+          else if (by === ENTRIES)
+            visitWeakly(value, next as ArrayLike<IEntry>);
           else visit(next, by, value);
     }
   } finally {
