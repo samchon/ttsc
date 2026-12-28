@@ -61,6 +61,7 @@ export function test_a_refused_project_input_watch_ends_below_the_project(): voi
   assert.equal(select(root, [], project), undefined);
 
   // 3.
+  assert.equal(select(deep, [deep]), beside);
   assert.equal(select(deep, [deep, beside]), root);
   const volume = path.parse(root).root;
   const above: string[] = [];

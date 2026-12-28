@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { FilesystemWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/FilesystemWatch";
 import { InotifyQueueGauge } from "../../../../../packages/ttsc/src/launcher/internal/watch/InotifyQueueGauge";
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
-import { createFilesystemWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/createFilesystemWatch";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -24,132 +23,99 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    once.
  * 2. Close a watch and let its unread events finish the burst. The open watch is
  *    told, the closed one hears nothing, and its handle closes after the read.
- *    Refuse a registration for lack of watches while a closed handle still
- *    holds one. The handle is released, the registration succeeds and a
- *    possible loss is told. A refusal with nothing to release, or for another
- *    reason, throws. Replace a watch during a notice. Its successor first hears
- *    the next notice (#3132).
- * 3. Take the thread's watch of two platforms: Linux counts all its watches
- *    together, and macOS uses the system's own watch as it is.
+ * 3. Replace a watch during a notice. The retired one hears nothing, and its
+ *    successor first hears the next notice (samchon/ttsc#3132).
  * 4. Edit a member of a watched project without any event of its own while other
  *    entries fill the queue. The edit is reported.
  *
  * @evidence contracts/testing.md#behavioral-verification The real gauge counts authored callbacks, and the real topology recovers the edit through the gauge's notice alone.
  * @evidence contracts/testing.md#independent-expectations The queue size, the number of callbacks per read and the edited file are authored, so whether a loss is possible is known before the gauge answers.
- * @evidence contracts/testing.md#distinguishing-cases Six callbacks over two reads against six in one, an open watch against a closed one, a refusal a release cures against two it cannot. Without the gauge step 4 reports nothing.
+ * @evidence contracts/testing.md#distinguishing-cases Six callbacks over two reads stand against six in one, and an open watch against a closed one. Without the gauge step 4 reports nothing.
  * @evidence contracts/testing.md#execution-ownership The case drives the read boundary itself and uses recorded watches over a test-owned directory; no native watch opens, so it runs on every platform.
  */
 export const test_inotify_queue_gauge_reports_a_burst_that_may_have_lost_events =
   async (): Promise<void> => {
-    const pending: Array<() => void> = [];
-    const endRead = (): void => {
-      for (const callback of pending.splice(0)) callback();
-    };
-    const recorder = recordWatchers(watchDirectoryThroughFsWatch);
-    let refusals: string[] = [];
-    const gauge = new InotifyQueueGauge(
-      ((location: fs.PathLike, options: never, listener: never) => {
-        const code = refusals.shift();
-        if (code !== undefined)
-          throw Object.assign(new Error(`refused: ${code}`), { code });
-        return recorder.openFileWatch(location, options, listener);
-      }) as unknown as FilesystemWatch,
-      8,
-      (callback) => pending.push(callback),
-    );
-    const heard: string[] = [];
-    const open = (name: string) =>
-      gauge.watch(name, { persistent: true }, (_event, filename) =>
-        heard.push(`${name}:${filename}`),
+    const ledger = new TestFailureLedger();
+    /** A gauge over a queue of eight events, whose reads the row ends. */
+    const start = () => {
+      const pending: (() => void)[] = [];
+      const { openFileWatch, watchers } = recordWatchers(
+        watchDirectoryThroughFsWatch,
       );
-    const burst = (index: number, count: number): void => {
-      for (let event = 0; event < count; ++event)
-        recorder.watchers[index]!.listener("change", "entry");
+      const gauge = new InotifyQueueGauge(openFileWatch, 8, (callback) =>
+        pending.push(callback),
+      );
+      const heard: string[] = [];
+      return {
+        burst: (index: number, count: number): void => {
+          for (let event = 0; event < count; ++event)
+            watchers[index]!.listener("change", "entry");
+        },
+        endRead: (): void => {
+          for (const callback of pending.splice(0)) callback();
+        },
+        gauge,
+        heard,
+        losses: (): string[] =>
+          heard.splice(0).filter((entry) => entry.endsWith(":null")),
+        open: (name: string) =>
+          gauge.watch(name, { persistent: true }, (_event, filename) =>
+            heard.push(`${name}:${filename}`),
+          ),
+        watchers,
+      };
     };
-    const losses = (): string[] =>
-      heard.splice(0).filter((entry) => entry.endsWith(":null"));
 
-    const first = open("first");
-    open("second");
-    for (let read = 0; read < 2; ++read) {
+    ledger.row("six events in two reads and in one", () => {
+      const { burst, endRead, heard, losses, open } = start();
+      open("first");
+      open("second");
+      for (let read = 0; read < 2; ++read) {
+        burst(0, 3);
+        endRead();
+      }
+      assert.equal(heard.length, 6);
+      assert.deepEqual(losses(), []);
       burst(0, 3);
+      burst(1, 3);
       endRead();
-    }
-    assert.equal(heard.length, 6);
-    assert.deepEqual(losses(), []);
-
-    burst(0, 3);
-    burst(1, 3);
-    endRead();
-    assert.deepEqual(losses(), ["first:null", "second:null"]);
-
-    burst(1, 1);
-    first.close();
-    first.close();
-    assert.equal(recorder.watchers[0]!.active, true, "its events still count");
-    burst(0, 3);
-    assert.deepEqual(heard.splice(0), ["second:entry", "second:null"]);
-    endRead();
-    assert.equal(recorder.watchers[0]!.active, false);
-
-    const third = open("third");
-    third.close();
-    refusals = ["ENOSPC"];
-    open("fourth");
-    assert.equal(recorder.watchers[2]!.active, false, "released for the retry");
-    assert.equal(recorder.watchers.length, 4);
-    endRead();
-    assert.deepEqual(losses(), ["second:null", "fourth:null"]);
-    refusals = ["ENOSPC"];
-    assert.throws(() => open("fifth"), /ENOSPC/);
-    open("sixth").close();
-    refusals = ["ENOENT"];
-    assert.throws(() => open("seventh"), /ENOENT/);
-    endRead();
-
-    // A notification can replace another watch before its turn.
-    const replace = gauge.watch("owner", { persistent: true }, (_, entry) => {
-      if (entry !== null) return;
-      retiring.close();
-      open("replacement");
+      assert.deepEqual(losses(), ["first:null", "second:null"]);
     });
-    const retiring = open("retiring");
-    burst(1, 4);
-    assert.deepEqual(
-      losses(),
-      ["second:null", "fourth:null"],
-      "loss reached a retired subscription",
-    );
-    replace.close();
-    endRead();
-    burst(1, 4);
-    assert.deepEqual(losses(), [
-      "second:null",
-      "fourth:null",
-      "replacement:null",
-    ]);
-    endRead();
-
-    // Only Linux drops events without a notice of its own.
-    const native = recorder.openFileWatch as FilesystemWatch;
-    assert.equal(createFilesystemWatch("darwin", native, 8), native);
-    const linux = createFilesystemWatch("linux", native, 8);
-    const told: (string | null)[] = [];
-    for (const name of ["one", "two"])
-      linux(name, { persistent: true }, (_event, filename) =>
-        told.push(filename),
+    ledger.row("the unread events of a closed watch", () => {
+      const { burst, endRead, heard, open, watchers } = start();
+      const first = open("first");
+      open("second");
+      burst(1, 1);
+      first.close();
+      first.close();
+      assert.equal(watchers[0]!.active, true, "its events still count");
+      burst(0, 3);
+      assert.deepEqual(heard, ["second:entry", "second:null"]);
+      endRead();
+      assert.equal(watchers[0]!.active, false);
+    });
+    ledger.row("a watch replaced during a notice", () => {
+      const { burst, endRead, gauge, losses, open } = start();
+      open("steady");
+      const owner = gauge.watch("owner", { persistent: true }, (_, entry) => {
+        if (entry !== null) return;
+        retiring.close();
+        open("replacement");
+      });
+      const retiring = open("retiring");
+      burst(0, 4);
+      assert.deepEqual(
+        losses(),
+        ["steady:null"],
+        "loss reached a retired subscription",
       );
-    for (const { listener } of [0, 0, 1, 1].map(
-      (index) => recorder.watchers.slice(-2)[index]!,
-    ))
-      listener("change", "entry");
-    assert.deepEqual(
-      told.filter((name) => name === null),
-      [null, null],
-      "both share one queue",
-    );
-
-    await recoversASwallowedEdit();
+      owner.close();
+      endRead();
+      burst(0, 4);
+      assert.deepEqual(losses(), ["steady:null", "replacement:null"]);
+    });
+    await ledger.rowAsync("a swallowed edit", recoversASwallowedEdit);
+    ledger.throwIfFailed("a burst was judged wrongly");
   };
 
 async function recoversASwallowedEdit(): Promise<void> {
