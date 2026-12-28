@@ -4,12 +4,12 @@ import (
   "errors"
   "flag"
   "fmt"
-  "path/filepath"
   "strings"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
@@ -70,21 +70,13 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
     return nil, 2
   }
 
-  cwd := strings.TrimSpace(*cwdFlag)
-  if cwd == "" {
-    resolved, err := c.getwd()
-    if err != nil {
-      fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
-      return nil, 2
-    }
-    cwd = resolved
+  cwd, err := hostcommand.WorkingDirectory(strings.TrimSpace(*cwdFlag), c.getwd)
+  if err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
+    return nil, 2
   }
-  // Resolve the project root the same way LoadProgram does (absolute, then
-  // tsgo-normalized) so the dump path mapper receives the same canonical root
-  // grammar and drive-letter case as the compiler's source paths.
-  if abs, err := filepath.Abs(cwd); err == nil {
-    cwd = abs
-  }
+  // LoadProgram normalizes the project root too, so the dump path mapper
+  // receives the root grammar and drive-letter case of the compiler's paths.
   cwd = shimtspath.ResolvePath(cwd)
   tsconfig := strings.TrimSpace(*tsconfigFlag)
 

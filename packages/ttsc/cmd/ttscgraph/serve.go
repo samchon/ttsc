@@ -24,6 +24,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
@@ -1318,17 +1319,10 @@ func (c command) runServe(args []string, host serveHost) int {
     return 1
   }
 
-  cwd := strings.TrimSpace(*cwdFlag)
-  if cwd == "" {
-    resolved, err := c.getwd()
-    if err != nil {
-      fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
-      return 2
-    }
-    cwd = resolved
-  }
-  if abs, err := filepath.Abs(cwd); err == nil {
-    cwd = abs
+  cwd, err := hostcommand.WorkingDirectory(strings.TrimSpace(*cwdFlag), c.getwd)
+  if err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
+    return 2
   }
   cwd = shimtspath.ResolvePath(cwd)
   tsconfig := strings.TrimSpace(*tsconfigFlag)

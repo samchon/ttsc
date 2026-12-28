@@ -14,7 +14,6 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
-  cwdutil "github.com/samchon/ttsc/packages/ttsc/internal/cwd"
 )
 
 // apiTransformResult separates source output, compiler dependencies and
@@ -227,9 +226,9 @@ func (c command) prepareAPITransformInvocation(args []string) (apiCommandRequest
     return apiCommandRequest{}, 2
   }
 
-  cwd, err := cwdutil.Resolve(*cwdOverride, c.getwd)
+  cwd, err := hostcommand.WorkingDirectory(*cwdOverride, c.getwd)
   if err != nil {
-    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: could not get working directory: %v\n", err)
     return apiCommandRequest{}, 2
   }
 

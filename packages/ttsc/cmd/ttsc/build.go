@@ -251,14 +251,10 @@ func (c command) prepareBuildInvocation(args []string) (buildCommandRequest, int
     *quiet = false
   }
 
-  cwd := *cwdOverride
-  if cwd == "" {
-    var err error
-    cwd, err = c.getwd()
-    if err != nil {
-      fmt.Fprintf(c.stderr, "ttsc: could not get working directory: %v\n", err)
-      return buildCommandRequest{}, 2
-    }
+  cwd, err := hostcommand.WorkingDirectory(*cwdOverride, c.getwd)
+  if err != nil {
+    fmt.Fprintf(c.stderr, "ttsc: could not get working directory: %v\n", err)
+    return buildCommandRequest{}, 2
   }
 
   return buildCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, quiet: *quiet, manifestPath: *manifestPath, provenancePath: *provenancePath, options: driver.LoadProgramOptions{LinkedPlugins: c.plugins, ForceEmit: *emit, ForceNoEmit: *noEmit, OutDir: *outDir, SemanticConfigPath: os.Getenv(driver.SemanticConfigPathEnv), SingleThreaded: *singleThreaded, Checkers: *checkers, TsgoArgs: tsgoArgs}}, 0

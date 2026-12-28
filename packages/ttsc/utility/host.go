@@ -766,29 +766,17 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
     fmt.Fprintln(stderr, "ttsc utility: --emit and --noEmit are mutually exclusive")
     return hostOptions{}, false
   }
-  resolvedCwd := *cwd
-  if resolvedCwd == "" {
-    var err error
-    resolvedCwd, err = os.Getwd()
-    if err != nil {
-      fmt.Fprintf(stderr, "ttsc utility: cwd: %v\n", err)
-      return hostOptions{}, false
-    }
-  }
-  if !filepath.IsAbs(resolvedCwd) {
-    abs, err := filepath.Abs(resolvedCwd)
-    if err != nil {
-      fmt.Fprintf(stderr, "ttsc utility: cwd: %v\n", err)
-      return hostOptions{}, false
-    }
-    resolvedCwd = abs
+  resolvedCwd, err := hostcommand.WorkingDirectory(*cwd, os.Getwd)
+  if err != nil {
+    fmt.Fprintf(stderr, "ttsc utility: cwd: %v\n", err)
+    return hostOptions{}, false
   }
   var diagnosticReport diagnosticcompletion.Request
   if command == "check" || command == "build" {
     diagnosticReport = diagnosticcompletion.Capture(command, args)
   }
   return hostOptions{
-    cwd:                   filepath.Clean(resolvedCwd),
+    cwd:                   resolvedCwd,
     emit:                  *emit,
     noEmit:                *noEmit,
     sourceOnly:            sourceOnly,
