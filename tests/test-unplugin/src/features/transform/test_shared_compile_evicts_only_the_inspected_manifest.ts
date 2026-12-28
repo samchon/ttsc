@@ -75,17 +75,16 @@ export async function test_shared_compile_evicts_only_the_inspected_manifest(): 
             inspections++;
             if (stage === "unreadable" && inspections === 2)
               throw Object.assign(new Error("denied"), { code: "EACCES" });
-            const stat = await Reflect.apply(member, host, args);
+            const bigint = args[1] !== undefined;
+            const stat = await host.stat(file, { bigint });
             if (stage === "neighbor") {
-              const exact = {
-                ino: 2n ** 53n + (replaced ? 1n : 0n),
-                birthtimeMs: 1n,
-                birthtimeNs: 1n,
-                size: 1n,
-              };
-              for (const [key, value] of Object.entries(exact))
-                stat[key] =
-                  typeof stat[key] === "bigint" ? value : Number(value);
+              const value = (exact: bigint) => (bigint ? exact : Number(exact));
+              Object.assign(stat, {
+                ino: value(2n ** 53n + (replaced ? 1n : 0n)),
+                birthtimeMs: value(1n),
+                birthtimeNs: value(1n),
+                size: value(1n),
+              });
             }
             if (
               (stage === "inventory" || stage === "neighbor") &&
