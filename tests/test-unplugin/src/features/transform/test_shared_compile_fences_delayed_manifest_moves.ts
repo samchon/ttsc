@@ -83,7 +83,7 @@ export async function test_shared_compile_fences_delayed_manifest_moves(): Promi
     assert.deepEqual(
       fs
         .readdirSync(store)
-        .filter((entry) => /\.(lock|tmp|retired)$/.test(entry)),
+        .filter((entry) => /\.lock|\.tmp$/.test(entry)),
       [],
       stage,
     );

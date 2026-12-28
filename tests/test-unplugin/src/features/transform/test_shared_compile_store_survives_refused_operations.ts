@@ -63,7 +63,7 @@ export async function test_shared_compile_store_survives_refused_operations(): P
       assert.deepEqual(
         fs
           .readdirSync(store.directory)
-          .filter((name) => /\.(tmp|lock)$/.test(name)),
+          .filter((name) => /\.lock|\.tmp$/.test(name)),
         [],
         "neither a lock nor a half file remains",
       );

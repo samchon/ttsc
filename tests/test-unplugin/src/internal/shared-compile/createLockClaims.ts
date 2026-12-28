@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 
 import type { TtscSharedCompileClaim } from "../../../../../packages/unplugin/src/core/transform/session/TtscSharedCompileClaim";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
@@ -28,12 +27,13 @@ export async function createLockClaims() {
     props: {
       adopt?: boolean;
       clock?: { now: () => number; pause: () => Promise<void> };
-      io?: typeof fs.promises;
+      /** Operations of the lock that differ from those of the system. */
+      files?: Partial<typeof fs>;
     } = {},
   ): Promise<TtscSharedCompileClaim | undefined> => {
     const options = {
       ...(props.clock ?? createWatchingClock(() => 0)),
-      io: props.io ?? fs.promises,
+      files: { ...fs, ...props.files },
     };
     const promise = claimSharedCompile(
       store.directory,
@@ -71,7 +71,6 @@ export async function createLockClaims() {
     hold,
     lock,
     manifest: store.manifest(identity, state),
-    owner: path.join(lock, "owner"),
     store,
   };
 }

@@ -460,13 +460,15 @@ function sharedStores(output) {
       try {
         const stats = fs.statSync(file);
         if (stats.isDirectory()) {
-          let owner = "no owner yet";
+          let owner = "nobody";
           try {
-            owner = fs.readFileSync(path.join(file, "owner"), "utf8");
+            owner = fs
+              .readFileSync(path.join(file, "current", "owner.json"), "utf8")
+              .trim();
           } catch {
-            // Between creating the lock and naming its holder.
+            // A lock that was just released, or no lock.
           }
-          return `  ${entry} held by ${owner}, beat at ${Math.round(stats.mtimeMs)}`;
+          return `  ${entry} held by ${owner}`;
         }
         let compiledIn = "";
         try {

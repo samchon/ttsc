@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
 import { createLockClaims } from "../../internal/shared-compile/createLockClaims";
 
 /**
@@ -15,18 +16,19 @@ import { createLockClaims } from "../../internal/shared-compile/createLockClaims
  * 2. Let two waiters claim the state.
  * 3. Publish the result of the one that holds the lock.
  *
- * @evidence contracts/testing.md#behavioral-verification Two real claims wait at a real lock folder, and the answers and the files that remain are compared.
+ * @evidence contracts/testing.md#behavioral-verification Two real claims wait at a real lock, and the answers and the files that remain are compared.
  * @evidence contracts/testing.md#independent-expectations One compile serves both, so the answers are one of each kind, and the adopted one names the literal publisher.
  * @evidence contracts/testing.md#distinguishing-cases The waiter that compiles against the one that adopts, and the half file of a dead against that of a live writer.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a temporary store. No process runs or dies; an id above every system's limit stands for the killed one.
  */
 export async function test_a_killed_compile_is_finished_once_for_every_waiter(): Promise<void> {
-  const { acquire, dispose, lock, manifest, owner, store } =
+  const { acquire, dispose, hold, lock, manifest, store } =
     await createLockClaims();
+  const dead = AuthoredStateLock.ABSENT_PID;
   try {
-    fs.mkdirSync(lock);
-    fs.writeFileSync(owner, `${0x7fffffff}:killed`);
-    const partial = `${manifest}.${0x7fffffff}.0.tmp`;
+    await hold();
+    AuthoredStateLock.rewrite(lock, { pid: dead });
+    const partial = `${manifest}.${dead}.0.tmp`;
     const writing = `${manifest}.${process.pid}.0.tmp`;
     for (const file of [partial, writing]) fs.writeFileSync(file, "{");
 

@@ -44,7 +44,7 @@ export async function test_a_capture_that_fails_releases_what_it_acquired(): Pro
       (open) => open === 0,
     ],
     [
-      "a reset while it takes the lock",
+      "a reset while it claims the state",
       () => {
         const session = new AbortController();
         return {
@@ -52,11 +52,12 @@ export async function test_a_capture_that_fails_releases_what_it_acquired(): Pro
           filesystem: {
             storeIO: {
               ...fs.promises,
-              writeFile: async (
-                ...props: Parameters<typeof fs.promises.writeFile>
+              // The claim looks for a publication before and after the lock.
+              readFile: async (
+                ...props: Parameters<typeof fs.promises.readFile>
               ) => {
-                await fs.promises.writeFile(...props);
                 session.abort(failure);
+                return fs.promises.readFile(...props);
               },
             } as typeof fs.promises,
           },
@@ -168,7 +169,7 @@ async function assertStage(
     });
   const kept = () => [...folders].filter((folder) => fs.existsSync(folder));
   const locks = () =>
-    fs.readdirSync(store).filter((name) => name.endsWith(".lock"));
+    fs.readdirSync(store).filter((name) => name.includes(".lock"));
   try {
     if (stage.filesystem?.buildEnvironments !== undefined) {
       // The readings are asked only for a plugin that is built from source.

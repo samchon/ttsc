@@ -272,13 +272,13 @@ The compiler's inputs never reach a host's own channels. Each host observes them
 
 ## Session
 
-After a publication miss, a worker compiles locally without publishing if the store refuses lock inspection or retirement (samchon/ttsc#3388). A link or file at the lock path also blocks acquisition. A competing release lets the worker retry.
+Each state has a lock of its own, `<identity>-<state>.lock.v3`. It is a `DirectoryLock` of `ttsc` (`packages/ttsc/src/system/lock/DirectoryLock.ts`), which owns admission, signs of life, takeover and removal (samchon/ttsc#3959). The store states its own limits. A holder shows a sign every second, and a waiter takes the lock after 15 seconds of silence that it watched itself, also from a live process. That can cost a second compile. A holder that lost its lock publishes nothing.
 
-A waiter can reclaim a silent directory before its creator writes the owner file (samchon/ttsc#3569). The creator opens that file exclusively to preserve a successor's token. A failed write leaves any incomplete lock for abandonment recovery because deleting the directory could remove the successor.
+A worker compiles locally without publishing if the lock cannot be used, such as a link or a file in its place (samchon/ttsc#3388). A lock that cannot be read or moved at the moment may be in the hands of another waiter. The worker pauses once and looks again. A second such refusal of the same holder sends it to local compilation. A competing release lets the worker retry.
 
-If moving an abandoned lock fails with `EBUSY` or `EPERM`, another waiter may still be reading the owner file. The worker pauses once and checks again for a publication, a new owner or a heartbeat. A second such failure for the same owner sends the worker to local compilation. A waiter that moved a successor's lock tries to put it back (samchon/ttsc#1515).
+The publisher stages the manifest under a unique name inside the generation that it holds. A takeover moves the pending file away with that generation. If replacement fails, the publisher can move the previous manifest into a private directory of the same generation and retry once. A delayed move loses its source or destination directory when another holder takes over (samchon/ttsc#3487).
 
-The publisher stages the manifest under a unique name inside its lock. A takeover moves the pending file away with the lock. If replacement fails, the publisher can move the previous manifest into a private directory in that same lock and retry once. A delayed move loses its source or destination directory when another holder takes over (samchon/ttsc#3487).
+The directory of a lock goes with its release. A prune removes what a killed worker left: its lock at once, one that cannot be asked after a day, and the `<identity>-<state>.lock` folders of earlier versions after a day as well. Versions with different lock folders do not wait for each other.
 
 `session/claimSharedCompile.ts`: identity (project, options, plugins) plus state (`session/sharedCompileState.ts`: the walk's directories and hashes and the tsconfig signature) name a publication. The first worker takes the lock; the others adopt what it publishes, then prove the adopted envelope against their own disk (`adoptedExternalInputMismatch`). An adopted envelope that fails its proof fails for one of two reasons, recorded per result (`session/TtscAdoptionVerdict.ts`, `session/TRANSFORM_ADOPTED_RESULTS.ts`).
 
@@ -321,7 +321,7 @@ Pruning skips files that disappeared during inspection and removes malformed man
 
 If a payload is missing or altered, delivery evicts the generation and requests another compile. The adopter also removes an altered payload so the next publisher can restore it. Only the affected store refuses that manifest digest. The refusal ends when this process republishes the digest there or a complete prune finds no surviving manifest with that digest (samchon/ttsc#3488).
 
-Before evicting a manifest, a prune tries its state lock once and checks that the file still matches the inventory (samchon/ttsc#3490). A busy state, a replacement or a failed inspection defers eviction. The prune moves an expired file into a private directory under the lock. A takeover removes the destination of a delayed move along with that lock.
+Before evicting a manifest, a prune tries its state lock once and checks that the file still matches the inventory (samchon/ttsc#3490). A busy state, a replacement or a failed inspection defers eviction. The prune moves an expired file into a private directory of the generation that it holds. A takeover takes the destination of a delayed move away with that generation.
 
 A publish and a prune can run at the same time in different processes. The publish renames its manifest into place and lists the payloads afterwards. The prune renames unnamed payloads aside and lists the manifests afterwards. The publisher writes a missing payload again, or the prune restores it.
 

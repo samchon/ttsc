@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createSharedCompileStore } from "../../internal/shared-compile/createSharedCompileStore";
@@ -18,7 +17,7 @@ import { interceptFilesystem } from "../../internal/shared-compile/interceptFile
  * 3. Adopt that state, list the operations, and read the edited module.
  *
  * @evidence contracts/testing.md#behavioral-verification Real claims publish and adopt through a view that records each operation on the store.
- * @evidence contracts/testing.md#independent-expectations One edit owes its text, its map and one manifest below one new owner. An adoption owes the manifest and one listing of the payloads.
+ * @evidence contracts/testing.md#independent-expectations One edit owes its text, its map and one manifest. An adoption owes the manifest and one listing of the payloads.
  * @evidence contracts/testing.md#distinguishing-cases Two against forty modules, the edited text against the unchanged ones, and a publication against an adoption.
  * @evidence contracts/testing.md#execution-ownership One in-process unit with a temporary store for each size. Every text is a lazy read, as the output spill leaves them.
  */
@@ -31,11 +30,6 @@ export async function test_an_edit_costs_the_store_the_same_for_every_project_si
       costs.push(cost);
       assert.deepEqual(cost.reads, ["m0.ts"], "one text is read, once");
       assert.deepEqual(cost.adopt, ["readFile", "readdir"]);
-      assert.deepEqual(
-        cost.publish.filter((name) => name.startsWith("owner:")),
-        ["owner:wx"],
-        "one owner is created, and only if there is none",
-      );
       assert.equal(
         cost.publish.filter((name) => name === "writeFile").length,
         3,
@@ -51,11 +45,8 @@ async function editOneModule(modules: number) {
   const store = createSharedCompileStore();
   const identity = "a".repeat(32);
   const calls: string[] = [];
-  const io = interceptFilesystem((method, args, call) => {
-    if (method === "writeFile" && path.basename(String(args[0])) === "owner") {
-      const options = args[2] as { flag?: string } | undefined;
-      calls.push(`owner:${options?.flag}`);
-    } else calls.push(method);
+  const io = interceptFilesystem((method, _args, call) => {
+    calls.push(method);
     return call();
   });
   const text = (name: string, revision: number): string =>

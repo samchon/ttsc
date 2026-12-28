@@ -996,7 +996,7 @@ async function assertRestarts(ledger: TestFailureLedger): Promise<void> {
           server: { watch: watches ? {} : null },
         });
       const publishing = (): boolean =>
-        fs.readdirSync(store).some((name) => name.endsWith(".lock"));
+        fs.readdirSync(store).some((name) => name.endsWith(".lock.v3"));
       const deliver = async (
         name: string,
         transform: (source: string, file: string) => unknown,

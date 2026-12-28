@@ -45,7 +45,10 @@ export function createSharedCompileStore() {
         .filter((name) => name.endsWith(".json"))
         .map((name) => name.slice(0, -".json".length)),
     lock: (identity: string, state: string): string =>
-      at(`${identity}-${state}.lock`),
+      at(`${identity}-${state}.lock.v3`),
+    /** What the directory holds of locks, by name. */
+    locks: (): string[] =>
+      list(directory).filter((name) => name.includes(".lock")),
     manifest: (identity: string, state: string): string =>
       at(`${identity}-${state}.json`),
     payload: (key: string): string => at("payloads", key),
@@ -70,8 +73,15 @@ export function createSharedCompileStore() {
       }
     },
     /** Claim a state to compile it, whatever is published for it. */
-    refuse: (identity: string, state: string) =>
-      claimSharedCompile(directory, identity, state, { adopt: false }),
+    refuse: (
+      identity: string,
+      state: string,
+      options: Omit<Parameters<typeof claimSharedCompile>[3], "adopt"> = {},
+    ) =>
+      claimSharedCompile(directory, identity, state, {
+        ...options,
+        adopt: false,
+      }),
     use: (marker: string): string => at("uses", marker),
     /** The names of the use markers. */
     uses: (): string[] => list(at("uses")),
