@@ -186,7 +186,8 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
 
 // ProjectInputMatchesURI tests a watched URI against retained dependency/glob
 // declarations for invalidation routing. Native resolution can fall back to
-// lexical spelling; unknown Windows glob case capability admits both spellings.
+// lexical spelling; a folder whose letter case is unknown admits both spellings
+// in a glob.
 // A match is not proof of physical dependency ownership or current declaration
 // completeness, and the operation does not query the producer again.
 //
@@ -194,7 +195,7 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
 // @evidence contracts/common.md#clear-and-simple-design Shared URI decoding precedes the snapshot owner's path and glob matching.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Membership follows declared populations rather than assumed contributor extensions.
 // @evidence contracts/common.md#meaningful-documentation Native prose states declared dependency membership, following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation Exact keys use native realpath/ancestor fallback and preserve unobserved Windows case distinctions. Glob routing uses owning-directory flags when known and broadens unknown sensitivity; that policy is separate from permission to merge physical identities. Non-Windows globs use case-sensitive normalized spelling without certifying mount-specific case behavior.
+// @evidence contracts/portability.md#os-neutral-implementation Exact keys use native realpath/ancestor fallback and preserve unobserved case distinctions. On every system a glob compares each name by the letter case of the candidate's folder and broadens an unknown one; that policy is separate from permission to merge physical identities.
 // @evidence contracts/performance.md#efficient-algorithms Exact entries precede globs, and each native identity is asked once after the snapshot read lock is released. A batch shares one projectInputView, so its URIs share the declarations' identities. Component recursion memoizes up to pattern-by-candidate index pairs and consumes recursive depth; each segment allocates rune arrays plus an O(N) DP row for O(MN) rune comparisons. There is no independent input/DP budget, and native IO can block beyond those processing counts.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Native identity may change across calls without an immutable filesystem epoch.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Query path/rune/DP/memo state grows with declaration and path dimensions without an independent cap, then becomes reclaimable. Windows identity helpers acquire read-attribute handles and defer CloseHandle with errors ignored. The method keeps no queried-URI history, owns no producer process and adds no native-query deadline.

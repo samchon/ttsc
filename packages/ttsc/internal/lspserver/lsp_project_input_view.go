@@ -141,12 +141,46 @@ type projectInputProbes struct {
 
 // projectInputGlobSubject is a pattern or a candidate as glob matching compares
 // it: the resolved path's volume and segments, with the case policy of the
-// directory that holds each segment. A nil policy is case sensitive.
+// directory that holds each segment.
 type projectInputGlobSubject struct {
   found         bool
   volume        string
   segments      []string
   caseSensitive []bool
+}
+
+func newProjectInputGlobSubject(location string) projectInputGlobSubject {
+  physical, below, found := pathidentity.NearestExisting(location)
+  if !found {
+    return projectInputGlobSubject{}
+  }
+  volume, names := pathidentity.Names(physical)
+  if len(below) != 0 {
+    answer := pathidentity.CaseIn(physical)
+    for _, name := range below {
+      names = append(names, pathidentity.Name{Text: name, Case: answer})
+    }
+  }
+  return projectInputGlobSubjectOf(volume, names)
+}
+
+// projectInputGlobSubjectOf admits both spellings of a name whose folder gives
+// no answer, because a lost change is worse than one that is checked in vain.
+func projectInputGlobSubjectOf(volume string, names []pathidentity.Name) projectInputGlobSubject {
+  subject := projectInputGlobSubject{found: true, volume: strings.ToLower(filepath.ToSlash(volume))}
+  for _, name := range names {
+    subject.segments = append(subject.segments, name.Text)
+    subject.caseSensitive = append(subject.caseSensitive, name.Case == pathidentity.CaseTold)
+  }
+  return subject
+}
+
+// matches compares pattern with candidate by the case policy of the candidate.
+// The names of a pattern below a wildcard do not exist, so only the folders of
+// the candidate can tell (samchon/ttsc#3939).
+func (pattern projectInputGlobSubject) matches(candidate projectInputGlobSubject) bool {
+  return pattern.found && candidate.found && pattern.volume == candidate.volume &&
+    matchProjectInputGlob(pattern.segments, candidate.segments, candidate.caseSensitive)
 }
 
 func newProjectInputProbes() *projectInputProbes {
@@ -198,8 +232,7 @@ func (probes *projectInputProbes) directoryDigest(directory string, names []stri
 //
 // An editor URI may use a Windows short component or a symlinked ancestor such
 // as macOS `/var`. Exact files resolve both spellings physically. Glob matching
-// additionally retains the candidate path so Windows can apply the semantics
-// of the directory that owns each matched segment.
+// also applies the semantics of the directory that owns each matched segment.
 func (probes *projectInputProbes) snapshotMatches(snapshot LSPProjectInputSnapshot, candidate string) bool {
   if len(snapshot.links) != 0 {
     if snapshot.links[probes.pathKey(probes.realEntryPath(candidate))].data {
@@ -226,9 +259,7 @@ func (probes *projectInputProbes) globMatches(pattern, candidate string) bool {
   subject := func(location string) projectInputGlobSubject {
     return probeOnce(probes, probes.subjects, location, func() projectInputGlobSubject { return newProjectInputGlobSubject(location) })
   }
-  left, right := subject(pattern), subject(candidate)
-  return left.found && right.found && left.volume == right.volume &&
-    matchProjectInputGlob(left.segments, right.segments, right.caseSensitive)
+  return subject(pattern).matches(subject(candidate))
 }
 
 // containsImmediate reports whether candidate, resolved already, is directory
