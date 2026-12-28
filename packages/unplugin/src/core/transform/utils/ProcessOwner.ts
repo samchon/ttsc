@@ -3,8 +3,9 @@ import fs from "node:fs";
 import { ProcessIdentity } from "ttsc/internal/process";
 
 /**
- * The process that owns a lock, a partial write, a use marker or a probe
- * directory, as text that fits a file name.
+ * The process that owns a partial write, a use marker or a probe directory, as
+ * text that fits a file name. A lock names its holder itself (`DirectoryLock` of
+ * `ttsc`).
  *
  * A pid belongs to one process table. Two containers, or Windows and WSL, can
  * share the volume a record lies on, and a live owner of the other table then
@@ -15,7 +16,7 @@ import { ProcessIdentity } from "ttsc/internal/process";
  * alone, which keeps its meaning.
  *
  * @evidence contracts/common.md#principled-implementation Only a process of the same table can be asked whether it lives, and its start tells it from a later process with its pid.
- * @evidence contracts/common.md#clear-and-simple-design One namespace writes and judges the names of the compile store, the session directories, the probes and Metro's snapshot lock.
+ * @evidence contracts/common.md#clear-and-simple-design One namespace writes and judges the names of the compile store, the session directories and the probes.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An owner of another table is never probed, and a host name standing in for a table never equals a named one.
  * @evidence contracts/common.md#meaningful-documentation The prose states why a pid is not enough, the layout and what an earlier record means.
  * @evidence contracts/portability.md#os-neutral-implementation The name uses digits, lowercase letters and hyphens only, and the identity owns the platform differences.

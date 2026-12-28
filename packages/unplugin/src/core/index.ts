@@ -30,7 +30,6 @@ export { transformTtsc } from "./transform/transformTtsc";
 export { compilerEnvironment } from "./transform/tsconfig/compilerEnvironment";
 export { compilerEnvironmentIdentity } from "./transform/tsconfig/compilerEnvironmentIdentity";
 export { resolveCompilerEnvironment } from "./transform/tsconfig/resolveCompilerEnvironment";
-export { ProcessOwner } from "./transform/utils/ProcessOwner";
 export { createWatchInputObservation } from "./transform/watch/captureWatchInputBaselines";
 export { captureWatchInputBaseline } from "./transform/watch/captureWatchInputBaseline";
 export { captureWatchInputFileBaseline } from "./transform/watch/captureWatchInputFileBaseline";
