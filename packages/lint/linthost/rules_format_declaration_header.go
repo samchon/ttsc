@@ -106,13 +106,13 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     // A type-parameter NodeList ends at the last parameter, before the
     // closing `>`. Advance past that `>` so the body-brace search does
     // not stop on it (the heritage case is already past it).
-    scanFrom = maxInt(scanFrom, typeParams.End())
+    scanFrom = max(scanFrom, typeParams.End())
     if gt := findTokenAfter(src, typeParams.End(), '>'); gt >= 0 {
-      scanFrom = maxInt(scanFrom, gt+1)
+      scanFrom = max(scanFrom, gt+1)
     }
   }
   if hasHeritage {
-    scanFrom = maxInt(scanFrom, heritage[len(heritage)-1].End())
+    scanFrom = max(scanFrom, heritage[len(heritage)-1].End())
   }
   bracePos := findTokenAfter(src, scanFrom, '{')
   if bracePos < 0 {
@@ -312,15 +312,11 @@ func heritageClauseInfos(src string, clauses []*shimast.Node) ([]heritageClauseT
     if clause == nil || clause.Types == nil {
       return nil, false
     }
-    keyword := "implements"
-    if clause.Token == shimast.KindExtendsKeyword {
-      keyword = "extends"
-    }
     types, ok := nodeTexts(src, authoredNodes(clause.Types.Nodes))
     if !ok || len(types) == 0 {
       return nil, false
     }
-    out = append(out, heritageClauseText{keyword: keyword, types: types})
+    out = append(out, heritageClauseText{keyword: shimscanner.TokenToString(clause.Token), types: types})
   }
   return out, true
 }
@@ -414,7 +410,6 @@ func multiClauseHeader(prefix string, clauses []heritageClauseText, layout decla
   var b strings.Builder
   b.WriteString(prefix)
   indent1 := layout.indent(base, 1)
-  indent2 := layout.indent(base, 2)
   for ci, c := range clauses {
     b.WriteString(layout.eol)
     b.WriteString(indent1)
@@ -429,17 +424,23 @@ func multiClauseHeader(prefix string, clauses []heritageClauseText, layout decla
       b.WriteString(strings.Join(c.types, ", "))
       continue
     }
-    for i, t := range c.types {
-      b.WriteString(layout.eol)
-      b.WriteString(indent2)
-      b.WriteString(t)
-      if i < len(c.types)-1 {
-        b.WriteString(",")
-      }
-    }
+    writeTypesOnOwnLines(&b, c.types, layout, base)
   }
   b.WriteString(brace)
   return b.String()
+}
+
+// writeTypesOnOwnLines puts each type of a clause on a line of its own, two
+// levels below the declaration.
+func writeTypesOnOwnLines(b *strings.Builder, types []string, layout declarationHeaderLayout, base string) {
+  for i, t := range types {
+    if i > 0 {
+      b.WriteString(",")
+    }
+    b.WriteString(layout.eol)
+    b.WriteString(layout.indent(base, 2))
+    b.WriteString(t)
+  }
 }
 
 // multiTypeHeader renders a single heritage clause with two or more types.
@@ -470,16 +471,8 @@ func multiTypeHeader(prefix string, clause heritageClauseText, layout declaratio
   b.WriteString(layout.eol)
   b.WriteString(indent1)
   b.WriteString(clause.keyword)
-  for i, t := range clause.types {
-    b.WriteString(layout.eol)
-    b.WriteString(layout.indent(base, 2))
-    b.WriteString(t)
-    if i < len(clause.types)-1 {
-      b.WriteString(",")
-    } else {
-      b.WriteString(brace)
-    }
-  }
+  writeTypesOnOwnLines(&b, clause.types, layout, base)
+  b.WriteString(brace)
   return b.String()
 }
 
@@ -544,15 +537,11 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.N
   if !ok {
     return "", false
   }
-  keyword := "implements"
-  if clause.Token == shimast.KindExtendsKeyword {
-    keyword = "extends"
-  }
 
   var b strings.Builder
   b.WriteString(prefix)
   b.WriteString(" ")
-  b.WriteString(keyword)
+  b.WriteString(shimscanner.TokenToString(clause.Token))
   b.WriteString(" ")
   b.WriteString(typeName)
   b.WriteString("<")
@@ -684,13 +673,6 @@ func lineFirstNonSpace(file *shimast.SourceFile, pos int) int {
     i++
   }
   return i
-}
-
-func maxInt(a, b int) int {
-  if a > b {
-    return a
-  }
-  return b
 }
 
 func init() {

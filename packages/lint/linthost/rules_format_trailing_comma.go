@@ -188,78 +188,19 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
       return
     }
     normalizeTrailingComma(ctx, decl.Members, node.End()-1, mode != "none")
-  case shimast.KindFunctionDeclaration:
-    fn := node.AsFunctionDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindFunctionExpression:
-    fn := node.AsFunctionExpression()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindArrowFunction:
-    fn := node.AsArrowFunction()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindMethodDeclaration:
-    fn := node.AsMethodDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindConstructor:
-    fn := node.AsConstructorDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindGetAccessor:
-    fn := node.AsGetAccessorDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindSetAccessor:
-    fn := node.AsSetAccessorDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindMethodSignature:
-    sig := node.AsMethodSignatureDeclaration()
-    if sig == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, sig.Parameters, mode == "all")
-  case shimast.KindCallSignature:
-    sig := node.AsCallSignatureDeclaration()
-    if sig == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, sig.Parameters, mode == "all")
-  case shimast.KindConstructSignature:
-    sig := node.AsConstructSignatureDeclaration()
-    if sig == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, sig.Parameters, mode == "all")
-  case shimast.KindFunctionType:
-    ft := node.AsFunctionTypeNode()
-    if ft == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, ft.Parameters, mode == "all")
-  case shimast.KindConstructorType:
-    ct := node.AsConstructorTypeNode()
-    if ct == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, ct.Parameters, mode == "all")
+  case shimast.KindFunctionDeclaration,
+    shimast.KindFunctionExpression,
+    shimast.KindArrowFunction,
+    shimast.KindMethodDeclaration,
+    shimast.KindConstructor,
+    shimast.KindGetAccessor,
+    shimast.KindSetAccessor,
+    shimast.KindMethodSignature,
+    shimast.KindCallSignature,
+    shimast.KindConstructSignature,
+    shimast.KindFunctionType,
+    shimast.KindConstructorType:
+    normalizeFunctionParameterComma(ctx, node.ParameterList(), mode == "all")
   case shimast.KindTypeParameter:
     // `infer U` and `[K in T]` hold one type parameter outside a list.
     if node.Parent == nil || node.Parent.Kind == shimast.KindInferType ||

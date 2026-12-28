@@ -93,7 +93,7 @@ func (formatBracketSpacing) Check(ctx *Context, node *shimast.Node) {
   // The runs at both ends are edited apart from each other. The text between
   // stays free, so a pair inside of this one is padded in the same pass (#2955).
   var edits []TextEdit
-  if trimmed := trimBracketSpacingWhitespace(inner); trimmed == "" {
+  if trimmed := strings.TrimFunc(inner, isBracketSpacingWhitespace); trimmed == "" {
     // Only-whitespace interior (`{   }`) is treated as empty: collapse to the
     // canonical empty form rather than padding nothing.
     edits = append(edits, TextEdit{Pos: start + 1, End: end - 1})
@@ -117,11 +117,8 @@ func (formatBracketSpacing) Check(ctx *Context, node *shimast.Node) {
   ctx.ReportRangeFix(start+1, end-1, "Normalize brace spacing to match bracketSpacing.", edits...)
 }
 
-// Trim ECMAScript horizontal trivia after excluding every line terminator.
-func trimBracketSpacingWhitespace(s string) string {
-  return strings.TrimFunc(s, isBracketSpacingWhitespace)
-}
-
+// isBracketSpacingWhitespace reports the white space of ECMAScript that ends no
+// line.
 func isBracketSpacingWhitespace(character rune) bool {
   return unicode.Is(unicode.Zs, character) || character == '\t' ||
     character == '\v' || character == '\f' || character == '\uFEFF'

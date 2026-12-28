@@ -18,7 +18,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The rule decides parsed sources and its edits are applied to the text, so every case compares a whole file.
 // @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand, and the space characters are listed from ECMAScript's WhiteSpace and LineTerminator productions.
-// @evidence contracts/testing.md#distinguishing-cases Both spacings occur. Spaces inside a string stay beside the ones that go, and three characters that only resemble a space are kept.
+// @evidence contracts/testing.md#distinguishing-cases Both spacings occur. Spaces inside a string stay beside the ones that go, and three characters that only resemble a space count for none.
 // @evidence contracts/testing.md#execution-ownership Each case parses one source and runs one rule in this process, without a disk, checker or child process.
 func TestFormatBracketSpacingPadsEveryBracePair(t *testing.T) {
   const on, off = `{"spacing":true}`, `{"spacing":false}`
@@ -89,9 +89,9 @@ func TestFormatBracketSpacingPadsEveryBracePair(t *testing.T) {
     }
   }
   assertFormatRuleCases(t, "format/bracket-spacing", cases)
-  for _, other := range []string{"\u0085", "\u200b", "\u180e"} {
-    if got := trimBracketSpacingWhitespace(" " + other + "payload" + other + " "); got != other+"payload"+other {
-      t.Errorf("%q is no ECMAScript space: got %q", other, got)
+  for _, other := range "\u0085\u200b\u180e" {
+    if isBracketSpacingWhitespace(other) {
+      t.Errorf("%q is no ECMAScript space", other)
     }
   }
 }
