@@ -767,10 +767,12 @@ func isShimSource(entry os.DirEntry) bool {
 // shimSourceFiles returns production files in name order. A partial tree may
 // omit registered directories. A directory that exists must be readable.
 func shimSourceFiles(dir string) ([]string, error) {
-  entries, err := os.ReadDir(dir)
-  if os.IsNotExist(err) {
+  // Windows reports the listing of a file as a missing path, so absence is
+  // asked of the path itself.
+  if _, err := os.Stat(dir); os.IsNotExist(err) {
     return nil, nil
   }
+  entries, err := os.ReadDir(dir)
   if err != nil {
     return nil, err
   }
