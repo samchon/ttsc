@@ -11,10 +11,17 @@ import (
 // object literal bound by declaration on the variable node Build already owns.
 // The AST is the structure oracle: no source text, brace counter, or regex is
 // involved in deciding which properties belong to the outer object.
+//
+// A name can be declared twice with `var`. The first declaration alone names the
+// members of the variable, but forEachObjectDeclaration walks the literal of
+// each one, so the properties of each one are nodes.
 func (g *Graph) collectObjectMembers(path string, declaration *shimast.Node) {
   object := objectLiteralInitializer(declaration.Initializer())
   if object == nil || declaration.Symbol() == nil {
     return
+  }
+  for _, property := range object.Properties.Nodes {
+    collectObjectDeclaration(g, path, property)
   }
   node := g.Nodes[nodeID(path, qualifiedName(declaration.Symbol()), NodeVariable)]
   if node == nil || node.Pos != declaration.Pos() || node.End != declaration.End() {
@@ -36,7 +43,6 @@ func (g *Graph) collectObjectMembers(path string, declaration *shimast.Node) {
       SignatureBoundary: signatureBoundary,
       SignatureTokenLen: signatureTokenLen,
     })
-    collectObjectDeclaration(g, path, property)
   }
   if len(members) > 0 {
     node.ObjectMembers = members
