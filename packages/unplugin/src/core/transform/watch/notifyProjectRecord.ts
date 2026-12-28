@@ -278,7 +278,8 @@ export function notifyProjectRecord(
   );
   if (record === undefined) {
     const primary = records[0]!.file;
-    warnUnwritableProjectRecord(primary, refused, project.session ?? cached);
+    // A host that names no session is warned once for the whole process.
+    warnUnwritableProjectRecord(primary, refused, project.session ?? process);
     if (project.watching === true && !failed) {
       throw new TtscProjectRecordUnwritableError(primary, refused);
     }
@@ -490,7 +491,8 @@ function recordOf(
  * of the walk.
  *
  * The state is read through the generation's own view. One from another view
- * would let the record stand for bytes that no compile saw (samchon/ttsc#3941).
+ * would let the record stand for bytes that no compile saw
+ * (samchon/ttsc#3941).
  */
 function unrecordedStateReader(
   filesystem: TtscTransformFilesystemOperations,

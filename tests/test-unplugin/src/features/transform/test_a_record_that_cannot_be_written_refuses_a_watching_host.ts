@@ -15,17 +15,19 @@ import { createModuleDeliveryFixture } from "../../internal/transform-project-ca
  * output for good.
  *
  * 1. Put a file where the folder of the records belongs.
- * 2. Deliver twice to a build, then once to a watching host.
- * 3. Make the folder, and deliver to the watching host again.
+ * 2. Deliver twice to a build, and once more from a later compile. The hosts name
+ *    no session, so the process warns once (samchon/ttsc#3956).
+ * 3. Deliver to a watching host, which is refused.
+ * 4. Make the folder, and deliver to the watching host again.
  *
  * @evidence contracts/testing.md#behavioral-verification transformTtsc delivers from one kept generation, and the hooks, the warnings of the process and the files on the disk are compared.
  * @evidence contracts/testing.md#independent-expectations No system writes a file below a file. Each delivery to a build withdraws once, one place is worth one warning, and a refusal is no withdrawal.
- * @evidence contracts/testing.md#distinguishing-cases A build against a watching host, a first against a repeated failure, and the blocked against the repaired place.
+ * @evidence contracts/testing.md#distinguishing-cases A build against a watching host, a first against a repeated failure, a later compile against the same one, and the blocked against the repaired place.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a temporary project. It listens for the warnings of this process that name its own record.
  */
 export async function test_a_record_that_cannot_be_written_refuses_a_watching_host(): Promise<void> {
   const fixture = createModuleDeliveryFixture();
-  const generation = fixture.keep(fixture.observe());
+  let generation = fixture.keep(fixture.observe());
   const folder = (name: string): string =>
     fixture.at(`node_modules/hosts/${name}/.ttsc`);
   const registered: string[] = [];
@@ -76,6 +78,13 @@ export async function test_a_record_that_cannot_be_written_refuses_a_watching_ho
     assert.equal(warnings.length, 1, "one place is told once");
     assert.equal(fs.existsSync(record), false);
 
+    generation = fixture.keep(fixture.observe());
+    assert.equal(await deliver(folder("blocked"), false), fixture.code);
+    assert.equal(fixture.cache.get(fixture.key), generation);
+    await turn();
+    assert.equal(withdrawals, 3);
+    assert.equal(warnings.length, 1, "a later compile is told nothing again");
+
     await assert.rejects(deliver(folder("blocked"), true), (error: unknown) => {
       assert.ok(error instanceof TtscProjectRecordUnwritableError);
       assert.equal(error.record, record);
@@ -84,7 +93,7 @@ export async function test_a_record_that_cannot_be_written_refuses_a_watching_ho
     });
     assert.equal(fixture.cache.get(fixture.key), generation);
     assert.deepEqual(registered, []);
-    assert.equal(withdrawals, 2, "a refusal is no output to withdraw");
+    assert.equal(withdrawals, 3, "a refusal is no output to withdraw");
     assert.equal(fs.existsSync(record), false);
 
     fs.unlinkSync(records);
@@ -93,7 +102,7 @@ export async function test_a_record_that_cannot_be_written_refuses_a_watching_ho
     assert.equal(fixture.cache.get(fixture.key), generation);
     assert.deepEqual(registered, [record]);
     assert.equal(readProjectRecordFile(record)?.root, fixture.root);
-    assert.equal(withdrawals, 2);
+    assert.equal(withdrawals, 3);
     await turn();
     assert.equal(warnings.length, 1, "neither step warns again");
   } finally {

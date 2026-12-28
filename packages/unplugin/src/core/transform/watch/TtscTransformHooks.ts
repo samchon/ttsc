@@ -201,7 +201,7 @@ export interface TtscTransformHooks {
     /**
      * An object that lives as long as the host's build or watch session. Its
      * user is warned once per session of a record that cannot be written. Left
-     * unset, each compiled generation warns once.
+     * unset, the whole process warns once.
      */
     session?: object;
   };
