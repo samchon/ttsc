@@ -27,6 +27,9 @@
     "tests": [
       "packages/lint/linthost/a_path_below_a_regular_file_is_missing_test.go"
     ],
+    "moved": {
+      "packages/lint/linthost/project_input_reader_helpers_test.go": "package linthost\n\nimport \"github.com/microsoft/typescript-go/shim/vfs/osvfs\"\n\nfunc newDiskInputReader() *projectInputReader {\n  return newProjectInputReader(newInputObservationFS(osvfs.FS()))\n}"
+    },
     "failures": ["below a regular file withdrew the proof"]
   },
   {
@@ -431,6 +434,9 @@
     "issue": 4041,
     "tests": [
       "packages/lint/linthost/import_targets_follow_typescript_order_test.go"
+    ],
+    "with": [
+      "packages/lint/linthost/import_targets_keep_what_a_result_read_test.go"
     ],
     "failures": [
       "main.js among [main.jsx main.js.ts main.js/index.ts] is",
