@@ -207,8 +207,12 @@ export namespace ProcessTree {
    * the leader of a group. The group outlives its leader, so its rest is killed
    * as well. Without a group only the child is. Windows has no such unit.
    * `taskkill` finds the descendants by their parents, and below a child that
-   * ended it finds none, so nothing happens then. Its id can belong to another
-   * process by that time.
+   * ended it finds none, so nothing happens then.
+   *
+   * A system gives an id to another process once nobody has it: on Windows after
+   * the end of the child, on POSIX after the end of the last member of its
+   * group. Nothing tells here whether a POSIX group still has members, so call
+   * this at the end of the child and not later.
    *
    * It returns without waiting for an end, so an `exit` listener can use it.
    *
@@ -216,8 +220,8 @@ export namespace ProcessTree {
    * @param system The operating system to ask.
    * @param run Runs a command and tells its status, or throws why there is
    *   none.
-   * @returns Why the system refused, or undefined. A tree that is already gone is
-   *   no refusal. The caller can clean up first and report it afterwards.
+   * @returns Why the system refused, or undefined. A tree that is already gone
+   *   is no refusal. The caller can clean up first and report it afterwards.
    * @evidence contracts/common.md#principled-implementation A POSIX group is addressed by its leader's id for as long as one member lives, and Windows is asked only while the root still holds its id.
    * @evidence contracts/common.md#clear-and-simple-design One call for every owner of a foreign tree. {@link stop} and {@link killSync} keep the workers that this namespace started.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refusal is an answer and never dropped. After a refusal by taskkill the root itself is still killed.
