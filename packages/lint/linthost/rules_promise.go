@@ -339,8 +339,10 @@ func isCallableCallbackParameter(
   return false
 }
 
+// constrainedPromiseType returns the constraint of a type parameter, and any
+// other type itself. A place without a contextual type gives nil, which stays.
 func constrainedPromiseType(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
-  if t.Flags()&shimchecker.TypeFlagsTypeParameter == 0 {
+  if t == nil || t.Flags()&shimchecker.TypeFlagsTypeParameter == 0 {
     return t
   }
   if constraint := checker.GetBaseConstraintOfType(t); constraint != nil && constraint != t {
