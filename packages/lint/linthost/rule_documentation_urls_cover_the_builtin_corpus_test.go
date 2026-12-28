@@ -82,15 +82,11 @@ func TestRuleDocumentationURLsCoverTheBuiltinCorpus(t *testing.T) {
         t.Fatalf("%s rule %q = %q, want %q", family, name, got, want)
       }
     default:
+      // The anchor is a github-slugger id: lowercase, no separator.
       want := "https://ttsc.dev/docs/lint/rules/" + family + "#" +
         strings.ToLower(strings.ReplaceAll(name, "/", ""))
       if got != want {
         t.Fatalf("website rule %q = %q, want %q", name, got, want)
-      }
-      // The anchor is a github-slugger id: lowercase, no separator.
-      _, anchor, _ := strings.Cut(got, "#")
-      if anchor != strings.ToLower(anchor) || strings.Contains(anchor, "/") {
-        t.Fatalf("website rule %q produced an unslugged anchor %q", name, anchor)
       }
     }
   }
