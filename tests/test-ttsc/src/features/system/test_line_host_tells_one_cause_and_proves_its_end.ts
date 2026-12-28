@@ -17,7 +17,8 @@ import { RefusedHostProcess } from "../../internal/RefusedHostProcess";
  *    them hold what other readers take for an end.
  * 2. Lose a host in each way. The cause is what the child died of, and a pipe that
  *    broke only when the child tells nothing better. Replies that a busy owner
- *    reads after the wait still arrive before the cause.
+ *    reads after the wait still arrive before the cause, and output without an
+ *    end delays the cause by one more wait only.
  * 3. Throw in `line` and in `failed`. The first loses the host, and the second
  *    leaves the callback.
  * 4. Close a host that obeys, one that is deaf, one whose input nobody reads and
@@ -34,6 +35,7 @@ export async function test_line_host_tells_one_cause_and_proves_its_end(): Promi
   for (const [cause, end, waits] of ENDS)
     await failures.rowAsync(`lost by ${cause}`, () => loses(cause, end, waits));
   await failures.rowAsync("replies read after the wait", readsLate);
+  await failures.rowAsync("output without an end", endsReading);
   await failures.rowAsync("a refused start", refuses);
   await failures.rowAsync("a throw of the owner", throws);
   await failures.rowAsync("a proven end", closes);
@@ -184,6 +186,22 @@ async function readsLate(): Promise<void> {
   }
   assert.deepEqual([lines, causes], [["first", "second"], []]);
   await settle();
+  assert.deepEqual(causes, ["host exited (code 0)"]);
+  host.abandon();
+}
+
+/** Another process keeps the output of the dead child and writes in each turn. */
+async function endsReading(): Promise<void> {
+  const { causes, host, process } = open({ deaf: true });
+  process.exitCode = 0;
+  process.emit("exit", 0, null);
+  await expireTimer(GRACE);
+  for (let turn = 0; turn < 20; ++turn) {
+    process.stdout.write("more\n");
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(causes, []);
+  await expireTimer(GRACE);
   assert.deepEqual(causes, ["host exited (code 0)"]);
   host.abandon();
 }

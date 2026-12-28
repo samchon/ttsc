@@ -17,7 +17,7 @@ import type { StartedChild } from "./StartedChild";
  * words. The host then waits until the child has closed, at most for the grace
  * period, because a child can live on and a descendant can keep a pipe. Replies
  * that lay in the pipe still arrive, also when the thread was busy for the whole
- * period.
+ * period. Reading them takes at most one period more.
  *
  * The owner of a lost host calls {@link close} or {@link abandon} itself.
  *
@@ -274,7 +274,7 @@ export class LineHost {
     };
     // An owner that kept the thread busy finds the timer due before the pipes
     // were read, and what lies in them was sent in time. One turn reads each
-    // pipe. What a dead child left there can take more, and that has an end.
+    // pipe. What a dead child left there can take more.
     const look = (): void => {
       const { chunks } = this;
       this.protocol.soon("end", () => {
@@ -282,7 +282,12 @@ export class LineHost {
         else look();
       });
     };
-    this.protocol.later("end", look, this.grace, this.keep);
+    const readOn = (): void => {
+      look();
+      // A descendant that keeps the pipe can write without an end.
+      this.protocol.later("end", settle, this.grace, this.keep);
+    };
+    this.protocol.later("end", readOn, this.grace, this.keep);
     this.protocol.follow("end", this.options.child.ended.then(settle));
   }
 
@@ -370,10 +375,30 @@ export namespace LineHost {
     /**
      * Takes each line before the next one is read, also one that nobody asked
      * for. A throw loses the host.
+     *
+     * @evidence contracts/common.md#principled-implementation Only the protocol of the owner can tell a reply from an unasked message.
+     * @evidence contracts/common.md#clear-and-simple-design It gets the text without its end.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The comment states the order and what a throw does.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The host keeps no line that it has given.
      */
     line: (line: string) => void;
 
-    /** Told once why the host was lost. */
+    /**
+     * Told once why the host was lost.
+     *
+     * @evidence contracts/common.md#principled-implementation There is one cause, however many signs of the end came.
+     * @evidence contracts/common.md#clear-and-simple-design The owner answers all its open requests here and ends the host.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The comment states what it is told and how often.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The host releases it when it closes.
+     */
     failed: (error: Error) => void;
 
     /** How messages call the host, such as `ttsc: resident check host`. */
