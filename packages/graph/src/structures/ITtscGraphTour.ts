@@ -31,7 +31,7 @@ export interface ITtscGraphTour {
   /** Ordered file/line anchors to cite in the final answer, not file reads. */
   answerAnchors: ITtscGraphTour.IAnchor[];
 
-  /** True when some low-signal extras were capped; the returned tour stands. */
+  /** True when weak seeds, steps, paths or tests were cut; the tour stands. */
   truncated?: boolean;
 }
 

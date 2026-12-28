@@ -2,12 +2,12 @@ import { TtscGraphMemory } from "../model/TtscGraphMemory";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphDetails } from "../structures/ITtscGraphDetails";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
-import { ITtscGraphEntrypoints } from "../structures/ITtscGraphEntrypoints";
 import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNext } from "../structures/ITtscGraphNext";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTour } from "../structures/ITtscGraphTour";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
+import { EntryHandles } from "./EntryHandles";
 import { SymbolNotation } from "./SymbolNotation";
 import { edgeRoles } from "./edgeRoles";
 import { exportFanIn } from "./exportSurface";
@@ -16,7 +16,6 @@ import { isSupportPath, isTestPath } from "./pathPolicy";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docOf, runDetails, signatureOf } from "./runDetails";
-import { runEntrypoints } from "./runEntrypoints";
 import { hasDeclarationBody, runTrace } from "./runTrace";
 import { searchTerms } from "./searchTerms";
 
@@ -71,7 +70,7 @@ const TOUR_SEED_KINDS = new Set<ITtscGraphNode["kind"]>([
  * and answer anchors without reading or embedding source bodies.
  *
  * @evidence contracts/common.md#principled-implementation The tour combines bounded execution traces and graph-derived ranking; named seeds and graph-selected seeds retain separate shares rather than treating identifier matches as question coverage.
- * @evidence contracts/common.md#clear-and-simple-design Existing entrypoint, trace and detail operations own their projections; this composer owns seed selection, flow overlap and orientation anchors.
+ * @evidence contracts/common.md#clear-and-simple-design EntryHandles, trace and detail operations own their projections; this composer owns seed selection, flow overlap and orientation anchors.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ranking is an explicit heuristic over graph facts, not a fabricated completeness claim or a lexical patch for the user's question.
  * @evidence contracts/common.md#meaningful-documentation Native prose names the composition and body-free output; centrality documentation states the implemented heuristic rather than claiming PageRank.
  * @evidence contracts/performance.md#efficient-algorithms Centrality scans graph candidates once, with per-candidate reach limited to four levels and not deepened once 400 nodes have been seen, so a single dense level can exceed 400 and the reach work is bounded by depth rather than by that budget; sorting costs O(V log V), while returned flows have fixed seed and trace budgets.
@@ -92,12 +91,7 @@ export function runTour(
   // with a list of sixty-eight words it happened to think were filler.
   const terms = queryTermsOf(graph, props.reinterpretations);
   const limit = bound(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
-  const entry = runEntrypoints(graph, {
-    type: "entrypoints",
-    query,
-    limit,
-    neighbors: 1,
-  }).result;
+  const entry = EntryHandles.of(graph, query, limit);
   const rankedSeeds = rankTourSeedItems(graph, terms);
   const rankedNamedSeeds =
     named.size === 0
@@ -237,7 +231,9 @@ export function runTour(
       nearby: nearby.slice(0, MAX_NEARBY),
       tests: tests.slice(0, MAX_TESTS),
       answerAnchors,
-      ...(entry.truncated ||
+      // The mark speaks of the tour's own lists. What the question matched is
+      // not one of them.
+      ...(rankedSeeds.some((item) => !seedIds.includes(item.node.id)) ||
       primaryFlow.some((flow) => flow.truncated === true) ||
       nearby.length > MAX_NEARBY ||
       tests.length > MAX_TESTS
@@ -330,7 +326,7 @@ function namedNodesOf(
 
 function tourSeedsOf(
   graph: TtscGraphMemory,
-  entry: ITtscGraphEntrypoints,
+  entry: EntryHandles.IHandles,
   query: string,
   limit: number,
   rankedSeeds: readonly IRankedTourSeed[],

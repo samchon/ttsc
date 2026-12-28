@@ -137,5 +137,13 @@
       "--- FAIL: TestClosuresOfAClassPropertyHaveNodes/an_asserted_function (",
       "--- FAIL: TestClosuresOfAClassPropertyHaveNodes/a_property_of_a_bound_class ("
     ]
+  },
+  {
+    "issue": 4018,
+    "tests": [
+      "tests/test-graph/src/features/test_ttscgraph_tour_orders_what_surrounds_its_seeds.ts"
+    ],
+    "with": ["tests/test-graph/src/internal/resolverGraph.ts"],
+    "failures": ["two callers, What does core do?"]
   }
 ]
