@@ -107,5 +107,13 @@
       "a referenced package with a marked manifest was passed over",
       "a manifest behind a byte order mark names its dependencies"
     ]
+  },
+  {
+    "issue": 3897,
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_member_link_watch_searches_an_unlisted_directory_again.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/authorMemberLinks.ts"],
+    "failures": ["a build passed over a directory that was not listed"]
   }
 ]

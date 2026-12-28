@@ -54,8 +54,12 @@ export async function authorMemberLinks() {
   const turn = (): Promise<void> =>
     new Promise((resolve) => setImmediate(resolve));
 
-  /** Open one watch, whose topology hears every directory or none. */
-  const open = (heard: boolean) => {
+  /**
+   * Open one watch, whose topology hears every directory or none.
+   *
+   * @param listing Runs before a directory is listed. A throw refuses it.
+   */
+  const open = (heard: boolean, listing?: (location: string) => void) => {
     const backend = authorDirectoryWatches();
     /** What was resolved although nothing stands there. */
     const absent: string[] = [];
@@ -76,6 +80,7 @@ export async function authorMemberLinks() {
       ((location: string, options: { withFileTypes: true }) => {
         // What lies above the workspace is this system's own.
         if (location.startsWith(base)) listed.push(location);
+        listing?.(location);
         return fs.readdirSync(location, options);
       }) as typeof fs.readdirSync,
       (location) => {

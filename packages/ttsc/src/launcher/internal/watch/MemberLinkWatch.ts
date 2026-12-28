@@ -8,6 +8,7 @@ import type { DirectoryReadings } from "./DirectoryReadings";
 import type { LocalEntryTimes } from "./LocalEntryTimes";
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
+import { WatchPaths } from "./WatchPaths";
 import { addPassedLinks } from "./addPassedLinks";
 import { directoryIdentity } from "./directoryIdentity";
 import { physicalPathOf } from "./physicalPathOf";
@@ -33,6 +34,10 @@ import type { watchDirectory } from "./watchDirectory";
  *
  * A link that disappeared is waited for further, since an install removes it
  * before it creates it anew.
+ *
+ * A directory of packages that stands and cannot be listed hides its links. It
+ * is told as a loss, and each build searches it again until it can be listed
+ * (samchon/ttsc#3897).
  *
  * So is a package that would stand nearer to a source than the one the Program
  * found: resolution then prefers it, and no member lies there to tell
@@ -83,6 +88,8 @@ export class MemberLinkWatch {
   private readings: DirectoryReadings | undefined;
   /** Whether a link moved since the build that reported the members began. */
   private stale = false;
+  /** The directories of packages that stand and could not be listed. */
+  private readonly unread = new Set<string>();
 
   /**
    * Nothing is read or watched before the first `follow`.
@@ -180,9 +187,12 @@ export class MemberLinkWatch {
     return this.places.reopen();
   }
 
-  /** Whether a watch failed and is not open. */
+  /**
+   * Whether a watch failed and is not open, or the links of a directory of
+   * packages are not known.
+   */
   public get incomplete(): boolean {
-    return this.places.incomplete;
+    return this.places.incomplete || this.unread.size !== 0;
   }
 
   /** Whether an event still waits to be decided. */
@@ -233,8 +243,10 @@ export class MemberLinkWatch {
         ? this.members
         : new Set([...files.values()].map((file) => path.dirname(file)));
     this.files = files;
+    // The links of a directory that could not be listed are searched again.
     if (
       !this.stale &&
+      this.unread.size === 0 &&
       (members === this.members ||
         (members.size === this.members.size &&
           [...members].every((directory) => this.members.has(directory))))
@@ -244,6 +256,7 @@ export class MemberLinkWatch {
       return;
     }
     this.members = members;
+    this.unread.clear();
     const before = new Map(this.holders);
     // One that moved before its event arrived is reported while the target the
     // build found is still known. A directory of packages can be read here.
@@ -278,11 +291,7 @@ export class MemberLinkWatch {
       const holders = [path.join(directory, "node_modules")];
       for (const location of holders) {
         if (this.entryAt(location) === null) continue;
-        const holder = readHolder(
-          location,
-          last.get(location),
-          this.readDirectory,
-        );
+        const holder = this.readHolder(location, last.get(location));
         if (holder === undefined) continue;
         this.holders.set(location, holder);
         appendItems(holders, holder.scopes);
@@ -483,6 +492,27 @@ export class MemberLinkWatch {
     this.gained.clear();
     this.holders.clear();
     this.places.close();
+    this.unread.clear();
+  }
+
+  /** Read a directory of packages, and tell when its links stay unknown. */
+  private readHolder(
+    location: string,
+    last: Holder | undefined,
+  ): Holder | undefined {
+    try {
+      const holder = readHolder(location, last, this.readDirectory);
+      this.unread.delete(location);
+      return holder;
+    } catch (error) {
+      // One that is no directory or vanished has no links.
+      if (!WatchPaths.isDirectory(location)) this.unread.delete(location);
+      else if (!this.unread.has(location)) {
+        this.unread.add(location);
+        this.topology.onError(error);
+      }
+      return undefined;
+    }
   }
 
   /**
@@ -492,7 +522,7 @@ export class MemberLinkWatch {
    */
   private gains(location: string): boolean {
     const last = this.holders.get(location);
-    const now = readHolder(location, last, this.readDirectory);
+    const now = this.readHolder(location, last);
     if (now === undefined || now === last) return false;
     this.holders.set(location, now);
     const entries = [...now.entries].filter(
@@ -603,6 +633,8 @@ export class MemberLinkWatch {
     for (const directory of directories) {
       if (!receivesPackages(directory)) continue;
       const holder = path.join(directory, "node_modules");
+      // It stands, and the next build searches it again.
+      if (this.unread.has(holder)) continue;
       if (!this.holders.has(holder)) {
         places.push({ nearer: true, path: holder, target: "" });
         continue;
@@ -776,7 +808,8 @@ type Owner = {
 
 /**
  * Read a directory of packages, or keep `last` while its entries stand. One
- * whose time cannot tell a later change is read again.
+ * whose time cannot tell a later change is read again. Throws when it cannot be
+ * listed.
  */
 function readHolder(
   location: string,
@@ -793,19 +826,14 @@ function readHolder(
   const links = new Map<string, string>();
   const scopes: string[] = [];
   const packages = path.basename(location) === "node_modules";
-  try {
-    for (const entry of readDirectory(location, { withFileTypes: true })) {
-      const child = path.join(location, entry.name);
-      entries.add(child);
-      if (entry.isSymbolicLink()) links.set(child, physicalPathOf(child));
-      else if (!entry.isDirectory()) continue;
-      // Only node_modules holds scopes. A second @ entry is a package,
-      // even when it links straight back to node_modules (#3560).
-      if (packages && entry.name.startsWith("@")) scopes.push(child);
-    }
-  } catch {
-    // One that is no directory, vanished or cannot be read names no package.
-    return undefined;
+  for (const entry of readDirectory(location, { withFileTypes: true })) {
+    const child = path.join(location, entry.name);
+    entries.add(child);
+    if (entry.isSymbolicLink()) links.set(child, physicalPathOf(child));
+    else if (!entry.isDirectory()) continue;
+    // Only node_modules holds scopes. A second @ entry is a package,
+    // even when it links straight back to node_modules (#3560).
+    if (packages && entry.name.startsWith("@")) scopes.push(child);
   }
   return {
     changedAt: changedBeforeRead(changedAt, readAt) ? changedAt : undefined,
