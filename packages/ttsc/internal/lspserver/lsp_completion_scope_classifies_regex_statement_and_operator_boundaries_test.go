@@ -57,6 +57,12 @@ func TestLSPCompletionScopeClassifiesRegexStatementAndOperatorBoundaries(t *test
     {"negated regex on a new line", "first\n!/[/** @tag]/.test(text)", lexicalScopeCode},
     {"negated regex behind a comment over two lines", "first /*\n*/ !/[/** @tag]/.test(text)", lexicalScopeCode},
     {"regex after an inequality", "const value = text !== /[/** @tag]/.source", lexicalScopeCode},
+    {"division after an element access", "const value = list[0] / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after an underscore name", "const value = _ / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after a dollar name", "const value = $ / 2; /** @tag", lexicalScopeJSDoc},
+    {"block of an if statement", "if (ok) {} /[/** @tag]/.test(value)", lexicalScopeCode},
+    {"block that starts the text", "{} /[/** @tag]/.test(value)", lexicalScopeCode},
+    {"regex that touches return", "return/[/** @tag]/.test(value)", lexicalScopeCode},
     {"finally block", "try {} finally {} /[/** @tag]/.test(value)", lexicalScopeCode},
   }
 

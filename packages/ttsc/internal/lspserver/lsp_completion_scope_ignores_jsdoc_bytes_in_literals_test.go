@@ -41,6 +41,7 @@ func TestLSPCompletionScopeIgnoresJSDocBytesInLiterals(t *testing.T) {
     {name: "double quoted string", text: "const x = \"/** @par", want: lexicalScopeString},
     {name: "single quoted string", text: "const x = '/** @par", want: lexicalScopeString},
     {name: "template literal", text: "const x = `/** @par", want: lexicalScopeTemplate},
+    {name: "escaped backtick inside a template", text: "const x = `\\` /** @par", want: lexicalScopeTemplate},
     // The interpolation returns to code, so the template text after it is still
     // template text.
     {name: "template after interpolation", text: "const x = `${ y } /** @par", want: lexicalScopeTemplate},
@@ -69,6 +70,8 @@ func TestLSPCompletionScopeIgnoresJSDocBytesInLiterals(t *testing.T) {
     // Without regex skipping the quote in the class would open a string and
     // swallow the real block that follows on the same line.
     {name: "block after a regex holding a quote", text: "const re = /[\"]/; /** @par", want: lexicalScopeJSDoc},
+    // A regex that is still being typed has no end, so its slash divides.
+    {name: "regex without an end", text: "const re = /abc", want: lexicalScopeCode},
     {name: "regex after a keyword", text: "function f() { return /[\"]/; } /** @par", want: lexicalScopeJSDoc},
     // The negative twin: `/` after a value divides, and reading it as a literal
     // would swallow the block that follows.
@@ -109,5 +112,9 @@ func TestLSPCompletionScopeIgnoresJSDocBytesInLiterals(t *testing.T) {
   // comes from the editor and the buffer from the proxy's own splice.
   if cursorInJSDoc("/** @par", -1) || cursorInJSDoc("/** @par", 99) {
     t.Error("an out-of-range offset must be refused rather than answered")
+  }
+  // The scanner itself reads no further than the text.
+  if got := lexicalScopeAt("/** @par", 99); got != lexicalScopeJSDoc {
+    t.Errorf("an offset behind the text is in %d, want the scope of its end", got)
   }
 }
