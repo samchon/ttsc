@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
 import { createLockClaims } from "../../internal/shared-compile/createLockClaims";
 import { createWatchingClock } from "../../internal/shared-compile/createWatchingClock";
 
@@ -33,10 +33,10 @@ export async function test_a_lock_that_cannot_be_moved_gets_one_more_look(): Pro
       for (const then of ["free", "busy", "replaced"] as const)
         await ledger.rowAsync(`${code}, then ${then}`, async () => {
           const dead = await hold();
-          AuthoredStateLock.rewrite(lock, {
-            pid: AuthoredStateLock.ABSENT_PID,
+          TestDirectoryLock.rewrite(lock, {
+            pid: TestDirectoryLock.ABSENT_PID,
           });
-          const generation = AuthoredStateLock.holder(lock);
+          const generation = TestDirectoryLock.holder(lock);
           const replaced = then === "replaced";
           let moves = 0;
           let looks = 0;
@@ -45,8 +45,8 @@ export async function test_a_lock_that_cannot_be_moved_gets_one_more_look(): Pro
               () => 0,
               (count) => {
                 looks = count;
-                if (replaced && count === 1) AuthoredStateLock.succeed(lock);
-                else if (replaced && count === 2) AuthoredStateLock.free(lock);
+                if (replaced && count === 1) TestDirectoryLock.succeed(lock);
+                else if (replaced && count === 2) TestDirectoryLock.free(lock);
                 else if (count > 1) throw new Error("one look too many");
               },
             ),
@@ -59,7 +59,7 @@ export async function test_a_lock_that_cannot_be_moved_gets_one_more_look(): Pro
             },
           });
           const seen = { claim: claim?.kind, looks, moves };
-          const left = AuthoredStateLock.holder(lock);
+          const left = TestDirectoryLock.holder(lock);
           if (claim?.kind === "compile") claim.release();
           dead.release();
           assert.deepEqual(seen, {

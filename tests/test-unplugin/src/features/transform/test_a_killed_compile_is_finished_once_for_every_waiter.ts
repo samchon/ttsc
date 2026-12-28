@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { createLockClaims } from "../../internal/shared-compile/createLockClaims";
 
 /**
@@ -24,10 +24,10 @@ import { createLockClaims } from "../../internal/shared-compile/createLockClaims
 export async function test_a_killed_compile_is_finished_once_for_every_waiter(): Promise<void> {
   const { acquire, dispose, hold, lock, manifest, store } =
     await createLockClaims();
-  const dead = AuthoredStateLock.ABSENT_PID;
+  const dead = TestDirectoryLock.ABSENT_PID;
   try {
     await hold();
-    AuthoredStateLock.rewrite(lock, { pid: dead });
+    TestDirectoryLock.rewrite(lock, { pid: dead });
     const partial = `${manifest}.${dead}.0.tmp`;
     const writing = `${manifest}.${process.pid}.0.tmp`;
     for (const file of [partial, writing]) fs.writeFileSync(file, "{");

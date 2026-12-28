@@ -6,9 +6,9 @@ import path from "node:path";
 import { SharedCompilePayloads } from "../../../../../packages/unplugin/src/core/transform/session/SharedCompilePayloads";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
 import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
 
 /**
  * Verifies a claim, a publication and a prune keep the store correct when
@@ -34,7 +34,7 @@ export async function test_shared_compile_tolerates_a_change_between_two_steps()
   type IO = SharedCompilePayloads.IO;
   const identity = "a".repeat(32);
   const [first, second] = ["1".repeat(32), "2".repeat(32)] as const;
-  const dead = String(AuthoredStateLock.ABSENT_PID);
+  const dead = String(TestDirectoryLock.ABSENT_PID);
   const sha256 = (content: string | Buffer): string =>
     crypto.createHash("sha256").update(content).digest("hex");
   const refusal = (code: string): Error =>
@@ -130,7 +130,7 @@ export async function test_shared_compile_tolerates_a_change_between_two_steps()
       mkdir: (async (directory: string, options?: fs.MakeDirectoryOptions) => {
         const made = await native.mkdir(directory, options);
         if (path.dirname(directory) === at.held)
-          successor = AuthoredStateLock.succeed(at.lock);
+          successor = TestDirectoryLock.succeed(at.lock);
         return made;
       }) as IO["mkdir"],
       rename: async (from, to) => {
@@ -140,8 +140,8 @@ export async function test_shared_compile_tolerates_a_change_between_two_steps()
     });
     assert.equal(at.published(), "/one");
     assert.ok(successor !== undefined);
-    assert.equal(AuthoredStateLock.holder(at.lock), successor);
-    AuthoredStateLock.free(at.lock);
+    assert.equal(TestDirectoryLock.holder(at.lock), successor);
+    TestDirectoryLock.free(at.lock);
   });
   await ledger.rowAsync("a successor during the write", async () => {
     const at = open();
@@ -151,18 +151,18 @@ export async function test_shared_compile_tolerates_a_change_between_two_steps()
       ...native,
       writeFile: async (file, data, options) => {
         // The name of the former holder now leads into the next generation.
-        if (staged(at, file)) successor = AuthoredStateLock.succeed(at.lock);
+        if (staged(at, file)) successor = TestDirectoryLock.succeed(at.lock);
         await native.writeFile(file, data, options);
       },
     });
     assert.equal(at.published(), "/one");
     assert.ok(successor !== undefined);
-    assert.equal(AuthoredStateLock.holder(at.lock), successor);
+    assert.equal(TestDirectoryLock.holder(at.lock), successor);
     assert.deepEqual(fs.readdirSync(at.held).sort(), [
       "generation",
       "owner.json",
     ]);
-    AuthoredStateLock.free(at.lock);
+    TestDirectoryLock.free(at.lock);
   });
   await ledger.rowAsync("a partial write that cannot be removed", async () => {
     const at = open();

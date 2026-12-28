@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
 import { createLockClaims } from "../../internal/shared-compile/createLockClaims";
 
 /**
@@ -37,7 +37,7 @@ export async function test_a_late_owner_record_leaves_the_lock_to_its_successor(
         const seen: { bytes?: string; successor?: string } = {};
         let waits = 0;
         const stands = (): void => {
-          assert.equal(AuthoredStateLock.holder(lock), seen.successor);
+          assert.equal(TestDirectoryLock.holder(lock), seen.successor);
           assert.equal(fs.readFileSync(record, "utf8"), seen.bytes);
           assert.deepEqual(
             fs.readdirSync(lock).filter((name) => name.startsWith("candidate")),
@@ -52,7 +52,7 @@ export async function test_a_late_owner_record_leaves_the_lock_to_its_successor(
             pause: async () => {
               ++waits;
               stands();
-              AuthoredStateLock.free(lock);
+              TestDirectoryLock.free(lock);
               await store.publish(
                 identity,
                 state,
@@ -66,7 +66,7 @@ export async function test_a_late_owner_record_leaves_the_lock_to_its_successor(
                 seen.successor === undefined &&
                 path.basename(String(file)) === "owner.json"
               ) {
-                seen.successor = AuthoredStateLock.succeed(lock);
+                seen.successor = TestDirectoryLock.succeed(lock);
                 seen.bytes = fs.readFileSync(record, "utf8");
                 if (refused)
                   throw Object.assign(new Error("full"), { code: "ENOSPC" });
@@ -78,7 +78,7 @@ export async function test_a_late_owner_record_leaves_the_lock_to_its_successor(
         assert.ok(seen.successor !== undefined, "the record was late");
         if (refused) {
           stands();
-          AuthoredStateLock.free(lock);
+          TestDirectoryLock.free(lock);
         }
         assert.deepEqual(
           [

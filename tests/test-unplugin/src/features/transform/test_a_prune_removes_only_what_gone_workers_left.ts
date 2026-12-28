@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
 import { createSharedCompileStore } from "../../internal/shared-compile/createSharedCompileStore";
 
 /**
@@ -34,7 +34,7 @@ export async function test_a_prune_removes_only_what_gone_workers_left(): Promis
   const other = "b".repeat(32);
   const state = "5".repeat(32);
   await store.publish(identity, state);
-  const dead = AuthoredStateLock.ABSENT_PID;
+  const dead = TestDirectoryLock.ABSENT_PID;
   assert.throws(() => process.kill(dead, 0), { code: "ESRCH" });
   const stranger = { hostname: "elsewhere", pid: dead, scope: "another table" };
   const foreign = ProcessOwner.format(stranger);
@@ -56,8 +56,8 @@ export async function test_a_prune_removes_only_what_gone_workers_left(): Promis
     assert.ok(claim?.kind === "compile");
     releases.push(claim.release);
     const folder = store.lock(other, state);
-    AuthoredStateLock.rewrite(folder, owner);
-    age(AuthoredStateLock.sign(folder), hours);
+    TestDirectoryLock.rewrite(folder, owner);
+    age(TestDirectoryLock.sign(folder), hours);
     age(path.join(folder, "current", "owner.json"), hours);
     return folder;
   };
@@ -123,7 +123,7 @@ export async function test_a_prune_removes_only_what_gone_workers_left(): Promis
   ledger.row("the locks that are held", () =>
     assert.deepEqual(
       Object.entries(locks)
-        .filter(([, folder]) => AuthoredStateLock.holder(folder) !== undefined)
+        .filter(([, folder]) => TestDirectoryLock.holder(folder) !== undefined)
         .map(([name]) => name),
       ["living", "foreign"],
     ),

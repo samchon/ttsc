@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
 import { createLockClaims } from "../../internal/shared-compile/createLockClaims";
 import { createWatchingClock } from "../../internal/shared-compile/createWatchingClock";
 
@@ -25,7 +25,7 @@ import { createWatchingClock } from "../../internal/shared-compile/createWatchin
 export async function test_a_lock_is_taken_over_only_after_a_watched_silence(): Promise<void> {
   const { acquire, dispose, hold, lock, store } = await createLockClaims();
   const elsewhere = { hostname: "elsewhere", scope: "another table" };
-  const gone = { pid: AuthoredStateLock.ABSENT_PID };
+  const gone = { pid: TestDirectoryLock.ABSENT_PID };
   const ledger = new TestFailureLedger();
   try {
     for (const [label, owner, step, beats, expected] of [
@@ -39,8 +39,8 @@ export async function test_a_lock_is_taken_over_only_after_a_watched_silence(): 
     ] as const)
       await ledger.rowAsync(label, async () => {
         const holder = await hold();
-        AuthoredStateLock.rewrite(lock, owner);
-        const sign = AuthoredStateLock.sign(lock);
+        TestDirectoryLock.rewrite(lock, owner);
+        const sign = TestDirectoryLock.sign(lock);
         const old = Date.now() - 48 * 3_600_000;
         fs.utimesSync(sign, new Date(old), new Date(old));
         let looks = 0;

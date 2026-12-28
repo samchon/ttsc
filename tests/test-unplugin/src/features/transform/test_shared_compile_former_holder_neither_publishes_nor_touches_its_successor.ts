@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { createLockClaims } from "../../internal/shared-compile/createLockClaims";
 import { createWatchingClock } from "../../internal/shared-compile/createWatchingClock";
 
@@ -26,9 +26,9 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
   const { dispose, hold, lock, manifest, store } = await createLockClaims();
   try {
     const former = await hold();
-    const lost = AuthoredStateLock.holder(lock);
+    const lost = TestDirectoryLock.holder(lock);
     const successor = await hold({ clock: createWatchingClock(() => 1_000) });
-    const taken = AuthoredStateLock.holder(lock);
+    const taken = TestDirectoryLock.holder(lock);
     assert.ok(taken !== undefined);
     assert.notEqual(taken, lost, "a silent lock is taken over");
 
@@ -39,7 +39,7 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
       JSON.parse(fs.readFileSync(manifest, "utf8")).scratchDirectory,
       "/successor",
     );
-    assert.equal(AuthoredStateLock.holder(lock), taken);
+    assert.equal(TestDirectoryLock.holder(lock), taken);
 
     successor.release();
     assert.equal(fs.existsSync(lock), false);

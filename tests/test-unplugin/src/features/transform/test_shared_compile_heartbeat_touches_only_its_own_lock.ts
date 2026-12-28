@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { createSharedCompileStore } from "../../internal/shared-compile/createSharedCompileStore";
 
 /**
@@ -45,7 +45,7 @@ export async function test_shared_compile_heartbeat_touches_only_its_own_lock():
   };
 
   const first = await hold();
-  const sign = AuthoredStateLock.sign(lock);
+  const sign = TestDirectoryLock.sign(lock);
   fs.utimesSync(sign, old, old);
   first.beat();
   assert.ok(fs.statSync(sign).mtimeMs > old.getTime(), "it is renewed");
@@ -56,11 +56,11 @@ export async function test_shared_compile_heartbeat_touches_only_its_own_lock():
   assert.deepEqual(store.locks(), []);
 
   const former = await hold();
-  const successor = AuthoredStateLock.succeed(lock);
+  const successor = TestDirectoryLock.succeed(lock);
   assert.equal(former.stops(), 1);
   former.claim.release();
   assert.equal(former.stops(), 1);
-  assert.equal(AuthoredStateLock.holder(lock), successor);
-  AuthoredStateLock.free(lock);
+  assert.equal(TestDirectoryLock.holder(lock), successor);
+  TestDirectoryLock.free(lock);
   assert.deepEqual(store.locks(), []);
 }

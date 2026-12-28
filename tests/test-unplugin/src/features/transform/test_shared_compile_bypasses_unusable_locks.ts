@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
-import { AuthoredStateLock } from "../../internal/shared-compile/AuthoredStateLock";
 import { createLockClaims } from "../../internal/shared-compile/createLockClaims";
 
 /**
@@ -136,11 +136,11 @@ export async function test_shared_compile_bypasses_unusable_locks(): Promise<voi
   ] as [string, Partial<typeof fs>, number][])
     await ledger.rowAsync(label, async () => {
       const dead = await hold();
-      AuthoredStateLock.rewrite(lock, { pid: AuthoredStateLock.ABSENT_PID });
-      const generation = AuthoredStateLock.holder(lock);
+      TestDirectoryLock.rewrite(lock, { pid: TestDirectoryLock.ABSENT_PID });
+      const generation = TestDirectoryLock.holder(lock);
       try {
         assert.deepEqual(await ask(files), { claim: undefined, waits });
-        assert.equal(AuthoredStateLock.holder(lock), generation);
+        assert.equal(TestDirectoryLock.holder(lock), generation);
       } finally {
         dead.release();
       }
@@ -173,7 +173,7 @@ export async function test_shared_compile_bypasses_unusable_locks(): Promise<voi
   for (const replaced of [false, true])
     await ledger.rowAsync(`a takeover, replaced: ${replaced}`, async () => {
       const dead = await hold();
-      AuthoredStateLock.rewrite(lock, { pid: AuthoredStateLock.ABSENT_PID });
+      TestDirectoryLock.rewrite(lock, { pid: TestDirectoryLock.ABSENT_PID });
       let changed = false;
       let successor: string | undefined;
       const answer = await ask(
@@ -181,15 +181,15 @@ export async function test_shared_compile_bypasses_unusable_locks(): Promise<voi
           renameSync: (from, to) => {
             if (from === current && !changed) {
               changed = true;
-              if (replaced) successor = AuthoredStateLock.succeed(lock);
-              else AuthoredStateLock.free(lock);
+              if (replaced) successor = TestDirectoryLock.succeed(lock);
+              else TestDirectoryLock.free(lock);
             }
             fs.renameSync(from, to);
           },
         },
         () => {
-          assert.equal(AuthoredStateLock.holder(lock), successor);
-          if (replaced) AuthoredStateLock.free(lock);
+          assert.equal(TestDirectoryLock.holder(lock), successor);
+          if (replaced) TestDirectoryLock.free(lock);
         },
       );
       dead.release();
