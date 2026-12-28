@@ -82,6 +82,9 @@ jobs:
         working-directory: experimental/nestia
         env:
           GOWORK: ${{ github.workspace }}/experimental/nestia/go.work
+          # ttsc builds plugins with this flag. Go keys its objects by it, so the
+          # tests take the compiler that `pnpm build` compiled above.
+          GOFLAGS: -trimpath
           NODE_OPTIONS: --no-experimental-strip-types --no-experimental-detect-module
       - run: pnpm test:unit
         working-directory: experimental/nestia
