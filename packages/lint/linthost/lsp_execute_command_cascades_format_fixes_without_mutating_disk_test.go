@@ -11,7 +11,7 @@ import (
 //
 // Format code actions should match `ttsc format` convergence while still
 // returning a WorkspaceEdit for VSCode to apply. The sidecar computes the
-// cascade in a temporary workspace so the command response remains non-mutating.
+// cascade in memory, so it writes neither the document nor a copy of it.
 //
 // 1. Seed a project with interacting print-width, semi, quotes, and trailing-comma rules.
 // 2. Execute `ttsc.format.document` through the LSP command path.
@@ -20,7 +20,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification ttsc.format.document returns the complete authored multiline import/object result after interacting width, semi, quotes and comma passes, without changing source disk bytes.
 // @evidence contracts/testing.md#independent-expectations The literal multiline result and original source bytes are independent answer keys for edit content and non-mutation, not outputs of another formatter path.
-// @evidence contracts/testing.md#distinguishing-cases The source needs single-to-double quote conversion, a missing semicolon, a width-20 reflow of an import and an object, and trailing commas that only exist after the reflow, so the literal result constrains the combined formatting effects. The file read back from disk must remain the original single-quote source; this checks non-mutation, not a pass count or the workspace mechanism by itself.
+// @evidence contracts/testing.md#distinguishing-cases The source needs single-to-double quote conversion, a missing semicolon, a width-20 reflow of an import and an object, and trailing commas that only exist after the reflow, so the literal result constrains the combined formatting effects. The file read back from disk must remain the original single-quote source; this checks non-mutation, not a pass count.
 // @evidence contracts/testing.md#execution-ownership Calls run lsp-execute-command with the format-document command in process through executeLSPCommandAppliedTextForTest, applies the returned edits to the in-memory source with the test's UTF-16 edit applier and reads the file back from disk; no editor or built host is started.
 func TestLSPExecuteCommandCascadesFormatFixesWithoutMutatingDisk(t *testing.T) {
   source := "import { alpha, bravo, charlie } from 'long-module'\n" +

@@ -21,7 +21,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification resolveConfigTsgo follows a Windows symbolic link and a privilege-free directory junction to the store's TypeScript package, then returns its sibling platform compiler.
 // @evidence contracts/testing.md#independent-expectations Node package dependencies belong to their real install location; the authored store and independent seedProjectTypeScript return value establish the expected physical compiler path for both links.
 // @evidence contracts/testing.md#distinguishing-cases Owns actual Windows symlink creation when supported and mandatory junction resolution; the symlink subcase retains the original unavailable-link skip while the junction subcase must still run. Missing and unlinked installs remain in portable resolver units.
-// @evidence contracts/testing.md#execution-ownership This Windows-constrained Go unit directly invokes the maintained package operation in the owning linthost process over disposable filesystem inputs. Windows supplies aliases and junction fixtures; no installed SDK, source overlay, product build or product host child is required. Fixture-only mklink preparation does not execute the behavior under test.
+// @evidence contracts/testing.md#execution-ownership This Windows-constrained Go unit directly invokes the maintained package operation in the owning linthost process over disposable filesystem inputs. Windows supplies aliases and junction fixtures; no installed SDK, source overlay, product build or product host child is required. The product's own junction call prepares the fixture.
 func TestWindowsResolveConfigTsgoThroughLinkedTypeScriptInstall(t *testing.T) {
   shedConfigToolEnvironment(t)
   root := realpathIfPossible(t.TempDir())
