@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -101,8 +102,33 @@ export class TtscBenchmarkPerformanceRelease {
     return Object.hasOwn(this.TURNS, name);
   }
 
+  /**
+   * Commit that the checkout holds.
+   *
+   * @param read Runs git, by default a process of its own.
+   */
+  public static candidate(
+    read: () => Pick<
+      SpawnSyncReturns<string>,
+      "error" | "status" | "stderr" | "stdout"
+    > = () =>
+      spawnSync("git", ["rev-parse", "HEAD"], {
+        cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
+        encoding: "utf8",
+      }),
+  ): string {
+    const { error, status, stderr, stdout } = read();
+    if (status !== 0)
+      throw new Error(
+        `git names no commit of the checkout: ${error?.message ?? stderr}`,
+      );
+    return stdout.trim();
+  }
+
   private async execute(): Promise<void> {
     try {
+      // A report without it is refused, so ask before the long measurement.
+      const candidate: string = TtscBenchmarkPerformanceRelease.candidate();
       if (this.lane === "automovie") this.installation.installAutomovie();
       else this.installation.install();
       const release =
@@ -118,10 +144,7 @@ export class TtscBenchmarkPerformanceRelease {
       this.report.write({
         variant: this.variant,
         ...(this.editPeaks.length ? { editPeaks: this.editPeaks } : {}),
-        candidate: spawnSync("git", ["rev-parse", "HEAD"], {
-          cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
-          encoding: "utf8",
-        }).stdout.trim(),
+        candidate,
         lane: this.lane,
         platform: `${process.platform}-${process.arch}`,
         processors: os.availableParallelism(),

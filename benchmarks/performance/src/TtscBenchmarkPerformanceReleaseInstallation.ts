@@ -9,6 +9,7 @@ import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkPerformancePackage } from "./TtscBenchmarkPerformancePackage.ts";
 import { TtscBenchmarkPerformanceProcess } from "./TtscBenchmarkPerformanceProcess.ts";
 import { TtscBenchmarkPerformanceReleaseMemory } from "./TtscBenchmarkPerformanceReleaseMemory.ts";
+import { TtscBenchmarkPerformanceReleaseTree } from "./TtscBenchmarkPerformanceReleaseTree.ts";
 import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchmarkPerformanceRelease.ts";
 
 /**
@@ -505,7 +506,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
             child.signalCode === null
           ) {
             try {
-              child.kill("SIGKILL");
+              TtscBenchmarkPerformanceReleaseTree.end(child);
             } catch {
               // Preserve the command failure if the system refuses the signal.
             }

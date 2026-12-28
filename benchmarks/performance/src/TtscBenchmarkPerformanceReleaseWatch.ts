@@ -5,6 +5,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { TtscBenchmarkPerformanceReleaseInstallation } from "./TtscBenchmarkPerformanceReleaseInstallation.ts";
+import { TtscBenchmarkPerformanceReleaseTree } from "./TtscBenchmarkPerformanceReleaseTree.ts";
 import { TtscBenchmarkWatchBurst } from "./TtscBenchmarkWatchBurst.ts";
 import { TtscBenchmarkWatchReports } from "./TtscBenchmarkWatchReports.ts";
 import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchmarkPerformanceRelease.ts";
@@ -46,7 +47,12 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   /** Settlement requests issued in this session, initially zero. */
   private settles: number = 0;
 
-  /** Starts the session using the supplied launcher, by default Node's fork. */
+  /**
+   * Starts the session.
+   *
+   * @param start Starts the launcher, by default Node's fork.
+   * @param end Kills it with its descendants and tells whether it could.
+   */
   public constructor(
     installation: Pick<
       TtscBenchmarkPerformanceReleaseInstallation,
@@ -55,6 +61,8 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     variant: ITtscBenchmarkPerformanceRelease.Variant,
     private readonly kind: ITtscBenchmarkPerformanceRelease.Kind,
     start: typeof fork = fork,
+    private readonly end: (child: ChildProcess) => boolean = (child) =>
+      TtscBenchmarkPerformanceReleaseTree.end(child),
   ) {
     this.directory = installation.project(variant, kind);
     this.started = performance.now();
@@ -395,7 +403,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
 
   /** A failed stop still owns a live launcher until it has been terminated. */
   private kill(): void {
-    if (!this.child.kill("SIGKILL"))
+    if (!this.end(this.child))
       throw new Error("could not kill watch", { cause: this.failure });
   }
 

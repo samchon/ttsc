@@ -84,27 +84,49 @@ export class TtscBenchmarkPerformanceReleaseHost {
   }
 
   private async build(): Promise<Record<string, number[]>> {
-    const started: number = performance.now();
-    if (this.bundler === "rollup") {
-      const options = this.rollup();
-      const bundle = await this.tools("rollup").rollup(options);
-      await bundle.write(options.output);
-      await bundle.close();
-    } else {
-      const compiler = this.webpack();
-      await new Promise<void>((resolve, reject) =>
-        compiler.run((error: unknown, stats: any) => {
-          const problem: string = this.problems(error, stats);
-          if (problem !== "") reject(new Error(problem));
-          else resolve();
-        }),
-      );
-      await new Promise((resolve) => compiler.close(resolve));
-    }
-    const took: number = performance.now() - started;
-    if (fs.statSync(this.output).size < 500_000)
-      throw new Error("the bundle lacks most of the project");
+    const took: number = await TtscBenchmarkPerformanceReleaseHost.time(
+      this.output,
+      async () => {
+        if (this.bundler === "rollup") {
+          const options = this.rollup();
+          const bundle = await this.tools("rollup").rollup(options);
+          await bundle.write(options.output);
+          await bundle.close();
+          return;
+        }
+        const compiler = this.webpack();
+        await new Promise<void>((resolve, reject) =>
+          compiler.run((error: unknown, stats: any) => {
+            const problem: string = this.problems(error, stats);
+            if (problem !== "") reject(new Error(problem));
+            else resolve();
+          }),
+        );
+        await new Promise((resolve) => compiler.close(resolve));
+      },
+    );
     return { build: [took] };
+  }
+
+  /**
+   * Milliseconds of one build. The bundle of an earlier build is deleted first,
+   * so that it cannot stand for one that was not written.
+   *
+   * @param output Absolute path of the bundle.
+   * @param build Builds the whole project once.
+   */
+  static async time(
+    output: string,
+    build: () => Promise<void>,
+  ): Promise<number> {
+    fs.rmSync(output, { force: true });
+    const started: number = performance.now();
+    await build();
+    const took: number = performance.now() - started;
+    const written = fs.statSync(output, { throwIfNoEntry: false });
+    if (written === undefined || written.size < 500_000)
+      throw new Error("the bundle lacks most of the project");
+    return took;
   }
 
   private async watch(): Promise<ITtscBenchmarkPerformanceRelease.IHostResult> {
