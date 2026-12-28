@@ -14,6 +14,7 @@ import (
   "slices"
   "strings"
   "testing"
+  "time"
 )
 
 // TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer verifies the whole
@@ -26,6 +27,7 @@ import (
 //
 //  1. Capture the command of each evaluator and require its executable, its
 //     arguments, its input bytes, its environment and the files it names.
+//     Require the bound of the wait for the streams of such a process.
 //  2. Give each evaluator every class of answer, from a complete result to a
 //     killed process that left one, and require the value, its options in their
 //     authored order, or the exact failure.
@@ -167,6 +169,16 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
   })
   t.Setenv("TTSC_TTSX_BINARY", "native-ttsx")
   requested("typed", typedRequest("native-ttsx"))
+
+  // A daemon that a config starts can hold the streams of its process open. The
+  // error of the command keeps os/exec from starting anything.
+  unstarted := &exec.Cmd{Path: "absent", Err: stopped}
+  if err := processConfigEvaluations.run(unstarted); !errors.Is(err, stopped) {
+    t.Errorf("a program that cannot start returned %v", err)
+  }
+  if unstarted.WaitDelay != time.Second {
+    t.Errorf("a config's process that has ended is waited for %v, want one second", unstarted.WaitDelay)
+  }
 
   // The answers.
   digest := func(location string) string {

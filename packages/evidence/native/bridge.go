@@ -12,6 +12,7 @@ import (
   "strings"
   "time"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
 )
 
@@ -52,15 +53,15 @@ type evidenceBridgeEdge struct {
 }
 
 func nativeEvidenceBridgeEdge() evidenceBridgeEdge {
-  return evidenceBridgeEdge{lookPath: exec.LookPath, run: (*exec.Cmd).Run, now: time.Now, trace: &evidenceTraceSink{}}
+  return evidenceBridgeEdge{lookPath: exec.LookPath, run: childprocess.Run, now: time.Now, trace: &evidenceTraceSink{}}
 }
 
 // node names the Node.js executable a bridge starts.
 func (edge evidenceBridgeEdge) node() (string, error) {
-  if node := os.Getenv("TTSC_NODE_BINARY"); node != "" {
+  if node := childprocess.NodeBinary(); node != childprocess.NodeName {
     return node, nil
   }
-  return edge.lookPath("node")
+  return edge.lookPath(childprocess.NodeName)
 }
 
 // ask sends one request to the bridge and decodes the answer into result.

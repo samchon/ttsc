@@ -14,6 +14,7 @@ import (
   "strings"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
@@ -407,7 +408,7 @@ func nativeConfigLoaderEdge() configLoaderEdge {
     },
     evaluations: sharedConfigEvaluations,
     linkModules: linkNearestNodeModules,
-    run:         (*exec.Cmd).Output,
+    run:         childprocess.Output,
     writeFile:   os.WriteFile,
   }
 }
@@ -415,16 +416,12 @@ func nativeConfigLoaderEdge() configLoaderEdge {
 // bannerScriptConfigLoaderCommand builds the Node.js process that evaluates a
 // JS/CJS/MJS banner config file.
 func bannerScriptConfigLoaderCommand(location string) *exec.Cmd {
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node = "node"
-  }
   // Windows limits the whole process command line to roughly 32 KiB. The
   // dependency-tracking loader is intentionally larger than that, so keep only
   // an explicit CommonJS stdin program and remove Node's stdin sentinel before
   // the loader runs. This preserves the historical process.argv layout seen by
   // both the loader and the imported user config without using string eval.
-  cmd := exec.Command(node, "--input-type=commonjs", "-", location)
+  cmd := exec.Command(childprocess.NodeBinary(), "--input-type=commonjs", "-", location)
   cmd.Stdin = strings.NewReader(
     "process.argv.splice(1, 1);\n(function (module) {\n" + configEvaluation +
       "\nreturn module.exports;\n})({ exports: {} }).runBannerScriptConfigLoader(\n" +
@@ -970,11 +967,7 @@ func nodePlatformPairFor(goos, goarch string) (string, string) {
 func ttsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd {
   ttsx := resolveTtsxLauncher(anchors)
   if shouldRunTtsxThroughNode(ttsx) {
-    node := os.Getenv("TTSC_NODE_BINARY")
-    if node == "" {
-      node = "node"
-    }
-    return exec.CommandContext(ctx, node, append([]string{ttsx}, args...)...)
+    return exec.CommandContext(ctx, childprocess.NodeBinary(), append([]string{ttsx}, args...)...)
   }
   return exec.CommandContext(ctx, ttsx, args...)
 }

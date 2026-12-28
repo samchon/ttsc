@@ -24,6 +24,7 @@ import (
   "unicode"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
@@ -2368,7 +2369,7 @@ func newConfigEvaluations(temporaries func() []string, run func(*exec.Cmd) error
 
 // processConfigEvaluations is the memory of this process. Configs load through
 // it unless their configProofs name another one.
-var processConfigEvaluations = newConfigEvaluations(systemTemporaryFolders, (*exec.Cmd).Run)
+var processConfigEvaluations = newConfigEvaluations(systemTemporaryFolders, childprocess.Run)
 
 // systemTemporaryFolders returns the temporary folder that the environment
 // names and then the one of the platform.
@@ -3099,15 +3100,11 @@ func loadScriptConfigEvaluationWithin(
   }
   defer os.RemoveAll(tempDir)
   outputPath := filepath.Join(tempDir, "result.json")
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node = "node"
-  }
   ctx, cancel := context.WithCancel(context.Background())
   defer cancel()
   cmd := exec.CommandContext(
     ctx,
-    node,
+    childprocess.NodeBinary(),
     "--input-type=commonjs",
     "-",
     location,
@@ -3629,11 +3626,7 @@ func nodePlatformPairFor(goos, goarch string) (string, string) {
 func ttsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd {
   ttsx := resolveTtsxLauncher(anchors)
   if shouldRunTtsxThroughNode(ttsx) {
-    node := os.Getenv("TTSC_NODE_BINARY")
-    if node == "" {
-      node = "node"
-    }
-    return exec.CommandContext(ctx, node, append([]string{ttsx}, args...)...)
+    return exec.CommandContext(ctx, childprocess.NodeBinary(), append([]string{ttsx}, args...)...)
   }
   return exec.CommandContext(ctx, ttsx, args...)
 }

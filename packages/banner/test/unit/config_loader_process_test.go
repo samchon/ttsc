@@ -10,6 +10,7 @@ import (
   "reflect"
   "strings"
   "testing"
+  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
 
@@ -27,7 +28,7 @@ import (
 //  1. Load every script and TypeScript extension, and compare the arguments, environment, input bytes and prepared files.
 //  2. Give both formats every class of answer, and compare the text, the reported inputs and the error.
 //     Fail each step of the preparation, and require its reason, no process and no leftover directory.
-//  3. Load through the driver's own edge up to the process, without and with a record store, and let that edge refuse an absent program.
+//  3. Load through the driver's own edge up to the process, without and with a record store, and let that edge refuse an absent program and bound the wait for its streams.
 //     Load without a pinned Node, with an empty NODE_PATH and from outside every install, and compare the program and the variable.
 //  4. Refuse the symbolic link and the junction on each platform, and compare the calls and the error.
 //
@@ -333,6 +334,10 @@ func TestConfigLoaderProcess(t *testing.T) {
   absent.Stderr = os.Stderr
   if output, err := run(absent); !errors.Is(err, exec.ErrNotFound) || len(output) != 0 {
     t.Errorf("an absent program: output=%q err=%v", output, err)
+  }
+  // A daemon that a config starts can hold the streams of its process open.
+  if absent.WaitDelay != time.Second {
+    t.Errorf("a config's process that has ended is waited for %v, want one second", absent.WaitDelay)
   }
 
   // Without a pinned Node both formats run the one on PATH. NODE_PATH holds the
