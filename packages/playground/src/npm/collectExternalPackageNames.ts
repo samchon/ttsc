@@ -1,4 +1,7 @@
 import { BUILT_IN_PLAYGROUND_PACKAGES } from "./BUILT_IN_PLAYGROUND_PACKAGES";
+import { isLineTerminator } from "./internal/isLineTerminator";
+import { readQuotedString } from "./internal/readQuotedString";
+import { skipQuoted } from "./internal/skipQuoted";
 import { packageNameFromSpecifier } from "./packageNameFromSpecifier";
 
 /**
@@ -570,135 +573,6 @@ function isRegexAllowedAfter(previous: Token | undefined): boolean {
   );
 }
 
-interface IQuotedStringResult {
-  end: number;
-  value: string | null;
-}
-
-/** Read one quoted literal and compute its JavaScript StringValue. */
-function readQuotedString(
-  source: string,
-  start: number,
-  quote: string,
-): IQuotedStringResult {
-  let value = "";
-  for (let index = start + 1; index < source.length; ) {
-    const character = source[index]!;
-    if (character === quote) {
-      return { end: index + 1, value };
-    }
-    if (isLineTerminator(character)) {
-      return { end: index, value: null };
-    }
-    if (character !== "\\") {
-      value += character;
-      index++;
-      continue;
-    }
-
-    const escaped = source[index + 1];
-    if (escaped === undefined) {
-      return { end: source.length, value: null };
-    }
-    if (isLineTerminator(escaped)) {
-      index += escaped === "\r" && source[index + 2] === "\n" ? 3 : 2;
-      continue;
-    }
-
-    const simple = SIMPLE_STRING_ESCAPES[escaped];
-    if (simple !== undefined) {
-      value += simple;
-      index += 2;
-      continue;
-    }
-    if (escaped === "0") {
-      if (/[0-9]/.test(source[index + 2] ?? "")) {
-        return invalidQuotedString(source, start, quote);
-      }
-      value += "\0";
-      index += 2;
-      continue;
-    }
-    if (escaped >= "1" && escaped <= "9") {
-      return invalidQuotedString(source, start, quote);
-    }
-    if (escaped === "x") {
-      const digits = source.slice(index + 2, index + 4);
-      if (digits.length !== 2 || !/^[0-9a-fA-F]{2}$/.test(digits)) {
-        return invalidQuotedString(source, start, quote);
-      }
-      value += String.fromCharCode(Number.parseInt(digits, 16));
-      index += 4;
-      continue;
-    }
-    if (escaped === "u") {
-      if (source[index + 2] === "{") {
-        const close = source.indexOf("}", index + 3);
-        const digits = close < 0 ? "" : source.slice(index + 3, close);
-        const significantDigits = digits.replace(/^0+/, "") || "0";
-        const codePoint = Number.parseInt(digits, 16);
-        if (
-          close < 0 ||
-          !/^[0-9a-fA-F]+$/.test(digits) ||
-          significantDigits.length > 6 ||
-          codePoint > 0x10ffff
-        ) {
-          return invalidQuotedString(source, start, quote);
-        }
-        value += String.fromCodePoint(codePoint);
-        index = close + 1;
-        continue;
-      }
-      const digits = source.slice(index + 2, index + 6);
-      if (digits.length !== 4 || !/^[0-9a-fA-F]{4}$/.test(digits)) {
-        return invalidQuotedString(source, start, quote);
-      }
-      value += String.fromCharCode(Number.parseInt(digits, 16));
-      index += 6;
-      continue;
-    }
-
-    // IdentityEscape / NonEscapeCharacter: the slash is discarded and the
-    // escaped source character contributes directly to the StringValue.
-    value += escaped;
-    index += 2;
-  }
-  return { end: source.length, value: null };
-}
-
-const SIMPLE_STRING_ESCAPES: Readonly<Record<string, string>> = {
-  "'": "'",
-  '"': '"',
-  "\\": "\\",
-  b: "\b",
-  f: "\f",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-  v: "\v",
-};
-
-function invalidQuotedString(
-  source: string,
-  start: number,
-  quote: string,
-): IQuotedStringResult {
-  const end = skipQuoted(source, start, quote);
-  return {
-    end: end < source.length && source[end] === quote ? end + 1 : end,
-    value: null,
-  };
-}
-
-function isLineTerminator(character: string): boolean {
-  return (
-    character === "\n" ||
-    character === "\r" ||
-    character === "\u2028" ||
-    character === "\u2029"
-  );
-}
-
 /** Whether only spaces lie between `index` and an earlier line terminator. */
 function followsLineBreak(source: string, index: number): boolean {
   for (let i = index - 1; i >= 0 && /\s/.test(source[i]!); i--)
@@ -738,17 +612,6 @@ function skipRegularExpression(source: string, start: number): number {
   }
   while (index < source.length && isIdentifierPart(source[index]!)) index++;
   return index;
-}
-
-function skipQuoted(source: string, start: number, quote: string): number {
-  for (let i = start + 1; i < source.length; i++) {
-    if (source[i] === "\\") {
-      i++;
-      continue;
-    }
-    if (source[i] === quote || isLineTerminator(source[i]!)) return i;
-  }
-  return source.length;
 }
 
 function skipTemplate(source: string, start: number): number {
