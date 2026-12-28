@@ -43,6 +43,7 @@ import { inputAlias } from "./inputAlias";
 import { linkedComponents } from "./linkedComponents";
 import { nearestExistingDirectory } from "./nearestExistingDirectory";
 import { openWatchPoller } from "./openWatchPoller";
+import { projectSpelling } from "./projectSpelling";
 import { realpath } from "./realpath";
 import { selectRecursiveWatch } from "./selectRecursiveWatch";
 import { someSet } from "./someSet";
@@ -1274,20 +1275,8 @@ export function createInputObserver(
   // it: the scope's events name the root as it was opened, so an input spelled
   // under the physical root is heard under that name, and the scope's
   // directory-level backend admits the directories leading to it.
-  const namedInProject = (file: string): string | undefined => {
-    const below = relativeToProject(file, project);
-    if (below === undefined) return undefined;
-    const named = path.join(projectRoot, below);
-    if (file === named) return named;
-    const physical = path.join(project.physical, below);
-    if (file === physical) return named;
-    // Win32 relative paths can cross a case-sensitive sibling. Confirm the
-    // differing prefix under its own directory policies before routing it.
-    const key = watchPathKey(file);
-    return key === watchPathKey(named) || key === watchPathKey(physical)
-      ? named
-      : undefined;
-  };
+  const namedInProject = (file: string): string | undefined =>
+    projectSpelling(file, project, watchPathKey);
 
   const observe = (entry: InputEntry): void => {
     caseIdentities ??= createCaseIdentities();

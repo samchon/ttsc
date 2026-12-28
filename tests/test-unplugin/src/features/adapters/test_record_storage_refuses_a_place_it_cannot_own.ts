@@ -9,6 +9,7 @@ import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bri
 import { prepareProjectRecordDirectory } from "../../../../../packages/unplugin/src/core/bridge/prepareProjectRecordDirectory";
 import { privateProjectRecordAvailable } from "../../../../../packages/unplugin/src/core/bridge/privateProjectRecordAvailable";
 import { farmRecordFallback } from "../../../../../packages/unplugin/src/core/farm/farmRecordFallback";
+import { farmRelates } from "../../../../../packages/unplugin/src/core/farm/farmRelates";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -26,6 +27,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Take the write permission from the parent of the next directory.
  * 3. Ask for the private storage of a user before and after it is made, with a
  *    foreign name and with a file in its place.
+ * 4. Relate a storage to a root on the same and on another Windows drive.
  *
  * @evidence contracts/testing.md#behavioral-verification The probes and the allocators of both storages run on real directories.
  * @evidence contracts/testing.md#independent-expectations The unit makes every directory itself, so it knows which ones exist, who may write and what a probe must leave alone.
@@ -131,6 +133,20 @@ export function test_record_storage_refuses_a_place_it_cannot_own(): void {
       /unsafe private project record directory/,
     );
     assert.deepEqual(fs.readdirSync(root), []);
+  });
+  ledger.row("a place that Farm cannot relate to its root", () => {
+    for (const [platform, from, to, related] of [
+      ["win32", "C:\\app", "C:\\Users\\me\\state", true],
+      ["win32", "C:\\app", "c:\\Users\\me\\state", true],
+      ["win32", "C:\\app", "D:\\state", false],
+      ["win32", "C:\\app", "\\\\server\\share\\state", false],
+      ["linux", "/app", "/home/me/state", true],
+    ] as const)
+      assert.equal(
+        farmRelates(from, to, platform),
+        related,
+        `${platform}: ${from} to ${to}`,
+      );
   });
   ledger.row("a file in the place of the private storage", () => {
     const root = temporary();

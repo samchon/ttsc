@@ -16,6 +16,7 @@ import type { BunLoader } from "./BunLoader";
 import type { TtscBunLoaderOptions } from "./TtscBunLoaderOptions";
 import type { TtscBunOptions } from "./TtscBunOptions";
 import { createBunFilter } from "./createBunFilter";
+import { createBunMemoryFileMatcher } from "./createBunMemoryFileMatcher";
 
 /** Resolve {@link TtscBunOptions} to a plain options object (or `undefined`). */
 function resolveBunOptions(
@@ -119,7 +120,7 @@ export function createBunPlugin(
         return session;
       };
       const runtime = build.onStart === undefined;
-      const ownsInMemoryFile = createBunInMemoryFileMatcher(build);
+      const ownsInMemoryFile = createBunMemoryFileMatcher(build.config?.files);
       let started = false;
       let shared: TtscSharedBuildTransformCache | undefined;
       let runtimeCache: TtscTransformCache | undefined;
@@ -220,38 +221,4 @@ function bunLoaderFor(filePath: string): BunLoader {
     throw new Error(`Bun delivered an unsupported source path: ${filePath}`);
   }
   return loader;
-}
-
-/**
- * Create a stable ownership matcher for Bun's `BuildConfig.files` map.
- *
- * Bun preserves relative `files` keys in the corresponding `onLoad` path.
- * Preserve relative versus absolute spelling and dot segments exactly. Windows
- * normalizes separators and drive-letter case, but not component case. No path
- * is resolved against cwd, so `process.chdir()` cannot change ownership.
- */
-function createBunInMemoryFileMatcher(
-  build: BunLikeBuild,
-): (file: string) => boolean {
-  const files = build.config?.files;
-  if (files === undefined) return () => false;
-  const identities = new Set(Object.keys(files).map(bunPathIdentityKey));
-  return (file) => identities.has(bunPathIdentityKey(file));
-}
-
-/**
- * Normalize the path forms Bun equates for its in-memory file map.
- *
- * Bun normalizes Windows separators and drive-letter case, but preserves path
- * component case, relative versus absolute spelling, and dot segments. A
- * filesystem identity key is broader and would suppress real disk transforms.
- */
-function bunPathIdentityKey(file: string): string {
-  if (process.platform !== "win32") return file;
-  return file
-    .replace(/\\/g, "/")
-    .replace(
-      /^([a-z]):/i,
-      (_match, drive: string) => `${drive.toLowerCase()}:`,
-    );
 }

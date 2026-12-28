@@ -19,11 +19,15 @@ import path from "node:path";
  * @evidence contracts/performance.md#efficient-algorithms Each of D candidates is statted once, with native path-component/link costs. Repeated dirname text can cost D times path length; no directory contents or file bytes are read.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer depends on the filesystem now and is requested when an input registers; an earlier answer is not reused.
  */
-export function nearestExistingDirectory(file: string): string | undefined {
+export function nearestExistingDirectory(
+  file: string,
+  /** Reads what a path names; the file system's own answer by default. */
+  stat: (location: string) => { isDirectory(): boolean } = fs.statSync,
+): string | undefined {
   let current = path.resolve(file);
   for (;;) {
     try {
-      if (fs.statSync(current).isDirectory()) {
+      if (stat(current).isDirectory()) {
         return path.dirname(current) === current ? undefined : current;
       }
     } catch {
