@@ -364,10 +364,18 @@ func (loader *typeScriptLoader) resolveRelative(from string, specifier string) s
     }
   }
   base := path.Join(path.Dir(from), specifier)
-  candidates := directoryCandidates(base)
-  if !namesDirectory(specifier) {
-    candidates = moduleCandidates(base)
+  if namesDirectory(specifier) {
+    return loader.firstModule(directoryCandidates(base))
   }
+  named, appended := moduleCandidates(base)
+  if module := loader.firstModule(named); module != "" {
+    return module
+  }
+  return loader.firstModule(appended)
+}
+
+// firstModule returns the first of candidates that is a module, or nothing.
+func (loader *typeScriptLoader) firstModule(candidates []string) string {
   for index, candidate := range candidates {
     candidates[index] = loader.projectPath(candidate)
   }
@@ -608,7 +616,8 @@ func (loader *typeScriptLoader) resolvePackage(specifier string) string {
   }
   directory, manifest := loader.installedPackage(name)
   for _, entry := range packageTypeEntries(manifest, subpath) {
-    for _, candidate := range moduleCandidates(path.Join(directory, entry)) {
+    named, appended := moduleCandidates(path.Join(directory, entry))
+    for _, candidate := range append(named, appended...) {
       if loader.exists(candidate) {
         return candidate
       }

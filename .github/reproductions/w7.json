@@ -336,5 +336,16 @@
       "finding on text 0: want 13..20, got",
       "finding on the missing value: want 9..10, got"
     ]
+  },
+  {
+    "issue": 4002,
+    "tests": [
+      "packages/evidence/native/a_name_like_a_javascript_file_also_finds_a_directory_test.go"
+    ],
+    "failures": [
+      "'./folder.js' resolves to '', want 'src/folder.js/index.ts'",
+      "'./dotted.js' below a root resolves to '', want 'src/dotted.js.ts'",
+      "'./source.ts' resolves to '', want 'src/source.ts/index.ts'"
+    ]
   }
 ]

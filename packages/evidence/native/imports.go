@@ -123,34 +123,38 @@ var typeScriptModuleExtensions = []string{
   ".d.cts",
 }
 
-// moduleCandidates lists the files a specifier may denote, most specific first.
+// emittedModuleSources names the sources that compile to a file with each
+// emitted extension, in the order TypeScript tries them.
+var emittedModuleSources = map[string][]string{
+  ".js":  {".ts", ".tsx", ".d.ts"},
+  ".jsx": {".tsx", ".ts", ".d.ts"},
+  ".mjs": {".mts", ".d.mts"},
+  ".cjs": {".cts", ".d.cts"},
+}
+
+// moduleCandidates lists the files a specifier may denote, most specific first:
+// those its own extension names, and those behind an appended extension or in a
+// directory of that name.
 //
 // The `.js` rewrite is not a convenience: under `nodenext` a TypeScript source
 // must spell its sibling as `./x.js`, so refusing to map it back would make the
-// correct import form unresolvable.
-func moduleCandidates(base string) []string {
+// correct import form unresolvable. It does not end the search, because a name
+// such as `chart.js` may also be a directory or the front of `chart.js.ts`.
+//
+// The second list is long and seldom needed, so a caller asks it only when the
+// first has no answer.
+func moduleCandidates(base string) (named []string, appended []string) {
   if isTypeScriptPath(base) {
-    return []string{base}
+    named = append(named, base)
   }
-  substitutions := map[string][]string{
-    ".js":  {".ts", ".tsx", ".d.ts"},
-    ".jsx": {".tsx", ".ts", ".d.ts"},
-    ".mjs": {".mts", ".d.mts"},
-    ".cjs": {".cts", ".d.cts"},
+  extension := path.Ext(base)
+  for _, source := range emittedModuleSources[extension] {
+    named = append(named, strings.TrimSuffix(base, extension)+source)
   }
-  if extensions, emitted := substitutions[path.Ext(base)]; emitted {
-    stripped := strings.TrimSuffix(base, path.Ext(base))
-    candidates := make([]string, 0, len(extensions))
-    for _, extension := range extensions {
-      candidates = append(candidates, stripped+extension)
-    }
-    return candidates
-  }
-  candidates := []string{}
   for _, extension := range typeScriptModuleExtensions {
-    candidates = append(candidates, base+extension)
+    appended = append(appended, base+extension)
   }
-  return append(candidates, directoryCandidates(base)...)
+  return named, append(appended, directoryCandidates(base)...)
 }
 
 // directoryCandidates lists the files that answer for a directory.
