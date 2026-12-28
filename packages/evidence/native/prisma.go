@@ -161,9 +161,8 @@ func loadPrismaInventories(
       config.inputs.unrepeatable()
     }
   }
-  trace := newEvidenceBridgeTrace("prisma")
+  trace := config.bridge.trace.open("prisma")
   if trace != nil {
-    trace.nativeLookup = true
     trace.record("bridge-lookup", os.Getpid(), map[string]any{
       "bridge": "prisma", "root": root, "requestId": prismaSetID,
       "sources": set.Sources, "nativeDigest": digest, "nativeLookup": true,

@@ -47,10 +47,12 @@ type evidenceBridgeEdge struct {
   run func(command *exec.Cmd) error
   // now dates the answers kept for the next launch. nil keeps none.
   now func() time.Time
+  // trace records what each bridge does. nil records nothing.
+  trace *evidenceTraceSink
 }
 
 func nativeEvidenceBridgeEdge() evidenceBridgeEdge {
-  return evidenceBridgeEdge{lookPath: exec.LookPath, run: (*exec.Cmd).Run, now: time.Now}
+  return evidenceBridgeEdge{lookPath: exec.LookPath, run: (*exec.Cmd).Run, now: time.Now, trace: &evidenceTraceSink{}}
 }
 
 // node names the Node.js executable a bridge starts.
@@ -82,7 +84,7 @@ func (bridge evidenceBridge) ask(
     return err
   }
   if trace != nil {
-    observed["bridge"], observed["root"], observed["nativeLookup"] = bridge.kind, root, trace.nativeLookup
+    observed["bridge"], observed["root"], observed["nativeLookup"] = bridge.kind, root, true
     trace.record("bridge-request", os.Getpid(), observed)
   }
   node, err := edge.node()

@@ -3,7 +3,6 @@ package evidence
 import (
   "encoding/json"
   "errors"
-  "io"
   "os"
   "os/exec"
   "path/filepath"
@@ -17,9 +16,6 @@ import (
 
 const evidenceTraceLimit = 256 * 1024 * 1024
 const evidenceTraceFailureReserve = 4096
-
-var evidenceTraceOnce sync.Once
-var evidenceTraceSink *evidenceTraceWriter
 
 // evidenceTraceWriter owns one private opt-in measurement stream, never a
 // product reply or a cache. Its mutex serializes counters, budget and appends.
@@ -49,13 +45,11 @@ type evidenceTraceWriter struct {
 }
 
 // evidenceBridgeTrace pairs one actual lookup with its subsequent Run/parse.
-// An unpaired direct normalizer call explicitly lacks a native lookup value.
 // It retains only the writer and ordinal, not replies or historical requests.
 type evidenceBridgeTrace struct {
-  writer       *evidenceTraceWriter
-  invocation   string
-  kind         string
-  nativeLookup bool
+  writer     *evidenceTraceWriter
+  invocation string
+  kind       string
 }
 
 // evidenceTraceEvent is the shared schema-v1 envelope. PID names the observed
@@ -73,9 +67,15 @@ type evidenceTraceEvent struct {
   Data       any    `json:"data"`
 }
 
-// newEvidenceBridgeTrace allocates a process-local invocation only when the
-// coordinator opted in before the first request. The sink is initialized once
-// per process, so later environment edits cannot split one writer's budget.
+// evidenceTraceSink opens its writer with the first request and keeps it.
+type evidenceTraceSink struct {
+  once   sync.Once
+  writer *evidenceTraceWriter
+}
+
+// open allocates an invocation only when the coordinator opted in before the
+// first request. The writer is opened once per sink, so later environment edits
+// cannot split one writer's budget. A nil sink observes nothing.
 //
 // Principled implementation: The ordinal is allocated under the writer mutex;
 // it is private trace context and is never marshaled into a product request.
@@ -84,36 +84,18 @@ type evidenceTraceEvent struct {
 // but does not fabricate a successful event; the coordinator detects absence.
 // Efficient algorithms: Initialization is once; each allocation is constant
 // work and retains no request content or completed invocation map.
-// Reuse equivalent work: The same writer/budget serves both bridge owners;
+// Reuse equivalent work: The same writer/budget serves both bridge kinds;
 // product computations and cache admission remain with their existing owners.
 // Bound retention and release resources: Only counters/mutex/path persist.
 // Initialization closes its exclusive stream handle before returning.
 // OS-neutral implementation: The opt-in path must be an existing absolute
 // native directory. Helper-owned temp nonces and PIDs do not encode source paths.
-func newEvidenceBridgeTrace(kind string) *evidenceBridgeTrace {
-  evidenceTraceOnce.Do(func() {
-    directory := os.Getenv("TTSC_E2E_TRACE")
-    if directory == "" || !filepath.IsAbs(directory) {
-      return
-    }
-    info, err := os.Stat(directory)
-    if err != nil || !info.IsDir() {
-      return
-    }
-    writer := &evidenceTraceWriter{directory: directory, pid: os.Getpid()}
-    prefix := strconv.Itoa(writer.pid) + "-"
-    file, err := os.CreateTemp(directory, prefix+"*.jsonl")
-    if err != nil {
-      return
-    }
-    writer.path = file.Name()
-    writer.instance = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(writer.path), prefix), ".jsonl")
-    if err := file.Close(); err != nil {
-      return
-    }
-    evidenceTraceSink = writer
-  })
-  writer := evidenceTraceSink
+func (sink *evidenceTraceSink) open(kind string) *evidenceBridgeTrace {
+  if sink == nil {
+    return nil
+  }
+  sink.once.Do(func() { sink.writer = newEvidenceTraceWriter(os.Getenv("TTSC_E2E_TRACE")) })
+  writer := sink.writer
   if writer == nil {
     return nil
   }
@@ -124,13 +106,26 @@ func newEvidenceBridgeTrace(kind string) *evidenceBridgeTrace {
   return &evidenceBridgeTrace{writer: writer, invocation: invocation, kind: kind}
 }
 
+// newEvidenceTraceWriter creates one event stream in the directory. It returns
+// nil when the directory is unnamed, relative or cannot hold a file.
+func newEvidenceTraceWriter(directory string) *evidenceTraceWriter {
+  if !filepath.IsAbs(directory) {
+    return nil
+  }
+  prefix := strconv.Itoa(os.Getpid()) + "-"
+  file, err := os.CreateTemp(directory, prefix+"*.jsonl")
+  if err != nil {
+    return nil
+  }
+  _ = file.Close()
+  instance := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file.Name()), prefix), ".jsonl")
+  return &evidenceTraceWriter{directory: directory, path: file.Name(), instance: instance, pid: os.Getpid()}
+}
+
 // record appends one observed event, with failures reported only to the trace.
 // The caller's actual values are serialized, never generated as an oracle.
 // Each event's transient encoding costs its data size; no event is retained.
 func (trace *evidenceBridgeTrace) record(event string, pid int, data map[string]any) {
-  if trace == nil {
-    return
-  }
   writer := trace.writer
   writer.mutex.Lock()
   defer writer.mutex.Unlock()
@@ -177,15 +172,8 @@ func (writer *evidenceTraceWriter) append(invocation string, event string, pid i
   if err != nil {
     return err
   }
-  count, writeErr := file.Write(encoded)
-  closeErr := file.Close()
-  if writeErr != nil {
-    return writeErr
-  }
-  if count != len(encoded) {
-    return io.ErrShortWrite
-  }
-  return closeErr
+  _, err = file.Write(encoded)
+  return errors.Join(err, file.Close())
 }
 
 // capture saves exactly the existing bounded stdout bytes, not reconstructed
@@ -202,24 +190,18 @@ func (writer *evidenceTraceWriter) append(invocation string, event string, pid i
 // OS-neutral implementation: filepath.Join and Go IO resolve only a helper-
 // owned basename within the established native scratch directory.
 func (trace *evidenceBridgeTrace) capture(content []byte, productLimit int, exceeded bool) map[string]any {
-  if trace == nil {
-    return nil
-  }
   writer := trace.writer
   writer.mutex.Lock()
   defer writer.mutex.Unlock()
   metadata := map[string]any{"observedByteLength": len(content), "capture": "complete", "bufferedOnly": true}
   name := strconv.Itoa(writer.pid) + "-" + writer.instance + "-" + trace.invocation + "-stdout.bin"
-  if productLimit > 64*1024*1024 {
-    productLimit = 64 * 1024 * 1024
-  }
   charge := len(content)
   if charge == 0 {
     // Empty payloads still consume a file identity; a byte-only zero charge
     // would allow unlimited empty files after the regular budget was exhausted.
     charge = 1
   }
-  if len(content) > productLimit || charge > evidenceTraceLimit-evidenceTraceFailureReserve-writer.bytes {
+  if len(content) > min(productLimit, 64*1024*1024) || charge > evidenceTraceLimit-evidenceTraceFailureReserve-writer.bytes {
     metadata["capture"] = "too-large"
     _ = writer.append(trace.invocation, "trace-integrity-failure", writer.pid,
       map[string]any{"bridge": trace.kind, "operation": "stdout-capture", "error": "Evidence trace payload budget exceeded"}, true)
@@ -228,15 +210,8 @@ func (trace *evidenceBridgeTrace) capture(content []byte, productLimit int, exce
   writer.bytes += charge
   file, err := os.OpenFile(filepath.Join(writer.directory, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
   if err == nil {
-    var count int
-    count, err = file.Write(content)
-    closeErr := file.Close()
-    if err == nil && count != len(content) {
-      err = io.ErrShortWrite
-    }
-    if err == nil {
-      err = closeErr
-    }
+    _, err = file.Write(content)
+    err = errors.Join(err, file.Close())
   }
   metadata["path"] = name
   if err != nil {
@@ -276,7 +251,7 @@ func (trace *evidenceBridgeTrace) preparationFailure(err error) {
     return
   }
   trace.record("bridge-result", trace.writer.pid, map[string]any{
-    "bridge": trace.kind, "nativeLookup": trace.nativeLookup, "preparationError": err.Error(),
+    "bridge": trace.kind, "nativeLookup": true, "preparationError": err.Error(),
     "stdout":           map[string]any{"capture": "absent", "observedByteLength": 0},
     "unmarshalOutcome": "not-attempted", "runAttempted": false,
   })
@@ -340,7 +315,7 @@ func (trace *evidenceBridgeTrace) result(command *exec.Cmd, stdout *limitedBuffe
     message = parseErr.Error()
   }
   trace.record("bridge-result", trace.writer.pid, map[string]any{
-    "bridge": trace.kind, "nativeLookup": trace.nativeLookup,
+    "bridge": trace.kind, "nativeLookup": true,
     "runAttempted": true,
     "stdout":       metadata, "unmarshalOutcome": parseOutcome, "unmarshalError": message,
     "documentIds": documents, "problemIds": problems,

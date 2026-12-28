@@ -120,9 +120,8 @@ func loadSwaggerInventories(
       refusals[source] = refusal
     }
   }
-  trace := newEvidenceBridgeTrace("swagger")
+  trace := config.bridge.trace.open("swagger")
   if trace != nil {
-    trace.nativeLookup = true
     trace.record("bridge-lookup", os.Getpid(), map[string]any{
       "bridge": "swagger", "root": root, "sources": sources,
       "nativeDigests": digests, "nativeLookup": true,
