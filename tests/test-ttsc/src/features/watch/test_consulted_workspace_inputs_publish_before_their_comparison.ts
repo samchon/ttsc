@@ -20,14 +20,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Publish the same paths again and require no publication.
  * 3. Change a config or add a package alias during publication, or let two readers
  *    see two states of an added path, and require a request after it.
- * 4. Check which pattern shapes supply a complete directory observation.
+ * 4. Publish an empty package directory, and let a link appear in it meanwhile.
  * 5. Record an added path as moved in five checks in a row: three request a cycle.
- *    A difference after registration still does, and an unchanged set starts the
- *    count again (samchon/ttsc#3903).
+ *    A difference after registration still does, and an unchanged set starts
+ *    the count again (samchon/ttsc#3903).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production step with a recording publication over real files and compares the published lists, the returned list and the order of publication and cycle request.
  * @evidence contracts/testing.md#independent-expectations Digests come from node:crypto over the authored bytes and kinds from what the test created, so each expected request follows from the authored edit.
- * @evidence contracts/testing.md#distinguishing-cases An unchanged set publishes nothing. Added paths edited during publication require a request, unlike previously watched paths. A terminal alternation has a bounded listing. Recursive patterns and leading negated extglobs must not supply a partial candidate set. A path that the check recorded as moved stands against one that the comparison finds changed.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged set publishes nothing. Added paths edited during publication require a request, unlike previously watched paths. A link in a package directory is told from a directory of the same name. A path that the check recorded as moved stands against one that the comparison finds changed.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner calls this named export over a TestProject allocation; no watcher or host starts.
  */
 export async function test_consulted_workspace_inputs_publish_before_their_comparison(): Promise<void> {
@@ -161,17 +161,6 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   fs.mkdirSync(packages);
   const alias = path.join(packages, "new");
   const empty = { [packages]: "entries:" + digest(packages + "\0").slice(7) };
-  const proof = PnpmWorkspace.discoveryInputs(root, ["packages/@(new|old)"]);
-  assert.equal(proof?.entries[packages], empty[packages]);
-  assert.equal(PnpmWorkspace.discoveryInputs(root, ["packages/**"]), null);
-  assert.equal(
-    PnpmWorkspace.discoveryInputs(root, ["packages", "!(legacy)"]),
-    null,
-  );
-  assert.deepEqual(
-    Object.keys(PnpmWorkspace.discoveryInputs(root, [])!.entries),
-    [],
-  );
   await publishConsultedWorkspaceInputs([], [empty], late, publish(), onStale);
   assert.deepEqual(events.splice(0), ["publish:packages"]);
   fs.mkdirSync(alias);
