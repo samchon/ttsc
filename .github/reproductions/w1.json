@@ -165,5 +165,12 @@
       "packages/ttsc/internal/lspserver/lsp_reload_directory_that_cannot_be_entered_keeps_its_listing_test.go"
     ],
     "failures": ["a directory that cannot be entered has the digest "]
+  },
+  {
+    "issue": 4045,
+    "tests": [
+      "packages/paths/test/unit/linked_program_leads_an_alias_to_the_checked_file_test.go"
+    ],
+    "failures": ["main.js names the modules ["]
   }
 ]

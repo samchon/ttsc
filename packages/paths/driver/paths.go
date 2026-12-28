@@ -1,7 +1,6 @@
 package paths
 
 import (
-  "path"
   "slices"
   "strings"
 
@@ -12,6 +11,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/importnames"
 )
 
 func init() {
@@ -79,11 +79,12 @@ type plugin struct{}
 //  once, with one recursive closure per file. Each distinct specifier scans at
 //  most P patterns once per Program, then the selected pattern's T targets;
 //  each target performs a fixed number of hash lookups for recognized source
-//  extensions and index names. A specifier whose first target is no Program
-//  file reads the resolution the Program recorded for it; only a require call
-//  in TypeScript has none and resolves once. Source indexing avoids scanning S
-//  files for each candidate, and per-Program specifier and output-path caches
-//  avoid repeating resolution for shared imports.
+//  extensions and index names. Each use of a covered specifier reads the
+//  resolution the Program recorded for it. A require call in TypeScript has
+//  none, and it resolves once per folder unless the first target is sure to
+//  answer it. Source indexing avoids scanning S files for each candidate, and
+//  per-Program specifier and output-path caches avoid repeating resolution for
+//  shared imports.
 //
 // Reuse equivalent work:
 //
@@ -260,7 +261,8 @@ type resolvedSpec struct {
   source *shimast.SourceFile
   // matched tells that a pattern covers the specifier.
   matched bool
-  // first tells that source is the file of the first target itself.
+  // first tells that source is the file of the first target itself, which a
+  // require call finds without a question to the compiler.
   first bool
 }
 
@@ -286,22 +288,6 @@ type resolvedModule struct {
   file     shimtspath.RootedFilePath
   resolved bool
 }
-
-var (
-  sourceLookupExtensions = []string{
-    ".ts", ".tsx", ".mts", ".cts",
-    ".js", ".jsx", ".mjs", ".cjs",
-  }
-  mjsLookupExtensions   = []string{".mts", ".mjs"}
-  cjsLookupExtensions   = []string{".cts", ".cjs"}
-  jsxLookupExtensions   = []string{".tsx", ".ts", ".jsx", ".js"}
-  jsLookupExtensions    = []string{".ts", ".tsx", ".js", ".jsx"}
-  knownSourceExtensions = []string{
-    ".d.ts", ".d.mts", ".d.cts",
-    ".ts", ".tsx", ".mts", ".cts",
-    ".js", ".jsx", ".mjs", ".cjs",
-  }
-)
 
 // newRewriter returns the rewriter of prog, or nil if the config has no aliases
 // or no output folder. The plugin rewrites only what goes to such a folder.
@@ -575,18 +561,19 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
 }
 
 // resolveSource finds the source file that a tsconfig paths specifier
-// resolves to, or nil. The targets of the best pattern are tried in order, with
-// extension and index fallbacks.
+// resolves to, or nil.
 //
-// The file of the first target answers unless the compiler gave usage, the
-// literal in importer, an installed package instead (programModules). Otherwise
-// the compiler's answer comes first: only it knows whether an earlier target is a
-// directory and which file the package.json there names. The layout rules answer
-// what it leaves unresolved. A source of an installed package has no output, so
-// its name stays as authored instead of naming a later target, which is another
-// module. A declaration file only describes a module, so
-// `["./types/*", "./src/*"]` goes on to the target that implements it
-// (samchon/ttsc#2830).
+// The compiler's answer for usage, the literal in importer, comes first, so the
+// output loads the module that was type-checked (samchon/ttsc#4045). Only the
+// compiler knows whether a target is a directory and which file the package.json
+// there names. A name without a recorded answer is resolved as a require call,
+// unless that would find the file of the first target.
+//
+// The targets of the best pattern answer what the compiler leaves unresolved. A
+// source of an installed package has no output, so its name stays as authored
+// instead of naming a later target, which is another module. A declaration file
+// only describes a module, so `["./types/*", "./src/*"]` goes on to the target
+// that implements it (samchon/ttsc#2830).
 func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile, usage *shimast.Node) *shimast.SourceFile {
   spec := r.resolveSpec(specifier)
   if !spec.matched {
@@ -599,7 +586,7 @@ func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile,
   if answer.resolved && answer.file == "" {
     return nil
   }
-  if answer.resolved && !spec.first && !answer.file.IsDeclarationFile() {
+  if answer.resolved && !answer.file.IsDeclarationFile() {
     return r.sourceFiles[r.sourceKey(string(answer.file))]
   }
   return spec.source
@@ -615,15 +602,10 @@ func (r *rewriter) resolveSpec(specifier string) resolvedSpec {
   targets, matched := r.aliases.Targets(specifier)
   spec := resolvedSpec{matched: matched}
   for index, target := range targets {
-    candidate := shimtspath.CombinePaths(r.basePath, target)
-    if index == 0 {
-      spec.source = r.lookupFile(candidate)
-      spec.first = spec.source != nil
-    }
-    if spec.source == nil {
-      spec.source = r.lookupSource(candidate)
-    }
-    if spec.source != nil {
+    source, sure := r.lookupSource(shimtspath.CombinePaths(r.basePath, target))
+    if source != nil {
+      // A module suffix puts another file before the one that the target names.
+      spec.source, spec.first = source, sure && index == 0 && len(r.program.Options().ModuleSuffixes) == 0
       break
     }
   }
@@ -632,60 +614,54 @@ func (r *rewriter) resolveSpec(specifier string) resolvedSpec {
 }
 
 // lookupSource returns the Program source that candidate names as a file or as a
-// directory's index, or nil.
-func (r *rewriter) lookupSource(candidate string) *shimast.SourceFile {
-  if source := r.lookupFile(candidate); source != nil {
-    return source
+// directory's index, or nil. sure has the meaning of lookupFile.
+func (r *rewriter) lookupSource(candidate string) (source *shimast.SourceFile, sure bool) {
+  if source, sure := r.lookupFile(candidate); source != nil {
+    return source, sure
   }
   // The candidate itself is the directory name. Stripping its suffix here would
-  // search a different directory.
-  index := strings.TrimSuffix(normalizePath(candidate), "/") + "/index"
-  for _, ext := range sourceLookupExtensions {
-    if source := r.sourceFiles[r.sourceKey(index+ext)]; source != nil {
-      return source
-    }
-  }
-  return nil
+  // search a different directory. Its package.json may name another file.
+  source, _ = r.lookupFile(strings.TrimSuffix(normalizePath(candidate), "/") + "/index")
+  return source, false
 }
 
-// lookupFile returns the Program source file that candidate names, or nil.
-// Explicit module-format suffixes restrict replacement to their own source
-// family, as in TypeScript-Go's tryAddingExtensions, and an unrecognized suffix
-// such as `.service` is part of the file name, so source extensions are appended
-// to the whole candidate. A trailing separator names a directory, never the file
-// beside it.
-func (r *rewriter) lookupFile(candidate string) *shimast.SourceFile {
+// lookupFile returns the Program source file that candidate names, or nil. sure
+// tells that a require call of candidate leads to the same source of the
+// Program, so the compiler need not be asked.
+//
+// The names are tried in the compiler's order. A JavaScript extension stands for
+// the sources of importnames, and a TypeScript one for the same sources, so
+// `x.d.ts` leads to the module that it describes. Any other suffix, such as
+// `.service`, is part of the file name. The compiler appends no `.mts` and no
+// `.cts`, so a source that has one comes last. A trailing separator names a
+// directory, never the file beside it.
+func (r *rewriter) lookupFile(candidate string) (source *shimast.SourceFile, sure bool) {
   if strings.HasSuffix(candidate, "/") {
-    return nil
+    return nil, false
   }
-  normalized := normalizePath(candidate)
-  if source := r.sourceFiles[r.sourceKey(normalized)]; source != nil {
-    return source
-  }
-  stem := stripKnownSourceExtension(normalized)
-  extensions := sourceLookupExtensions
-  switch strings.ToLower(path.Ext(normalized)) {
-  case ".mjs", ".mts":
-    extensions = mjsLookupExtensions
-  case ".cjs", ".cts":
-    extensions = cjsLookupExtensions
-  case ".jsx", ".tsx":
-    extensions = jsxLookupExtensions
-  case ".js", ".ts":
-    extensions = jsLookupExtensions
-  case "":
-  default:
-    // An unrecognized suffix belongs to the file name, as in `./user.service`:
-    // tsc appends the source extensions to the whole candidate, so the stem
-    // must keep the suffix that recognized extensions lose.
-    stem = normalized
-  }
-  for _, ext := range extensions {
-    if source := r.sourceFiles[r.sourceKey(stem+ext)]; source != nil {
-      return source
+  name := normalizePath(candidate)
+  if extension := shimtspath.TryGetExtensionFromPath(name); extension != "" {
+    script := strings.TrimSuffix(name, extension) + strings.Replace(strings.TrimPrefix(extension, ".d"), "ts", "js", 1)
+    for _, file := range slices.Concat(importnames.TypeScriptSources(script), importnames.JavaScriptSources(script)) {
+      if source := r.sourceFiles[r.sourceKey(file)]; source != nil {
+        // The compiler tries a name with a TypeScript extension itself first. A
+        // JavaScript one can be that of the config, which it tries first too, or
+        // that of the import, which stands for a TypeScript source.
+        return source, file == name && script != name
+      }
     }
   }
-  return nil
+  for _, extension := range [...]string{"", ".ts", ".tsx", ".js", ".jsx"} {
+    if source := r.sourceFiles[r.sourceKey(name+extension)]; source != nil {
+      return source, true
+    }
+  }
+  for _, extension := range [...]string{".mts", ".cts", ".mjs", ".cjs"} {
+    if source := r.sourceFiles[r.sourceKey(name+extension)]; source != nil {
+      return source, false
+    }
+  }
+  return nil, false
 }
 
 // sourceKey gives a normalized path the letter case by which the Program compares
@@ -726,17 +702,4 @@ func normalizePath(value string) string {
     return normalized
   }
   return shimtspath.RemoveTrailingDirectorySeparator(normalized)
-}
-
-// stripKnownSourceExtension removes a recognized TypeScript or JavaScript file
-// extension from value. Declaration extensions (.d.ts, .d.mts, .d.cts) are
-// tried first. Falls back to stripping any extension via path.Ext.
-func stripKnownSourceExtension(value string) string {
-  lower := strings.ToLower(value)
-  for _, ext := range knownSourceExtensions {
-    if strings.HasSuffix(lower, ext) {
-      return value[:len(value)-len(ext)]
-    }
-  }
-  return strings.TrimSuffix(value, path.Ext(value))
 }

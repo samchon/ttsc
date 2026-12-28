@@ -49,7 +49,7 @@ func pathsApply(r *pathsRewriter, file *shimast.SourceFile)
 func pathsResolveSpec(r *pathsRewriter, specifier string) pathsResolvedSpec
 
 //go:linkname pathsLookupSource github.com/samchon/ttsc/packages/paths/driver.(*rewriter).lookupSource
-func pathsLookupSource(r *pathsRewriter, candidate string) *shimast.SourceFile
+func pathsLookupSource(r *pathsRewriter, candidate string) (source *shimast.SourceFile, sure bool)
 
 //go:linkname pathsSourceKey github.com/samchon/ttsc/packages/paths/driver.(*rewriter).sourceKey
 func pathsSourceKey(r *pathsRewriter, value string) string

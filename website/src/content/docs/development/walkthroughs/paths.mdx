@@ -138,9 +138,9 @@ A project without aliases or without an `outDir` gets no rewriter, and the plugi
 
 **`program`** also tells where an output goes, which [§5](#5-mapping-source-to-emitted-output-path) uses. The rewriter keeps no `rootDir` and no `outDir` of its own.
 
-**`sourceFiles`** finds a source of the Program by its path. The keys follow the case policy of the Program. The compiler emits no source of an installed package, so those files are left out. `lookupSource` later finds an extensionless target such as `src/modules/greet` in this map. It tries the extensions in a fixed order, so `foo.ts` beside `foo.tsx` never depends on the order of the Program's files.
+**`sourceFiles`** finds a source of the Program by its path. The keys follow the case policy of the Program. The compiler emits no source of an installed package, so those files are left out. `lookupSource` later finds an extensionless target such as `src/modules/greet` in this map. It tries the extensions in the compiler's order, so `foo.ts` beside `foo.tsx` never depends on the order of the Program's files.
 
-**`modules`** asks the compiler which file a specifier names at one place of an importing file. The rewriter needs it when a target is a directory whose `package.json` names the file, and when an ES module gets an installed package instead of the target.
+**`modules`** asks the compiler which file a specifier names at one place of an importing file. That answer comes before the one of the `paths` table.
 
 **`resolvedSpecs`** and **`resolvedOutputs`** keep each answer, because many files import the same module. `resolvedSpecs` holds only what the `paths` table says, which is the same for every importing file.
 
@@ -357,7 +357,7 @@ func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile,
   if answer.resolved && answer.file == "" {
     return nil
   }
-  if answer.resolved && !spec.first && !answer.file.IsDeclarationFile() {
+  if answer.resolved && !answer.file.IsDeclarationFile() {
     return r.sourceFiles[r.sourceKey(string(answer.file))]
   }
   return spec.source
@@ -370,15 +370,10 @@ func (r *rewriter) resolveSpec(specifier string) resolvedSpec {
   targets, matched := r.aliases.Targets(specifier)
   spec := resolvedSpec{matched: matched}
   for index, target := range targets {
-    candidate := shimtspath.CombinePaths(r.basePath, target)
-    if index == 0 {
-      spec.source = r.lookupFile(candidate)
-      spec.first = spec.source != nil
-    }
-    if spec.source == nil {
-      spec.source = r.lookupSource(candidate)
-    }
-    if spec.source != nil {
+    source, sure := r.lookupSource(shimtspath.CombinePaths(r.basePath, target))
+    if source != nil {
+      // A module suffix puts another file before the one that the target names.
+      spec.source, spec.first = source, sure && index == 0 && len(r.program.Options().ModuleSuffixes) == 0
       break
     }
   }
@@ -387,13 +382,15 @@ func (r *rewriter) resolveSpec(specifier string) resolvedSpec {
 }
 ```
 
-For `@lib/greet`, `Targets` returns `./src/modules/greet`. The candidate is that target joined to `basePath`, and `lookupFile` finds `src/modules/greet.ts` for it.
+For `@lib/greet`, `Targets` returns `./src/modules/greet`. Joined to `basePath`, that target names `src/modules/greet`, and `lookupSource` finds `src/modules/greet.ts` for it.
 
 Resolution _commits_ to the best pattern, like the compiler: only that pattern's targets are tried, and when none of them names a source of the Program the specifier stays as written. Falling through to a weaker pattern would rewrite the import at a module the type checker never resolved.
 
-The first target is special. The compiler tries its own file before anything else, so a source found there answers unless the compiler gave the import an installed package. That happens to an ES import, which may not name a directory or omit an extension: for `"lib": ["./src/lib"]` it gets an installed `lib`, while a CommonJS import gets `src/lib.ts`. One file can hold both, such as an ES module with `import lib = require("lib")`, so the compiler is asked for each literal. Otherwise the answer of the compiler comes first, because only it reads the `package.json` of a directory. An installed package has no output, so its specifier stays as written. A declaration file only describes a module, so the source that the `paths` table names is used instead.
+The answer of the compiler comes first, so the output loads the module that was type-checked. Several files can share a name: beside `both.tsx` and `both.js` the compiler takes `both.tsx` for `@/both.js`. Only the compiler reads the `package.json` of a directory, too. It is asked for each literal, because one file can hold two answers. An ES import may not name a directory or omit an extension, so for `"lib": ["./src/lib"]` it gets an installed `lib`, while `import lib = require("lib")` in the same file gets `src/lib.ts`. An installed package has no output, so its specifier stays as written. A declaration file only describes a module, so the source that the `paths` table names is used instead.
 
-`lookupSource` tries the candidate itself first, then its name with a source extension, then `/index` with one. The extension of the candidate limits the choice: `.mjs` leads to `.mts` or `.mjs`, and an unknown one such as `.service` belongs to the name. A declaration file is never the result. The exact rules are in [`lookupSource` and `lookupFile`](https://github.com/samchon/ttsc/tree/master/packages/paths/driver/paths.go).
+The Program records no answer for a bare `require` in TypeScript. `modules.requires` resolves it once per folder. `spec.first` spares that call where the lookup is sure to find the same file.
+
+`lookupSource` tries the names of a file and then `/index`. A JavaScript or TypeScript extension leads to the sources of [`importnames`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/driver/importnames), such as `.mts` and `.mjs` for `.mjs`. An unknown one such as `.service` belongs to the name. A name without an extension gets `.ts`, `.tsx`, `.js` and `.jsx`, and then those that the compiler never appends. A declaration file is never the result. The exact rules are in [`lookupSource` and `lookupFile`](https://github.com/samchon/ttsc/tree/master/packages/paths/driver/paths.go).
 
 ### 5. Mapping source to emitted-output path
 
