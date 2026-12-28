@@ -141,7 +141,8 @@ export function refreshProjectRecordFile(
       return;
     }
     const refusal = projectRecordRefusal(file);
-    if (refusal !== undefined) warnUnwritableProjectRecord(file, refusal);
+    if (refusal !== undefined)
+      warnUnwritableProjectRecord(file, refusal, bridge);
     bridge.register(
       file,
       projectRecordWatchInputs(record),

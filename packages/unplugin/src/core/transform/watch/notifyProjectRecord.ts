@@ -136,12 +136,12 @@ const HANDED = new WeakMap<
  * whatever its types did; the bytes it holds stand for the last state written,
  * and the next delivery of the generation writes it again. A record that is not
  * there is not handed over, since what a host does with a dependency on a path
- * that does not exist differs per host: the user is told once that the host
- * watches each module alone (`warnUnwritableProjectRecord`), and the caller
- * marks the module uncacheable, which keeps a one-shot build and a persistent
- * cache correct. A watching session would serve the module from its watcher's
- * silence after a type-only edit, whether the record is missing or cannot move,
- * so a successful delivery there fails instead
+ * that does not exist differs per host: the user is told once per session that
+ * the host watches each module alone (`warnUnwritableProjectRecord`), and the
+ * caller marks the module uncacheable, which keeps a one-shot build and a
+ * persistent cache correct. A watching session would serve the module from its
+ * watcher's silence after a type-only edit, whether the record is missing or
+ * cannot move, so a successful delivery there fails instead
  * (`TtscProjectRecordUnwritableError`); a failed one keeps its own
  * diagnostics.
  *
@@ -280,7 +280,7 @@ export function notifyProjectRecord(
   );
   if (record === undefined) {
     const primary = records[0]!.file;
-    warnUnwritableProjectRecord(primary, refused);
+    warnUnwritableProjectRecord(primary, refused, project.session ?? cached);
     if (project.watching === true && !failed) {
       throw new TtscProjectRecordUnwritableError(primary, refused);
     }

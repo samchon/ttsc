@@ -182,6 +182,9 @@ export function createTtscPluginOptions(
   // channel cannot observe, opened by the session's first watching delivery
   // and closed where the session ends (samchon/ttsc#1388).
   let bridge: HostWatchBridge | undefined;
+  // The build in progress while no bridge is open. The user of each session is
+  // warned once (`firstInSession`), and one instance can run several builds.
+  let build: object = {};
   let recordArgumentsIdentity: string | undefined;
   // Whether an earlier pass took the inventory of the records.
   let inventoried = false;
@@ -302,6 +305,7 @@ export function createTtscPluginOptions(
       Parameters<typeof restoresUnanswered>[0],
   ): void => {
     const opening = bridge === undefined;
+    if (opening) build = {};
     if (opening && hostWatching(context))
       bridge = openBridge(context.getNativeBuildContext?.());
     passStartedAt = bridge?.begin();
@@ -687,7 +691,13 @@ export function createTtscPluginOptions(
       config: (config: {
         compilation?: { persistentCache?: unknown };
         root?: string;
-      }) => farmPersistentCacheWithoutRecords(config, system.cwd()),
+      }) =>
+        farmPersistentCacheWithoutRecords(
+          config,
+          system.cwd(),
+          build,
+          system.farmFallback,
+        ),
       configResolved(config: {
         compilation?: {
           mode?: string;
@@ -885,6 +895,7 @@ export function createTtscPluginOptions(
                     [MANAGED_PROJECT_RECORDS]: "fallbackToolDirectory" as const,
                     fallbackToolDirectory: fallback,
                   }),
+              session: bridge ?? build,
               signalsModules: bridge !== undefined && native !== undefined,
               watching: bridge !== undefined,
             },

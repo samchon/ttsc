@@ -144,6 +144,7 @@ export function runTurbopackLoader(
                   watchProject: addDependency,
                 },
               }),
+            session: bridge ?? worker.watchState,
             signalsModules: bridge !== undefined,
             toolDirectory,
             // Turbopack takes no record outside its root, so a watching worker
