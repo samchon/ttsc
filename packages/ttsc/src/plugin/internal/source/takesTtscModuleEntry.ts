@@ -22,10 +22,10 @@ import path from "node:path";
  * @param relative The entry's native path relative to `root`.
  * @param ttscRoot The package root whose module is known.
  * @evidence contracts/common.md#principled-implementation The named entries are the ones the Go command can read of this module; its nested modules are replaced by their own copies in the generated workspace.
- * @evidence contracts/common.md#clear-and-simple-design One predicate narrows both readers of a source directory.
+ * @evidence contracts/common.md#clear-and-simple-design One predicate narrows the one walk that the digest, the copy and the watch share.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only ttsc's own root is narrowed, whose contents this package controls; no name in a plugin's source is judged.
  * @evidence contracts/common.md#meaningful-documentation The prose states why the two kinds of source differ and what a new directory needs.
- * @evidence contracts/portability.md#os-neutral-implementation Native path functions split the entry and compare the root; a root spelled otherwise is taken whole by both readers alike.
+ * @evidence contracts/portability.md#os-neutral-implementation Native path functions split the entry and compare the root; a root spelled otherwise is taken whole by the digest, the copy and the watch alike.
  * @evidence contracts/performance.md#efficient-algorithms One path comparison for a foreign source, and one split for an entry of ttsc's root, whose other directories are then never entered.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate computes nothing worth keeping.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate retains nothing.
