@@ -21,12 +21,34 @@ import { isMainThread } from "node:worker_threads";
  * @evidence contracts/performance.md#bound-retention-and-release-resources One entry per directory and one exit listener stay for the life of the process.
  */
 export namespace ExitRemoval {
-  /** The thread that registers, and its exit. */
+  /**
+   * The thread that registers, and its exit.
+   *
+   * @evidence contracts/common.md#principled-implementation The two facts that decide a removal are named: whether this thread ends the process, and when it ends.
+   * @evidence contracts/common.md#clear-and-simple-design The registry takes both from one value, so neither is read from the process inside it.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Production supplies the real thread and exit through the same shape; there is no switch for tests.
+   * @evidence contracts/common.md#meaningful-documentation The prose and the member comments state what each fact means for the process.
+   * @evidence contracts/portability.md#os-neutral-implementation Neither member names a platform or a signal of one.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The shape has no computation.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The shape shares no work.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The shape retains nothing; {@link open} states what stays registered.
+   */
   export interface IHost {
     /** Whether the end of this thread is the end of the process. */
     main: boolean;
 
-    /** Hear the exit once. */
+    /**
+     * Hear the exit once.
+     *
+     * @evidence contracts/common.md#principled-implementation The listener runs at the exit itself, after which no code of the process uses a directory.
+     * @evidence contracts/common.md#clear-and-simple-design One listener is handed over, and the registry decides what it does.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts No removal is timed or guessed before the exit.
+     * @evidence contracts/common.md#meaningful-documentation The comment states that the listener is called once.
+     * @evidence contracts/portability.md#os-neutral-implementation Node reports the exit of a process on every system.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The declaration has no computation.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The declaration shares no work.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declaration retains nothing; the host keeps the listener until its exit.
+     */
     onExit: (listener: () => void) => void;
   }
 
@@ -64,8 +86,8 @@ export namespace ExitRemoval {
   }
 
   /**
-   * Remove a directory of this process when the process exits. `remove` replaces
-   * the removal of the whole tree.
+   * Remove a directory of this process when the process exits. `remove`
+   * replaces the removal of the whole tree.
    */
   export const register = open({
     main: isMainThread,
