@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { serialize } from "node:v8";
+import { type MessagePort, Worker } from "node:worker_threads";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
+import { workerModuleUrl } from "../../../../../packages/ttsc/src/internal/workerModuleUrl";
 import { CapabilityPluginResolver } from "../../../../../packages/ttsc/src/plugin/CapabilityPluginResolver";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -29,10 +32,12 @@ type Execute = NonNullable<
  * 4. Fail to start a command, which fails its request alone, then lose the proof
  *    of a command's end; the owner refuses all later work and reports it when
  *    it closes.
+ * 5. Discard a kept proof, then lose the result and the reply of a command.
+ * 6. Ask an owner of this process for a project without its configuration.
  *
  * @evidence contracts/testing.md#behavioral-verification The production resolver, its worker thread, the message relay and the capability store run on a real project.
  * @evidence contracts/testing.md#independent-expectations The runtime each command names, and the validity of each proof, follow from the authored environments alone.
- * @evidence contracts/testing.md#distinguishing-cases Two configurations and runtimes, an untrusted option, a refused option, a removed selector, a cancelled request with its own reason, and an unknown retirement with a queued request behind it.
+ * @evidence contracts/testing.md#distinguishing-cases Two configurations and runtimes, an untrusted option, a refused option, a removed selector, a cancelled request with its own reason, an unknown retirement with a queued request behind it, a command without a result and one whose reply cannot be carried.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project and one owned worker thread; every command is answered here, so no process starts.
  */
 export async function test_capability_worker_keeps_each_request_with_its_own_environment(): Promise<void> {
@@ -124,8 +129,10 @@ export async function test_capability_worker_keeps_each_request_with_its_own_env
     });
   ledger.throwIfFailed("environments after the answer");
   select("refusing", { NODE_OPTIONS: "--no-warnings" });
-  reply = () => ({ status: 9, stderr: "not allowed in NODE_OPTIONS" });
-  for (const pass of [1, 2]) {
+  const rejected = { status: 9, stderr: "not allowed in NODE_OPTIONS" };
+  const unspawned = { error: new Error("the runtime did not start") };
+  for (const [pass, answer] of [rejected, rejected, unspawned].entries()) {
+    reply = () => answer;
     asked.length = 0;
     const refused = await resolve("first.json");
     assert.equal(refused.status, "resolved");
@@ -197,4 +204,72 @@ export async function test_capability_worker_keeps_each_request_with_its_own_env
     assert.ok(error.errors.includes(unknown), "the original failure");
     return true;
   });
+
+  // 5. What the owner tells the thread, which this case can change.
+  const own: Worker[] = [];
+  let omits = false;
+  const told = new CapabilityPluginResolver({
+    env: () => env,
+    execute: (...props) => execute(...props),
+    start: () => {
+      const thread = new Worker(
+        workerModuleUrl(
+          path.join(
+            TestProject.WORKSPACE_ROOT,
+            "packages/ttsc/src/plugin/internal/capabilityPluginWorker.ts",
+          ),
+        ),
+      );
+      thread.on(
+        "message",
+        (message: {
+          done: SharedArrayBuffer;
+          kind: string;
+          port: MessagePort;
+        }) => {
+          if (message.kind !== "command" || !omits) return;
+          message.port.postMessage(serialize({ retirement: "joined" }));
+          Atomics.store(new Int32Array(message.done), 0, 1);
+          Atomics.notify(new Int32Array(message.done), 0);
+        },
+      );
+      own.push(thread);
+      return thread;
+    },
+  });
+  execute = plain;
+  select("one");
+  const discarded = await told.resolve(options);
+  assert.equal(await discarded.isCurrent(), true);
+  // The first answer of a thread has the first handle.
+  own[0]!.postMessage({ kind: "discard", handle: 1 });
+  assert.equal(await discarded.isCurrent(), false);
+  omits = true;
+  fs.writeFileSync(tool("late"), "authored silent node");
+  select("late");
+  const omitted = await told.resolve(options);
+  assert.equal(omitted.status, "resolved");
+  assert.equal(await omitted.isCurrent(), false, "the runtime is unproved");
+  omits = false;
+  fs.writeFileSync(tool("late"), "authored uncarried node");
+  execute = async (...props) => ({
+    ...(await plain(...props)),
+    stdout: (() => "") as unknown as string,
+  });
+  const unpublished = /native relay did not publish its reply/;
+  await assert.rejects(told.resolve(options), (error: AggregateError) => {
+    assert.ok(error.errors.some(({ message }) => unpublished.test(message)));
+    return true;
+  });
+  await assert.rejects(told.close(), AggregateError);
+
+  // 6. The owner a language server makes.
+  const ordinary = new CapabilityPluginResolver();
+  const absent = await ordinary.resolve({
+    ...options,
+    tsconfig: "absent.json",
+  });
+  assert.equal(absent.status, "unavailable");
+  assert.deepEqual(absent.plugins, []);
+  await ordinary.close();
 }

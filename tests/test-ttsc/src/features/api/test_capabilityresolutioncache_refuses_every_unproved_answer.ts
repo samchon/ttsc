@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { ITtscCapabilityResolutionEntry } from "../../../../../packages/ttsc/src/plugin/internal/ITtscCapabilityResolutionEntry";
 import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { DiscoveryManifestProjection } from "../../../../../packages/ttsc/src/plugin/internal/load/DiscoveryManifestProjection";
+import { HostInputObservationPhase } from "../../../../../packages/ttsc/src/plugin/internal/load/HostInputObservationPhase";
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
 import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInputPaths";
 import { readCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/readCapabilityResolution";
@@ -36,10 +37,12 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * 4. Require the writer to refuse inputs without a proof or under a moved
  *    authority, and to record no digest under an environment the state was not
  *    taken in or for a source edited behind its reading.
+ * 5. Withdraw the place of the record: its default store, the runtime or options
+ *    that name it, and a source that has no end or reaches the store.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual writer and reader run over real files, an authored Go module and real entry files; their returned entry or null, the stored signature that selects the metadata lane, and the questions put to the environment reader are asserted.
  * @evidence contracts/testing.md#independent-expectations Each row changes one authored input. The corrupted digest and the all-zero state differ from the observed ones by assertion, so a hit or a miss shows which reading the reader trusted, not what it computed. The environment readings are literals.
- * @evidence contracts/testing.md#distinguishing-cases Missing hashes cannot match withheld marker bytes. Invalid targets, incomplete or duplicate inputs, malformed capability flags and directory binaries refuse reuse. The adjacent projection test covers changes to unused manifest members. Changed source metadata forces a content check. A pruned file keeps the answer. A missing or changed environment refuses it.
+ * @evidence contracts/testing.md#distinguishing-cases Missing hashes cannot match withheld marker bytes. Invalid targets, incomplete or duplicate inputs, malformed capability flags and directory binaries refuse reuse. The adjacent projection test covers changes to unused manifest members. Changed source metadata forces a content check. A pruned file keeps the answer. A missing or changed environment refuses it. A usable default store stands against one with an unsafe marker and one that cannot exist.
  * @evidence contracts/testing.md#execution-ownership A unit over private files that starts no process: the build environment is supplied. Which files belong to a source is owned by test_plugin_source_state_follows_sources_and_build_environment.
  */
 export function test_capabilityresolutioncache_refuses_every_unproved_answer(): void {
@@ -64,6 +67,12 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     "plugin/node_modules/pkg/index.js": "// pruned\n",
   };
   TestProject.writeFiles(cwd, files);
+  const endless = path.join(cwd, "endless");
+  for (const [name, target] of [
+    ["endless", "returning"],
+    ["returning", "endless"],
+  ] as const)
+    fs.symlinkSync(path.join(cwd, target), path.join(cwd, name), "junction");
   const identities = PluginContentIdentities.open({
     projectRoot: cwd,
     cacheDir: TestProject.sharedPluginCache(),
@@ -204,6 +213,20 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       ...entry,
       pluginSources: { [module]: { digest: "0".repeat(64), state: "" } },
     }),
+    "a source without its state": (entry) => ({
+      ...entry,
+      pluginSources: { [module]: {} },
+    }),
+    "a source without an end": (entry) => ({
+      ...entry,
+      pluginSources: { [endless]: { state: "" } },
+    }),
+    "a relative input": (entry) => ({
+      ...entry,
+      hostInputs: ["0", ...entry.hostInputs],
+      hostInputHashes: { ...entry.hostInputHashes, "0": null },
+      hostInputRealpaths: { ...entry.hostInputRealpaths, "0": null },
+    }),
     "an entry that is null": () => null,
     "inputs that are no list": (entry) => ({ ...entry, hostInputs: {} }),
     "an input that is no path": (entry) => ({
@@ -339,8 +362,56 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       { hostInputs: [] },
       { hostInputHashes: {} },
       { hostInputRealpaths: {} },
+      {
+        hostInputHashes: {
+          ...hashHostInputPaths(hostInputs),
+          [manifest]: HostInputObservationPhase.DIRECTORY_HASH,
+        },
+      },
     ])
       assert.equal(write({}, proof), null, Object.keys(proof)[0]);
+  });
+  check("an answer without a place is not recorded", () => {
+    assert.equal(
+      write({ [endless]: "state" }),
+      null,
+      "a source without an end",
+    );
+    for (const change of [
+      { NODE_OPTIONS: "--conditions=unit" },
+      { TTSC_NODE_BINARY: "authored-node" },
+    ])
+      assert.equal(
+        write({}, {}, { env: { ...key.env, ...change } }),
+        null,
+        Object.keys(change)[0],
+      );
+  });
+  check("the default store is used only while it is safe", () => {
+    // The marker of a workspace keeps the search for its root inside.
+    TestProject.writeFiles(cwd, { "own/pnpm-workspace.yaml": "" });
+    const modules = path.join(cwd, "own", "node_modules");
+    const store = path.join(modules, ".cache", "ttsc");
+    const marker = path.join(store, ".workspace-root");
+    const own = {
+      cwd: path.dirname(modules),
+      env: { TTSC_NODE_BINARY: runtime },
+    };
+    assert.notEqual(write({}, {}, own), null);
+    assert.notEqual(readCapabilityResolution({ ...key, ...own }), null);
+    assert.equal(fs.readFileSync(marker, "utf8"), "1\n");
+    assert.deepEqual(
+      fs
+        .readdirSync(path.join(store, "capabilities"))
+        .map((name) => path.extname(name)),
+      [".json"],
+    );
+    fs.rmSync(marker);
+    fs.mkdirSync(marker);
+    assert.equal(write({}, {}, own), null, "an unsafe marker");
+    fs.rmSync(path.dirname(store), { recursive: true });
+    fs.writeFileSync(path.dirname(store), "no folder");
+    assert.equal(write({}, {}, own), null, "a store that cannot exist");
   });
 
   TestProject.writeFiles(cwd, files);
@@ -494,6 +565,26 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
         { [module]: { state } },
       );
     assert.notEqual(read(), null, "the state alone is proved in full");
+  });
+  check("a source that comes to reach the store is not recorded", () => {
+    settle();
+    const state = pluginSourceState(module, { environment: "recorded" });
+    const away = path.join(cwd, "away");
+    const readEnvironment = (): string => {
+      if (!fs.existsSync(away)) {
+        fs.renameSync(module, away);
+        fs.symlinkSync(cwd, module, "junction");
+      }
+      return "recorded";
+    };
+    try {
+      assert.equal(write({ [module]: state }, {}, { readEnvironment }), null);
+    } finally {
+      if (fs.existsSync(away)) {
+        fs.unlinkSync(module);
+        fs.renameSync(away, module);
+      }
+    }
   });
   check("a source edited behind its digest leaves no digest", () => {
     settle();
