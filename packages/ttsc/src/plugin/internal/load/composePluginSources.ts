@@ -144,24 +144,9 @@ function matchingAggregatesFor<
       ? aggregatesByAlias.get(transform)
       : undefined;
   if (byName === undefined && byTransform === undefined) return [];
-  const matched: T[] = [];
-  let seen: Set<number> | undefined;
-  for (const list of [byName, byTransform]) {
-    if (list === undefined) continue;
-    for (const candidate of list) {
-      if (candidate.index === targetIndex) continue;
-      if (matched.length === 0) {
-        matched.push(candidate);
-      } else if (matched.length === 1) {
-        if (matched[0]!.index === candidate.index) continue;
-        matched.push(candidate);
-      } else {
-        seen ??= new Set(matched.map((item) => item.index));
-        if (seen.has(candidate.index)) continue;
-        seen.add(candidate.index);
-        matched.push(candidate);
-      }
-    }
-  }
-  return matched;
+  const matched = new Map<number, T>();
+  for (const candidate of [...(byName ?? []), ...(byTransform ?? [])])
+    if (candidate.index !== targetIndex)
+      matched.set(candidate.index, candidate);
+  return [...matched.values()];
 }

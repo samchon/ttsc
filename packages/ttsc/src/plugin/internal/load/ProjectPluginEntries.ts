@@ -254,9 +254,6 @@ export namespace ProjectPluginEntries {
       }
       const packageRoot = path.dirname(packageJson);
       const transform = config.transform;
-      if (typeof transform !== "string") {
-        continue;
-      }
       const baseDir = isRelativePluginSpecifier(transform)
         ? packageRoot
         : projectPackageRoot;
@@ -327,7 +324,7 @@ export namespace ProjectPluginEntries {
   function readPackagePluginConfig(
     packageName: string,
     manifest: PluginPackageResolution.PackageManifest | undefined,
-  ): ITtscProjectPluginConfig | undefined {
+  ): (ITtscProjectPluginConfig & { transform: string }) | undefined {
     const ttsc = manifest?.ttsc;
     if (!PluginPackageResolution.isRecord(ttsc) || !("plugin" in ttsc)) {
       return undefined;
@@ -343,6 +340,6 @@ export namespace ProjectPluginEntries {
         `ttsc: package ${JSON.stringify(packageName)} declares invalid "ttsc.plugin.transform"; expected a non-empty string`,
       );
     }
-    return { ...plugin } as ITtscProjectPluginConfig;
+    return { ...plugin, transform: plugin.transform };
   }
 }

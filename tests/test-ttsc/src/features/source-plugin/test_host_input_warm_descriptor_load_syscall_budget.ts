@@ -384,7 +384,7 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
         const phase = lanePhase(refusesLinks);
         const first = presentFiles[0]!;
         const priorHash = digest("a prior observation");
-        hashHostInputPaths([first], phase, () => priorHash);
+        phase.hashes.set(first, priorHash);
         assert.equal(hashHostInputPaths(files, phase)[first], priorHash);
       },
     );
@@ -705,6 +705,48 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
           ),
         );
         assert.deepEqual([...phase.directoryEntries], [[searchOnly, null]]);
+      },
+    );
+
+    check(
+      "files are observed one by one when their batch proves nothing",
+      (refusesLinks, home) => {
+        const batch = path.join(home, "batch");
+        fs.mkdirSync(batch);
+        const files = Array.from({ length: 6 }, (_, index) =>
+          path.join(batch, `file${index}`),
+        );
+        const absent = Object.fromEntries(files.map((file) => [file, null]));
+        const phase = lanePhase(refusesLinks);
+        assert.deepEqual(hashHostInputPaths(files, phase), absent);
+        assert.deepEqual(realpathHostInputPaths(files, phase), absent);
+
+        // The name is valid text, and what an invalid name decodes to.
+        files.push(path.join(batch, "\ufffd"));
+        for (const file of files) fs.writeFileSync(file, "");
+        const operations = laneOperations(refusesLinks);
+        for (const observed of [
+          operations,
+          {
+            ...operations,
+            realpath: ((file) => {
+              if (String(file) === batch) throw failure("EACCES");
+              return operations.realpath(file);
+            }) as Operations["realpath"],
+          },
+        ]) {
+          const present = HostInputObservationPhase.create(observed);
+          assert.deepEqual(
+            hashHostInputPaths(files, present),
+            Object.fromEntries(files.map((file) => [file, digest("")])),
+          );
+          assert.deepEqual(
+            realpathHostInputPaths(files, present),
+            Object.fromEntries(
+              files.map((file) => [file, fs.realpathSync.native(file)]),
+            ),
+          );
+        }
       },
     );
 

@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { HostInputObservationPhase } from "../../../../../packages/ttsc/src/plugin/internal/load/HostInputObservationPhase";
 import { PluginDescriptorEvaluationCache } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginDescriptorEvaluationCache";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -56,10 +57,7 @@ export function test_plugin_descriptor_refuses_displaced_factory_contexts(): voi
   const original = fs.readFileSync(a.file);
   fs.copyFileSync(b.file, a.file);
   fs.writeFileSync(b.file, original);
-  const observed = {
-    hashes: new Map<string, string | null>(),
-    realpaths: new Map<string, string | null>(),
-  };
+  const observed = HostInputObservationPhase.create();
   const reject = (file: string): void => {
     assert.equal(
       PluginDescriptorEvaluationCache.read(file, observed),

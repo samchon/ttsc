@@ -41,8 +41,6 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
  * @evidence contracts/performance.md#bound-retention-and-release-resources Phase maps keep the names of a completed listing or the bounded prefix containing every requested exact name. Exhausted and failed scans discard their entries. Open directory handles close before return.
  */
 export namespace HostInputObservationPhase {
-  const PHASE_BRAND = Symbol("ttsc.HostInputObservationPhase");
-
   // A listing pays off only when several observed leaves can share it.
   const MIN_SHARED_LEAVES = 3;
   const MIN_COLD_BATCH_LEAVES = MIN_SHARED_LEAVES * 2;
@@ -110,7 +108,7 @@ export namespace HostInputObservationPhase {
    * resolution, subprocess, build, retry or yield would mask mutations.
    *
    * @evidence contracts/common.md#principled-implementation Holds exact per-phase lstat classifications, content hashes, physical targets and ancestor canonicalizations for one consistent phase.
-   * @evidence contracts/common.md#clear-and-simple-design Groups all phase-scoped maps in one typed record branded against plain Map arguments.
+   * @evidence contracts/common.md#clear-and-simple-design Groups all phase-scoped maps in one typed record.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Carries only observations made in this phase and never persists across loads.
    * @evidence contracts/common.md#meaningful-documentation Documents the caller's phase-end disposal requirement.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation A record type performs no native operation; namespace operations handle native boundaries.
@@ -119,7 +117,6 @@ export namespace HostInputObservationPhase {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Owned by the caller for one synchronous phase.
    */
   export interface Phase {
-    readonly [PHASE_BRAND]: true;
     readonly filesystem: FilesystemOperations;
     /** An undefined entry records a file whose digest is reserved (#3343). */
     readonly hashes: Map<string, string | null | undefined>;
@@ -135,7 +132,7 @@ export namespace HostInputObservationPhase {
    * through this host's native calls except those `operations` replaces.
    *
    * @evidence contracts/common.md#principled-implementation Starts every phase with empty maps so no prior phase's filesystem observation leaks into the new phase.
-   * @evidence contracts/common.md#clear-and-simple-design Single factory produces a branded Phase record.
+   * @evidence contracts/common.md#clear-and-simple-design One factory produces every Phase record.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Allocates fresh per-phase maps rather than returning shared module state.
    * @evidence contracts/common.md#meaningful-documentation States single-phase factory purpose.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Allocates JavaScript Maps with no native boundary.
@@ -145,7 +142,6 @@ export namespace HostInputObservationPhase {
    */
   export function create(operations?: Partial<FilesystemOperations>): Phase {
     return {
-      [PHASE_BRAND]: true,
       filesystem: {
         lstatSync: fs.lstatSync,
         statSync: fs.statSync,
@@ -162,28 +158,6 @@ export namespace HostInputObservationPhase {
       directoryEntries: new Map(),
       ordinaryLeaves: new Map(),
     };
-  }
-
-  /**
-   * Type guard distinguishing a {@link Phase} from a plain `Map` or legacy
-   * hash/realpath map pair.
-   *
-   * @evidence contracts/common.md#principled-implementation Uses a private module symbol so arbitrary objects cannot masquerade as a Phase.
-   * @evidence contracts/common.md#clear-and-simple-design One predicate lets mappers accept either a Phase or legacy Map cleanly.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Checks an unforgeable symbol brand rather than duck-typing Map properties.
-   * @evidence contracts/common.md#meaningful-documentation States exact discrimination purpose.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure JavaScript symbol check.
-   * @evidence contracts/performance.md#efficient-algorithms Constant-time property check.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Stateless type guard.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
-   */
-  export function isPhase(value: unknown): value is Phase {
-    return (
-      typeof value === "object" &&
-      value !== null &&
-      PHASE_BRAND in value &&
-      (value as Phase)[PHASE_BRAND] === true
-    );
   }
 
   /**

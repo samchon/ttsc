@@ -346,26 +346,18 @@ export namespace PluginDescriptorEvaluationCache {
    * @evidence contracts/common.md#meaningful-documentation Native JSDoc states the exact observation-state condition and null fallback, with separate acknowledgment prose under the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Current native hash/realpath observations preserve content and physical selection independently, including symlink/junction retargeting.
    * @evidence contracts/performance.md#efficient-algorithms After JSON validation, recorded positives group bounded directory observations that can replace separate native kind and path work for exact ordinary entries. Full file hashing and the remaining native observations still run. A hit refreshes usage metadata and avoids child evaluation.
-   * @evidence contracts/performance.md#reuse-equivalent-work Recorded content and physical-path projections must match current observations and the content map must be nonempty. An optional caller-owned phase map receives the just-observed content hashes and realpaths so the caller's immediate post-evaluation merge does not re-observe the same paths; the map is never retained here. External declarations can contribute content without separate physical observations; this is the existing proof scope, not atomic or complete-world equivalence.
+   * @evidence contracts/performance.md#reuse-equivalent-work Recorded content and physical-path projections must match current observations and the content map must be nonempty. An optional caller-owned phase holds the just-observed content hashes and realpaths so the caller's immediate post-evaluation merge does not re-observe the same paths; the phase is never retained here. External declarations can contribute content without separate physical observations; this is the existing proof scope, not atomic or complete-world equivalence.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The returned parsed data belongs to the caller; recordCacheFileUse attempts disk-entry last-use refresh for pruning and can skip or fail, with no global in-memory answer map.
    */
   export function read(
     file: string,
-    observed?:
-      | HostInputObservationPhase.Phase
-      | {
-          hashes: Map<string, string | null>;
-          realpaths: Map<string, string | null>;
-        },
+    phase: HostInputObservationPhase.Phase = HostInputObservationPhase.create(),
   ): IEvaluation | null {
     const evaluation = parseEntry(PluginCacheRecord.read(file));
     if (evaluation === null || !declaresHostInputReads(evaluation.descriptor))
       return null;
     const proof = proofOf(evaluation);
     if (proof === null) return null;
-    const phase = HostInputObservationPhase.isPhase(observed)
-      ? observed
-      : HostInputObservationPhase.create();
     HostInputObservationPhase.observeRecordedFiles(
       proof.realpaths,
       proof.hashes,
@@ -375,15 +367,6 @@ export namespace PluginDescriptorEvaluationCache {
     const currentRealpaths = sameMap(proof.hashes, currentHashes)
       ? realpathHostInputPaths(Object.keys(proof.realpaths), phase)
       : null;
-    if (
-      observed !== undefined &&
-      !HostInputObservationPhase.isPhase(observed)
-    ) {
-      for (const [key, value] of phase.hashes)
-        if (value !== undefined) observed.hashes.set(key, value);
-      for (const [key, value] of phase.realpaths)
-        observed.realpaths.set(key, value);
-    }
     if (
       currentRealpaths === null ||
       !sameMap(proof.realpaths, currentRealpaths)

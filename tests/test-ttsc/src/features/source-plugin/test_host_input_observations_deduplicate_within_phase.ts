@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
+import { RuntimeFilesystem } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeFilesystem";
+import { HostInputObservationPhase } from "../../../../../packages/ttsc/src/plugin/internal/load/HostInputObservationPhase";
 import { PluginPackageResolution } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginPackageResolution";
 import { ProjectPluginEntries } from "../../../../../packages/ttsc/src/plugin/internal/load/ProjectPluginEntries";
 import { collectProjectHostInputs } from "../../../../../packages/ttsc/src/plugin/internal/load/collectProjectHostInputs";
@@ -18,26 +20,25 @@ import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/
  * `realpathHostInputPaths` and `hashHostInputPaths` were called repeatedly on
  * overlapping path sets inside one post-evaluation verification phase, and
  * `PluginPackageResolution.findNearestPackageJson` ran `existingFile` twice per
- * ancestor (once in `collectNearestPackageJsonCandidates` and again in
- * `.find(existingFile)`).
+ * ancestor.
  *
  * 1. Call `realpathHostInputPaths` and `hashHostInputPaths` twice in one phase
- *    sharing an `observed` map and with duplicate paths; assert each distinct
- *    resolved path is observed once, and that a path one `lstat` proves absent
- *    never reaches the native realpath.
+ *    with duplicate paths; assert each distinct path is observed once, and that
+ *    a path one `lstat` proves absent never reaches the native realpath, in the
+ *    phase and in `realpathHostInput` alone.
  * 2. Retarget a symlink, create the absent file and edit a file, then require the
- *    new realpaths and hash from a fresh phase (no shared map).
+ *    new realpaths and hash from a fresh phase.
  * 3. Call `PluginPackageResolution.findNearestPackageJson` from a nested directory
  *    with a counting `isFile` callback; assert each ancestor `package.json` is
  *    probed once (not twice), and a nearer manifest created before a second
  *    call is discovered.
  * 4. Collect the inputs of a nested project whose dependencies are installed
- *    beside its manifest, above it or nowhere, one of them named like a
- *    builtin.
+ *    beside its manifest, above it or nowhere, one of them named like a builtin
+ *    and one by a relative path.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises realpathHostInputPaths, hashHostInputPaths and PluginPackageResolution.findNearestPackageJson over real files and symlinks with counting observation callbacks, checking exact call counts and updated results after mutations.
+ * @evidence contracts/testing.md#behavioral-verification Exercises realpathHostInputPaths, hashHostInputPaths, realpathHostInput and PluginPackageResolution.findNearestPackageJson over real files and symlinks with counted native calls, checking exact call counts and updated results after mutations.
  * @evidence contracts/testing.md#independent-expectations Exact distinct path counts, literal file contents and real filesystem symlink targets define expected counts and observations independently of implementation internals.
- * @evidence contracts/testing.md#distinguishing-cases Duplicate inputs and shared same-phase maps contrast with fresh phases after symlink retargeting, file content edits and nearer manifest creation; an absent path and one beneath a regular file against a present file, a link and a dangling link; a dependency found at the first search root against one found farther, one found nowhere and one no search by its bare name would place.
+ * @evidence contracts/testing.md#distinguishing-cases Duplicate inputs and one shared phase contrast with fresh phases after symlink retargeting, file content edits and nearer manifest creation; an absent path and one beneath a regular file against a present file, a link and a dangling link; a dependency found at the first search root against one found farther, one found nowhere and one no search by its bare name would place.
  * @evidence contracts/testing.md#execution-ownership Discovered unit calls the maintained source helpers directly over an owned temporary directory removed in finally; no compiler, Go process or host runs.
  */
 export function test_host_input_observations_deduplicate_within_phase(): void {
@@ -62,7 +63,7 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
     };
 
     verify(
-      "realpathHostInputPaths deduplicates duplicates and shared phase map",
+      "realpathHostInputPaths deduplicates duplicates and a shared phase",
       () => {
         const absent = path.join(root, "absent.txt");
         const underFile = path.join(fileA, "nested.txt");
@@ -70,19 +71,20 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
         fs.symlinkSync(path.join(root, "nowhere"), broken, "file");
         const seen: string[] = [];
         const resolved: string[] = [];
-        const observe = (file: string): string | null => {
-          seen.push(file);
-          return realpathHostInput(file, (existing) => {
-            resolved.push(existing);
-            return fs.realpathSync.native(existing);
-          });
-        };
-        const phase = new Map<string, string | null>();
+        const phase = HostInputObservationPhase.create({
+          lstatSync: ((file: string, options?: fs.StatSyncOptions) => {
+            seen.push(file);
+            return fs.lstatSync(file, options);
+          }) as typeof fs.lstatSync,
+          realpath: (file) => {
+            resolved.push(String(file));
+            return RuntimeFilesystem.hostInputRealpath(file);
+          },
+        });
         assert.deepEqual(
           realpathHostInputPaths(
             [fileA, link, fileA, absent, underFile, broken],
             phase,
-            observe,
           ),
           {
             [fileA]: fileA,
@@ -93,19 +95,30 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
           },
         );
         assert.deepEqual(
-          realpathHostInputPaths([link, fileB, absent, fileA], phase, observe),
+          realpathHostInputPaths([link, fileB, absent, fileA], phase),
           { [link]: fileA, [fileB]: fileB, [absent]: null, [fileA]: fileA },
         );
         assert.deepEqual(
           seen,
-          [fileA, link, absent, underFile, broken, fileB],
-          "each distinct path is observed once in one phase",
+          [fileA, link, absent, broken, fileB],
+          "each distinct path is observed once, and none below a file",
         );
         assert.deepEqual(
           resolved,
           [fileA, link, broken, fileB],
           "a path proven absent is not resolved",
         );
+        resolved.length = 0;
+        assert.deepEqual(
+          [link, absent, underFile, broken].map((file) =>
+            realpathHostInput(file, (existing) => {
+              resolved.push(existing);
+              return fs.realpathSync.native(existing);
+            }),
+          ),
+          [fileA, null, null, null],
+        );
+        assert.deepEqual(resolved, [link, broken]);
 
         // A fresh phase observes the new target and the new file.
         fs.rmSync(link, { force: true });
@@ -119,23 +132,22 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
     );
 
     verify(
-      "hashHostInputPaths deduplicates duplicates and shared phase map",
+      "hashHostInputPaths deduplicates duplicates and a shared phase",
       () => {
         const seen: string[] = [];
-        const phase = new Map<string, string | null>();
-        const first = hashHostInputPaths([fileA, fileA], phase, (file) => {
-          seen.push(path.resolve(file));
-          return hashHostInputPaths([file])[path.resolve(file)]!;
+        const phase = HostInputObservationPhase.create({
+          readFile: (file, noFollow) => {
+            seen.push(String(file));
+            return RuntimeFilesystem.readObservedRegularFile(file, noFollow);
+          },
         });
-        const second = hashHostInputPaths([fileA, fileB], phase, (file) => {
-          seen.push(path.resolve(file));
-          return hashHostInputPaths([file])[path.resolve(file)]!;
-        });
+        const first = hashHostInputPaths([fileA, fileA], phase);
+        const second = hashHostInputPaths([fileA, fileB], phase);
         assert.equal(first[fileA], second[fileA]);
-        assert.equal(
-          seen.length,
-          2,
-          `expected 2 hash observations across 2 distinct files in one phase, got ${seen.length}: ${JSON.stringify(seen)}`,
+        assert.deepEqual(
+          seen,
+          [fileA, fileB],
+          "each distinct file is read once in one phase",
         );
 
         fs.writeFileSync(fileA, "alpha-updated\n");
@@ -303,7 +315,7 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
       const config = path.join(app, "tsconfig.json");
       write(config, {});
       write(manifest(workspace), {
-        dependencies: { near: "1.0.0", events: "1.0.0" },
+        dependencies: { near: "1.0.0", events: "1.0.0", "./beside": "1.0.0" },
         devDependencies: { far: "1.0.0", gone: "1.0.0", near: "2.0.0" },
       });
       write(manifest(workspace, "near"), { name: "near" });
@@ -335,6 +347,8 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
           // Named like a builtin of Node, and searched for all the same.
           manifest(workspace, "events"),
           manifest(root, "events"),
+          // Relative, so Node resolves it from the manifest alone.
+          manifest(path.join(workspace, "beside")),
           manifest(workspace, "gone"),
           manifest(root, "gone"),
         ].sort(),
@@ -344,6 +358,7 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
         dependencyManifests: new Map<string, string | undefined>([
           ["near", manifest(workspace, "near")],
           ["events", undefined],
+          ["./beside", undefined],
           ["far", manifest(root, "far")],
           ["gone", undefined],
         ]),
