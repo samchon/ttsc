@@ -39,8 +39,6 @@ export interface IFakeApi {
 
 /** Everything the service touched during a test, for oracle assertions. */
 export interface IFakeRecord {
-  /** WASM/Go runtime boot calls. A mount retry must not start a second runtime. */
-  boot: number;
   /** Plugin verb invocations, in order (e.g. `transform`, `check`). */
   plugin: ITtscPluginOpts[];
   /** Build invocations, in order. Length 0 proves the build never ran. */
@@ -72,16 +70,14 @@ export const compilePayload = (
 ): string => JSON.stringify({ output, diagnostics });
 
 /**
- * Build the worker service over a fake boot. `boot` counts how many times the
- * service booted; the plugin/build/check handlers default to a benign empty
- * success so a test only has to override the verb it cares about.
+ * Build the worker service over a fake boot. The handlers default to a benign
+ * empty success so a test only has to override the verb it cares about.
  */
 export function makeFakeWorker(
   options: ICreateWorkerCompilerOptions,
   api: IFakeApi,
 ): IFakeWorker {
   const record: IFakeRecord = {
-    boot: 0,
     plugin: [],
     build: [],
     check: [],
@@ -119,10 +115,10 @@ export function makeFakeWorker(
   } as unknown as IBootResult["api"];
 
   const deps: IWorkerCompilerDeps = {
-    bootTtsc: async (_options: IBootTtscOptions): Promise<IBootResult> => {
-      record.boot++;
-      return { api: fakeApi, host };
-    },
+    bootTtsc: async (_options: IBootTtscOptions): Promise<IBootResult> => ({
+      api: fakeApi,
+      host,
+    }),
     parseResult: <T>(result: ITtscResult): T | null => {
       try {
         return JSON.parse(result.result) as T;
