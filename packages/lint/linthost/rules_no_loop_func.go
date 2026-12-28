@@ -34,13 +34,12 @@ type noLoopFuncBinding struct {
 }
 
 type noLoopFuncAnalysis struct {
-  ctx                    *Context
-  declarationIdentifiers map[*shimast.Node]struct{}
-  writeIdentifiers       map[*shimast.Node]struct{}
-  functionReferences     map[*shimast.Node][]noLoopFuncReference
-  writesBySymbol         map[*shimast.Symbol][]noLoopFuncReference
-  bindings               map[*shimast.Symbol]noLoopFuncBinding
-  skippedIIFEs           map[*shimast.Node]struct{}
+  ctx                *Context
+  writeIdentifiers   map[*shimast.Node]struct{}
+  functionReferences map[*shimast.Node][]noLoopFuncReference
+  writesBySymbol     map[*shimast.Symbol][]noLoopFuncReference
+  bindings           map[*shimast.Symbol]noLoopFuncBinding
+  skippedIIFEs       map[*shimast.Node]struct{}
 }
 
 func (noLoopFunc) Name() string           { return "no-loop-func" }
@@ -58,13 +57,12 @@ func (noLoopFunc) Check(ctx *Context, node *shimast.Node) {
   }
 
   analysis := &noLoopFuncAnalysis{
-    ctx:                    ctx,
-    declarationIdentifiers: make(map[*shimast.Node]struct{}),
-    writeIdentifiers:       make(map[*shimast.Node]struct{}),
-    functionReferences:     make(map[*shimast.Node][]noLoopFuncReference),
-    writesBySymbol:         make(map[*shimast.Symbol][]noLoopFuncReference),
-    bindings:               make(map[*shimast.Symbol]noLoopFuncBinding),
-    skippedIIFEs:           make(map[*shimast.Node]struct{}),
+    ctx:                ctx,
+    writeIdentifiers:   make(map[*shimast.Node]struct{}),
+    functionReferences: make(map[*shimast.Node][]noLoopFuncReference),
+    writesBySymbol:     make(map[*shimast.Symbol][]noLoopFuncReference),
+    bindings:           make(map[*shimast.Symbol]noLoopFuncBinding),
+    skippedIIFEs:       make(map[*shimast.Node]struct{}),
   }
   analysis.collectSyntax(node)
   analysis.collectReferences()
@@ -73,12 +71,6 @@ func (noLoopFunc) Check(ctx *Context, node *shimast.Node) {
 
 func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
   walkDescendants(source, func(node *shimast.Node) {
-    if node.Kind != shimast.KindShorthandPropertyAssignment {
-      for _, identifier := range nameIdentifierNodes(node.Name()) {
-        a.declarationIdentifiers[identifier] = struct{}{}
-      }
-    }
-
     for _, identifier := range writeTargetIdentifiers(node) {
       a.writeIdentifiers[identifier] = struct{}{}
     }
@@ -117,7 +109,7 @@ func (a *noLoopFuncAnalysis) collectReferences() {
       }
     }
 
-    if !a.isRuntimeReference(node) {
+    if !isValueReference(node) {
       return
     }
     symbol := canonicalValueSymbol(a.ctx, node)
@@ -135,26 +127,6 @@ func (a *noLoopFuncAnalysis) collectReferences() {
       }
     }
   })
-}
-
-func (a *noLoopFuncAnalysis) isRuntimeReference(node *shimast.Node) bool {
-  if _, declaration := a.declarationIdentifiers[node]; declaration {
-    return false
-  }
-  if shimast.IsPartOfTypeNode(node) || noLoopFuncInsideTypeQuery(node) {
-    return false
-  }
-  if !isValueReferenceIdentifier(node) {
-    return false
-  }
-  parent := node.Parent
-  if parent != nil && parent.Kind == shimast.KindBindingElement {
-    binding := parent.AsBindingElement()
-    if binding != nil && binding.PropertyName == node {
-      return false
-    }
-  }
-  return true
 }
 
 func (a *noLoopFuncAnalysis) checkFunctions() {
@@ -357,18 +329,6 @@ func noLoopFuncTopLoop(loop, excluded *shimast.Node, skippedIIFEs map[*shimast.N
 func noLoopFuncIsEligibleIIFE(function *shimast.Node) bool {
   return isFunctionExpression(function) && !hasAsyncModifier(function) && !isGeneratorFunction(function) &&
     callOfFunction(function) != nil
-}
-
-func noLoopFuncInsideTypeQuery(node *shimast.Node) bool {
-  for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
-    if ancestor.Kind == shimast.KindTypeQuery {
-      return true
-    }
-    if isFunctionLikeKind(ancestor) || ancestor.Kind == shimast.KindSourceFile {
-      return false
-    }
-  }
-  return false
 }
 
 func noLoopFuncReferenceBelongsToFunction(reference, function *shimast.Node) bool {

@@ -215,60 +215,15 @@ func unicornConsistentFunctionScopingIsImplicitArguments(
     shimast.SymbolValueDeclarationOf(symbol) == nil && len(shimast.SymbolDeclarationsOf(symbol)) == 0
 }
 
+// isReference reports whether a name or a private name reads something declared
+// elsewhere. TypeScript's scope manager counts types too: moving a function past
+// a local type alias or namespace breaks the program even though the reference
+// erases at runtime.
 func (analysis *unicornConsistentFunctionScopingAnalysis) isReference(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindPrivateIdentifier:
+  if node.Kind == shimast.KindPrivateIdentifier {
     return !unicornConsistentFunctionScopingIsPrivateDeclaration(node)
-  case shimast.KindIdentifier:
-  default:
-    return false
   }
-  if !unicornConsistentFunctionScopingIsSemanticReferenceIdentifier(node) {
-    return false
-  }
-  if parent := node.Parent; parent != nil && parent.Kind == shimast.KindBindingElement {
-    binding := parent.AsBindingElement()
-    if binding != nil && binding.PropertyName == node {
-      return false
-    }
-  }
-  return true
-}
-
-// TypeScript's scope manager treats type-space dependencies as references too:
-// moving a function past a local type alias or namespace would still break the
-// program even though the reference erases at runtime. The shared value helper
-// already handles qualified-name property slots; only a simple TypeReference's
-// TypeName needs to be admitted explicitly.
-func unicornConsistentFunctionScopingIsSemanticReferenceIdentifier(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil {
-    return node != nil
-  }
-  parent := node.Parent
-  switch parent.Kind {
-  case shimast.KindJsxAttribute,
-    shimast.KindNamedTupleMember,
-    shimast.KindImportAttribute,
-    shimast.KindNamespaceExport,
-    shimast.KindNamespaceExportDeclaration,
-    shimast.KindMetaProperty:
-    if parent.Name() == node {
-      return false
-    }
-  case shimast.KindJsxNamespacedName:
-    return false
-  }
-  if isValueReferenceIdentifier(node) {
-    return true
-  }
-  if parent.Kind != shimast.KindTypeReference {
-    return false
-  }
-  reference := parent.AsTypeReferenceNode()
-  return reference != nil && reference.TypeName == node
+  return node.Kind == shimast.KindIdentifier && isBindingReference(node)
 }
 
 // Checker symbols are the complete declaration oracle. Comparing against

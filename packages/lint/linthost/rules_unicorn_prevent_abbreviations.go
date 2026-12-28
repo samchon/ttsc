@@ -665,7 +665,7 @@ func collectUnicornPreventAbbreviationsOccupiedReferences(
   occupied unicornPreventAbbreviationsOccupiedNames,
 ) {
   for _, node := range identifiers {
-    if !unicornPreventAbbreviationsIsNameReference(node) {
+    if !isBindingReference(node) {
       continue
     }
     symbol := unicornPreventAbbreviationsCanonicalSymbol(ctx, node)
@@ -744,93 +744,6 @@ func unicornPreventAbbreviationsIsFunctionLike(node *shimast.Node) bool {
     return true
   }
   return false
-}
-
-func unicornPreventAbbreviationsIsNameReference(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil {
-    return true
-  }
-  if unicornPreventAbbreviationsIsIntrinsicJSXTagName(node) ||
-    unicornPreventAbbreviationsIsImportTypeQualifier(node) {
-    return false
-  }
-  parent := node.Parent
-  switch parent.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := parent.AsPropertyAccessExpression()
-    return access == nil || access.Name() != node
-  case shimast.KindQualifiedName:
-    name := parent.AsQualifiedName()
-    return name == nil || name.Right != node
-  case shimast.KindPropertyAssignment:
-    assignment := parent.AsPropertyAssignment()
-    return assignment == nil || assignment.Name() != node
-  case shimast.KindBindingElement:
-    element := parent.AsBindingElement()
-    return element == nil || element.PropertyName != node
-  case shimast.KindMethodDeclaration,
-    shimast.KindPropertyDeclaration,
-    shimast.KindGetAccessor,
-    shimast.KindSetAccessor,
-    shimast.KindMethodSignature,
-    shimast.KindPropertySignature,
-    shimast.KindEnumMember:
-    return parent.Name() != node
-  case shimast.KindImportSpecifier:
-    specifier := parent.AsImportSpecifier()
-    return specifier == nil || specifier.PropertyName != node
-  case shimast.KindExportSpecifier:
-    specifier := parent.AsExportSpecifier()
-    if unicornPreventAbbreviationsExportSpecifierHasModuleSource(parent) {
-      return false
-    }
-    return specifier == nil || specifier.Name() != node || specifier.PropertyName == nil
-  case shimast.KindLabeledStatement:
-    statement := parent.AsLabeledStatement()
-    return statement == nil || statement.Label != node
-  case shimast.KindBreakStatement:
-    statement := parent.AsBreakStatement()
-    return statement == nil || statement.Label != node
-  case shimast.KindContinueStatement:
-    statement := parent.AsContinueStatement()
-    return statement == nil || statement.Label != node
-  case shimast.KindJsxAttribute:
-    return parent.Name() != node
-  case shimast.KindNamedTupleMember,
-    shimast.KindImportAttribute,
-    shimast.KindNamespaceExport,
-    shimast.KindNamespaceExportDeclaration,
-    shimast.KindMetaProperty:
-    return parent.Name() != node
-  case shimast.KindJsxNamespacedName:
-    return false
-  }
-  return true
-}
-
-func unicornPreventAbbreviationsIsIntrinsicJSXTagName(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil || !shimscanner.IsIntrinsicJsxName(identifierText(node)) {
-    return false
-  }
-  switch node.Parent.Kind {
-  case shimast.KindJsxOpeningElement,
-    shimast.KindJsxSelfClosingElement,
-    shimast.KindJsxClosingElement:
-    return node.Parent.TagName() == node
-  }
-  return false
-}
-
-func unicornPreventAbbreviationsIsImportTypeQualifier(node *shimast.Node) bool {
-  current := node
-  for current != nil && current.Parent != nil && current.Parent.Kind == shimast.KindQualifiedName {
-    current = current.Parent
-  }
-  if current == nil || current.Parent == nil || current.Parent.Kind != shimast.KindImportType {
-    return false
-  }
-  imported := current.Parent.AsImportTypeNode()
-  return imported != nil && imported.Qualifier == current
 }
 
 func unicornPreventAbbreviationsExportSpecifierHasModuleSource(specifier *shimast.Node) bool {

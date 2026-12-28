@@ -95,7 +95,7 @@ func (noVar) Check(ctx *Context, node *shimast.Node) {
 //     a VALUE before the list's Pos(). A non-reference occurrence of the
 //     same text — a member name (`o.x`), an object-literal key (`{x:1}`), a
 //     statement label (`x:`), or a type reference (`: x`) — binds no value and
-//     must not force a decline; isValueReferenceIdentifier classifies these.
+//     must not force a decline; roles.go classifies these.
 //
 //  3. No block-scope escape. `var` is function/global-scoped while `let` is
 //     block-scoped, so a `var` declared inside a block and read after the
@@ -352,18 +352,11 @@ func hoistedFunctionReadsEarly(names *noVarNames, target string, list *shimast.N
       return true
     }
     for _, use := range names.references[identifierText(function.Name())] {
-      switch use.Parent.Kind {
-      case shimast.KindExportSpecifier:
+      if use.Parent.Kind == shimast.KindExportSpecifier {
         if names.importsCode {
           return true
         }
         continue
-      case shimast.KindShorthandPropertyAssignment:
-      default:
-        // The name of a declaration is no use of it.
-        if use.Parent.Name() == use {
-          continue
-        }
       }
       if runsEarly(use) {
         return true
@@ -423,7 +416,7 @@ type noVarNamesKey struct{}
 type noVarNames struct {
   // bindings counts the positions that introduce each name, not its uses.
   bindings map[string]int
-  // references holds the identifiers in value position by name.
+  // references holds by name the identifiers that read, write or hand on a value.
   references map[string][]*shimast.Node
   // evals holds the direct calls of eval, whatever the name is bound to.
   evals []*shimast.Node
@@ -458,7 +451,7 @@ func noVarNamesOf(ctx *Context) *noVarNames {
     }
   })
   forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
-    if name := identifierText(node); name != "" && isValueReferenceIdentifier(node) {
+    if name := identifierText(node); name != "" && (namesValue(node) || passesValueOn(node)) {
       names.references[name] = append(names.references[name], node)
     }
   })

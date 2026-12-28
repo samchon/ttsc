@@ -2594,7 +2594,7 @@ unused: {
 
 Reject an assignment whose value is immediately overwritten by the very next statement without an intervening read of the same identifier.
 
-The conservative baseline only fires on two syntactically adjacent `x = <expr>;` statements where the left-hand sides are the same bare identifier and the second statement's right-hand side does not reference `x` itself. If that side calls or awaits, `x` must also be a variable of the same function that no nested function uses, outside any `try`.
+The conservative baseline only fires on two syntactically adjacent `x = <expr>;` statements where the left-hand sides are the same bare identifier and the second statement's right-hand side does not reference `x` itself. If that side calls or awaits, `x` must also be a variable of the same function that no nested function or instance field uses, outside any `try`.
 
 Almost always a leftover from refactoring.
 

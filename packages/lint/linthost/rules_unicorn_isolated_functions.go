@@ -483,15 +483,9 @@ func (a *unicornIsolatedFunctionsAnalysis) analyzeFunction(function *shimast.Nod
     roots = append(roots, body)
   }
 
-  declarations := make(map[*shimast.Node]struct{})
   writes := make(map[*shimast.Node]struct{})
   for _, root := range roots {
     walkDescendants(root, func(node *shimast.Node) {
-      if node.Kind != shimast.KindShorthandPropertyAssignment {
-        for _, identifier := range nameIdentifierNodes(node.Name()) {
-          declarations[identifier] = struct{}{}
-        }
-      }
       for _, identifier := range writeTargetIdentifiers(node) {
         writes[identifier] = struct{}{}
       }
@@ -499,13 +493,7 @@ func (a *unicornIsolatedFunctionsAnalysis) analyzeFunction(function *shimast.Nod
   }
   for _, root := range roots {
     walkDescendants(root, func(node *shimast.Node) {
-      if node.Kind != shimast.KindIdentifier {
-        return
-      }
-      if _, declaration := declarations[node]; declaration {
-        return
-      }
-      if !unicornIsolatedFunctionsIsReference(node) {
+      if node.Kind != shimast.KindIdentifier || !unicornIsolatedFunctionsIsReference(node) {
         return
       }
       a.checkReference(function, node, reason, writes)
@@ -521,9 +509,6 @@ func (a *unicornIsolatedFunctionsAnalysis) analyzeFunction(function *shimast.Nod
 // reference or type query mirror upstream's TSTypeReference/TSTypeQuery skip;
 // qualified names below them intentionally stay visible, matching upstream.
 func unicornIsolatedFunctionsIsReference(node *shimast.Node) bool {
-  if !isValueReferenceIdentifier(node) {
-    return false
-  }
   // TypeScript-Go models the `this` at the head of a type-query entity name
   // (`typeof this.foo`) as an identifier named "this"; ESTree models every
   // `this` as a ThisExpression, which is never a scope reference. `this` is
@@ -533,23 +518,11 @@ func unicornIsolatedFunctionsIsReference(node *shimast.Node) bool {
   if identifierText(node) == "this" {
     return false
   }
-  parent := node.Parent
-  if parent == nil {
-    return true
-  }
-  switch parent.Kind {
-  case shimast.KindMetaProperty:
-    // `import.meta` / `new.target` carry no scope reference.
-    return false
+  switch node.Parent.Kind {
   case shimast.KindTypeReference, shimast.KindTypeQuery:
     return false
-  case shimast.KindBindingElement:
-    binding := parent.AsBindingElement()
-    if binding != nil && binding.PropertyName == node {
-      return false
-    }
   }
-  return true
+  return isBindingReference(node)
 }
 
 // checkReference decides one reference the way upstream walks

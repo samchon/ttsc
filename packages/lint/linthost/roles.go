@@ -55,76 +55,33 @@ func isBindingReference(node *shimast.Node) bool {
   case shimast.KindPropertyAccessExpression:
     return parent.Expression() == node
   case shimast.KindQualifiedName:
-    return parent.AsQualifiedName().Left == node
+    return parent.AsQualifiedName().Left == node && holderOfPath(node).Kind != shimast.KindImportType
   case shimast.KindBindingElement:
     return parent.Initializer() == node
   case shimast.KindShorthandPropertyAssignment:
     return true
   case shimast.KindExportSpecifier:
     return parent.Parent.Parent.AsExportDeclaration().ModuleSpecifier == nil && parent.PropertyNameOrName() == node
-  case shimast.KindImportSpecifier, shimast.KindLabeledStatement, shimast.KindBreakStatement, shimast.KindContinueStatement:
+  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
+    // `<div>` names an element of the platform, `<Div>` a component.
+    return parent.TagName() != node || !shimscanner.IsIntrinsicJsxName(identifierText(node))
+  case shimast.KindImportSpecifier, shimast.KindImportType, shimast.KindJsxNamespacedName,
+    shimast.KindLabeledStatement, shimast.KindBreakStatement, shimast.KindContinueStatement:
     return false
   default:
     return parent.Name() != node
   }
 }
 
-// isValueReferenceIdentifier reports whether an Identifier node occupies a
-// value-reference position rather than a non-reference role that merely
-// reuses the same text. A rule that matches identifiers by text alone would
-// otherwise take these positions, which bind no value, for a read:
-//
-//   - the `name` of a property access (`o.x`) or qualified name (`A.x`);
-//   - an object-literal property key (`{ x: 1 }`) or shorthand key;
-//   - a statement label (`x:` / `break x`);
-//   - a type reference (`: x`) whose `TypeName` is the identifier;
-//   - the tag of an intrinsic JSX element (`<x />`).
-//
-// Classification is by the identifier's parent node kind and slot, never
-// by text. Any unrecognized parent is treated as a value reference
-// (safety first: an unclassified position keeps declining).
-func isValueReferenceIdentifier(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return true
+// holderOfPath returns the node that holds the whole path `a.b.c` around a name
+// in it, or the parent of a name that stands alone. The holder tells what the
+// path means: the one of `import("a").b.c` starts at a module.
+func holderOfPath(name *shimast.Node) *shimast.Node {
+  holder := name.Parent
+  for holder.Kind == shimast.KindQualifiedName {
+    holder = holder.Parent
   }
-  switch parent.Kind {
-  case shimast.KindPropertyAccessExpression:
-    // `o.x`: only the object expression is a reference; the member name
-    // is a property, not a binding.
-    access := parent.AsPropertyAccessExpression()
-    return access == nil || access.Name() != node
-  case shimast.KindQualifiedName:
-    // `A.x` in type position: the right side is a property name.
-    qn := parent.AsQualifiedName()
-    return qn == nil || qn.Right != node
-  case shimast.KindPropertyAssignment:
-    // `{ x: target }`: the key is not a reference; the value is.
-    assign := parent.AsPropertyAssignment()
-    return assign == nil || assign.Name() != node
-  // `{ x }`: an object-literal shorthand is a VALUE READ of binding `x`
-  // (object destructuring parses as KindBindingElement and is handled
-  // elsewhere). It falls through to the default `true` so a
-  // use-before-declaration gate sees the forward reference and declines.
-  case shimast.KindLabeledStatement:
-    // `x:` label — a statement label shares no namespace with values.
-    lbl := parent.AsLabeledStatement()
-    return lbl == nil || lbl.Label != node
-  case shimast.KindBreakStatement:
-    brk := parent.AsBreakStatement()
-    return brk == nil || brk.Label != node
-  case shimast.KindContinueStatement:
-    cont := parent.AsContinueStatement()
-    return cont == nil || cont.Label != node
-  case shimast.KindTypeReference:
-    // `: x` — a type reference lives in the type namespace.
-    ref := parent.AsTypeReferenceNode()
-    return ref == nil || ref.TypeName != node
-  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
-    // `<div>` names an element of the platform, `<Div>` a component.
-    return parent.TagName() != node || !shimscanner.IsIntrinsicJsxName(identifierText(node))
-  }
-  return true
+  return holder
 }
 
 // isWrittenReference reports whether an identifier or a member is written rather

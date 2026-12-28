@@ -812,10 +812,9 @@ func namesType(node *shimast.Node) bool {
     if parent.AsQualifiedName().Left != node {
       return false
     }
-    for parent.Kind == shimast.KindQualifiedName {
-      parent = parent.Parent
-    }
-    return parent.Kind != shimast.KindImportEqualsDeclaration
+    // The path of an `import()` type starts at the module, not at a name here.
+    holder := holderOfPath(node).Kind
+    return holder != shimast.KindImportEqualsDeclaration && holder != shimast.KindImportType
   case shimast.KindExpressionWithTypeArguments:
     return isTypeOnlyHeritage(parent)
   }
@@ -847,7 +846,7 @@ func passesValueOn(node *shimast.Node) bool {
   case shimast.KindImportEqualsDeclaration:
     return parent.AsImportEqualsDeclaration().ModuleReference == node
   case shimast.KindQualifiedName:
-    return parent.AsQualifiedName().Left == node
+    return parent.AsQualifiedName().Left == node && holderOfPath(node).Kind == shimast.KindImportEqualsDeclaration
   }
   return false
 }

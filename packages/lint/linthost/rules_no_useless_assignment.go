@@ -41,7 +41,7 @@ func (noUselessAssignment) Check(ctx *Context, node *shimast.Node) {
     }
     // If the second statement's RHS reads the first target, the
     // first write is load-bearing — skip.
-    if assignmentRhsReadsIdent(stmts[i+1], firstName) || otherCodeMayRead(stmts[i+1], firstName) {
+    if assignmentRhsReadsIdent(stmts[i+1], firstName) || otherCodeMayRead(ctx, stmts[i+1], firstName) {
       continue
     }
     ctx.Report(firstAssign, "Assignment to `"+firstName+"` is immediately overwritten without being read.")
@@ -101,7 +101,7 @@ func assignmentRhsReadsIdent(stmt *shimast.Node, name string) bool {
     if found || n == nil {
       return
     }
-    if identifierText(n) == name && isValueReferenceIdentifier(n) {
+    if identifierText(n) == name && namesValue(n) {
       found = true
       return
     }
@@ -116,9 +116,9 @@ func assignmentRhsReadsIdent(stmt *shimast.Node, name string) bool {
 
 // otherCodeMayRead reports whether evaluating the second assignment can run code
 // that reads the first value. Its right side may call or wait. Then the value is
-// free only when the variable belongs to the same function, no nested function
-// names it, and no `try` around the pair can read it after a throw.
-func otherCodeMayRead(stmt *shimast.Node, name string) bool {
+// free only when the variable belongs to the same function, no code inside that
+// runs later names it, and no `try` around the pair can read it after a throw.
+func otherCodeMayRead(ctx *Context, stmt *shimast.Node, name string) bool {
   runs := false
   walkFunctionBody(stmt, func(node *shimast.Node) {
     switch node.Kind {
@@ -142,25 +142,35 @@ func otherCodeMayRead(stmt *shimast.Node, name string) bool {
   if function == nil {
     return true
   }
-  local, captured := false, false
+  scopes := lexicalScopesOf(ctx, stmt)
+  binding := scopes.bindingNamed(stmt, name)
+  if binding == nil || nearestFunction(binding.declaration) != function {
+    return true
+  }
+  switch binding.declaration.Kind {
+  case shimast.KindVariableDeclaration, shimast.KindParameter:
+  default:
+    return true
+  }
+  captured := false
   walkDescendants(function, func(node *shimast.Node) {
-    if captured || identifierText(node) != name || !isValueReferenceIdentifier(node) {
-      return
-    }
-    owner := node.Parent
-    for owner != nil && !isFunctionLikeKind(owner) {
-      owner = owner.Parent
-    }
-    if owner != function {
-      captured = true
-      return
-    }
-    switch node.Parent.Kind {
-    case shimast.KindVariableDeclaration, shimast.KindParameter, shimast.KindBindingElement:
-      local = local || node.Parent.Name() == node
-    }
+    captured = captured || identifierText(node) == name && namesValue(node) &&
+      scopes.bindingOf(node) == binding && runsLater(node, function)
   })
-  return captured || !local
+  return captured
+}
+
+// runsLater reports whether node, which stands in function, belongs to code that
+// another call can run: a nested function, or a field that each instance gets
+// anew. A static field and a static block run where their class stands.
+func runsLater(node, function *shimast.Node) bool {
+  for child, owner := node, node.Parent; owner != function; child, owner = owner, owner.Parent {
+    if isFunctionLikeKind(owner) || owner.Kind == shimast.KindPropertyDeclaration &&
+      owner.Initializer() == child && !hasModifier(owner, shimast.KindStaticKeyword) {
+      return true
+    }
+  }
+  return false
 }
 
 func init() {

@@ -411,5 +411,16 @@
       "typescript/consistent-type-imports on \"import { A } from 'a'; let b: typeof c.A;",
       "promise/no-nesting on \"p.then((x) => q.then((y) => y as typeof z.x));"
     ]
+  },
+  {
+    "issue": 3957,
+    "tests": [
+      "packages/lint/linthost/core_rules_find_every_name_key_and_pair_test.go"
+    ],
+    "failures": [
+      "no-useless-assignment on \"function f() { let x; x = 1; x = g(({ x: y }) => y);",
+      "no-useless-assignment on \"let x; function f() { x = 1; x = g(); { let x; } }\"",
+      "no-useless-assignment on \"function f() { let x; class A { y = x; }"
+    ]
   }
 ]

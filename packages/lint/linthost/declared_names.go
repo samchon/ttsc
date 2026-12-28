@@ -82,22 +82,6 @@ func bindingIdentifierNodes(node *shimast.Node) []*shimast.Node {
   return identifiers
 }
 
-// nameIdentifierNodes returns the identifiers of any name: of a declaration, a
-// member or a key. A computed name holds evaluated expressions and gives none,
-// while the other names are no references to their own spelling.
-func nameIdentifierNodes(name *shimast.Node) []*shimast.Node {
-  if name == nil {
-    return nil
-  }
-  switch name.Kind {
-  case shimast.KindIdentifier:
-    return []*shimast.Node{name}
-  case shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern:
-    return bindingIdentifierNodes(name)
-  }
-  return nil
-}
-
 // moduleExportNameText returns the name that an import or export specifier
 // spells, as `a` or as `"a"`.
 func moduleExportNameText(node *shimast.Node) string {

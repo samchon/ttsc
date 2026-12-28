@@ -46,6 +46,9 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     {"import a from 'e';\na.b = 1;\nexport { a };\n", "import a from 'e';\na.b = 1;\nexport { default as a } from 'e';\n"},
     {"import a from 'e';\nlet b: typeof a;\nexport { a };\n", "import a from 'e';\nlet b: typeof a;\nexport { default as a } from 'e';\n"},
     {"import a from 'e';\n{ const a = 1; b(a); }\nexport { a };\n", "{ const a = 1; b(a); }\nexport { default as a } from 'e';\n"},
+    // The path of an `import()` type starts at its module, not at the import.
+    {"import { a } from 'e';\ntype b = import('f').a;\nexport { a };\n", "type b = import('f').a;\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\ntype b = import('f').a.c;\nexport { a };\n", "type b = import('f').a.c;\nexport { a } from 'e';\n"},
     // Several exports settle in one statement.
     {"import a, { b, c } from 'e';\nexport { a, b as d };\nexport default c;\n", "export { c as default, b as d, default as a } from 'e';\n"},
     {"import a from 'e';\nexport default a;\nexport { a };\n", "export { default, default as a } from 'e';\n"},
