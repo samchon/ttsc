@@ -36,9 +36,10 @@ func TestRulesRefuseOptionsTheyCannotDecode(t *testing.T) {
       `{"ignoreReadBeforeAssign":"a"}`: `"ignoreReadBeforeAssign"`,
     }},
     {"storybook/no-uninstalled-addons", []string{`{"packageJsonLocation":"a.json","ignore":["b"]}`}, map[string]string{`{"packageJsonLocation":1}`: `"packageJsonLocation"`, `{"ignore":"b"}`: `"ignore"`}},
-    {"testing-library/consistent-data-testid", []string{`{"testIdPattern":"^a"}`, `{"testIdPattern":"^a","testIdAttribute":"b"}`, `{"testIdPattern":"^a","testIdAttribute":["b","c"]}`}, map[string]string{
+    {"testing-library/consistent-data-testid", []string{`{"testIdPattern":"^a"}`, `{"testIdPattern":"^a","testIdAttribute":"b"}`, `{"testIdPattern":"^a","testIdAttribute":["b","c"],"customMessage":"d"}`}, map[string]string{
       `{"testIdPattern":"^a","testIdAttribute":1}`:   `"testIdAttribute"`,
       `{"testIdPattern":"^a","testIdAttribute":[1]}`: `"testIdAttribute"`,
+      `{"testIdPattern":"^a","customMessage":1}`:     `"customMessage"`,
     }},
     {"typescript/no-misused-promises", []string{`{"checksConditionals":false,"checksVoidReturn":false}`, `{"checksVoidReturn":{"arguments":false}}`}, map[string]string{
       `{"checksConditionals":"no"}`:             `"checksConditionals"`,

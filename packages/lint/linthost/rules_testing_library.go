@@ -4,7 +4,7 @@ import (
   "cmp"
   "encoding/json"
   "errors"
-  "path/filepath"
+  "path"
   "regexp"
   "slices"
   "strings"
@@ -875,6 +875,7 @@ func (s *testingLibraryState) reportRenderResultNames(ctx *Context) {
 type decodedTestingLibraryConsistentDataTestIDOptions struct {
   testIDPattern string
   attrs         map[string]bool
+  customMessage string
 }
 
 var testingLibraryConsistentDataTestIDOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedTestingLibraryConsistentDataTestIDOptions, error) {
@@ -897,6 +898,7 @@ var testingLibraryConsistentDataTestIDOptionsCache = newRuleOptionsCache(func(ra
   return decodedTestingLibraryConsistentDataTestIDOptions{
     testIDPattern: opts.TestIDPattern,
     attrs:         opts.testIDAttributes(),
+    customMessage: opts.CustomMessage,
   }, nil
 })
 
@@ -910,7 +912,6 @@ func reportInconsistentDataTestIDs(ctx *Context) {
   }
   pattern, compile := decoded.testIDPattern, ctx.compileUserPattern
   if strings.Contains(pattern, "{fileName}") {
-    // A route file such as `[id].tsx` has a name that is itself a pattern.
     fileName := regexp.QuoteMeta(testingLibraryFileName(string(ctx.File.FileName())))
     pattern = strings.ReplaceAll(pattern, "{fileName}", fileName)
     // The cache of the configuration would keep one pattern for each file.
@@ -922,19 +923,22 @@ func reportInconsistentDataTestIDs(ctx *Context) {
   }
   forEachFileNode(ctx, shimast.KindJsxAttribute, func(node *shimast.Node) {
     attr := node.AsJsxAttribute()
-    if !decoded.attrs[identifierText(attr.Name())] || attr.Initializer == nil {
+    name := identifierText(attr.Name())
+    if !decoded.attrs[name] || attr.Initializer == nil {
       return
     }
     value := stringLiteralText(attr.Initializer)
-    if value != "" && !re.MatchString(value) {
-      ctx.Report(node, "`data-testid` value does not match the configured pattern.")
+    if value == "" || re.MatchString(value) {
+      return
     }
+    ctx.Report(node, cmp.Or(decoded.customMessage, "`"+name+"` value \""+value+"\" does not match `"+pattern+"`."))
   })
 }
 
 type testingLibraryConsistentDataTestIDOptions struct {
   TestIDPattern   string          `json:"testIdPattern"`
   TestIDAttribute json.RawMessage `json:"testIdAttribute"`
+  CustomMessage   string          `json:"customMessage"`
 }
 
 func (o testingLibraryConsistentDataTestIDOptions) testIDAttributes() map[string]bool {
@@ -1325,10 +1329,19 @@ func regexLiteralHasGlobalFlag(file *shimast.SourceFile, node *shimast.Node) boo
   return slash >= 0 && strings.Contains(text[slash+1:], "g")
 }
 
+// testingLibraryFileName returns what `{fileName}` stands for: the name of the
+// file without its extensions, or that of its folder for an index file. The name
+// of a route file such as `[id].tsx` is not known before it runs, so it is empty.
 func testingLibraryFileName(fileName string) string {
-  base := filepath.Base(fileName)
+  directory, base := path.Split(fileName)
+  if strings.ContainsAny(base, "[]") {
+    return ""
+  }
   if dot := strings.IndexByte(base, '.'); dot > 0 {
-    return base[:dot]
+    base = base[:dot]
+  }
+  if base == "index" {
+    return path.Base(directory)
   }
   return base
 }

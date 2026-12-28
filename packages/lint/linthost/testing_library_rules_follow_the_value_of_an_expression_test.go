@@ -89,8 +89,9 @@ func TestTestingLibraryRulesFollowTheValueOfAnExpression(t *testing.T) {
     want             []string
   }{
     {"/virtual/Button.tsx", `const a = <p data-testid="Button__x" />; const b = <p data-testid="Bad" />; const c = <p data-testid={"Bad"} />;`, []string{`data-testid="Bad"`}},
-    // The brackets of a route file are text, not a class of characters.
-    {"/virtual/[id].tsx", `const a = <p data-testid="[id]__x" />; const b = <p data-testid="i__x" />;`, []string{`data-testid="i__x"`}},
+    // The brackets of a route file are no class of characters, and nothing knows
+    // the name that takes their place.
+    {"/virtual/[id].tsx", `const a = <p data-testid="__x" />; const b = <p data-testid="i__x" />; const c = <p data-testid="[id]__x" />;`, []string{`data-testid="i__x"`, `data-testid="[id]__x"`}},
   } {
     if got := run("consistent-data-testid", pattern, row.fileName, row.source); !reflect.DeepEqual(got, row.want) {
       t.Errorf("consistent-data-testid on %q in %s reports %q, want %q", row.source, row.fileName, got, row.want)

@@ -214,5 +214,17 @@
       "unicorn/prefer-top-level-await on",
       "unicorn/switch-case-braces on"
     ]
+  },
+  {
+    "issue": 3735,
+    "tests": [
+      "packages/lint/linthost/testing_library_test_ids_follow_the_options_of_upstream_test.go"
+    ],
+    "failures": [
+      "/virtual/main.tsx with",
+      "/virtual/Button/index.tsx with",
+      "/virtual/Button/index.stories.tsx with",
+      "/virtual/Button/[id].tsx with"
+    ]
   }
 ]
