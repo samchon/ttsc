@@ -55,23 +55,15 @@ type typeScriptLoader struct {
   rooted     map[string]*rootedPopulation
 }
 
-func newTypeScriptLoader(
-  root string,
-  program map[string]*artifactInventory,
-  readers ...evidenceInputReader,
-) *typeScriptLoader {
-  return newTypeScriptLoaderWithSources(root, program, nil, readers...)
-}
-
 func newTypeScriptLoaderWithSources(
   root string,
   program map[string]*artifactInventory,
   sources []*shimast.SourceFile,
-  readers ...evidenceInputReader,
+  inputs evidenceInputReader,
 ) *typeScriptLoader {
   return &typeScriptLoader{
     modules:          &loadedModules{},
-    inputs:           inputReader(readers),
+    inputs:           inputs,
     root:             strings.ReplaceAll(root, "\\", "/"),
     rawProgram:       program,
     rawSources:       sources,
@@ -484,8 +476,7 @@ func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
   return physicalTypeScriptPath(candidate, loader.inputs)
 }
 
-func physicalTypeScriptPath(absolute string, readers ...evidenceInputReader) (string, bool) {
-  inputs := inputReader(readers)
+func physicalTypeScriptPath(absolute string, inputs evidenceInputReader) (string, bool) {
   current := filepath.Clean(absolute)
   // A directory link can introduce another link in an already-walked parent.
   // Settle the complete path, with the same finite bound as directory chains.
@@ -506,8 +497,7 @@ func physicalTypeScriptPath(absolute string, readers ...evidenceInputReader) (st
 // An unsaved or deleted file still has an identity. Expand the deepest existing
 // prefix so Windows short names do not reappear when EvalSymlinks cannot read
 // the complete path, then restore the missing suffix without changing its case.
-func expandTypeScriptPath(absolute string, readers ...evidenceInputReader) string {
-  inputs := inputReader(readers)
+func expandTypeScriptPath(absolute string, inputs evidenceInputReader) string {
   probe := absolute
   suffix := []string{}
   for {
@@ -701,8 +691,7 @@ func (loader *typeScriptLoader) locateInstalledPackage(
 // every earlier ending is a return from inside the loop. Refusing it instead
 // would turn a root that works into an error at the boundary, which is what
 // this rule exists to keep from happening in the other direction.
-func resolveLinkedDirectory(directory string, readers ...evidenceInputReader) (string, bool) {
-  inputs := inputReader(readers)
+func resolveLinkedDirectory(directory string, inputs evidenceInputReader) (string, bool) {
   current := directory
   for range 32 {
     info, err := inputs.Lstat(current)

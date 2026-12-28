@@ -13,6 +13,7 @@ import (
   "strings"
   "time"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
@@ -27,9 +28,8 @@ const (
   bridgeAnswersLimit = 64
   // bridgeAnswersAge is how long an answer stays after its last use.
   bridgeAnswersAge = 30 * 24 * time.Hour
-  // bridgeAnswersStaging starts the name of a file that is being written, and
-  // bridgeAnswersStagingAge is the age at which no running writer owns it.
-  bridgeAnswersStaging    = ".staging-"
+  // bridgeAnswersStagingAge is the age at which no running writer owns a staging
+  // file.
   bridgeAnswersStagingAge = time.Hour
 )
 
@@ -179,32 +179,13 @@ func (answers *bridgeAnswers) keep(observed bridgeObservation, outcomes map[stri
     if err != nil {
       return
     }
-    answers.write(answers.file(documents), body)
+    if file := answers.file(documents); atomicfile.Write(file, body) == nil {
+      now := answers.now()
+      _ = os.Chtimes(file, now, now)
+    }
     standing = append(standing, documents)
   }
   answers.prune(standing)
-}
-
-// write replaces one file at once, so no reader meets a part of it.
-func (answers *bridgeAnswers) write(file string, body []byte) {
-  staging, err := os.CreateTemp(answers.directory, bridgeAnswersStaging+"*")
-  if err != nil {
-    return
-  }
-  _, err = staging.Write(body)
-  if closed := staging.Close(); err == nil {
-    err = closed
-  }
-  now := answers.now()
-  if err == nil {
-    err = os.Chtimes(staging.Name(), now, now)
-  }
-  if err == nil {
-    err = os.Rename(staging.Name(), file)
-  }
-  if err != nil {
-    _ = os.Remove(staging.Name())
-  }
 }
 
 // prune removes the answers no launch used for a month, the oldest of this loader
@@ -228,7 +209,7 @@ func (answers *bridgeAnswers) prune(standing []string) {
       continue
     }
     limit := bridgeAnswersAge
-    if strings.HasPrefix(info.Name(), bridgeAnswersStaging) {
+    if strings.HasPrefix(info.Name(), atomicfile.StagingPrefix) {
       limit = bridgeAnswersStagingAge
     }
     if now.Sub(info.ModTime()) >= limit {

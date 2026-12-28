@@ -37,7 +37,7 @@ func TestABridgeTraceTellsTheWholeExchange(t *testing.T) {
     "b.json":          `{"openapi":"3.1.0","paths":{"/b":{"get":{}}}}`,
   })
   answers := map[string]string{
-    "loadPrismaModels": ` {"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma"}) + `","models":[]}],"problems":[]} `,
+    "loadPrismaModels": ` {"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceInputReader{})) + `","models":[]}],"problems":[]} `,
     "loadSwaggerOperations": `{"documents":[{"source":"a.json","digest":"` + swaggerContentDigest(root, "a.json") + `","operations":[]}],` +
       `"problems":[{"source":"b.json","message":"refused","digest":"` + swaggerContentDigest(root, "b.json") + `"}]}`,
   }
@@ -54,7 +54,7 @@ func TestABridgeTraceTellsTheWholeExchange(t *testing.T) {
   for range 2 {
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
     config.bridge, config.memory = bridge, memory
-    if _, problems := loadPrismaInventories(root, config); len(problems) != 0 {
+    if _, problems := loadPrismaInventories(root, config, newPrismaCapture(config.inputs)); len(problems) != 0 {
       t.Fatalf("the schema was refused: %v", problems)
     }
   }

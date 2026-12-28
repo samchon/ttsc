@@ -10,16 +10,6 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-func loadTypeScriptInventories(
-  root string,
-  sources []*shimast.SourceFile,
-  config graphConfig,
-) map[string]*artifactInventory {
-  inventories := map[string]*artifactInventory{}
-  extendTypeScriptInventoriesWithPaths(root, sources, config, inventories, nil, nil, false)
-  return inventories
-}
-
 // extendTypeScriptInventoriesMatched scans only Program files matched by at
 // least one configured TypeScript glob while sharing the caller's path resolver.
 // Unmatched Program files (such as sibling workspace packages or node_modules
@@ -33,18 +23,6 @@ func extendTypeScriptInventoriesMatched(
   governed map[string]bool,
   paths *typeScriptSourcePaths,
 ) {
-  extendTypeScriptInventoriesWithPaths(root, sources, config, inventories, governed, paths, true)
-}
-
-func extendTypeScriptInventoriesWithPaths(
-  root string,
-  sources []*shimast.SourceFile,
-  config graphConfig,
-  inventories map[string]*artifactInventory,
-  governed map[string]bool,
-  paths *typeScriptSourcePaths,
-  filterByGlobs bool,
-) {
   bases := typeScriptMatchBases(config, root, paths)
   if len(bases) == 0 {
     return
@@ -56,18 +34,11 @@ func extendTypeScriptInventoriesWithPaths(
     for _, entry := range bases {
       base := entry.base
       relative, ok := entry.relativeOfFile(file)
-      if !ok || !isTypeScriptPath(relative) {
-        continue
-      }
-      matched := false
-      if filterByGlobs || governed != nil {
-        matched = entry.globs.matches(relative)
-      }
-      if filterByGlobs && !matched {
+      if !ok || !isTypeScriptPath(relative) || !entry.globs.matches(relative) {
         continue
       }
       address := base.addressOf(relative)
-      if governed != nil && matched {
+      if governed != nil {
         governed[address.Key] = true
       }
       if inventories[address.Key] != nil {
@@ -275,7 +246,7 @@ func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
       }
     }
   }
-  resolved, settled := canonicalTypeScriptDirectoryWithSettled(cleaned, paths.inputs)
+  resolved, settled := canonicalTypeScriptDirectory(cleaned, paths.inputs)
   paths.directories[cleaned] = resolved
   if settled {
     paths.settledDirs[cleaned] = true
@@ -313,13 +284,10 @@ func (paths *typeScriptSourcePaths) resolveFile(file *shimast.SourceFile) string
 // does not claim that the bounded resolver followed the entire link chain.
 // A missing directory likewise keeps its existing prefix and missing suffix,
 // which lets an unsaved Program source still match its base.
-func canonicalTypeScriptDirectory(directory string, readers ...evidenceInputReader) string {
-  resolved, _ := canonicalTypeScriptDirectoryWithSettled(directory, readers...)
-  return resolved
-}
-
-func canonicalTypeScriptDirectoryWithSettled(directory string, readers ...evidenceInputReader) (string, bool) {
-  inputs := inputReader(readers)
+//
+// The second answer reports that the directory exists and that both resolvers
+// followed it to its end.
+func canonicalTypeScriptDirectory(directory string, inputs evidenceInputReader) (string, bool) {
   current := filepath.Clean(filepath.FromSlash(directory))
   missing := []string{}
   for {
@@ -426,18 +394,6 @@ func containedProjectPath(root string, absolute string) (string, bool) {
     }
   }
   return relative, true
-}
-
-func scanTypeScriptInventory(
-  path string,
-  file *shimast.SourceFile,
-) *artifactInventory {
-  return scanTypeScriptInventoryAt(artifactAddress{
-    Base:     populationBase{Default: true},
-    Relative: path,
-    Display:  path,
-    Key:      path,
-  }, file)
 }
 
 func scanTypeScriptInventoryAt(
@@ -1744,37 +1700,25 @@ func collectTypeScriptDeclarations(
       semanticHostIDs = append(semanticHostIDs, semanticHostID)
     }
     sort.Strings(semanticHostIDs)
+    carrier := tagCarrier{
+      Type:             artifactTypeScript,
+      Address:          address,
+      Path:             location,
+      Line:             baseLine,
+      HostID:           hostID,
+      SemanticHostIDs:  semanticHostIDs,
+      Hosts:            entry.hosts,
+      ExclusionCarrier: len(entry.hosts) != 0,
+    }
     for _, parsed := range parseDeclarations(comment) {
       sequence++
-      inventory.Declarations = append(inventory.Declarations, &evidenceDeclaration{
-        ID:               "typescript:" + address + ":" + decimal(baseLine+parsed.LineOffset) + ":" + decimal(sequence),
-        HostID:           hostID,
-        SemanticHostIDs:  semanticHostIDs,
-        Type:             artifactTypeScript,
-        Tag:              parsed.Tag,
-        Target:           parsed.Target,
-        Reason:           parsed.Reason,
-        Hosts:            entry.hosts,
-        ExclusionCarrier: len(entry.hosts) != 0,
-        Path:             location,
-        Line:             baseLine + parsed.LineOffset,
-        Sequence:         sequence,
-      })
+      inventory.Declarations = append(inventory.Declarations, carrier.declaration(parsed, sequence))
     }
     // Reviews are read from the same block by a separate pass into a separate
     // slice. Sharing the declaration loop would put a review one field away
     // from every acknowledgement map in evaluation.
-    for _, review := range parseReviews(comment) {
-      inventory.Reviews = append(inventory.Reviews, &evidenceReview{
-        SemanticHostIDs: semanticHostIDs,
-        Reviews:         review.Reviews,
-        Type:            artifactTypeScript,
-        Target:          review.Target,
-        Fingerprint:     review.Fingerprint,
-        Description:     review.Description,
-        Path:            location,
-        Line:            baseLine + review.LineOffset,
-      })
+    for _, parsed := range parseReviews(comment) {
+      inventory.Reviews = append(inventory.Reviews, carrier.review(parsed))
     }
   }
   for _, unit := range inventory.Units {

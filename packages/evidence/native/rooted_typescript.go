@@ -34,10 +34,7 @@ func materializeRootedTypeScriptReference(claim claimSpec, reference referenceSp
     problems = append(problems, context+" could not list TypeScript root '"+populationRootLabel(base)+"': "+causeText(rooted.listing)+". Restore filesystem access before evaluating coverage.")
   }
   state.Paths = rooted.paths
-  population := materializeEntryUnits(rooted.loader, state.Paths, reference.Symbols)
-  state.Units, state.Hidden, state.Entries = population.Units, population.Hidden, population.Entries
-  state.Code = population.Code
-  applyTraversedScopes(&state, population.Reached)
+  state.fill(materializeEntryUnits(rooted.loader, state.Paths, reference.Symbols))
   failed := []string{}
   for module := range rooted.loader.failures {
     failed = append(failed, module)

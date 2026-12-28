@@ -201,8 +201,7 @@ func splitPackageSpecifier(specifier string) (string, string) {
 // readPackageManifest decodes an installed package's manifest as Node and
 // TypeScript read it, a leading byte order mark included, or returns nil when
 // it is absent or malformed.
-func readPackageManifest(root string, relative string, readers ...evidenceInputReader) map[string]json.RawMessage {
-  inputs := inputReader(readers)
+func readPackageManifest(root string, relative string, inputs evidenceInputReader) map[string]json.RawMessage {
   content, err := inputs.ReadFile(path.Join(strings.ReplaceAll(root, "\\", "/"), relative))
   if err != nil {
     return nil

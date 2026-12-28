@@ -90,11 +90,10 @@ func TestABlockedAnswerStoreKeepsNothingAndLeavesNothing(t *testing.T) {
         t.Errorf("the store holds %v, err=%v", entries, err)
       }
 
-      // A store removed between two steps is not made again.
+      // A store removed after the write is not made again.
       if err := os.RemoveAll(answers.directory); err != nil {
         t.Fatal(err)
       }
-      answers.write(answers.file("documents"), []byte("{}"))
       answers.prune(nil)
       if _, err := os.Lstat(answers.directory); !os.IsNotExist(err) {
         t.Errorf("the removed store came back: %v", err)

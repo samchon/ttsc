@@ -28,7 +28,7 @@ import (
  */
 func TestARealDirectoryResolvesToTheDirectoryItIs(t *testing.T) {
   directory := t.TempDir()
-  resolved, ok := resolveLinkedPath(directory)
+  resolved, ok := resolveLinkedPath(directory, evidenceInputReader{})
   if !ok {
     t.Fatalf("resolving '%s' must settle", directory)
   }

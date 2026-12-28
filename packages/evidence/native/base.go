@@ -563,8 +563,7 @@ func resolvedBaseDirectory(base populationBase) (string, bool) {
 // onto it would produce a path the filesystem opens and every string
 // comparison misses, which is the same silent failure as an unresolved leaf, one component
 // further up.
-func resolveLinkedPath(absolute string, readers ...evidenceInputReader) (string, bool) {
-  inputs := inputReader(readers)
+func resolveLinkedPath(absolute string, inputs evidenceInputReader) (string, bool) {
   volume := filepath.VolumeName(absolute)
   rest := absolute[len(volume):]
   current := volume + string(filepath.Separator)
@@ -760,32 +759,43 @@ func normalizeRootPath(value string) (string, string) {
   if strings.TrimSpace(value) != value {
     return "", "the root must not have leading or trailing whitespace."
   }
-  normalized := strings.ReplaceAll(value, "\\", "/")
-  if strings.ContainsAny(normalized, "*?") {
+  if strings.ContainsAny(value, "*?") {
     return "", "'" + value + "' is a glob; a root names one directory, and the patterns that select files inside it belong in 'files'."
   }
-  if hasWindowsDrivePrefix(normalized) && !strings.HasPrefix(normalized[2:], "/") {
+  if isDriveRelative(value) {
     return "", "'" + value + "' is drive-relative, so it resolves against whatever directory that drive currently sits on rather than against a stable base. Write the full path."
   }
-  // A UNC share is cleaned by hand because `path.Clean` collapses its leading
-  // `//` into one slash, which turns `//server/share` into an absolute path on
-  // the local volume — a different location that still looks like the one that
-  // was written.
-  if strings.HasPrefix(normalized, "//") {
-    normalized = "//" + strings.TrimPrefix(path.Clean(normalized), "/")
-  } else {
-    normalized = path.Clean(normalized)
-  }
+  normalized := cleanDeclaredPath(value)
   if normalized == "." {
     return "", ""
   }
-  // `path.Clean` reads a drive prefix as an ordinary segment and strips the
-  // separator behind it, so `C:/` becomes `C:` — which the Windows path API
-  // then calls relative and resolves against the project. The separator is
-  // restored rather than the clean skipped, because a drive root is the one
-  // directory whose separator is part of its identity.
-  if len(normalized) == 2 && hasWindowsDrivePrefix(normalized) {
-    return normalized + "/", ""
-  }
   return normalized, ""
+}
+
+// isDriveRelative reports whether a path as its author wrote it names a Windows
+// drive without its root.
+func isDriveRelative(value string) bool {
+  return hasWindowsDrivePrefix(value) && (len(value) == 2 || value[2] != '/' && value[2] != '\\')
+}
+
+// cleanDeclaredPath gives a path as its author wrote it its one spelling: forward
+// slashes and no redundant segment. It keeps the two prefixes that `path.Clean`
+// does not know.
+//
+// The leading `//` of a UNC share collapses into one slash there, which turns
+// `//server/share` into an absolute path on the local volume, a different
+// location that still looks like the one that was written. A drive prefix is an
+// ordinary segment there, so `C:/` loses the separator behind it and becomes
+// `C:`, which the Windows path API calls relative and resolves against the
+// project.
+func cleanDeclaredPath(value string) string {
+  normalized := strings.ReplaceAll(value, "\\", "/")
+  cleaned := path.Clean(normalized)
+  if strings.HasPrefix(normalized, "//") {
+    return "/" + cleaned
+  }
+  if len(cleaned) == 2 && hasWindowsDrivePrefix(cleaned) {
+    return cleaned + "/"
+  }
+  return cleaned
 }

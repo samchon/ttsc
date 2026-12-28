@@ -139,7 +139,7 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     if populationIsHealthy(complete, base, matchingInventoryPaths(complete, base, config.Claims[0].Files)) || reader.reads[filepath.Join(private, "hidden.md")] != 0 {
       t.Fatal("new selection erased a failed directory observation")
     }
-    refreshed, refreshProblems := loadMarkdownInventories(root, config)
+    refreshed, refreshProblems := loadMarkdownInventories(root, config, &markdownCapture{})
     assertNoProblems(t, refreshProblems)
     if !populationIsHealthy(refreshed, base, matchingInventoryPaths(refreshed, base, config.Claims[0].Files)) || reader.reads[filepath.Join(private, "hidden.md")] != 1 {
       t.Fatal("fresh capture did not observe repaired directory")
@@ -169,7 +169,7 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     if len(problems) != 1 || problems[0].Severity != rule.SeverityError {
       t.Fatalf("absent failure lost reference severity: %v", problems)
     }
-    refreshed, refreshProblems := loadMarkdownInventories(root, config)
+    refreshed, refreshProblems := loadMarkdownInventories(root, config, &markdownCapture{})
     assertNoProblems(t, refreshProblems)
     if !populationIsHealthy(refreshed, config.Claims[0].Base, nil) {
       t.Fatal("fresh capture retained an earlier failed directory")
@@ -189,7 +189,7 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     if len(complete) != 2 || complete["docs/gone.md"] == nil || complete["docs/gone.md"] != first["docs/gone.md"] {
       t.Fatalf("a consumed file left the snapshot: %v", complete)
     }
-    refreshed, refreshProblems := loadMarkdownInventories(root, config)
+    refreshed, refreshProblems := loadMarkdownInventories(root, config, &markdownCapture{})
     assertNoProblems(t, refreshProblems)
     if len(refreshed) != 1 || refreshed["docs/public.md"] == nil {
       t.Fatalf("a fresh capture kept a file that is gone: %v", refreshed)

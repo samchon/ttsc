@@ -52,8 +52,8 @@ func TestAPathThatNoFolderResolvesKeepsItsSpelling(t *testing.T) {
   }
 
   lost := filepath.ToSlash(filepath.Join(project.root, "lost"))
-  if got := canonicalTypeScriptDirectory(lost, evidenceInputReader{host: memoryInputs{}}); got != lost {
-    t.Errorf("%q without an ancestor became %q", lost, got)
+  if got, settled := canonicalTypeScriptDirectory(lost, evidenceInputReader{host: memoryInputs{}}); got != lost || settled {
+    t.Errorf("%q without an ancestor became %q, settled %t", lost, got, settled)
   }
   linked := linkedInputs{memoryInputs: project.inputs, links: map[string]string{}, kernel: linkKernels[0]}
   linked.chain(project.root, filepath.Join(project.root, "api"), 35)
@@ -68,8 +68,8 @@ func TestAPathThatNoFolderResolvesKeepsItsSpelling(t *testing.T) {
     {map[string]string{parent: alias}, filepath.Join(alias, filepath.Base(project.root), "hop34")},
   } {
     inputs := evidenceInputReader{host: aliasedInputs{linkedInputs: linked, aliases: c.aliases}}
-    if got := canonicalTypeScriptDirectory(behind, inputs); got != filepath.ToSlash(c.want) {
-      t.Errorf("with aliases %v, %q became %q, want %q", c.aliases, behind, got, c.want)
+    if got, settled := canonicalTypeScriptDirectory(behind, inputs); got != filepath.ToSlash(c.want) || settled {
+      t.Errorf("with aliases %v, %q became %q, settled %t; want %q", c.aliases, behind, got, settled, c.want)
     }
   }
 }

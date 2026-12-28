@@ -42,7 +42,7 @@ func TestRootedPrismaPopulationsCollectAcrossBasesWithoutDuplicating(t *testing.
       {"type":"prisma","root":"prisma","files":["**/*.prisma"]}
     ]
   }]}`)
-  addresses, problems := configuredPrismaAddresses(config)
+  addresses, _, problems := configuredPrismaAddresses(config, newPrismaCapture(config.inputs))
   if len(problems) != 0 {
     t.Fatalf("configured roots must be readable, got %v", problems)
   }

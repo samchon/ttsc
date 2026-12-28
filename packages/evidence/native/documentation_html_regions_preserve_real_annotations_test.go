@@ -42,7 +42,7 @@ func TestDocumentationHTMLRegionsPreserveRealAnnotations(t *testing.T) {
     "When a <b fails.\n", "`before` a <b\n", "When a < b </ c.\n",
     "<!--\n" + hidden + "\n-->\n", "<!-- one --> <!-- two -->\n", "<!-->\n", "<!--->\n",
     "`<!--`\n", "``<!-- ` literal``\n", "`literal\n<!--\nend`\n",
-    "<span title=\"<!--\">literal</span>\n", "\\<!--\n", "~~~text\n<!--\n~~~\n",
+    "<span title=\"<!--\">literal</span>\n", "<Box show={`>`} title=\"<!--\" />\n", "\\<!--\n", "~~~text\n<!--\n~~~\n",
     "`<!-- literal\\` more prose\n",
     "`before\n~~~text\n@evidence wrong.md Hidden.\n~~~\nend`\n",
     "<span title=\"text\n<!--\n\">literal</span>\n",

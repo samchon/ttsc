@@ -116,12 +116,6 @@ func (cache *typeScriptInventoryCache) bucketLocked(project string) *typeScriptP
   })
 }
 
-// beginCycle retires the default project bucket's previous generation and
-// starts a new live one.
-func (cache *typeScriptInventoryCache) beginCycle() {
-  cache.beginProjectCycle("")
-}
-
 // beginProjectCycle retires only the named project's previous generation and
 // starts a new live one, leaving every sibling project's cache intact.
 func (cache *typeScriptInventoryCache) beginProjectCycle(project string) {
@@ -130,16 +124,6 @@ func (cache *typeScriptInventoryCache) beginProjectCycle(project string) {
   bucket := cache.bucketLocked(project)
   bucket.previous = bucket.live
   bucket.live = newTypeScriptGeneration()
-}
-
-// scan returns the inventory of one parsed source in the default bucket,
-// scanning it only when this exact source has not been scanned under this
-// address recently.
-func (cache *typeScriptInventoryCache) scan(
-  address artifactAddress,
-  file *shimast.SourceFile,
-) *artifactInventory {
-  return cache.scanForProject("", address, file)
 }
 
 // scanForProject returns the inventory of one parsed source within a project's

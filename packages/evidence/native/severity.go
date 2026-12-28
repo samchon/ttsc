@@ -14,7 +14,7 @@ func decodeGraphSeverity(raw json.RawMessage, path string) (*rule.Severity, []st
   var severity rule.Severity
   var value any
   if err := json.Unmarshal(raw, &value); err != nil {
-    return nil, []string{"Invalid evidence/graph configuration at " + path + ": expected a lint severity value."}
+    return nil, []string{configurationProblem(graphRuleName, path, "expected a lint severity value.")}
   }
   switch value {
   case "off", float64(0):
@@ -24,7 +24,7 @@ func decodeGraphSeverity(raw json.RawMessage, path string) (*rule.Severity, []st
   case "error", float64(2):
     severity = rule.SeverityError
   default:
-    return nil, []string{"Invalid evidence/graph configuration at " + path + ": expected 'off', 'warning', 'warn', 'error', 0, 1, or 2; omit severity or use undefined to inherit the enclosing level."}
+    return nil, []string{configurationProblem(graphRuleName, path, "expected 'off', 'warning', 'warn', 'error', 0, 1, or 2; omit severity or use undefined to inherit the enclosing level.")}
   }
   return &severity, nil
 }

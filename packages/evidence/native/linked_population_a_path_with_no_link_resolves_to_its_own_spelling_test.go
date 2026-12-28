@@ -54,7 +54,7 @@ func TestAPathWithNoLinkResolvesToItsOwnSpelling(t *testing.T) {
     )
   }
   for _, shape := range shapes {
-    resolved, ok := resolveLinkedPath(shape)
+    resolved, ok := resolveLinkedPath(shape, evidenceInputReader{})
     if !ok {
       t.Fatalf("resolving '%s' must settle when no link is on it", shape)
     }

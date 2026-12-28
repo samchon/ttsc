@@ -88,11 +88,11 @@ const swaggerDocumentLimit = 16 * 1024 * 1024
 // An HTTP(S) source gets neither answer. A URL has no validator without a
 // fetch, and the fetch is most of what the normalizer costs, so a remote
 // document cannot be shown unchanged without paying the price of finding out.
-func readSwaggerSource(root string, source string, readers ...evidenceInputReader) (digest string, refusal string) {
+func readSwaggerSource(root string, source string, inputs evidenceInputReader) (digest string, refusal string) {
   if isRemoteSwaggerSource(source) {
     return "", ""
   }
-  content, err := inputReader(readers).ReadFile(swaggerSourcePath(root, source))
+  content, err := inputs.ReadFile(swaggerSourcePath(root, source))
   switch {
   case err != nil:
     return "", err.Error()
@@ -102,11 +102,6 @@ func readSwaggerSource(root string, source string, readers ...evidenceInputReade
     return "", "the document is not valid UTF-8"
   }
   return swaggerDigestOf(content), ""
-}
-
-func swaggerContentDigest(root string, source string, readers ...evidenceInputReader) string {
-  digest, _ := readSwaggerSource(root, source, readers...)
-  return digest
 }
 
 func swaggerDigestOf(content []byte) string {

@@ -44,7 +44,7 @@ func TestTypeScriptInventoryExcludesJavaScriptProgramFiles(t *testing.T) {
       parse("api.js", shimcore.ScriptKindJS),
     },
     anchoredGraph(root, graphConfig{Claims: []claimSpec{{
-      Type: artifactTypeScript,
+      Type: artifactTypeScript, Files: mustGlobSet(t, []string{"**/*"}),
     }}}),
   )
   if inventories["api.ts"] == nil {

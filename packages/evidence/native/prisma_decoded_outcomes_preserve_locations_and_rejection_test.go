@@ -33,7 +33,7 @@ func TestPrismaDecodedOutcomesPreserveLocationsAndRejection(t *testing.T) {
       inventory := &artifactInventory{Path: "prisma/schema.prisma", Type: artifactPrisma}
       inventories := map[string]*artifactInventory{"prisma/schema.prisma": inventory}
       set := prismaSourceSet{Sources: []string{"prisma/schema.prisma"}, Spellings: map[string][]string{"prisma/schema.prisma": {"prisma/schema.prisma"}}}
-      problems := prismaUnitsFromOutcome(project.root, set, inventories, outcome, config)
+      problems := prismaUnitsFromOutcome(project.root, set, inventories, outcome, config, newPrismaCapture(config.inputs))
       if name == "rejected" {
         assertReported(t, problems, "The authored schema was rejected.")
         if len(inventory.Units) != 0 || !inventory.LoadFailed || len(inventory.Problems) == 0 {

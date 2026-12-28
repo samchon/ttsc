@@ -138,7 +138,7 @@ func documentationRegions(body string, slashDecoration bool) []documentationRegi
   mates := documentationCodeMates(content)
   result := make([]documentationRegionLine, len(lines))
   fence := commentFence{}
-  html := false
+  htmlEnd := 0
   codeEnd := 0
   tagEnd := 0
   offset := 0
@@ -149,7 +149,7 @@ func documentationRegions(body string, slashDecoration bool) []documentationRegi
     if relative >= 0 && relative <= 3 {
       delimiter = strings.Repeat(" ", relative) + line[cursor:]
     }
-    if !html && fence.consume(delimiter) {
+    if htmlEnd <= offset && fence.consume(delimiter) {
       result[index].fence = true
       codeEnd, tagEnd = 0, 0
       offset += len(line) + 1
@@ -157,12 +157,8 @@ func documentationRegions(body string, slashDecoration bool) []documentationRegi
     }
     masked := []byte(line)
     for at := 0; at < len(line); {
-      if html {
-        end := len(line)
-        if closing := strings.Index(line[at:], "-->"); closing >= 0 {
-          end = at + closing + 3
-          html = false
-        }
+      if htmlEnd > offset+at {
+        end := min(len(line), htmlEnd-offset)
         for position := at; position < end; position++ {
           masked[position] = ' '
         }
@@ -184,21 +180,7 @@ func documentationRegions(body string, slashDecoration bool) []documentationRegi
           continue
         }
         if strings.HasPrefix(line[at:], "<!--") {
-          html = true
-          // Empty HTML comments may close with an overlapping final dash.
-          if strings.HasPrefix(line[at:], "<!-->") {
-            for position := at; position < at+5; position++ {
-              masked[position] = ' '
-            }
-            at += 5
-            html = false
-          } else if strings.HasPrefix(line[at:], "<!--->") {
-            for position := at; position < at+6; position++ {
-              masked[position] = ' '
-            }
-            at += 6
-            html = false
-          }
+          htmlEnd, _ = markdownCommentEnd(content, offset+at)
           continue
         }
         if line[at] == '<' {
@@ -259,20 +241,8 @@ func documentationTagEnd(line string, start int) int {
   if cursor >= len(line) || !((line[cursor] >= 'a' && line[cursor] <= 'z') || (line[cursor] >= 'A' && line[cursor] <= 'Z')) {
     return start
   }
-  quote := byte(0)
-  for cursor++; cursor < len(line); cursor++ {
-    char := line[cursor]
-    if quote != 0 {
-      if char == quote {
-        quote = 0
-      }
-    } else if char == '\'' || char == '"' {
-      quote = char
-    } else if char == '>' {
-      return cursor + 1
-    } else if char == '<' {
-      return start
-    }
+  if end, closed := markdownTagEnd(line, cursor+1); closed {
+    return end
   }
   return start
 }

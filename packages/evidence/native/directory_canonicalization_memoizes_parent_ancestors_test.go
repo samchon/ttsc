@@ -79,7 +79,7 @@ func TestDirectoryCanonicalizationMemoizesParentAncestors(t *testing.T) {
 
   for _, dir := range []string{siblingA, siblingB, siblingC, missing} {
     got := paths.resolveDirectory(dir)
-    want := canonicalTypeScriptDirectory(dir, evidenceInputReader{})
+    want, _ := canonicalTypeScriptDirectory(dir, evidenceInputReader{})
     if got != want {
       t.Fatalf("resolveDirectory(%q) = %q, want %q", dir, got, want)
     }
@@ -97,7 +97,7 @@ func TestDirectoryCanonicalizationMemoizesParentAncestors(t *testing.T) {
   link := filepath.Join(root, "linked-alpha")
   if err := os.Symlink(siblingA, link); err == nil {
     got := paths.resolveDirectory(link)
-    want := canonicalTypeScriptDirectory(link, evidenceInputReader{})
+    want, _ := canonicalTypeScriptDirectory(link, evidenceInputReader{})
     if got != want {
       t.Fatalf("resolveDirectory(%q) = %q, want %q", link, got, want)
     }
@@ -106,7 +106,7 @@ func TestDirectoryCanonicalizationMemoizesParentAncestors(t *testing.T) {
   broken := filepath.Join(shared, "broken-link")
   if err := os.Symlink(filepath.Join(root, "nonexistent-target"), broken); err == nil {
     got := paths.resolveDirectory(broken)
-    want := canonicalTypeScriptDirectory(broken, evidenceInputReader{})
+    want, _ := canonicalTypeScriptDirectory(broken, evidenceInputReader{})
     if got != want {
       t.Fatalf("resolveDirectory(%q) = %q, want %q", broken, got, want)
     }

@@ -58,7 +58,7 @@ func TestEvidenceBridge(t *testing.T) {
     if kind == "prisma" {
       config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
       config.bridge, config.memory = bridge, memory
-      inventories, problems := loadPrismaInventories(root, config)
+      inventories, problems := loadPrismaInventories(root, config, newPrismaCapture(config.inputs))
       return inventories, problemMessages(problems)
     }
     config := swaggerCacheConfig(t, "a.json", "b.json")
@@ -75,7 +75,7 @@ func TestEvidenceBridge(t *testing.T) {
       kind:    "prisma",
       loader:  "loadPrismaModels",
       request: `{"root":` + string(quoted) + `,"sets":[{"id":"schema","files":["prisma/a.prisma","prisma/b.prisma"]}]}`,
-      answer:  `{"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma", "prisma/b.prisma"}) + `","models":[]}],"problems":[]}`,
+      answer:  `{"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma", "prisma/b.prisma"}, newPrismaCapture(evidenceInputReader{})) + `","models":[]}],"problems":[]}`,
       prefix:  "Evidence graph could not run its Prisma schema loader: ",
       suffix:  ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm.",
       bridge:  prismaBridge,
@@ -184,7 +184,7 @@ func TestEvidenceBridge(t *testing.T) {
   // Zero edges cannot be asked: neither loader may reach one.
   markdown := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"markdown","files":["docs/**/*.md"],"symbol":"h2"}}]}`)
   markdown.bridge = evidenceBridgeEdge{}
-  prisma, prismaProblems := loadPrismaInventories(root, markdown)
+  prisma, prismaProblems := loadPrismaInventories(root, markdown, newPrismaCapture(markdown.inputs))
   swagger, swaggerProblems := loadSwaggerInventories(root, markdown)
   if len(prisma)+len(swagger)+len(prismaProblems)+len(swaggerProblems) != 0 {
     t.Errorf("a graph of Markdown alone: %v %v %v %v", prisma, swagger, prismaProblems, swaggerProblems)

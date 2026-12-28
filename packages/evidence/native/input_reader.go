@@ -65,15 +65,6 @@ func (r evidenceInputReader) Unavailable() {
   }
 }
 
-// inputReader preserves optional variadic-call compatibility: only the first
-// supplied reader belongs to this operation, otherwise native calls remain.
-func inputReader(readers []evidenceInputReader) evidenceInputReader {
-  if len(readers) != 0 {
-    return readers[0]
-  }
-  return evidenceInputReader{}
-}
-
 // EvalSymlinks preserves native resolution and returned spelling; observation
 // coordinates and unresolved-proof refusal belong to the supplied host.
 func (r evidenceInputReader) EvalSymlinks(name string) (string, error) {

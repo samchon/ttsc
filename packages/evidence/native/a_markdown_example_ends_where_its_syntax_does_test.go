@@ -27,7 +27,9 @@ func TestAMarkdownExampleEndsWhereItsSyntaxDoes(t *testing.T) {
     want int
   }{
     {"<a href='>'>b", 12},
+    {"<a b={`>`}>c", 11},
     {"<a <b>", 0},
+    {"<pre <b>", 0},
     {"<a href", 0},
     {"<pre>x</pre>y", 12},
     {"<pre>x", 6},
@@ -38,16 +40,18 @@ func TestAMarkdownExampleEndsWhereItsSyntaxDoes(t *testing.T) {
     }
   }
   for _, c := range []struct {
-    text string
-    want int
+    text   string
+    want   int
+    closed bool
   }{
-    {"<!--> text", 5},
-    {"<!---> text", 6},
-    {"<!-- a --> text", 10},
-    {"<!-- a", 6},
+    {"<!--> text", 5, true},
+    {"<!---> text", 6, true},
+    {"<!-- a --> text", 10, true},
+    {"<!-- a -->", 10, true},
+    {"<!-- a", 6, false},
   } {
-    if got := markdownCommentEnd(c.text, 0); got != c.want {
-      t.Errorf("%q ends at %d, want %d", c.text, got, c.want)
+    if got, closed := markdownCommentEnd(c.text, 0); got != c.want || closed != c.closed {
+      t.Errorf("%q ends at %d and closes %t, want %d and %t", c.text, got, closed, c.want, c.closed)
     }
   }
 

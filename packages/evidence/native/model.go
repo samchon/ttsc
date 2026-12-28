@@ -339,6 +339,57 @@ func (declaration *evidenceDeclaration) valid() bool {
   return declaration.Target != "" && declaration.Reason != ""
 }
 
+// tagCarrier is one documentation text that may carry tags: where it opens and
+// what it is written on. Every artifact kind binds what the grammar parsed to its
+// host here, so no kind can leave out a field that the others record.
+type tagCarrier struct {
+  Type artifactKind
+  // Address names the artifact inside a declaration ID, and Path inside a
+  // diagnostic.
+  Address string
+  Path    string
+  // Line is the line on which the text opens.
+  Line             int
+  HostID           string
+  SemanticHostIDs  []string
+  Hosts            symbolSet
+  ExclusionCarrier bool
+}
+
+// declaration binds one parsed acknowledgement. sequence counts those of the
+// artifact, so two on one line stay two identities.
+func (carrier tagCarrier) declaration(parsed parsedDeclaration, sequence int) *evidenceDeclaration {
+  line := carrier.Line + parsed.LineOffset
+  return &evidenceDeclaration{
+    ID:               string(carrier.Type) + ":" + carrier.Address + ":" + decimal(line) + ":" + decimal(sequence),
+    HostID:           carrier.HostID,
+    SemanticHostIDs:  carrier.SemanticHostIDs,
+    Type:             carrier.Type,
+    Tag:              parsed.Tag,
+    Target:           parsed.Target,
+    Reason:           parsed.Reason,
+    Hosts:            carrier.Hosts,
+    ExclusionCarrier: carrier.ExclusionCarrier,
+    Path:             carrier.Path,
+    Line:             line,
+    Sequence:         sequence,
+  }
+}
+
+// review binds one parsed verification statement.
+func (carrier tagCarrier) review(parsed parsedReview) *evidenceReview {
+  return &evidenceReview{
+    SemanticHostIDs: carrier.SemanticHostIDs,
+    Reviews:         parsed.Reviews,
+    Type:            carrier.Type,
+    Target:          parsed.Target,
+    Fingerprint:     parsed.Fingerprint,
+    Description:     parsed.Description,
+    Path:            carrier.Path,
+    Line:            carrier.Line + parsed.LineOffset,
+  }
+}
+
 type artifactInventory struct {
   // Source supplies declaration diagnostics and the active editor snapshot.
   Source *shimast.SourceFile

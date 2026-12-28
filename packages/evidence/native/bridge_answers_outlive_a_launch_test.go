@@ -73,7 +73,7 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     return observed
   }
   orders := func() string { return swaggerContentDigest(root, "orders.yaml") }
-  schemaDigest := func() string { return prismaContentDigest(root, []string{"prisma/a.prisma"}) }
+  schemaDigest := func() string { return prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceInputReader{})) }
   // operationDigest is what the process says of a document's one operation.
   operationDigest := func(source string) string {
     if source == "b.json" {
@@ -130,7 +130,7 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     asked = []string{}
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
     config.bridge, config.memory = bridge, memory
-    schemas, schemaProblems := loadPrismaInventories(root, config)
+    schemas, schemaProblems := loadPrismaInventories(root, config, newPrismaCapture(config.inputs))
     config = swaggerCacheConfig(t, "a.json", "b.json")
     config.bridge, config.memory = bridge, memory
     documents, documentProblems := loadSwaggerInventories(root, config)
@@ -284,7 +284,7 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
   launch("within the month")
   clock = clock.Add(20 * 24 * time.Hour)
   for name, age := range map[string]time.Duration{
-    ".staging-1": 2 * time.Hour, "of-another-project": 2 * time.Hour, "unused": 31 * 24 * time.Hour,
+    ".ttsc-staging-1": 2 * time.Hour, "of-another-project": 2 * time.Hour, "unused": 31 * 24 * time.Hour,
   } {
     file := filepath.Join(store, name)
     if err := os.WriteFile(file, nil, 0o644); err != nil {
@@ -296,7 +296,7 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
   }
   write(map[string]string{"prisma/a.prisma": moved + "\n"})
   launch("a new answer", "schema")
-  if found := names(); len(found) != 5 || !slices.Contains(found, "of-another-project") || slices.Contains(found, ".staging-1") || slices.Contains(found, "unused") {
+  if found := names(); len(found) != 5 || !slices.Contains(found, "of-another-project") || slices.Contains(found, ".ttsc-staging-1") || slices.Contains(found, "unused") {
     t.Errorf("the store holds %q", found)
   }
   clock = clock.Add(time.Second)

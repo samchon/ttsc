@@ -634,37 +634,7 @@ func materializeClaimStates(
           referenceState.Units = append(referenceState.Units, unit)
         }
       }
-      sortUnits(referenceState.Units)
-      scopesByID := map[string]*evidenceUnit{}
-      for _, unit := range referenceState.Units {
-        for scope := unit; scope != nil; scope = availableUnits[scope.ParentID] {
-          referenceState.UnitsByScope[scope.ID] = append(
-            referenceState.UnitsByScope[scope.ID],
-            unit,
-          )
-          if scopesByID[scope.ID] == nil {
-            scopesByID[scope.ID] = scope
-            referenceState.Scopes = append(referenceState.Scopes, scope)
-          }
-          if scope.ParentID == "" {
-            break
-          }
-        }
-      }
-      sortUnits(referenceState.Scopes)
-      // The complete materialized population is kept because a review
-      // fingerprint must not depend on this reference's `symbol` selector.
-      // Units and Scopes hold only what this reference selected plus the
-      // ancestors of those, so an unselected descendant appears in neither, and
-      // composing a scope digest from them made the value a function of the
-      // reference rather than of the cited address: a narrowed selector dropped
-      // the subtree from the digest, and two references over one scope demanded
-      // two different values from a tag that carries one token, which no author
-      // could satisfy.
-      for _, unit := range availableUnits {
-        referenceState.Population = append(referenceState.Population, unit)
-      }
-      sortUnits(referenceState.Population)
+      referenceState.closeScopes(slices.Collect(maps.Values(availableUnits)))
       if len(referencePaths) != 0 &&
         len(referenceState.Units) == 0 &&
         referenceState.Healthy &&
@@ -819,14 +789,9 @@ func evaluateEvidenceGraph(
         resolved[id] = unitID
       }
     default:
-      descriptions := make([]string, 0, len(candidates))
-      for _, unit := range candidates {
-        descriptions = append(descriptions, unit.Readable+" at "+unit.location())
-      }
-      sort.Strings(descriptions)
       problems = problems.add(
         severity,
-        "Ambiguous evidence target '"+declaration.Target+"' at "+declaration.location()+" for "+context+": it matches "+strings.Join(descriptions, "; ")+". Rename or qualify the source symbols so the target has exactly one meaning.",
+        "Ambiguous evidence target '"+declaration.Target+"' at "+declaration.location()+" for "+context+": it matches "+describeUnits(candidates)+". Rename or qualify the source symbols so the target has exactly one meaning.",
       )
     }
   }
@@ -1577,11 +1542,7 @@ func materializeEntryReference(
     return state, []string{problem}
   }
   state.Paths = []string{entry}
-  population := materializeEntryUnits(loader, []string{entry}, reference.Symbols)
-  state.Units = population.Units
-  state.Hidden = population.Hidden
-  state.Entries = population.Entries
-  state.Code = population.Code
+  state.fill(materializeEntryUnits(loader, []string{entry}, reference.Symbols))
   if failure := loader.failure(entry); failure != "" {
     state.Healthy = false
     return state, []string{unreadableEntryModuleProblem(claim, reference, entry, failure)}
@@ -1591,7 +1552,6 @@ func materializeEntryReference(
       claimLabel(claim) + " " + referenceLabel(reference) + " reached no selected evidence units (" + reference.Symbols.names() + ") from entry '" + entry + "'. Select symbol kinds the entry exposes, or point the entry at the module that declares them.",
     }
   }
-  applyTraversedScopes(&state, population.Reached)
   return state, nil
 }
 
@@ -1599,18 +1559,29 @@ func unreadableEntryModuleProblem(claim claimSpec, reference referenceSpec, entr
   return claimLabel(claim) + " " + referenceLabel(reference) + " could not read TypeScript entry '" + entry + "': " + causeReason(failure) + ". Fix filesystem access or the package installation; coverage cannot be evaluated from a partial entry graph."
 }
 
-// applyTraversedScopes gives a traversed population its containment closure.
+// fill gives a reference the population that a traversal of entry modules
+// reached.
+func (state *referenceState) fill(population traversedPopulation) {
+  state.Units = population.Units
+  state.Hidden = population.Hidden
+  state.Entries = population.Entries
+  state.Code = population.Code
+  state.closeScopes(population.Reached)
+}
+
+// closeScopes gives the selected units of a reference their containment closure.
+// population holds every unit that was materialized, selected or not.
 //
 // Containment follows the declaration hierarchy rather than the address text. A
 // type and a callable may share one public name, so treating a common address
 // prefix as ownership would make an unrelated same-name declaration an ancestor
-// and turn every citation of that name ambiguous. Every reached declaration
-// takes part, which keeps an unselected ancestor addressable as the aggregate
-// scope of its selected descendants.
-func applyTraversedScopes(state *referenceState, reached []*evidenceUnit) {
+// and turn every citation of that name ambiguous. Every materialized unit takes
+// part, which keeps an unselected ancestor addressable as the aggregate scope of
+// its selected descendants.
+func (state *referenceState) closeScopes(population []*evidenceUnit) {
   sortUnits(state.Units)
   available := map[string]*evidenceUnit{}
-  for _, unit := range reached {
+  for _, unit := range population {
     available[unit.ID] = unit
   }
   scopesByID := map[string]*evidenceUnit{}
@@ -1627,9 +1598,13 @@ func applyTraversedScopes(state *referenceState, reached []*evidenceUnit) {
     }
   }
   sortUnits(state.Scopes)
-  // Every reached declaration, selected or not, so a review fingerprint over a
-  // cited scope walks the structure rather than this reference's selection.
-  state.Population = append(state.Population, reached...)
+  // The complete population is kept because a review fingerprint must not depend
+  // on this reference's `symbol` selector. Units and Scopes hold only what this
+  // reference selected plus the ancestors of those, so an unselected descendant
+  // appears in neither. A digest composed from them would depend on the
+  // reference rather than on the cited address, and two references over one scope
+  // would demand two different values from a tag that carries one token.
+  state.Population = append(state.Population, population...)
   sortUnits(state.Population)
 }
 
@@ -1660,12 +1635,7 @@ func materializeLocalTypeScriptReference(
       claimLabel(claim) + " " + referenceLabel(reference) + " matched no typescript files for " + describePopulation(reference.Base, reference.Files) + ". Fix the reference globs or the root they resolve against; this obligation cannot materialize evidence units without files.",
     }
   }
-  population := materializeEntryUnits(loader, paths, reference.Symbols)
-  state.Units = population.Units
-  state.Hidden = population.Hidden
-  state.Entries = population.Entries
-  state.Code = population.Code
-  applyTraversedScopes(&state, population.Reached)
+  state.fill(materializeEntryUnits(loader, paths, reference.Symbols))
   if len(state.Units) == 0 {
     return state, []string{
       claimLabel(claim) + " " + referenceLabel(reference) + " matched " + decimal(len(paths)) + " file(s) but found no selected evidence units (" + reference.Symbols.names() + "). Select symbol kinds present in those files or correct the reference globs.",
@@ -1752,11 +1722,7 @@ func materializePackageGlobReference(
       problems = append(problems, unreadableEntryModuleProblem(claim, reference, entry, failure))
     }
   }
-  state.Units = population.Units
-  state.Hidden = population.Hidden
-  state.Entries = population.Entries
-  state.Code = population.Code
-  applyTraversedScopes(&state, population.Reached)
+  state.fill(population)
   if !state.Healthy {
     return state, problems
   }
@@ -1856,12 +1822,7 @@ func resolveInlineLinkDeclaration(
   identity, _ := loader.moduleIdentity(resolvedPath)
   candidates, hidden := queryFileLinkClaims(fileLinks, states, identity, remaining, true)
   if len(candidates) == 0 && len(hidden) != 0 {
-    ids := make([]string, 0, len(hidden))
-    for id := range hidden {
-      ids = append(ids, id)
-    }
-    sort.Strings(ids)
-    return "", hiddenTargetProblem(declaration, hidden[ids[0]], context)
+    return "", hiddenTargetProblem(declaration, firstUnit(hidden), context)
   }
   switch len(candidates) {
   case 0:
@@ -1878,13 +1839,24 @@ func resolveInlineLinkDeclaration(
     // callable, say. Resolution landed in the right file and still cannot say
     // which unit was meant, and picking one silently would acknowledge an
     // obligation the author never cited.
-    descriptions := make([]string, 0, len(candidates))
-    for _, unit := range candidates {
-      descriptions = append(descriptions, unit.Readable+" at "+unit.location())
-    }
-    sort.Strings(descriptions)
-    return "", "Ambiguous evidence target '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context + ": '" + resolvedPath + "' declares " + strings.Join(descriptions, "; ") + " under that name. Narrow the named reference's symbol selection so the target has exactly one meaning."
+    return "", "Ambiguous evidence target '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context + ": '" + resolvedPath + "' declares " + describeUnits(candidates) + " under that name. Narrow the named reference's symbol selection so the target has exactly one meaning."
   }
+}
+
+// describeUnits lists the units one ambiguous target matches, in an order that
+// no map decides.
+func describeUnits(units map[string]*evidenceUnit) string {
+  descriptions := make([]string, 0, len(units))
+  for _, unit := range units {
+    descriptions = append(descriptions, unit.Readable+" at "+unit.location())
+  }
+  sort.Strings(descriptions)
+  return strings.Join(descriptions, "; ")
+}
+
+// firstUnit returns the unit of the smallest ID. The units are not empty.
+func firstUnit(units map[string]*evidenceUnit) *evidenceUnit {
+  return units[slices.Min(slices.Collect(maps.Keys(units)))]
 }
 
 func declarationCandidates(

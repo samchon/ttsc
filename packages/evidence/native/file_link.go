@@ -3,10 +3,8 @@ package evidence
 import (
   "encoding/json"
   "net/url"
-  "path"
   "path/filepath"
   "slices"
-  "sort"
   "strings"
   "unicode"
 )
@@ -80,18 +78,11 @@ func parseFileLink(target string) (fileLink, string) {
   if err != nil || strings.ContainsAny(decoded, "\x00\r\n") || !isTypeScriptPath(decoded) {
     return fileLink{}, "the file must be a TypeScript path with valid percent escapes; use %20 for a space and %23 for a literal '#'"
   }
-  normalized := strings.ReplaceAll(decoded, "\\", "/")
-  // path.Clean collapses a UNC prefix; preserve that volume spelling.
-  unc := strings.HasPrefix(normalized, "//")
-  normalized = path.Clean(normalized)
-  if unc {
-    normalized = "/" + normalized
-  }
   segments, problem := parseFileAccessor(accessor)
   if problem != "" {
     return fileLink{}, problem
   }
-  return fileLink{File: normalized, Segments: segments}, ""
+  return fileLink{File: cleanDeclaredPath(decoded), Segments: segments}, ""
 }
 
 // parseFileAccessor splits an accessor, which is not empty, into its segments.
@@ -223,20 +214,10 @@ func resolveFileLinkDeclaration(declaration *evidenceDeclaration, owners []claim
     }
   }
   if len(candidates) > 1 {
-    descriptions := []string{}
-    for _, unit := range candidates {
-      descriptions = append(descriptions, unit.Readable+" at "+unit.location())
-    }
-    sort.Strings(descriptions)
-    return "", "Ambiguous file-qualified evidence target" + where + ": " + strings.Join(descriptions, "; ") + ". Select one symbol kind or an unambiguous public accessor."
+    return "", "Ambiguous file-qualified evidence target" + where + ": " + describeUnits(candidates) + ". Select one symbol kind or an unambiguous public accessor."
   }
   if len(hidden) != 0 {
-    ids := []string{}
-    for id := range hidden {
-      ids = append(ids, id)
-    }
-    sort.Strings(ids)
-    return "", hiddenTargetProblem(declaration, hidden[ids[0]], context)
+    return "", hiddenTargetProblem(declaration, firstUnit(hidden), context)
   }
   if !loader.exists(module) {
     return "", "Missing TypeScript evidence file" + where + ": '" + module + "' does not exist. Correct the path relative to the citing file or restore the configured file."

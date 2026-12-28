@@ -26,7 +26,7 @@ func TestMarkdownIsIndexedWhenReferenced(t *testing.T) {
     "type":"typescript",
     "files":["src/**"],
     "reference":{"type":"markdown","files":["docs/**/*.md"],"symbol":"h2"}
-  }]}`))
+  }]}`), &markdownCapture{})
   if len(problems) != 0 {
     t.Fatalf("expected no problems, got: %v", problems)
   }

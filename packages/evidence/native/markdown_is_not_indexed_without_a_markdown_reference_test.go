@@ -26,7 +26,7 @@ func TestMarkdownIsNotIndexedWithoutAMarkdownReference(t *testing.T) {
     "type":"typescript",
     "files":["src/**"],
     "reference":{"type":"typescript","files":["src/**"]}
-  }]}`))
+  }]}`), &markdownCapture{})
   if len(problems) != 0 {
     t.Fatalf("expected no problems, got: %v", problems)
   }

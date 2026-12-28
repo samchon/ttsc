@@ -105,7 +105,7 @@ type prismaField struct {
 func loadPrismaInventories(
   root string,
   config graphConfig,
-  captures ...*prismaCapture,
+  capture *prismaCapture,
 ) (map[string]*artifactInventory, graphDiagnostics) {
   // A graph that names no Prisma glob never pays for one. The walk below is
   // cheap on such a project — every directory fails the descendant test and is
@@ -114,8 +114,7 @@ func loadPrismaInventories(
   if !configuresPrisma(config) {
     return map[string]*artifactInventory{}, nil
   }
-  capture := prismaCaptureOf(captures, config.inputs)
-  addresses, failedBases, problems := configuredPrismaAddressesWithHealth(config, capture)
+  addresses, failedBases, problems := configuredPrismaAddresses(config, capture)
   inventories := map[string]*artifactInventory{}
   for _, base := range failedBases {
     recordPopulationFailure(inventories, artifactPrisma, base)
@@ -260,27 +259,17 @@ func prismaOutcomeOf(result prismaNormalizationResult) (prismaSetOutcome, string
 }
 
 // configuredPrismaAddresses lists the schema files every configured Prisma glob
-// selects, claim and reference alike, once per population base, and drops the
-// list of bases that could not be listed.
+// selects, claim and reference alike, once per population base. It returns the
+// bases whose listing failed beside them, so a caller can report the population
+// as failed rather than as healthy and empty.
 //
 // The list is ordered by address key rather than by filesystem enumeration, so
 // the same configuration answers in one order. The order of the parsed set is
 // not taken from here: `distinctPrismaSources` sorts the spellings it keeps.
 func configuredPrismaAddresses(
   config graphConfig,
-) ([]artifactAddress, graphDiagnostics) {
-  addresses, _, problems := configuredPrismaAddressesWithHealth(config)
-  return addresses, problems
-}
-
-// configuredPrismaAddressesWithHealth is `configuredPrismaAddresses` together
-// with the bases whose listing failed, so a caller can report the population as
-// failed rather than as healthy and empty.
-func configuredPrismaAddressesWithHealth(
-  config graphConfig,
-  captures ...*prismaCapture,
+  capture *prismaCapture,
 ) ([]artifactAddress, []populationBase, graphDiagnostics) {
-  capture := prismaCaptureOf(captures, config.inputs)
   addresses := []artifactAddress{}
   failedBases := []populationBase{}
   problems := graphDiagnostics{}
@@ -703,27 +692,23 @@ func prismaDeclarationsFromComments(
           "Evidence tag at "+run.Path+":"+decimal(run.Line+offset)+" is buried behind an extra slash. Prisma reads a fourth slash as content, so the tag no longer opens its documentation line and nothing resolves it. Write exactly three slashes.",
         )
       }
+      carrier := tagCarrier{
+        Type:             artifactPrisma,
+        Address:          run.Path,
+        Path:             run.Path,
+        Line:             run.Line,
+        HostID:           "prisma:" + run.Path + ":file",
+        ExclusionCarrier: true,
+      }
       for _, parsed := range parseCommentDeclarations(run.Body, true) {
         sequence++
-        line := run.Line + parsed.LineOffset
+        declaration := carrier.declaration(parsed, sequence)
         if parsed.Tag == tagEvidence {
           problems = problems.add(
             severity,
-            "@evidence at "+run.Path+":"+decimal(line)+" is on a file-level Prisma exclusion carrier. Move ownership evidence directly above the selected model, column, or relation it grounds; only @evidenceExclude may be unattached at file level.",
+            "@evidence at "+declaration.location()+" is on a file-level Prisma exclusion carrier. Move ownership evidence directly above the selected model, column, or relation it grounds; only @evidenceExclude may be unattached at file level.",
           )
           continue
-        }
-        declaration := &evidenceDeclaration{
-          ID:               "prisma:" + run.Path + ":" + decimal(line) + ":" + decimal(sequence),
-          HostID:           "prisma:" + run.Path + ":file",
-          Type:             artifactPrisma,
-          Tag:              parsed.Tag,
-          Target:           parsed.Target,
-          Reason:           parsed.Reason,
-          ExclusionCarrier: true,
-          Path:             run.Path,
-          Line:             line,
-          Sequence:         sequence,
         }
         for _, inventory := range hosted {
           inventory.Declarations = append(inventory.Declarations, declaration)
@@ -736,19 +721,13 @@ func prismaDeclarationsFromComments(
       // it only where a declaration is attached would leave the ledger reporting
       // every exclusion unreviewed forever, with the repair written in a comment
       // nothing reads back — the same dead end the attached case just escaped.
-      for _, review := range parseReviews(run.Body) {
-        shared := &evidenceReview{
-          SemanticHostIDs: []string{"prisma:" + run.Path + ":file"},
-          Reviews:         review.Reviews,
-          Type:            artifactPrisma,
-          Target:          review.Target,
-          Fingerprint:     review.Fingerprint,
-          Description:     review.Description,
-          Path:            run.Path,
-          Line:            run.Line + review.LineOffset,
-        }
+      // No graph identity hosts the run, so the review stores its position, which
+      // is the key `reviewLedger.find` falls back to for the exclusion.
+      for _, parsed := range parseReviews(run.Body) {
+        review := carrier.review(parsed)
+        review.SemanticHostIDs = []string{carrier.HostID}
         for _, inventory := range hosted {
-          inventory.Reviews = append(inventory.Reviews, shared)
+          inventory.Reviews = append(inventory.Reviews, review)
         }
       }
       continue
@@ -779,27 +758,23 @@ func prismaDeclarationsFromComments(
         "Evidence tag at "+run.Path+":"+decimal(run.Line+offset)+" is buried behind an extra slash. Prisma reads a fourth slash as content, so the tag no longer opens its documentation line and nothing resolves it. Write exactly three slashes.",
       )
     }
+    carrier := tagCarrier{
+      Type:            artifactPrisma,
+      Address:         run.Path,
+      Path:            run.Path,
+      Line:            run.Line,
+      HostID:          host.ID,
+      SemanticHostIDs: []string{host.ID},
+      Hosts:           prismaHostSymbols(host),
+    }
     for _, parsed := range parseCommentDeclarations(run.Body, true) {
       sequence++
-      line := run.Line + parsed.LineOffset
       // One declaration, one identity, shared by every inventory of the
       // file it is written in. Two populations that reached this schema
       // through different roots each need to see it, and giving each its
       // own copy would make one comment two declarations in the map
       // `evaluateEvidenceGraph` keys by ID.
-      declaration := &evidenceDeclaration{
-        ID:              "prisma:" + run.Path + ":" + decimal(line) + ":" + decimal(sequence),
-        HostID:          host.ID,
-        SemanticHostIDs: []string{host.ID},
-        Type:            artifactPrisma,
-        Tag:             parsed.Tag,
-        Target:          parsed.Target,
-        Reason:          parsed.Reason,
-        Hosts:           prismaHostSymbols(host),
-        Path:            run.Path,
-        Line:            line,
-        Sequence:        sequence,
-      }
+      declaration := carrier.declaration(parsed, sequence)
       for _, inventory := range hosted {
         inventory.Declarations = append(inventory.Declarations, declaration)
       }
@@ -810,19 +785,10 @@ func prismaDeclarationsFromComments(
     // write the tag in this documentation comment — has no effect, because
     // nothing reads the tag back out. A diagnostic must never name a repair the
     // author cannot perform.
-    for _, review := range parseReviews(run.Body) {
-      shared := &evidenceReview{
-        SemanticHostIDs: []string{host.ID},
-        Reviews:         review.Reviews,
-        Type:            artifactPrisma,
-        Target:          review.Target,
-        Fingerprint:     review.Fingerprint,
-        Description:     review.Description,
-        Path:            run.Path,
-        Line:            run.Line + review.LineOffset,
-      }
+    for _, parsed := range parseReviews(run.Body) {
+      review := carrier.review(parsed)
       for _, inventory := range hosted {
-        inventory.Reviews = append(inventory.Reviews, shared)
+        inventory.Reviews = append(inventory.Reviews, review)
       }
     }
   }

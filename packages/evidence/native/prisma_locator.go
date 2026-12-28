@@ -108,9 +108,8 @@ var prismaMemberBlocks = map[string]bool{
 func locatePrismaDeclarations(
   root string,
   sources []string,
-  captures ...*prismaCapture,
+  capture *prismaCapture,
 ) (map[string]prismaLocation, []prismaCommentRun) {
-  capture := prismaCaptureOf(captures, evidenceInputReader{})
   locations := map[string]prismaLocation{}
   comments := []prismaCommentRun{}
   for _, source := range sources {

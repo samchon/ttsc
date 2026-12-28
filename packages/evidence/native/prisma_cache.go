@@ -113,8 +113,7 @@ func copyPrismaOutcome(outcome prismaSetOutcome) prismaSetOutcome {
 //
 // An unreadable file yields no digest at all, which keeps the set out of the
 // cache and leaves the loader's own diagnostic for it.
-func prismaContentDigest(root string, sources []string, captures ...*prismaCapture) string {
-  capture := prismaCaptureOf(captures, evidenceInputReader{})
+func prismaContentDigest(root string, sources []string, capture *prismaCapture) string {
   composite := sha256.New()
   for _, source := range sources {
     file := capture.read(root, source)
@@ -158,7 +157,7 @@ func prismaUnitsFromOutcome(
   inventories map[string]*artifactInventory,
   outcome prismaSetOutcome,
   config graphConfig,
-  captures ...*prismaCapture,
+  capture *prismaCapture,
 ) graphDiagnostics {
   if outcome.Rejected {
     return graphDiagnostics{}.add(prismaSetSeverity(config, inventories), failPrismaSet(
@@ -167,7 +166,6 @@ func prismaUnitsFromOutcome(
       prismaNormalizationFailure(outcome.Problem),
     ))
   }
-  capture := prismaCaptureOf(captures, config.inputs)
   parsed := set.Sources
   if capture.covers(set.Sources) {
     parsed = capture.parsed

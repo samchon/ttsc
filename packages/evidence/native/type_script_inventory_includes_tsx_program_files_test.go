@@ -39,7 +39,7 @@ func TestTypeScriptInventoryIncludesTSXProgramFiles(t *testing.T) {
     root,
     []*shimast.SourceFile{file},
     anchoredGraph(root, graphConfig{Claims: []claimSpec{{
-      Type: artifactTypeScript,
+      Type: artifactTypeScript, Files: mustGlobSet(t, []string{"**/*"}),
     }}}),
   )["view.tsx"]
   if inventory == nil {

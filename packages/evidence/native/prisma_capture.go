@@ -99,14 +99,6 @@ func newPrismaCapture(inputs evidenceInputReader) *prismaCapture {
   return &prismaCapture{inputs: inputs}
 }
 
-// prismaCaptureOf returns the capture a caller shares, or one of its own.
-func prismaCaptureOf(captures []*prismaCapture, inputs evidenceInputReader) *prismaCapture {
-  if len(captures) != 0 && captures[0] != nil {
-    return captures[0]
-  }
-  return newPrismaCapture(inputs)
-}
-
 // read returns one schema file, and its first failure as well.
 func (capture *prismaCapture) read(root string, source string) prismaCapturedFile {
   if file, known := capture.files[source]; known {

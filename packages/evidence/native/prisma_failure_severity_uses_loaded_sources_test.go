@@ -28,7 +28,7 @@ func TestPrismaFailureSeverityUsesLoadedSources(t *testing.T) {
     {"type":"prisma","files":["absent.prisma"],"severity":"error"}
   ]}]}`)
   resolveGraphSeverities(&config, rule.SeverityError)
-  _, findings := loadPrismaInventories(project.root, config)
+  _, findings := loadPrismaInventories(project.root, config, newPrismaCapture(config.inputs))
   if len(findings) != 1 || findings[0].Severity != rule.SeverityWarn {
     t.Fatalf("unmatched reference promoted loader failure: %#v", findings)
   }
