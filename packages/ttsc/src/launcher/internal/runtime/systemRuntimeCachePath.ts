@@ -138,7 +138,11 @@ function trashPaths(runtimeRoot: string): string[] {
 /** Check the first existing directory that would receive a claim write. */
 function requireWritableParent(directory: string): void {
   let parent = directory;
-  while (fs.lstatSync(parent, { throwIfNoEntry: false }) === undefined)
+  // A drive that is gone has no existing parent, which the access check tells.
+  while (
+    parent !== path.dirname(parent) &&
+    fs.lstatSync(parent, { throwIfNoEntry: false }) === undefined
+  )
     parent = path.dirname(parent);
   fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
 }
