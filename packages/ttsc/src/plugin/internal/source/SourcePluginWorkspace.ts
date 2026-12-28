@@ -25,7 +25,7 @@ import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
 import { readPluginSourceFile } from "./readPluginSourceFile";
 import { shippedGoModSyntax } from "./shippedGoModSyntax";
 import { spawnGoTool } from "./spawnGoTool";
-import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
+import { walkPluginSource } from "./walkPluginSource";
 
 /**
  * Share generated Go workspace policy between package selection and building.
@@ -79,7 +79,7 @@ export namespace SourcePluginWorkspace {
    *   own traversal (#3252).
    * @returns The digest of the copied files, by the rule of
    *   `pluginSourceDigest`.
-   * @evidence contracts/common.md#principled-implementation The kind and name rules of the key's own walk select the copy, and one read of each file supplies both the written bytes and the digest that proves them; callers own root admission and compare the digest with their key.
+   * @evidence contracts/common.md#principled-implementation The walk of the key (`walkPluginSource`) selects the copy, and one read of each file supplies both the written bytes and the digest that proves them; callers own root admission and compare the digest with their key.
    * @evidence contracts/common.md#clear-and-simple-design One copy serves source modules, overlays, external replacements, contributors and metadata contexts on every platform.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No constraint interpretation or filename exception narrows the admitted copy, and a file that vanished or changed its kind changes the digest instead of being guessed.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the population, the permissions, the linked root and what the digest covers.
@@ -120,14 +120,25 @@ export namespace SourcePluginWorkspace {
       nested === undefined || source === ttscRoot
         ? undefined
         : new Map<string, crypto.Hash>();
-    copyDirectories(source, root, "", scratch, files, (relative) => {
+    const makeDirectory = (relative: string): void => {
+      const copy = path.join(scratch, relative);
+      fs.mkdirSync(copy, { recursive: true });
       if (children === undefined || nested === undefined) return;
       const directory = path.join(source, relative);
-      if (
-        directory !== ttscRoot &&
-        nested.copies.get(directory) === path.join(scratch, relative)
-      )
+      if (directory !== ttscRoot && nested.copies.get(directory) === copy)
         children.set(relative, crypto.createHash("sha256"));
+    };
+    walkPluginSource(source, {
+      *list(relative) {
+        if (relative !== "") makeDirectory(relative);
+        for (const listed of readPluginSourceDirectory(
+          path.join(root, relative),
+        )) {
+          OwnedSynchronousProcess.checkpoint();
+          yield listed;
+        }
+      },
+      file: (relative) => files.push(relative),
     });
     // The order of `collectPluginSourceFiles`, which the digest keeps.
     files.sort();
@@ -180,31 +191,6 @@ export namespace SourcePluginWorkspace {
       (child ?? Buffer.from(destination)).toString("latin1"),
       (parent ?? Buffer.from(source)).toString("latin1"),
     );
-  }
-
-  /** Make the admitted directories of a copy and collect its files. */
-  function copyDirectories(
-    source: string,
-    root: string,
-    directory: string,
-    scratch: string,
-    files: string[],
-    visit: (relative: string) => void,
-  ): void {
-    for (const { entry, name } of readPluginSourceDirectory(
-      path.join(root, directory),
-    )) {
-      OwnedSynchronousProcess.checkpoint();
-      const relative = path.join(directory, name);
-      if (!takesTtscModuleEntry(source, relative)) continue;
-      if (entry.isDirectory()) {
-        if (GoSourceInputs.shouldPruneDirectory(name)) continue;
-        fs.mkdirSync(path.join(scratch, relative), { recursive: true });
-        visit(relative);
-        copyDirectories(source, root, relative, scratch, files, visit);
-      } else if (entry.isFile() && !GoSourceInputs.shouldOmitSourceFile(name))
-        files.push(relative);
-    }
   }
 
   /**
