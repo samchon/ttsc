@@ -1,19 +1,9 @@
+import { TtscBenchmarkGraphShellCommand } from "./TtscBenchmarkGraphShellCommand.ts";
 import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
 
 /** Turns the output of one Codex run into a benchmark sample. */
 export namespace TtscBenchmarkGraphCodexStream {
-  function sourceInspectionCommand(command: string): boolean {
-    return (
-      /\b(git\s+grep|rg|grep|Select-String|findstr)\b/i.test(command) ||
-      /\b(Get-Content|gc|cat|type|sed|awk|head|tail)\b/i.test(command) ||
-      (/\b(git\s+ls-files|Get-ChildItem|gci|ls|dir)\b/i.test(command) &&
-        /\b(src|packages|apps|lib|server|client|test|\.tsx?|\.jsx?)\b/i.test(
-          command,
-        ))
-    );
-  }
-
   interface ICodexStreamItem {
     command?: string;
     text?: string;
@@ -170,7 +160,8 @@ export namespace TtscBenchmarkGraphCodexStream {
           shell++;
           const command = it.command ?? "";
           shellCommands.push(command);
-          if (sourceInspectionCommand(command)) sourceTouches++;
+          if (TtscBenchmarkGraphShellCommand.inspectsSource(command))
+            sourceTouches++;
         } else if (t === "web_search") {
           tools++;
           web++;

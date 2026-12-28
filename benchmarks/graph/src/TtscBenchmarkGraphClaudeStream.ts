@@ -1,5 +1,6 @@
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphClaudeUsage } from "./TtscBenchmarkGraphClaudeUsage.ts";
+import { TtscBenchmarkGraphShellCommand } from "./TtscBenchmarkGraphShellCommand.ts";
 import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
 import type { ITtscBenchmarkGraphClaudeUsage } from "./structures/ITtscBenchmarkGraphClaudeUsage.ts";
@@ -7,17 +8,6 @@ import type { ITtscBenchmarkGraphClaudeUsage } from "./structures/ITtscBenchmark
 /** Turns the output of one Claude Code run into a benchmark sample. */
 export namespace TtscBenchmarkGraphClaudeStream {
   const SOURCE_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
-
-  function sourceInspectionCommand(command: string): boolean {
-    return (
-      /\b(git\s+grep|rg|grep|Select-String|findstr)\b/i.test(command) ||
-      /\b(Get-Content|gc|cat|type|sed|awk|head|tail)\b/i.test(command) ||
-      (/\b(git\s+ls-files|Get-ChildItem|gci|ls|dir)\b/i.test(command) &&
-        /\b(src|packages|apps|lib|server|client|test|\.[cm]?[tj]sx?)\b/i.test(
-          command,
-        ))
-    );
-  }
 
   function sourceToolUse(
     name: string,
@@ -28,7 +18,7 @@ export namespace TtscBenchmarkGraphClaudeStream {
     if (name === "Read") return SOURCE_FILE.test(filePath);
     if (name === "Grep" || name === "Glob") return true;
     if (name === "Bash" || name === "PowerShell" || name === "Shell")
-      return sourceInspectionCommand(command);
+      return TtscBenchmarkGraphShellCommand.inspectsSource(command);
     return false;
   }
 
@@ -224,7 +214,8 @@ export namespace TtscBenchmarkGraphClaudeStream {
             const command =
               typeof input.command === "string" ? input.command : "";
             shellCommands.push(command);
-            if (sourceInspectionCommand(command)) shellSource++;
+            if (TtscBenchmarkGraphShellCommand.inspectsSource(command))
+              shellSource++;
           } else if (TtscBenchmarkGraphAgentSample.isGraphTool(toolName))
             graph++;
           else if (/web/i.test(toolName)) web++;
