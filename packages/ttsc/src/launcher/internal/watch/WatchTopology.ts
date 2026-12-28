@@ -3762,6 +3762,10 @@ export class WatchTopology {
    * nothing. A key folds letters only where the folder ignores them, so
    * elsewhere no other name reaches a tracked entry. The batch reads a folder
    * once.
+   *
+   * Outside Windows a directory's own event repeats the name its watch was
+   * opened under. It asks only where nothing hears the parent, whose event
+   * carries the present name.
    */
   private respelledEntry(
     { changed, gap, own, rename }: PendingNotification,
@@ -3781,7 +3785,8 @@ export class WatchTopology {
       tracked === undefined ||
       // Only Windows puts the new name into a directory's own event.
       (own === true && this.backend.platform !== "win32"
-        ? this.caseObservations(path.dirname(changed)) !== false
+        ? this.caseObservations(path.dirname(changed)) !== false ||
+          this.directoryWatchers.has(this.pathKey(path.dirname(changed)))
         : !this.storedNames.differs(key, changed, tracked))
     )
       return undefined;

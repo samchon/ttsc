@@ -62,6 +62,8 @@ async function follow(
     { platform, streams: () => true },
     {
       disk,
+      // One that falls into a build is told as a rewrite under the old name too.
+      rewrites: "after the build",
       session: {
         close: () => lint.session.close(),
         membership: async (files) => {

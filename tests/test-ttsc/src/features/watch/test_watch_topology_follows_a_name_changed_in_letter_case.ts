@@ -25,7 +25,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *
  * 1. Rename a source, a folder, and twenty sources at once. Each batch lists the
  *    folder once and asks one question with the stored names. The host's answer
- *    starts one build. Later saves under the new name list nothing.
+ *    starts one build. Later saves under the new name list nothing, and neither
+ *    does the folder's own event, whose parent is heard.
  * 2. Track a source by the spelling of an import. The first event asks once. A
  *    later save reports its edit alone, and one without other bytes nothing.
  *    Then rename the file to the import's spelling: that asks again.
@@ -107,6 +108,10 @@ const SCENARIOS: Record<
       );
       await watch.deliver([to, "rename"]);
       watch.expect({}, "the name is known");
+      // One recursive watch covers the folder on Windows.
+      if (platform === "win32") return;
+      await watch.own(from);
+      watch.expect({}, "its parent tells the name of a folder");
     },
   },
   "twenty sources at once": {
@@ -437,15 +442,15 @@ function open(
       watcher.listener("rename", null);
       await topology.whenIdle();
     },
-    /** Tell a folder's watch its own name. */
-    own: async (location: string, name: string) => {
+    /** Tell a folder's watch its own name, as a rule the one it opened under. */
+    own: async (location: string, name?: string) => {
       const watcher = recorder.watchers.find(
         (candidate) =>
           candidate.active &&
           candidate.location.toLowerCase() === location.toLowerCase(),
       );
       assert.ok(watcher, `nothing watches ${location}`);
-      watcher.listener("rename", name);
+      watcher.listener("rename", name ?? path.basename(watcher.location));
       await topology.whenIdle();
     },
     parents,

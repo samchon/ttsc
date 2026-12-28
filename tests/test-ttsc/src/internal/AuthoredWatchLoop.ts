@@ -74,6 +74,12 @@ export namespace AuthoredWatchLoop {
   export type Surroundings = {
     /** The disk the topology and the builds see. */
     disk?: AuthoredCaselessDisk;
+    /**
+     * When a file was written again with the same bytes. The watch takes one
+     * within a second of a build for a part of it. Without this the file's own
+     * time decides, and with it how long the test itself took.
+     */
+    rewrites?: "after the build";
     /** Parts of the project's session, such as those of real hosts. */
     session?: Partial<ReturnType<Edges["session"]>>;
   };
@@ -84,7 +90,7 @@ export namespace AuthoredWatchLoop {
     argv: string[] = [],
     checkOnly: boolean = false,
     backend?: ConstructorParameters<typeof WatchTopology>[10],
-    { disk, session }: Surroundings = {},
+    { disk, rewrites, session }: Surroundings = {},
   ) {
     const source = path.join(root, "src");
     const at = (file: string) => path.join(source, file);
@@ -153,7 +159,12 @@ export namespace AuthoredWatchLoop {
     ) =>
       new WatchTopology(
         options,
-        callbacks,
+        rewrites === undefined
+          ? callbacks
+          : {
+              ...callbacks,
+              onRewrite: (change) => callbacks.onRewrite?.(change, Infinity),
+            },
         (location, recursive, listener) => {
           const watcher = recorder.openDirectoryWatch(
             location,
