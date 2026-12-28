@@ -15,7 +15,8 @@ if (
 )
   process.exit(2);
 
-const runs = (pid) => probeLocalProcess(pid).result !== "absent";
+const runs = (pid) =>
+  EvidenceBenchmarkProcessWatch.runs(probeLocalProcess(pid));
 
 const watch = new EvidenceBenchmarkProcessWatch(copies, {
   ownerRuns: () => runs(ownerPid),

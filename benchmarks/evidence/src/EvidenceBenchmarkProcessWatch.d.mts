@@ -25,6 +25,19 @@ export class EvidenceBenchmarkProcessWatch {
   static readonly LOOKS: number;
 
   /**
+   * Whether a probed id can still be the runner or its target.
+   *
+   * Both belong to the user of the monitor, who may signal them. An id that
+   * refuses the signal went to a process of another user after their end.
+   *
+   * @param probe Answer of `probeLocalProcess`.
+   */
+  static runs(probe: {
+    result: "present" | "absent" | "unknown";
+    errorCode?: string;
+  }): boolean;
+
+  /**
    * @param copies Absolute paths that hold the copied login, removed in order.
    * @param host System that answers and acts.
    */

@@ -13,6 +13,10 @@
 export class EvidenceBenchmarkProcessWatch {
   static LOOKS = 60;
 
+  static runs({ result, errorCode }) {
+    return result !== "absent" && errorCode !== "EPERM";
+  }
+
   #copies;
   #host;
   #looks = 0;

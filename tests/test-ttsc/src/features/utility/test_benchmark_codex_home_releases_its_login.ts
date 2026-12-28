@@ -93,10 +93,12 @@ export async function test_benchmark_codex_home_releases_its_login(): Promise<vo
   ])
     assert.throws(prepare, /Codex is not logged in/);
   assert.deepEqual(fs.readdirSync(empty), []);
-  // A folder in the place of the login cannot be copied as a file.
-  fs.mkdirSync(path.join(nobody, "auth.json"));
+  // No system opens a folder to write a file, so the copy fails everywhere.
+  fs.mkdirSync(path.join(empty, "codex-home", "auth.json"), {
+    recursive: true,
+  });
   assert.throws(
-    () => EvidenceBenchmarkRuntime.prepareCodexHome(empty, undefined, nobody),
+    () => EvidenceBenchmarkRuntime.prepareCodexHome(empty, undefined, operator),
     (error: NodeJS.ErrnoException) => error.syscall === "copyfile",
   );
   assert.deepEqual(fs.readdirSync(path.join(empty, "codex-home")), [

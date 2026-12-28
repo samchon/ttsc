@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { EvidenceBenchmarkProcessWatch } from "../../../../../benchmarks/evidence/src/EvidenceBenchmarkProcessWatch.mjs";
+import { probeLocalProcess } from "../../../../../packages/ttsc/src/system/process/probeLocalProcess";
 
 /**
  * Verifies the monitor removes the login of a runner that ended first (#3667),
@@ -11,10 +12,11 @@ import { EvidenceBenchmarkProcessWatch } from "../../../../../benchmarks/evidenc
  * 3. Give the id of the ended agent to another process, and the id of the runner.
  * 4. Refuse the end of the agent, or the removal of its login, for one look and
  *    for good.
+ * 5. Probe an id that runs, one that is gone and one that refuses the signal.
  *
  * @evidence contracts/testing.md#behavioral-verification The monitor process calls this check every second and ends when it answers true.
  * @evidence contracts/testing.md#independent-expectations An interrupted runner releases nothing, so the monitor must stay until the agent ended and the copies are gone. An agent that still runs can write its login again.
- * @evidence contracts/testing.md#distinguishing-cases The agent can end before or after the runner. A reused id must not lead to the end of a foreign process. A login that stays must not keep the folder after it, and one that stays for good must not keep the monitor.
+ * @evidence contracts/testing.md#distinguishing-cases The agent can end before or after the runner. A reused id must not lead to the end of a foreign process, and one that a foreign user holds must not keep the monitor waiting. A login that stays must not keep the folder after it, and one that stays for good must not keep the monitor.
  * @evidence contracts/testing.md#execution-ownership The case answers for the processes and the files, and starts and ends none.
  */
 export function test_benchmark_process_watch_removes_the_login(): void {
@@ -104,4 +106,18 @@ export function test_benchmark_process_watch_removes_the_login(): void {
   for (let look = 1; look < EvidenceBenchmarkProcessWatch.LOOKS; ++look)
     assert.equal(lost.watch.check(), false);
   assert.equal(lost.watch.check(), true, "the monitor never ends");
+
+  for (const [refusal, runs] of [
+    [undefined, true],
+    ["ESRCH", false],
+    ["EPERM", false],
+  ] as const) {
+    const probe = probeLocalProcess(7, {
+      signal: () => {
+        if (refusal !== undefined)
+          throw Object.assign(new Error(refusal), { code: refusal });
+      },
+    });
+    assert.equal(EvidenceBenchmarkProcessWatch.runs(probe), runs, refusal);
+  }
 }
