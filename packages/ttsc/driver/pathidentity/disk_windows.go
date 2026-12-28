@@ -2,7 +2,6 @@ package pathidentity
 
 import (
   "errors"
-  "io/fs"
   "strings"
   "unsafe"
 
@@ -58,7 +57,7 @@ var folderCase = func(folder string) LetterCase {
   sensitive, err := isCaseSensitive(folder)
   switch {
   // Windows refuses the name of a pattern such as `**`, which can name no folder.
-  case errors.Is(err, fs.ErrNotExist), errors.Is(err, windows.ERROR_INVALID_NAME):
+  case namesNothing(err), errors.Is(err, windows.ERROR_INVALID_NAME):
     return CaseMissing
   case err != nil:
     return CaseUnknown

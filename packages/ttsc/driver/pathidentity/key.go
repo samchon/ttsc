@@ -1,9 +1,12 @@
 package pathidentity
 
 import (
+  "errors"
+  "io/fs"
   "path/filepath"
   "slices"
   "strings"
+  "syscall"
 )
 
 // LetterCase is what a file system says about two names in one folder that
@@ -63,6 +66,13 @@ func CaseIn(folder string) LetterCase {
   return folderCase(folder)
 }
 
+// namesNothing reports whether err says that no folder has the asked name. A
+// file on the way is no folder either. Every other error, such as a refused
+// permission, leaves the question open.
+func namesNothing(err error) bool {
+  return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // Names splits an absolute path below its volume and asks for each name how its
 // folder treats the letter case.
 //
@@ -115,7 +125,7 @@ func namesOf(path string, ask func(folder string) LetterCase) (string, []Name) {
 // by letter case alone and name one place on the disk. It has slashes and
 // resolves no link, so a caller that compares places takes the key of Real.
 //
-// @evidence contracts/common.md#principled-implementation Two names merge only where the folder that holds them says that it ignores the letter case.
+// @evidence contracts/common.md#principled-implementation Two names merge only where the folder that holds them says that it ignores the letter case, and by the letters that the compiler takes for one.
 // @evidence contracts/common.md#clear-and-simple-design The key is the text of Names with the ignored letter case removed.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Folding every path of a system would merge two files of a folder that tells them apart. An unknown answer keeps the spelling.
 // @evidence contracts/common.md#meaningful-documentation The comment states what shares a key and that links stay.
@@ -140,11 +150,7 @@ func keyOf(path string, ask func(folder string) LetterCase) string {
   }
   for _, name := range names {
     key.WriteByte('/')
-    if name.Case == CaseIgnored {
-      key.WriteString(strings.ToLower(name.Text))
-    } else {
-      key.WriteString(name.Text)
-    }
+    key.WriteString(fold(name.Text, name.Case != CaseIgnored))
   }
   return key.String()
 }

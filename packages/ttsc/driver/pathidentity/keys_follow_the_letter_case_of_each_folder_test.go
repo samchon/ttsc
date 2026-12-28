@@ -27,7 +27,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The walk of the product answers for authored folders, and its questions are recorded in order.
 // @evidence contracts/testing.md#independent-expectations Each key is written out, and the authored folders say which names are one file.
-// @evidence contracts/testing.md#distinguishing-cases Each kind of folder, a change between them, a missing folder below each, a failed question, a pattern, a relative path and a system without the question differ in one property each.
+// @evidence contracts/testing.md#distinguishing-cases Each kind of folder, a change between them, a missing folder below each, a failed question, a pattern, a relative path, a system without the question, and a capital that has no small letter of its own differ in one property each.
 // @evidence contracts/testing.md#execution-ownership The folders are values of the test, so no disk is read and every system runs the table. TestKeysAgreeWithTheDisk asks the system.
 func TestKeysFollowTheLetterCaseOfEachFolder(t *testing.T) {
   volume := filepath.VolumeName(t.TempDir())
@@ -62,6 +62,8 @@ func TestKeysFollowTheLetterCaseOfEachFolder(t *testing.T) {
     {"/Data/Closed/Rules.json", "/data/closed/Rules.json", []string{"/", "/Data", "/Data/Closed"}},
     {"/Data/Closed/Loose/Rules.json", "/data/closed/Loose/rules.json", []string{"/", "/Data", "/Data/Closed", "/Data/Closed/Loose"}},
     {"/Data/**/*.JSON", "/data/**/*.json", []string{"/", "/Data", "/Data/**"}},
+    {"/Data/Ä.json", "/data/ä.json", []string{"/", "/Data"}},
+    {"/Data/İ.json", "/data/İ.json", []string{"/", "/Data"}},
   } {
     path := volume + filepath.FromSlash(row.path)
     asked = nil

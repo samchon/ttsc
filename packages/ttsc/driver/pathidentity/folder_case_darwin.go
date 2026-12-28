@@ -8,8 +8,10 @@ var folderCase = func(folder string) LetterCase {
   const caseSensitive = 11 // _PC_CASE_SENSITIVE of unistd.h
   answer, err := syscall.Pathconf(folder, caseSensitive)
   switch {
-  case err != nil || answer < 0:
+  case namesNothing(err):
     return CaseMissing
+  case err != nil || answer < 0:
+    return CaseUnknown
   case answer == 0:
     return CaseIgnored
   default:
