@@ -185,8 +185,8 @@ func (g *keywordGaps) behindKeyword(right gapSide) (string, bool) {
     }
     return " ", true
   case right.token == "(" || right.token == "<":
-    if g.left.token == "constructor" {
-      return "", true
+    if g.left.token == "constructor" || g.left.token == "class" {
+      return "", true // `constructor(` and `class<T>`
     }
     return " ", true
   case right.token == ";" || right.token == ":":

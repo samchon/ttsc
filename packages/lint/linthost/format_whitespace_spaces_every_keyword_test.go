@@ -57,6 +57,12 @@ func TestFormatWhitespaceSpacesEveryKeyword(t *testing.T) {
       want: "export abstract class A extends B {\n  static {}\n  private readonly c = 1;\n  constructor() {\n    super();\n  }\n  static async *d() {}\n}\nconst e = class {};\n",
     },
     {
+      name: "classes without a name",
+      src:  "const a = class <T>{};\nexport default class  <T> extends B<T>{}\n",
+      want: "const a = class<T> {};\nexport default class<T> extends B<T> {}\n",
+    },
+    {name: "type parameters behind a keyword", src: "const a = class<T> {};\nconst b = function <T>(c: T) {};\ntype D = new <T>(e: T) => F;\n"},
+    {
       name: "other declarations",
       src:  "let  a;\nconst{ b } = c;\ninterface D{}\nconst  enum E{}\nnamespace F.G{}\ndeclare  module  \"h\"{}\ntype  I = 1;\n",
       want: "let a;\nconst { b } = c;\ninterface D {}\nconst enum E {}\nnamespace F.G {}\ndeclare module \"h\" {}\ntype I = 1;\n",

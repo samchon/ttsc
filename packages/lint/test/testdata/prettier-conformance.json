@@ -52,6 +52,12 @@
   },
   {
     "rule": "format/whitespace",
+    "name": "type-parameters-behind-keywords",
+    "source": "const a = class  <T>{};\nconst b = function<T>(c: T){};\ntype D = new<T>(e: T) => F;\n",
+    "expected": "const a = class<T> {};\nconst b = function <T>(c: T) {};\ntype D = new <T>(e: T) => F;\n"
+  },
+  {
+    "rule": "format/whitespace",
     "name": "keywords-of-modules",
     "source": "import{ a }from\"a\";\nimport  type  { B  as  C } from  \"b\";\nimport *as d from \"d\";\nexport{ a };\nexport*from \"e\";\nexport *as f from \"f\";\nexport default{};\n",
     "expected": "import { a } from \"a\";\nimport type { B as C } from \"b\";\nimport * as d from \"d\";\nexport { a };\nexport * from \"e\";\nexport * as f from \"f\";\nexport default {};\n"
