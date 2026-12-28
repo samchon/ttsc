@@ -13,9 +13,9 @@ import { recordProjectMutation } from "./recordProjectMutation";
  * - With the exact-input trackers' classifier, it alone decides between a
  *   mutation, a content change, and no recorded change.
  * - With the project-directory tracker's filters, a named event records
- *   membership when admitted and structural, or else content when admitted and
- *   no rename. Rejected membership can still withdraw authority through the
- *   filter.
+ *   membership when admitted and structural, or else content when admitted, a
+ *   rename among them, since replacing a file changes what it holds. Rejected
+ *   membership can still withdraw authority through the filter.
  * - Every other event is a mutation, one without a name among them, since it may
  *   stand for lost events of any kind (samchon/ttsc#1424).
  *
@@ -53,14 +53,10 @@ export function recordTrackerEvent(
       filters.membership(directory, filename) &&
       (eventType === "rename" ||
         filters.changeAddsMembership?.(directory, filename) === true)
-    ) {
+    )
       recordProjectMutation(tracker, changed);
-    } else if (
-      eventType !== "rename" &&
-      filters.content?.(directory, filename) === true
-    ) {
+    else if (filters.content?.(directory, filename) === true)
       recordProjectChange(tracker, changed);
-    }
     return;
   }
   recordProjectMutation(tracker, changed);

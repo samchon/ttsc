@@ -2,7 +2,6 @@ import path from "node:path";
 
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import { PERMISSIVE_PROJECT_MEMBERSHIP_POLICY } from "../../tsconfig/PERMISSIVE_PROJECT_MEMBERSHIP_POLICY";
-import { ClockProbe } from "../clock/ClockProbe";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createWatchPathIdentityContext } from "../filesystem/createWatchPathIdentityContext";
@@ -12,14 +11,14 @@ import type { TtscProjectDirectorySnapshot } from "../project/TtscProjectDirecto
 import { isPossibleProgramFileName } from "../project/isPossibleProgramFileName";
 import { isProjectWalkDirectory } from "../project/isProjectWalkDirectory";
 import { reportsProgramMembership } from "../project/reportsProgramMembership";
+import type { TrackerEventFilters } from "./TrackerEventFilters";
 import type { TtscProjectMutationTracker } from "./TtscProjectMutationTracker";
 import { registerBrokeredMutationTracker } from "./broker/registerBrokeredMutationTracker";
 import { usesWatchBroker } from "./broker/usesWatchBroker";
 import { closeDirectoryWatches } from "./closeDirectoryWatches";
 import { createPathAliasMatcher } from "./createPathAliasMatcher";
 import { openDirectoryWatch } from "./openDirectoryWatch";
-import { recordProjectChange } from "./recordProjectChange";
-import { recordProjectMutation } from "./recordProjectMutation";
+import { recordTrackerEvent } from "./recordTrackerEvent";
 import { settleOpenedDirectoryWatches } from "./settleOpenedDirectoryWatches";
 import { watchLocationIdentity } from "./watchLocationIdentity";
 
@@ -57,8 +56,8 @@ import { watchLocationIdentity } from "./watchLocationIdentity";
  *   Content and membership exclusion require normal directory identity and both
  *   policy spellings; captured native input aliases remain content witnesses.
  * @evidence contracts/common.md#clear-and-simple-design
- *   One root, directory index and filter set define the tracker; broker and local
- *   paths share those decisions rather than duplicating backend-specific policies.
+ *   One root, directory index and filter set define the tracker; the broker and
+ *   the local listener hand both to `recordTrackerEvent`.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Unknown events conservatively invalidate membership; excluded trees follow
  *   the supplied project policy, not a test-shaped path blacklist or watcher patch.
@@ -311,20 +310,18 @@ export async function createProjectMutationTracker(
       !knownDirectories.has(changed) && tracker.covered?.has(changed) !== true
     );
   };
+  const filters: TrackerEventFilters = {
+    changeAddsMembership: reportsNewMembership,
+    content: reportsContent,
+    membership: reportsMembership,
+  };
   if (register !== undefined) {
     await register(
       tracker,
       [{ directory: root, recursive: true }],
       false,
       filesystem,
-      {
-        filters: {
-          changeAddsMembership: reportsNewMembership,
-          content: reportsContent,
-          membership: reportsMembership,
-        },
-        probeRoot: root,
-      },
+      { filters, probeRoot: root },
     );
     return tracker;
   }
@@ -338,25 +335,15 @@ export async function createProjectMutationTracker(
       openDirectoryWatch(
         filesystem,
         root,
-        (eventType, filename) => {
-          // An unattributed event may stand for lost events of any kind below
-          // the root, a membership change among them (samchon/ttsc#1424).
-          if (filename === null) {
-            recordProjectMutation(tracker, root);
-            return;
-          }
-          const changed = paths.join(root, filename);
-          if (ClockProbe.isPath(changed)) return;
-          const membership = reportsMembership(root, filename);
-          if (
-            membership &&
-            (eventType === "rename" || reportsNewMembership(root, filename))
-          ) {
-            recordProjectMutation(tracker, changed);
-          } else if (reportsContent(root, filename)) {
-            recordProjectChange(tracker, changed);
-          }
-        },
+        (eventType, filename) =>
+          recordTrackerEvent(
+            tracker,
+            filters,
+            root,
+            filename,
+            eventType,
+            paths,
+          ),
         () => {
           tracker.failed = true;
         },

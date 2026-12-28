@@ -18,8 +18,7 @@ import { coveringWatchRoot } from "./coveringWatchRoot";
 import { createPathAliasMatcher } from "./createPathAliasMatcher";
 import { openDirectoryWatch } from "./openDirectoryWatch";
 import { pathTraversesSymbolicLink } from "./pathTraversesSymbolicLink";
-import { recordProjectChange } from "./recordProjectChange";
-import { recordProjectMutation } from "./recordProjectMutation";
+import { recordTrackerEvent } from "./recordTrackerEvent";
 import { settleOpenedDirectoryWatches } from "./settleOpenedDirectoryWatches";
 import { trackedInputScope } from "./trackedInputScope";
 import { watchLocationIdentity } from "./watchLocationIdentity";
@@ -444,13 +443,6 @@ export async function createHostInputMutationTracker(
       }
     }
   };
-  /**
-   * The one event decision both backends share, so the in-process listener and
-   * the watch broker cannot disagree about the same event (samchon/ttsc#1384).
-   * A rename-only tracker drops every other event before it is classified, and
-   * an event the backend could not attribute to a name may concern any input
-   * below the watched directory, so it always counts.
-   */
   // Whether a path names an existing object with one entry in the file system:
   // not a link, and not a file with a second hard link, whose writes could
   // land on a tracked input without an event on its name. The one entry can
@@ -468,6 +460,12 @@ export async function createHostInputMutationTracker(
     identities,
     filesystem,
   );
+  /**
+   * The event decision of this tracker, for both backends
+   * (`recordTrackerEvent`). A rename-only tracker drops every other event
+   * before it is classified, and an event the backend could not attribute to a
+   * name may concern any input below the watched directory, so it always counts.
+   */
   const classify = (
     directory: string,
     filename: string | null,
@@ -594,16 +592,15 @@ export async function createHostInputMutationTracker(
         openDirectoryWatch(
           filesystem,
           location.directory,
-          (eventType, filename) => {
-            const verdict = classify(location.directory, filename, eventType);
-            const changed =
-              filename === null
-                ? location.directory
-                : paths.join(location.directory, filename);
-            if (verdict === "mutation") recordProjectMutation(tracker, changed);
-            else if (verdict === "change")
-              recordProjectChange(tracker, changed);
-          },
+          (eventType, filename) =>
+            recordTrackerEvent(
+              tracker,
+              { classify },
+              location.directory,
+              filename,
+              eventType,
+              paths,
+            ),
           () => {
             tracker.failed = true;
           },
