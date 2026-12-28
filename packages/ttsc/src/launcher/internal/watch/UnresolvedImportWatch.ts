@@ -146,7 +146,7 @@ export class UnresolvedImportWatch {
    *   responsibility for the event (#3480).
    * @evidence contracts/common.md#principled-implementation The event only asks the question the place's present state answers.
    * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over; that search names the files that appeared.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over. That search names the files that appeared, and the topology asks for the rest after it (`settleArrivals`).
    * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
    * @evidence contracts/portability.md#os-neutral-implementation A folded spelling prompts a check. The topology's own member lookup and exact spelling decide exclusive delivery.
    * @evidence contracts/performance.md#efficient-algorithms Indexing visits each place and its new ancestors once. A named event then needs bounded lookups. A lost name can require checking every place.
@@ -209,10 +209,13 @@ export class UnresolvedImportWatch {
    * waited for that arrived with something the compiler reads, but with no
    * member. A package without declarations is one (samchon/ttsc#2906). So is a
    * file waited for whose directory came back with it, since that directory
-   * alone is named then.
+   * alone is named then. A search after lost names passes over what is older
+   * than the build, so a file whose absence was an old answer of a network
+   * drive is left open too (samchon/ttsc#3802).
    *
    * @param covered Whether the members, or a movement of them announced
-   *   already, tell of what a directory holds.
+   *   already, tell of the place. It gets the directory waited for, or the one
+   *   that holds the file.
    * @evidence contracts/common.md#principled-implementation The compiler looked for the directory, so its arrival can resolve the import whether or not a member comes with it.
    * @evidence contracts/common.md#clear-and-simple-design The topology asks about the members first; what they do not tell is decided here, as for every other place.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An arrival the members told of is not announced a second time.
@@ -222,7 +225,9 @@ export class UnresolvedImportWatch {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
-  public settleArrivals(covered: (directory: string) => boolean): void {
+  public settleArrivals(
+    covered: (directory: string, kind: "directory" | "file") => boolean,
+  ): void {
     if (
       this.places.places.some(
         (place) =>
@@ -230,6 +235,7 @@ export class UnresolvedImportWatch {
           this.moved(place) &&
           !covered(
             place.kind === "directory" ? place.path : path.dirname(place.path),
+            place.kind,
           ),
       )
     )

@@ -528,6 +528,13 @@ export class WatchTopology {
   private projectInputWatchersReady = false;
   private projectInputPostRegistrationReconciliationScheduled = false;
   private projectInputRejectedWatchRoots = new Set<string>();
+  /**
+   * Those of the rejected roots whose watch ended after it was open. They stay
+   * rejected until `reopenLater` or a build asks for them again. A drive that
+   * ends every watch would otherwise have them opened without a pause
+   * (samchon/ttsc#3717).
+   */
+  private readonly projectInputEndedWatchRoots = new Set<string>();
   private projectInputRequiredWatchRoots = new Map<string, string>();
   private projectInputUnobservedWatchRoots = new Map<string, string>();
   private projectInputWatchRoots = new Map<string, string>();
@@ -994,14 +1001,20 @@ export class WatchTopology {
   /** Tell a failure after which a change may stay unheard. */
   private lose(location: string, error: unknown, reload?: true): void {
     this.missed = true;
-    const reopening = this.reopening;
-    if (reopening !== undefined) {
-      // No build read everything since it was told, so the loss still stands.
-      const loss = `${location}\0${String(error)}`;
-      if (reopening.tried && reopening.told.has(loss)) return;
-      reopening.told.add(loss);
-    }
-    this.callbacks.onError(location, error, reload);
+    if (this.isNewLoss(`${location}\0${String(error)}`))
+      this.callbacks.onError(location, error, reload);
+  }
+
+  /**
+   * Whether a loss was not told yet while closed watches are tried again. No
+   * build read everything since it was told, so the former one still stands.
+   */
+  private isNewLoss(loss: string): boolean {
+    const { reopening } = this;
+    if (reopening === undefined) return true;
+    if (reopening.tried && reopening.told.has(loss)) return false;
+    reopening.told.add(loss);
+    return true;
   }
 
   /**
@@ -1804,6 +1817,7 @@ export class WatchTopology {
     // is gone was told already, though this build may have read it before.
     if (built) {
       this.reopening?.told.clear();
+      this.expireProjectInputRejections();
       for (const ended of Object.values(this.endedWatches))
         for (const location of ended)
           if (fs.existsSync(location)) ended.delete(location);
@@ -2513,7 +2527,7 @@ export class WatchTopology {
       this.syncProjectInputWatchers();
       return;
     }
-    this.projectInputRejectedWatchRoots.clear();
+    this.expireProjectInputRejections();
     this.reconcileProjectInputDeclarations(false);
     // Directory owners recorded before the scan below can only select a
     // declaration once too often.
@@ -3496,10 +3510,10 @@ export class WatchTopology {
     for (const location of plugins) this.notePluginNotification(location);
     // What it registers is compared after this turn.
     if (projectInputs)
-      this.attempt(
-        () => this.syncProjectInputWatchers(),
-        this.projectInputs.root,
-      );
+      this.attempt(() => {
+        this.expireProjectInputRejections();
+        this.syncProjectInputWatchers();
+      }, this.projectInputs.root);
     return true;
   }
 
@@ -3840,6 +3854,7 @@ export class WatchTopology {
           ? (candidate) => isProjectInputPathIdentityWithin(key, candidate)
           : (candidate) => candidate === key,
       key,
+      watcher !== undefined,
     );
   }
 
@@ -4678,8 +4693,11 @@ export class WatchTopology {
         batch,
       );
     }
-    if (refreshes.length !== 0 && !this.closed)
-      this.requestMembership(refreshes);
+    if (this.closed) return;
+    if (refreshes.length !== 0) this.requestMembership(refreshes);
+    // An entry older than the build was passed over, though a network drive can
+    // have told that build it was absent (samchon/ttsc#3802).
+    else this.settleArrivedPlaces();
   }
 
   /**
@@ -4923,15 +4941,17 @@ export class WatchTopology {
    * where the question about the members started none (samchon/ttsc#2906), and
    * so a file that came back with its directory. A member below the directory,
    * or one announced and not reported yet, told of its arrival already. A
-   * package link names its members by where it leads.
+   * package link names its members by where it leads. Members beside a file
+   * can have stood before it, so they tell nothing about it.
    */
   private settleArrivedPlaces(): void {
     if (this.closed) return;
     this.unresolvedImports.settleArrivals(
-      (directory) =>
-        [directory, watcherRegistrationPath(directory)].some(
-          (spelling) => this.membersWithin(spelling).length !== 0,
-        ) ||
+      (directory, kind) =>
+        (kind === "directory" &&
+          [directory, watcherRegistrationPath(directory)].some(
+            (spelling) => this.membersWithin(spelling).length !== 0,
+          )) ||
         [...this.announcedCandidates.keys()].some((key) =>
           WatchPaths.isPathWithin(directory, key, this.lexicalIdentities),
         ),
@@ -5917,6 +5937,7 @@ export class WatchTopology {
     error: unknown,
     lost: (key: string) => boolean,
     key: string | undefined,
+    ended?: boolean,
   ): void {
     // A system limit also refuses the fallback ancestors. Retry on the
     // next sync without rejecting every remaining root in turn (#3325).
@@ -5924,9 +5945,16 @@ export class WatchTopology {
       return this.projectInputWatchFailed(location, error, "root", lost);
     const firstFailure = !this.projectInputRejectedWatchRoots.has(key);
     this.projectInputRejectedWatchRoots.add(key);
+    if (ended === true) this.projectInputEndedWatchRoots.add(key);
     this.projectInputWatchFailed(location, error, "root", lost);
     if (firstFailure && !this.closed)
       this.scheduleProjectInputWatcherRecovery();
+  }
+
+  /** Let the next sync ask for every root again, also for one that ended. */
+  private expireProjectInputRejections(): void {
+    this.projectInputEndedWatchRoots.clear();
+    this.projectInputRejectedWatchRoots.clear();
   }
 
   private syncProjectInputWatchers(
@@ -6189,7 +6217,9 @@ export class WatchTopology {
    * candidates are not user-visible. The rejection then expires. A later
    * compiler refresh or an unchanged project-input republication can retry the
    * original root, while a permanently failing backend costs at most one
-   * attempt per sync.
+   * attempt per sync. The rejection of a root whose watch ended stays, since
+   * opening it proves nothing: it ends again after the sync
+   * (`projectInputEndedWatchRoots`).
    */
   private scheduleProjectInputWatcherRecovery(): void {
     if (this.projectInputRecoveryScheduled) return;
@@ -6206,7 +6236,9 @@ export class WatchTopology {
           this.syncProjectInputWatchers();
         }
       }, this.projectInputs.root);
-      this.projectInputRejectedWatchRoots.clear();
+      for (const key of this.projectInputRejectedWatchRoots)
+        if (!this.projectInputEndedWatchRoots.has(key))
+          this.projectInputRejectedWatchRoots.delete(key);
       this.projectInputRecoveryScheduled = false;
       if (!this.closed)
         this.reportUnobservedProjectInputWatchRoots(
@@ -6264,7 +6296,7 @@ export class WatchTopology {
     );
     const change = this.replaceProjectInputSnapshot(next);
     if (change === "same") return false;
-    if (change === "root") this.projectInputRejectedWatchRoots.clear();
+    if (change === "root") this.expireProjectInputRejections();
     this.resetProjectInputDeclarations();
     this.reconcileProjectInputDeclarations(false);
     return change === "root";
@@ -6338,7 +6370,12 @@ export class WatchTopology {
       }),
     );
     const newlyUnavailable = [...unavailable]
-      .filter(([key]) => !this.projectInputUnobservedWatchRoots.has(key))
+      .filter(
+        ([key]) =>
+          !this.projectInputUnobservedWatchRoots.has(key) &&
+          // One that opens for a moment in every attempt is told once.
+          this.isNewLoss(`unobserved\0${key}`),
+      )
       .map(([, location]) => location)
       .sort();
     this.projectInputUnobservedWatchRoots = unavailable;
@@ -7860,12 +7897,16 @@ type PluginRegistration =
   | { target: string; entry?: string }
   | { directory: Buffer; name?: Buffer };
 
-/** A watch limit leaves several places uncovered, so no single key applies. */
+/**
+ * A watch limit leaves several places uncovered, so no single key applies.
+ * `ended` tells a watch that was open from one the system refused.
+ */
 type InputDirectoryFailure = (
   location: string,
   error: unknown,
   lost: (key: string) => boolean,
   key: string | undefined,
+  ended?: boolean,
 ) => void;
 
 type CompilerFileMovement = {

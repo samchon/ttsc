@@ -27,8 +27,9 @@ import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers"
  *    them, and the second search finds them and reads only them.
  * 4. Lose names twice in a row, and again just as a second search begins: each
  *    loss is searched twice.
- * 5. Lose the names of the directory where a missing import would appear. A file
- *    the first answer hides there is found by the second one.
+ * 5. Lose the names of a directory where a missing import would appear, once beside
+ *    the sources and once without any. The build looked for the file later than it
+ *    was written, and only the second search is shown it.
  * 6. Name a source, a declared input, a plugin source, a missing import and a new
  *    source before the answer shows any change. On the drive each is asked
  *    again by itself and found. A log file and an output are not asked again.
@@ -50,6 +51,7 @@ async function watch(network: boolean) {
   const main = path.join(root, "main.ts");
   const peer = path.join(root, "peer.ts");
   const notes = path.join(root, "notes.txt");
+  const beside = path.join(root, "beside.ts");
   const missing = path.join(root, "vendor", "missing.ts");
   const other = path.join(root, "vendor", "other.ts");
   const late = path.join(root, "late.ts");
@@ -125,6 +127,7 @@ async function watch(network: boolean) {
     async () => ({
       files: [],
       places: [
+        { kind: "file", path: beside },
         { kind: "file", path: missing },
         { kind: "file", path: other },
       ],
@@ -225,19 +228,22 @@ async function watch(network: boolean) {
     assert.deepEqual([twice.changes, twice.reads], [[], []]);
 
     // 5.
-    const places = recorder.watchers.filter(
-      ({ active, location }) => active && location === path.dirname(missing),
-    );
-    assert.equal(places.length, 1, "the place has no watch of its own");
-    places[0]!.listener("rename", null);
-    assert.deepEqual((await settled()).changes, []);
-    // Nothing tells of it, as where the first answer was old.
-    if (network) fs.writeFileSync(missing, "export {};\n");
-    assert.deepEqual(expireAllTimers(), network ? [11_000] : []);
-    assert.deepEqual(
-      (await settled()).changes,
-      network ? ["compiler missing.ts"] : [],
-    );
+    for (const file of [beside, missing]) {
+      const name = path.basename(file);
+      const places = recorder.watchers.filter(
+        ({ active, location }) => active && location === path.dirname(file),
+      );
+      assert.notEqual(places.length, 0, `nothing hears ${name}`);
+      for (const place of places) place.listener("rename", null);
+      assert.deepEqual((await settled()).changes, [], name);
+      // Nothing tells of it, as where the first answer was old.
+      if (network) fs.writeFileSync(file, "export {};\n");
+      assert.deepEqual(expireAllTimers(), network ? [11_000] : [], name);
+      assert.deepEqual(
+        (await settled()).changes,
+        network ? [`compiler ${name}`] : [],
+      );
+    }
 
     // 6.
     for (const [file, event, change] of [

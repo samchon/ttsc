@@ -10,8 +10,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers";
-import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 
 /**
  * Verifies a watch that ended and cannot be opened at once is opened later,
@@ -32,11 +30,14 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  *    until it is there again.
  * 6. On a network drive, write the edit only after the watch was opened later and
  *    compared. The second look of the new watch finds it.
+ * 7. Declare an input outside the project, and end every watch above it just after
+ *    it opened, as a network drive did (samchon/ttsc#3717). Each round opens each
+ *    folder once, the loss is told once, and a round finds an edit.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology registers, loses and opens recorded watches over real files. The case observes attempts, delays, messages and reported changes.
  * @evidence contracts/testing.md#independent-expectations The case ends and refuses each watch and makes each edit, so it knows what is closed and what changed meanwhile.
  * @evidence contracts/testing.md#distinguishing-cases Every lane has a handler of its own that can forget the attempt. A topology that waits for a build never tries again, one that retries at once has no doubled delay, and one that tells every failure repeats its message.
- * @evidence contracts/testing.md#execution-ownership A source unit with its own temporary projects, recorded watchers and supplied listings. It ends the timers itself and starts no process.
+ * @evidence contracts/testing.md#execution-ownership A source unit with its own temporary projects, recorded watchers and supplied listings. It supplies the delays and ends them itself, so no time passes, and it starts no process.
  */
 export async function test_watch_topology_opens_an_ended_watch_later(): Promise<void> {
   const failures = new TestFailureLedger();
@@ -45,6 +46,7 @@ export async function test_watch_topology_opens_an_ended_watch_later(): Promise<
   for (const lane of LANES)
     await failures.rowAsync(`${lane.name} on a network`, () => lookTwice(lane));
   await failures.rowAsync("a directory that is missing", waitForDirectory);
+  await failures.rowAsync("a watch that never stays open", keepEnding);
   failures.throwIfFailed("a watch that ended was not opened later");
 }
 
@@ -52,8 +54,11 @@ interface Places {
   cwd: string;
   main: string;
   missing: string;
+  /** A declared input beside the project, two folders below `shared`. */
+  outside: string;
   plugin: string;
   schema: string;
+  shared: string;
 }
 
 type Asked = { file: boolean; location: string; recursive: boolean };
@@ -127,6 +132,37 @@ const LANES: readonly Lane[] = [
   },
 ];
 
+/** The delays a topology waits for. The row decides when each is over. */
+function recordDelays() {
+  const waiting: { end: () => void; milliseconds: number }[] = [];
+  return {
+    later: (end: () => void, milliseconds: number): (() => void) => {
+      const delay = { end, milliseconds };
+      waiting.push(delay);
+      return () => {
+        const index = waiting.indexOf(delay);
+        if (index !== -1) waiting.splice(index, 1);
+      };
+    },
+    /** End what waits now, or only the delays of one length, and tell them. */
+    pass: (milliseconds?: number): number[] => {
+      const passed: number[] = [];
+      for (const delay of [...waiting]) {
+        const index = waiting.indexOf(delay);
+        if (
+          index === -1 ||
+          (milliseconds !== undefined && delay.milliseconds !== milliseconds)
+        )
+          continue;
+        waiting.splice(index, 1);
+        passed.push(delay.milliseconds);
+        delay.end();
+      }
+      return passed;
+    },
+  };
+}
+
 /** Open the watches of one project, and let the row end and refuse some. */
 async function open(
   platform: Lane["platform"],
@@ -139,10 +175,12 @@ async function open(
     cwd,
     main: path.join(cwd, "src", "main.ts"),
     missing: path.join(cwd, "vendor", "missing.ts"),
+    outside: path.join(root, "shared", "area", "rules", "limits.json"),
     plugin: path.join(root, "plugin"),
     schema: path.join(cwd, "rules", "schema.json"),
+    shared: path.join(root, "shared"),
   };
-  const { main, missing, plugin, schema } = places;
+  const { main, missing, outside, plugin, schema } = places;
   const tsconfig = path.join(cwd, "tsconfig.json");
   fs.mkdirSync(path.dirname(missing), { recursive: true });
   TestProject.writeFiles(root, {
@@ -150,18 +188,23 @@ async function open(
     "project/rules/schema.json": "{}\n",
     "project/src/main.ts": "export {};\n",
     "project/tsconfig.json": '{"files":["src/main.ts"]}',
+    "shared/area/rules/limits.json": "{}\n",
   });
 
   const state = {
     attempts: 0,
     /** The delays that ran while an attempt was made. */
     early: [] as number[],
+    /** Whether the system ends each of the row's watches after it opened. */
+    ending: false,
     refusing: false,
     trying: false,
   };
+  const { later, pass: passDelays } = recordDelays();
   const backend = { network: () => network, platform, streams: () => false };
   const changes: string[] = [];
   const told: string[] = [];
+  const unobserved: string[] = [];
   let fail: ((error: Error) => void) | undefined;
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   /** Pass a registration on, and keep the way to end one of the row's. */
@@ -172,14 +215,18 @@ async function open(
     const mine = watches(places, asked);
     if (mine) {
       ++state.attempts;
-      if (state.trying) state.early.push(...expireAllTimers());
+      if (state.trying) state.early.push(...passDelays());
       if (state.refusing) throw new Error("refused");
     }
     const watcher = register();
     return {
       close: () => watcher.close(),
       on: (_event: "error", report: (error: Error) => void): void => {
-        if (mine) fail = report;
+        if (!mine) return;
+        fail = report;
+        // A topology that opens without a pause would never come to rest.
+        if (state.ending && state.attempts <= 10)
+          setImmediate(() => report(new Error("ended")));
       },
     };
   };
@@ -191,6 +238,7 @@ async function open(
         changes.push(
           `${kind} ${file && path.relative(cwd, file).split(path.sep).join("/")}`,
         ),
+      onProjectInputWatchUnavailable: (roots) => unobserved.push(...roots),
       onTopologyChange: () => undefined,
     },
     (location, recursive, listener) =>
@@ -208,14 +256,19 @@ async function open(
     async () => [main],
     async () => ({ files: [], places: [{ kind: "file", path: missing }] }),
     backend,
+    later,
   );
   topology.refresh(false, [main], undefined, Number.MAX_SAFE_INTEGER);
   topology.setExtraInputs([plugin]);
-  topology.setProjectInputs({ files: [schema], globs: [], root: cwd });
+  topology.setProjectInputs({
+    files: [schema, outside],
+    globs: [],
+    root: cwd,
+  });
   topology.followUnresolvedImports("../vendor/missing");
   await topology.whenIdle();
   // Each new watch of a network drive is looked at once more.
-  while (network && expireAllTimers().length !== 0) await topology.whenIdle();
+  while (network && passDelays().length !== 0) await topology.whenIdle();
   assert.deepEqual([changes.splice(0), told], [[], []]);
   return {
     changes,
@@ -225,12 +278,13 @@ async function open(
       fail(new Error("ended"));
       await topology.whenIdle();
     },
+    passDelays,
     places,
     recorder,
     /** Let the waiting time pass once, and return how long it was. */
     round: async (): Promise<number[]> => {
       state.trying = !network;
-      const waited = expireAllTimers();
+      const waited = passDelays();
       await topology.whenIdle();
       state.trying = false;
       return waited;
@@ -238,6 +292,7 @@ async function open(
     state,
     told,
     topology,
+    unobserved,
   };
 }
 
@@ -253,7 +308,7 @@ async function reopen(lane: Lane): Promise<void> {
   try {
     // 1.
     assert.notEqual(state.attempts, 0, "the row's watch was never opened");
-    assert.deepEqual(expireAllTimers(), [], "a watch that stands waits");
+    assert.deepEqual(watch.passDelays(), [], "a watch that stands waits");
 
     // 2.
     state.refusing = true;
@@ -292,7 +347,7 @@ async function reopen(lane: Lane): Promise<void> {
     await rest();
   } finally {
     topology.close();
-    assert.deepEqual(expireAllTimers(), [], "a closed topology waits");
+    assert.deepEqual(watch.passDelays(), [], "a closed topology waits");
   }
 }
 
@@ -307,7 +362,7 @@ async function lookTwice(lane: Lane): Promise<void> {
     changes.length = 0;
     state.refusing = false;
     for (const delay of [1_000, ...(lane.rests ?? [2_000])]) {
-      await expireTimer(delay);
+      assert.deepEqual(watch.passDelays(delay), [delay]);
       await topology.whenIdle();
     }
     assert.deepEqual(changes, []);
@@ -317,6 +372,60 @@ async function lookTwice(lane: Lane): Promise<void> {
     assert.ok(waited.every((delay) => delay === 11_000));
     while ((await watch.round()).length !== 0);
     assert.deepEqual(changes, lane.reports.slice(0, 1));
+  } finally {
+    topology.close();
+  }
+}
+
+/** Let the system end every watch above an outside input after it opened. */
+async function keepEnding(): Promise<void> {
+  const opened: string[] = [];
+  const watch = await open("linux", ({ shared }, { file, location }) => {
+    const mine =
+      !file &&
+      (location === shared || location.startsWith(shared + path.sep));
+    if (mine) opened.push(path.relative(path.dirname(shared), location));
+    return mine;
+  });
+  const { changes, places, state, told, topology, unobserved } = watch;
+  // Each watch ends in a later turn than the one that opened it.
+  const settle = async (): Promise<void> => {
+    for (let turn = 0; turn < 10; ++turn) await topology.whenIdle();
+  };
+  const round = async (): Promise<number[]> => {
+    state.attempts = opened.length = 0;
+    const waited = await watch.round();
+    await settle();
+    return waited;
+  };
+  const area = path.dirname(path.dirname(places.outside));
+  const each = [area, places.shared].map((folder) =>
+    path.relative(path.dirname(places.shared), folder),
+  );
+  try {
+    // 7.
+    assert.deepEqual(opened, each.slice(0, 1));
+    state.ending = true;
+    await watch.end();
+    await settle();
+    assert.deepEqual(told.splice(0), ["ended", "ended"]);
+    assert.deepEqual(unobserved.splice(0), [area]);
+    for (const seconds of [1, 2, 4]) {
+      assert.deepEqual(await round(), [seconds * 1_000]);
+      assert.deepEqual(opened, each, `folders opened after ${seconds} s`);
+    }
+    fs.writeFileSync(places.outside, "written while nothing listened\n");
+    assert.deepEqual(await round(), [8_000]);
+    assert.deepEqual(changes.splice(0), [
+      "project ../shared/area/rules/limits.json",
+    ]);
+    assert.deepEqual([changes, told, unobserved], [[], [], []]);
+
+    state.ending = false;
+    assert.deepEqual(await round(), [16_000]);
+    assert.deepEqual(opened, each.slice(0, 1));
+    assert.deepEqual(await round(), [32_000]);
+    assert.deepEqual(await round(), [], "the rounds go on with it open");
   } finally {
     topology.close();
   }

@@ -632,7 +632,7 @@ function certainty(root: string): Rows {
   const place = path.join(root, "src");
   const refused = "[ttsc] watch error on .: refused\n";
   const unobserved =
-    "[ttsc] project-input watch unavailable on src; changes under this root are not being observed\n";
+    "[ttsc] project-input watch unavailable on src; changes under this root are found late or with the next build\n";
   const throws: Build = () => {
     throw new Error("no plugin");
   };

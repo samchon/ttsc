@@ -118,7 +118,7 @@ export function runWatch(
   ): void => {
     for (const root of roots) {
       host.stderr.write(
-        `[ttsc] project-input watch unavailable on ${watchMessagePath(cwd, root)}; changes under this root are not being observed\n`,
+        `[ttsc] project-input watch unavailable on ${watchMessagePath(cwd, root)}; changes under this root are found late or with the next build\n`,
       );
     }
   };
