@@ -856,6 +856,15 @@
     "expected": "const found = import.meta\n  .resolve(\"./a/longer/path/than/the/line\");\nconst near = import.meta.resolve(\"./a\");\nconst paths = require.resolve\n  .paths(\"./a/longer/path/than/line\");\ntest.describe\n  .only(\"a description longer than the line\", () => {\n  run();\n});\ntest.only(\"a description longer than the line\", () => {\n  run();\n});\n"
   },
   {
+    "name": "chain around a JSX text that looks like a comment",
+    "ext": ".tsx",
+    "format": {
+      "printWidth": 60
+    },
+    "source": "const shown = firstFlag && secondFlag && render(<b>// text</b>);\n",
+    "expected": "const shown =\n  firstFlag && secondFlag && render(<b>// text</b>);\n"
+  },
+  {
     "name": "members behind a colon",
     "format": {
       "printWidth": 40

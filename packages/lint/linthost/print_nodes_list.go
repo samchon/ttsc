@@ -14,7 +14,7 @@ import (
 // so each list printer must check itself and bail to verbatim — reporting the
 // span uncovered so the enclosing reflow abstains and the source round-trips.
 func listHasInterItemComments(ctx *PrintContext, node *shimast.Node) bool {
-  return hasNonChildComments(node, ctx.Source, shimscanner.SkipTrivia(ctx.Source, node.Pos()), node.End())
+  return hasNonChildComments(node, ctx.File, shimscanner.SkipTrivia(ctx.Source, node.Pos()), node.End())
 }
 
 // Shared helpers for comma-separated list printers.

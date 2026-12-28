@@ -426,7 +426,7 @@ func nodeHasNonItemComment(ctx *PrintContext, node *shimast.Node, items []*shima
   if start < 0 || end < start || end > len(ctx.Source) {
     return false
   }
-  gaps := commentGaps{src: ctx.Source, cursor: start}
+  gaps := commentGaps{file: ctx.File, cursor: start}
   return slices.ContainsFunc(items, gaps.commentBefore) || gapHasComment(ctx.Source, gaps.cursor, end)
 }
 

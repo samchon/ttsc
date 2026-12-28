@@ -321,5 +321,17 @@
       "replaced the Program of the editor",
       "formatting a document that is not saved: code 2 with"
     ]
+  },
+  {
+    "issue": 3818,
+    "tests": [
+      "packages/lint/linthost/a_jsx_text_keeps_what_looks_like_a_comment_test.go"
+    ],
+    "failures": [
+      "text 0: want \"// it's\", got \"\"",
+      "range of text 1: want 40..50, got 48..50",
+      "finding on text 0: want 13..20, got",
+      "finding on the missing value: want 9..10, got"
+    ]
   }
 ]

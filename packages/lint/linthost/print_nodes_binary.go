@@ -317,7 +317,7 @@ func (ctx *PrintContext) isPlain(node *shimast.Node) bool {
   if ctx.plainStart <= start && end <= ctx.plainEnd {
     return true
   }
-  gaps := commentGaps{src: ctx.Source, cursor: start}
+  gaps := commentGaps{file: ctx.File, cursor: start}
   if hasLineBreak(ctx.Source[start:end]) || gaps.commentAround(node) || gapHasComment(ctx.Source, gaps.cursor, end) {
     return false
   }

@@ -48,7 +48,7 @@ func (l *lineLayouts) findRegion(node *shimast.Node) *TextEdit {
     region.tail = l.textEnd(node, region.end)
   }
   if spansLines(file, region.start, region.tail) || columns.at(region.tail) <= l.opts.PrintWidth ||
-    !l.keepsLine(node) || l.belowReflow(node) || l.waits(node) || keepsTokens(src, region.chain) {
+    !l.keepsLine(node) || l.belowReflow(node) || l.waits(node) || keepsTokens(file, region.chain) {
     return nil
   }
   ctx := NewPrintContext(file, l.opts)
@@ -88,13 +88,13 @@ func (l *lineLayouts) regionOf(node *shimast.Node) lineRegion {
 
 // keepsTokens reports whether a chain holds what its printer has no place for: a
 // comment, or JSX, which needs parentheses. Such a chain breaks between tokens.
-func keepsTokens(src string, chain *shimast.Node) bool {
+func keepsTokens(file *shimast.SourceFile, chain *shimast.Node) bool {
   if chain == nil {
     return false
   }
-  start := shimscanner.SkipTrivia(src, chain.Pos())
-  gaps := commentGaps{src: src, cursor: start}
-  return gaps.commentAround(chain) || gapHasComment(src, gaps.cursor, chain.End()) || holdsJsx(chain)
+  start := shimscanner.SkipTrivia(file.Text(), chain.Pos())
+  gaps := commentGaps{file: file, cursor: start}
+  return gaps.commentAround(chain) || gapHasComment(file.Text(), gaps.cursor, chain.End()) || holdsJsx(chain)
 }
 
 // keepsLine reports whether the line that node breaks keeps its place in this

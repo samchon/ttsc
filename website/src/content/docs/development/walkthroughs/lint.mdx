@@ -444,9 +444,9 @@ func (c *Context) ReportFix(node *shimast.Node, message string, edits ...TextEdi
 }
 ```
 
-`Report` is `ReportFix` without edits. `nodeFindingRange` bounds the node's range to the file and calls `shimscanner.SkipTrivia` on its start.
+`Report` is `ReportFix` without edits. `nodeFindingRange` takes the start from `shimscanner.GetTokenPosOfNode` and bounds the range to the file.
 
-The pos is trimmed past leading trivia. This is the canonical token-start trick: `Node.Pos()` is the position _before_ leading whitespace and comments, which would make every diagnostic banner point at the start of the line. `SkipTrivia` walks past trivia and returns the first significant token's offset.
+The pos is trimmed past leading trivia. This is the canonical token-start trick: `Node.Pos()` is the position _before_ leading whitespace and comments, which would make every diagnostic banner point at the start of the line. `GetTokenPosOfNode` walks past trivia and returns the first significant token's offset. A JSX text that begins with `//` keeps it, because it holds no comments.
 
 This is the same trick built-in rules use. Contributors who use `ctx.Report(node, msg)` get the trivia-skipped pos for free; contributors who use `ctx.ReportRange(pos, end, msg)` are responsible for passing the right `pos` themselves.
 

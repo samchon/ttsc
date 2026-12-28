@@ -253,7 +253,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // Conservative, false positives mean a missed reflow opportunity,
   // not a regression. A list with a comment between its members therefore
   // keeps its layout, as the format guide states.
-  if hasNonChildComments(node, src, start, end) {
+  if hasNonChildComments(node, ctx.File, start, end) {
     return
   }
 
@@ -639,17 +639,17 @@ func isReflowKind(k shimast.Kind) bool {
 // abstains because the printer's separator (`,` + Line) is freshly
 // minted and has no carrier slot for trivia. Abstaining keeps the comment
 // and the bytes.
-func hasNonChildComments(node *shimast.Node, src string, start, end int) bool {
+func hasNonChildComments(node *shimast.Node, file *shimast.SourceFile, start, end int) bool {
   if node == nil {
     return false
   }
-  gaps := commentGaps{src: src, cursor: start}
-  return node.ForEachChild(gaps.commentBefore) || gapHasComment(src, gaps.cursor, end)
+  gaps := commentGaps{file: file, cursor: start}
+  return node.ForEachChild(gaps.commentBefore) || gapHasComment(file.Text(), gaps.cursor, end)
 }
 
 // commentGaps looks for comments between nodes that arrive in source order.
 type commentGaps struct {
-  src string
+  file *shimast.SourceFile
   // cursor is where the gap in front of the next node begins.
   cursor int
 }
@@ -661,13 +661,14 @@ func (g *commentGaps) commentBefore(node *shimast.Node) bool {
   if node == nil || isJSDocGraft(node) {
     return false
   }
-  found := gapHasComment(g.src, g.cursor, shimscanner.SkipTrivia(g.src, node.Pos()))
+  found := gapHasComment(g.file.Text(), g.cursor, shimscanner.GetTokenPosOfNode(node, g.file, false))
   g.cursor = max(g.cursor, node.End())
   return found
 }
 
 // commentAround is commentBefore for every token of node, for a caller that
-// takes node apart. The text of a string or a template is no comment.
+// takes node apart. The text of a string, a template or a JSX element is no
+// comment.
 func (g *commentGaps) commentAround(node *shimast.Node) bool {
   if node == nil || isJSDocGraft(node) {
     return false

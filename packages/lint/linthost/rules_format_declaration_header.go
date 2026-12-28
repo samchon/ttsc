@@ -124,7 +124,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   // anywhere in that span would be lost, including one between the name
   // and `extends`, or between `extends` and its first type. Read the whole
   // [nameEnd, brace) region and abstain on any comment.
-  gaps := commentGaps{src: src, cursor: nameEnd}
+  gaps := commentGaps{file: ctx.File, cursor: nameEnd}
   if hasTypeParams && slices.ContainsFunc(typeParams.Nodes, gaps.commentAround) ||
     slices.ContainsFunc(heritage, gaps.commentAround) ||
     gapHasComment(src, gaps.cursor, bracePos) {

@@ -626,11 +626,11 @@ func (c *Context) nodeFindingRange(node *shimast.Node) (int, int) {
   if node == nil {
     return shimdw.NormalizeLintRange(c.File, 0, 0)
   }
-  pos, end := shimdw.NormalizeLintRange(c.File, node.Pos(), node.End())
-  if c.File != nil {
-    pos = shimscanner.SkipTrivia(c.File.Text(), pos)
+  pos := node.Pos()
+  if c.File != nil && pos >= 0 && pos <= len(c.File.Text()) {
+    pos = shimscanner.GetTokenPosOfNode(node, c.File, false)
   }
-  return shimdw.NormalizeLintRange(c.File, pos, end)
+  return shimdw.NormalizeLintRange(c.File, pos, node.End())
 }
 
 // ReportRange records a finding at an explicit byte range inside the

@@ -177,7 +177,7 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     // Commas and the other assignments break between tokens, and so does a chain
     // that its printer leaves.
     if isChain(node) || ownsAssigned(node, node.AsBinaryExpression().Right) {
-      if !keepsTokens(src, node) {
+      if !keepsTokens(ctx.File, node) {
         return
       }
     }

@@ -39,7 +39,7 @@ func TestFormatPrintWidthSelectsTheNodeToLayOut(t *testing.T) {
     t.Error("a call above a statement lays out everything inside it")
   }
 
-  if hasNonChildComments(nil, "source", 0, 6) {
+  if hasNonChildComments(nil, parseTS(t, "source"), 0, 6) {
     t.Error("no node owns no comment")
   }
   for source, want := range map[string]bool{
@@ -48,8 +48,9 @@ func TestFormatPrintWidthSelectsTheNodeToLayOut(t *testing.T) {
     "const x = { a: 1, /* keep */ b: 2 };\n":         true,
     "const x = { text: \"/* not a comment */\" };\n": false,
   } {
-    object := firstNodeOfKind(t, parseTS(t, source), shimast.KindObjectLiteralExpression)
-    if got := hasNonChildComments(object, source, object.Pos(), object.End()); got != want {
+    file := parseTS(t, source)
+    object := firstNodeOfKind(t, file, shimast.KindObjectLiteralExpression)
+    if got := hasNonChildComments(object, file, object.Pos(), object.End()); got != want {
       t.Errorf("%q: want %v, got %v", source, want, got)
     }
   }

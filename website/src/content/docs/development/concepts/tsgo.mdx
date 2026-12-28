@@ -288,16 +288,15 @@ func walkFile(file *shimast.SourceFile, visit func(*shimast.Node)) {
 
 ## Text Ranges and Trivia
 
-`node.Pos()` includes leading whitespace and comments. For diagnostic ranges, advance past trivia with `SkipTrivia`:
+`node.Pos()` includes leading whitespace and comments. For diagnostic ranges, advance past trivia with `GetTokenPosOfNode`:
 
 ```go
-// Canonical token-start. Used everywhere in packages/lint/linthost/ —
-// ast_helpers.go, engine.go, every rules_format_*.go.
-start := shimscanner.SkipTrivia(file.Text(), node.Pos())
+// Canonical token-start of a node, as in packages/lint/linthost/engine.go.
+start := shimscanner.GetTokenPosOfNode(node, file, false)
 end := node.End()
 ```
 
-`Node.Pos()` is the position _before_ leading trivia; `SkipTrivia` walks past whitespace and comment trivia and returns the first significant token's offset. `GetTokenPosOfNode` is also valid but no production code in this repo uses it for diagnostic ranges. Prefer `SkipTrivia` for consistency.
+`Node.Pos()` is the position _before_ leading trivia; `GetTokenPosOfNode` walks past whitespace and comments and returns the offset of the first significant token. It also knows the nodes that only look like they have trivia: a JSX text or a doc comment that begins with `//` or `/*` keeps it, and a node that the parser had to add keeps its own position. `SkipTrivia(text, pos)` takes a position instead of a node. Use it for a gap between tokens, or where the node can be none of these.
 
 For line/column diagnostics:
 

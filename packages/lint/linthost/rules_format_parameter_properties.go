@@ -103,7 +103,7 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   }
   // The rewrite copies each parameter with the comments inside it. One outside
   // of them would be lost, so abstain.
-  gaps := commentGaps{src: src, cursor: openPos}
+  gaps := commentGaps{file: ctx.File, cursor: openPos}
   if slices.ContainsFunc(params, gaps.commentBefore) || gapHasComment(src, gaps.cursor, closePos) {
     return
   }
