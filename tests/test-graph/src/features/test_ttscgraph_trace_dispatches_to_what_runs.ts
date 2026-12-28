@@ -14,13 +14,15 @@ import {
  *
  * 1. Call one member whose owner, own facts and implementation vary, and compare
  *    whether the walk continues in the implementation.
- * 2. Compare every hop, reached node and path node of one dispatched call.
- * 3. Give the member eleven and twelve implementations, and ask backward from one
+ * 2. Let a second class name the owner, whose member of the same name the compiler
+ *    accepted for no declaration, and require the walk to leave it out.
+ * 3. Compare every hop, reached node and path node of one dispatched call.
+ * 4. Give the member eleven and twelve implementations, and ask backward from one
  *    of them, and for an end no route reaches.
  *
  * @evidence contracts/testing.md#behavioral-verification The real runTrace over the real memory index answers every row, and complete hops, depths, names, truncation marks and next actions are compared.
  * @evidence contracts/testing.md#independent-expectations Whether a declaration has a body, which code runs and what the walk left out are written by hand from the authored declarations and relations.
- * @evidence contracts/testing.md#distinguishing-cases Each row changes one fact of the member or of its implementation. Eleven implementations are followed and twelve withheld in both directions, and a withheld implementation that every route already reached is no boundary while one unreached is.
+ * @evidence contracts/testing.md#distinguishing-cases Each row changes one fact of the member or of its implementation. A member with a relation contrasts with one of the same name without it. Eleven implementations are followed and twelve withheld in both directions, and a withheld implementation that every route already reached is no boundary while one unreached is.
  * @evidence contracts/testing.md#execution-ownership An exported unit entry over in-process graph memory; it starts no compiler, producer, server or process.
  */
 export function test_ttscgraph_trace_dispatches_to_what_runs(): void {
@@ -54,6 +56,34 @@ export function test_ttscgraph_trace_dispatches_to_what_runs(): void {
       label,
     );
   }
+
+  const refused = trace(
+    {
+      nodes: [
+        "src/use.ts#use:function",
+        "src/port.ts#Port:interface",
+        "src/port.ts#Port.run:method",
+        "src/impl.ts#Good:class",
+        "src/impl.ts#Good.run:method",
+        "src/impl.ts#Bad:class",
+        "src/impl.ts#Bad.run:method",
+        "src/impl.ts#rejected:function",
+      ],
+      edges: [
+        "use calls Port.run",
+        "Good implements Port",
+        "Good.run implements Port.run",
+        "Bad implements Port",
+        "Bad.run calls rejected",
+      ],
+    },
+    { from: "use", focus: "execution" },
+  );
+  assert.deepEqual(
+    refused.reached.map(({ name }) => name),
+    ["Port.run", "Good.run"],
+    "an equal name is no relation",
+  );
 
   const one = fanout(1);
   const hops = [
