@@ -1,6 +1,6 @@
-import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { WatchPaths } from "./WatchPaths";
 import { closeWatchers } from "./closeWatchers";
@@ -179,7 +179,7 @@ export class PlaceWatch<
           directories,
           (directory, _key, current) => {
             const identity = directoryIdentity(directory);
-            const physical = fs.realpathSync.native(directory);
+            const physical = nativeRealpath(directory);
             const watcher = this.owner.openDirectoryWatch(
               physical,
               false,

@@ -6,6 +6,7 @@ import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
 import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { createLockPause } from "../../../internal/createLockPause";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
@@ -279,7 +280,7 @@ export namespace DependencyBuildLockProtocol {
     let physical: string;
     let names: string[];
     try {
-      physical = fs.realpathSync.native(retired);
+      physical = nativeRealpath(retired);
       names = fs.readdirSync(retired);
     } catch {
       return;
@@ -397,7 +398,7 @@ function isOrdinaryChild(
     stats !== undefined &&
     stats.isDirectory() &&
     !stats.isSymbolicLink() &&
-    fs.realpathSync.native(child) === path.join(physicalParent, name)
+    nativeRealpath(child) === path.join(physicalParent, name)
   );
 }
 
@@ -429,7 +430,7 @@ function observersGone(location: string): boolean {
   const stats = fs.lstatSync(observers, { throwIfNoEntry: false });
   if (stats === undefined) return true;
   if (!stats.isDirectory() || stats.isSymbolicLink()) return false;
-  const physical = fs.realpathSync.native(observers);
+  const physical = nativeRealpath(observers);
   for (const name of fs.readdirSync(observers)) {
     const observer = path.join(observers, name);
     if (!isOrdinaryChild(physical, observer, name)) return false;

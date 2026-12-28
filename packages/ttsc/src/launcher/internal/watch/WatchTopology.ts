@@ -15,6 +15,7 @@ import { createCaseSensitivityObservations } from "../../../internal/pathIdentit
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
 import { filesystemPathIdentityKey } from "../../../internal/pathIdentity/filesystemPathIdentityKey";
 import { isProjectInputPathIdentityWithin } from "../../../internal/pathIdentity/isProjectInputPathIdentityWithin";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
 import { resolveProjectInputPath } from "../../../internal/pathIdentity/resolveProjectInputPath";
@@ -3536,7 +3537,7 @@ export class WatchTopology {
     let all: string[] | undefined;
     for (const directory of owned.lexical) {
       try {
-        const target = fs.realpathSync.native(directory);
+        const target = nativeRealpath(directory);
         if (!(all ?? owned.lexical).includes(target))
           (all ??= [...owned.lexical]).push(target);
       } catch {
@@ -8800,7 +8801,7 @@ function pluginInputState(
   try {
     if (!WatchPaths.isDirectory(input))
       return { signature: `file:${fingerprintProjectInputFile(input)}` };
-    const physical = fs.realpathSync.native(input);
+    const physical = nativeRealpath(input);
     const bytes = physical.includes("\uFFFD")
       ? pluginWatchBytePath(input)
       : undefined;

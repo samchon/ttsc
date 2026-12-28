@@ -103,7 +103,7 @@ export namespace PluginDescriptorInputObserver {
   const DEFAULT_FS: FilesystemOperations = {
     lstatSync: fs.lstatSync,
     statSync: fs.statSync,
-    realpathSyncNative: RuntimeFilesystem.realpathWitness,
+    realpathSyncNative: RuntimeFilesystem.hostInputRealpath,
     readFileSync: RuntimeFilesystem.readObservedRegularFile,
   };
 

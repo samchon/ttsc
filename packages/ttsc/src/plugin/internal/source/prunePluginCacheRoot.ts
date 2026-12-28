@@ -4,6 +4,7 @@ import path from "node:path";
 import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { removeLockLeftovers } from "../../../internal/removeLockLeftovers";
 import { CachePrunePolicy } from "./CachePrunePolicy";
 import type { IPluginCachePruneOptions } from "./IPluginCachePruneOptions";
@@ -191,7 +192,7 @@ function canonicalPluginCacheProtectedEntries(
 ): Set<string> {
   const protectedEntries = new Set<string>();
   for (const entry of entries) {
-    const physical = fs.realpathSync.native(path.resolve(entry));
+    const physical = nativeRealpath(path.resolve(entry));
     if (path.dirname(physical) !== root) {
       throw new Error(
         `ttsc: protected plugin cache entry escaped root: ${entry}`,
@@ -629,7 +630,7 @@ function isOrdinaryCacheChild(parent: string, child: string): boolean {
     return (
       stats.isDirectory() &&
       !stats.isSymbolicLink() &&
-      path.dirname(fs.realpathSync.native(child)) === parent
+      path.dirname(nativeRealpath(child)) === parent
     );
   } catch {
     return false;

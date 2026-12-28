@@ -11,6 +11,7 @@ import type { IJavaScriptRuntimeCapabilities } from "./IJavaScriptRuntimeCapabil
 import { TrustedNodeOptions } from "./TrustedNodeOptions";
 import { TtsxNodeOptions } from "./TtsxNodeOptions";
 import { isSpawnSyncFdExhaustion } from "./isSpawnSyncFdExhaustion";
+import { realPath } from "./pathIdentity/realPath";
 import { runtimeExecutableIdentity } from "./runtimeExecutableIdentity";
 import { spawnSyncPiped } from "./spawnSyncPiped";
 import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
@@ -103,8 +104,7 @@ export function javascriptRuntimeCapabilities(
   const observePreloads = cacheKey?.includes("\0") === true;
   const preloadProbe = observePreloads
     ? `try {
-        const fs = require("node:fs");
-        answer.preloadGraph = [...new Set(Object.keys(require.cache).map(file => fs.realpathSync.native(file)))].sort();
+        answer.preloadGraph = Object.keys(require.cache).sort();
       } catch {}`
     : "";
   const args = [
@@ -163,7 +163,14 @@ export function javascriptRuntimeCapabilities(
         result.stdout,
       ) as Partial<IJavaScriptRuntimeCapabilities> & { preloadGraph?: unknown };
       if (Array.isArray(parsed.preloadGraph))
-        observedPreloadGraph = parsed.preloadGraph;
+        // Named as `TrustedPreloadGraph` names the modules it is compared with.
+        observedPreloadGraph = [
+          ...new Set(
+            parsed.preloadGraph.map((file: unknown) =>
+              typeof file === "string" ? realPath(file) : file,
+            ),
+          ),
+        ].sort();
       capabilities = {
         bun: parsed.bun === true,
         ...(typeof parsed.executable === "string" &&

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { appendItems } from "../../../internal/appendItems";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+import { keepDrive } from "../../../internal/pathIdentity/keepDrive";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeProjectOwnership } from "../../../launcher/internal/runtime/RuntimeProjectOwnership";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
@@ -678,7 +679,7 @@ export namespace WorkspaceTransformPlan {
           owner.hostInputRealpaths,
         )) {
           if (typeof physical === "string") {
-            const witness = "realpath:" + physical;
+            const witness = "realpath:" + keepDrive(file, physical);
             if (aliases[file] !== undefined && aliases[file] !== witness)
               reusable = false;
             aliases[file] = witness;

@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import type { FilesystemPathIdentity } from "./FilesystemPathIdentity";
@@ -8,6 +7,7 @@ import { createCaseSensitivityObservations } from "./createCaseSensitivityObserv
 import { filesystemPathIdentityKey } from "./filesystemPathIdentityKey";
 import { foldAsciiCase } from "./foldAsciiCase";
 import { isFilesystemPathIdentityWithin } from "./isFilesystemPathIdentityWithin";
+import { nativeRealpath } from "./nativeRealpath";
 import { resolveFilesystemPath } from "./resolveFilesystemPath";
 
 /**
@@ -275,7 +275,7 @@ function cachedCaseSensitivity(
 }
 
 function physicalRealpath(location: string): string {
-  return fs.realpathSync.native(location);
+  return nativeRealpath(location);
 }
 
 function isMissingFilesystemEntry(error: unknown): boolean {

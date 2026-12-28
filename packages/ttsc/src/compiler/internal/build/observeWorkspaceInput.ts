@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 
 import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 
 /**
  * Take one workspace input observation of the same kind as `expected`.
@@ -25,7 +26,7 @@ export function observeWorkspaceInput(file: string, expected: string): string {
     if (expected.startsWith("entries:"))
       return PnpmWorkspace.packageDirectoryObservation(file);
     if (expected.startsWith("realpath:"))
-      return "realpath:" + fs.realpathSync.native(file);
+      return "realpath:" + nativeRealpath(file);
     if (expected.startsWith("sha256:"))
       return (
         "sha256:" +

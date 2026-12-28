@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
 /**
@@ -75,5 +76,5 @@ export function resolveBinary(
  * local build output is in the sibling native directory of that tree.
  */
 function packageRootDir(): string {
-  return fs.realpathSync.native(path.resolve(__dirname, "..", ".."));
+  return nativeRealpath(path.resolve(__dirname, "..", ".."));
 }

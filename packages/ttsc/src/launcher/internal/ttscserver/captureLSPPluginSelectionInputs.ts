@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { keepDrive } from "../../../internal/pathIdentity/keepDrive";
 import { DiscoveryManifestProjection } from "../../../plugin/internal/load/DiscoveryManifestProjection";
 import { HostInputObservationPhase } from "../../../plugin/internal/load/HostInputObservationPhase";
 import { hashHostInputPaths } from "../../../plugin/internal/load/hashHostInputPaths";
@@ -97,8 +98,10 @@ export function captureLSPPluginSelectionInputs(
       LSPProjectInputDigest.lspProjectInputFileDigest(file);
   };
   for (const file of files) {
-    const physical = loaded.hostInputRealpaths[file];
-    if (physical === undefined || physical === file) continue;
+    const reported = loaded.hostInputRealpaths[file];
+    if (reported === undefined) continue;
+    const physical = reported === null ? null : keepDrive(file, reported);
+    if (physical === file) continue;
     if (physical !== null) {
       const raw = RuntimeFilesystem.rawRealpath(physical);
       if (raw !== undefined) recordRaw(raw);

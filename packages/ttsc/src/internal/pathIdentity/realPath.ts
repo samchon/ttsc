@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import { nativeRealpath } from "./nativeRealpath";
 
 /**
  * The physical path of an existing entry, or the input itself when it does not
@@ -20,7 +20,7 @@ import fs from "node:fs";
  */
 export function realPath(target: string): string {
   try {
-    return fs.realpathSync.native(target);
+    return nativeRealpath(target);
   } catch {
     return target;
   }

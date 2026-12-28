@@ -449,7 +449,7 @@ function recordPluginDescriptorInput(
 
 function pluginDescriptorInputRealpath(file: string): string | null {
   try {
-    return RuntimeFilesystem.realpathWitness(file);
+    return RuntimeFilesystem.hostInputRealpath(file);
   } catch {
     return null;
   }
@@ -2741,10 +2741,10 @@ function readFileOrNull(file: string | null): string | null {
  * but never resolved, so a `rootDir` that is itself a symlinked directory stays
  * unresolved. `project.root` arrives through plain `fs.realpathSync`, which
  * follows reparse points but leaves a Windows 8.3 component alone — and
- * {@link realPath} uses `fs.realpathSync.native`, which expands it. The
- * ownership index resolves both sides itself, so a stale spelling cannot make
- * it answer wrongly, but a physical one keeps every lookup on its cheap forward
- * mirror instead of the inverse scan.
+ * {@link realPath} uses `nativeRealpath`, which expands it. The ownership index
+ * resolves both sides itself, so a stale spelling cannot make it answer
+ * wrongly, but a physical one keeps every lookup on its cheap forward mirror
+ * instead of the inverse scan.
  *
  * The entry lane applies the same private-root policy and physical-resolution
  * pass. Volume roots do not enumerate or authorize other source files.

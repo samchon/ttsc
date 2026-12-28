@@ -7,6 +7,7 @@ import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { CachePrunePolicy } from "./CachePrunePolicy";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
@@ -1711,7 +1712,7 @@ function validatePluginCacheEntry(
   // Only the managed root has already been canonicalized. A caller's explicit
   // root can have an admitted alias, but each key must still be a directory.
   if (!managed) return;
-  const physicalDirectory = fs.realpathSync.native(directory);
+  const physicalDirectory = nativeRealpath(directory);
   if (path.dirname(physicalDirectory) !== root) {
     throw new Error(`ttsc: plugin cache entry escaped its root: ${directory}`);
   }

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { PlaceWatch } from "./PlaceWatch";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
@@ -410,7 +411,7 @@ function passedLinks(places: readonly UnresolvedImportPlace[]): Place[] {
     if (target !== "") return [{ kind: "link", path: link, target }];
     try {
       const end = path.resolve(
-        fs.realpathSync.native(path.dirname(link)),
+        nativeRealpath(path.dirname(link)),
         fs.readlinkSync(link),
       );
       return [

@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+
 /** Native metadata, byte reads and directory entries for compiler input replay. */
 export const nativeCompilerInputFilesystem = {
   lstat: (file: string) => fs.lstatSync(file, { bigint: true }),
@@ -10,7 +12,7 @@ export const nativeCompilerInputFilesystem = {
   readdirRaw: readRawDirectory,
   readlink: (file: string | Buffer) =>
     fs.readlinkSync(file, { encoding: "buffer" }),
-  realpath: fs.realpathSync.native,
+  realpath: nativeRealpath,
 };
 
 /**

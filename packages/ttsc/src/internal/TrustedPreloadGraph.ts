@@ -2,6 +2,8 @@ import fs from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import path from "node:path";
 
+import { nativeRealpath } from "./pathIdentity/nativeRealpath";
+
 /**
  * Node-builtin-only `NODE_OPTIONS` option parsing, trusted-preload root
  * resolution, and live CommonJS `module.children` graph walking.
@@ -100,7 +102,7 @@ export namespace TrustedPreloadGraph {
    * @evidence contracts/common.md#clear-and-simple-design Iterative traversal deduplicating by both `Module` object identity and canonical physical path handles arbitrary cycles without recursion limits.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing roots, non-regular or unreadable child filenames, malformed child entries, and empty graphs return null instead of succeeding with an empty or partial graph.
    * @evidence contracts/common.md#meaningful-documentation Native prose states reachability isolation, cycle safety, builtin exclusion, and every refusal condition.
-   * @evidence contracts/portability.md#os-neutral-implementation Native `realpathSync.native`, `statSync`, and `accessSync` verify each module's physical regular file without platform-specific path assumptions.
+   * @evidence contracts/portability.md#os-neutral-implementation `nativeRealpath`, `statSync`, and `accessSync` verify each module's physical regular file without platform-specific path assumptions.
    * @evidence contracts/performance.md#efficient-algorithms Visits each reachable `Module` object once in O(V + E) plus one realpath/stat/access per unique non-builtin module, then sorts unique physical paths.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Walks the live module graph on demand to include lazy requires.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a caller-owned sorted path array and retains no module references.
@@ -132,7 +134,7 @@ export namespace TrustedPreloadGraph {
 
       let physical: string;
       try {
-        physical = fs.realpathSync.native(mod.filename);
+        physical = nativeRealpath(mod.filename);
         if (!fs.statSync(physical, { bigint: true }).isFile()) return null;
         fs.accessSync(physical, fs.constants.R_OK);
       } catch {
@@ -301,7 +303,7 @@ export namespace TrustedPreloadGraph {
       if (!explicitPath && nodePathDiffers) return null;
       const resolved = resolver.resolve(target);
       if (!path.isAbsolute(resolved)) return null;
-      const physical = fs.realpathSync.native(resolved);
+      const physical = nativeRealpath(resolved);
       const stats = fs.statSync(physical, { bigint: true });
       return stats.isFile() ? physical : null;
     } catch {

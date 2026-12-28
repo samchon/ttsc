@@ -3,6 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+// A member on a mapped network drive keeps its drive, as the paths of the
+// compiler do that the members are compared with (samchon/ttsc#3717).
+const {
+  nativeRealpath,
+} = require("../lib/internal/pathIdentity/nativeRealpath.js");
+
 const manifestNames = ["package.json", "package.json5", "package.yaml"];
 
 function parsePatterns(content) {
@@ -89,7 +95,7 @@ function discoveryInputs(root, patterns) {
         if (!stat) continue;
         if (!stat.isFile()) return null;
         candidate.manifest = name;
-        candidate.physical = fs.realpathSync.native(directory);
+        candidate.physical = nativeRealpath(directory);
         break;
       }
       candidates[directory] = candidate;
@@ -126,7 +132,7 @@ function packageDirectoryObservation(parent, directories) {
     );
   }
   const hash = require("node:crypto").createHash("sha256");
-  hash.update(fs.realpathSync.native(parent)).update("\0");
+  hash.update(nativeRealpath(parent)).update("\0");
   for (const name of names.sort(Buffer.compare)) hash.update(name);
   return "entries:" + hash.digest("hex");
 }
@@ -158,7 +164,7 @@ function isInstalledDirectory(directory, observe = () => {}) {
 
 function realPath(directory) {
   try {
-    return (fs.realpathSync.native ?? fs.realpathSync)(directory);
+    return nativeRealpath(directory);
   } catch {
     return directory;
   }

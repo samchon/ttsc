@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
 import { RuntimeFilesystem } from "../../launcher/internal/runtime/RuntimeFilesystem";
 import { CapabilityResolutionFormat } from "./CapabilityResolutionFormat";
 import type { ITtscCapabilityPluginSource } from "./ITtscCapabilityPluginSource";
@@ -150,7 +151,7 @@ export function readCapabilityResolution(options: {
         pluginSourceCacheConflict([root], directories) !== undefined
       )
         return null;
-      const physical = fs.realpathSync.native(root);
+      const physical = nativeRealpath(root);
       for (const binary of binaries)
         if (!reserveBinary(binary, root, physical)) return null;
     } else
@@ -181,7 +182,7 @@ function reserveBinary(
     return false;
   const admitted = (): boolean =>
     fs.lstatSync(directory).isDirectory() &&
-    fs.realpathSync.native(directory) === path.join(physical, key) &&
+    nativeRealpath(directory) === path.join(physical, key) &&
     PluginBinaryUse.published(binary);
   if (!admitted()) return false;
   if (PluginBinaryUse.holds(directory)) return true;

@@ -94,7 +94,7 @@ export namespace HostInputObservationPhase {
     readonly readFile: typeof RuntimeFilesystem.readObservedRegularFile;
 
     /** Resolves the physical path without losing native bytes. */
-    readonly realpath: typeof RuntimeFilesystem.realpathWitness;
+    readonly realpath: typeof RuntimeFilesystem.hostInputRealpath;
 
     /** Whether `readFile` can refuse a final link in the open itself. */
     readonly refusesLinks: boolean;
@@ -151,7 +151,7 @@ export namespace HostInputObservationPhase {
         statSync: fs.statSync,
         opendirSync: fs.opendirSync,
         readFile: RuntimeFilesystem.readObservedRegularFile,
-        realpath: RuntimeFilesystem.realpathWitness,
+        realpath: RuntimeFilesystem.hostInputRealpath,
         refusesLinks: NATIVE_REFUSES_LINKS,
         ...operations,
       },

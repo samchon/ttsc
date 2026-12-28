@@ -39,7 +39,12 @@ export function resolveSafeCacheCleanupTargets(
   operations: Partial<FilesystemPathIdentityOperations> = {},
   protectedDirectories: readonly string[] = [],
 ): SafeCacheCleanupTarget[] {
-  const identities = createFilesystemPathIdentityContext(operations);
+  // The name of the share tells that two drives lead to one place, which a
+  // refusal has to see (samchon/ttsc#3717).
+  const identities = createFilesystemPathIdentityContext({
+    ...operations,
+    realpath: operations.realpath ?? fs.realpathSync.native,
+  });
   const lstat = operations.lstat ?? fs.lstatSync;
   const project = identities.resolve(projectRoot);
   const protectedIdentities = protectedDirectories.map((directory) =>

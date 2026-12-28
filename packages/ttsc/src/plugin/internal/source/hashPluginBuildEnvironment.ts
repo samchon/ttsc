@@ -612,7 +612,7 @@ function resolveGoRootCacheIdentity(
   // Ordinary subdirectories inherit
   // `path.join(physical, entry.name)` because Dirent distinguishes symlinks and
   // junctions, and symlinked directories pass their already-resolved target so
-  // `realpathSync.native` runs once for the root and once per actual link.
+  // the lookup runs once for the root and once per actual link.
   let rootPhysical: string | undefined;
   const resolved = (() => {
     try {

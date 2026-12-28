@@ -13,6 +13,7 @@ import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRuntimeCapabilities";
+import { keepDrive } from "../../../internal/pathIdentity/keepDrive";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { spawnSyncResilient } from "../../../internal/spawnSyncResilient";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
@@ -1654,7 +1655,9 @@ function collectHostInputSnapshot(
             const target = hostInputRealpaths[file];
             return (
               !named.has(file) &&
-              (target === undefined || target === null || !named.has(target)) &&
+              (target === undefined ||
+                target === null ||
+                !named.has(keepDrive(file, target))) &&
               typeof hostInputHashes[file] === "string" &&
               hostInputHashes[file] === baselineHashes[file]
             );

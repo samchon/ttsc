@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
@@ -217,7 +218,7 @@ export namespace RuntimeBuildInputs {
     // the store selects from it.
     let library: string | undefined;
     try {
-      library = path.dirname(fs.realpathSync.native(execution.tsgo.binary));
+      library = path.dirname(nativeRealpath(execution.tsgo.binary));
     } catch {
       /* Its files keep each project's own record. */
     }

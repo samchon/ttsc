@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { physicalPathOf } from "./physicalPathOf";
 
 /**
@@ -39,7 +40,7 @@ export function addPassedLinks(
   try {
     // A relative target starts at the directory that physically holds the link.
     const target = path.resolve(
-      fs.realpathSync.native(parent),
+      nativeRealpath(parent),
       fs.readlinkSync(location),
     );
     addPassedLinks(target, links, visited, isLink);

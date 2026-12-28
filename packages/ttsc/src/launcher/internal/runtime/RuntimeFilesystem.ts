@@ -1,5 +1,6 @@
 import fs from "node:fs";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 
 /**
@@ -34,12 +35,36 @@ export namespace RuntimeFilesystem {
    * @evidence contracts/common.md#clear-and-simple-design The descriptor subprocess and host share the witness producer.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Native failures propagate and lossy strings never become witnesses.
    * @evidence contracts/common.md#meaningful-documentation States the representation and native failure boundary.
-   * @evidence contracts/portability.md#os-neutral-implementation Windows uses native string realpath while POSIX uses native buffer output.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows names a file on a mapped network drive by its drive, while POSIX uses native buffer output.
    * @evidence contracts/performance.md#efficient-algorithms One native realpath followed by linear byte conversion and framing.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current filesystem state.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The helper retains no resources beyond its returned witness.
    */
   export function realpathWitness(file: string | Buffer): string {
+    return process.platform === "win32"
+      ? nativeRealpath(file.toString())
+      : hostInputRealpath(file);
+  }
+
+  /**
+   * Observe the place of a host input as its record states it.
+   *
+   * `ITtscPlugin.hostInputRealpaths` holds what `fs.realpathSync.native`
+   * answers, and a plugin outside this repository reports it that way. A file
+   * on a mapped network drive is therefore recorded under its share, unlike in
+   * {@link realpathWitness}. Compare the answer with such a record only, and
+   * name a file by it only through `keepDrive` (samchon/ttsc#3717).
+   *
+   * @evidence contracts/common.md#principled-implementation The answer is the one the public contract names, so a record of any plugin compares equal.
+   * @evidence contracts/common.md#clear-and-simple-design Every observer of host inputs shares this producer.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Native failures propagate and lossy strings never become witnesses.
+   * @evidence contracts/common.md#meaningful-documentation States whose contract fixes the answer and where it may be used.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows uses native string realpath while POSIX uses native buffer output.
+   * @evidence contracts/performance.md#efficient-algorithms One native realpath followed by linear byte conversion and framing.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current filesystem state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The helper retains no resources beyond its returned witness.
+   */
+  export function hostInputRealpath(file: string | Buffer): string {
     if (process.platform === "win32") return fs.realpathSync.native(file);
     return nativePathWitness(
       fs.realpathSync.native(file, { encoding: "buffer" }),

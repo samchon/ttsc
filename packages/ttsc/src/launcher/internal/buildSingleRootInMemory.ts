@@ -9,6 +9,7 @@ import { readProjectConfig } from "../../compiler/internal/project/readProjectCo
 import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffectiveCompilerOptions";
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { readCompilerOptionValues } from "../../flags/readCompilerOptionValues";
+import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
 import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
@@ -304,7 +305,7 @@ function sameFile(left: string, right: string): boolean {
 function physicalSource(fileName: string | undefined): string | undefined {
   if (fileName === undefined) return undefined;
   try {
-    return fs.realpathSync.native(path.resolve(fileName));
+    return nativeRealpath(path.resolve(fileName));
   } catch {
     return undefined;
   }

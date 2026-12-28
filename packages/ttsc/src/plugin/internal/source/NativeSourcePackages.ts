@@ -6,6 +6,7 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
@@ -607,7 +608,7 @@ export namespace NativeSourcePackages {
   /**
    * Read metadata in an already prepared workspace, including cold builds. The
    * optional realpath reader must resolve directories synchronously like the
-   * default `fs.realpathSync.native` and propagate filesystem errors.
+   * default `nativeRealpath` and propagate filesystem errors.
    *
    * @evidence contracts/common.md#principled-implementation Actual Go list uses the supplied pinned tool, effective build environment and builder flags; results are matched to requested physical directories.
    * @evidence contracts/common.md#clear-and-simple-design One command handles distinct entries, framing delegates to parse, and physical lookup restores requested order.
@@ -666,7 +667,7 @@ export namespace NativeSourcePackages {
         `ttsc: selecting Go packages for plugin "${opts.pluginName}" failed:\n${goCommandFailure(result)}`,
       );
     const realpath: (directory: string) => string =
-      opts.realpath ?? fs.realpathSync.native;
+      opts.realpath ?? nativeRealpath;
     const resolved = new Map<string, string>();
     const physical = (directory: string): string => {
       const known = resolved.get(directory);

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { appendItems } from "../../../internal/appendItems";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import type { DirectoryReadings } from "./DirectoryReadings";
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
@@ -92,7 +93,7 @@ export class MemberLinkWatch {
   public constructor(
     private readonly topology: Owner,
     private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
-    realpath: Realpath = fs.realpathSync.native,
+    realpath: Realpath = nativeRealpath,
   ) {
     this.places = new PlaceWatch({
       hears: topology.hears,

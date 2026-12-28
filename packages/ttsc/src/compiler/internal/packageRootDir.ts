@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
+
 /**
  * Walk up the directory tree from `__dirname` until a directory that contains
  * both `package.json` and `go.mod` exists. Within the shipped package this
@@ -31,7 +33,7 @@ export function packageRootDir(): string {
       fs.existsSync(path.join(current, "package.json")) &&
       fs.existsSync(path.join(current, "go.mod"))
     ) {
-      return fs.realpathSync.native(current);
+      return nativeRealpath(current);
     }
     const parent = path.dirname(current);
     if (parent === current) {

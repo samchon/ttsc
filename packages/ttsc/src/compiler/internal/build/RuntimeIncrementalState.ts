@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
 import { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
@@ -939,7 +940,7 @@ export namespace RuntimeIncrementalState {
   function canonicalName(source: PhysicalSource): string | null {
     if (source.canonical === undefined) {
       try {
-        source.canonical = fs.realpathSync.native(source.path);
+        source.canonical = nativeRealpath(source.path);
       } catch {
         source.canonical = null;
       }
@@ -967,8 +968,7 @@ export namespace RuntimeIncrementalState {
         });
         if (stat?.isFile())
           source = { path: file, id: stat.dev + ":" + stat.ino };
-        else if (stat?.isSymbolicLink())
-          source = inspect(fs.realpathSync.native(file));
+        else if (stat?.isSymbolicLink()) source = inspect(nativeRealpath(file));
       } catch {
         // An unreadable path cannot supply an owner.
       }
@@ -982,7 +982,7 @@ export namespace RuntimeIncrementalState {
       let dir = parents.get(parent);
       if (dir === undefined) {
         try {
-          dir = fs.realpathSync.native(parent);
+          dir = nativeRealpath(parent);
         } catch {
           dir = null;
         }

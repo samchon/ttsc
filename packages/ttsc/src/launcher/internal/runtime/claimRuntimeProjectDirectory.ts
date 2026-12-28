@@ -4,6 +4,7 @@ import path from "node:path";
 import { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
 import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
 import { ProcessOwnedDirectory } from "./ProcessOwnedDirectory";
 import { systemRuntimeRunTree } from "./systemRuntimeRunTree";
@@ -100,7 +101,7 @@ function pinRuntimeProjectIndex(
   if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isSymbolicLink())
     return SourceBuildCacheLayout.canonicalPluginCacheRoot(directory);
 
-  const target = fs.realpathSync.native(directory);
+  const target = nativeRealpath(directory);
   const relative = path.relative(runtimeRoot, target);
   if (
     relative === "" ||

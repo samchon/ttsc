@@ -2,6 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import {
+  isNetworkPath,
+  keepDrive,
+} from "../../../internal/pathIdentity/keepDrive";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
@@ -114,7 +118,9 @@ export namespace RuntimeInputProof {
       )) {
         if (Object.hasOwn(graph?.inputObservations ?? {}, name)) continue;
         const file = path.resolve(projectRoot, name);
-        if (physical(file) !== graph?.inputRealpaths?.[name]) return false;
+        const place = graph?.inputRealpaths?.[name];
+        if (place === undefined || !compilerPlaceHolds(file, place))
+          return false;
         let current: string | null = null;
         try {
           if (fs.statSync(file).isFile())
@@ -164,7 +170,7 @@ export namespace RuntimeInputProof {
     } = {},
   ): readonly [string | null, string | null] {
     const content = reads.content ?? RuntimeFilesystem.readObservedRegularFile;
-    const place = reads.place ?? physical;
+    const place = reads.place ?? hostPlace;
     let entry: fs.BigIntStats | undefined;
     try {
       entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
@@ -403,7 +409,7 @@ export namespace RuntimeInputProof {
               ((row?.[1] ?? null) !== observed.realpath.path ||
                 (process.platform !== "win32" &&
                   observed.realpath.path.includes("\ufffd"))) &&
-              physical(file) !== observed.realpath.path
+              !compilerPlaceHolds(file, observed.realpath.path)
             )
               return file;
           }
@@ -531,11 +537,11 @@ export namespace RuntimeInputProof {
       }
     }
     if (observed.realpath !== undefined) {
-      const current = physical(file);
       if (
-        observed.realpath.ok
-          ? current !== observed.realpath.path
-          : current !== null
+        !compilerPlaceHolds(
+          file,
+          observed.realpath.ok ? observed.realpath.path : null,
+        )
       )
         return false;
     }
@@ -575,14 +581,58 @@ export namespace RuntimeInputProof {
     realpath: RuntimeFilesystem.realpathWitness,
   };
 
-  /** Obtain a physical comparison witness, with null only for native absence. */
-  function physical(file: string): string | null {
+  /** The place a host input's record names, with null only for its absence. */
+  function hostPlace(file: string): string | null {
     try {
-      return RuntimeFilesystem.realpathWitness(file);
+      return RuntimeFilesystem.hostInputRealpath(file);
     } catch (error) {
       if (missing(error)) return null;
       throw error;
     }
+  }
+
+  /**
+   * Whether the compiler would still name the place of a file `answered`, with
+   * null for a file that is absent.
+   *
+   * TypeScript opens no network path. Where Windows names a share, its
+   * `realpath` therefore answers the path it was asked, also through a link
+   * (`osFSRealpath` in `internal/vfs/osvfs`). A host that resolves the link
+   * itself names the drive instead, and both answers hold.
+   *
+   * @param realpath Names the place as Windows does, or null for an absent
+   *   file; the actual lookup by default.
+   * @param platform The system the paths belong to; the running one by default.
+   * @evidence contracts/common.md#principled-implementation The rule for a share is the one of the compiler's own filesystem, and any other place is compared as it is.
+   * @evidence contracts/common.md#clear-and-simple-design Every replay of a compiler's place asks this one predicate.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The asked path is accepted only while the file exists on a share. A moved local link still fails.
+   * @evidence contracts/common.md#meaningful-documentation States why the compiler answers an asked path and names its source.
+   * @evidence contracts/portability.md#os-neutral-implementation Only Windows answers with a share, and its path rules are used explicitly.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup, and more only for a file on a share.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the current filesystem.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate retains nothing.
+   */
+  export function compilerPlaceHolds(
+    file: string,
+    answered: string | null,
+    realpath: (file: string) => string | null = hostPlace,
+    platform: NodeJS.Platform = process.platform,
+  ): boolean {
+    const physical = realpath(file);
+    if (physical === answered) return true;
+    return (
+      platform === "win32" &&
+      physical !== null &&
+      answered !== null &&
+      isNetworkPath(physical) &&
+      (path.win32.resolve(answered) === path.win32.resolve(file) ||
+        keepDrive(
+          file,
+          physical,
+          (folder) => realpath(folder) ?? "",
+          platform,
+        ) === answered)
+    );
   }
 
   /** Classify only native absent-path errors. */

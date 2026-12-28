@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
 import { ProcessOwnedDirectory } from "./ProcessOwnedDirectory";
 
@@ -56,7 +57,7 @@ export function resolveRuntimeCleanTargets(cacheRoot: string): {
     // The run index can be reached through a junction. Record its current
     // physical spelling so a later index retarget alone does not redirect
     // planned children; this is not a pinned native object handle.
-    physicalRuns = fs.realpathSync.native(runs);
+    physicalRuns = nativeRealpath(runs);
     entries = fs.readdirSync(physicalRuns);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

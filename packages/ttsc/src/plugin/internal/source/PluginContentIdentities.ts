@@ -5,6 +5,7 @@ import path from "node:path";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { PluginCacheRecord } from "../PluginCacheRecord";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
@@ -200,7 +201,7 @@ export namespace PluginContentIdentities {
       const created = !fs.existsSync(identities);
       if (created) fs.mkdirSync(identities, { recursive: true });
       if (created || (props.ordered && createdRoots.size !== 0)) {
-        const physical = fs.realpathSync.native(root);
+        const physical = nativeRealpath(root);
         // A recreated folder starts a new tick even at the same path.
         const pending = createdRoots.delete(physical);
         if (props.ordered) {

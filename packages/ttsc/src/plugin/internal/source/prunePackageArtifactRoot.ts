@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { CachePrunePolicy } from "./CachePrunePolicy";
 import { GoBuildCacheCoordination } from "./GoBuildCacheCoordination";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
@@ -64,7 +65,7 @@ export function prunePackageArtifactRoot(
       return;
     const cacheRoot =
       GoBuildCacheCoordination.canonicalGoBuildCacheRoot(goBuildRoot);
-    const parent = fs.realpathSync.native(path.dirname(artifactRoot));
+    const parent = nativeRealpath(path.dirname(artifactRoot));
     if (
       parent !== path.dirname(cacheRoot) ||
       path.basename(artifactRoot) !==
@@ -73,7 +74,7 @@ export function prunePackageArtifactRoot(
       return;
     // A link is no directory here, whatever it points at.
     if (!fs.lstatSync(artifactRoot).isDirectory()) return;
-    const physical = fs.realpathSync.native(artifactRoot);
+    const physical = nativeRealpath(artifactRoot);
     if (options.external) {
       const {
         resolveSafeCacheCleanupTargets,

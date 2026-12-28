@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../compiler/internal/build/RuntimeEmitBundle";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import type { OwningModuleOptions } from "./OwningModuleOptions";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 import type { RuntimeProjectMarker } from "./RuntimeProjectMarker";
@@ -333,8 +334,8 @@ export namespace DependencyBuildGeneration {
       if (output.startsWith(prefix) && accepts(output.slice(prefix.length)))
         continue;
       // Only an alternate spelling needs a native identity check.
-      physical ??= fs.realpathSync.native(directory) + path.sep;
-      const file = fs.realpathSync.native(path.resolve(output));
+      physical ??= nativeRealpath(directory) + path.sep;
+      const file = nativeRealpath(path.resolve(output));
       if (!file.startsWith(physical) || !accepts(file.slice(physical.length)))
         return false;
     }

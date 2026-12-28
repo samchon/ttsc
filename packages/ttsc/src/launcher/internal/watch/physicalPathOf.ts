@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 
 /**
  * The physical path a location leads to, or an empty text where it leads
@@ -17,7 +17,7 @@ import fs from "node:fs";
  */
 export function physicalPathOf(
   location: string,
-  realpath: (location: string) => string = fs.realpathSync.native,
+  realpath: (location: string) => string = nativeRealpath,
 ): string {
   try {
     return realpath(location);

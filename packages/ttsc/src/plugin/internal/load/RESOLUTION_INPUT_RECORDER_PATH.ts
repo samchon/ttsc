@@ -21,6 +21,19 @@ export const RESOLUTION_INPUT_RECORDER_PATH: string = path.resolve(
   "recorder.cjs",
 );
 
+/** Compiled physical path helper shared with the isolated CJS evaluator. */
+export const NATIVE_REALPATH_PATH: string = path.resolve(
+  __dirname,
+  "..",
+  "..",
+  "..",
+  "..",
+  "lib",
+  "internal",
+  "pathIdentity",
+  "nativeRealpath.js",
+);
+
 /** Compiled trusted-preload graph helper shared with the isolated CJS evaluator. */
 export const TRUSTED_PRELOAD_GRAPH_PATH: string = path.resolve(
   __dirname,
