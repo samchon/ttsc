@@ -97,5 +97,29 @@
       "tests/test-ttsc/src/features/utility/test_benchmark_lint_steps_pass_each_file_alone.ts"
     ],
     "failures": ["a shell expands the quoted path"]
+  },
+  {
+    "issue": 3697,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_carried_cells_stay_unpublished.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/createBenchmarkReport.ts"],
+    "failures": ["the run published cells that it did not measure"]
+  },
+  {
+    "issue": 3697,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_carried_cells_lose_to_newer_ones.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/createBenchmarkReport.ts"],
+    "failures": ["a carried cell replaced a newer one"]
+  },
+  {
+    "issue": 3698,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_fixture_metadata_survives_targeted_runs.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/createBenchmarkReport.ts"],
+    "failures": ["the run forgot the published metadata"]
   }
 ]

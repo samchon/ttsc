@@ -17,6 +17,14 @@ export interface ITtscBenchmarkPerformanceMeasurement {
   /** Threading mode applied by the cell. */
   threading: ITtscBenchmarkPerformanceCell.Threading;
 
+  /**
+   * ISO time at which the cell was measured.
+   *
+   * A report also holds cells of earlier runs, and only this time tells them
+   * apart (#3697). Cells published before it existed lack it.
+   */
+  measuredAt?: string;
+
   /** Successful wall-time samples in milliseconds. */
   samples: number[];
 

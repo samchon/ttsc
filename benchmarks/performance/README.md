@@ -169,7 +169,7 @@ Per-project commands, install/prepare overrides, and prerequisites live in `src/
 - Non-zero exits are classified from captured output. A `race` (TypeScript-Go data-race markers, `concurrent map`, `fatal error`, `panic:`, `DATA RACE`) is retried up to `RETRIES` times and the clean timing kept; a deterministic `error` is recorded as failed without retry.
 - Cells are measured **sequentially** so they do not compete for CPU.
 - `--sequential` is a separate, disk-cheap top-level mode: instead of cloning all fixtures up front, it clones one `(project, branch)`, measures its cells, deletes the clone, and moves to the next. The tarball pack runs once at the start. Per-project metadata (file count, legacy `typescript` version, host spec) is captured while each clone exists and reused for the final report. The published `website/public/benchmark/performance.json` is merged in place after every cycle, so an interrupted sequential run leaves a resumable snapshot just like batch mode. Verify-only runs skip the per-cycle website write to avoid noisy host-metadata-only commits.
-- Publication sweeps run on an external quiet host, not in the repository's GitHub Actions workflows. `pnpm --dir benchmarks/performance run merge -- <partials-dir> <website-benchmark.json>` can still fold partial `report.json` files into `website/public/benchmark/performance.json` by id: missing partials keep their previous cells intact, fresh partials replace by id, and only the freshest partial that _carries measurements_ rotates the top-level `date` / `host` block.
+- Publication sweeps run on an external quiet host, not in the repository's GitHub Actions workflows. `pnpm --dir benchmarks/performance run merge -- <partials-dir> <website-benchmark.json>` can still fold partial `report.json` files into `website/public/benchmark/performance.json` by id: cells without a newer measurement stay, and a newer cell replaces the older one by its `measuredAt`. Partial reports also hold the cells they started from, which change nothing. The latest report that contributed a cell sets the top-level `date` / `host` block.
 - At startup the runner checks `loadavg[0] / cpus()` and warns when the ratio exceeds 0.5, the fastest cells (`ttsc:build:single`, ~2 to 8 s) drift 20 to 60 % on a busy host. Override with `TTSC_BENCH_REQUIRE_QUIET=1` to error instead, or `TTSC_BENCH_SKIP_LOAD_CHECK=1` to silence.
 
 ## Output
@@ -177,7 +177,7 @@ Per-project commands, install/prepare overrides, and prerequisites live in `src/
 | File | Contents |
 | --- | --- |
 | `<WORK>/report.md` | Per-project Markdown table (`Branch \| Op \| Threading \| Min \| lint timings \| Samples \| Failure`) preceded by a `Host` block (OS, kernel, CPU, RAM, `node` / `ttsc` / `typescript` / `tsgo` versions). |
-| `<WORK>/report.json` | Same content plus per-sample timings, retry counts, and exit statuses. |
+| `<WORK>/report.json` | Same content plus per-sample timings, retry counts, exit statuses, and the time each cell was measured. |
 | `<WORK>/benchmark.checkpoint.json` | Same shape as `report.json`, rewritten after every cell so a Ctrl-C run leaves a resumable snapshot. |
 | `website/public/benchmark/performance.json` | Dashboard view consumed by https://ttsc.dev/benchmark. Merged in place, cells not re-measured in this run keep their previous values. Skip with `--no-website`, wipe and replace with `--reset`. |
 

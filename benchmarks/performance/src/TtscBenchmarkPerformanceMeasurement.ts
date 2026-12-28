@@ -119,6 +119,7 @@ export class TtscBenchmarkPerformanceMeasurement {
       tool: TtscBenchmarkPerformanceCommand.tool(branch, op, tool),
       op,
       threading,
+      measuredAt: new Date().toISOString(),
       samples,
       raceRetries: raceRetries || undefined,
     };
@@ -161,6 +162,7 @@ export class TtscBenchmarkPerformanceMeasurement {
       ),
       op: cell.op,
       threading: cell.threading,
+      measuredAt: new Date().toISOString(),
       samples: [],
       raceRetries: raceRetries || undefined,
       failure: TtscBenchmarkPerformanceCommand.classifyFailure(result.log),

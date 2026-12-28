@@ -23,6 +23,9 @@ export class TtscBenchmarkPerformanceReport {
     ITtscBenchmarkPerformanceProject.IMeta
   >();
 
+  /** Report that this run continues, with the metadata it cannot read itself. */
+  private previous: ITtscBenchmarkPerformanceReport | null = null;
+
   /**
    * Creates a report coordinator for one benchmark invocation.
    *
@@ -47,6 +50,7 @@ export class TtscBenchmarkPerformanceReport {
     projects: ITtscBenchmarkPerformanceProject[],
   ): ITtscBenchmarkPerformanceReport {
     const previous = this.options.reset ? null : this.loadPrevious();
+    this.previous = previous;
     const selected = new Set(
       projects.map(
         (project: ITtscBenchmarkPerformanceProject): string => project.name,
@@ -179,7 +183,8 @@ export class TtscBenchmarkPerformanceReport {
    * Describes the measurement host and the toolchain versions shared by rows.
    *
    * @param projects Projects whose installed legacy TypeScript versions
-   *   contribute to the host summary.
+   *   contribute to the host summary. Without one, the version of the continued
+   *   report stays (#3698).
    * @returns Host metadata persisted in the report.
    */
   public host(
@@ -204,7 +209,8 @@ export class TtscBenchmarkPerformanceReport {
       node: process.version,
       ttsc: this.options.ttscVersion,
       typescript: this.displayLegacyTypescriptVersion(
-        this.commonDependencyVersion(projects, "legacy", "typescript"),
+        this.commonDependencyVersion(projects, "legacy", "typescript") ??
+          this.previous?.host.typescript,
       ),
       tsgo: this.options.typescriptGoVersion,
     };
@@ -266,8 +272,8 @@ export class TtscBenchmarkPerformanceReport {
   /**
    * Persists Markdown, raw JSON, checkpoint JSON, and optionally website JSON.
    *
-   * Website publication first merges audited historical rows so a targeted
-   * invocation cannot erase cells or projects outside its selected scope.
+   * Website publication replaces the cells that this run measured and keeps
+   * every other published cell and project (#3697).
    *
    * @param report Mutable invocation report to persist.
    * @param options Per-write website publication request; defaults to false.
@@ -344,21 +350,28 @@ export class TtscBenchmarkPerformanceReport {
     measurements: ITtscBenchmarkPerformanceMeasurement[],
   ): ITtscBenchmarkPerformanceReport.IProject {
     const meta = this.projectMetaCache.get(project.name) ?? {};
+    // A targeted run may prepare no clone that shows a value (#3698).
+    const old = this.previous?.projects.find(
+      (candidate: ITtscBenchmarkPerformanceReport.IProject): boolean =>
+        candidate.name === project.name,
+    );
     return {
       name: project.name,
       repo: project.repoName,
       kind: project.kind,
       files:
         meta.files ??
-        this.options.worktree.countSourceFiles(
+        (this.options.worktree.countSourceFiles(
           this.options.worktree.sourceRoot(project),
-        ),
+        ) ||
+          (old?.files ?? 0)),
       typescript: this.displayLegacyTypescriptVersion(
         meta.legacyTypescript ??
           TtscBenchmarkPerformancePackage.dependencyVersion(
             this.options.worktree.cloneDirectory(project, "legacy"),
             "typescript",
-          ),
+          ) ??
+          old?.typescript,
       ),
       tsgo: this.options.typescriptGoVersion,
       measurements,
@@ -369,7 +382,7 @@ export class TtscBenchmarkPerformanceReport {
     projects: ITtscBenchmarkPerformanceProject[],
     branch: ITtscBenchmarkPerformanceCell.Branch,
     name: string,
-  ): string {
+  ): string | undefined {
     const versions = [
       ...new Set(
         projects
@@ -392,10 +405,7 @@ export class TtscBenchmarkPerformanceReport {
           ),
       ),
     ];
-    if (versions.length === 0) return "unknown";
-    return versions.length === 1
-      ? (versions[0] ?? "unknown")
-      : "varies by fixture";
+    return versions.length > 1 ? "varies by fixture" : versions[0];
   }
 
   private displayLegacyTypescriptVersion(version?: string): string {
@@ -456,57 +466,58 @@ export class TtscBenchmarkPerformanceReport {
       return report;
     }
 
-    const cloned: unknown = JSON.parse(JSON.stringify(report));
-    if (!this.isReport(cloned)) {
-      throw new Error("internal error: serialized benchmark report is invalid");
-    }
-    const merged = cloned;
-    for (const project of merged.projects) {
-      const oldProject = previous.projects.find(
+    const projects: ITtscBenchmarkPerformanceReport.IProject[] = [];
+    let measured: boolean = false;
+    for (const project of report.projects) {
+      const old = previous.projects.find(
         (candidate: ITtscBenchmarkPerformanceReport.IProject): boolean =>
           candidate.name === project.name,
       );
-      if (oldProject === undefined || !Array.isArray(oldProject.measurements)) {
+      // The report date is the start of this run, so an older cell is a carried
+      // one. The website keeps its own version of that cell (#3697).
+      const fresh = new Map<string, ITtscBenchmarkPerformanceMeasurement>(
+        project.measurements
+          .filter(
+            (measurement: ITtscBenchmarkPerformanceMeasurement): boolean =>
+              measurement.measuredAt !== undefined &&
+              measurement.measuredAt >= report.date,
+          )
+          .map(
+            (
+              measurement: ITtscBenchmarkPerformanceMeasurement,
+            ): [string, ITtscBenchmarkPerformanceMeasurement] => [
+              measurement.id,
+              measurement,
+            ],
+          ),
+      );
+      if (fresh.size === 0) {
+        if (old !== undefined)
+          projects.push(this.pruneObsoleteMeasurements(old));
         continue;
       }
-
-      const freshById = new Map<string, ITtscBenchmarkPerformanceMeasurement>(
-        project.measurements.map(
-          (
-            measurement: ITtscBenchmarkPerformanceMeasurement,
-          ): [string, ITtscBenchmarkPerformanceMeasurement] => [
-            measurement.id,
-            measurement,
-          ],
-        ),
-      );
+      measured = true;
       const measurements: ITtscBenchmarkPerformanceMeasurement[] = [];
-      for (const oldMeasurement of oldProject.measurements) {
+      for (const oldMeasurement of old?.measurements ?? []) {
         if (this.isObsoleteMergedMeasurement(oldMeasurement)) continue;
-        const fresh = freshById.get(oldMeasurement.id);
-        if (fresh !== undefined) {
-          measurements.push(fresh);
-          freshById.delete(oldMeasurement.id);
-        } else {
-          measurements.push(oldMeasurement);
-        }
+        measurements.push(fresh.get(oldMeasurement.id) ?? oldMeasurement);
+        fresh.delete(oldMeasurement.id);
       }
-      measurements.push(...freshById.values());
-      project.measurements = measurements;
+      measurements.push(...fresh.values());
+      projects.push({ ...project, measurements });
     }
+    if (!measured) return previous;
 
     const existing = new Set(
-      merged.projects.map(
+      report.projects.map(
         (project: ITtscBenchmarkPerformanceReport.IProject): string =>
           project.name,
       ),
     );
-    for (const oldProject of previous.projects) {
-      if (!existing.has(oldProject.name)) {
-        merged.projects.push(this.pruneObsoleteMeasurements(oldProject));
-      }
-    }
-    return merged;
+    for (const oldProject of previous.projects)
+      if (!existing.has(oldProject.name))
+        projects.push(this.pruneObsoleteMeasurements(oldProject));
+    return { ...report, projects };
   }
 
   private pruneObsoleteMeasurements(
@@ -563,6 +574,7 @@ export class TtscBenchmarkPerformanceReport {
       this.isTool(input.tool) &&
       this.isOperation(input.op) &&
       this.isThreading(input.threading) &&
+      (input.measuredAt === undefined || this.isIsoDate(input.measuredAt)) &&
       this.isNumberArray(input.samples) &&
       this.isOptionalNumberArray(input.lintSamples) &&
       this.isOptionalNumberArray(input.lintPluginSamples) &&

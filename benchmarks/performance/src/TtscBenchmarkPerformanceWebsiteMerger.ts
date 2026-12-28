@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 
@@ -24,6 +25,7 @@ export namespace TtscBenchmarkPerformanceWebsiteMerger {
     tool: Tool;
     op: "build" | "noEmit" | "eslint" | "format";
     threading: "single" | "checkers2" | "checkers4" | "checkers8" | "multi";
+    measuredAt?: string;
     samples: number[];
     lintSamples?: number[];
     lintPluginSamples?: number[];
@@ -114,67 +116,51 @@ export namespace TtscBenchmarkPerformanceWebsiteMerger {
       partials.push({ name: entry.name, data });
     }
 
-    const partialsWithData = partials.filter(
-      (partial) => countMeasurements(partial.data) > 0,
+    // A later report wins the metadata that several reports contribute.
+    partials.sort(
+      (left, right) => Date.parse(left.data.date) - Date.parse(right.data.date),
     );
-    const freshest = partialsWithData.reduce<PartialReport | null>(
-      (best, partial) => {
-        if (!best) return partial;
-        const left = Date.parse(best.data.date ?? "") || 0;
-        const right = Date.parse(partial.data.date ?? "") || 0;
-        return right > left ? partial : best;
-      },
-      null,
-    );
-    if (freshest) {
-      if (freshest.data.date) website.date = freshest.data.date;
-      if (freshest.data.host) website.host = freshest.data.host;
-      if (freshest.data.runs != null) website.runs = freshest.data.runs;
-      if (freshest.data.warmup != null) website.warmup = freshest.data.warmup;
-    }
-
     for (const { name, data } of partials) {
+      let contributed: boolean = false;
       for (const project of data.projects) {
         const index = website.projects.findIndex(
           (candidate) => candidate.name === project.name,
         );
-        if (index === -1) {
-          website.projects.push(project);
-          console.log(
-            `[merge] ${name}: appended new project ${project.name} ` +
-              `(${project.measurements?.length ?? 0} measurements)`,
-          );
-          continue;
-        }
-        const existing = website.projects[index]!;
-        const freshById = new Map<string, Measurement>(
-          (project.measurements ?? []).map((measurement) => [
+        const existing = website.projects[index];
+        const old = new Map<string, Measurement>(
+          (existing?.measurements ?? []).map((measurement) => [
             measurement.id,
             measurement,
           ]),
         );
-        const measurements: Measurement[] = [];
-        for (const old of existing.measurements ?? []) {
-          const fresh = freshById.get(old.id);
-          if (fresh) {
-            measurements.push(fresh);
-            freshById.delete(old.id);
-          } else {
-            measurements.push(old);
-          }
-        }
-        measurements.push(...freshById.values());
-        website.projects[index] = {
+        // A partial report also carries the cells that it started from, and
+        // those must not return over newer ones (#3697).
+        const fresh = project.measurements.filter((measurement) =>
+          isNewer(measurement, old.get(measurement.id)),
+        );
+        if (fresh.length === 0) continue;
+        contributed = true;
+        for (const measurement of fresh) old.set(measurement.id, measurement);
+        const merged: ProjectReport = {
           ...existing,
           ...project,
-          measurements,
+          measurements: [...old.values()],
         };
+        if (existing === undefined) website.projects.push(merged);
+        else website.projects[index] = merged;
         console.log(
-          `[merge] ${name}: ${project.name} ` +
-            `(${project.measurements?.length ?? 0} fresh, ` +
-            `${measurements.length} total)`,
+          `[merge] ${name}: ${project.name} (${fresh.length} fresh, ` +
+            `${merged.measurements.length} total)`,
         );
       }
+      if (!contributed) {
+        console.warn(`[merge] ${name}: no newer measurement, skipping`);
+        continue;
+      }
+      website.date = data.date;
+      website.host = data.host;
+      website.runs = data.runs;
+      website.warmup = data.warmup;
     }
 
     fs.writeFileSync(websiteJsonPath, `${JSON.stringify(website, null, 2)}\n`);
@@ -191,11 +177,16 @@ export namespace TtscBenchmarkPerformanceWebsiteMerger {
     }
   }
 
-  function countMeasurements(report: BenchmarkReport): number {
-    return report.projects.reduce(
-      (sum, project) => sum + project.measurements.length,
-      0,
-    );
+  /**
+   * Whether a cell was measured after the one that it would replace.
+   *
+   * Reports written before cells had a time replace each other as they did.
+   */
+  function isNewer(fresh: Measurement, old: Measurement | undefined): boolean {
+    if (old === undefined) return true;
+    if (fresh.measuredAt === undefined)
+      return old.measuredAt === undefined && !isDeepStrictEqual(fresh, old);
+    return old.measuredAt === undefined || fresh.measuredAt > old.measuredAt;
   }
 
   function isBenchmarkReport(input: unknown): input is BenchmarkReport {
@@ -265,6 +256,7 @@ export namespace TtscBenchmarkPerformanceWebsiteMerger {
     ).join(":");
     return (
       input.id === expectedId &&
+      (input.measuredAt === undefined || isIsoDate(input.measuredAt)) &&
       isNumberArray(input.samples) &&
       isOptionalNumberArray(input.lintSamples) &&
       isOptionalNumberArray(input.lintPluginSamples) &&
