@@ -67,14 +67,8 @@ func main() {
     }
     return
   }
-  for _, output := range outputs {
-    if err := os.MkdirAll(filepath.Dir(output.path), 0o755); err != nil {
-      log.Fatalf("gen_facade: %v", err)
-    }
-    if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
-      log.Fatalf("gen_facade: %v", err)
-    }
-    fmt.Printf("gen_facade: wrote %s\n", output.path)
+  if err := writeFacades(outputs); err != nil {
+    log.Fatalf("gen_facade: %v", err)
   }
 }
 
@@ -82,6 +76,20 @@ func main() {
 type facadeOutput struct {
   path   string
   source []byte
+}
+
+// writeFacades writes each output and names it on the standard output.
+func writeFacades(outputs []facadeOutput) error {
+  for _, output := range outputs {
+    if err := os.MkdirAll(filepath.Dir(output.path), 0o755); err != nil {
+      return err
+    }
+    if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
+      return err
+    }
+    fmt.Printf("gen_facade: wrote %s\n", output.path)
+  }
+  return nil
 }
 
 // staleFacades returns what the committed facades below facadeRoot need the
@@ -117,8 +125,7 @@ type bridge struct {
 }
 
 // generate loads every bridge below bridgeRoot and renders its facade below
-// facadeRoot. Nothing is written here, so a failed bridge leaves every committed
-// facade untouched.
+// facadeRoot.
 func generate(bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
   rels, err := discoverBridges(bridgeRoot)
   if err != nil {
@@ -133,6 +140,13 @@ func generate(bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
   if err := errors.Join(failures...); err != nil {
     return nil, err
   }
+  return renderFacades(bridges, bridgeRoot, facadeRoot)
+}
+
+// renderFacades renders the source and the manifest of every bridge's facade.
+// Nothing is written here, so a failed bridge leaves every committed facade
+// untouched.
+func renderFacades(bridges []bridge, bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
   index := newAliasIndex(bridges)
   outputs := make([]facadeOutput, 0, len(bridges))
   var problems []error
@@ -278,7 +292,7 @@ func newAliasIndex(bridges []bridge) aliasIndex {
     scope := b.pkg.Scope()
     for _, name := range scope.Names() {
       obj, ok := scope.Lookup(name).(*types.TypeName)
-      if !ok || !obj.Exported() || !obj.IsAlias() {
+      if !ok || !obj.Exported() {
         continue
       }
       export, ok := obj.Type().(*types.Alias)
