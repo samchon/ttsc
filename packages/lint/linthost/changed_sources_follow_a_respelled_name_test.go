@@ -29,8 +29,8 @@ import (
 //  2. Rename a selected file, and a folder of one, and report the old or the new
 //     name. Require another load.
 //  3. Report sources under the name of their import, of the "files" list and of
-//     a project folder in the caller's letter case. Require the Program to stay.
-//     Only the record can say so of a source that the config did not select.
+//     a project folder in the caller's letter case. Require the Program to stay,
+//     also for a source that the config did not select.
 //
 // @evidence contracts/testing.md#behavioral-verification The update that every resident host runs decides over a real Program and the live disk.
 // @evidence contracts/testing.md#independent-expectations The authored directory listing holds the stored names, and tsconfig's file selection reads them.
@@ -46,15 +46,13 @@ func TestChangedSourcesFollowARespelledName(t *testing.T) {
     from, to string
     // cwd spells the project folder otherwise than the disk.
     cwd string
-    // unselected is a source that only an import reaches.
-    unselected string
   }{
     {name: "a saved file", config: `"include":["src"]`, files: []string{"src/group/item.ts"}},
     {name: "a renamed file", config: `"include":["src"]`, files: []string{"src/group/item.ts"}, from: "src/group/item.ts", to: "src/group/Item.ts"},
     {name: "a renamed folder", config: `"include":["src"]`, files: []string{"src/group/item.ts"}, from: "src/group/item.ts", to: "src/Group/item.ts"},
     {name: "a name from a list", config: `"files":["src/Item.ts"]`, files: []string{"src/item.ts"}},
     {name: "a name from an import", config: `"include":["src"]`, files: []string{"src/a.ts", "src/item.ts"}},
-    {name: "a name from an import alone", config: `"files":["src/a.ts"]`, files: []string{"src/a.ts", "src/item.ts"}, unselected: "src/item.ts"},
+    {name: "a name from an import alone", config: `"files":["src/a.ts"]`, files: []string{"src/a.ts", "src/item.ts"}},
     {name: "a renamed file under the name of its import", config: `"include":["src"]`, files: []string{"src/a.ts", "src/item.ts"}, from: "src/item.ts", to: "src/Item.ts"},
     {name: "a folder in another letter case", config: `"include":["src"]`, files: []string{"src/item.ts"}, cwd: strings.ToUpper(root)},
   } {
@@ -88,8 +86,7 @@ func TestChangedSourcesFollowARespelledName(t *testing.T) {
       }
       for _, report := range reports {
         _, loads, kept := p.applyChangedSources([]string{filepath.Join(cwd, filepath.FromSlash(report))}, nil)
-        want := !renamed && (recorded || report != row.unselected)
-        if kept != want || loads != 0 {
+        if kept == renamed || loads != 0 {
           t.Errorf("%s, reported as %s with recorded=%t and resolves=%t: the Program was kept=%t after %d loads", row.name, report, recorded, resolves, kept, loads)
         }
       }

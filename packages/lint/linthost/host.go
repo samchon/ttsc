@@ -929,7 +929,7 @@ func (p *program) decidesResolution(path string) bool {
 func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
   batch := &sourceBatch{FS: p.sourceDisk(), readings: make(map[shimtspath.RootedFilePath]batchReading, len(paths))}
   defer func() { batch.readings = nil }()
-  respelled := newRespelledSources(p)
+  respelled := p.missed.Respelled(p.tsProgram, p.sourceDisk())
   named := make([]string, 0, len(paths))
   keys := make([]shimtspath.PathKey, 0, len(paths))
   changes := 0
@@ -952,7 +952,7 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
     if _, repeated := batch.readings[name]; repeated {
       continue
     }
-    if respelled.has(file) {
+    if respelled.Has(file) {
       return 0, 0, false
     }
     reading := batch.capture(file)
