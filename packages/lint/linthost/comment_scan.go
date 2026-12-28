@@ -44,13 +44,38 @@ func (s *sharedFileComments) get(file *shimast.SourceFile) []commentToken {
 // forEachFileComment visits the comments of the file of ctx as
 // forEachCommentToken does, and scans a file once for all its rules.
 func forEachFileComment(ctx *Context, visit func(kind shimast.Kind, pos, end int)) {
-  if ctx.shared == nil {
-    forEachCommentToken(ctx.File, visit)
-    return
-  }
-  for _, comment := range ctx.shared.comments.get(ctx.File) {
+  for _, comment := range fileComments(ctx) {
     visit(comment.kind, comment.pos, comment.end)
   }
+}
+
+// fileComments returns the comments of the file of ctx in source order.
+func fileComments(ctx *Context) []commentToken {
+  if ctx.shared == nil {
+    return new(sharedFileComments).get(ctx.File)
+  }
+  return ctx.shared.comments.get(ctx.File)
+}
+
+// commentsBetween returns the comments that begin in the range [from, to) of the
+// file. Text of a string, a template, a regular expression or JSX is no comment.
+func commentsBetween(ctx *Context, from, to int) []commentToken {
+  comments := fileComments(ctx)
+  atOrBehind := func(offset int) int {
+    index, _ := slices.BinarySearchFunc(comments, offset, func(comment commentToken, offset int) int {
+      return cmp.Compare(comment.pos, offset)
+    })
+    return index
+  }
+  first := atOrBehind(from)
+  return comments[first:max(first, atOrBehind(to))]
+}
+
+// hasCommentBetween reports whether a comment begins in the range [from, to) of
+// the file. A fix that keeps only a part of the range it replaces asks this of
+// the rest, where it would delete the comment without a word.
+func hasCommentBetween(ctx *Context, from, to int) bool {
+  return len(commentsBetween(ctx, from, to)) != 0
 }
 
 // forEachCommentToken visits every real comment in `file` once, in source

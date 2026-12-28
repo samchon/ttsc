@@ -466,5 +466,12 @@
       "below \"folder\" the rule gives 0 reports, want 1",
       "below \"un\\x00known\" the rule gives 1 reports, want 0"
     ]
+  },
+  {
+    "issue": 3965,
+    "tests": [
+      "packages/lint/linthost/fix_splice_keeps_neighboring_tokens_apart_test.go"
+    ],
+    "failures": ["source \"const a = (function () {}).bind('http://b');\""]
   }
 ]

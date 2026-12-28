@@ -208,7 +208,7 @@ func (noUnnecessaryTypeConstraint) Check(ctx *Context, node *shimast.Node) {
     replacement = ","
   }
   edit := TextEdit{Pos: name.End(), End: param.Constraint.End(), Text: replacement}
-  if hasCommentBetween(ctx.File.Text(), edit.Pos, edit.End) {
+  if hasCommentBetween(ctx, edit.Pos, edit.End) {
     ctx.ReportSuggestion(
       param.Constraint,
       message,
@@ -391,7 +391,7 @@ func (dotNotation) Check(ctx *Context, node *shimast.Node) {
   // silently deleted by the splice, so it is never imposed — matching ESLint
   // dot-notation's `commentsExistBetween` guard. The rewrite itself is still
   // correct, so it is offered as an opt-in suggestion that names the loss.
-  case hasCommentBetween(src, replaceFrom, node.End()):
+  case hasCommentBetween(ctx, replaceFrom, node.End()):
     ctx.ReportSuggestion(
       node,
       message,

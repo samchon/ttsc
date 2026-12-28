@@ -251,7 +251,7 @@ func unicornReExportEdits(ctx *Context, statements []*shimast.Node, names []unic
       edits = append(edits, cut)
     }
   }
-  if hasCommentBetween(source, lost[0], lost[1]) {
+  if hasCommentBetween(ctx, lost[0], lost[1]) {
     return nil
   }
   switch {
@@ -285,13 +285,13 @@ func unicornReExportEdits(ctx *Context, statements []*shimast.Node, names []unic
     return append(edits, TextEdit{Pos: start, End: end, Text: source[start:end]})
   }
   if len(names) == 1 {
-    if hasCommentBetween(source, start, imported.declaration.AsImportDeclaration().ImportClause.End()) {
+    if hasCommentBetween(ctx, start, imported.declaration.AsImportDeclaration().ImportClause.End()) {
       return nil
     }
     return append(edits, TextEdit{Pos: start, End: unicornStatementCutEnd(source, start, end)})
   }
   cut := unicornImportedNameCut(ctx, names, imported)
-  if hasCommentBetween(source, cut.Pos, cut.End) {
+  if hasCommentBetween(ctx, cut.Pos, cut.End) {
     return nil
   }
   return append(edits, TextEdit{Pos: start, End: end, Text: source[start:cut.Pos] + source[cut.End:end]})

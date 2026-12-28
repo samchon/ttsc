@@ -7,7 +7,6 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   "github.com/samchon/ttsc/packages/lint/rule/astutil"
 )
 
@@ -95,31 +94,6 @@ func isTaggedTemplateElement(node *shimast.Node) bool {
     return false
   }
   return isTaggedTemplateQuasi(template)
-}
-
-// hasCommentBetween reports whether a comment begins anywhere in the source
-// range [from, to) of the text. Fixers whose TextEdit keeps only part of the
-// replaced span use it on the discarded sub-ranges: a comment there would be
-// silently deleted by the edit, so the fix must be declined.
-//
-// The scan alternates SkipTriviaEx (whitespace, with StopAtComments so a
-// comment opener is not consumed) with a two-byte opener check that
-// distinguishes `//` and `/*` from a bare slash token. Non-trivia token
-// bytes are stepped over one at a time, so an opener lookalike inside a
-// string literal within the range would over-detect; callers only ever
-// decline an autofix on a hit, which is the safe direction.
-func hasCommentBetween(src string, from, to int) bool {
-  for pos := from; pos < to; {
-    next := shimscanner.SkipTriviaEx(src, pos, &shimscanner.SkipTriviaOptions{StopAtComments: true})
-    if next < pos || next >= to {
-      return false
-    }
-    if src[next] == '/' && next+1 < len(src) && (src[next+1] == '/' || src[next+1] == '*') {
-      return true
-    }
-    pos = next + 1
-  }
-  return false
 }
 
 // identifierText returns the lexical name of an Identifier node, or "" if

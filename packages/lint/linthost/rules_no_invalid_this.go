@@ -167,8 +167,10 @@ var thisTagPattern = regexp.MustCompile(`(?m)^[\s*]*@this`)
 func hasThisTag(ctx *Context, function *shimast.Node) bool {
   text := ctx.File.Text()
   states := func(comment string) bool { return thisTagPattern.MatchString(commentInnerText(comment)) }
-  if slices.ContainsFunc(commentsWithin(text, function.Pos(), shimscanner.SkipTrivia(text, function.Pos())), states) {
-    return true
+  for _, comment := range commentsBetween(ctx, function.Pos(), shimscanner.SkipTrivia(text, function.Pos())) {
+    if states(text[comment.pos:comment.end]) {
+      return true
+    }
   }
   _, around := outsideWrappers(function)
   if function.Kind == shimast.KindFunctionDeclaration ||

@@ -18,7 +18,6 @@ import (
   "encoding/json"
   "fmt"
   "slices"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -123,9 +122,9 @@ func typeArgumentsToConstructor(ctx *Context, node *shimast.Node, created *shima
   colon, class := annotation.Pos()-1, created.Expression.End()
   start, end := typeArgumentsRange(source, arguments)
   text := ""
-  for _, comment := range slices.Concat(commentsWithin(source, annotation.Pos(), start), commentsWithin(source, end, annotation.End())) {
-    text += comment
-    if strings.HasPrefix(comment, "//") {
+  for _, comment := range slices.Concat(commentsBetween(ctx, annotation.Pos(), start), commentsBetween(ctx, end, annotation.End())) {
+    text += source[comment.pos:comment.end]
+    if comment.kind == shimast.KindSingleLineCommentTrivia {
       text += lineBreakOf(source)
     }
   }
@@ -140,29 +139,6 @@ func typeArgumentsToConstructor(ctx *Context, node *shimast.Node, created *shima
 // angle brackets included.
 func typeArgumentsRange(source string, arguments *shimast.NodeList) (int, int) {
   return arguments.Pos() - 1, shimscanner.SkipTrivia(source, arguments.End()) + 1
-}
-
-// commentsWithin returns the comments between two offsets that enclose nothing
-// but names, parentheses and comments.
-func commentsWithin(source string, from, to int) []string {
-  var comments []string
-  for at := from; at < to; {
-    at = shimscanner.SkipTriviaEx(source, at, &shimscanner.SkipTriviaOptions{StopAtComments: true})
-    switch rest := source[at:]; {
-    case at >= to:
-    case strings.HasPrefix(rest, "//"):
-      comment, _, _ := strings.Cut(rest, "\n")
-      comments = append(comments, strings.TrimSuffix(comment, "\r"))
-      at += len(comment)
-    case strings.HasPrefix(rest, "/*"):
-      comment, _, _ := strings.Cut(rest, "*/")
-      comments = append(comments, comment+"*/")
-      at += len(comment) + len("*/")
-    default:
-      at++
-    }
-  }
-  return comments
 }
 
 func init() {

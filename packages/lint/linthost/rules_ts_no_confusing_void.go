@@ -237,14 +237,14 @@ func voidStatementText(ctx *Context, value *shimast.Node) (string, bool) {
 // voidArrowWithBlock returns the edit that puts the body of a short arrow
 // function into a block, or nil.
 func voidArrowWithBlock(ctx *Context, arrow *shimast.Node) []TextEdit {
-  body, source := stripParens(arrow.Body()), ctx.File.Text()
+  body := stripParens(arrow.Body())
   text, ok := voidStatementText(ctx, body)
   if !ok || touchesSyntaxError(ctx.File, arrow) || !isVoidLikeAt(ctx.Checker, body) || !allowsEmptyReturn(ctx.Checker, arrow) {
     return nil
   }
   open := arrow.AsArrowFunction().EqualsGreaterThanToken.End()
   start, end := tokenRange(ctx.File, body)
-  if hasCommentBetween(source, open, start) || hasCommentBetween(source, end, arrow.End()) {
+  if hasCommentBetween(ctx, open, start) || hasCommentBetween(ctx, end, arrow.End()) {
     return nil
   }
   return []TextEdit{{Pos: open, End: arrow.End(), Text: " { " + text + " }"}}
@@ -261,7 +261,7 @@ func voidReturnTakenApart(ctx *Context, statement, function *shimast.Node, isLas
   }
   start, end := tokenRange(ctx.File, statement)
   valueStart, valueEnd := tokenRange(ctx.File, value)
-  if hasCommentBetween(source, start, valueStart) || hasCommentBetween(source, valueEnd, end) {
+  if hasCommentBetween(ctx, start, valueStart) || hasCommentBetween(ctx, valueEnd, end) {
     return nil
   }
   if !isLast {

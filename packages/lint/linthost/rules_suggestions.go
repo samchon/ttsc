@@ -352,7 +352,7 @@ func noExtraBindFixEdits(
   return []TextEdit{
     {Pos: memberStart, End: memberEnd, Text: ""},
     {Pos: callStart, End: callEnd, Text: ""},
-  }, !hasCommentBetween(src, memberStart, callEnd)
+  }, !hasCommentBetween(ctx, memberStart, callEnd)
 }
 
 // Literals and function creation cannot throw due to identifier TDZ, an unresolved
@@ -1061,7 +1061,7 @@ func (noUnneededTernary) Check(ctx *Context, node *shimast.Node) {
   src := ctx.File.Text()
   if tBool == fBool {
     start, end := tokenRange(ctx.File, node)
-    if identifierText(stripParens(cond.Condition)) == "" || start < 0 || hasCommentBetween(src, start, end) {
+    if identifierText(stripParens(cond.Condition)) == "" || start < 0 || hasCommentBetween(ctx, start, end) {
       ctx.Report(node, message)
       return
     }
@@ -1101,7 +1101,7 @@ func (noUnneededTernary) Check(ctx *Context, node *shimast.Node) {
     return
   }
   edit := TextEdit{Pos: editPos, End: node.End(), Text: spliceText(src, editPos, node.End(), replacement)}
-  if hasCommentBetween(src, cond.Condition.End(), node.End()) {
+  if hasCommentBetween(ctx, cond.Condition.End(), node.End()) {
     ctx.ReportSuggestion(
       node,
       message,
@@ -1519,7 +1519,7 @@ func reportUselessRenameFix(ctx *Context, node, propertyName, name *shimast.Node
   // declines. ESLint no-useless-rename also withholds comment-discarding edits.
   // The collapse is still what the author wants, so the same edit is offered
   // as an opt-in suggestion whose title states that the comment goes with it.
-  if hasCommentBetween(ctx.File.Text(), propertyName.End(), name.End()) {
+  if hasCommentBetween(ctx, propertyName.End(), name.End()) {
     ctx.ReportSuggestion(
       node,
       message,
@@ -1573,7 +1573,7 @@ func (objectShorthand) Check(ctx *Context, node *shimast.Node) {
     edit.Pos, _ = tokenRange(ctx.File, name)
     edit.Text = nodeText(ctx.File, value)
   }
-  if hasCommentBetween(ctx.File.Text(), name.End(), prop.Initializer.End()) {
+  if hasCommentBetween(ctx, name.End(), prop.Initializer.End()) {
     ctx.ReportSuggestion(
       node,
       "Expected property shorthand.",
@@ -1606,7 +1606,7 @@ func reportMethodShorthand(ctx *Context, property, function *shimast.Node) {
   // The parameters follow, or the type parameters before them.
   head = shimscanner.SkipTrivia(src, head)
   title := "Use method shorthand."
-  if hasCommentBetween(src, property.Name().End(), head) || hasCommentBetween(src, function.End(), property.End()) {
+  if hasCommentBetween(ctx, property.Name().End(), head) || hasCommentBetween(ctx, function.End(), property.End()) {
     title = "Use method shorthand, discarding the comment before the function."
   }
   ctx.ReportSuggestion(property, message, title, TextEdit{
@@ -1765,7 +1765,7 @@ func (preferTemplate) Check(ctx *Context, node *shimast.Node) {
   }
   // The template has no place for a comment in an operator seam
   // (`"a" + /* c */ b`), so the edit becomes a suggestion that names the loss.
-  if concatSeamsHaveComment(src, operands) {
+  if concatSeamsHaveComment(ctx, operands) {
     ctx.ReportSuggestion(
       node,
       message,
@@ -1779,21 +1779,21 @@ func (preferTemplate) Check(ctx *Context, node *shimast.Node) {
 
 // concatSeamsHaveComment reports whether the template drops a comment: one
 // between two operands, or one beside a string in its own parentheses. The
-// renderer copies the inside of every operand, so a `//` in a URL is no comment
-// here.
-func concatSeamsHaveComment(src string, operands []*shimast.Node) bool {
+// renderer copies the inside of every operand, with the comments there.
+func concatSeamsHaveComment(ctx *Context, operands []*shimast.Node) bool {
+  src := ctx.File.Text()
   from := shimscanner.SkipTrivia(src, operands[0].Pos())
   for _, operand := range operands {
     kept := operand
     if inner := stripParens(operand); isStringLikeLiteral(inner) {
       kept = inner
     }
-    if hasCommentBetween(src, from, shimscanner.SkipTrivia(src, kept.Pos())) {
+    if hasCommentBetween(ctx, from, shimscanner.SkipTrivia(src, kept.Pos())) {
       return true
     }
     from = kept.End()
   }
-  return hasCommentBetween(src, from, operands[len(operands)-1].End())
+  return hasCommentBetween(ctx, from, operands[len(operands)-1].End())
 }
 
 // concatChainShape reports whether the addition chain node holds a string

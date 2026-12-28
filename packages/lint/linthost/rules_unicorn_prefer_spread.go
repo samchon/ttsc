@@ -70,7 +70,7 @@ func (unicornPreferSpread) Check(ctx *Context, node *shimast.Node) {
       return
     }
     const message = "Prefer the spread operator over `String#split('')`."
-    if text, known := staticTextOf(ctx, object); known && !strings.ContainsFunc(text, unicornMayBeTwoUnits) {
+    if text, known := staticTextOf(ctx, object); known &&!strings.ContainsFunc(text, unicornMayBeTwoUnits) {
       if fix := unicornSpreadOfReceiver(ctx, node, false); fix != nil {
         ctx.ReportFix(callee.Name(), message, fix...)
         return
@@ -116,7 +116,7 @@ func unicornSpreadOfFrom(ctx *Context, call *shimast.Node) []TextEdit {
     from, to = tokenRange(ctx.File, literal)
     open, close = "", ""
   }
-  if call.AsCallExpression().TypeArguments != nil || hasCommentBetween(source, start, from) || hasCommentBetween(source, to, end) {
+  if call.AsCallExpression().TypeArguments != nil || hasCommentBetween(ctx, start, from) || hasCommentBetween(ctx, to, end) {
     return nil
   }
   return []TextEdit{{Pos: start, End: end, Text: unicornBracketGuard(ctx, call) + open + source[from:to] + close}}
@@ -126,8 +126,8 @@ func unicornSpreadOfFrom(ctx *Context, call *shimast.Node) []TextEdit {
 // `items.method(…)`. Unless anyway is set, it returns nil when a comment would
 // be lost.
 func unicornSpreadOfReceiver(ctx *Context, call *shimast.Node, anyway bool) []TextEdit {
-  source, callee := ctx.File.Text(), stripParens(call.Expression())
-  if !anyway && (hasCommentBetween(source, callee.Expression().End(), callee.End()) || hasCommentBetween(source, call.Expression().End(), call.End())) {
+  callee := stripParens(call.Expression())
+  if !anyway && (hasCommentBetween(ctx, callee.Expression().End(), callee.End()) || hasCommentBetween(ctx, call.Expression().End(), call.End())) {
     return nil
   }
   start, _ := tokenRange(ctx.File, callee.Expression())
@@ -282,7 +282,7 @@ func unicornSpreadOfConcat(ctx *Context, call *shimast.Node, moved []unicornConc
   source, arguments := ctx.File.Text(), call.Arguments()
   callee := stripParens(call.Expression())
   receiver, lossless := callee.Expression(), true
-  drop := func(from, to int) { lossless = lossless && !hasCommentBetween(source, from, to) }
+  drop := func(from, to int) { lossless = lossless && !hasCommentBetween(ctx, from, to) }
 
   // What stands between the arguments goes.
   at := call.Expression().End()
@@ -357,7 +357,7 @@ func unicornConcatElements(ctx *Context, moved []unicornConcatArgument, drop fun
     if literal.Kind == shimast.KindArrayLiteralExpression {
       open, close := tokenRange(ctx.File, literal)
       hasHoles := slices.ContainsFunc(literal.Elements(), func(element *shimast.Node) bool { return element.Kind == shimast.KindOmittedExpression })
-      if hasHoles || !hasCommentBetween(source, start, open) && !hasCommentBetween(source, close, end) {
+      if hasHoles || !hasCommentBetween(ctx, start, open) && !hasCommentBetween(ctx, close, end) {
         drop(start, open)
         drop(close, end)
         elementsEnd, comma := close-1, unicornTrailingComma(source, literal)

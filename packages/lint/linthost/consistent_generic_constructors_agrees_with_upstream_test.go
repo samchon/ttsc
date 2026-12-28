@@ -42,6 +42,8 @@ func TestConsistentGenericConstructorsAgreesWithUpstream(t *testing.T) {
     {"", "const a: (Foo<1>) = (new Foo());", []string{"a: (Foo<1>) = (new Foo())"}, "const a = (new Foo<1>());"},
     {"", "const a: /* b */ Foo/* c */ <1> = new Foo /* d */();", []string{"a: /* b */ Foo/* c */ <1> = new Foo /* d */()"}, "const a = new Foo/* b *//* c */<1> /* d */();"},
     {"", "const a: // b\n  Foo<1> = new Foo();", []string{"a: // b\n  Foo<1> = new Foo()"}, "const a = new Foo// b\n<1>();"},
+    {"", "const a: // b\r  Foo<1> = new Foo();", []string{"a: // b\r  Foo<1> = new Foo()"}, "const a = new Foo// b\n<1>();"},
+    {"", "const a: // b\u2028  Foo<1> = new Foo();", []string{"a: // b\u2028  Foo<1> = new Foo()"}, "const a = new Foo// b\n<1>();"},
     {"", "class C { a: Foo<1> = new Foo(); [b]: Foo<1> = new Foo(); accessor c: Foo<1> = new Foo(); d(e: Foo<1> = new Foo()) {} }",
       []string{"a: Foo<1> = new Foo();", "[b]: Foo<1> = new Foo();", "accessor c: Foo<1> = new Foo();", "e: Foo<1> = new Foo()"},
       "class C { a = new Foo<1>(); [b] = new Foo<1>(); accessor c = new Foo<1>(); d(e = new Foo<1>()) {} }"},

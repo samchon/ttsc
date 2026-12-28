@@ -55,7 +55,7 @@ func (unicornSwitchCaseBreakPosition) Check(ctx *Context, node *shimast.Node) {
   }
   message := "Move `" + keyword + "` inside the block statement."
   if fixable {
-    if edits, ok := switchCaseBreakPositionFix(ctx.File, blockNode, terminator); ok {
+    if edits, ok := switchCaseBreakPositionFix(ctx, blockNode, terminator); ok {
       ctx.ReportFix(terminator, message, edits...)
       return
     }
@@ -85,13 +85,14 @@ func switchCaseBreakPositionTerminator(node *shimast.Node) (keyword string, fixa
 }
 
 func switchCaseBreakPositionFix(
-  file *shimast.SourceFile,
+  ctx *Context,
   blockNode *shimast.Node,
   terminator *shimast.Node,
 ) ([]TextEdit, bool) {
-  if file == nil || blockNode == nil || terminator == nil {
+  if blockNode == nil || terminator == nil {
     return nil, false
   }
+  file := ctx.File
   block := blockNode.AsBlock()
   if block == nil || block.Statements == nil || len(block.Statements.Nodes) == 0 {
     return nil, false
@@ -113,10 +114,10 @@ func switchCaseBreakPositionFix(
   }
 
   gap := source[blockEnd:terminatorStart]
-  if strings.TrimSpace(gap) != "" || hasCommentBetween(source, blockEnd, terminatorStart) {
+  if strings.TrimSpace(gap) != "" || hasCommentBetween(ctx, blockEnd, terminatorStart) {
     return nil, false
   }
-  if switchCaseBreakPositionHasTrailingSameLineComment(source, terminatorEnd) {
+  if switchCaseBreakPositionHasTrailingSameLineComment(ctx, terminatorEnd) {
     return nil, false
   }
 
@@ -172,7 +173,8 @@ func switchCaseBreakPositionNewline(blockSource string) string {
   return "\n"
 }
 
-func switchCaseBreakPositionHasTrailingSameLineComment(source string, end int) bool {
+func switchCaseBreakPositionHasTrailingSameLineComment(ctx *Context, end int) bool {
+  source := ctx.File.Text()
   if end < 0 || end > len(source) {
     return true
   }
@@ -180,7 +182,7 @@ func switchCaseBreakPositionHasTrailingSameLineComment(source string, end int) b
   if offset := strings.IndexAny(source[end:], "\r\n"); offset >= 0 {
     lineEnd = end + offset
   }
-  return hasCommentBetween(source, end, lineEnd)
+  return hasCommentBetween(ctx, end, lineEnd)
 }
 
 func init() {

@@ -104,8 +104,8 @@ func reportBooleanCastFix(ctx *Context, node, inner *shimast.Node, message strin
     ctx.Report(node, message)
     return
   }
-  if hasCommentBetween(src, editPos, keepStart) ||
-    hasCommentBetween(src, keepEnd, node.End()) {
+  if hasCommentBetween(ctx, editPos, keepStart) ||
+    hasCommentBetween(ctx, keepEnd, node.End()) {
     ctx.ReportSuggestion(
       node,
       message,

@@ -109,7 +109,7 @@ func (unicornExplicitLengthCheck) Check(ctx *Context, node *shimast.Node) {
     text = "(" + text + ")"
   }
   edit := TextEdit{Pos: start, End: end, Text: spliceText(src, start, end, text)}
-  if isResult || hasCommentBetween(src, start, lengthStart) || hasCommentBetween(src, lengthEnd, end) {
+  if isResult || hasCommentBetween(ctx, start, lengthStart) || hasCommentBetween(ctx, lengthEnd, end) {
     ctx.ReportSuggestion(reported, message, "Replace `."+property+"` with `."+property+" "+wanted.code+"`.", edit)
     return
   }

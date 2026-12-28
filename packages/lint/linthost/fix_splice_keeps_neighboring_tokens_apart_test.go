@@ -19,7 +19,8 @@ import (
 //     default export, where its operand would read as something else, and a
 //     concatenation after an unterminated line, which a template would tag.
 //     Remove an `await` there, and one that a line break parts from its operand.
-//  4. Put a comment inside each replaced range, and beside it.
+//  4. Put a comment inside each replaced range, and beside it, and a string that
+//     looks like one.
 //
 // @evidence contracts/testing.md#behavioral-verification Each rule runs through the engine, and the fix or the suggestion is applied to the source and compared whole.
 // @evidence contracts/testing.md#independent-expectations ECMAScript's tokenization and automatic semicolon insertion decide where a space or a report without a fix is needed.
@@ -57,6 +58,8 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
     ternary    = "no-unneeded-ternary"
     constraint = "typescript/no-unnecessary-type-constraint"
     number     = "unicorn/prefer-number-properties"
+    bind       = "no-extra-bind"
+    position   = "unicorn/switch-case-break-position"
   )
   options := map[string]string{
     restricted: `{"types":{"{}":{"message":"Use object.","fixWith":"object"}}}`,
@@ -147,6 +150,12 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
 
     {number, "export {}; void -/* why */Infinity;", "export {}; void Number.NEGATIVE_INFINITY;", "Replace `-Infinity` with `Number.NEGATIVE_INFINITY`, discarding the comment inside it."},
     {number, "export {}; void-Infinity;", "export {}; void Number.NEGATIVE_INFINITY;", ""},
+
+    // A string may hold what opens a comment elsewhere.
+    {bind, "const a = (function () {}).bind('http://b');", "const a = (function () {});", ""},
+    {bind, "const a = (function () {}).bind(/* why */ 'http://b');", "const a = (function () {});", "Remove the unnecessary binding, discarding the comment inside it."},
+    {position, "switch (a) {\n  case 1: {\n    b();\n  } break; case '//': c();\n}", "switch (a) {\n  case 1: {\n    b();\n    break;\n  } case '//': c();\n}", ""},
+    {position, "switch (a) {\n  case 1: {\n    b();\n  } break; // why\n}", "", ""},
   } {
     t.Run(tc.rule+" "+tc.source, func(t *testing.T) {
       _, _, findings := runRuleFindingsSnapshot(t, tc.rule, tc.source, json.RawMessage(options[tc.rule]))

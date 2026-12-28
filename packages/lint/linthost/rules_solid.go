@@ -203,7 +203,7 @@ func (s *solidState) reportImports(ctx *Context) {
       }
       message := "Import `" + imported + "` from `" + correct + "`."
       edits := solidImportSourceEdits(
-        ctx.File,
+        ctx,
         clause,
         named,
         decl.ModuleSpecifier,
@@ -269,7 +269,7 @@ func (s *solidState) solidNamedImportFrom(source string, typeOnly bool) *shimast
 // most ordinary import in a Solid file — `import { createEffect, render } from
 // "solid-js"` — with a message and no fix.
 func solidImportSourceEdits(
-  file *shimast.SourceFile,
+  ctx *Context,
   clause *shimast.ImportClause,
   named *shimast.NamedImports,
   moduleSpecifier *shimast.Node,
@@ -277,6 +277,7 @@ func solidImportSourceEdits(
   specNode *shimast.Node,
   destination *shimast.NamedImports,
 ) []TextEdit {
+  file := ctx.File
   // "Alone" means alone among the NAMED bindings. A default binding beside them
   // does not make the specifier a sibling of anything, but it does decide how
   // much has to be cut, which is why the two are tracked apart.
@@ -287,7 +288,7 @@ func solidImportSourceEdits(
   // declarations of it — the duplicate the rule's own description promises to
   // avoid.
   if destination != nil {
-    cut, text, ok := solidBindingCut(file, clause, named, specNode)
+    cut, text, ok := solidBindingCut(ctx, clause, named, specNode)
     if !ok {
       return nil
     }
@@ -306,7 +307,7 @@ func solidImportSourceEdits(
     }
     return []TextEdit{{Pos: pos + 1, End: end - 1, Text: correct}}
   }
-  cut, text, ok := solidBindingCut(file, clause, named, specNode)
+  cut, text, ok := solidBindingCut(ctx, clause, named, specNode)
   if !ok {
     return nil
   }
@@ -332,30 +333,30 @@ func solidImportSourceEdits(
 // declaration, so the declaration goes — leaving `import {} from "solid-js";`
 // behind would be a statement importing nothing.
 func solidBindingCut(
-  file *shimast.SourceFile,
+  ctx *Context,
   clause *shimast.ImportClause,
   named *shimast.NamedImports,
   specNode *shimast.Node,
 ) (TextEdit, string, bool) {
   if len(named.Elements.Nodes) > 1 {
-    return solidSpecifierCut(file, named, specNode)
+    return solidSpecifierCut(ctx, named, specNode)
   }
-  from, to := solidDeclarationRange(file, clause)
+  from, to := solidDeclarationRange(ctx.File, clause)
   if name := clause.Name(); name != nil {
     from, to = name.End(), named.AsNode().End()
   }
-  pos, end := tokenRange(file, specNode)
-  return solidCutAround(file, from, to, pos, end)
+  pos, end := tokenRange(ctx.File, specNode)
+  return solidCutAround(ctx, from, to, pos, end)
 }
 
 // solidCutAround removes [from, to), of which only the specifier's own
 // [pos, end) moves elsewhere. It declines when a comment lies in the rest,
 // because nothing would keep it.
-func solidCutAround(file *shimast.SourceFile, from, to, pos, end int) (TextEdit, string, bool) {
-  src := file.Text()
-  if hasCommentBetween(src, from, pos) || hasCommentBetween(src, end, to) {
+func solidCutAround(ctx *Context, from, to, pos, end int) (TextEdit, string, bool) {
+  if hasCommentBetween(ctx, from, pos) || hasCommentBetween(ctx, end, to) {
     return TextEdit{}, "", false
   }
+  src := ctx.File.Text()
   return TextEdit{Pos: from, End: to, Text: spliceText(src, from, to, "")}, src[pos:end], true
 }
 
@@ -383,17 +384,17 @@ func solidDeclarationRange(file *shimast.SourceFile, clause *shimast.ImportClaus
 // leading or a doubled comma, both of which are parse errors rather than
 // cosmetic damage.
 func solidSpecifierCut(
-  file *shimast.SourceFile,
+  ctx *Context,
   named *shimast.NamedImports,
   specNode *shimast.Node,
 ) (TextEdit, string, bool) {
   nodes := named.Elements.Nodes
-  pos, end := tokenRange(file, specNode)
+  pos, end := tokenRange(ctx.File, specNode)
   if index := slices.Index(nodes, specNode); index > 0 {
-    return solidCutAround(file, nodes[index-1].End(), end, pos, end)
+    return solidCutAround(ctx, nodes[index-1].End(), end, pos, end)
   }
-  next, _ := tokenRange(file, nodes[1])
-  return solidCutAround(file, pos, next, pos, end)
+  next, _ := tokenRange(ctx.File, nodes[1])
+  return solidCutAround(ctx, pos, next, pos, end)
 }
 
 func (s *solidState) reportNoDestructure(ctx *Context) {

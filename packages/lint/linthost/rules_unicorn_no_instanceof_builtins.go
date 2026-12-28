@@ -103,9 +103,8 @@ func (unicornNoInstanceofBuiltins) Check(ctx *Context, node *shimast.Node) {
   }
 
   const message = "Avoid using `instanceof` for type checking as it can lead to unreliable results."
-  src := ctx.File.Text()
   rightStart, rightEnd := tokenRange(ctx.File, binary.Right)
-  if !isLoose && !isErrorCheck || touchesSyntaxError(ctx.File, node) || hasCommentBetween(src, rightStart, rightEnd) {
+  if !isLoose && !isErrorCheck || touchesSyntaxError(ctx.File, node) || hasCommentBetween(ctx, rightStart, rightEnd) {
     ctx.Report(node, message)
     return
   }

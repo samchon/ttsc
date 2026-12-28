@@ -132,7 +132,7 @@ func mapSpreadEntries(ctx *Context, node, value *shimast.Node) TextEdit {
   start, end := tokenRange(ctx.File, value)
   if object := node.Parent; object.Kind == shimast.KindObjectLiteralExpression && len(object.Properties()) == 1 {
     from, to := tokenRange(ctx.File, object)
-    if source := ctx.File.Text(); !hasCommentBetween(source, from, start) && !hasCommentBetween(source, end, to) {
+    if !hasCommentBetween(ctx, from, start) && !hasCommentBetween(ctx, end, to) {
       start, end = from, to
     }
   }
