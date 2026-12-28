@@ -143,7 +143,7 @@ The `order` array drives grouping. Each entry is a regular expression matched ag
 - `<TYPES>`: `import type` declarations (optionally scoped, e.g. `<TYPES>^[.]`).
 - `""`: emit one blank line at this position.
 
-An entry that is not a valid Go regular expression (RE2) is a configuration error. `sortExports.order` follows the same rule.
+An entry that is not a valid Go regular expression (RE2) is left out, and the others keep their order. `sortExports.order` follows the same rule.
 
 The default `order` is `["<BUILTIN_MODULES>", "<THIRD_PARTY_MODULES>", "^[.]"]`, with **no** blank lines between groups (add `""` entries to insert them). Named specifiers always sort. A block made entirely of erased `import type` declarations is grouped, sorted, and merged according to these options.
 
