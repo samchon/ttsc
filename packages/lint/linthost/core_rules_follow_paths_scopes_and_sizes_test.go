@@ -265,7 +265,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     }
     findings := engine.Run([]*shimast.SourceFile{parseTS(t, row.source)}, nil)
     if len(findings) != len(row.want) {
-      t.Fatalf("%s on %q: %d findings, want %d", row.rule, row.source, len(findings), len(row.want))
+      t.Errorf("%s on %q: %d findings, want %d", row.rule, row.source, len(findings), len(row.want))
+      continue
     }
     for i, finding := range findings {
       if !strings.Contains(finding.Message, row.want[i]) {
