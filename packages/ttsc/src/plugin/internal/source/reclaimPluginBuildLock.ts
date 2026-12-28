@@ -36,17 +36,13 @@ export function reclaimPluginBuildLock(
       fence.generation,
     );
   }
-  return fence.protocol === "legacy"
-    ? retireLegacyPluginBuildLock(lockDir, fence.generation)
-    : false;
+  return retireLegacyPluginBuildLock(lockDir, fence.generation);
 }
 
 function retireLegacyPluginBuildLock(
   lockDir: string,
   generation: string,
 ): boolean {
-  if (!PluginBuildLockProtocol.isPluginBuildLockGeneration(generation))
-    return false;
   const captured = PluginBuildLockProtocol.readLegacyPluginBuildLockFence(
     path.join(
       lockDir,

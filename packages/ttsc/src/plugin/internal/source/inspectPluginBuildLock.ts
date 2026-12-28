@@ -34,6 +34,10 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * v3 publication includes the complete owner record; old legacy builders could
  * continue after best-effort owner publication failed.
  *
+ * A legacy lock that lets nobody record a fence counts as held, with a fence
+ * that retires nothing. Another account can own its directory, and that never
+ * changes by looking again (samchon/ttsc#3805).
+ *
  * A Go build may outlive its holder. Besides Go's own cache, which any number
  * of builds share, it writes only into its own temporary folder and the output
  * files it was started with, so it cannot touch what a successor builds.
@@ -46,12 +50,12 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  *   the record's directory stands and before the record is written.
  * @evidence contracts/common.md#principled-implementation An observer is registered under a captured generation before owner classification; generation rechecks prevent a replacement from inheriting the captured fence and a normal release from passing for an ended holder, and the fence's reserved retirement destination survives the builder's death.
  * @evidence contracts/common.md#clear-and-simple-design Protocol selection, generation observation and legacy fence capture have separate helpers; the public result distinguishes absence from active and abandoned ownership.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A replaced generation causes re-observation or a released handoff; ambiguous process errors are not interpreted as death, and no record's age ends a holder that can be probed.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A replaced generation causes a released handoff, and a lock without a fence stays held; ambiguous process errors are not interpreted as death, and no record's age ends a holder that can be probed.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe observer registration, token retention, both abandonment proofs and inconclusive owner metadata before the tags; private comments explain generation races and legacy record compatibility.
  * @evidence contracts/portability.md#os-neutral-implementation Node filesystem and path APIs carry native access, while the shared process identity distinguishes absent processes from permission failure or another process table.
- * @evidence contracts/performance.md#efficient-algorithms Each observation reads direct generation paths and does not scan generation directories; costs include native path resolution and protocol/generation/owner/fence JSON bytes, hostname checks and optional liveness probes. Publication adds candidate writes/rename/recursive cleanup. Failed v3 registration or changing legacy capture can re-enter the synchronous loop, which has no attempt or elapsed-time bound here.
+ * @evidence contracts/performance.md#efficient-algorithms Each observation reads direct generation paths and does not scan generation directories; costs include native path resolution and protocol/generation/owner/fence JSON bytes, hostname checks and optional liveness probes. Publication adds candidate writes/rename/recursive cleanup. Each call looks once, so the caller's budget bounds the looks.
  * @evidence contracts/performance.md#reuse-equivalent-work A module's nonce shares one observer registration across polls of the same generation; liveness and current identity remain freshly observed because they can change between requests.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Candidate records have finally cleanup that can fail, including after publication. Published records remain under the cooperating collector policy until observer absence is proven; distinct generations observed by live/unknown processes have no count or age bound here. Continued pathname churn may retain this synchronous observation without a deadline; it starts no asynchronous task.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Candidate records have finally cleanup that can fail, including after publication. Published records remain under the cooperating collector policy until observer absence is proven; distinct generations observed by live/unknown processes have no count or age bound here. It starts no asynchronous task.
  */
 export function inspectPluginBuildLock(
   lockDir: string,
@@ -62,29 +66,26 @@ export function inspectPluginBuildLock(
 ): PluginBuildLockObservation {
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
-  for (;;) {
-    if (PluginBuildLockProtocol.isPluginBuildLockProtocolV3(protocolDir)) {
-      const current = inspectV3PluginBuildLock(
-        protocolDir,
-        observeOutput,
-        now,
-        look,
-        identify,
-      );
-      if (current.state !== "released") {
-        return current;
-      }
-    }
-    const legacy = captureLegacyPluginBuildLockFence(lockDir);
-    if (legacy !== null) {
-      return inspectLegacyPluginBuildLock(lockDir, legacy);
-    }
-    if (pluginBuildLockPathMissing(lockDir)) {
-      return { state: "released" };
-    }
-    // The path changed while its legacy fence was being captured. Re-observe
-    // the replacement rather than attaching the old state to a new owner.
+  if (PluginBuildLockProtocol.isPluginBuildLockProtocolV3(protocolDir)) {
+    const current = inspectV3PluginBuildLock(
+      protocolDir,
+      observeOutput,
+      now,
+      look,
+      identify,
+    );
+    if (current.state !== "released") return current;
   }
+  const legacy = captureLegacyPluginBuildLockFence(lockDir);
+  if (legacy !== null) return inspectLegacyPluginBuildLock(lockDir, legacy);
+  if (pluginBuildLockPathMissing(lockDir)) return { state: "released" };
+  // The path changed during the look, or refuses a fence. The refusal can last,
+  // so only the caller's budget may decide how often to look again.
+  return {
+    state: "active",
+    owner: "legacy lock without a confirmed fence",
+    fence: { protocol: "legacy", generation: "" },
+  };
 }
 
 // Each loaded module records one observer per generation. A random process
@@ -232,30 +233,22 @@ function registerPluginBuildLockObserver(
       `observer-candidate-${PLUGIN_BUILD_LOCK_OBSERVER}-${generation}`,
     );
     try {
-      try {
-        fs.mkdirSync(candidate);
-        fs.writeFileSync(
-          path.join(
-            candidate,
-            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
-          ),
-          `${JSON.stringify(identify())}\n`,
-          { encoding: "utf8", flag: "wx" },
-        );
-      } catch (error) {
-        // The collector removed the unused root together with its own hold.
-        if (PluginBuildLockProtocol.isMissingPathError(error)) return false;
-        throw error;
-      }
-      try {
-        fs.renameSync(candidate, observer);
-      } catch (error) {
-        if (PluginBuildLockProtocol.isMissingPathError(error)) return false;
-        if (
-          !PluginBuildLockProtocol.isRenameDestinationOccupied(error, observer)
-        )
-          throw error;
-      }
+      fs.mkdirSync(candidate);
+      fs.writeFileSync(
+        path.join(
+          candidate,
+          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
+        ),
+        `${JSON.stringify(identify())}\n`,
+        { encoding: "utf8", flag: "wx" },
+      );
+      // Only this module uses the name, and it works synchronously.
+      fs.renameSync(candidate, observer);
+    } catch (error) {
+      // The holder moved its generation, or the collector removed the unused
+      // root together with its own hold.
+      if (PluginBuildLockProtocol.isMissingPathError(error)) return false;
+      throw error;
     } finally {
       fs.rmSync(candidate, { force: true, recursive: true });
     }
@@ -296,10 +289,6 @@ function inspectLegacyPluginBuildLock(
 function captureLegacyPluginBuildLockFence(
   lockDir: string,
 ): PluginBuildLockProtocol.LegacyPluginBuildLockFence | null {
-  if (PluginBuildLockProtocol.isPluginBuildLockProtocolV3(lockDir)) {
-    return null;
-  }
-
   let legacyMtimeMs: number;
   try {
     legacyMtimeMs = fs.statSync(lockDir).mtimeMs;
@@ -312,68 +301,45 @@ function captureLegacyPluginBuildLockFence(
     lockDir,
     PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_LEGACY_FENCE_DIR,
   );
-  let captured =
+  const recorded =
     PluginBuildLockProtocol.readLegacyPluginBuildLockFence(fenceDir);
-  if (captured === null) {
-    const generation = crypto.randomBytes(16).toString("hex");
-    // Keep candidates beside the legacy lock. Creating one inside `lockDir`
-    // would advance its mtime before a contender publishes the shared fence;
-    // a concurrent contender could then record an old lock as freshly created.
-    const candidateDir = `${lockDir}.legacy-candidate-${generation}`;
+  if (recorded !== null) return recorded;
+
+  const generation = crypto.randomBytes(16).toString("hex");
+  // Keep candidates beside the legacy lock. Creating one inside `lockDir`
+  // would advance its mtime before a contender publishes the shared fence;
+  // a concurrent contender could then record an old lock as freshly created.
+  const candidateDir = `${lockDir}.legacy-candidate-${generation}`;
+  try {
+    fs.mkdirSync(candidateDir);
+    fs.writeFileSync(
+      path.join(
+        candidateDir,
+        PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_LEGACY_FENCE_RECORD,
+      ),
+      `${JSON.stringify({ generation, legacyMtimeMs })}\n`,
+      "utf8",
+    );
     try {
-      fs.mkdirSync(candidateDir);
-      fs.writeFileSync(
-        path.join(
-          candidateDir,
-          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_LEGACY_FENCE_RECORD,
-        ),
-        `${JSON.stringify({ generation, legacyMtimeMs })}\n`,
-        "utf8",
-      );
-      try {
-        fs.renameSync(candidateDir, fenceDir);
-        captured = {
-          fence: { protocol: "legacy", generation },
-          legacyMtimeMs,
-        };
-      } catch (error) {
-        if (isContendedCandidateRename(error)) {
-          captured =
-            PluginBuildLockProtocol.readLegacyPluginBuildLockFence(fenceDir);
-          // The fence lives inside the legacy lock, so a fence another
-          // process recorded and that is gone by now went with a lock that
-          // was released or retired meanwhile.
-          if (captured === null && !fs.existsSync(fenceDir)) return null;
-        } else if (PluginBuildLockProtocol.isMissingPathError(error)) {
-          return null;
-        } else {
-          throw error;
-        }
-      }
+      fs.renameSync(candidateDir, fenceDir);
     } catch (error) {
-      if (PluginBuildLockProtocol.isMissingPathError(error)) {
-        return null;
-      }
-      throw error;
-    } finally {
-      fs.rmSync(candidateDir, { force: true, recursive: true });
+      if (!isContendedCandidateRename(error)) throw error;
     }
-  }
-  if (captured === null) {
-    throw new Error(`invalid legacy plugin build lock fence: ${fenceDir}`);
+  } catch (error) {
+    if (PluginBuildLockProtocol.isMissingPathError(error)) return null;
+    throw error;
+  } finally {
+    fs.rmSync(candidateDir, { force: true, recursive: true });
   }
 
-  // A stale observer can resume after the legacy holder released or another
-  // process retired the path. Confirm the legacy layout and that a fence stands
-  // after publication; v3 ownership is kept in the orthogonal sibling
-  // directory. A fence of a later lock makes this one refuse at retirement,
-  // which compares the token (`reclaimPluginBuildLock`).
-  if (
-    PluginBuildLockProtocol.isPluginBuildLockProtocolV3(lockDir) ||
-    PluginBuildLockProtocol.readLegacyPluginBuildLockFence(fenceDir) === null
-  ) {
-    return null;
-  }
+  // Read what stands now, whoever recorded it. No fence is there when the lock
+  // was released meanwhile or refuses one. A fence of a later lock makes this
+  // look refuse at retirement, which compares the token
+  // (`reclaimPluginBuildLock`).
+  const captured =
+    PluginBuildLockProtocol.readLegacyPluginBuildLockFence(fenceDir);
+  if (captured === null && fs.existsSync(fenceDir))
+    throw new Error(`invalid legacy plugin build lock fence: ${fenceDir}`);
   return captured;
 }
 

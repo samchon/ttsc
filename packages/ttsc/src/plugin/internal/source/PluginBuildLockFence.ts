@@ -21,6 +21,9 @@ export type PluginBuildLockFence = {
   /** Which lock protocol held the observed generation. */
   protocol: "legacy" | "v3";
 
-  /** The 128-bit hex id of the observed generation. */
+  /**
+   * The 128-bit hex id of the observed generation, or empty for a legacy lock
+   * that let nobody record one. An empty id retires nothing.
+   */
   generation: string;
 };

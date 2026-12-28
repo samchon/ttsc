@@ -19,14 +19,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Acquire a lock on an absent path, deny a second acquisition, and acquire
  *    again after the release over the same layout.
  * 2. Acquire over a foreign layout, and require a refusal that leaves its files.
- * 3. Remove the cache before each acquisition, and require at most three
+ * 3. Refuse a file at the lock's path and a protocol folder nobody may write into,
+ *    and yield to a lock of the oldest protocol that appears during
+ *    preparation.
+ * 4. Remove the cache before each acquisition, and require at most three
  *    recreations.
- * 4. Classify the error codes of a missing path and of a contended rename, and
+ * 5. Classify the error codes of a missing path and of a contended rename, and
  *    retire a generation below a regular file.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual acquisition publishes the v3 marker, denies a second live acquisition and preserves that root after release/reacquisition. A nonempty foreign protocol directory causes actual native rename failure without a lease or foreign-byte deletion. The destination-occupancy classifier uses actual absent/present paths independently of protocol recognition.
  * @evidence contracts/testing.md#independent-expectations Literal marker bytes, a foreign sentinel, null second acquisition, preserved directory listing and zero abandoned sibling candidates define the expectations. Authored errno objects test classification only and are never substituted for an actual rename result.
- * @evidence contracts/testing.md#distinguishing-cases Absent destination, valid v3 layout and foreign marker distinguish occupancy from recognition. EPERM/EACCES require actual destination presence while EEXIST/ENOTEMPTY alone classify occupancy. A path below a regular file is absent for the entry check and the retirement, while the file itself exists. A removed lock folder that the last allowed recreation restores differs from one that stays absent, and a refused rename asks for no recreation. Foreign contents remain intact after real native rejection. Native permission denial and simultaneous initialization are not certified by these sequential rows.
+ * @evidence contracts/testing.md#distinguishing-cases Absent destination, valid v3 layout and foreign marker distinguish occupancy from recognition. EPERM/EACCES require actual destination presence while EEXIST/ENOTEMPTY alone classify occupancy. A path below a regular file is absent for the entry check and the retirement, while the file itself exists. A removed lock folder that the last allowed recreation restores differs from one that stays absent, and a refused rename asks for no recreation. A file in the lock's place is refused, while an old lock directory that appears late only denies the acquisition. Foreign contents remain intact after real native rejection. Native permission denial and simultaneous initialization are not certified by these sequential rows.
  * @evidence contracts/testing.md#execution-ownership Actual source lock owner and native filesystem operate directly in process on two temporary lock identities. No compiler, Node child, fake filesystem, method replacement or OS permission mutation is used. Existing lock owners retain stale-generation/observer/pruning coverage; a separate bounded scratch experiment may observe actual simultaneous initialization.
  */
 export function test_plugin_lock_protocol_initialization_preserves_existing_layouts(): void {
@@ -112,6 +115,32 @@ export function test_plugin_lock_protocol_initialization_preserves_existing_layo
     fs.readdirSync(root).filter((name) => name.includes(".candidate-")),
     [],
   );
+  // A file is no lock of any protocol.
+  const file = path.join(root, "file.lock");
+  fs.writeFileSync(file, "foreign\n");
+  assert.throws(() => acquirePluginBuildLock(file), /unsafe plugin build lock/);
+  assert.equal(
+    PluginBuildLockProtocol.isPluginBuildLockProtocolV3(file),
+    false,
+  );
+  assert.equal(fs.readFileSync(file, "utf8"), "foreign\n");
+  // An old client took the key after the first look at its path.
+  const late = path.join(root, "late.lock");
+  assert.equal(
+    acquirePluginBuildLock(late, () => fs.mkdirSync(late)),
+    null,
+  );
+  assert.deepEqual(fs.readdirSync(late), []);
+  // Root may write into every folder, and Windows ignores the mode.
+  if (process.platform !== "win32" && process.getuid?.() !== 0)
+    assert.throws(
+      () =>
+        acquirePluginBuildLock(path.join(root, "closed.lock"), (directory) =>
+          fs.mkdirSync(directory, { mode: 0o555 }),
+        ),
+      { code: "EACCES" },
+      "a folder that refuses a candidate is not a removed one",
+    );
   // The cache is removed before its lock is taken, and again after each of the
   // first recreations (samchon/ttsc#2853).
   const cache = path.join(root, "removed");

@@ -16,10 +16,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Restore it and release the original generation.
  * 3. Refuse a blocked retirement while the same generation still stands.
  * 4. Interrupt one read with and without a change of holder.
+ * 5. Refuse a token no lock has, and a history folder that is gone or closed.
+ * 6. Damage the id of a generation a waiter retired: its release records no
+ *    completion. The same release over an intact id records one.
  *
  * @evidence contracts/testing.md#behavioral-verification Release sees a real missing generation file. The retirement reader also encounters a one-read refusal and a real handoff.
  * @evidence contracts/testing.md#independent-expectations A failed release must report uncertainty and stop the finished task's renewal. Only the original holder may move its own directory.
- * @evidence contracts/testing.md#distinguishing-cases Persistent failure, transient failure, replacement and an already retired generation exercise distinct retirement decisions.
+ * @evidence contracts/testing.md#distinguishing-cases Persistent failure, transient failure, replacement and an already retired generation exercise distinct retirement decisions. A lock that left with its folder is no error, while a folder that refuses its history is one. Completion needs the intact id.
  * @evidence contracts/testing.md#execution-ownership This source-plugin unit owns its lock and supplies a synchronous renewal handle. It starts no compiler or worker.
  */
 export function test_plugin_lock_release_confirms_the_current_generation(): void {
@@ -88,5 +91,58 @@ export function test_plugin_lock_release_confirms_the_current_generation(): void
         assert.equal(releasePluginBuildLock(lock, successor), true);
       releasePluginBuildLock(lock, first);
     }
+  }
+
+  assert.equal(
+    PluginBuildLockProtocol.retireV3PluginBuildLock(root, "current"),
+    false,
+  );
+  // The whole folder left right after its generation was read.
+  const left = path.join(path.dirname(root), "left.lock.v3");
+  let looks = 0;
+  assert.equal(
+    PluginBuildLockProtocol.retireV3PluginBuildLock(left, "a".repeat(32), () =>
+      ++looks === 1 ? "a".repeat(32) : null,
+    ),
+    false,
+  );
+  // Root may write into every folder, and Windows ignores the mode.
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const closed = acquirePluginBuildLock(lock);
+    assert.ok(closed);
+    const history = path.join(root, "retired");
+    const aside = path.join(root, "history");
+    fs.renameSync(history, aside);
+    fs.chmodSync(root, 0o555);
+    try {
+      assert.throws(() => releasePluginBuildLock(lock, closed), {
+        code: "EACCES",
+      });
+      assert.equal(LockRecord.generation(current), closed.generation);
+    } finally {
+      fs.chmodSync(root, 0o755);
+      fs.renameSync(aside, history);
+      assert.equal(releasePluginBuildLock(lock, closed), true);
+    }
+  }
+
+  for (const damage of [
+    undefined,
+    (file: string) => fs.writeFileSync(file, `${"b".repeat(32)}\n`),
+    (file: string) => fs.rmSync(file),
+  ]) {
+    const expired = acquirePluginBuildLock(lock);
+    assert.ok(expired);
+    assert.equal(
+      PluginBuildLockProtocol.retireV3PluginBuildLock(root, expired.generation),
+      true,
+    );
+    const tombstone = path.join(root, "retired", expired.generation);
+    damage?.(path.join(tombstone, "generation"));
+    assert.equal(releasePluginBuildLock(lock, expired), false);
+    assert.equal(
+      fs.existsSync(path.join(tombstone, "task-complete")),
+      damage === undefined,
+    );
   }
 }

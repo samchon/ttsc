@@ -7,7 +7,9 @@ import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord
 import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
+import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -30,10 +32,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    build output keeps it, an old one does not. Look twice at a lock of the
  *    oldest protocol: both looks return one fence. A malformed fence refuses,
  *    and no candidate is left.
+ * 6. Look at an old lock that lets nobody record a fence, and at a file in its
+ *    place: one look ends with a held lock whose fence retires nothing, and a
+ *    wait for it ends with its budget (samchon/ttsc#3805).
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped inspector runs over real leases and lock directories; its answers and the directories it leaves are compared.
  * @evidence contracts/testing.md#independent-expectations The records, the five written bytes and the malformed fence are authored; a directory's own modification time tells whether an entry was made in it.
- * @evidence contracts/testing.md#distinguishing-cases The record of another generation names a process that ended, which would free the lock if it were believed. Every refused output has the accepted one as its twin, and every release before the verdict has the same end without one.
+ * @evidence contracts/testing.md#distinguishing-cases The record of another generation names a process that ended, which would free the lock if it were believed. Every refused output has the accepted one as its twin, and every release before the verdict has the same end without one. A lock that refuses its fence stays held, while a path that cannot be asked and a cache that refuses the candidate are errors.
  * @evidence contracts/testing.md#execution-ownership The case owns its directory, releases its leases and starts nothing.
  */
 export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation(): void {
@@ -79,13 +84,17 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
     rewrite(lock, another);
     assert.match(active(lock).owner, /with unconfirmed generation metadata$/);
   });
-  held("broken-record", (lock) => {
-    fs.writeFileSync(path.join(current(lock), "owner.json"), "{not json");
-    assert.equal(
-      active(lock).owner,
-      "lock generation with unconfirmed owner.json",
-    );
-  });
+  for (const [name, record] of [
+    ["broken-record", "{not json"],
+    ["nameless-record", "{}"],
+  ] as const)
+    held(name, (lock) => {
+      fs.writeFileSync(path.join(current(lock), "owner.json"), record);
+      assert.equal(
+        active(lock).owner,
+        "lock generation with unconfirmed owner.json",
+      );
+    });
 
   // The output of the running build.
   const output = (lock: string): string =>
@@ -133,6 +142,21 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
       fs.statSync(`${lock}.v3`).mtimeMs,
       past.getTime(),
       "a registered observer was prepared again",
+    );
+  });
+
+  held("unidentified", (lock) => {
+    const unknown = new Error("identity unavailable");
+    assert.throws(
+      () =>
+        inspectPluginBuildLock(lock, false, 0, undefined, () => {
+          throw unknown;
+        }),
+      unknown,
+    );
+    assert.deepEqual(
+      fs.readdirSync(`${lock}.v3`).filter((name) => name.includes("candidate")),
+      [],
     );
   });
 
@@ -256,6 +280,62 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
     () => inspectPluginBuildLock(malformed),
     /invalid legacy plugin build lock fence/,
   );
+
+  // 6. An old lock that lets nobody record a fence.
+  const unfenced = path.join(root, "unfenced.lock");
+  fs.writeFileSync(unfenced, "");
+  const refusing = [unfenced];
+  const guarded = process.platform !== "win32" && process.getuid?.() !== 0;
+  if (guarded) {
+    const closed = path.join(root, "closed.lock");
+    fs.mkdirSync(closed, { mode: 0o555 });
+    refusing.push(closed);
+  }
+  for (const lock of refusing) {
+    const seen = active(lock);
+    assert.deepEqual(seen, {
+      state: "active",
+      owner: "legacy lock without a confirmed fence",
+      fence: { protocol: "legacy", generation: "" },
+    });
+    assert.equal(reclaimPluginBuildLock(lock, seen.fence), false);
+    let clock = 0;
+    assert.throws(
+      () =>
+        waitForPluginBinary(
+          {
+            binaryPath: path.join(root, "absent", "plugin"),
+            lockDir: lock,
+            lockInfo: { label: "plugin", pluginName: "old", quiet: true },
+            timeoutMs: 300,
+          },
+          { now: () => clock, sleep: (ms) => void (clock += ms) },
+        ),
+      /timed out after .* legacy lock without a confirmed fence may still be/,
+    );
+    assert.equal(fs.existsSync(lock), true);
+  }
+  if (guarded) {
+    const cache = path.join(root, "cache");
+    fs.mkdirSync(path.join(cache, "old.lock"), { recursive: true });
+    fs.chmodSync(cache, 0o555);
+    try {
+      assert.throws(
+        () => inspectPluginBuildLock(path.join(cache, "old.lock")),
+        {
+          code: "EACCES",
+        },
+      );
+    } finally {
+      fs.chmodSync(cache, 0o755);
+    }
+  }
+  // Windows needs a privilege to create such a link.
+  if (process.platform !== "win32") {
+    const endless = path.join(root, "endless.lock");
+    fs.symlinkSync("endless.lock", endless);
+    assert.throws(() => inspectPluginBuildLock(endless), { code: "ELOOP" });
+  }
   assert.deepEqual(
     fs.readdirSync(root).filter((name) => name.includes("candidate")),
     [],

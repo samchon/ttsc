@@ -44,7 +44,6 @@ export function releasePluginBuildLock(
   lockDir: string,
   lease: PluginBuildLockLease,
 ): boolean {
-  if (lease.protocol !== "v3") return false;
   if (!SourceNativeRetirement.canRelease()) return false;
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
@@ -70,12 +69,6 @@ function recordPluginBuildLockTaskCompletion(
   protocolDir: string,
   lease: PluginBuildLockLease,
 ): void {
-  if (
-    !PluginBuildLockProtocol.isPluginBuildLockGeneration(lease.generation) ||
-    !PluginBuildLockProtocol.isPluginBuildLockGeneration(lease.completionNonce)
-  ) {
-    return;
-  }
   const generationDir = path.join(
     protocolDir,
     PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_RETIRED_DIR,
