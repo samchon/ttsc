@@ -74,7 +74,7 @@
       "tests/test-ttsc/src/features/source-plugin/test_bundled_go_package_selection_refuses_a_lossy_native_alias.ts"
     ],
     "failures": [
-      "raw-settings.json' is not defined",
+      "ENOENT: no such file or directory, lstat",
       "a file has the lossy name",
       "a link to itself has the lossy name",
       "the package of the lossy name was removed"
