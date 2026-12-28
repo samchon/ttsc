@@ -93,9 +93,11 @@ export function test_package_manifest_readers_accept_a_byte_order_mark(): void {
       path.join(library, "package.json"),
       `${bom}{"exports":"./src/index.ts"}`,
     );
-    assert.deepEqual(workspaceReferenceDependencies(referrer, []), [
-      path.join(library, "tsconfig.json"),
-    ]);
+    assert.deepEqual(
+      workspaceReferenceDependencies(referrer, []),
+      [path.join(library, "tsconfig.json")],
+      "a referenced package with a marked manifest was passed over",
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

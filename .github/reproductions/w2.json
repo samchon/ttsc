@@ -96,5 +96,16 @@
       "tests/test-ttsc/src/features/source-plugin/test_environment_witness_judges_every_kind_of_observation.ts"
     ],
     "failures": ["within one tick"]
+  },
+  {
+    "issue": 3896,
+    "tests": [
+      "tests/test-ttsc/src/features/project/test_package_manifest_readers_accept_a_byte_order_mark.ts",
+      "tests/test-ttsc/src/features/watch/test_member_link_watch_hears_what_its_packages_depend_on.ts"
+    ],
+    "failures": [
+      "a referenced package with a marked manifest was passed over",
+      "a manifest behind a byte order mark names its dependencies"
+    ]
   }
 ]
