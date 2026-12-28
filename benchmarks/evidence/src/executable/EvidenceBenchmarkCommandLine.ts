@@ -668,53 +668,6 @@ const sameInputIdentity = (
   retained.requirementsSha256 === current.requirementsSha256 &&
   retained.instructionsSha256 === current.instructionsSha256;
 
-/** Allows a completed retained session to receive only newly appended Goals. */
-export const assertAppendOnlyInstructionExtension = (
-  arm: EvidenceBenchmarkArm,
-  state: ITtscEvidenceBenchmarkRunState,
-): void => {
-  const currentBase = EvidenceBenchmarkInstruction.plan(arm);
-  const retainedPlan =
-    state.instructionPlan ?? currentBase.slice(0, state.goals.length);
-  const retainedBase = retainedPlan.filter((entry) => entry.kind === "base");
-  if (
-    state.status !== "completed" ||
-    state.nextInstructionIndex !== state.goals.length ||
-    state.nextInstructionIndex !== retainedPlan.length ||
-    currentBase.length <= retainedBase.length ||
-    retainedBase.some(
-      (entry, index) =>
-        entry.name !== currentBase[index]?.name ||
-        entry.relativePath !== currentBase[index]?.relativePath,
-    )
-  )
-    throw new Error(
-      "Changed inputs are not an append-only extension of a completed benchmark.",
-    );
-  for (let index = 0; index < state.nextInstructionIndex; ++index) {
-    const entry = retainedPlan[index];
-    const goal = state.goals[index];
-    if (
-      entry === undefined ||
-      goal === undefined ||
-      goal.index !== index ||
-      goal.name !== entry.name ||
-      goal.relativePath !== entry.relativePath ||
-      goal.goal?.status !== "complete" ||
-      goal.terminalTurnId === null ||
-      !goal.terminalTurnCompleted ||
-      !goal.threadIdle
-    )
-      throw new Error(
-        "Changed inputs do not preserve every completed Goal boundary.",
-      );
-  }
-  state.instructionPlan = [
-    ...retainedPlan,
-    ...currentBase.slice(retainedBase.length),
-  ];
-};
-
 export const parseEvidenceBenchmarkArguments = (
   input: readonly string[],
 ): ITtscEvidenceBenchmarkArguments => {

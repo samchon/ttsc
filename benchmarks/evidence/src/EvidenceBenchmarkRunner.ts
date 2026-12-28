@@ -37,6 +37,18 @@ export namespace EvidenceBenchmarkRunner {
   const PROCESS_CLEANUP_ERROR =
     "Codex app-server survived forced process-tree cleanup.";
 
+  /** How long the app-server may take to exit once its input is closed. */
+  const SHUTDOWN_GRACE_MS = 5_000;
+
+  /**
+   * How long one review inspection may take.
+   *
+   * An inspection that never returns would stall the cell behind a process
+   * nobody is watching. It is stopped and recorded as a failed inspection, so
+   * the run stays at the boundary that an operator can decide.
+   */
+  const INSPECTION_TIMEOUT_MS = 3_600_000;
+
   /**
    * Creates an empty Codex state for the selected experiment arm.
    *
@@ -172,9 +184,6 @@ export namespace EvidenceBenchmarkRunner {
       await props.onState?.(structuredClone(state));
       return state;
     }
-    const shutdownGraceMs: number = props.shutdownGraceMs ?? 5_000;
-    if (!Number.isSafeInteger(shutdownGraceMs) || shutdownGraceMs <= 0)
-      throw new Error("App-server shutdown grace must be a positive integer.");
     if (
       props.reviewLedger !== undefined &&
       state.nativeThreadStartInstructionIndex !== 1
@@ -291,12 +300,7 @@ export namespace EvidenceBenchmarkRunner {
     state.status = "running";
     delete state.interruption;
 
-    const executable = resolveExecutable({
-      name: "codex",
-      environment: props.environment ?? process.env,
-      command: props.command,
-      commandPrefixArguments: props.commandPrefixArguments,
-    });
+    const executable = resolveCodex(props.environment ?? process.env);
     const command: string = executable.command;
     const arguments_: string[] = executable.composeArguments([
       "app-server",
@@ -354,7 +358,7 @@ export namespace EvidenceBenchmarkRunner {
       if (value === "interrupted")
         requests.interrupt(
           new Error("The benchmark was interrupted before Codex answered."),
-          shutdownGraceMs,
+          SHUTDOWN_GRACE_MS,
         );
       reviewCommandAbort.abort();
       resolveOutcome(value);
@@ -1515,11 +1519,11 @@ export namespace EvidenceBenchmarkRunner {
     await notifications;
     await publication;
     child.stdin.end();
-    if (!(await waitFor(exited, shutdownGraceMs))) {
+    if (!(await waitFor(exited, SHUTDOWN_GRACE_MS))) {
       processRecord.shutdownForced = true;
       await terminateProcessTree(processId);
       if (
-        !(await waitFor(exited, shutdownGraceMs)) &&
+        !(await waitFor(exited, SHUTDOWN_GRACE_MS)) &&
         isProcessAlive(processId)
       ) {
         finish("interrupted", new Error(PROCESS_CLEANUP_ERROR));
@@ -1532,7 +1536,7 @@ export namespace EvidenceBenchmarkRunner {
     } catch (error) {
       finish("interrupted", error);
     }
-    if (!(await waitFor(closed, shutdownGraceMs))) {
+    if (!(await waitFor(closed, SHUTDOWN_GRACE_MS))) {
       child.stdout.destroy();
       child.stderr.destroy();
       child.unref();
@@ -1618,12 +1622,7 @@ export namespace EvidenceBenchmarkRunner {
           });
           record.logRelativePath = `${EvidenceBenchmarkInspection.DIRECTORY}/${request.prefix}`;
           record.stageLogRelativePath = request.stageLogRelativePath;
-          executable = resolveExecutable({
-            name: "codex",
-            environment: props.environment ?? process.env,
-            command: props.command,
-            commandPrefixArguments: props.commandPrefixArguments,
-          });
+          executable = resolveCodex(props.environment ?? process.env);
           const home: ITtscEvidenceBenchmarkCodexHome =
             EvidenceBenchmarkRuntime.prepareJudgeHome();
           homes.push(home);
@@ -1655,11 +1654,6 @@ export namespace EvidenceBenchmarkRunner {
       request: EvidenceBenchmarkInspection.IRequest,
       home: ITtscEvidenceBenchmarkCodexHome,
     ): Promise<EvidenceBenchmarkInspection.IProcess> {
-      const timeoutMs: number = props.inspectionTimeoutMs ?? 3_600_000;
-      if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
-        throw new Error(
-          "Review inspection timeout must be a positive integer.",
-        );
       const inspector = await EvidenceBenchmarkSpawn.start(() =>
         spawn(
           executable.command,
@@ -1715,8 +1709,8 @@ export namespace EvidenceBenchmarkRunner {
       // It quotes a full instruction, and a Windows command shim would have to
       // survive escaping every byte of it on the way through `cmd.exe`.
       inspector.stdin.end(request.prompt, "utf8");
-      if (!(await waitFor(closed, timeoutMs))) {
-        failure = `Review inspection exceeded ${timeoutMs} ms.`;
+      if (!(await waitFor(closed, INSPECTION_TIMEOUT_MS))) {
+        failure = `Review inspection exceeded ${INSPECTION_TIMEOUT_MS} ms.`;
         if (inspector.pid !== undefined)
           await terminateProcessTree(inspector.pid);
         await waitFor(closed, 5_000);
@@ -1731,44 +1725,6 @@ export namespace EvidenceBenchmarkRunner {
     }
 
     return state;
-  }
-
-  /**
-   * Returns the frozen objective sequence for an experiment arm.
-   *
-   * Each arm owns every instruction byte. Paths and positions remain comparable
-   * without either arm reading a shared runtime objective.
-   */
-  export function instructionEntries(
-    arm: EvidenceBenchmarkArm,
-  ): readonly (readonly [string, string])[] {
-    return EvidenceBenchmarkInstruction.entries(arm);
-  }
-
-  /** Returns the arm-owned continuation appended to every objective. */
-  export function instructionContinuationPath(
-    arm: EvidenceBenchmarkArm,
-  ): string {
-    return EvidenceBenchmarkInstruction.continuationPath(arm);
-  }
-
-  /** Reads and validates the exact Goal objective sent to Codex app-server. */
-  export function instructionObjective(props: {
-    arm: EvidenceBenchmarkArm;
-    instructionsRoot: string;
-    relativePath: string;
-  }): {
-    prescribedText: string;
-    continuationText: string;
-    objectiveText: string;
-  } {
-    return EvidenceBenchmarkInstruction.objective({
-      arm: props.arm,
-      instructionsRoot: props.instructionsRoot,
-      entry: {
-        relativePath: props.relativePath,
-      },
-    });
   }
 
   /** Completes a run, or retains why its record does not prove that it ended. */
@@ -1799,47 +1755,33 @@ export namespace EvidenceBenchmarkRunner {
   }
 
   /**
-   * Resolves a native CLI into a shell-free cross-platform invocation.
+   * Resolves the Codex CLI into a shell-free cross-platform invocation.
    *
    * POSIX binaries receive arguments directly, while Windows command shims
    * receive one correctly escaped `cmd.exe` command line.
    */
-  export function resolveExecutable(props: {
-    name: "codex";
-    environment: NodeJS.ProcessEnv;
-    command?: string;
-    commandPrefixArguments?: readonly string[];
-  }): ITtscEvidenceBenchmarkExecutable {
-    if (props.command !== undefined) {
-      const prefix: readonly string[] = props.commandPrefixArguments ?? [];
-      return {
-        command: props.command,
-        composeArguments: (arguments_) => [...prefix, ...arguments_],
-        windowsVerbatimArguments: false,
-      };
-    }
+  function resolveCodex(
+    environment: NodeJS.ProcessEnv,
+  ): ITtscEvidenceBenchmarkExecutable {
     if (process.platform !== "win32")
       return {
-        command: props.name,
+        command: "codex",
         composeArguments: (arguments_) => [...arguments_],
         windowsVerbatimArguments: false,
       };
     const executable: string | undefined = locateWindowsCommand(
-      props.name,
-      props.environment,
+      "codex",
+      environment,
     );
     if (executable === undefined)
-      throw new Error(`${props.name} was not found on PATH.`);
+      throw new Error("codex was not found on PATH.");
     if (path.extname(executable).toLowerCase() === ".exe")
       return {
         command: executable,
         composeArguments: (arguments_) => [...arguments_],
         windowsVerbatimArguments: false,
       };
-    const command: string | undefined = readEnvironment(
-      props.environment,
-      "ComSpec",
-    );
+    const command: string | undefined = readEnvironment(environment, "ComSpec");
     if (command === undefined)
       throw new Error("Windows command processor was not found.");
     return {
