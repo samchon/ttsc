@@ -50,14 +50,10 @@ export function compilerIncludeDirectories(
       files: string[];
       includes: { base: string; recursive: boolean }[];
       /**
-       * Bases below which no pattern enters a directory, as `src` of
-       * `src/*.ts`. Another base above one can still reach what lies below.
-       */
-      flat: ReadonlySet<string>;
-      /**
-       * Whether a pattern from this base enters a directory below it. For a
-       * `flat` base it does not, although `recursive` is set there: builds
-       * record their inputs by that mark.
+       * Whether a pattern from this base enters a directory below it. None
+       * enters one below `src` of `src/*.ts`, although `recursive` is set
+       * there: builds record their inputs by that mark. Another base above can
+       * still reach what lies below.
        */
       enters: (base: string) => boolean;
       /** Recursive bases that also have a literal file pattern (#3287). */
@@ -94,6 +90,7 @@ export function compilerIncludeDirectories(
   // All callers walk the same bases. Merge their depth here, after accounting
   // for the literal segments of every pattern (samchon/ttsc#3058).
   const bases = new Map<string, boolean>();
+  // Recursive bases below which no pattern enters a directory.
   const flat = new Set<string>();
   let mixedLiterals: Set<string> | undefined;
   const includeDir = include?.directory ?? configDir;
@@ -172,7 +169,6 @@ export function compilerIncludeDirectories(
         ? []
         : strings(files.entries).map((spec) => resolve(spec, files.directory)),
     includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
-    flat,
     enters: (base) => bases.get(base) === true && !flat.has(base),
     mixedLiterals,
     descends: Object.assign(
