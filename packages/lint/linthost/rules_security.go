@@ -282,10 +282,10 @@ func (securityDetectNoCSRFBeforeMethodOverride) Check(ctx *Context, _ *shimast.N
   })
 }
 
-// readsExpress reports whether node reads the module `express`, or a name that
-// says so.
+// readsExpress reports whether node reads the module `express`, or an `express`
+// that the file does not declare.
 func readsExpress(ctx *Context, node *shimast.Node) bool {
-  if identifierText(unwrapReferenceExpression(node)) == "express" {
+  if readsBareGlobal(ctx, unwrapReferenceExpression(node), "express") {
     return true
   }
   member := securityModulePathOf(ctx, node)
@@ -428,9 +428,9 @@ func (securityDetectPseudoRandomBytes) Check(ctx *Context, node *shimast.Node) {
 // and touches nothing else.
 //
 // The caller imposes the rewrite only when the declaration this reference reads
-// is an import or a require of Node's `crypto` module. A parameter or a local
-// of that name can be an application object, so that shape receives the same
-// edit as an opt-in suggestion instead.
+// is an import or a require of Node's `crypto` module that no later write
+// replaces. An undeclared `crypto` can come from another script or runtime, so
+// it receives the same edit as an opt-in suggestion instead.
 //
 // Only the member name is replaced, so `crypto.pseudoRandomBytes` passed
 // around as a value — not just called — is repaired the same way. Returns nil

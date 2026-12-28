@@ -36,6 +36,7 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     {rule: "react/no-array-index-key", name: "String", source: "a.map((b, i) => <li key={String(i)} />);"},
     {rule: "security/detect-eval-with-expression", name: "eval", source: "eval(a);"},
     {rule: "security/detect-new-buffer", name: "Buffer", source: "new Buffer(a);", module: "node:buffer"},
+    {rule: "security/detect-no-csrf-before-method-override", name: "express", source: "express.csrf(); express.methodOverride();"},
     {rule: "security/detect-non-literal-regexp", name: "RegExp", source: "new RegExp(a);"},
     {rule: "security/detect-unsafe-regex", name: "RegExp", source: "new RegExp('(a+)+');"},
     {rule: "solid/no-proxy-apis", name: "Proxy", source: "import 'solid-js'; new Proxy(a, b);"},

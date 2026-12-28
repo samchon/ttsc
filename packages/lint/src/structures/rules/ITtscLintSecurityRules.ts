@@ -77,9 +77,8 @@ export interface ITtscLintSecurityRules {
    * The three successors — `Buffer.from`, `Buffer.alloc`, `Buffer.allocUnsafe`
    * — are offered as editor suggestions and none is applied automatically:
    * which one is correct depends on the argument, which this rule fires
-   * precisely because it cannot read. The rule stays untagged because its
-   * upstream-compatible name match also admits a user-defined constructor named
-   * `Buffer`.
+   * precisely because it cannot read. The rule stays untagged because another
+   * script or runtime can define the `Buffer` that the file does not declare.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-new-buffer.md
    */
@@ -89,9 +88,10 @@ export interface ITtscLintSecurityRules {
    * Detect a call of `express.csrf()` before one of `express.methodOverride()`
    * in the same file, which lets the CSRF token be bypassed.
    *
-   * The object is named `express` or imported from that module, so a bare
-   * `csrf()` does not count. The rule compares the order in the source, not the
-   * order in which the middleware runs.
+   * The object is the module `express`, or an `express` that the file does not
+   * declare. A bare `csrf()` and a parameter of that name do not count. The
+   * rule compares the order in the source, not the order in which the
+   * middleware runs.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-no-csrf-before-method-override.md
    */
@@ -163,9 +163,9 @@ export interface ITtscLintSecurityRules {
    *
    * The member name alone is rewritten to `randomBytes`. The edit is automatic
    * when the object is proven to be an import or require of Node `crypto`, and
-   * an editor suggestion otherwise, because a local application object can also
-   * be named `crypto`. That name-based diagnostic surface also keeps the rule
-   * untagged.
+   * an editor suggestion otherwise, because another script or runtime can
+   * define a `crypto` that the file does not declare. The rule stays untagged
+   * for the same reason.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-pseudoRandomBytes.md
    */

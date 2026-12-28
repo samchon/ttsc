@@ -132,7 +132,7 @@ Detect `new Buffer(input)` constructions with non-literal input, historical sour
 
 The three APIs that replaced it are offered as editor suggestions: `Buffer.from`, `Buffer.alloc`, and `Buffer.allocUnsafe`. None is applied automatically. Which one is correct depends on what the argument turns out to be, and this rule fires precisely when the argument is not a literal, so the source cannot say. Choosing for the author is how the constructor's original hazard returns: `Buffer.allocUnsafe` applied to what was really a string hands back uninitialized heap memory.
 
-The finding stays untagged even though Node deprecated its global constructor in DEP0005. This rule mirrors the upstream syntax-only match, which can also report a user-defined constructor named `Buffer`; a rule-level `Deprecated` tag would stamp that application constructor too.
+The finding stays untagged even though Node deprecated its global constructor in DEP0005. Another script or runtime can define the `Buffer` that the file does not declare, and a rule-level `Deprecated` tag would stamp that constructor too.
 
 Example:
 
@@ -148,7 +148,7 @@ new Buffer(input);
 
 Detect a call of `express.csrf()` before one of `express.methodOverride()` in the same file, which lets the CSRF token be bypassed.
 
-The object is named `express` or imported from that module, so a bare `csrf()` does not count. The rule compares the order in the source, not the order in which the middleware runs.
+The object is the module `express`, or an `express` that the file does not declare. A bare `csrf()` and a parameter of that name do not count. The rule compares the order in the source, not the order in which the middleware runs.
 
 Example:
 
@@ -253,9 +253,9 @@ Detect `crypto.pseudoRandomBytes`, a deprecated name of `crypto.randomBytes`.
 
 Both names run the same cryptographically secure generator. The old one reads as if it did not.
 
-Node deprecated the name in DEP0115 and the member name alone is rewritten to `randomBytes`, so the API is repaired whether it is called or passed around as a value. The rename is automatic when the source proves `crypto` is an import or require of Node's `crypto` / `node:crypto` module. A name-only match gets the same edit as an editor suggestion instead, because a local application object can also be named `crypto`.
+Node deprecated the name in DEP0115 and the member name alone is rewritten to `randomBytes`, so the API is repaired whether it is called or passed around as a value. The rename is automatic when the source proves `crypto` is an import or require of Node's `crypto` / `node:crypto` module. A `crypto` that the file does not declare gets the same edit as an editor suggestion instead, because another script or runtime can define it.
 
-The rule stays untagged for that same reason. Diagnostic tags are rule-level, so `Deprecated` would also strike through a reported member on a user-defined `crypto` object.
+The rule stays untagged for that same reason. Diagnostic tags are rule-level, so `Deprecated` would also strike through a member of such an object.
 
 Example:
 

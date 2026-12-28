@@ -18,7 +18,7 @@ import (
 //  2. Compare the reported texts, in order.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed TSX and returns its findings.
-// @evidence contracts/testing.md#independent-expectations The guides of eslint-plugin-playwright, eslint-plugin-cypress, eslint-plugin-react, eslint-plugin-react-hooks and eslint-plugin-security decide each authored row.
+// @evidence contracts/testing.md#independent-expectations The guides of eslint-plugin-playwright, eslint-plugin-cypress, eslint-plugin-react, eslint-plugin-react-hooks and eslint-plugin-security decide each authored row. The scopes of ECMAScript decide which `express` is the module.
 // @evidence contracts/testing.md#distinguishing-cases Each reported form stands beside a locator, an object, a loop body or another receiver that must pass.
 // @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a Program or an installed tool.
 func TestRulesReportTheFormsTheirGuidesName(t *testing.T) {
@@ -55,6 +55,9 @@ func TestRulesReportTheFormsTheirGuidesName(t *testing.T) {
     {"security/detect-no-csrf-before-method-override", "express.csrf(); express.methodOverride();", []string{"express.methodOverride()"}},
     {"security/detect-no-csrf-before-method-override", "import web from 'express'; web.csrf(); web.methodOverride();", []string{"web.methodOverride()"}},
     {"security/detect-no-csrf-before-method-override", "form.csrf(); express.methodOverride(); express.csrf(); other.methodOverride();", nil},
+    {"security/detect-no-csrf-before-method-override", "const express = require('express'); express.csrf(); express.methodOverride();", []string{"express.methodOverride()"}},
+    {"security/detect-no-csrf-before-method-override", "function setUp(express: Form) { express.csrf(); express.methodOverride(); }", nil},
+    {"security/detect-no-csrf-before-method-override", "import express from './express'; express.csrf(); express.methodOverride();", nil},
   }
   for _, method := range []string{"check", "click", "dblclick", "dispatchEvent", "fill", "focus", "getAttribute", "hover", "innerHTML", "innerText", "inputValue", "isChecked", "isDisabled", "isEditable", "isEnabled", "isHidden", "isVisible", "press", "selectOption", "setChecked", "setInputFiles", "tap", "textContent", "uncheck"} {
     rows = append(rows, ruleRow{"playwright/prefer-locator", "frame." + method + "('a'); frame.locator('a')." + method + "();", []string{"frame." + method + "('a')"}})
