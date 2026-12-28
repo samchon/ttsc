@@ -21,12 +21,12 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *    nothing into the lock.
  * 2. Let one contender recover and take the lock. The recovery and the acquisition
  *    of a second one, and the late release of the first owner, change nothing.
- * 3. Let another process recover, take and collect the lock right before the rename
- *    of a recovery, and right before that of a release. The rename finds its
- *    place taken. Afterwards the history is empty.
+ * 3. Let another process recover, take and collect the lock right before the
+ *    rename of a recovery, and right before that of a release. The rename finds
+ *    its place taken. Afterwards the history is empty.
  * 4. Let another process take the lock right before a recovery is recorded in it.
- *    The record goes into a successor at most, and leaves it again. It also leaves
- *    one that gave the lock back meanwhile, whose history then empties.
+ *    The record goes into a successor at most, and leaves it again. It also
+ *    leaves one that gave the lock back meanwhile, whose history then empties.
  *
  * @evidence contracts/testing.md#behavioral-verification The production lock works on real directories. The other process acts inside the file operation that the case names, through a second instance of the lock.
  * @evidence contracts/testing.md#independent-expectations The authored order fixes the only holder at each moment, and ESRCH establishes that the first owner ended.

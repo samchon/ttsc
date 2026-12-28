@@ -40,9 +40,7 @@ export function ttsxLock(
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Constants hold nothing.
  */
 export namespace ttsxLock {
-  /**
-   * How long a contender waits before it gives up. It never ends the holder.
-   */
+  /** How long a contender waits before it gives up. It never ends the holder. */
   export const WAIT_MS = 600_000;
 
   /** Directory inside a held generation with one file for each waiting run. */

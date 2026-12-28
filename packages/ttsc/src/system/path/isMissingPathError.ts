@@ -1,7 +1,7 @@
 /**
  * Whether an error of a file operation says that the path or one of its parents
- * does not exist. A refused access proves nothing about that and answers no, and
- * so does a thrown value that is no error of the system.
+ * does not exist. A refused access proves nothing about that and answers no,
+ * and so does a thrown value that is no error of the system.
  *
  * Below a regular file POSIX says `ENOTDIR` where Windows says `ENOENT`. A
  * caller that knows only the second one gives two answers for one state

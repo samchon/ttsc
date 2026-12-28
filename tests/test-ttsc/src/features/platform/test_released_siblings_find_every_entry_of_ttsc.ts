@@ -18,8 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Resolve each entry they import in the manifest of the checkout and in the one
  *    that npm publishes. Both lead to one module.
- * 2. Load that module and require every value they import from it, with the members
- *    they call.
+ * 2. Load that module and require every value they import from it, with the
+ *    members they call.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual manifest names the module, and the module is loaded and asked for each name.
  * @evidence contracts/testing.md#independent-expectations The entries, names and members were read from the sources at the tag v0.41.2 and are written out here.

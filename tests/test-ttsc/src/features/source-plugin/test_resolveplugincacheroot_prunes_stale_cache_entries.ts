@@ -14,9 +14,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * last-used metadata is older than the 30-day retention window. Scoped to the
  * project cache root only — never a shared/global location.
  *
- * 1. Seed two old entries and a fresh one. Put locks of versions before 0.31 beside
- *    one old entry, and hard-link a future-dated GC marker to an external
- *    sentinel.
+ * 1. Seed two old entries and a fresh one. Put locks of versions before 0.31
+ *    beside one old entry, and hard-link a future-dated GC marker to an
+ *    external sentinel.
  * 2. Resolve the default plugin cache root with no cache directory override.
  * 3. Assert both old entries are removed. The month-old lock goes too, the locks
  *    made just now remain (samchon/ttsc#3986), and the external sentinel is

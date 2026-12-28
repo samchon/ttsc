@@ -14,8 +14,8 @@ import { retireLockDirectory } from "../../../internal/retireLockDirectory";
  * on the selected inputs and toolchain cache. When a program fans out into many
  * processes (a `pnpm -r` running suites in parallel, a benchmark, a worker
  * pool), each inherits the same cold cache and would otherwise build the same
- * cache key at the same instant. Cooperating consumers serialize build ownership
- * while waiters observe publication or fail their admission budget.
+ * cache key at the same instant. Cooperating consumers serialize build
+ * ownership while waiters observe publication or fail their admission budget.
  *
  * V3 lives in `<lockDir>.v3`. A complete generation is published at `current/`
  * and retired by renaming it to `retired/<generation>`. Its holder shows signs
@@ -26,8 +26,8 @@ import { retireLockDirectory } from "../../../internal/retireLockDirectory";
  * completion in the exact retired generation after the payload callback ends;
  * timeout retirement cannot supply that witness.
  *
- * Versions before 0.31 held `<lockDir>` itself or `<lockDir>.v2`. The version is
- * part of the cache key, so none of them builds the key of a v3 lock, and
+ * Versions before 0.31 held `<lockDir>` itself or `<lockDir>.v2`. The version
+ * is part of the cache key, so none of them builds the key of a v3 lock, and
  * nothing asks for their directories (samchon/ttsc#3986).
  *
  * @evidence contracts/common.md#principled-implementation Nonempty publication and deterministic retirement destinations establish generation ownership; recorded observers preserve the fencing premise after the original holder dies.

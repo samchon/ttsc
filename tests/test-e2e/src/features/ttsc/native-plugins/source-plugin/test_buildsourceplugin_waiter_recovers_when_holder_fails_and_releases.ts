@@ -19,10 +19,9 @@ import {
  * End-to-end pin for issue #421: a holder whose `go build` throws releases the
  * generation in its `finally`, and the waiting process then observes no
  * `current` generation. The old inspector classified that release as an
- * infinitely old abandoned lock and printed `reclaiming abandoned ...
- * Infinitym NaNs old`. The waiter must instead treat the free key as a routine
- * handoff: reacquire it, run the build itself, and publish the one usable
- * binary.
+ * infinitely old abandoned lock and printed `reclaiming abandoned ... Infinitym
+ * NaNs old`. The waiter must instead treat the free key as a routine handoff:
+ * reacquire it, run the build itself, and publish the one usable binary.
  *
  * 1. Start a holder worker whose fake `go build` writes a barrier file, then
  *    blocks until released, then exits non-zero.

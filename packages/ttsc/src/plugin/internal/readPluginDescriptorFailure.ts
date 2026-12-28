@@ -14,9 +14,9 @@ import path from "node:path";
  * a descriptor written before a later non-zero exit.
  *
  * @param outputPath The result file.
- * @returns The trimmed reason, empty when there is none; the absolute paths that
- *   the error lists as files that can repair it; and whether `ttsx` can load
- *   what Node could not.
+ * @returns The trimmed reason, empty when there is none; the absolute paths
+ *   that the error lists as files that can repair it; and whether `ttsx` can
+ *   load what Node could not.
  * @evidence contracts/common.md#principled-implementation Every member comes from the evaluator's own envelope, and a file without one names neither a reason nor a file to repair.
  * @evidence contracts/common.md#clear-and-simple-design One reader answers all three questions about one file, while the process classifier interprets launch, signal and status.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The reserved key is a field of the protocol, so no error text is interpreted. A relative path has no known base and is left out.

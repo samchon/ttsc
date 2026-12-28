@@ -22,10 +22,10 @@ type Evaluation = AuthoredDescriptorEvaluator.IEvaluation;
  * starts no build.
  *
  * 1. Let Node's evaluation end in each way it can, over a descriptor that imports
- *    one file: a thrown error with and without a list of its own files, a killed
- *    evaluator, a record cut off in the middle, no record at all, and an answer
- *    that is no descriptor or names an absent source. List files behind a link
- *    too: the link and what it leads to are named with them.
+ *    one file: a thrown error with and without a list of its own files, a
+ *    killed evaluator, a record cut off in the middle, no record at all, and an
+ *    answer that is no descriptor or names an absent source. List files behind
+ *    a link too: the link and what it leads to are named with them.
  * 2. Let `ttsx` evaluate after Node could not, and fail as well.
  * 3. Fail beside a descriptor whose kept answer runs no evaluation, look for an
  *    absent package, and give an entry without a request.

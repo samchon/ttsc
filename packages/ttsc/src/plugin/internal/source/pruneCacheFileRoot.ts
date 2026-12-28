@@ -200,8 +200,8 @@ function removeEmptiedSetDirectories(root: string): void {
  * Remove each `<identity>.lock` directory and `<key>.pending` container
  * untouched for the entry age that holds nothing. Taking a lock creates a
  * candidate inside it, and parking or adopting a build changes its container,
- * so either renews its time. The lock removes itself unless somebody holds it or
- * can still act on it (`DirectoryLock.remove`). A container goes by `rmdir`,
+ * so either renews its time. The lock removes itself unless somebody holds it
+ * or can still act on it (`DirectoryLock.remove`). A container goes by `rmdir`,
  * which refuses a parked build, and a park that loses its container this way
  * leaves the next run to build.
  */

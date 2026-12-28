@@ -43,8 +43,8 @@ import { selectPluginModuleReplaceDirectories } from "./selectPluginModuleReplac
  *   path and version, the target as `go.mod` spells it, and the target's
  *   absolute path.
  * @throws When an existing manifest cannot be read, on unusable Go query
- *   results, or on a local replacement whose physical path cannot be represented
- *   as UTF-8. A no-marker manifest skips Go parsing here.
+ *   results, or on a local replacement whose physical path cannot be
+ *   represented as UTF-8. A no-marker manifest skips Go parsing here.
  * @evidence contracts/common.md#principled-implementation When the replace marker triggers a query, Go parses its grammar. Unversioned local targets selected outside best-effort root/target spellings are reported, resolving relative paths from the original module; unavailable identity resolution does not certify complete physical containment.
  * @evidence contracts/common.md#clear-and-simple-design A cheap no-replace scan avoids unnecessary parsing; the common selected-tool/load reader owns Go syntax, and this operation owns current physical containment.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The implementation uses Go's supported mod-edit interface instead of a handwritten grammar or special-casing particular dependency names.

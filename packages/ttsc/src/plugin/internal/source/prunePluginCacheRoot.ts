@@ -425,8 +425,8 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
  * with the holder file a killed release may have left. Missing, malformed or
  * unreadable ownership is retained. Unpublished work of killed processes goes
  * with them, and so does a root nobody needs any more
- * ({@link removeUnusedLockRoot}). A directory of an older form goes once it is
- * a month old, whatever it holds (`ProcessIdentity.outlived`).
+ * ({@link removeUnusedLockRoot}). A directory of an older form goes once it is a
+ * month old, whatever it holds (`ProcessIdentity.outlived`).
  */
 function pruneLockRoots(
   root: string,

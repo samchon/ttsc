@@ -19,14 +19,15 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *
  * 1. Look once a second by a clock of the case. A live holder that this process
  *    can ask never ends. One of another process table ends after two minutes,
- *    and so does one whose record names nobody. With `alsoLocal` a live one ends
- *    after the time of the use. A clock that jumps an hour adds one second.
+ *    and so does one whose record names nobody. With `alsoLocal` a live one
+ *    ends after the time of the use. A clock that jumps an hour adds one
+ *    second.
  * 2. Renew the sign in between: the time starts anew. A renewal that the system
  *    refuses is no error. The release ends the renewal once.
  * 3. Withdraw the promise of signs in another process table. The last trace then
  *    has to be an hour old, and the output of the work is a trace. Refuse the
- *    file of the signs with `alsoLocal`: the time of the use counts from the last
- *    change of the output (samchon/ttsc#3959).
+ *    file of the signs with `alsoLocal`: the time of the use counts from the
+ *    last change of the output (samchon/ttsc#3959).
  * 4. Collect a lock whose signs are a day old in one look, but only for a use that
  *    allows it and not an hour before. The former holder then releases without
  *    freeing anything.

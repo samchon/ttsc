@@ -257,8 +257,8 @@ const LATE = "late";
 
 /**
  * What stands at a path: nothing, a folder, a link with its target, or a file
- * with its identity, size and modification time. What a folder holds is no
- * part of it, since an input inside has a name of its own.
+ * with its identity, size and modification time. What a folder holds is no part
+ * of it, since an input inside has a name of its own.
  *
  * @returns Undefined when the system refuses to tell, as for a network drive
  *   out of reach.

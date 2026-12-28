@@ -14,8 +14,8 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * nothing else behind.
  *
  * 1. Remove the folder of the lock before the private directory is made, and
- *    before it is renamed, as a collection does. The answer is that the lock was
- *    removed, and asking again takes it (samchon/ttsc#3910).
+ *    before it is renamed, as a collection does. The answer is that the lock
+ *    was removed, and asking again takes it (samchon/ttsc#3910).
  * 2. Refuse the owner record while somebody else holds the lock. The error reaches
  *    the caller, and the holder keeps its lock (samchon/ttsc#3569).
  * 3. Remove the folder around the lock. Its owner makes it again, at most three

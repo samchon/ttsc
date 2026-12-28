@@ -59,13 +59,7 @@ export function inspectPluginBuildLock(
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
   return PluginBuildLockProtocol.isPluginBuildLockProtocolV3(protocolDir)
-    ? inspectV3PluginBuildLock(
-        protocolDir,
-        observeOutput,
-        now,
-        look,
-        identify,
-      )
+    ? inspectV3PluginBuildLock(protocolDir, observeOutput, now, look, identify)
     : { state: "released" };
 }
 

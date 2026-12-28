@@ -20,8 +20,8 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * 1. Refuse the rename of the held generation with each code of a busy file. The
  *    recovery and the release answer after one attempt each, and the lock stays
  *    held. Another code is an error.
- * 2. Refuse the id of the generation. The lock counts as held by somebody
- *    unknown, after one read for each question.
+ * 2. Refuse the id of the generation. The lock counts as held by somebody unknown,
+ *    after one read for each question.
  * 3. Refuse the look at the directory itself: the lock cannot be used.
  * 4. Refuse the rename twice for an ordinary lock on Windows. The third attempt
  *    frees it.

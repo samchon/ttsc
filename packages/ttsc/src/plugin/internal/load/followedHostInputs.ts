@@ -7,8 +7,8 @@ import { pluginInputAliasEntries } from "./pluginInputAliasEntries";
 /**
  * Choose the paths a session follows for the host inputs of its plugin load.
  *
- * A change at a linked input can happen at its physical target, and replacing
- * a link selects another file even when the old target still has the same
+ * A change at a linked input can happen at its physical target, and replacing a
+ * link selects another file even when the old target still has the same
  * contents. So a session follows the input, its target, each link on the way
  * and the first name that is missing behind one.
  *

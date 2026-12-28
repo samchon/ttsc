@@ -85,8 +85,8 @@ export namespace LockHolder {
    * @param generation The generation this process holds.
    * @param options.beatMs The time between two signs.
    * @param options.files The operations on the file.
-   * @param options.repeat Starts the renewal and returns what ends it. The timer
-   *   of the default keeps no process alive.
+   * @param options.repeat Starts the renewal and returns what ends it. The
+   *   timer of the default keeps no process alive.
    * @evidence contracts/common.md#principled-implementation The first sign covers all work shorter than the silence that ends a holder, and the event loop covers a holder that lets it run; work that blocks the loop longer is sustained by its caller or accepts to lose the lock.
    * @evidence contracts/common.md#clear-and-simple-design Create the file, promise signs, and arrange their renewal.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused file leaves no promise behind instead of an unkept one.
@@ -241,9 +241,9 @@ export namespace LockHolder {
    *   holder that promised no signs is judged by them.
    * @param props.now A steady or wall clock in milliseconds.
    * @param props.silence How long a holder that promised signs may show none.
-   *   `alsoLocal` ends by it a holder this process can ask as well, and one that
-   *   promised no signs and changes none of its traces. Only a lock whose wrong
-   *   takeover costs no more than repeated work may allow that.
+   *   `alsoLocal` ends by it a holder this process can ask as well, and one
+   *   that promised no signs and changes none of its traces. Only a lock whose
+   *   wrong takeover costs no more than repeated work may allow that.
    * @param props.files The operations on the files.
    * @evidence contracts/common.md#principled-implementation Absence decides first, then the freed file for a reused pid; silence judges a holder nobody here can ask, and another one only where the lock allows it, and only silence this process saw itself counts.
    * @evidence contracts/common.md#clear-and-simple-design The observation of the recorded process selects one of three proofs, and the answer carries its reason for the caller's message.
