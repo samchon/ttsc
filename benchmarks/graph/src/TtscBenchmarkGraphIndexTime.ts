@@ -34,6 +34,7 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphBinary } from "./TtscBenchmarkGraphBinary.ts";
 import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
 import { TtscBenchmarkGraphStep } from "./TtscBenchmarkGraphStep.ts";
 import { TtscBenchmarkGraphToolIndex } from "./TtscBenchmarkGraphToolIndex.ts";
@@ -104,7 +105,6 @@ export namespace TtscBenchmarkGraphIndexTime {
     // and it failed silently when they moved: every path below stayed a valid
     // string and pointed one level outside the repository.
     const repoRoot = TtscBenchmarkConstant.REPOSITORY_ROOT;
-    const ttscDir = path.join(repoRoot, "packages", "ttsc");
     const workDir = TtscBenchmarkGraph.resolveWorkDir(repoRoot);
     const websiteJson = TtscBenchmarkGraphWebsiteReport.FILE;
 
@@ -136,8 +136,6 @@ export namespace TtscBenchmarkGraphIndexTime {
     );
     const reportPath = path.join(outDir, "report.json");
     const runRoot = path.join(outDir, `.run-${process.pid}`);
-    const goCache = path.join(runRoot, "go-cache");
-    const goTmp = path.join(runRoot, "go-tmp");
 
     function cleanupRunRoot(): void {
       fs.rmSync(runRoot, { recursive: true, force: true });
@@ -201,8 +199,6 @@ export namespace TtscBenchmarkGraphIndexTime {
     }
 
     fs.mkdirSync(outDir, { recursive: true });
-    fs.mkdirSync(goCache, { recursive: true });
-    fs.mkdirSync(goTmp, { recursive: true });
 
     if (!parsed.flags.has("--no-setup")) {
       for (const name of selected) {
@@ -221,7 +217,13 @@ export namespace TtscBenchmarkGraphIndexTime {
     // The dump binary is built once, untimed: compiling the Go tool is packaging
     // cost paid when @ttsc/graph is installed, not readiness cost a project pays.
     // What IS timed per fixture is the dump run the launcher performs at startup.
-    const dumpBinary = tools.includes(TOOL_TTSC) ? buildDumpBinary() : null;
+    const dumpBinary = tools.includes(TOOL_TTSC)
+      ? TtscBenchmarkGraphBinary.build({
+          directory: runRoot,
+          logDirectory: outDir,
+          step,
+        })
+      : null;
 
     const report: IIndexReport = {
       date: new Date().toISOString(),
@@ -314,28 +316,6 @@ export namespace TtscBenchmarkGraphIndexTime {
       } finally {
         TtscBenchmarkGraphToolIndex.remove(request);
       }
-    }
-
-    function buildDumpBinary(): string {
-      const binary = path.join(
-        runRoot,
-        `ttscgraph-index${process.platform === "win32" ? ".exe" : ""}`,
-      );
-      const goRoot = path.join(os.homedir(), "go-sdk", "go", "bin");
-      step.say("building ttscgraph dump binary");
-      step.run("go", ["build", "-o", binary, "./cmd/ttscgraph"], {
-        label: "go build ttscgraph",
-        logBase: path.join(outDir, "go-build-ttscgraph"),
-        cwd: ttscDir,
-        env: {
-          GOCACHE: goCache,
-          GOTMPDIR: goTmp,
-          ...(fs.existsSync(goRoot)
-            ? { PATH: `${goRoot}${path.delimiter}${process.env.PATH ?? ""}` }
-            : {}),
-        },
-      });
-      return binary;
     }
 
     function measureScale(

@@ -2,17 +2,26 @@ import type { ITtscBenchmarkAgentSample } from "./ITtscBenchmarkAgentSample.ts";
 
 /** Report that the harness of one agent writes about the arms it ran. */
 export interface ITtscBenchmarkGraphAgentReport {
+  /** Agent that answered; older reports do not say it. */
+  harness?: string;
+
   /** Graph comparator that the graph arm held. */
   tool?: string;
 
   /** Milliseconds that the comparator took to build its index. */
   toolSetupMs?: number;
 
+  /** Milliseconds that a question of Claude Code waited for its server. */
+  claudeStartupGraceMs?: number;
+
   /** Fixture repository that the agent explored. */
   repo?: string;
 
   /** Branch of the fixture repository. */
   fixtureBranch?: string;
+
+  /** Absolute path of the checkout. */
+  repoDir?: string;
 
   /** Model that the harness asked for, which may be an alias. */
   model?: string;
@@ -40,6 +49,9 @@ export interface ITtscBenchmarkGraphAgentReport {
 
   /** Number of samples that each requested arm should hold. */
   runs?: number;
+
+  /** Absolute path of the directory that holds the traces. */
+  traceDir?: string;
 
   /** Samples by arm. An arm that was not requested is empty. */
   samples: Record<ITtscBenchmarkAgentSample.Arm, ITtscBenchmarkAgentSample[]>;

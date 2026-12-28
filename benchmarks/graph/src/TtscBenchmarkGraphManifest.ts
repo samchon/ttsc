@@ -60,12 +60,10 @@ export namespace TtscBenchmarkGraphManifest {
     });
 
     const prompts: IQuestion[] = [];
-    for (const [repo, repository] of Object.entries(
-      TtscBenchmarkGraph.REPOSITORIES,
-    )) {
+    for (const [repo, project] of Object.entries(TtscBenchmarkGraph.PROJECTS)) {
       const meta: IRepository = {
-        fixtureBranch: "graph",
-        tsconfig: repository.tsconfig,
+        fixtureBranch: project.sourceBranch,
+        tsconfig: project.tsconfig,
       };
       const dedicated: string = `${repo}.md`;
       if (has(dedicated)) {

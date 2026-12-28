@@ -11,6 +11,7 @@ import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphChild } from "./TtscBenchmarkGraphChild.ts";
 import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
+import { TtscBenchmarkGraphQuestion } from "./TtscBenchmarkGraphQuestion.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkGraphWebsiteReport } from "./TtscBenchmarkGraphWebsiteReport.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
@@ -140,16 +141,11 @@ export namespace TtscBenchmarkGraphSuite {
     const outPath = arg("out");
     const setup = !parsed.flags.has("--no-setup");
 
-    const manifest = parsePromptManifest(
-      parseJsonFile(
-        path.join(TtscBenchmarkConstant.QUESTIONS_ROOT, "manifest.json"),
-      ),
-    );
     // --repo limits the suite to a subset (comma-separated) for validation or for
     // targeting one project; default is every project in the family.
     const repoFilter = arg("repo");
     const repoSet = repoFilter ? new Set(repoFilter.split(",")) : null;
-    const prompts = (manifest.prompts ?? []).filter(
+    const prompts = TtscBenchmarkGraphQuestion.list().filter(
       (p) =>
         (family === "all" || p.family === family) &&
         (!repoSet || repoSet.has(p.repo)),
@@ -480,39 +476,6 @@ export namespace TtscBenchmarkGraphSuite {
 
     function parseJsonFile(file: string): unknown {
       return JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
-    }
-
-    function parsePromptManifest(
-      data: unknown,
-    ): ITtscBenchmarkGraphPrompt.IManifest {
-      if (
-        !isRecord(data) ||
-        data.schemaVersion !== 1 ||
-        !Array.isArray(data.prompts) ||
-        !data.prompts.every(isGraphBenchmarkPrompt)
-      ) {
-        throw new Error("invalid graph benchmark prompt manifest");
-      }
-      return {
-        schemaVersion: 1,
-        prompts: data.prompts,
-      };
-    }
-
-    function isGraphBenchmarkPrompt(
-      prompt: unknown,
-    ): prompt is ITtscBenchmarkGraphPrompt {
-      return (
-        isRecord(prompt) &&
-        typeof prompt.id === "string" &&
-        typeof prompt.repo === "string" &&
-        (prompt.family === "common" || prompt.family === "dedicated") &&
-        typeof prompt.file === "string" &&
-        (prompt.fixtureBranch === undefined ||
-          prompt.fixtureBranch === "graph") &&
-        typeof prompt.tsconfig === "string" &&
-        typeof prompt.questionSha256 === "string"
-      );
     }
 
     function storedMedianTokens(value: unknown): number {

@@ -49,6 +49,8 @@ Each executable imports exactly one owning symbol and calls its `main()`:
 | `src/executable/generate-manifest.ts` | `manifest` | `TtscBenchmarkGraphManifest` |
 | `src/executable/reduce.ts` | `reduce` | `TtscBenchmarkGraphReduceCommand` |
 
+Both agent harnesses are one program, `TtscBenchmarkGraphAgentRunner`. An agent owner adds its command line, its configuration and the reader of its stream (`ITtscBenchmarkGraphAgent`), so both agents read the same options and write the same report. Its `harness` field names the agent.
+
 Validate the package with `pnpm --dir benchmarks/graph run check` for strict types.
 
 ## Fixtures
@@ -136,7 +138,7 @@ Every environment variable this package consults, `PATH` aside, is here. A relat
 | `TTSC_GRAPH_BENCH_WORK` | `../graph-benchmark-work` | Fixture clone directory, checkouts only. It defaults outside the repo so a measured agent does not inherit ttsc's `AGENTS.md` from a parent directory. Reports never follow it; they stay under `.work/`. |
 | `TTSC_GRAPH_BENCH_OUT` | `.work/graph/<timestamp>` | Report directory for `src/executable/index.ts`, below `--out` and above the default. |
 | `TTSC_GRAPH_BENCH_TIMEOUT_MS` | `1800000` | Timeout on every child either runner spawns: an agent cell, a comparator index build, a fixture clone or install, the trace-audit pass, and the `ttscgraph` build. Not a per-sample budget: one agent child runs `arms × --runs` samples. |
-| `TTSC_BENCH_CONCURRENCY` | unlimited | Cap on concurrently launched agent samples. A low cap keeps the host quiet enough for per-run timings and token counts to settle. |
+| `TTSC_BENCH_CONCURRENCY` | unlimited | Cap on concurrently launched agent samples. `0` is no cap, and a value that is no whole number is refused. A low cap keeps the host quiet enough for per-run timings and token counts to settle. |
 | `TTSC_BENCH_REQUIRE_QUIET` | - | `1` turns `src/executable/index-time.ts`'s host-load warning into a hard error. Set it for every publication run. |
 | `TTSC_BENCH_SKIP_LOAD_CHECK` | - | `1` disables that host-load check. It only ever bites on POSIX; `os.loadavg()` reports zeros on Windows. |
 | `TTSC_CLAUDE_RUN_TIMEOUT_MS` | `900000` | Budget for one Claude Code sample, when `--claude-run-timeout-ms` is not passed. `0` is no limit. |

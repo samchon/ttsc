@@ -32,6 +32,7 @@ export namespace TtscBenchmarkGraphAgentReport {
       [
         "effort",
         "fixtureBranch",
+        "harness",
         "model",
         "modelVersion",
         "promptFamily",
@@ -39,9 +40,13 @@ export namespace TtscBenchmarkGraphAgentReport {
         "question",
         "questionSha256",
         "repo",
+        "repoDir",
         "tool",
+        "traceDir",
       ].every((key) => optional(key, "string")) &&
-      ["runs", "toolSetupMs"].every((key) => optional(key, "number")) &&
+      ["claudeStartupGraceMs", "runs", "toolSetupMs"].every((key) =>
+        optional(key, "number"),
+      ) &&
       optional("daemon", "boolean") &&
       [value.samples.baseline, value.samples.graph].every(
         (arm) =>

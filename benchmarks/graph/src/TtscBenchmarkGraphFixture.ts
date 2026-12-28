@@ -3,18 +3,23 @@ import path from "node:path";
 
 import type { TtscBenchmarkGraphStep } from "./TtscBenchmarkGraphStep.ts";
 import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
-import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
 import type { TtscBenchmarkProcess } from "./structures/TtscBenchmarkProcess.ts";
 
 /** Prepares the checkouts that the graph benchmarks measure. */
 export namespace TtscBenchmarkGraphFixture {
-  /** One checkout to prepare. */
-  export interface IPreparation {
+  /** One checkout, and who works on it. */
+  export interface ICheckout {
     /** Name of the project in the output and in the log files. */
     name: string;
 
     /** Repository and branch of the checkout. */
-    project: ITtscBenchmarkGraphProject;
+    project: {
+      /** URL of the repository. */
+      sourceRepo: string;
+
+      /** Name of the branch. */
+      sourceBranch: string;
+    };
 
     /** Absolute path of the checkout. */
     directory: string;
@@ -22,14 +27,17 @@ export namespace TtscBenchmarkGraphFixture {
     /** Directory of the log files. */
     logDirectory: string;
 
+    /** Runs the commands. */
+    step: Pick<TtscBenchmarkGraphStep, "run" | "say">;
+  }
+
+  /** One checkout to prepare. */
+  export interface IPreparation extends ICheckout {
     /** Whether to install the dependencies. */
     install: boolean;
 
     /** Names of directories that a refresh leaves alone; none by default. */
     spare?: readonly string[];
-
-    /** Runs the commands. */
-    step: Pick<TtscBenchmarkGraphStep, "run" | "say">;
   }
 
   /**
@@ -40,32 +48,42 @@ export namespace TtscBenchmarkGraphFixture {
    * measure another job.
    */
   export function prepare(fixture: IPreparation): void {
-    const { directory, name, project, step } = fixture;
+    const { directory, name, step } = fixture;
     if (fs.existsSync(directory)) {
       if (!fs.existsSync(path.join(directory, ".git")))
         throw new Error(`${directory} exists but is not a git checkout`);
       step.say(`reusing fixture ${name}`);
       refresh(fixture);
-    } else {
-      fs.mkdirSync(path.dirname(directory), { recursive: true });
-      step.run(
-        "git",
-        [
-          "clone",
-          "--depth",
-          "1",
-          "--branch",
-          project.sourceBranch,
-          project.sourceRepo,
-          directory,
-        ],
-        {
-          label: `clone graph fixture ${name}`,
-          logBase: logBase(fixture, "source"),
-        },
-      );
-    }
-    const plan = fixture.install ? installPlan(directory) : null;
+    } else clone(fixture);
+    if (fixture.install) install(fixture);
+  }
+
+  /** Clones the end of a branch into a directory that does not exist yet. */
+  export function clone(fixture: ICheckout): void {
+    const { directory, name, project, step } = fixture;
+    fs.mkdirSync(path.dirname(directory), { recursive: true });
+    step.run(
+      "git",
+      [
+        "clone",
+        "--depth",
+        "1",
+        "--branch",
+        project.sourceBranch,
+        project.sourceRepo,
+        directory,
+      ],
+      {
+        label: `clone graph fixture ${name}`,
+        logBase: logBase(fixture, "source"),
+      },
+    );
+  }
+
+  /** Installs the dependencies of a checkout that has a manifest. */
+  export function install(fixture: ICheckout): void {
+    const { directory, name, step } = fixture;
+    const plan = installPlan(directory);
     if (plan !== null)
       step.run(plan.command, plan.args, {
         label: `install graph fixture ${name} (${plan.label})`,
@@ -169,7 +187,7 @@ export namespace TtscBenchmarkGraphFixture {
     ]);
   }
 
-  function logBase(fixture: IPreparation, step: string): string {
+  function logBase(fixture: ICheckout, step: string): string {
     return path.join(fixture.logDirectory, `setup-${fixture.name}-${step}`);
   }
 
