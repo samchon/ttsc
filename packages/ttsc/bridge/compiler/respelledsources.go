@@ -70,8 +70,9 @@ func (s *StoredNames) Differ(name tspath.RootedFilePath) bool {
     }
     entries, base := s.list(folder), current.BaseName()
     if _, stored := entries[base]; !stored {
+      key := caselessName(base)
       for entry := range entries {
-        if strings.EqualFold(entry, base) {
+        if caselessName(entry) == key {
           return true
         }
       }
@@ -79,6 +80,13 @@ func (s *StoredNames) Differ(name tspath.RootedFilePath) bool {
     current = folder.AsPath()
   }
   return false
+}
+
+// caselessName gives two names one spelling exactly when the compiler's path keys
+// do. Unicode folds more letters, such as the long s with s, which name two files
+// on a disk that ignores letter case.
+func caselessName(name string) string {
+  return tspath.CaseInsensitive.Canonicalize(name)
 }
 
 func (s *StoredNames) list(folder tspath.RootedDirectoryPath) map[string]struct{} {
@@ -211,7 +219,7 @@ func (r *RespelledSources) typePackageRenamed() bool {
   }
   listed := module.GetAutomaticTypeDirectiveNames(config.CompilerOptions(), directory, r.disk)
   for key := range held {
-    if !slices.Contains(listed, key.Name) && slices.ContainsFunc(listed, func(name string) bool { return strings.EqualFold(name, key.Name) }) {
+    if !slices.Contains(listed, key.Name) && slices.ContainsFunc(listed, func(name string) bool { return caselessName(name) == caselessName(key.Name) }) {
       return true
     }
   }

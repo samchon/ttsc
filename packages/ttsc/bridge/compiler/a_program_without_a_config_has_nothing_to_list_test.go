@@ -36,11 +36,11 @@ func (d listedFolders) GetAccessibleEntries(folder tspath.RootedDirectoryPath) v
 //
 // @evidence contracts/testing.md#behavioral-verification Asks the exported comparison, its owner and the input list over an in-memory Program.
 // @evidence contracts/testing.md#independent-expectations Stored and asked names and each verdict are written in the case.
-// @evidence contracts/testing.md#distinguishing-cases The same letter case difference below the project, above it and on another drive separates the walk's two ends.
+// @evidence contracts/testing.md#distinguishing-cases The same letter case difference below the project, above it and on another drive separates the walk's two ends. A name with a long s is no other letter case of one with s, although Unicode folds both.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over in-memory disks.
 func TestAProgramWithoutAConfigHasNothingToList(t *testing.T) {
   names := NewStoredNames(listedFolders{folders: map[tspath.RootedDirectoryPath]vfs.Entries{
-    "c:/project": {Files: []string{"Own.ts", "same.ts"}},
+    "c:/project": {Files: []string{"Own.ts", "same.ts", "\u017Ftays.ts"}},
     "d:/":        {Directories: []string{"lib", "Moved"}},
     "d:/lib":     {Files: []string{"Item.ts", "same.ts"}},
     "d:/moved":   {Files: []string{"same.ts"}},
@@ -48,10 +48,12 @@ func TestAProgramWithoutAConfigHasNothingToList(t *testing.T) {
   for name, want := range map[tspath.RootedFilePath]bool{
     "c:/project/own.ts":  true,
     "c:/project/same.ts": false,
-    "d:/lib/item.ts":     true,
-    "d:/lib/same.ts":     false,
-    "d:/lib/absent.ts":   false,
-    "d:/moved/same.ts":   true,
+    // The disk stores this name with a long s, which is another file.
+    "c:/project/stays.ts": false,
+    "d:/lib/item.ts":      true,
+    "d:/lib/same.ts":      false,
+    "d:/lib/absent.ts":    false,
+    "d:/moved/same.ts":    true,
   } {
     if got := names.Differ(name); got != want {
       t.Errorf("%s differs from its stored name: %v, want %v", name, got, want)
