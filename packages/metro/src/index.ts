@@ -148,8 +148,11 @@ export function withTtsc<T extends MetroConfigLike>(
   options: TtscMetroOptions = {},
   /** What the forked workers inherit; this process's own when omitted. */
   host: {
-    /** Environment that carries the published options. */
-    environment: NodeJS.ProcessEnv;
+    /**
+     * Environment that carries the published options. It names no Node type,
+     * because a project that reads the declarations may have none.
+     */
+    environment: Record<string, string | undefined>;
 
     /** Opens the compile session the workers share. */
     openSession: () => unknown;

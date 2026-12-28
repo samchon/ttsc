@@ -25,8 +25,11 @@ import { resolveOptionsFromEnv } from "./options";
  * @evidence contracts/performance.md#bound-retention-and-release-resources The worker owns one of each until its process ends.
  */
 export interface TransformWorker {
-  /** Environment the worker was started with. */
-  environment: NodeJS.ProcessEnv;
+  /**
+   * Environment the worker was started with. The declarations of the package
+   * show it, and a project that reads them may have no Node types.
+   */
+  environment: Record<string, string | undefined>;
 
   /** Compiled projects the worker's deliveries share. */
   generations: ReturnType<typeof createTtscTransformCache>;
@@ -64,7 +67,7 @@ type FirstUse<T> = () => T;
  * @evidence contracts/performance.md#bound-retention-and-release-resources The returned object owns its members, and dropping it releases them; the session's files belong to their store.
  */
 export function createTransformWorker(
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: TransformWorker["environment"] = process.env,
   generations?: TransformWorker["generations"],
 ): TransformWorker {
   let shared = generations;
