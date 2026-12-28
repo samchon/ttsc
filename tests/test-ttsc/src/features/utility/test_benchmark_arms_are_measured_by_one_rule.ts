@@ -16,7 +16,7 @@ import type { ITtscBenchmarkAgentSample } from "../../../../../benchmarks/graph/
  *
  * @evidence contracts/testing.md#behavioral-verification Both harnesses collect their samples and print their comparison through these two functions.
  * @evidence contracts/testing.md#independent-expectations The samples are written by hand, and the medians and shares follow from them by mental arithmetic.
- * @evidence contracts/testing.md#distinguishing-cases A graph run without a call of its tool is a failure, and the same baseline run is none. A failed sample must not move a median. The last failed attempt stays in the report.
+ * @evidence contracts/testing.md#distinguishing-cases A graph run without a call of its tool is a failure, and the same baseline run is none. A graph run that failed for another reason keeps it. A failed sample must not move a median. The last failed attempt stays in the report.
  * @evidence contracts/testing.md#execution-ownership The case answers in place of the agent and starts nothing.
  */
 export async function test_benchmark_arms_are_measured_by_one_rule(): Promise<void> {
@@ -112,6 +112,17 @@ export async function test_benchmark_arms_are_measured_by_one_rule(): Promise<vo
           false,
         ],
       ],
+    );
+  });
+
+  await failures.rowAsync("a graph run with a reason of its own", async () => {
+    const { graph } = await measure({
+      arms: ["graph"],
+      answer: async () => sample({ ok: false, error: "overloaded" }),
+    });
+    assert.deepEqual(
+      graph.map(({ attempts, error, ok }) => [attempts, error, ok]),
+      [[1, "overloaded", false]],
     );
   });
 

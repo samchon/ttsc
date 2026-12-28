@@ -179,13 +179,14 @@ export namespace TtscBenchmarkGraphArms {
    *
    * The model declined to open its list of tools, or the server was not ready
    * when the session began. Either way the run measures a model that did not
-   * look, and does not belong beside the runs that did.
+   * look, and does not belong beside the runs that did. A run that failed before
+   * keeps its own reason.
    */
   function judge(
     sample: ITtscBenchmarkAgentSample,
     arm: ITtscBenchmarkAgentSample.Arm,
   ): ITtscBenchmarkAgentSample {
-    return arm === "baseline" || sample.graph > 0
+    return arm === "baseline" || sample.graph > 0 || !sample.ok
       ? sample
       : {
           ...sample,

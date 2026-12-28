@@ -18,11 +18,13 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 1. Refuse a wrong option beside an earlier report, which must stay.
  * 2. Measure both arms with an agent of this process, and look at its home and
  *    its configuration at the moment it starts.
- * 3. Read the report and the traces, and look for a login that was left.
+ * 3. Read the report and the traces.
+ * 4. Let the system refuse some starts, and look for the samples of the others and
+ *    for a login that was left (#3935).
  *
  * @evidence contracts/testing.md#behavioral-verification The case enters where the command of each agent does, and reads what the runner and the operator read afterwards.
  * @evidence contracts/testing.md#independent-expectations The answers are streams in the form that each agent documents, with counts chosen here.
- * @evidence contracts/testing.md#distinguishing-cases Only the graph arm may hold a server. A trace of an earlier run must go, and a login must be there for the agent and gone after it.
+ * @evidence contracts/testing.md#distinguishing-cases Only the graph arm may hold a server. A trace of an earlier run must go, and a login must be there for the agent and gone after it. One refused start is repeated, and an arm that is only refused reports the reason of the system.
  * @evidence contracts/testing.md#execution-ownership The case supplies the home, the checkout, the variables and the agents. It starts no process and spends nothing.
  */
 export async function test_benchmark_agents_share_one_harness(): Promise<void> {
@@ -153,11 +155,22 @@ async function measure(agent: IAgent): Promise<void> {
   const started: unknown[] = [];
   const inputs: string[] = [];
   const said: string[] = [];
+  let refusals = 0;
   const start = (
     command: string,
     args: readonly string[],
     options: SpawnOptions,
   ): StartedChild => {
+    if (refusals > 0) {
+      --refusals;
+      return StartedChild.start(() => {
+        throw Object.assign(new Error(`spawn ${command} EAGAIN`), {
+          code: "EAGAIN",
+          errno: -11,
+          syscall: `spawn ${command}`,
+        });
+      });
+    }
     const seen = agent.homeOf(options.env!);
     const serves = agent.serves(seen, args);
     started.push([command, fs.readdirSync(seen).sort(), serves]);
@@ -256,5 +269,20 @@ async function measure(agent: IAgent): Promise<void> {
     "graph-run-1.stream.jsonl",
   ]);
   assert.ok(said.some((line) => line.startsWith("  tokens ")));
+
+  // Both attempts of the baseline arm are refused, and one of the graph arm.
+  refusals = 3;
+  await run("--runs=1", "--max-run-retries=1");
+  const kept = JSON.parse(fs.readFileSync(report, "utf8")).samples;
+  assert.deepEqual(
+    ["baseline", "graph"].map((arm) =>
+      kept[arm].map((sample: Record<string, unknown>) => [
+        sample.ok,
+        sample.attempts,
+        sample.error,
+      ]),
+    ),
+    [[[false, 2, `spawn ${program} EAGAIN`]], [[true, 2, ""]]],
+  );
   assert.deepEqual(fs.readdirSync(directory), [], "a login was left");
 }

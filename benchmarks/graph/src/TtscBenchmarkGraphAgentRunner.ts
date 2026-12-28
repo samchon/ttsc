@@ -138,9 +138,13 @@ export namespace TtscBenchmarkGraphAgentRunner {
         const start: number = performance.now();
         const result = await ask[arm]!({ name, prompt });
         const elapsedMs: number = Math.round(performance.now() - start);
-        if (result.error) throw result.error;
         writeTrace(path.join(plan.traceDirectory, name), result);
-        return agent.parse(result, elapsedMs);
+        const sample = agent.parse(result, elapsedMs);
+        // A system that lacks memory or processes refuses one start, and the
+        // samples of the other agents are paid already.
+        return result.error === undefined
+          ? sample
+          : { ...sample, ok: false, error: result.error.message };
       },
       say: (line) => step.say(line),
     });
