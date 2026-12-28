@@ -99,6 +99,9 @@ export namespace ITtscBenchmarkPerformanceCommand {
     /** Last child exit status, or null when the process failed to start. */
     status: number | null;
 
+    /** How the last child ended: its exit status, signal or start error. */
+    outcome: string;
+
     /** Measured child wall time in milliseconds. */
     ms: number;
 
@@ -108,8 +111,11 @@ export namespace ITtscBenchmarkPerformanceCommand {
 
   /** Fully resolved child step ready for timed execution. */
   export interface IPrepared {
-    /** Shell command including pre-resolved file arguments. */
+    /** Shell command without its file arguments. */
     cmd: string;
+
+    /** Files resolved before the timed region, passed after the command. */
+    files: readonly string[];
 
     /** Absolute child working directory. */
     cwd: string;

@@ -90,5 +90,12 @@
       "tests/test-ttsc/src/features/utility/test_benchmark_failed_inspections_keep_their_tokens.ts"
     ],
     "failures": ["Review inspection exited with code 1 and signal null."]
+  },
+  {
+    "issue": 3695,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_lint_steps_pass_each_file_alone.ts"
+    ],
+    "failures": ["a shell expands the quoted path"]
   }
 ]

@@ -48,7 +48,7 @@ export class TtscBenchmarkPerformanceMeasurement {
       const result = run();
       process.stdout.write(
         `  warmup ${index + 1}: ${result.ms.toFixed(0)} ms ` +
-          (result.ok ? "ok" : `exit ${result.status}`) +
+          (result.ok ? "ok" : result.outcome) +
           "\n",
       );
       if (
@@ -81,7 +81,7 @@ export class TtscBenchmarkPerformanceMeasurement {
       }
       if (!result.ok) {
         deterministic = result;
-        process.stdout.write(`  run ${index + 1}: exit ${result.status}\n`);
+        process.stdout.write(`  run ${index + 1}: ${result.outcome}\n`);
         break;
       }
       samples.push(result.ms);
