@@ -19,7 +19,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Link the platform package to the folder of the checkout, which has no
  *    released version. Only an installed package names its manifest.
  * 4. On Linux, link the platform package to a path that is no text: the search
- *    ends there instead of taking another compiler.
+ *    tells it and goes on to the next place.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveGoCompiler searches real folders and links below the file it is given as its own.
  * @evidence contracts/testing.md#independent-expectations The order is the list "Go Toolchain Resolution" of the architecture page.
@@ -55,8 +55,10 @@ export function test_go_compiler_is_found_in_the_documented_order(): void {
     return {
       at,
       go: (place: string): string => at(place, "bin", executable),
-      search: (env: NodeJS.ProcessEnv = { HOME: at("home") }) =>
-        resolveGoCompiler(env, own),
+      search: (
+        env: NodeJS.ProcessEnv = { HOME: at("home") },
+        notice?: (text: string) => void,
+      ) => resolveGoCompiler(env, own, notice),
     };
   };
 
@@ -115,9 +117,12 @@ export function test_go_compiler_is_found_in_the_documented_order(): void {
   fs.mkdirSync(below("/bin/go/bin"), { recursive: true });
   fs.writeFileSync(below("/bin/go/bin/go"), "authored go");
   fs.symlinkSync(raw, lossy.at(installed));
-  assert.throws(() => lossy.search(), {
-    code: "TTSC_UNREPRESENTABLE_PROJECT_PATH",
+  const lines: string[] = [];
+  assert.deepEqual(lossy.search(undefined, (line) => void lines.push(line)), {
+    binary: lossy.go(`${checkout}/bin/go`),
+    bundled: true,
   });
+  assert.match(lines.join(""), /^ttsc: skipped package @ttsc\/.*\n$/);
   // The cleanup of the folder spells its names as text.
   fs.unlinkSync(below("/bin/go/bin/go"));
   for (const suffix of ["/bin/go/bin", "/bin/go", "/bin", ""])

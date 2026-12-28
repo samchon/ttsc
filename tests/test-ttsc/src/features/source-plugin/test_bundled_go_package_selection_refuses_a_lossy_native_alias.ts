@@ -7,21 +7,23 @@ import { resolveGoCompiler } from "../../../../../packages/ttsc/src/plugin/inter
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies the search for the bundled Go compiler refuses a package whose path
- * is no text.
+ * Verifies the search for the bundled Go compiler never takes another file for
+ * a package whose path is no text, and tells that it skipped the package.
  *
- * Node reads such a path as text and so names another folder. Whatever stands
- * there would be started as the compiler, or the search would pass over the
- * installed package without a word (samchon/ttsc#3837).
+ * Node reads such a path as text and so names another folder. What stands there
+ * would be started as the compiler. Where nothing does, the search once passed
+ * over the installed package without a word (samchon/ttsc#3837).
  *
  * 1. Install the Go package of this platform into a private tree. Where no folder
  *    can have such a name, require its compiler and stop.
  * 2. On Linux, link the package to a folder whose name is no text.
- * 3. Require the refusal, whatever stands or stood at the name that Node reads.
+ * 3. Search twice for each thing that stands or stood at the name that Node reads.
+ *    Require the refusal of a whole package there, and otherwise the next place
+ *    of the search with one line about the skipped package.
  *
  * @evidence contracts/testing.md#behavioral-verification The selector of the build searches the private tree, as it searches the tree of an installed ttsc.
- * @evidence contracts/testing.md#independent-expectations The case writes the package at the path that npm gives it. The refusal names the installed path, which is text.
- * @evidence contracts/testing.md#distinguishing-cases Other systems than Linux find the ordinary package. The rows are the ends that Node's lookup of the other name can have: an answer, a remembered answer, and an error of the file system with three codes. A search that goes on to the next place returns `go` and fails each row. `test_go_compiler_is_found_in_the_documented_order` covers the other places.
+ * @evidence contracts/testing.md#independent-expectations The case writes the package at the path that npm gives it. The refusal and the line name the installed path, which is text. Release 0.41.2 went on to the same place, without a line.
+ * @evidence contracts/testing.md#distinguishing-cases Other systems than Linux find the ordinary package. The rows are the ends that Node's lookup of the other name can have: an answer, a remembered answer, and an error of the file system with three codes. Only the answer is another package. `test_go_compiler_is_found_in_the_documented_order` covers the other places.
  * @evidence contracts/testing.md#execution-ownership The case owns both package trees and their link. It starts neither Go file.
  */
 export function test_bundled_go_package_selection_refuses_a_lossy_native_alias(): void {
@@ -37,8 +39,13 @@ export function test_bundled_go_package_selection_refuses_a_lossy_native_alias()
     Buffer.concat([raw, Buffer.from(suffix)]);
   const binary = process.platform === "win32" ? "go.exe" : "go";
   const relative = `bin/go/bin/${binary}`;
-  const search = () =>
-    resolveGoCompiler({ HOME: root }, path.join(root, "caller.cjs"));
+  const lines: string[] = [];
+  const search = (caller: string = "caller") =>
+    resolveGoCompiler(
+      { HOME: root },
+      path.join(root, `${caller}.cjs`),
+      (line) => void lines.push(line),
+    );
   try {
     fs.mkdirSync(path.join(alias, "bin/go/bin"), { recursive: true });
     fs.writeFileSync(path.join(alias, relative), "fixture");
@@ -70,17 +77,31 @@ export function test_bundled_go_package_selection_refuses_a_lossy_native_alias()
     ] as const)
       failures.row(name, () => {
         stand();
+        lines.length = 0;
+        const installedAt = path.join(alias, relative);
         try {
-          assert.throws(search, {
-            message: `ttsc: bundled Go executable has no UTF-8 physical path: ${path.join(alias, relative)}`,
-          });
+          if (name === "a whole package has the lossy name")
+            assert.throws(() => search(name), {
+              message: `ttsc: bundled Go executable has no UTF-8 physical path: ${installedAt}`,
+            });
+          else
+            for (let time = 0; time < 2; ++time)
+              assert.deepEqual(search(name), { binary: "go", bundled: false });
+          assert.deepEqual(
+            lines,
+            name === "a whole package has the lossy name"
+              ? []
+              : [
+                  `ttsc: skipped package @ttsc/${process.platform}-${process.arch}: its path is no UTF-8 text: ${installedAt}\n`,
+                ],
+          );
         } finally {
           const stood = fs.lstatSync(twin, { throwIfNoEntry: false });
           if (stood?.isDirectory()) fs.rmSync(twin, { recursive: true });
           else if (stood !== undefined) fs.unlinkSync(twin);
         }
       });
-    failures.throwIfFailed("a package at a path without text was not refused");
+    failures.throwIfFailed("a package at a path without text");
   } finally {
     if (process.platform === "linux" && fs.existsSync(raw)) {
       if (fs.lstatSync(alias, { throwIfNoEntry: false })?.isSymbolicLink())

@@ -6,6 +6,7 @@ import { readJsonFile } from "./readJsonFile";
 import { resolveNativePackagePath } from "./resolveNativePackagePath";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 import { selectPackageTsconfig } from "./selectPackageTsconfig";
+import { tellSkippedPackage } from "./tellSkippedPackage";
 import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
 
 /**
@@ -24,9 +25,11 @@ import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
  *   topology, so such a selection is reported as unproven.
  *
  * Selected module paths use realpath when it succeeds and retain the selected
- * spelling when it fails. A known non-UTF-8 physical path is rejected before
- * reading. On POSIX a lexical Node resolution can detect a discarded alias
- * while the caller's selected result remains authoritative.
+ * spelling when it fails. A config at a path that is no UTF-8 text is never
+ * read. On POSIX a lexical Node resolution can detect such a discarded alias
+ * while the caller's selected result remains authoritative: a file at the name
+ * that Node reads instead is refused, and without one the package is told as
+ * skipped and the search goes on.
  *
  * The one rule both of the workspace's config readers use: ttsc's project
  * reader canonicalizes the answer before it reads the chain further, and
@@ -42,6 +45,7 @@ import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
  *   finds nothing, the places an install would put the package.
  * @param onUnproven Optional observer called when Node's resolver decides, so
  *   the observed paths cannot prove the selection.
+ * @param notice Receives the line about a skipped package.
  * @returns The extended config's path.
  * @throws When the specifier names nothing, or a preset's `package.json` does
  *   not parse, naming what failed in ttsc's voice.
@@ -60,6 +64,7 @@ export function resolveTsconfigExtends(
   specifier: string,
   onInput?: (file: string, kind?: "absent" | "scope" | "read") => void,
   onUnproven?: () => void,
+  notice: (text: string) => void = (text) => void process.stderr.write(text),
 ): string {
   const files = tsconfigExtendsFileCandidates(tsconfig, specifier);
   if (files !== undefined) {
@@ -71,9 +76,16 @@ export function resolveTsconfigExtends(
   }
   const normalized = specifier.replaceAll("\\", "/");
   const decided = selectPackageTsconfig(tsconfig, normalized);
+  let unread: string | undefined;
   if (decided !== undefined) {
     for (const [input, kind] of decided.inputs) onInput?.(input, kind);
-    return resolvePhysicalProjectPath(decided.file, "extended config");
+    try {
+      return resolvePhysicalProjectPath(decided.file, "extended config");
+    } catch {
+      // The path is no text. Node's resolver below refuses the package or
+      // passes over it, by what stands at the name it reads instead.
+      unread = decided.file;
+    }
   }
   onUnproven?.();
   const resolver = createRequire(tsconfig);
@@ -86,6 +98,7 @@ export function resolveTsconfigExtends(
     tsconfig,
     normalized,
     onInput,
+    notice,
   );
   if (viaManifest !== undefined) {
     for (const candidate of viaManifest.endsWith(".json")
@@ -104,6 +117,7 @@ export function resolveTsconfigExtends(
       tsconfig,
       normalized,
       "extended config",
+      notice,
     );
   } catch (error) {
     if (unrepresentable(error)) throw error;
@@ -113,8 +127,12 @@ export function resolveTsconfigExtends(
         tsconfig,
         `${normalized}.json`,
         "extended config",
+        notice,
       );
     } catch (failure) {
+      // Node has no lookup for some configs that the compiler's rule selects.
+      if (unread !== undefined && !unrepresentable(failure))
+        tellSkippedPackage(normalized, tsconfig, unread, notice);
       const name = /^(?:@[^/]+\/)?[^/]+/.exec(normalized)?.[0] ?? normalized;
       for (const directory of resolver.resolve.paths(normalized) ?? [])
         onInput?.(path.join(directory, name, "package.json"));
@@ -137,7 +155,8 @@ function resolvePackageManifestTsconfig(
   resolver: NodeRequire,
   tsconfig: string,
   specifier: string,
-  onInput?: (file: string) => void,
+  onInput: ((file: string) => void) | undefined,
+  notice: (text: string) => void,
 ): string | undefined {
   if (!isBarePackageRoot(specifier)) {
     return undefined;
@@ -149,6 +168,7 @@ function resolvePackageManifestTsconfig(
       tsconfig,
       `${specifier}/package.json`,
       "extended config",
+      notice,
     );
   } catch (error) {
     if (unrepresentable(error)) throw error;

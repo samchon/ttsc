@@ -23,6 +23,8 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
  *
  * @param env The build's effective environment.
  * @param from The file whose package the platform package is searched for.
+ * @param notice Receives the line about a platform package that was skipped
+ *   because its path is no text.
  * @returns The compiler, and whether it is the one ttsc bundles.
  * @evidence contracts/common.md#principled-implementation Selection follows explicit override, packaged or checkout SDK layout, home SDK and bare-name fallback precedence. The bundled-layout flag chooses the downstream permission policy, without certifying candidate kind, execute access or immutable ownership here.
  * @evidence contracts/common.md#clear-and-simple-design One resolver is shared by builds and environment proofs, with ordered early returns and executable resolution left to its separate owner.
@@ -37,6 +39,7 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
 export function resolveGoCompiler(
   env: NodeJS.ProcessEnv = process.env,
   from: string = __filename,
+  notice?: (text: string) => void,
 ): {
   binary: string;
   bundled: boolean;
@@ -55,6 +58,7 @@ export function resolveGoCompiler(
       from,
       `@ttsc/${process.platform}-${process.arch}/bin/go/bin/${executable}`,
       "bundled Go executable",
+      notice,
     );
     if (process.platform !== "win32")
       resolvePhysicalProjectPath(binary, "bundled Go executable");

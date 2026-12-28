@@ -72,7 +72,9 @@
     "tests": [
       "tests/test-ttsc/src/features/project/test_readprojectconfig_keeps_package_extends_lexical_authority.ts"
     ],
-    "failures": ["ENOENT: no such file or directory, lstat"]
+    "failures": [
+      "a preset at a path without text is not passed over with one line"
+    ]
   },
   {
     "issue": 3837,

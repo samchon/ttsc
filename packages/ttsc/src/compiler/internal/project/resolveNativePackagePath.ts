@@ -5,6 +5,7 @@ import path from "node:path";
 import { isFilesystemPathIdentityWithin } from "../../../internal/pathIdentity/isFilesystemPathIdentityWithin";
 import { observeLexicalPackagePath } from "./observeLexicalPackagePath";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
+import { tellSkippedPackage } from "./tellSkippedPackage";
 
 /**
  * Resolve with the caller's Node hooks, and refuse a known lossy POSIX result.
@@ -16,10 +17,13 @@ import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
  * whether it answers or throws an error of the file system for a package that
  * is there (samchon/ttsc#3837). It also remembers each step, so it can answer
  * with a file that is gone, or fail below the name that the system refuses now.
- * The proof therefore refuses whatever Node reached at or below the end of the
- * same way.
  *
- * @evidence contracts/common.md#principled-implementation Preserves caller errors. A caller result, or the path of a failed file system call behind it, is refused only when it lies at or below the path that the text of the lexical selection leads to.
+ * - An answer that stands belongs to another file, so it is refused.
+ * - Without one the lookup fails as it did, and the caller goes on to its next
+ *   place. One line tells which package was skipped, since it is there.
+ *
+ * @param notice Receives the line about a skipped package.
+ * @evidence contracts/common.md#principled-implementation Preserves caller errors. The proof speaks about a caller result, or the path of a failed file system call behind it, only when that lies at or below the path that the text of the lexical selection leads to. It refuses a file that stands and tells a package that was skipped.
  * @evidence contracts/common.md#clear-and-simple-design Config inheritance and installed SDK selection share native alias handling without rebuilding Node package search.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A temporary hook delegates unchanged and observes the resulting condition context. That context does not reconstruct an arbitrary hook's provenance. The lossy old spelling is only compared and never opened by the witness.
  * @evidence contracts/common.md#meaningful-documentation States caller authority, observation scope and the refusal case.
@@ -33,6 +37,7 @@ export function resolveNativePackagePath(
   from: string,
   specifier: string,
   owner: "extended config" | "bundled Go executable",
+  notice: (text: string) => void = (text) => void process.stderr.write(text),
 ): string {
   if (process.platform === "win32") return resolver.resolve(specifier);
   let conditions: string[] | undefined;
@@ -76,9 +81,12 @@ export function resolveNativePackagePath(
       if (
         reached !== undefined &&
         followed !== undefined &&
-        isFilesystemPathIdentityWithin(followed, reached)
-      )
-        throw error;
+        isFilesystemPathIdentityWithin(followed.path, reached)
+      ) {
+        if (selected !== undefined && followed.error === undefined) throw error;
+        tellSkippedPackage(specifier, from, lexical, notice);
+        throw failure ?? followed.error;
+      }
     }
   }
   if (selected === undefined) throw failure;
@@ -95,12 +103,14 @@ function isFailedLookup(error: unknown): error is FailedLookup {
 
 /**
  * Where the links of a path lead by their text, or the first path on that way
- * that the system refuses.
+ * that the system refuses, with its error.
  */
-function followText(location: string): string | undefined {
+function followText(
+  location: string,
+): { path: string; error?: FailedLookup } | undefined {
   try {
-    return fs.realpathSync(location);
+    return { path: fs.realpathSync(location) };
   } catch (error) {
-    return isFailedLookup(error) ? error.path : undefined;
+    return isFailedLookup(error) ? { path: error.path, error } : undefined;
   }
 }
