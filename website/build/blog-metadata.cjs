@@ -120,14 +120,22 @@ const extractDescriptionFromBody = (content) => {
   return "";
 };
 
-const readBlogPosts = () =>
+// The feed, the cards and their order all need the day of a post, and no other
+// day may stand in for it.
+const requireDate = (file, date) => {
+  if (typeof date !== "string" || Number.isNaN(Date.parse(date)))
+    throw new Error(`${file}: the front matter needs a date like 2026-01-31`);
+};
+
+const readBlogPosts = (directory = CONTENT_DIR) =>
   fs
-    .readdirSync(CONTENT_DIR)
+    .readdirSync(directory)
     .filter((file) => file.endsWith(".md") || file.endsWith(".mdx"))
     .map((file) => {
-      const fullPath = path.join(CONTENT_DIR, file);
+      const fullPath = path.join(directory, file);
       const source = fs.readFileSync(fullPath, "utf8");
       const frontMatter = parseFrontmatter(source);
+      if (frontMatter.title) requireDate(file, frontMatter.date);
       const slug = file.replace(/\.mdx?$/, "");
       const explicitDescription = cleanText(frontMatter.description ?? "");
       const description = isUsableDescription(explicitDescription)
@@ -146,8 +154,7 @@ const readBlogPosts = () =>
     .filter((post) => post.frontMatter.title)
     .sort(
       (a, b) =>
-        new Date(b.frontMatter.date ?? 0).getTime() -
-        new Date(a.frontMatter.date ?? 0).getTime(),
+        Date.parse(b.frontMatter.date) - Date.parse(a.frontMatter.date),
     );
 
 const readBlogPost = (slug) =>
