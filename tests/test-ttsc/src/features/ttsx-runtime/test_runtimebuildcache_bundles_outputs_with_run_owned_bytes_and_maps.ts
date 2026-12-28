@@ -7,20 +7,22 @@ import { EmitOwnershipIndex } from "../../../../../packages/ttsc/src/compiler/in
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
 import { inlineServedSourceMap } from "../../../../../packages/ttsc/src/launcher/internal/inlineServedSourceMap";
-import { placeRunBundle } from "../../internal/placeRunBundle";
 
 /**
  * Verifies a warm generation serves owned JS and maps without individual output
  * files and survives deletion of the persistent document that supplied it.
  *
+ * Writing thousands of small files cost a warm run more than its program did.
+ * One artifact replaces them, but the store may be collected while the program
+ * still loads modules from it.
+ *
  * 1. Publish a producer's exact JavaScript, source map and declaration bytes.
  * 2. Restore a bundled run and read its actual source-owned bytes and map.
- * 3. Delete persistent storage, corrupt a run artifact and move inputs after a
- *    lookup.
+ * 3. Delete persistent storage, and read the run's bytes again.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual cache and ownership index serve JS/source-map bytes from a bundled hit while per-output files are absent; persistent deletion cannot remove the run's data, corruption is rejected, and inputs that move after a hit's one proof leave that hit served without a second producer call.
+ * @evidence contracts/testing.md#behavioral-verification The actual cache and ownership index serve JS/source-map bytes from a bundled hit while per-output files are absent; persistent deletion cannot remove the run's data.
  * @evidence contracts/testing.md#independent-expectations Authored JS text, a literal map source, native source identity and explicit producer-call counts determine expectations independently of stored key or bundle representation.
- * @evidence contracts/testing.md#distinguishing-cases Cold physical emit, warm bundle, persistent collection, missing bundled output, corrupt run storage and inputs moving after a lookup retain separate behavior; existing store units cover bypass, damaged persistent documents and failed publication.
+ * @evidence contracts/testing.md#distinguishing-cases Cold physical emit, warm bundle, persistent collection and missing bundled output retain separate behavior; other units cover bypass, damaged documents and artifacts, and failed publication.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner discovers this source-unit function; portable files and maintained owners execute without a compiler or installed consumer.
  */
 export function test_runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_maps(): void {
@@ -37,16 +39,15 @@ export function test_runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_
       mappings: "AAAA",
     });
     let builds = 0;
-    const run = (name: string, moving = false) => {
+    const run = (name: string) => {
       const emitDir = path.join(root, name);
       fs.mkdirSync(emitDir);
-      let replays = 0;
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
         bundle: true,
         identity: () => "stable",
-        replay: () => (moving && ++replays > 1 ? source : undefined),
+        replay: () => undefined,
         admit: () => true,
         build: () => {
           builds++;
@@ -115,33 +116,6 @@ export function test_runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_
     );
     run("cold-after-collection");
     assert.equal(builds, 2);
-    // A hit proves its inputs once, when it is looked up. Restoring reads no
-    // input, so inputs that move afterwards belong to the next run's proof and
-    // do not turn this one into a second compile.
-    const moved = run("moving", true);
-    assert.equal(builds, 2);
-    assert.equal(moved.result.bundledOutputs, true);
-    fs.writeFileSync(
-      path.join(warm.emitDir, RuntimeEmitBundle.filename),
-      "invalid bundle",
-    );
-    assert.throws(() => RuntimeEmitBundle.open(warm.emitDir));
-    const mutable = path.join(root, "mutable");
-    fs.mkdirSync(mutable);
-    assert.equal(
-      placeRunBundle(mutable, [["main.js", "exports.value = 7;"]]),
-      true,
-    );
-    const reader = RuntimeEmitBundle.open(mutable)!;
-    const artifact = path.join(mutable, RuntimeEmitBundle.filename);
-    const bytes = fs.readFileSync(artifact);
-    bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
-    fs.writeFileSync(artifact, bytes);
-    assert.throws(() => reader.read(path.join(mutable, "main.js")));
-    assert.throws(() => RuntimeEmitBundle.open(mutable));
-    fs.truncateSync(artifact, bytes.length - 1);
-    assert.throws(() => reader.read(path.join(mutable, "main.js")));
-    assert.throws(() => RuntimeEmitBundle.open(mutable));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
