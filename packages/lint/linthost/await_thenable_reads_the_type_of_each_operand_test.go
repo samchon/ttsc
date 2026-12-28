@@ -49,6 +49,16 @@ func TestAwaitThenableReadsTheTypeOfEachOperand(t *testing.T) {
       "declare const a: { [Symbol.iterator](): number }; declare const b: Iterable<number>; Promise.all(a); Promise.all(b);",
       []string{"b"},
     },
+    // The type behind an indexed access or a conditional type decides, as it does
+    // behind a type parameter.
+    {
+      "async function f<T extends { k: number }>(t: T) { await t['k']; } async function g<T extends { k: Promise<1> }>(t: T) { await t['k']; }",
+      []string{"await t['k']"},
+    },
+    {
+      "function f<T extends { k: number[] }>(a: T) { Promise.all(a['k']); } function g<T extends { k: Promise<1>[] }>(b: T) { Promise.all(b['k']); }",
+      []string{"a['k']"},
+    },
   } {
     _, _, findings := runRuleFindingsSnapshot(t, "typescript/await-thenable", row.source, nil)
     var got []string

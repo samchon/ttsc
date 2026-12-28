@@ -38,24 +38,13 @@ func typeIsAlways(checker *shimchecker.Checker, t *shimchecker.Type, accepts fun
 }
 
 // typeBehindParameter returns the constraint of a type parameter, an indexed
-// access or a conditional type, and any other type as it is.
+// access or a conditional type, and any other type as it is. A place without a
+// contextual type gives nil, which stays.
 func typeBehindParameter(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
-  if t.Flags()&shimchecker.TypeFlagsInstantiableNonPrimitive != 0 {
+  if t != nil && t.Flags()&shimchecker.TypeFlagsInstantiableNonPrimitive != 0 {
     if constraint := checker.GetBaseConstraintOfType(t); constraint != nil {
       return constraint
     }
-  }
-  return t
-}
-
-// constraintOrType returns the constraint of a type parameter, and any
-// other type itself. A place without a contextual type gives nil, which stays.
-func constraintOrType(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
-  if t == nil || t.Flags()&shimchecker.TypeFlagsTypeParameter == 0 {
-    return t
-  }
-  if constraint := checker.GetBaseConstraintOfType(t); constraint != nil && constraint != t {
-    return constraint
   }
   return t
 }

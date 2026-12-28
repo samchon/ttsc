@@ -323,7 +323,7 @@ func noMisusedPromisesStaticMemberParts(node *shimast.Node) (*shimast.Node, stri
 }
 
 func noMisusedPromisesTypeHasNativeArray(checker *shimchecker.Checker, valueType *shimchecker.Type) bool {
-  valueType = constraintOrType(checker, valueType)
+  valueType = typeBehindParameter(checker, valueType)
   if valueType.Flags()&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
     return slices.ContainsFunc(valueType.Types(), func(part *shimchecker.Type) bool {
       return noMisusedPromisesTypeHasNativeArray(checker, part)
@@ -387,7 +387,7 @@ func noMisusedPromisesParameterTypeAt(
   parameters := shimchecker.Signature_parameters(signature)
   last := len(parameters) - 1
   if shimchecker.Signature_hasRestParameter(signature) && index >= last {
-    restType := constraintOrType(
+    restType := typeBehindParameter(
       checker,
       shimchecker.Checker_getTypeOfSymbolAtLocation(checker, parameters[last], location),
     )
@@ -585,9 +585,9 @@ func noMisusedPromisesIsThenableReturningFunctionType(
   location *shimast.Node,
   valueType *shimchecker.Type,
 ) bool {
-  for _, part := range unionParts(constraintOrType(checker, valueType)) {
+  for _, part := range unionParts(typeBehindParameter(checker, valueType)) {
     for _, signature := range checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall) {
-      if isThenableAtLocation(checker, location, constraintOrType(checker, checker.GetReturnTypeOfSignature(signature))) {
+      if isThenableAtLocation(checker, location, typeBehindParameter(checker, checker.GetReturnTypeOfSignature(signature))) {
         return true
       }
     }
@@ -603,9 +603,9 @@ func noMisusedPromisesIsVoidReturningFunctionType(
   valueType *shimchecker.Type,
 ) bool {
   hadVoid := false
-  for _, part := range unionParts(constraintOrType(checker, valueType)) {
+  for _, part := range unionParts(typeBehindParameter(checker, valueType)) {
     for _, signature := range checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall) {
-      returnType := constraintOrType(checker, checker.GetReturnTypeOfSignature(signature))
+      returnType := typeBehindParameter(checker, checker.GetReturnTypeOfSignature(signature))
       if isThenableAtLocation(checker, location, returnType) {
         return false
       }

@@ -432,5 +432,12 @@
       "no-shadow on \"const A = 1; enum E { 'A' = 2, B }\" reports []",
       "unicorn/consistent-assert on \"import assert from 'node:assert'; enum E { 'assert' = 1, B = assert(x) }\" reports [\"assert\"]"
     ]
+  },
+  {
+    "issue": 3963,
+    "tests": [
+      "packages/lint/linthost/no_misused_promises_native_array_predicates_test.go"
+    ],
+    "failures": ["no-misused-promises mismatch: code=2"]
   }
 ]

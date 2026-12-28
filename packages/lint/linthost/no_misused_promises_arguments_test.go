@@ -49,6 +49,12 @@ tupleRest(
 // expect: typescript/no-misused-promises error
 generic(async () => {});
 genericAsync(async () => {});
+function indexed<T extends { later: () => Promise<void>; now: () => void }>(from: T): void {
+  // expect: typescript/no-misused-promises error
+  arbitrary(from["later"]);
+  arbitrary(from["now"]);
+  optionalAsync(from["later"]);
+}
 acceptsEither(async () => {});
 overloaded(async () => {});
 // expect: typescript/no-misused-promises error

@@ -122,7 +122,7 @@ func checkAwaitThenablePromiseAggregator(ctx *Context, node *shimast.Node) {
     return
   }
 
-  argumentType := constraintOrType(ctx.Checker, ctx.Checker.GetTypeAtLocation(argument))
+  argumentType := typeBehindParameter(ctx.Checker, ctx.Checker.GetTypeAtLocation(argument))
   if !isIterablePromiseAggregatorInput(ctx.Checker, argument, argumentType) {
     return
   }
