@@ -18,7 +18,9 @@ func isValueReference(node *shimast.Node) bool {
     return true
   case shimast.KindPropertyAccessExpression:
     return parent.Expression() == node
-  case shimast.KindTypeQuery, shimast.KindMetaProperty, shimast.KindFunctionExpression, shimast.KindClassExpression:
+  case shimast.KindTypeQuery, shimast.KindQualifiedName, shimast.KindMetaProperty,
+    shimast.KindFunctionExpression, shimast.KindClassExpression:
+    // The compiler takes both names of `typeof a.b` for expressions.
     return false
   case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
     // A lowercase tag names an element of the host, not a binding.

@@ -106,6 +106,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/consistent-type-imports", "import A, { B } from 'a'; let b: A; type C = B;", []string{"import A, { B } from 'a';"}},
     {"typescript/consistent-type-imports", "import * as a from 'a'; let b: a.C;", []string{"import * as a from 'a';"}},
     {"typescript/consistent-type-imports", "import { A, type B } from 'a'; class C implements A {} let d: typeof A;", []string{"import { A, type B } from 'a';"}},
+    // The member of a dotted type query is no use of the import.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: typeof c.A; let d: A;", []string{"import { A } from 'a';"}},
     {"typescript/consistent-type-imports", "import { a } from 'a'; import { B } from 'b'; type C = { [a]: 1 }; interface D extends B {}", []string{"import { a } from 'a';", "import { B } from 'b';"}},
     {"typescript/consistent-type-imports", "import { A } from 'a'; import B from 'b'; import 'c'; import type { D } from 'd'; let e: D;", nil},
     {"typescript/consistent-type-imports", "import { A, B } from 'a'; let c: A; f(B);", []string{"import { A, B } from 'a';"}},

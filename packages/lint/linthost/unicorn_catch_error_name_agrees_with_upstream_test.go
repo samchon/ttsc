@@ -52,6 +52,7 @@ func TestUnicornCatchErrorNameAgreesWithUpstream(t *testing.T) {
   for _, row := range [][2]string{
     {"try {} catch (err) { f(err, { err }, { err: 1 }, a.err); ({ err } = b); err = c; }", "try {} catch (error) { f(error, { err: error }, { err: 1 }, a.err); ({ err: error } = b); error = c; }"},
     {"p.catch((err: a): err is b => { let c: typeof err.d; { const err = 1; err; } return e(err); });", "p.catch((error: a): error is b => { let c: typeof error.d; { const err = 1; err; } return e(error); });"},
+    {"try {} catch (err) { let a: typeof b.err, c: typeof b.err.d; }", "try {} catch (error) { let a: typeof b.err, c: typeof b.err.d; }"},
     // A name that is taken around, within, or by a global stays its own.
     {"const f = (error) => { const error_ = 1; p.catch(foo => {}); };", "const f = (error) => { const error_ = 1; p.catch(error__ => {}); };"},
     {"p.then(undefined, function error(err) { return err; });", "p.then(undefined, function error(error_) { return error_; });"},

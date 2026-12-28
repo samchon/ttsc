@@ -133,7 +133,7 @@ func unicornOnlyReadsElements(ctx *Context, body, array, index, length *shimast.
   }
   reads, only := false, true
   walkDescendants(body, func(node *shimast.Node) {
-    if !only || !isValueReference(node) {
+    if !only || node.Kind != shimast.KindIdentifier || !namesValue(node) {
       return
     }
     if readsIndex(node) {

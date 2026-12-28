@@ -2068,7 +2068,7 @@ func argumentsUseBindingOf(ctx *Context, call *shimast.CallExpression, fn *shima
   scopes, found := lexicalScopesOf(ctx, fn), false
   for _, argument := range call.Arguments.Nodes {
     walkDescendants(argument, func(node *shimast.Node) {
-      if found || !isValueReference(node) {
+      if found || node.Kind != shimast.KindIdentifier || !namesValue(node) {
         return
       }
       binding := scopes.bindingOf(node)

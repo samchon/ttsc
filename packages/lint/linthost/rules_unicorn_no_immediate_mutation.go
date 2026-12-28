@@ -149,7 +149,7 @@ func unicornAnyReads(nodes []*shimast.Node, name string) bool {
   reads := false
   for _, node := range nodes {
     walkDescendants(node, func(inner *shimast.Node) {
-      reads = reads || identifierText(inner) == name && isValueReference(inner)
+      reads = reads || identifierText(inner) == name && namesValue(inner)
     })
   }
   return reads

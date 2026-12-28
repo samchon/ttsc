@@ -115,6 +115,9 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"promise/no-nesting", "p.then((x) => q(x).then((y) => c(x, y))); p.then((x) => { const z = d(x); return q(x).then(() => z); }); p.finally(() => { q.then(b); }); p.then(() => q.finally(b)); f(() => q.then(b)); p.then(a).then(b);", nil},
     {"promise/no-nesting", "f((o) => p.then((x) => q.then((y) => c(o, y))));", []string{"q.then((y) => c(o, y))"}},
     {"promise/no-nesting", "p.then((x) => q.then((y) => r(x).then((z) => c(x, z))));", []string{"r(x).then((z) => c(x, z))"}},
+    // A type that names the value keeps the callback where it stands, too.
+    {"promise/no-nesting", "p.then((x) => q.then((y) => y as typeof x)); p.then((x) => q.then((y) => y as typeof x.z));", nil},
+    {"promise/no-nesting", "p.then((x) => q.then((y) => y as typeof z.x));", []string{"q.then((y) => y as typeof z.x)"}},
 
     {"promise/no-callback-in-promise", "p.then(() => { cb(); callback(1); }); p.catch(() => next()); p.then((xs) => { xs.forEach((x) => done(x)); }); p.then(cb); p.catch(next);", []string{"cb()", "callback(1)", "next()", "done(x)", "cb", "next"}},
     {"promise/no-callback-in-promise", "p.finally(() => done()); p.then(() => { setTimeout(() => cb(), 1); process.nextTick(function () { cb(); }); }); cb(); q(cb); p.then(a); p.then(() => other());", nil},
