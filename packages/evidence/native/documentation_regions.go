@@ -109,6 +109,18 @@ func documentationCommentBody(comment string) (string, int, bool) {
   return body, leading, jsdoc
 }
 
+// documentationLines returns the lines of a block without its delimiters, the
+// star in front of each line and the blanks around it. A reader that needs the
+// columns of a line takes documentationRegions.
+func documentationLines(comment string) []string {
+  body, _, _ := documentationCommentBody(comment)
+  lines := strings.Split(body, "\n")
+  for index, line := range lines {
+    lines[index] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "*"))
+  }
+  return lines
+}
+
 // documentationRegions reads examples after removing comment decoration and
 // ordinary common indentation. It shares region decisions between citations,
 // reviews and withdrawal without merging their distinct semantic records.

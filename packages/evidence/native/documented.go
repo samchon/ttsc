@@ -3,6 +3,7 @@ package evidence
 import (
   "encoding/json"
   "errors"
+  "slices"
   "sort"
   "strings"
 
@@ -328,16 +329,5 @@ func sharedVariableStatement(host documentedHost) *shimast.Node {
 // would pass a comment the graph cannot read, which is the silence this rule
 // exists to remove.
 func jsdocHasContent(comment string) bool {
-  comment = strings.TrimSpace(comment)
-  comment = strings.TrimPrefix(comment, "/**")
-  comment = strings.TrimPrefix(comment, "/*")
-  comment = strings.TrimSuffix(comment, "*/")
-  for _, line := range strings.Split(comment, "\n") {
-    line = strings.TrimSpace(line)
-    line = strings.TrimSpace(strings.TrimPrefix(line, "*"))
-    if line != "" {
-      return true
-    }
-  }
-  return false
+  return slices.ContainsFunc(documentationLines(comment), func(line string) bool { return line != "" })
 }

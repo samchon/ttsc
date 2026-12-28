@@ -98,10 +98,6 @@ func todoMessage(entry string) string {
 // fence inside an entry's text stays part of it, so the example is not cut out
 // of the debt it follows.
 func todoEntries(comment string) []string {
-  comment = strings.TrimSpace(comment)
-  comment = strings.TrimPrefix(comment, "/**")
-  comment = strings.TrimPrefix(comment, "/*")
-  comment = strings.TrimSuffix(comment, "*/")
   entries := []string{}
   var pending []string
   flush := func() {
@@ -112,9 +108,7 @@ func todoEntries(comment string) []string {
     pending = nil
   }
   fence := commentFence{}
-  for _, rawLine := range strings.Split(comment, "\n") {
-    line := strings.TrimSpace(rawLine)
-    line = strings.TrimSpace(strings.TrimPrefix(line, "*"))
+  for _, line := range documentationLines(comment) {
     if fence.consume(line) {
       if pending != nil && line != "" {
         pending = append(pending, line)
