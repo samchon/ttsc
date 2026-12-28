@@ -58,6 +58,8 @@ export class UnresolvedImportWatch {
   private imports = "";
   private named: NamedPlaces | undefined;
   private readonly places: PlaceWatch<Place>;
+  /** Whether the compiler failed to answer the last question. */
+  private refused = false;
   /** Whether the places have to be asked for again. */
   private stale = false;
 
@@ -131,6 +133,7 @@ export class UnresolvedImportWatch {
       this.directories.clear();
       this.named = undefined;
       this.places.expect([]);
+      this.refused = false;
       this.stale = imports !== "";
     }
     if (this.stale) this.asking ??= this.ask();
@@ -268,6 +271,14 @@ export class UnresolvedImportWatch {
     return this.stale || this.places.incomplete;
   }
 
+  /**
+   * Whether the last question failed, so that nobody knows the places. One that
+   * moved asks for them again too, but it was announced.
+   */
+  public get unknown(): boolean {
+    return this.refused;
+  }
+
   /** The question or decision still in progress, if any. */
   public get pending(): Promise<void> | undefined {
     return this.asking ?? (this.places.pending ? Promise.resolve() : undefined);
@@ -300,6 +311,7 @@ export class UnresolvedImportWatch {
     try {
       while (!this.closed && this.stale) {
         const imports = this.imports;
+        this.refused = false;
         this.stale = false;
         try {
           const located = await this.topology.locate();
@@ -311,6 +323,7 @@ export class UnresolvedImportWatch {
           if (this.stale || this.imports !== imports) continue;
           // A failed lookup or registration must not keep a rejected
           // question in place of the next report (#3481).
+          this.refused = true;
           this.stale = true;
           // Without an answer to reconcile them, retire unused watches even
           // if reporting one failure throws. A recheck can still have places.

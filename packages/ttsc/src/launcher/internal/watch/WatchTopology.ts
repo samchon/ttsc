@@ -1104,8 +1104,17 @@ export class WatchTopology {
   /** Whether every place outside the watched directories is known and heard. */
   private placesStand(): boolean {
     return (
-      !this.importsUnread &&
+      this.placesKnown() &&
       !this.placeOwners.some(({ incomplete }) => incomplete)
+    );
+  }
+
+  /** Whether every place outside the watched directories is known. */
+  private placesKnown(): boolean {
+    return (
+      !this.importsUnread &&
+      !this.memberLinks.unknown &&
+      !this.unresolvedImports.unknown
     );
   }
 
@@ -1118,9 +1127,12 @@ export class WatchTopology {
    * An edit that is written after the comparison passed its file is found when
    * the watch is opened again, as is one that a network drive still hides.
    *
+   * A place outside the watched directories is compared by what stands there. A
+   * drive that ends its watches therefore answers too (samchon/ttsc#3717).
+   *
    * @returns Whether the comparison reached every input. A failed decision, a
-   *   membership nothing listed yet or a place that is not heard leaves
-   *   something open, and the batch has to read everything.
+   *   membership nothing listed yet or a place nobody knows leaves something
+   *   open, and the batch has to read everything.
    * @evidence contracts/common.md#principled-implementation It asks the questions that lost names ask: the metadata and entries of every compiler directory, the fingerprints of the project inputs, the state of each plugin input and every place waited for. What moved is announced before the answer.
    * @evidence contracts/common.md#clear-and-simple-design Each lane keeps its one comparison. This operation starts them all and waits for them once.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure during the comparison withdraws the answer. A missing watch stays missing for the batches after this one.
@@ -1143,7 +1155,7 @@ export class WatchTopology {
       for (const input of this.extraInputs) this.notePluginNotification(input);
       this.silentImports.manifestChanged();
       for (const places of this.placeOwners) {
-        // A place is compared once its watch is open again.
+        // Each compares its places first, whether or not a watch opens then.
         places.reopen();
         places.hear();
       }
@@ -1160,7 +1172,7 @@ export class WatchTopology {
       !this.closed &&
       this.missed !== "decision" &&
       !this.rootListingPending() &&
-      this.placesStand()
+      this.placesKnown()
     );
   }
 
@@ -2706,8 +2718,9 @@ export class WatchTopology {
    *
    * @param inputs Absolute paths without repetition, absent ones included; none
    *   when no plugin is loaded.
-   * @param since When that load began. A new name that changed since is reported
-   *   at once, since the load may have read it before (samchon/ttsc#3903).
+   * @param since When that load began. A new name that changed since is
+   *   reported at once, since the load may have read it before
+   *   (samchon/ttsc#3903).
    * @evidence contracts/common.md#principled-implementation The load names the files, and their present state is the baseline each later event is compared with. An edit made during the load is told by its time.
    * @evidence contracts/common.md#clear-and-simple-design One owner compares and watches them; the topology passes on the events of the directories it hears itself.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An absent file is followed like a present one, and none is left out for lying in a package.
@@ -7418,7 +7431,9 @@ export class WatchTopology {
             this.reportLoadInput(
               change,
               reconciledChange,
-              WatchFileSnapshot.changedAt(this.snapshots.stat(reconciledChange)),
+              WatchFileSnapshot.changedAt(
+                this.snapshots.stat(reconciledChange),
+              ),
             );
         }
       }

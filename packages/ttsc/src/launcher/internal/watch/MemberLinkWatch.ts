@@ -192,7 +192,15 @@ export class MemberLinkWatch {
    * packages are not known.
    */
   public get incomplete(): boolean {
-    return this.places.incomplete || this.unread.size !== 0;
+    return this.places.incomplete || this.unknown;
+  }
+
+  /**
+   * Whether a directory of packages could not be listed, so that a link in it
+   * is no place yet and nothing compares it.
+   */
+  public get unknown(): boolean {
+    return this.unread.size !== 0;
   }
 
   /** Whether an event still waits to be decided. */

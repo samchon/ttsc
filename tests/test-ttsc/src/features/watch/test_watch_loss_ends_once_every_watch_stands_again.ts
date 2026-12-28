@@ -37,7 +37,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology registers its lanes, the real thread protocol carries each error and each answer, and the accumulator returns what the next builds are told.
  * @evidence contracts/testing.md#independent-expectations Which lane selects execution is authored per row. An edit made while a lane was closed was told to nobody, so exactly one whole load has to follow the repair. The row writes the edit of the refused lane itself and knows which input has to be announced.
- * @evidence contracts/testing.md#distinguishing-cases A source directory, a member's own watch, a plugin source, a project input, the place and the lookup of an unresolved import and a listing fail apart. Only the plugin asks for another execution. The import's places are asked for and opened after the report was answered, so their loss ends one build later and outlasts a build that names no import. The four lanes of files are compared for one batch each; a refused place, lookup or listing leaves nothing to compare with.
+ * @evidence contracts/testing.md#distinguishing-cases A source directory, a member's own watch, a plugin source, a project input, the place and the lookup of an unresolved import and a listing fail apart. Only the plugin asks for another execution. The import's places are asked for and opened after the report was answered, so their loss ends one build later and outlasts a build that names no import. The four lanes of files are compared for one batch each, and so is the place, which is known while its watch is refused. A refused lookup or listing leaves nothing to compare with.
  * @evidence contracts/testing.md#execution-ownership An in-process endpoint serves the real protocol with supplied subscriptions, listings and lookups. No native watch, compiler, host or thread runs.
  */
 export async function test_watch_loss_ends_once_every_watch_stands_again(): Promise<void> {
@@ -118,6 +118,10 @@ const LANES: readonly Lane[] = [
     refuses: ({ vendor }, asked) =>
       asked.kind === "directory" && asked.location === vendor,
     unresolved: true,
+    compares: ({ vendor }) => {
+      const missing = path.join(vendor, "missing.ts");
+      return { edited: missing, input: missing };
+    },
   },
   {
     name: "the lookup of an unresolved import",
@@ -312,6 +316,8 @@ async function verify(lane: Lane): Promise<void> {
     // 4.
     refusing = false;
     if (lane.unresolved) {
+      // The builds go on reporting the import, so its file must not stand.
+      if (compared !== undefined) fs.rmSync(compared.edited);
       await report();
       assert.deepEqual(edited(), everything);
     }
