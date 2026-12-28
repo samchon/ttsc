@@ -327,7 +327,7 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
   }
   destination := filepath.ToSlash(filepath.Join("overlay", "bodies", outputID))
   linked := staged
-  if err := store.root.Link(staging, destination); err != nil {
+  if err := publishNew(store.root, staging, destination); err != nil {
     if !errors.Is(err, os.ErrExist) {
       return "", err
     }
@@ -363,6 +363,36 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
     return "", err
   }
   return location, nil
+}
+
+// namedFiles is a folder in which a finished file takes its name. os.Root is one.
+type namedFiles interface {
+  Link(from, to string) error
+  Lstat(name string) (os.FileInfo, error)
+  Rename(from, to string) error
+}
+
+// publishNew gives the finished file staging the name final, or answers
+// os.ErrExist and changes nothing when the name is taken.
+//
+// A hard link does both in one step. FAT, exFAT and some network shares know
+// none, so there the file is renamed after a look at the name. Of two processes
+// that do so at once the later file stays, which has the same bytes: every name
+// published here contains the digest that its writer verified.
+func publishNew(files namedFiles, staging, final string) error {
+  refused := files.Link(staging, final)
+  if refused == nil || errors.Is(refused, os.ErrExist) {
+    return refused
+  }
+  if _, err := files.Lstat(final); err == nil {
+    return os.ErrExist
+  } else if !errors.Is(err, os.ErrNotExist) {
+    return errors.Join(refused, err)
+  }
+  if err := files.Rename(staging, final); err != nil {
+    return errors.Join(refused, err)
+  }
+  return nil
 }
 
 // replaceBody puts a verified staging file in the place of a damaged body. Other
