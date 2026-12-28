@@ -471,7 +471,6 @@
     "failures": [
       "the table names other options for clean",
       "the table names other options for prepare",
-      "clean answers otherwise about --tsgo-args",
       "prepare answers otherwise about --tsgo-args",
       "ttsc forwards --tsgo-args, which the compiler does not know"
     ]
