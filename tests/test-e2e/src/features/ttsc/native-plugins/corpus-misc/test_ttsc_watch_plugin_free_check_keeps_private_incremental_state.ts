@@ -186,25 +186,26 @@ function sharedName(root: string): ProjectName | undefined {
  * answers `UNKNOWN` for each code it does not know, and .NET keeps the code
  * (samchon/ttsc#3717).
  *
- * Each step opens new watches as Node does, with the same filter, the same
- * buffer and everything below, and then does one thing that the launcher or a
- * build does beside its watches. The last step opens more watches than one
- * session of a share may hold requests.
+ * Each step opens new watches as Node does, with the same filter and the same
+ * buffer, and then does one thing that the launcher or a build does beside its
+ * watches. One step leaves out what lies below, as the launcher's watch of a
+ * parent folder does. The last step opens more watches than one session of a
+ * share may hold requests.
  */
 function describeDriveWatch(directory: string): string {
   const script = `
     $root = $env:TTSC_WATCHED
     $other = New-Item -ItemType Directory (Join-Path $root 'watch-probe')
-    function Open-Watch($path) {
+    function Open-Watch($path, $below = $true) {
       $watcher = New-Object IO.FileSystemWatcher $path
-      $watcher.IncludeSubdirectories = $true
+      $watcher.IncludeSubdirectories = $below
       $watcher.InternalBufferSize = 4096
       $watcher.NotifyFilter = 383
       $watcher
     }
-    function Test-Step($name, $count, $act) {
+    function Test-Step($name, $count, $act, $below = $true) {
       $watchers = @(foreach ($index in 1..$count) {
-        $watcher = Open-Watch $root
+        $watcher = Open-Watch $root $below
         Register-ObjectEvent $watcher Error -SourceIdentifier "$name $index"
         $watcher.EnableRaisingEvents = $true
         $watcher
@@ -223,6 +224,7 @@ function describeDriveWatch(directory: string): string {
       $watchers | ForEach-Object { $_.Dispose() }
     }
     Test-Step 'quiet' 1
+    Test-Step 'without what lies below' 4 $null $false
     Test-Step 'a file written, read and removed' 4 {
       $file = Join-Path $other 'one.txt'
       Set-Content -LiteralPath $file 'one'
@@ -285,14 +287,9 @@ async function emitsStayIncremental(
   if (named === undefined) return;
   const failures: unknown[] = [];
   try {
-    const transcript = await emitUnderName(root, named.path, version);
-    // The builds stay right without the watches, and their end needs a cause.
-    if (named.describe !== undefined && transcript.includes("watch error on"))
-      console.error(`watches of a mapped drive ended:\n${named.describe()}`);
+    await emitUnderName(root, named, version);
   } catch (error) {
     failures.push(error);
-    if (named.describe !== undefined)
-      failures.push(new Error(named.describe()));
   }
   try {
     named.release?.();
@@ -304,15 +301,14 @@ async function emitsStayIncremental(
 
 /**
  * @param root Physical root of the project.
- * @param named What the user calls it.
+ * @param name What the user calls it.
  * @param version Version of the compiler that the project installs.
- * @returns What the watch printed.
  */
 async function emitUnderName(
   root: string,
-  named: string,
+  { describe, path: named }: ProjectName,
   version: string,
-): Promise<string> {
+): Promise<void> {
   const source = path.join(root, "src", "main.ts");
   const edited = path.join(root, "dist", "main.js");
   const untouched = path.join(root, "dist", "other.js");
@@ -321,6 +317,7 @@ async function emitUnderName(
     ownershipRoot: root,
   });
   let startup: CompilerReply[] = [];
+  let transcript = "";
   const emitted = (): string => {
     assert.ok(fs.existsSync(edited), session.transcript());
     return fs.readFileSync(edited, "utf8");
@@ -379,9 +376,17 @@ async function emitUnderName(
     assert.match(emitted(), /exports\.value = 4;/);
     assert.match(fs.readFileSync(untouched, "utf8"), /exports\.other = 2;/);
   } finally {
-    await session.close();
+    // What the probe writes below can start builds that judge nothing.
+    transcript = session.transcript();
+    try {
+      // The builds stay right without the watches, and their end needs a cause.
+      // The launcher still watches, since that can be what ends them.
+      if (describe !== undefined && transcript.includes("watch error on"))
+        console.error(`watches of a mapped drive ended:\n${describe()}`);
+    } finally {
+      await session.close();
+    }
   }
-  const transcript = session.transcript();
   const loaded = startup.at(-1);
   assert.ok(loaded, transcript);
   const saves = compilerReplies(transcript).slice(startup.length);
@@ -408,7 +413,6 @@ async function emitUnderName(
   assert.equal(checked.status, 0, `${checked.stdout}\n${checked.stderr}`);
   const ran = spawn(ttsxBin, ["src/main.ts"], { cwd: named });
   assert.match(ran.stderr, /Error: ran 5/, `${ran.stdout}\n${ran.stderr}`);
-  return transcript;
 }
 
 /**
