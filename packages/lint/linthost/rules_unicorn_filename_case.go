@@ -39,6 +39,8 @@ import (
   "unicode/utf8"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 type unicornFilenameCase struct{ optionsRule }
@@ -250,25 +252,11 @@ func unicornFilenameCasePathSegments(currentDirectory, fileName string) []string
   if !filepath.IsAbs(resolved) && !strings.HasPrefix(filepath.ToSlash(resolved), "/") {
     resolved = filepath.Join(currentDirectory, resolved)
   }
-  relative, err := filepath.Rel(currentDirectory, resolved)
-  if err != nil {
+  relative, inside := pathidentity.SystemRelative(currentDirectory, resolved)
+  if !inside || relative == "." {
     return []string{unicornFilenameCaseBasename(fileName)}
   }
-  relative = filepath.ToSlash(relative)
-  if relative == "" || relative == "." || relative == ".." || strings.HasPrefix(relative, "../") {
-    return []string{unicornFilenameCaseBasename(fileName)}
-  }
-  parts := strings.Split(relative, "/")
-  segments := make([]string, 0, len(parts))
-  for _, segment := range parts {
-    if segment != "." && segment != "" {
-      segments = append(segments, segment)
-    }
-  }
-  if len(segments) == 0 {
-    return []string{unicornFilenameCaseBasename(fileName)}
-  }
-  return segments
+  return strings.Split(filepath.ToSlash(relative), "/")
 }
 
 func unicornFilenameCaseBasename(fileName string) string {
