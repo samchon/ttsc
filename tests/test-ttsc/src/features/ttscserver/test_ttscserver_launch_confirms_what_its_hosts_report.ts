@@ -8,6 +8,7 @@ import { runTtscserver } from "../../../../../packages/ttsc/src/launcher/interna
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
 import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInputPaths";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
@@ -455,9 +456,9 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
   // File times keep a slack before the witness that follows them.
   await waitPastFileTimeSlack(root);
 
-  const failures: string[] = [];
+  const ledger = new TestFailureLedger();
   for (const [index, row] of rows.entries())
-    try {
+    ledger.row(row.name, () => {
       const { code, loads, manifest, stderr } = launch(row, places[index]!);
       assert.deepEqual([code, loads, stderr], [0, row.loads, ""]);
       if (row.selected !== undefined)
@@ -476,10 +477,8 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
       row.handed?.(places[index]!, manifest!.selectionInputs);
       if (row.selected?.length === 0)
         assert.equal(manifest, undefined, "nothing is handed over");
-    } catch (error) {
-      failures.push(`${row.name}: ${(error as Error).message}`);
-    }
-  assert.equal(failures.length, 0, failures.join("\n"));
+    });
+  ledger.throwIfFailed("launches misjudged what their hosts report");
 }
 
 /** Launch one row's session from its `app` folder. */

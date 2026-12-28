@@ -4,6 +4,7 @@ import path from "node:path";
 import vm from "node:vm";
 
 import { CommonJsRuntimeSource } from "../../../../../packages/ttsc/src/launcher/internal/runtime/CommonJsRuntimeSource";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -44,13 +45,13 @@ export function test_commonjs_preparation_preserves_star_helper_execution_and_in
     )(module.exports, native, module, filename, root);
     return module.exports;
   };
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   const check = (
     label: string,
     source: string,
     expected: Record<string, unknown>,
-  ) => {
-    try {
+  ) =>
+    ledger.row(label, () => {
       const reference = execute(source);
       assert.deepEqual(reference, expected, label + " native reference");
       assert.deepEqual(
@@ -58,10 +59,7 @@ export function test_commonjs_preparation_preserves_star_helper_execution_and_in
         reference,
         label + " prepared",
       );
-    } catch (error) {
-      failures.push(new Error(label, { cause: error }));
-    }
-  };
+    });
   try {
     for (const name of ["__exportStar", "tslib_1.__exportStar"]) {
       const call = name + '(require("./nested.cjs"), exports);';
@@ -98,9 +96,5 @@ export function test_commonjs_preparation_preserves_star_helper_execution_and_in
     for (const file of ["nested.cjs", "hidden.cjs", "ghost.cjs"])
       delete native.cache[path.join(root, file)];
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "CommonJS preparation changed helper execution",
-    );
+  ledger.throwIfFailed("CommonJS preparation changed helper execution");
 }

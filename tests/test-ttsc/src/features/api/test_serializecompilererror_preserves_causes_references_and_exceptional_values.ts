@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { serializeCompilerError } from "../../../../../packages/ttsc/src/internal/serializeCompilerError";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a thrown graph is described with its causes and without its getters.
@@ -22,15 +23,8 @@ import { serializeCompilerError } from "../../../../../packages/ttsc/src/interna
  * @evidence contracts/testing.md#execution-ownership This named API source unit invokes the export directly with in-memory Errors, descriptors and a locally revoked Proxy. It launches no child, builds no native artifact and does not exercise compiler or worker transport.
  */
 export function test_serializecompilererror_preserves_causes_references_and_exceptional_values(): void {
-  const failures: Error[] = [];
-  const check = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (error) {
-      failures.push(new Error(name, { cause: error }));
-    }
-  };
-  check("nonenumerable Error and aggregate causes", () => {
+  const ledger = new TestFailureLedger();
+  ledger.row("nonenumerable Error and aggregate causes", () => {
     const cause = new Error("inner", { cause: "origin" });
     Object.defineProperty(cause, "stack", { value: "inner-stack" });
     const error = new AggregateError([cause, "second"], "outer", {
@@ -53,7 +47,7 @@ export function test_serializecompilererror_preserves_causes_references_and_exce
       ],
     });
   });
-  check("shared references and escaped pointer", () => {
+  ledger.row("shared references and escaped pointer", () => {
     const shared: { value: number; self?: unknown } = { value: 3 };
     shared.self = shared;
     const root: Record<string, unknown> = {
@@ -69,7 +63,7 @@ export function test_serializecompilererror_preserves_causes_references_and_exce
       self: { $ttscReference: "" },
     });
   });
-  check("accessors are not evaluated", () => {
+  ledger.row("accessors are not evaluated", () => {
     let getterCalls = 0;
     const input = Object.defineProperties(
       { ordinary: 4 },
@@ -90,49 +84,52 @@ export function test_serializecompilererror_preserves_causes_references_and_exce
     });
     assert.equal(getterCalls, 0);
   });
-  check("literal marker objects retain distinguishable data and paths", () => {
-    const shared = { value: 3 };
-    const literal = { $ttscReference: { first: shared, again: shared } };
-    assert.deepEqual(serializeCompilerError(literal), {
-      $ttscValue: "object",
-      $ttscProperties: {
-        $ttscReference: {
-          first: { value: 3 },
-          again: { $ttscReference: "/$ttscProperties/$ttscReference/first" },
-        },
-      },
-    });
-    assert.deepEqual(
-      serializeCompilerError({
-        $ttscValue: "object",
-        $ttscProperties: { $ttscReference: "" },
-      }),
-      {
+  ledger.row(
+    "literal marker objects retain distinguishable data and paths",
+    () => {
+      const shared = { value: 3 };
+      const literal = { $ttscReference: { first: shared, again: shared } };
+      assert.deepEqual(serializeCompilerError(literal), {
         $ttscValue: "object",
         $ttscProperties: {
+          $ttscReference: {
+            first: { value: 3 },
+            again: { $ttscReference: "/$ttscProperties/$ttscReference/first" },
+          },
+        },
+      });
+      assert.deepEqual(
+        serializeCompilerError({
+          $ttscValue: "object",
+          $ttscProperties: { $ttscReference: "" },
+        }),
+        {
           $ttscValue: "object",
           $ttscProperties: {
             $ttscValue: "object",
-            $ttscProperties: { $ttscReference: "" },
+            $ttscProperties: {
+              $ttscValue: "object",
+              $ttscProperties: { $ttscReference: "" },
+            },
           },
         },
-      },
-    );
-    let calls = 0;
-    const accessor = Object.defineProperty({}, "$ttscReference", {
-      enumerable: true,
-      get: () => {
-        calls++;
-        return "must not execute";
-      },
-    });
-    assert.deepEqual(serializeCompilerError(accessor), {
-      $ttscValue: "object",
-      $ttscProperties: { $ttscReference: { $ttscValue: "accessor" } },
-    });
-    assert.equal(calls, 0);
-  });
-  check("exceptional and ordinary scalar descriptions", () => {
+      );
+      let calls = 0;
+      const accessor = Object.defineProperty({}, "$ttscReference", {
+        enumerable: true,
+        get: () => {
+          calls++;
+          return "must not execute";
+        },
+      });
+      assert.deepEqual(serializeCompilerError(accessor), {
+        $ttscValue: "object",
+        $ttscProperties: { $ttscReference: { $ttscValue: "accessor" } },
+      });
+      assert.equal(calls, 0);
+    },
+  );
+  ledger.row("exceptional and ordinary scalar descriptions", () => {
     assert.deepEqual(
       serializeCompilerError({
         absent: undefined,
@@ -162,7 +159,7 @@ export function test_serializecompilererror_preserves_causes_references_and_exce
       },
     );
   });
-  check("reflection failure is explicit", () => {
+  ledger.row("reflection failure is explicit", () => {
     const { proxy, revoke } = Proxy.revocable({}, {});
     revoke();
     assert.deepEqual(serializeCompilerError(proxy), {
@@ -187,11 +184,5 @@ export function test_serializecompilererror_preserves_causes_references_and_exce
       name: "Error",
     });
   });
-  assert.equal(
-    failures.length,
-    0,
-    failures.length
-      ? new AggregateError(failures, "compiler error description assertions")
-      : undefined,
-  );
+  ledger.throwIfFailed("compiler error description assertions");
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -32,16 +33,13 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-cache-placement-"),
   );
-  const failures: Error[] = [];
-  const check = (name: string, run: (directory: string) => void): void => {
-    try {
+  const ledger = new TestFailureLedger();
+  const check = (name: string, run: (directory: string) => void): void =>
+    ledger.row(name, () => {
       const directory = path.join(root, name.replace(/\W+/g, "-"));
       fs.mkdirSync(directory);
       run(directory);
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+    });
   const cacheOf = (owner: string): string =>
     path.join(owner, "node_modules", ".cache", "ttsc");
   const link = (target: string, at: string): void =>
@@ -409,6 +407,5 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
     fs.unlinkSync(plugins);
     assert.equal(pin(), plugins, "an ordinary folder is created");
   });
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Cache placement");
+  ledger.throwIfFailed("Cache placement");
 }

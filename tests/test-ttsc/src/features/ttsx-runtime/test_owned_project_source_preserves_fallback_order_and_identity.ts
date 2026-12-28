@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { OwnedProjectSource } from "../../../../../packages/ttsc/src/launcher/internal/runtime/OwnedProjectSource";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies owned-source selection preserves fallback order and error identity.
@@ -33,14 +34,7 @@ export function test_owned_project_source_preserves_fallback_order_and_identity(
     | "project-read"
     | "root"
     | "root-read";
-  const failures: Error[] = [];
-  const check = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   const scenario = (options: {
     noOwner?: boolean;
     emptyProject?: boolean;
@@ -118,12 +112,12 @@ export function test_owned_project_source_preserves_fallback_order_and_identity(
       calls: ["config", "project", "project-read", "root", "root-read"],
     },
   ])
-    check(row.name, () => {
+    ledger.row(row.name, () => {
       const actual = scenario(row.options);
       assert.equal(actual.run(), row.value);
       assert.deepEqual(actual.calls, row.calls);
     });
-  check("missing root output", () => {
+  ledger.row("missing root output", () => {
     const actual = scenario({ projectMiss: true, rootMiss: true });
     assert.throws(actual.run, {
       message:
@@ -145,7 +139,7 @@ export function test_owned_project_source_preserves_fallback_order_and_identity(
     ["root", ["config", "project", "project-read", "root"]],
     ["root-read", ["config", "project", "project-read", "root", "root-read"]],
   ] as const)
-    check(`${stage} failure`, () => {
+    ledger.row(`${stage} failure`, () => {
       const error = new Error(`authored ${stage} failure`);
       const actual = scenario({
         fail: stage,
@@ -156,9 +150,5 @@ export function test_owned_project_source_preserves_fallback_order_and_identity(
       assert.throws(actual.run, (caught) => caught === error);
       assert.deepEqual(actual.calls, [...calls]);
     });
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "owned project source coordination failed",
-    );
+  ledger.throwIfFailed("owned project source coordination failed");
 }

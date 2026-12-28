@@ -6,6 +6,7 @@ import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/int
 import { ProjectPluginEntries } from "../../../../../packages/ttsc/src/plugin/internal/load/ProjectPluginEntries";
 import { hasProjectPluginEntries } from "../../../../../packages/ttsc/src/plugin/internal/load/hasProjectPluginEntries";
 import type { ITtscProjectPluginConfig } from "../../../../../packages/ttsc/src/structures/ITtscProjectPluginConfig";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -31,7 +32,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership A selectable direct source unit uses owned temporary config and package files without installation, compiler, native build, descriptor evaluation or product host. readProjectConfig supplies the supported complete project DTO; no synthetic cast, foreign patch or new API seam is used.
  */
 export function test_project_plugin_presence_preserves_explicit_selection_and_discovery_errors(): void {
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   const cases: {
     name: string;
     configured?: ITtscProjectPluginConfig[];
@@ -112,8 +113,8 @@ export function test_project_plugin_presence_preserves_explicit_selection_and_di
         'ttsc: package "owned-plugin" declares invalid "ttsc.plugin.transform"; expected a non-empty string',
     },
   ];
-  for (const scenario of cases) {
-    try {
+  for (const scenario of cases)
+    ledger.row(scenario.name, () => {
       const root = TestProject.physicalPath(
         TestProject.tmpdir("ttsc-plugin-presence-"),
       );
@@ -168,11 +169,8 @@ export function test_project_plugin_presence_preserves_explicit_selection_and_di
           scenario.name,
         );
       }
-    } catch (error) {
-      failures.push(new Error(scenario.name, { cause: error }));
-    }
-  }
-  try {
+    });
+  ledger.row("language service entries", () => {
     // The bases follow their own entries past the one that is left out, and a
     // malformed entry stays for the loader to report (samchon/ttsc#2871).
     const root = TestProject.physicalPath(
@@ -218,14 +216,13 @@ export function test_project_plugin_presence_preserves_explicit_selection_and_di
     ]);
     fs.writeFileSync(path.join(root, "package.json"), '["owned-plugin"]');
     assert.deepEqual(resolve(), configured);
-  } catch (error) {
-    failures.push(new Error("language service entries", { cause: error }));
-  }
+  });
   for (const packageLocation of ["own", "ancestor"] as const) {
     const workspace = TestProject.physicalPath(
       TestProject.tmpdir("ttsc-plugin-package-selection-"),
     );
-    try {
+    const name = `${packageLocation} package default and configured precedence`;
+    ledger.row(name, () => {
       const projectRoot = path.join(workspace, "app");
       fs.mkdirSync(projectRoot);
       const packageRoot = packageLocation === "own" ? projectRoot : workspace;
@@ -283,20 +280,8 @@ export function test_project_plugin_presence_preserves_explicit_selection_and_di
         [{ baseDir: projectRoot, config: configured }],
         `${packageLocation} automatic marker must not duplicate configured strip`,
       );
-    } catch (error) {
-      failures.push(
-        new Error(
-          `${packageLocation} package default and configured precedence`,
-          { cause: error },
-        ),
-      );
-    } finally {
-      fs.rmSync(workspace, { recursive: true, force: true });
-    }
+    });
+    fs.rmSync(workspace, { recursive: true, force: true });
   }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "project plugin presence scenarios failed",
-    );
+  ledger.throwIfFailed("project plugin presence scenarios failed");
 }

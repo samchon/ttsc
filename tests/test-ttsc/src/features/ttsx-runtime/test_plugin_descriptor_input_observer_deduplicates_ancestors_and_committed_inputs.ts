@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { PluginDescriptorInputObserver } from "../../../../../packages/ttsc/src/launcher/internal/runtime/PluginDescriptorInputObserver";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies `PluginDescriptorInputObserver` reads an absent path no further than
@@ -34,14 +35,7 @@ export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and
   const root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-descriptor-observer-")),
   );
-  const failures: unknown[] = [];
-  const verify = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   try {
     const realTarget = path.join(root, "store", "pkg");
     const altTarget = path.join(root, "store", "pkg-v2");
@@ -106,29 +100,32 @@ export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and
       );
     };
 
-    verify("a missing path costs its own metadata and that of its link", () => {
-      const records = observe({ resolved: missingFile });
-      assert.deepEqual(
-        records.map((record) => record.resolved),
-        [missingFile, linkDir],
-      );
-      assert.equal(records[0]!.hash, null);
-      assert.equal(records[0]!.realpath, null);
-      assert.equal(records[1]!.realpath, realTarget);
-      for (const record of records) {
-        assert.equal(record.unstable, undefined);
-        assert.equal(typeof record.signature, "string");
-      }
-      assert.equal(
-        calls.lstat.filter((file) => file === missingFile).length,
-        1,
-      );
-      assert.deepEqual(calls.realpath, [linkDir]);
-      assert.deepEqual(new Set(calls.stat), new Set([linkDir]));
-      assert.deepEqual(calls.readFile, []);
-    });
+    ledger.row(
+      "a missing path costs its own metadata and that of its link",
+      () => {
+        const records = observe({ resolved: missingFile });
+        assert.deepEqual(
+          records.map((record) => record.resolved),
+          [missingFile, linkDir],
+        );
+        assert.equal(records[0]!.hash, null);
+        assert.equal(records[0]!.realpath, null);
+        assert.equal(records[1]!.realpath, realTarget);
+        for (const record of records) {
+          assert.equal(record.unstable, undefined);
+          assert.equal(typeof record.signature, "string");
+        }
+        assert.equal(
+          calls.lstat.filter((file) => file === missingFile).length,
+          1,
+        );
+        assert.deepEqual(calls.realpath, [linkDir]);
+        assert.deepEqual(new Set(calls.stat), new Set([linkDir]));
+        assert.deepEqual(calls.readFile, []);
+      },
+    );
 
-    verify("an existing file is read once between two readings", () => {
+    ledger.row("an existing file is read once between two readings", () => {
       const [stable] = observe({ resolved: existingFile });
       assert.equal(stable!.unstable, undefined);
       assert.equal(stable!.realpath, fs.realpathSync.native(existingFile));
@@ -150,7 +147,7 @@ export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and
       );
     });
 
-    verify("the next observation reads the filesystem afresh", () => {
+    ledger.row("the next observation reads the filesystem afresh", () => {
       fs.rmSync(linkDir, { force: true });
       link(altTarget);
       fs.mkdirSync(path.dirname(missingFile), { recursive: true });
@@ -162,7 +159,7 @@ export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and
       assert.equal(retargeted!.realpath, altTarget);
     });
 
-    verify("a refused operation leaves its own fact unread", () => {
+    ledger.row("a refused operation leaves its own fact unread", () => {
       const plain = path.join(altTarget, "plain.js");
       fs.writeFileSync(plain, "");
       const refuse = (): never => {
@@ -196,9 +193,7 @@ export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "PluginDescriptorInputObserver observation matrix failed",
-    );
+  ledger.throwIfFailed(
+    "PluginDescriptorInputObserver observation matrix failed",
+  );
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { selectStableLSPPlugins } from "../../../../../packages/ttsc/src/launcher/internal/ttscserver/selectStableLSPPlugins";
 import { witnessLSPReloadInputs } from "../../../../../packages/ttsc/src/launcher/internal/ttscserver/witnessLSPReloadInputs";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
@@ -215,24 +216,21 @@ export async function test_ttscserver_loads_a_standing_selection_once(): Promise
     return { accepted, loads };
   };
 
-  const failures: string[] = [];
+  const ledger = new TestFailureLedger();
   const verify = (
     name: string,
     actual: ReturnType<typeof run>,
     loads: number,
     accepted: boolean = true,
-  ): void => {
-    try {
+  ): void =>
+    ledger.row(name, () =>
       assert.deepEqual(actual, {
         accepted: accepted
           ? { inputs: `captured ${loads}`, selection: loads }
           : undefined,
         loads,
-      });
-    } catch (error) {
-      failures.push(`${name}: ${(error as Error).message}`);
-    }
-  };
+      }),
+    );
 
   // 1 to 3.
   for (const [index, { loads, move, name }] of rows.entries()) {
@@ -266,5 +264,5 @@ export async function test_ttscserver_loads_a_standing_selection_once(): Promise
     }),
     3,
   );
-  assert.equal(failures.length, 0, failures.join("\n"));
+  ledger.throwIfFailed("selections were loaded a wrong number of times");
 }

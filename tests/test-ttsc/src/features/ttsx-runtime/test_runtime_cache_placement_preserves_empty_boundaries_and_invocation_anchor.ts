@@ -5,6 +5,7 @@ import path from "node:path";
 import { resolveCacheDir } from "../../../../../packages/ttsc/src/launcher/internal/resolveCacheDir";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { assertNoAncestorWorkspace } from "../../internal/assertNoAncestorWorkspace";
 
@@ -40,17 +41,10 @@ export function test_runtime_cache_placement_preserves_empty_boundaries_and_invo
   const nested = path.join(root, "test");
   const driver = path.join(root, "driver");
   assertNoAncestorWorkspace(root);
-  const failures: Error[] = [];
-  const check = (name: string, action: () => void): void => {
-    try {
-      action();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   const outerCache = path.join(root, "node_modules", ".cache", "ttsc");
   const nestedCache = path.join(nested, "node_modules", ".cache", "ttsc");
-  check("invocation-relative cache", () => {
+  ledger.row("invocation-relative cache", () => {
     assert.equal(resolveCacheDir(nested), undefined);
     assert.equal(resolveCacheDir(nested, ""), undefined);
     assert.equal(
@@ -63,7 +57,7 @@ export function test_runtime_cache_placement_preserves_empty_boundaries_and_invo
     );
     assert.equal(resolveCacheDir(driver, outerCache), outerCache);
   });
-  check("nested config does not create an installation", () => {
+  ledger.row("nested config does not create an installation", () => {
     assert.equal(
       resolveSourceBuildCachePaths(nested, undefined, {}).root,
       outerCache,
@@ -71,26 +65,26 @@ export function test_runtime_cache_placement_preserves_empty_boundaries_and_invo
     assert.equal(fs.existsSync(path.join(nested, "node_modules")), false);
   });
   fs.mkdirSync(path.join(nested, "node_modules"));
-  check("empty nearer installation", () => {
+  ledger.row("empty nearer installation", () => {
     assert.equal(
       resolveSourceBuildCachePaths(nested, undefined, {}).root,
       nestedCache,
     );
   });
   fs.mkdirSync(nestedCache, { recursive: true });
-  check("publish nearer installation marker", () => {
+  ledger.row("publish nearer installation marker", () => {
     assert.equal(
       SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(nestedCache),
       nestedCache,
     );
   });
-  check("marked nearer installation", () => {
+  ledger.row("marked nearer installation", () => {
     assert.equal(
       resolveSourceBuildCachePaths(nested, undefined, {}).root,
       nestedCache,
     );
   });
-  check("explicit and environment precedence", () => {
+  ledger.row("explicit and environment precedence", () => {
     assert.equal(
       resolveSourceBuildCachePaths(nested, undefined, {
         TTSC_CACHE_DIR: "environment",
@@ -104,6 +98,5 @@ export function test_runtime_cache_placement_preserves_empty_boundaries_and_invo
       path.join(nested, "explicit"),
     );
   });
-  if (failures.length)
-    throw new AggregateError(failures, "runtime cache placement failed");
+  ledger.throwIfFailed("runtime cache placement failed");
 }

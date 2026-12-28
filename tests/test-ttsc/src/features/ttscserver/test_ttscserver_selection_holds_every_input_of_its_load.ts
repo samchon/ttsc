@@ -7,6 +7,7 @@ import { captureLSPPluginSelectionInputs } from "../../../../../packages/ttsc/sr
 import { DiscoveryManifestProjection } from "../../../../../packages/ttsc/src/plugin/internal/load/DiscoveryManifestProjection";
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 type Loaded = Parameters<typeof captureLSPPluginSelectionInputs>[0];
@@ -66,14 +67,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
   const plain = (value: unknown): unknown =>
     value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 
-  const failures: string[] = [];
-  const verify = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (error) {
-      failures.push(`${name}: ${(error as Error).message}`);
-    }
-  };
+  const ledger = new TestFailureLedger();
 
   // 1 to 3.
   write("package main\n", "source", "main.go");
@@ -97,7 +91,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
     [at("source", "empty")]: {},
     [at("source", "rules")]: { "rule.go": digest("package rules\n") },
   };
-  verify("sources", () => {
+  ledger.row("sources", () => {
     const asked: unknown[] = [];
     const captured = capture(
       { pluginSources, project: { root: at("app") } },
@@ -123,7 +117,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
     );
   });
   for (const moved of Object.keys(pluginSources))
-    verify(`moved source ${path.basename(moved)}`, () =>
+    ledger.row(`moved source ${path.basename(moved)}`, () =>
       assert.equal(
         capture({ pluginSources }, (directory) => directory !== moved),
         undefined,
@@ -132,7 +126,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
 
   const kept = write("kept\n", "app", "kept.json");
   const deferred = write("deferred\n", "app", "deferred.json");
-  verify("deferred input", () =>
+  ledger.row("deferred input", () =>
     assert.deepEqual(
       plain(
         capture({
@@ -144,7 +138,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
       { [at("app")]: { "kept.json": digest("kept\n") } },
     ),
   );
-  verify("the same input not deferred", () =>
+  ledger.row("the same input not deferred", () =>
     assert.equal(
       capture({
         hostInputHashes: { [deferred]: "another state" },
@@ -167,24 +161,24 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
       [candidate]: createHash("sha256").update(marker).digest("hex"),
     },
   };
-  verify("unchanged directory", () => assert.ok(capture(directoryProof)));
+  ledger.row("unchanged directory", () => assert.ok(capture(directoryProof)));
   fs.rmdirSync(candidate);
   fs.writeFileSync(candidate, marker);
-  verify("directory proof matched a regular file", () =>
+  ledger.row("directory proof matched a regular file", () =>
     assert.equal(capture(directoryProof), undefined),
   );
-  verify("omitted proof keeps a file watch", () =>
+  ledger.row("omitted proof keeps a file watch", () =>
     assert.deepEqual(plain(capture(observed)?.descriptorFiles), {
       [root]: { candidate: digest(marker) },
     }),
   );
-  verify("missing file proof", () =>
+  ledger.row("missing file proof", () =>
     assert.equal(
       capture({ ...observed, hostInputHashes: { [candidate]: null } }),
       undefined,
     ),
   );
-  verify("omitted hash still checks the target", () =>
+  ledger.row("omitted hash still checks the target", () =>
     assert.equal(
       capture({ ...observed, hostInputRealpaths: { [candidate]: kept } }),
       undefined,
@@ -219,7 +213,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
       ["a dependency", manifest("2", "ttsc"), false],
       ["all of it", undefined, false],
     ] as const)
-      verify(`${name} manifest, ${edit} changed`, () => {
+      ledger.row(`${name} manifest, ${edit} changed`, () => {
         if (text === undefined) fs.rmSync(target);
         else fs.writeFileSync(target, text);
         assert.deepEqual(
@@ -290,11 +284,11 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
   const held = capture({
     workspaceInputs: PluginBuildEnvironmentWitness.watchInputs([witness], root),
   })?.workspaceFiles;
-  verify("external inputs", () =>
+  ledger.row("external inputs", () =>
     assert.equal(held?.length, Object.keys(entries).length),
   );
   for (const [name, expected] of Object.entries(entries))
-    verify(`external input: ${name}`, () => {
+    ledger.row(`external input: ${name}`, () => {
       const { kind, path: location } = expected as {
         kind: string;
         path: string;
@@ -324,13 +318,13 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
     size: "5",
   };
   for (const loaded of present)
-    verify("a file whose bytes were read", () =>
+    ledger.row("a file whose bytes were read", () =>
       assert.deepEqual(capture(loaded)?.workspaceFiles, [row]),
     );
   fs.rmSync(tool);
   for (const loaded of present)
-    verify("a file that went after its bytes were read", () =>
+    ledger.row("a file that went after its bytes were read", () =>
       assert.equal(capture(loaded), undefined),
     );
-  assert.equal(failures.length, 0, failures.join("\n"));
+  ledger.throwIfFailed("a selection misjudged the inputs of its load");
 }

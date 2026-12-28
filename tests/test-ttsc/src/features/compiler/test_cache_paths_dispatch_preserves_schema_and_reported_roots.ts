@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { runTtsc } from "../../../../../packages/ttsc/src/launcher/internal/runTtsc";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies cache command parsing and reporting through its source dispatcher.
@@ -30,14 +31,9 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
   );
   let stdout = "";
   let stderr = "";
-  const failures: Error[] = [];
-  const check = (argv: readonly string[], action: () => void): void => {
-    try {
-      action();
-    } catch (cause) {
-      failures.push(new Error(argv.join(" "), { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
+  const check = (argv: readonly string[], action: () => void): void =>
+    ledger.row(argv.join(" "), action);
   const environment: NodeJS.ProcessEnv = {};
   const host = {
     environment,
@@ -172,6 +168,5 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
       retryDelay: 100,
     });
   }
-  if (failures.length)
-    throw new AggregateError(failures, "cache dispatcher source cases failed");
+  ledger.throwIfFailed("cache dispatcher source cases failed");
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { TtscCompiler } from "../../../../../packages/ttsc/src/TtscCompiler";
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { cleanCompilerCaches } from "../../../../../packages/ttsc/src/internal/cleanCompilerCaches";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -98,15 +99,12 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
       ),
     );
   };
-  const failures: Error[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
+  const ledger = new TestFailureLedger();
+  const check = (name: string, run: () => void): void =>
+    ledger.row(name, () => {
       seed();
       run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+    });
   const requireRemoved = (
     removed: readonly string[],
     expected: readonly string[],
@@ -282,6 +280,5 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
     assert.equal(fs.existsSync(kept), true);
     assert.deepEqual(clean(), [kept]);
   });
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Clean selected other caches");
+  ledger.throwIfFailed("Clean selected other caches");
 }

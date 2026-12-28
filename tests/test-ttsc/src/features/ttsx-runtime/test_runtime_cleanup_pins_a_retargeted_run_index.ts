@@ -7,6 +7,7 @@ import { resolveSafeCacheCleanupTargets } from "../../../../../packages/ttsc/src
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { claimRuntimeProjectDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/claimRuntimeProjectDirectory";
 import { resolveRuntimeCleanTargets } from "../../../../../packages/ttsc/src/launcher/internal/runtime/resolveRuntimeCleanTargets";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -39,15 +40,8 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
   const deadPid = ABSENT_PID;
   assert.throws(() => process.kill(deadPid, 0), { code: "ESRCH" });
   process.kill(process.pid, 0);
-  const failures: Error[] = [];
-  const check = (name: string, verify: () => void): void => {
-    try {
-      verify();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
-  check("default clean retarget scenario", () => {
+  const ledger = new TestFailureLedger();
+  ledger.row("default clean retarget scenario", () => {
     fs.mkdirSync(project);
     fs.mkdirSync(path.dirname(runs), { recursive: true });
     recordOwner(path.join(original, "stale"), deadPid);
@@ -57,7 +51,7 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
     fs.symlinkSync(original, runs, linkKind());
 
     const plan = resolveRuntimeCleanTargets(cache);
-    check("live sibling retained", () => {
+    ledger.row("live sibling retained", () => {
       assert.equal(plan.kept.length, 1);
       assert.deepEqual(plan.kept, [
         path.join(fs.realpathSync.native(original), "live"),
@@ -69,7 +63,7 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
     const plannedCorrectly = safe.some(
       (target) => target.path === originalTarget,
     );
-    check("physical cleanup target preserved", () =>
+    ledger.row("physical cleanup target preserved", () =>
       assert.equal(
         plannedCorrectly,
         true,
@@ -78,7 +72,7 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
     );
   });
 
-  check("sweep after-enumeration retarget scenario", () => {
+  ledger.row("sweep after-enumeration retarget scenario", () => {
     const sweepAlias = path.join(root, "sweep-alias");
     const sweepOriginal = path.join(root, "sweep-original");
     const sweepVictim = path.join(root, "sweep-victim");
@@ -92,13 +86,13 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
       replaceLink(sweepAlias, sweepVictim);
       fs.rmSync(directory, { recursive: true });
     });
-    check("after-enumeration retarget exercised", () =>
+    ledger.row("after-enumeration retarget exercised", () =>
       assert.equal(switched, true, "the sweep retarget was not exercised"),
     );
-    check("original abandoned run removed", () =>
+    ledger.row("original abandoned run removed", () =>
       assert.equal(fs.existsSync(path.join(sweepOriginal, "stale")), false),
     );
-    check("same-named victim bytes preserved", () =>
+    ledger.row("same-named victim bytes preserved", () =>
       assert.equal(
         fs.readFileSync(path.join(sweepVictim, "stale", "keep.txt"), "utf8"),
         "victim",
@@ -106,7 +100,7 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
     );
   });
 
-  check("claim through a linked index", () => {
+  ledger.row("claim through a linked index", () => {
     const runtime = path.join(fs.realpathSync.native(root), "claims");
     const index = path.join(runtime, "project");
     const target = path.join(runtime, "claim-original");
@@ -141,11 +135,7 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
       true,
     );
   });
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "runtime index retarget assertions failed",
-    );
+  ledger.throwIfFailed("runtime index retarget assertions failed");
 }
 
 function recordOwner(directory: string, pid: number): void {

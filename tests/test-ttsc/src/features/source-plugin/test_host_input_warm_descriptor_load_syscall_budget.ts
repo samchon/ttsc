@@ -9,6 +9,7 @@ import { HostInputObservationPhase } from "../../../../../packages/ttsc/src/plug
 import { PluginDescriptorEvaluationCache } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginDescriptorEvaluationCache";
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
 import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInputPaths";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 const PROBE_EXTENSIONS = [
   ".ts",
@@ -210,20 +211,18 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
   const root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-warm-descriptor-syscalls-")),
   );
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   const links: string[] = [];
   const check = (
     name: string,
     operation: (refusesLinks: boolean, home: string) => void,
   ): void => {
     for (const [index, lane] of LANES.entries())
-      try {
+      ledger.row(`${name} (${lane.name})`, () => {
         const home = path.join(root, `lane${index}`);
         fs.mkdirSync(home, { recursive: true });
         operation(lane.refusesLinks, home);
-      } catch (cause) {
-        failures.push(new Error(`${name} (${lane.name})`, { cause }));
-      }
+      });
   };
   const digest = (bytes: string): string =>
     crypto.createHash("sha256").update(bytes).digest("hex");
@@ -231,7 +230,7 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
   const lanePhase = (refusesLinks: boolean) =>
     HostInputObservationPhase.create(laneOperations(refusesLinks));
 
-  try {
+  ledger.row("fixture setup", () => {
     const dist = path.join(root, "dist");
     const sub = path.join(dist, "sub");
     fs.mkdirSync(sub, { recursive: true });
@@ -890,17 +889,9 @@ export function test_host_input_warm_descriptor_load_syscall_budget(): void {
         );
       },
     );
-  } catch (cause) {
-    failures.push(new Error("fixture setup", { cause }));
-  } finally {
-    for (const link of links) fs.unlinkSync(link);
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  });
+  for (const link of links) fs.unlinkSync(link);
+  fs.rmSync(root, { recursive: true, force: true });
 
-  if (failures.length !== 0) {
-    throw new AggregateError(
-      failures,
-      "warm descriptor load syscall budget checks failed",
-    );
-  }
+  ledger.throwIfFailed("warm descriptor load syscall budget checks failed");
 }

@@ -12,6 +12,7 @@ import { collectProjectHostInputs } from "../../../../../packages/ttsc/src/plugi
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
 import { realpathHostInput } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInput";
 import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInputPaths";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies host-input and nearest-manifest observations avoid redundant calls
@@ -53,16 +54,9 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
     fs.writeFileSync(fileB, "bravo\n");
     fs.symlinkSync(fileA, link, "file");
 
-    const failures: unknown[] = [];
-    const verify = (name: string, run: () => void): void => {
-      try {
-        run();
-      } catch (cause) {
-        failures.push(new Error(name, { cause }));
-      }
-    };
+    const ledger = new TestFailureLedger();
 
-    verify(
+    ledger.row(
       "realpathHostInputPaths deduplicates duplicates and a shared phase",
       () => {
         const absent = path.join(root, "absent.txt");
@@ -131,7 +125,7 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
       },
     );
 
-    verify(
+    ledger.row(
       "hashHostInputPaths deduplicates duplicates and a shared phase",
       () => {
         const seen: string[] = [];
@@ -160,7 +154,7 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
       },
     );
 
-    verify("findNearestPackageJson probes each ancestor once", () => {
+    ledger.row("findNearestPackageJson probes each ancestor once", () => {
       const pkgRoot = path.join(root, "pkg");
       const nested = path.join(pkgRoot, "a", "b", "c");
       fs.mkdirSync(nested, { recursive: true });
@@ -190,7 +184,7 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
       );
     });
 
-    verify(
+    ledger.row(
       "resolvePluginEntries reuses bracketed discovery manifests and re-resolves without them",
       () => {
         const proj = path.join(root, "proj");
@@ -299,85 +293,86 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
       },
     );
 
-    verify("every manifest that could redirect discovery is an input", () => {
-      const workspace = path.join(root, "workspace");
-      const app = path.join(workspace, "packages", "app");
-      const manifest = (directory: string, name?: string): string =>
-        path.join(
-          directory,
-          ...(name === undefined ? [] : ["node_modules", name]),
-          "package.json",
+    ledger.row(
+      "every manifest that could redirect discovery is an input",
+      () => {
+        const workspace = path.join(root, "workspace");
+        const app = path.join(workspace, "packages", "app");
+        const manifest = (directory: string, name?: string): string =>
+          path.join(
+            directory,
+            ...(name === undefined ? [] : ["node_modules", name]),
+            "package.json",
+          );
+        const write = (file: string, value: object): void => {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, JSON.stringify(value));
+        };
+        const config = path.join(app, "tsconfig.json");
+        write(config, {});
+        write(manifest(workspace), {
+          dependencies: { near: "1.0.0", events: "1.0.0", "./beside": "1.0.0" },
+          devDependencies: { far: "1.0.0", gone: "1.0.0", near: "2.0.0" },
+        });
+        write(manifest(workspace, "near"), { name: "near" });
+        write(manifest(root, "far"), { name: "far" });
+        const project = readProjectConfig({ tsconfig: config });
+        const discovered: Parameters<typeof collectProjectHostInputs>[3] = {
+          dependencyManifests: new Map(),
+        };
+        const inputs = collectProjectHostInputs(
+          project,
+          true,
+          undefined,
+          discovered,
         );
-      const write = (file: string, value: object): void => {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, JSON.stringify(value));
-      };
-      const config = path.join(app, "tsconfig.json");
-      write(config, {});
-      write(manifest(workspace), {
-        dependencies: { near: "1.0.0", events: "1.0.0", "./beside": "1.0.0" },
-        devDependencies: { far: "1.0.0", gone: "1.0.0", near: "2.0.0" },
-      });
-      write(manifest(workspace, "near"), { name: "near" });
-      write(manifest(root, "far"), { name: "far" });
-      const project = readProjectConfig({ tsconfig: config });
-      const discovered: Parameters<typeof collectProjectHostInputs>[3] = {
-        dependencyManifests: new Map(),
-      };
-      const inputs = collectProjectHostInputs(
-        project,
-        true,
-        undefined,
-        discovered,
-      );
-      assert.deepEqual(inputs, [...new Set(inputs)].sort());
-      assert.deepEqual(
-        inputs.filter(
-          (file) =>
-            file.startsWith(root + path.sep) &&
-            path.basename(file) === "package.json",
-        ),
-        [
-          manifest(app),
-          manifest(path.dirname(app)),
-          manifest(workspace),
-          manifest(workspace, "near"),
-          manifest(workspace, "far"),
-          manifest(root, "far"),
-          // Named like a builtin of Node, and searched for all the same.
-          manifest(workspace, "events"),
-          manifest(root, "events"),
-          // Relative, so Node resolves it from the manifest alone.
-          manifest(path.join(workspace, "beside")),
-          manifest(workspace, "gone"),
-          manifest(root, "gone"),
-        ].sort(),
-      );
-      assert.ok(inputs.includes(config));
-      assert.deepEqual(discovered, {
-        dependencyManifests: new Map<string, string | undefined>([
-          ["near", manifest(workspace, "near")],
-          ["events", undefined],
-          ["./beside", undefined],
-          ["far", manifest(root, "far")],
-          ["gone", undefined],
-        ]),
-        projectManifest: JSON.parse(
-          fs.readFileSync(manifest(workspace), "utf8"),
-        ),
-        projectManifestInput: manifest(workspace),
-        projectPackageJson: manifest(workspace),
-      });
-      const configured = collectProjectHostInputs(project, false);
-      assert.ok(configured.includes(config));
-      assert.ok(!configured.includes(manifest(workspace)));
-    });
+        assert.deepEqual(inputs, [...new Set(inputs)].sort());
+        assert.deepEqual(
+          inputs.filter(
+            (file) =>
+              file.startsWith(root + path.sep) &&
+              path.basename(file) === "package.json",
+          ),
+          [
+            manifest(app),
+            manifest(path.dirname(app)),
+            manifest(workspace),
+            manifest(workspace, "near"),
+            manifest(workspace, "far"),
+            manifest(root, "far"),
+            // Named like a builtin of Node, and searched for all the same.
+            manifest(workspace, "events"),
+            manifest(root, "events"),
+            // Relative, so Node resolves it from the manifest alone.
+            manifest(path.join(workspace, "beside")),
+            manifest(workspace, "gone"),
+            manifest(root, "gone"),
+          ].sort(),
+        );
+        assert.ok(inputs.includes(config));
+        assert.deepEqual(discovered, {
+          dependencyManifests: new Map<string, string | undefined>([
+            ["near", manifest(workspace, "near")],
+            ["events", undefined],
+            ["./beside", undefined],
+            ["far", manifest(root, "far")],
+            ["gone", undefined],
+          ]),
+          projectManifest: JSON.parse(
+            fs.readFileSync(manifest(workspace), "utf8"),
+          ),
+          projectManifestInput: manifest(workspace),
+          projectPackageJson: manifest(workspace),
+        });
+        const configured = collectProjectHostInputs(project, false);
+        assert.ok(configured.includes(config));
+        assert.ok(!configured.includes(manifest(workspace)));
+      },
+    );
 
-    if (failures.length !== 0)
-      throw new AggregateError(
-        failures,
-        "host input and manifest observation deduplication failed",
-      );
+    ledger.throwIfFailed(
+      "host input and manifest observation deduplication failed",
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

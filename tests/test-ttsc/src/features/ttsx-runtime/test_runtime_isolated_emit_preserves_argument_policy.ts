@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { RuntimeIsolatedEmit } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeIsolatedEmit";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies isolated emit arguments preserve format, purpose and path tokens.
@@ -21,20 +22,13 @@ import { RuntimeIsolatedEmit } from "../../../../../packages/ttsc/src/launcher/i
 export function test_runtime_isolated_emit_preserves_argument_policy(): void {
   const input = "/owned inputs/requested source.tsx";
   const output = "/owned outputs/private emit";
-  const failures: Error[] = [];
-  const check = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   for (const [format, module] of [
     ["commonjs", "commonjs"],
     ["module", "esnext"],
   ] as const) {
     for (const purpose of ["execution", "export-scan"] as const) {
-      check(`${format}/${purpose}`, () => {
+      ledger.row(`${format}/${purpose}`, () => {
         const expected = [
           input,
           "--module",
@@ -70,12 +64,11 @@ export function test_runtime_isolated_emit_preserves_argument_policy(): void {
       });
     }
   }
-  check("base-policy-discriminator", () =>
+  ledger.row("base-policy-discriminator", () =>
     assert.equal(
       RuntimeIsolatedEmit.policyKey(),
       "--ignoreConfig\0--target\0es2022\0--jsx\0react-jsx\0--noCheck\0--skipLibCheck\0--noResolve\0--isolatedModules",
     ),
   );
-  if (failures.length)
-    throw new AggregateError(failures, "isolated emit argument policy failed");
+  ledger.throwIfFailed("isolated emit argument policy failed");
 }

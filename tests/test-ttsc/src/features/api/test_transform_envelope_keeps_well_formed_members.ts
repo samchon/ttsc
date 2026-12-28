@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { parseNativeTransformOutput } from "../../../../../packages/ttsc/src/compiler/internal/parseNativeTransformOutput";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { NativeTransformEnvelopeFixture } from "../../internal/NativeTransformEnvelopeFixture";
 
 /**
@@ -23,19 +24,12 @@ import { NativeTransformEnvelopeFixture } from "../../internal/NativeTransformEn
  * @evidence contracts/testing.md#execution-ownership A unit over in-memory JSON; it reads no file and starts no compiler, producer or product host. Malformed fields that must fail belong to test_transform_envelope_refuses_unusable_fields.
  */
 export function test_transform_envelope_keeps_well_formed_members(): void {
-  const failures: Error[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   const decode = (envelope: object) =>
     parseNativeTransformOutput(JSON.stringify(envelope), "");
   const digest = "a".repeat(64);
 
-  check("a valid envelope keeps every field", () => {
+  ledger.row("a valid envelope keeps every field", () => {
     assert.deepEqual(decode(NativeTransformEnvelopeFixture.valid), {
       dependencies: { "src/main.ts": ["src/consulted.d.ts"] },
       dependenciesComplete: ["src/main.ts"],
@@ -51,7 +45,7 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
       volatile: ["src/volatile.ts"],
     });
   });
-  check("resolution candidates keep their importer and order", () => {
+  ledger.row("resolution candidates keep their importer and order", () => {
     assert.deepEqual(
       decode(NativeTransformEnvelopeFixture.resolutionCandidates).graph,
       {
@@ -62,7 +56,7 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
       },
     );
   });
-  check("malformed advisory members leave their valid neighbors", () => {
+  ledger.row("malformed advisory members leave their valid neighbors", () => {
     assert.deepEqual(decode(NativeTransformEnvelopeFixture.malformedAdvisory), {
       dependenciesComplete: ["src/main.ts"],
       diagnostics: [],
@@ -106,15 +100,18 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
     "invalid",
     { "src/main.ts": [42, null] },
   ])
-    check(`dependencies ${JSON.stringify(dependencies)} are absent`, () => {
-      assert.deepEqual(decode({ typescript: {}, dependencies }), {
-        dependenciesIncomplete: true,
-        diagnostics: [],
-        typescript: {},
-      });
-    });
+    ledger.row(
+      `dependencies ${JSON.stringify(dependencies)} are absent`,
+      () => {
+        assert.deepEqual(decode({ typescript: {}, dependencies }), {
+          dependenciesIncomplete: true,
+          diagnostics: [],
+          typescript: {},
+        });
+      },
+    );
 
-  check("a source map survives only in the version 3 grammar", () => {
+  ledger.row("a source map survives only in the version 3 grammar", () => {
     const map = { version: 3, names: [], sources: ["a.ts"], mappings: "AAAA" };
     const kept = {
       minimal: map,
@@ -136,7 +133,7 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
     );
     assert.deepEqual(decode({ typescript, sourceMaps }).sourceMaps, kept);
   });
-  check("host witnesses keep absolute paths and exact digests", () => {
+  ledger.row("host witnesses keep absolute paths and exact digests", () => {
     const [first, second, third] = ["first", "second", "third"].map((name) =>
       path.resolve(name),
     ) as [string, string, string];
@@ -218,12 +215,12 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
         ] as const,
     ),
   ])
-    check(`${section} keeps reserved source names as own data`, () => {
+    ledger.row(`${section} keeps reserved source names as own data`, () => {
       assert.deepEqual(Object.keys(actual ?? {}), keys);
       assert.deepEqual(actual, expected);
       assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
     });
-  check("a refused observation keeps a reserved source name", () => {
+  ledger.row("a refused observation keeps a reserved source name", () => {
     const refused = decode({
       typescript: {},
       graph: {
@@ -352,10 +349,10 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
       },
     },
   }).graph;
-  check("compatible observations survive unchanged", () => {
+  ledger.row("compatible observations survive unchanged", () => {
     assert.deepEqual(observed?.inputObservations, compatible);
   });
-  check("impossible and malformed observations are failed proofs", () => {
+  ledger.row("impossible and malformed observations are failed proofs", () => {
     assert.deepEqual(
       observed?.inputProofFailures,
       Object.fromEntries([
@@ -370,6 +367,5 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
       ]),
     );
   });
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Transform envelope members were lost");
+  ledger.throwIfFailed("Transform envelope members were lost");
 }

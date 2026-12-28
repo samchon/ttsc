@@ -4,6 +4,7 @@ import path from "node:path";
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import { readEffectiveCompilerOptions } from "../../../../../packages/ttsc/src/compiler/internal/readEffectiveCompilerOptions";
 import { runtimeCompilerArgs } from "../../../../../packages/ttsc/src/launcher/internal/runtimeCompilerArgs";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -221,14 +222,7 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
   ]) {
     assert.deepEqual(runtimeCompilerArgs(project, flags), [...flags, ...tail]);
   }
-  const failures: Error[] = [];
-  const check = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (error) {
-      failures.push(new Error(name, { cause: error }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   // Visible-token counterparts do not supply a native response-file oracle.
   const responseSuffix = [
     "--target",
@@ -242,7 +236,7 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
     ["ESNext", ["--target", "es2019", "--target", "esnext"], responseSuffix],
     ["ESNext", ["--target", "esnext", "--target", "es2019"], []],
   ] as [string, string[], string[]][]) {
-    check("visible-response-counterpart/" + args.join(" "), () => {
+    ledger.row("visible-response-counterpart/" + args.join(" "), () => {
       project.compilerOptions = {
         plugins: [],
         target,
@@ -264,7 +258,7 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
       assert.equal(JSON.stringify(project.compilerOptions), optionsBefore);
     });
   }
-  check("explicit-esnext-library-and-module", () => {
+  ledger.row("explicit-esnext-library-and-module", () => {
     project.compilerOptions = {
       plugins: [],
       target: "ESNext",
@@ -284,7 +278,7 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
   // the actual compiler and module consumer, which this unit does not invoke.
   for (const importHelpers of [false, true]) {
     for (const rewriteRelativeImportExtensions of [false, true]) {
-      check(
+      ledger.row(
         `commonjs-emit-options/${importHelpers}/${rewriteRelativeImportExtensions}`,
         () => {
           project.compilerOptions = {
@@ -337,7 +331,7 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
     ["--incremental", "--tsBuildInfoFile", "state/run.tsbuildinfo"],
     ["--outFile", "bundle.js"],
   ])
-    check("forwarded-output/" + flags.join(" "), () => {
+    ledger.row("forwarded-output/" + flags.join(" "), () => {
       project.compilerOptions = {
         plugins: [],
         target: "ES2022",
@@ -366,7 +360,7 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
       },
     ],
   ] as const)
-    check("declared-runtime-emit/" + name, () => {
+    ledger.row("declared-runtime-emit/" + name, () => {
       project.compilerOptions = {
         plugins: [],
         target: "ES2022",
@@ -405,7 +399,7 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
       ["--isolatedDeclarations", "--declaration"],
     ],
   ] as const)
-    check("declarations-required/" + name, () => {
+    ledger.row("declarations-required/" + name, () => {
       project.compilerOptions = {
         plugins: [],
         target: "ES2022",
@@ -417,9 +411,5 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
         ...emitting,
       ]);
     });
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "runtime compiler policy counterparts failed",
-    );
+  ledger.throwIfFailed("runtime compiler policy counterparts failed");
 }

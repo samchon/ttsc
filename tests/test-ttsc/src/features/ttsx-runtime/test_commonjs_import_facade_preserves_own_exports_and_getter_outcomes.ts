@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { commonJsImportFacade } from "../../../../../packages/ttsc/src/launcher/internal/runtime/commonJsImportFacade";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies the import facade of a CommonJS module exposes what Node exposes.
@@ -25,14 +26,14 @@ import { commonJsImportFacade } from "../../../../../packages/ttsc/src/launcher/
  * @evidence contracts/testing.md#behavioral-verification Writes the actual returned commonJsImportFacade source as mjs and imports it natively. Observes own values, missing/inherited undefined bindings, getter counts and caught getter failure, explicit module.exports marker behavior, default identity and repeated import/cache behavior.
  * @evidence contracts/testing.md#independent-expectations Literal values and counters belong to authored CJS fixtures. Node22.15 translators.js requires own properties and tolerates throwing getters while reserving default; Node24.18 additionally reserves module.exports. Explicit false/true modes require the literal own marker versus default-object alias independently of generated source text.
  * @evidence contracts/testing.md#distinguishing-cases Duplicate own/getter names contrast with missing and inherited names; an inherited getter must remain unread and an own throwing getter must run once without abort. Marker false preserves an own module.exports value while marker true aliases the CJS default. With a null CJS value and a detected default name, the Node22 ordering performs an own-check and throws TypeError while the Node24 marker mode skips that name and retains null. Both ordinary generated modules share one CJS evaluation, repeat imports do not reevaluate, and later CJS value mutation leaves captured named bindings unchanged.
- * @evidence contracts/testing.md#execution-ownership This async source unit directly calls the builder and imports its returned ESM using ordinary file URLs, with private CJS/count/mjs fixtures and no child, Go build, product host, AST extraction or foreign patch. Fixture files are removed in finally; Node owns module-cache retention for this process. Caller-side static-name discovery and runtime marker detection are not exercised.
+ * @evidence contracts/testing.md#execution-ownership This async source unit directly calls the builder and imports its returned ESM using ordinary file URLs, with private CJS/count/mjs fixtures and no child, Go build, product host, AST extraction or foreign patch. Fixture files are removed after every row; Node owns module-cache retention for this process. Caller-side static-name discovery and runtime marker detection are not exercised.
  */
 export async function test_commonjs_import_facade_preserves_own_exports_and_getter_outcomes(): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-commonjs-facade-"));
   const countsFile = path.join(root, "counts.cjs");
   const filename = path.join(root, "module.cjs");
-  const failures: Error[] = [];
-  try {
+  const ledger = new TestFailureLedger();
+  await ledger.rowAsync("facade fixture or shared identity", async () => {
     fs.writeFileSync(
       countsFile,
       "module.exports = { evaluations: 0, good: 0, throwing: 0, inherited: 0 };\n",
@@ -88,7 +89,7 @@ module.exports = value;
     const originalNames = [...names];
     const namespaces: Record<string, unknown>[] = [];
     for (const [index, marker] of [false, true].entries()) {
-      try {
+      await ledger.rowAsync(`facade marker=${marker}`, async () => {
         const facadeFile = path.join(root, `facade-${marker}.mjs`);
         fs.writeFileSync(
           facadeFile,
@@ -134,9 +135,7 @@ module.exports = value;
           throwing: index + 1,
           inherited: 0,
         });
-      } catch (cause) {
-        failures.push(new Error(`facade marker=${marker}`, { cause }));
-      }
+      });
     }
     if (namespaces.length === 2) {
       assert.equal(namespaces[0]!.default, namespaces[1]!.default);
@@ -161,7 +160,7 @@ module.exports = value;
       'exports.default = "discarded";\nmodule.exports = null;\n',
     );
     for (const marker of [false, true]) {
-      try {
+      await ledger.rowAsync(`null facade marker=${marker}`, async () => {
         const facadeFile = path.join(root, `null-${marker}.mjs`);
         fs.writeFileSync(
           facadeFile,
@@ -182,22 +181,11 @@ module.exports = value;
             TypeError,
           );
         }
-      } catch (cause) {
-        failures.push(new Error(`null facade marker=${marker}`, { cause }));
-      }
+      });
     }
-  } catch (cause) {
-    failures.push(new Error("facade fixture or shared identity", { cause }));
-  } finally {
-    try {
-      fs.rmSync(root, { recursive: true, force: true });
-    } catch (cause) {
-      failures.push(new Error("facade fixture cleanup", { cause }));
-    }
-  }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "CommonJS facade namespace observations",
-    );
+  });
+  ledger.row("facade fixture cleanup", () =>
+    fs.rmSync(root, { recursive: true, force: true }),
+  );
+  ledger.throwIfFailed("CommonJS facade namespace observations");
 }
