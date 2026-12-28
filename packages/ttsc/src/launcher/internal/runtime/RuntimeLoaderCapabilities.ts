@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { Worker, threadId } from "node:worker_threads";
+import { Worker, type WorkerOptions, threadId } from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
@@ -100,7 +100,7 @@ export namespace RuntimeLoaderCapabilities {
    * @evidence contracts/portability.md#os-neutral-implementation Node workers and pathToFileURL handle the native execution boundary without process shell commands or platform-specific loader guesses.
    * @evidence contracts/performance.md#efficient-algorithms Worker construction delegates native thread/startup work; one four-byte shared answer and a bounded Atomics wait coordinate this attempt. Repeated accessor calls read the helper-instance memo, including cached conservative negatives, without another worker.
    * @evidence contracts/performance.md#reuse-equivalent-work The running Node loader's require behavior is shared across imports, and by the kept answers across processes and threads; a conservative negative result after failure consistently selects the facade that supplies ordinary require.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One worker belongs to initialization and receives terminate in finally; one boolean remains afterwards. The synchronous accessor does not await termination, so completion of teardown is not independently bounded here. Opt-in observations distinguish its actual creation, termination request returning a Promise, and exit event under one probe id. No await, rejection handler or error listener changes the existing termination/unhandled-error behavior. Exit reports this worker lifecycle only and cannot establish an OS executable-lock owner.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One worker belongs to initialization and receives terminate in finally; one boolean remains afterwards. The synchronous accessor does not await termination, so completion of teardown is not independently bounded here. Opt-in observations distinguish its actual creation, termination request returning a Promise, and exit event under one probe id. An error of the worker is heard and leaves the program running. Exit reports this worker lifecycle only and cannot establish an OS executable-lock owner.
    */
   export function hookedCommonJsImportKeepsRequire(
     answers?: () => IAnswers | undefined,
@@ -108,7 +108,7 @@ export namespace RuntimeLoaderCapabilities {
     hookedCommonJsRequire ??= recall(
       answers,
       () => identity(process),
-      probeHookedCommonJsRequire,
+      () => probeHookedCommonJsRequire(),
     );
     return hookedCommonJsRequire;
   }
@@ -270,12 +270,35 @@ export namespace RuntimeLoaderCapabilities {
    * behavior this probe asks about. The import runs in a worker thread with
    * hooks of its own that answer only the probe's two virtual modules, while
    * this thread waits for its answer.
+   *
+   * The worker runs the preloads of the program, because a loader hook of one
+   * can change the answer (samchon/ttsc#2724). One that throws in a worker ends
+   * the probe without an answer and leaves the program alone.
+   *
+   * @param start Starts the worker thread.
+   * @returns Whether `require` is kept, or undefined without an answer.
+   * @evidence contracts/common.md#principled-implementation The worker loads modules under the flags and preloads of this process, so it answers for this process.
+   * @evidence contracts/common.md#clear-and-simple-design The answer is one shared number, and each way to have none is undefined.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An error of the worker is no answer. It is not told as `false`, so nobody keeps it.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what runs in the worker, why the preloads do and what an error of one means.
+   * @evidence contracts/portability.md#os-neutral-implementation Threads and shared memory of Node behave the same on every system.
+   * @evidence contracts/performance.md#efficient-algorithms One thread start and one wait of at most ten seconds.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work `recall` owns the reuse.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The worker is ended after the answer or the wait.
    */
-  function probeHookedCommonJsRequire(): boolean | undefined {
+  export function probeHookedCommonJsRequire(
+    start: (
+      script: string,
+      options: WorkerOptions,
+    ) => Pick<Worker, "on" | "once" | "terminate" | "threadId"> = (
+      script,
+      options,
+    ) => new Worker(script, options),
+  ): boolean | undefined {
     const answer = new Int32Array(new SharedArrayBuffer(4));
-    let worker: Worker;
+    let worker: ReturnType<typeof start>;
     try {
-      worker = new Worker(HOOKED_COMMONJS_REQUIRE_PROBE, {
+      worker = start(HOOKED_COMMONJS_REQUIRE_PROBE, {
         eval: true,
         stderr: true,
         stdout: true,
@@ -284,6 +307,8 @@ export namespace RuntimeLoaderCapabilities {
     } catch {
       return undefined;
     }
+    // Node ends the program for an error that nobody hears.
+    worker.on("error", () => undefined);
     const workerThreadId = worker.threadId;
     const probeId = process.env.TTSC_E2E_TRACE
       ? String(++probeTraceOrdinal)
