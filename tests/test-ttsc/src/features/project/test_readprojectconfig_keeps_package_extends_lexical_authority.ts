@@ -14,13 +14,14 @@ import {
  * Verifies package config selection keeps the path Node used before realpath.
  *
  * 1. Resolve a package export using its native require condition.
- * 2. On Linux, retarget that export's file alias to a raw byte path.
+ * 2. On Linux, retarget that export's file alias to a raw byte path, before and
+ *    after a file has the text of that path (samchon/ttsc#3837).
  * 3. Require lossless qualification to refuse the alias under ordinary and
  *    hook-modified native conditions.
  *
  * @evidence contracts/testing.md#behavioral-verification Uses the normal project reader and Node package exports. Native require selects the declared condition and the lexical proof refuses the non-UTF-8 physical target before inherited options are read.
  * @evidence contracts/testing.md#independent-expectations The native byte target and its valid UTF-8 twin are separately authored. Explicit literals identify the intermediate export and valid result; a different fallback proves which condition selected the file.
- * @evidence contracts/testing.md#distinguishing-cases The ordinary export runs everywhere. Linux distinguishes a raw target from its equal-content UTF-8 twin, including when a supported local hook adds the selecting condition after the worker already ran. A resolver error supplied by a hook is preserved.
+ * @evidence contracts/testing.md#distinguishing-cases The ordinary export runs everywhere. Linux distinguishes a raw target without a twin, where Node throws, from one with an equal-content UTF-8 twin, including when a supported local hook adds the selecting condition after the worker already ran. A resolver error supplied by a hook is preserved, also one with the code of Node's failed lookup.
  * @evidence contracts/testing.md#execution-ownership The unit owns the package tree and all raw entries. The config reader owns its real Node resolver witness and no Go or compiler host runs.
  */
 export function test_readprojectconfig_keeps_package_extends_lexical_authority(): void {
@@ -66,17 +67,31 @@ export function test_readprojectconfig_keeps_package_extends_lexical_authority()
     );
     if (process.platform !== "linux") return;
 
-    fs.writeFileSync(twin, primary);
     fs.writeFileSync(raw, primary);
     fs.symlinkSync(raw, alias);
     fs.writeFileSync(tsconfig, '{"extends":"preset/raw-settings","files":[]}');
     assert.equal(fs.readFileSync(alias, "utf8"), primary);
-    assert.throws(() => readProjectConfig({ cwd: root, tsconfig }), {
+    const refusal = {
       message: `ttsc: extended config has no UTF-8 physical path: ${alias}`,
-    });
+    };
+    // Node keeps what it found, so the lookup without a twin comes first.
+    assert.equal(fs.existsSync(twin), false);
+    assert.throws(() => readProjectConfig({ cwd: root, tsconfig }), refusal);
+    assert.throws(
+      () =>
+        resolveNativePackagePath(
+          createRequire(tsconfig),
+          tsconfig,
+          "preset/raw-settings",
+          "extended config",
+        ),
+      refusal,
+    );
+    fs.writeFileSync(twin, primary);
+    assert.throws(() => readProjectConfig({ cwd: root, tsconfig }), refusal);
     if (!RuntimeLoaderCapabilities.requireResolveConsultsHooks()) return;
 
-    const callerError = new Error("caller resolver refused the selection");
+    let callerError = new Error("caller resolver refused the selection");
     const hooks = registerHooks({
       resolve(specifier, context, next) {
         if (specifier === "preset/raw-settings") throw callerError;
@@ -96,16 +111,26 @@ export function test_readprojectconfig_keeps_package_extends_lexical_authority()
       assert.throws(() => readProjectConfig({ cwd: root, tsconfig }), {
         message: `ttsc: extended config has no UTF-8 physical path: ${alias}`,
       });
-      assert.throws(
-        () =>
-          resolveNativePackagePath(
-            createRequire(tsconfig),
-            tsconfig,
-            "preset/raw-settings",
-            "extended config",
-          ),
-        (error) => error === callerError,
-      );
+      // The second one has the code of Node's own failed lookup.
+      for (const refused of [
+        callerError,
+        Object.assign(new Error("caller resolver found nothing"), {
+          code: "ENOENT",
+          path: alias,
+        }),
+      ]) {
+        callerError = refused;
+        assert.throws(
+          () =>
+            resolveNativePackagePath(
+              createRequire(tsconfig),
+              tsconfig,
+              "preset/raw-settings",
+              "extended config",
+            ),
+          (error) => error === refused,
+        );
+      }
     } finally {
       hooks.deregister();
     }
