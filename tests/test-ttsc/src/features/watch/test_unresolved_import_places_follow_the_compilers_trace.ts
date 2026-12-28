@@ -23,8 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Read an unresolved type reference directive beside a directory of its name:
  *    the directory counts only when it came after the run began, and never when
  *    the trace looked in it. A manifest changed 60 ms before the run was read
- *    as it is, and one changed during it was not. Read a missing extended
- *    config.
+ *    as it is, and one changed during it was not. An edit and a removal of the
+ *    former move it. Read a missing extended config.
  * 3. Require the declarations a JavaScript package lacks, unless its script is a
  *    member of the Program.
  * 4. Read the recorded errors of missing references, printed from the project's
@@ -166,13 +166,22 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     assert.equal(UnresolvedImportPlace.moved(read), !stands);
     assert.deepEqual(others, []);
   }
-  const [, standing] = unresolvedImportPlaces(
-    packaged,
-    at("project"),
-    changedAt + 60,
-  );
-  fs.rmSync(manifest);
-  assert.equal(UnresolvedImportPlace.moved(standing!), true, "it went");
+  for (const [name, change] of [
+    [
+      "an edit",
+      () => fs.writeFileSync(manifest, '{ "main": "index.ts" }\n', "utf8"),
+    ],
+    ["a removal", () => fs.rmSync(manifest)],
+  ] as const) {
+    const [, standing] = unresolvedImportPlaces(
+      packaged,
+      at("project"),
+      Date.now() + 5_000,
+    );
+    assert.equal(UnresolvedImportPlace.moved(standing!), false, name);
+    change();
+    assert.equal(UnresolvedImportPlace.moved(standing!), true, name);
+  }
   assert.deepEqual(
     unresolvedImportPlaces(
       ["error TS6053: File '../base/tsconfig.json' not found."],
