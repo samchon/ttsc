@@ -31,7 +31,7 @@ func Project(loader, config, folder string) string {
     "compilerOptions": map[string]any{
       "allowImportingTsExtensions":      true,
       "allowJs":                         true,
-      "jsx":                            "preserve",
+      "jsx":                             "preserve",
       "module":                          moduleOption(config),
       "moduleResolution":                "bundler",
       "noCheck":                         true,
