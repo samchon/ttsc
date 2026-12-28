@@ -1182,19 +1182,25 @@ export class WatchTopology {
     cause: "decision" | "watch" = "decision",
   ): void {
     if (this.missed !== "decision") this.missed = cause;
-    if (this.isNewLoss(`${location}\0${String(error)}`))
+    if (this.isNewLoss(`${location}\0${String(error)}`, reload))
       this.callbacks.onError(location, error, reload);
   }
 
   /**
-   * Whether a loss was not told yet while closed watches are tried again. No
-   * refresh began since it was told, so the former one still stands.
+   * Whether a loss was not told yet while closed watches are opened again. No
+   * refresh began since it was told, so the former one still stands, and its
+   * caller goes on reading everything. Told once more it would only repeat its
+   * line (samchon/ttsc#3803).
+   *
+   * @param reload Whether the loss reaches what selects the execution. The
+   *   former one does not cover that if it reached only sources.
    */
-  private isNewLoss(loss: string): boolean {
+  private isNewLoss(loss: string, reload = false): boolean {
     const { reopening } = this;
     if (reopening === undefined) return true;
-    if (reopening.tried && reopening.told.has(loss)) return false;
-    reopening.told.add(loss);
+    const told = reopening.told.get(loss);
+    if (told === true || told === reload) return false;
+    reopening.told.set(loss, reload);
     return true;
   }
 
@@ -3727,15 +3733,13 @@ export class WatchTopology {
     const reopening = (this.reopening ??= {
       delay: FIRST_REOPENING_MS,
       lanes: new Set(),
-      told: new Set(),
-      tried: false,
+      told: new Map<string, boolean>(),
       trying: false,
     });
     if (lane !== undefined) reopening.lanes.add(lane);
     if (reopening.trying) return;
     reopening.cancel ??= this.later(() => {
       reopening.cancel = undefined;
-      reopening.tried = true;
       reopening.trying = true;
       // A look that failed says nothing about what is open.
       if (this.attempt(() => this.reopenClosed(reopening)) === false) {
@@ -8092,10 +8096,11 @@ type Reopening = {
   delay: number;
   /** The lanes that tell by a flag of their own whether everything is open. */
   lanes: Set<"plugin" | PendingNotification["lane"]>;
-  /** The locations and errors that were told since the last refresh began. */
-  told: Set<string>;
-  /** Whether an attempt was made, so a failure can be a repeated one. */
-  tried: boolean;
+  /**
+   * The locations and errors that were told since the last refresh began, each
+   * with whether it was told as a loss of what selects the execution.
+   */
+  told: Map<string, boolean>;
   /** Whether one is under way, or what it asked for is. */
   trying: boolean;
 };
