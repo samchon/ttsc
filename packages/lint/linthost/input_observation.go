@@ -129,35 +129,11 @@ func (fs *inputObservationFS) DirectoryExists(path shimtspath.RootedDirectoryPat
   return exists
 }
 
-// GetAccessibleEntries copies the returned lists before retaining them so the
-// caller cannot mutate the witness. It does not add an unconsumed traversal.
-//
-// Beside the names it records which directories are links, as the driver does:
-// the compiler walks into a real directory and stops at a link to one it has
-// seen, so the same names can lead to other files. The links stay nil when the
-// adapter told nothing about them, and are empty when it knows there is none.
+// GetAccessibleEntries records the returned names and links in the form the
+// driver gives them. It does not add an unconsumed traversal.
 func (fs *inputObservationFS) GetAccessibleEntries(path shimtspath.RootedDirectoryPath) vfs.Entries {
   entries := fs.FS.GetAccessibleEntries(path)
-  var links []string
-  if entries.Symlinks != nil {
-    links = []string{}
-    if len(entries.Symlinks) != 0 {
-      for _, name := range entries.Directories {
-        if _, linked := entries.Symlinks[name]; linked {
-          links = append(links, name)
-        }
-      }
-    }
-  }
-  fs.observe(string(path), observedInput{
-    proof: transformInputObservation{
-      AccessibleEntries: &transformInputEntriesObservation{
-        Directories: append([]string{}, entries.Directories...),
-        Files:       append([]string{}, entries.Files...),
-      },
-      DirectoryLinks: links,
-    },
-  })
+  fs.observe(string(path), observedInput{proof: driver.ObserveListing(entries)})
   return entries
 }
 
