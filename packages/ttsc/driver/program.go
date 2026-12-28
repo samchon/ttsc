@@ -21,6 +21,7 @@ import (
   "github.com/microsoft/typescript-go/shim/tsoptions"
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/compilerproject"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
   "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
@@ -744,7 +745,7 @@ func projectionFS(inputs *inputledger.Ledger, preamble string) vfs.FS {
 // parses forwarded flags itself and merges them with their raw options.
 //
 // @evidence contracts/common.md#principled-implementation The native JSONC parser handles extends and merges compiler options; normalized absolute project paths meet the VFS input requirement.
-// @evidence contracts/common.md#clear-and-simple-design This public adapter delegates to the same private parser used by LoadProgram, with no second config-merge policy.
+// @evidence contracts/common.md#clear-and-simple-design This public adapter asks compilerproject, as LoadProgram does, and has no second rule for merging options.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Native parse diagnostics are returned instead of accepting a partial config or special-casing project files.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state JSONC support, path anchoring and the struct-overlay reset limitation under documentation-skill guidance.
 // @evidence contracts/portability.md#os-neutral-implementation tspath resolves the config against cwd; the supplied FS and host own native file access and case behavior.
@@ -756,40 +757,32 @@ func ParseTSConfig(fs vfs.FS, cwd, tsconfigPath string, host shimcompiler.Compil
   if err != nil {
     return nil, nil, err
   }
-  return parseTSConfig(fs, directory, tsconfigPath, host, cliOptions, nil)
-}
-
-// parseTSConfig is ParseTSConfig with the parsed forwarded command line, when
-// there is one, beside its merged options.
-//
-// TypeScript-Go's own command line hands the config merge both the parsed
-// CompilerOptions and the options the command line spelled out. The raw half
-// is what carries a reset: `--declarationDir null` leaves the parsed field at
-// its zero value, which the merge reads as "not given", so without it the
-// config's own location survives. ttsc forwards exactly these resets to keep a
-// private build's outputs in one directory (`isolatedTsgoOutputArgs`).
-func parseTSConfig(fs vfs.FS, directory tspath.RootedDirectoryPath, tsconfigPath string, host shimcompiler.CompilerHost, cliOptions *core.CompilerOptions, commandLine *tsoptions.ParsedCommandLine) (*tsoptions.ParsedCommandLine, []Diagnostic, error) {
-  if tsconfigPath == "" {
-    return nil, nil, fmt.Errorf("tsconfig not found: %s", string(directory))
+  config, err := requireConfig(fs, directory, tsconfigPath)
+  if err != nil {
+    return nil, nil, err
   }
-  resolved := tspath.ToRootedFilePath(tsconfigPath, directory)
-  if !fs.FileExists(resolved) {
-    return nil, nil, fmt.Errorf("tsconfig not found: %s", string(resolved))
+  var commandLine *tsoptions.ParsedCommandLine
+  if cliOptions != nil {
+    commandLine = tsoptions.NewParsedCommandLine(cliOptions, nil, nil, directory, vfs.CaseSensitivityOf(fs))
   }
-  if cliOptions == nil {
-    cliOptions = &core.CompilerOptions{}
-  }
-  parsed, diags := tsoptions.GetParsedCommandLineOfConfigFile(resolved, cliOptions, tsoptions.CommandLineRawOptions(commandLine), tsoptions.NewParseConfigHost(host.FS(), directory), nil)
-  allDiags := diags
-  if parsed != nil {
-    // Read failures are returned separately; recoverable JSON syntax errors
-    // belong to the parsed source before its option-conversion diagnostics.
-    allDiags = append(allDiags, parsed.GetConfigFileParsingDiagnostics()...)
-  }
-  if len(allDiags) > 0 {
-    return nil, convertDiagnostics(allDiags), nil
+  parsed, findings := compilerproject.Parse(host.FS(), config, compilerproject.Settings{CommandLine: commandLine})
+  if parsed == nil {
+    return nil, convertDiagnostics(findings), nil
   }
   return parsed, nil, nil
+}
+
+// requireConfig returns the rooted name of the config at path, or the error a
+// user reads who named none or one that does not exist.
+func requireConfig(fs vfs.FS, directory tspath.RootedDirectoryPath, path string) (tspath.RootedFilePath, error) {
+  if path == "" {
+    return "", fmt.Errorf("tsconfig not found: %s", string(directory))
+  }
+  config := tspath.ToRootedFilePath(path, directory)
+  if !fs.FileExists(config) {
+    return "", fmt.Errorf("tsconfig not found: %s", string(config))
+  }
+  return config, nil
 }
 
 // resolveTsgoArgs picks the forwarded tsgo argv for this load: the caller's
@@ -807,23 +800,6 @@ func resolveTsgoArgs(explicit []string) ([]string, error) {
     return explicit, nil
   }
   return TsgoArgsFromEnv()
-}
-
-// parseTsgoArgs runs forwarded tsgo CLI flags through TypeScript-Go's own
-// command-line parser, yielding the parsed command line whose options
-// parseTSConfig merges over the tsconfig. This is how a plugin build — which
-// constructs its Program in-process rather than shelling out to `tsgo` — still
-// honors flags like `ttsc --strict`. Returns (nil, nil) when there are no
-// forwarded flags.
-func parseTsgoArgs(args []string, host shimcompiler.CompilerHost, cwd tspath.RootedDirectoryPath) (*tsoptions.ParsedCommandLine, []Diagnostic) {
-  if len(args) == 0 {
-    return nil, nil
-  }
-  cli := tsoptions.ParseCommandLineAt(args, host.FS(), cwd)
-  if len(cli.Errors) > 0 {
-    return nil, convertDiagnostics(cli.Errors)
-  }
-  return cli, nil
 }
 
 // CreateProgramFromConfig builds a tsgo Program from the parsed config.
@@ -882,7 +858,8 @@ func createProgramFromConfig(parsed *tsoptions.ParsedCommandLine, host shimcompi
 // loadProgram skips this pin only for a one-shot no-emit batch check under
 // TTSC_BATCH=1 when not single-threaded: diagnostics may then run across the
 // compiler's checker pool, while emit paths that read per-file checkers and
-// resident sessions refuse a pooled Program.
+// resident sessions refuse a pooled Program. Only there does a `--checkers`
+// above one take effect. `--singleThreaded` always does, and rules out a pool.
 func forceSingleChecker(parsed *tsoptions.ParsedCommandLine) {
   options := parsed.ParsedConfig.CompilerOptions
   if options.SingleThreaded == core.TSTrue {
@@ -1031,9 +1008,9 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   if len(tsgoArgs) != 0 {
     fs.DirectoryExists(argumentDirectory)
   }
-  commandLine, cliDiags := parseTsgoArgs(tsgoArgs, host, argumentDirectory)
-  if len(cliDiags) > 0 {
-    return nil, cliDiags, nil
+  commandLine, findings := compilerproject.ParseArguments(tsgoArgs, host.FS(), argumentDirectory)
+  if len(findings) > 0 {
+    return nil, convertDiagnostics(findings), nil
   }
   // The arguments are parsed and the config is not, so these are the response
   // files alone.
@@ -1045,35 +1022,34 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
 
   // Config identity is explicit; argument conversion uses the original argv
   // base, while the Program and linked plugin state retain their selected cwd.
-  semanticConfig, err := semanticConfigFile(options.SemanticConfigPath)
+  semanticConfig, err := compilerproject.SemanticConfig(options.SemanticConfigPath)
+  if err != nil {
+    return nil, nil, fmt.Errorf("driver: semantic config path must be absolute: %w", err)
+  }
+  config, err := requireConfig(fs, directory, tsconfigPath)
   if err != nil {
     return nil, nil, err
-  }
-  parsed, diags, err := parseTSConfig(fs, directory, tsconfigPath, host, commandLine.CompilerOptions(), commandLine)
-  if err != nil {
-    return nil, nil, err
-  }
-  if len(diags) > 0 {
-    return nil, diags, nil
   }
   if semanticConfig != "" {
-    if parsed, diags, err = parseSemanticConfig(fs, directory, semanticConfig, host, parsed, commandLine); err != nil {
+    if _, err := requireConfig(fs, directory, string(semanticConfig)); err != nil {
       return nil, nil, err
     }
-    if len(diags) > 0 {
-      return nil, diags, nil
-    }
   }
-  if options.ForceNoEmit {
-    forceNoEmit(parsed)
-  }
-  if options.ForceEmit {
-    forceEmit(parsed)
+  settings := compilerproject.Settings{
+    CommandLine:    commandLine,
+    SemanticConfig: semanticConfig,
+    ForceNoEmit:    options.ForceNoEmit,
+    ForceEmit:      options.ForceEmit,
+    SingleThreaded: options.SingleThreaded,
+    Checkers:       options.Checkers,
   }
   if options.OutDir != "" {
-    overrideOutDir(directory, parsed, options.OutDir)
+    settings.OutDir = tspath.ToRootedDirectoryPath(options.OutDir, directory)
   }
-  applyThreadingOptions(parsed, options.SingleThreaded, options.Checkers)
+  parsed, findings := compilerproject.Parse(host.FS(), config, settings)
+  if parsed == nil {
+    return nil, convertDiagnostics(findings), nil
+  }
   compilerOpts := parsed.ParsedConfig.CompilerOptions
   pooled := allowBatch &&
     os.Getenv(shimcompiler.BatchEnv) == "1" &&
@@ -1199,56 +1175,6 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   return prog, nil, nil
 }
 
-// parseSemanticConfig makes the user-authored config the parsed project. A
-// generated wrapper extends it from a scratch directory to add a compiler
-// option overlay; TypeScript-Go anchors resolution, automatic type discovery
-// and the Program's current directory at the directory of the config file it
-// parsed, so the wrapper itself must not become the project. The wrapper's
-// merged options, which already carry the user config's own options, the
-// overlay and the command line, take command-line precedence over a fresh
-// parse of the user config; the command line's raw options keep its resets.
-func parseSemanticConfig(fs vfs.FS, directory tspath.RootedDirectoryPath, semanticConfig tspath.RootedFilePath, host shimcompiler.CompilerHost, wrapper *tsoptions.ParsedCommandLine, commandLine *tsoptions.ParsedCommandLine) (*tsoptions.ParsedCommandLine, []Diagnostic, error) {
-  caseSensitivity := vfs.CaseSensitivityOf(fs)
-  wrapperConfig := wrapper.CompilerOptions().ConfigFilePath
-  if wrapperConfig != "" && tspath.CompareFilePaths(caseSensitivity, wrapperConfig, semanticConfig) == 0 {
-    return wrapper, nil, nil
-  }
-  return parseTSConfig(fs, directory, string(semanticConfig), host, wrapper.CompilerOptions().Clone(), commandLine)
-}
-
-// semanticConfigFile validates the user-authored config a generated wrapper
-// stands for; an empty path means the parsed config is its own semantic owner.
-func semanticConfigFile(semanticConfigPath string) (tspath.RootedFilePath, error) {
-  configured := strings.TrimSpace(semanticConfigPath)
-  if configured == "" {
-    return "", nil
-  }
-  path, err := pathidentity.Rooted(configured)
-  if err != nil {
-    return "", fmt.Errorf("driver: semantic config path must be absolute: %w", err)
-  }
-  return tspath.RootedFilePathFromPath(path), nil
-}
-
-// forceEmit clears noEmit and emitDeclarationOnly so the program always
-// produces JavaScript output regardless of the tsconfig settings.
-func forceEmit(parsed *tsoptions.ParsedCommandLine) {
-  options := parsed.ParsedConfig.CompilerOptions
-  options.NoEmit = core.TSFalse
-  options.EmitDeclarationOnly = core.TSFalse
-}
-
-// forceNoEmit sets noEmit so the program type-checks without writing files.
-func forceNoEmit(parsed *tsoptions.ParsedCommandLine) {
-  parsed.ParsedConfig.CompilerOptions.NoEmit = core.TSTrue
-}
-
-// overrideOutDir resolves outDir against cwd and applies it to the parsed
-// config, replacing any outDir already set in tsconfig.json.
-func overrideOutDir(cwd tspath.RootedDirectoryPath, parsed *tsoptions.ParsedCommandLine, outDir string) {
-  parsed.ParsedConfig.CompilerOptions.OutDir = tspath.ToRootedDirectoryPath(outDir, cwd)
-}
-
 // rootedWorkingDirectory converts the caller's working directory to the
 // rooted directory the compiler's command-line and tsconfig parsers resolve
 // against. A relative or empty directory has no such anchor and is an error.
@@ -1258,29 +1184,6 @@ func rootedWorkingDirectory(cwd string) (tspath.RootedDirectoryPath, error) {
     return "", fmt.Errorf("driver: working directory must be absolute: %w", err)
   }
   return tspath.RootedDirectoryPathFromPath(path), nil
-}
-
-// applyThreadingOptions forwards the CLI threading knobs onto the parsed
-// compiler options. ttsc mirrors tsgo here: `--singleThreaded` and `--checkers`
-// land in CompilerOptions, and both Program.SingleThreaded() and the checker
-// pool read them from there, leaving ProgramOptions untouched as tsgo's own CLI
-// does. SingleThreaded wins over Checkers, matching the pool's own precedence.
-//
-// For every load except a one-shot no-emit batch check under TTSC_BATCH=1 (when
-// not single-threaded), createProgramFromConfig calls forceSingleChecker
-// afterwards and clamps `--checkers N` above 1 back to one checker (see
-// forceSingleChecker). A pooled one-shot no-emit batch load keeps the recorded
-// `--checkers` count, or TypeScript-Go's default when unset. `--singleThreaded`
-// always takes full effect and disables pooling.
-func applyThreadingOptions(parsed *tsoptions.ParsedCommandLine, singleThreaded bool, checkers int) {
-  options := parsed.ParsedConfig.CompilerOptions
-  if singleThreaded {
-    options.SingleThreaded = core.TSTrue
-  }
-  if checkers > 0 {
-    n := checkers
-    options.Checkers = &n
-  }
 }
 
 // sourcePreambleFS wraps a vfs.FS and prepends the preamble string to every
