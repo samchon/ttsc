@@ -20,7 +20,8 @@ import {
  * compiled the original source, reporting success. Each abnormal case must now
  * return `type: "error"` with the build never invoked.
  *
- * 1. `api.plugin` rejects → error, build skipped.
+ * 1. `api.plugin` rejects with an error, a record or a text → error with that
+ *    message, build skipped.
  * 2. Code 0 with non-JSON stdout → error (unusable configured transform).
  * 3. Boundary: code 0 with empty stdout → success, build runs once (no rewrite was
  *    produced, so the original source is compiled legitimately).
@@ -39,11 +40,15 @@ export const test_playground_plugin_failure_transform_rejection_and_bad_output =
       lintPlugin: false,
     } as const;
 
-    // 1. Rejected plugin call.
-    {
+    // 1. Rejected plugin call. A value of another realm is no `Error` here.
+    for (const thrown of [
+      new Error("wasm host crashed"),
+      { message: "wasm host crashed" },
+      "wasm host crashed",
+    ]) {
       const { service, record } = makeFakeWorker(opts, {
         plugin: () => {
-          throw new Error("wasm host crashed");
+          throw thrown;
         },
         build: () => envelope({ result: compilePayload({ "index.js": "1;" }) }),
       });
@@ -54,10 +59,7 @@ export const test_playground_plugin_failure_transform_rejection_and_bad_output =
         0,
         "no build after a rejected transform",
       );
-      assert.match(
-        String((result as { value: { message: string } }).value.message),
-        /wasm host crashed/,
-      );
+      assert.deepEqual(result.value, { message: "wasm host crashed" });
     }
 
     // 2. code 0 but unparseable transform output.
