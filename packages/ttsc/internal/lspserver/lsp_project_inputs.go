@@ -1155,11 +1155,17 @@ func resolveProjectInputPath(location string) projectInputResolution {
 }
 
 func realProjectInputEntryPath(location string) string {
-  native := projectInputFilesystemPath(location)
-  return filepath.Join(
-    realProjectInputPath(filepath.Dir(native)),
-    filepath.Base(native),
-  )
+  directory, name := splitProjectInputEntryPath(location)
+  return filepath.Join(realProjectInputPath(directory), name)
+}
+
+// splitProjectInputEntryPath returns the directory that holds the entry and the
+// entry's own name. It cleans the path first, because filepath.Dir ends at a
+// trailing separator, which would name the directory as an entry of itself
+// (#3814).
+func splitProjectInputEntryPath(location string) (directory, name string) {
+  native := filepath.Clean(projectInputFilesystemPath(location))
+  return filepath.Dir(native), filepath.Base(native)
 }
 
 func projectInputFilesystemPath(location string) string {

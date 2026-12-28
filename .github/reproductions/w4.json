@@ -91,5 +91,12 @@
       "packages/ttsc/tools/shim_audit/enum_generation_refuses_output_it_cannot_write_test.go"
     ],
     "failures": ["the baseline lost its reason", "refused source was written"]
+  },
+  {
+    "issue": 3814,
+    "tests": [
+      "packages/ttsc/internal/lspserver/lsp_a_declared_path_keeps_its_name_before_a_separator_test.go"
+    ],
+    "failures": ["a directory ending in \"/\" declares"]
   }
 ]

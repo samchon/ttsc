@@ -176,8 +176,8 @@ func (probes *projectInputProbes) realPath(location string) string {
 // realEntryPath is realProjectInputEntryPath. Entries of one directory share
 // its answer.
 func (probes *projectInputProbes) realEntryPath(location string) string {
-  native := projectInputFilesystemPath(location)
-  return filepath.Join(probes.realPath(filepath.Dir(native)), filepath.Base(native))
+  directory, name := splitProjectInputEntryPath(location)
+  return filepath.Join(probes.realPath(directory), name)
 }
 
 // pathKey is projectInputPathKey.
