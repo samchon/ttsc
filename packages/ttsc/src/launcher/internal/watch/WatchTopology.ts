@@ -53,6 +53,7 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { SilentImportScan } from "./SilentImportScan";
 import { StoredNames } from "./StoredNames";
 import { UnresolvedImportWatch } from "./UnresolvedImportWatch";
+import { WatchCoverage } from "./WatchCoverage";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { WatchIdle } from "./WatchIdle";
 import type { WatchInputChange } from "./WatchInputChange";
@@ -94,7 +95,6 @@ import { registeredDirectoriesMayHoldInputs } from "./registeredDirectoriesMayHo
 import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
 import { reportedLookups } from "./reportedLookups";
-import { retainWatchRetries } from "./retainWatchRetries";
 import { secondSourceMembers } from "./secondSourceMembers";
 import { syncWatchers } from "./syncWatchers";
 import { unresolvedImportPlaces } from "./unresolvedImportPlaces";
@@ -152,13 +152,8 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
 export class WatchTopology {
   private analysisOnly = false;
   private closed = false;
-  /**
-   * What failed or stayed unwatched since the last refresh began. What a
-   * missing watch did not tell can be found by comparing (`compareInputs`). A
-   * decision that failed leaves something only a refresh repairs, and it
-   * outweighs a watch.
-   */
-  private missed: "decision" | "watch" | undefined = "decision";
+  /** What is not heard at present, and when closed watches are opened again. */
+  private readonly coverage: WatchCoverage;
   private readonly retirementFailures = new Set<() => void>();
   private readonly idle = new WatchIdle();
   /**
@@ -296,21 +291,6 @@ export class WatchTopology {
   private readonly scanWaiters: (() => void)[] = [];
   /** The directories the compiler lane wants a watch of, open or not. */
   private wantedDirectories: ReadonlyMap<string, string> = new Map();
-
-  /**
-   * The watches the system ended, by lane and location, until an event, a build
-   * or withdrawal. Each was opened again at once (`reopensEnded`), and one that
-   * did not stay open is tried later (`reopenLater`).
-   */
-  private readonly endedWatches = {
-    compiler: new Set<string>(),
-    file: new Set<string>(),
-    plugin: new Set<string>(),
-    "project-input": new Set<string>(),
-  };
-
-  /** The attempts to open what is still closed, while there is any. */
-  private reopening: Reopening | undefined;
 
   /**
    * What is looked at once more on a network drive, by lane and location
@@ -548,7 +528,7 @@ export class WatchTopology {
   private projectInputRejectedWatchRoots = new Set<string>();
   /**
    * Those of the rejected roots whose watch ended after it was open. They stay
-   * rejected until `reopenLater` or a build asks for them again. A drive that
+   * rejected until `reopenClosed` or a build asks for them again. A drive that
    * ends every watch would otherwise have them opened without a pause
    * (samchon/ttsc#3717).
    */
@@ -683,6 +663,12 @@ export class WatchTopology {
       options.env?.TTSC_WATCH_DEBUG_INPUTS ??
       process.env.TTSC_WATCH_DEBUG_INPUTS,
     );
+    this.coverage = new WatchCoverage({
+      later,
+      reopen: (lanes) => this.attempt(() => this.reopenClosed(lanes)),
+      onLoss: (location, error, reload) =>
+        this.callbacks.onError(location, error, reload),
+    });
     this.openDirectoryWatch = (location, recursive, listener) =>
       this.hearFailures(
         location,
@@ -712,8 +698,8 @@ export class WatchTopology {
         : (directory, extensions, mapped) =>
             inspectCreatedDirectory(directory, extensions, mapped, read);
     const placesFailed = (error: unknown, cause?: "watch"): void => {
-      this.reopenLater();
-      this.lose(
+      this.coverage.reopenLater();
+      this.coverage.lost(
         this.options.tsconfig ?? this.options.cwd,
         error,
         undefined,
@@ -971,7 +957,7 @@ export class WatchTopology {
       this.importsUnread = false;
     } catch (error) {
       this.importsUnread = true;
-      this.lose(this.options.tsconfig ?? this.options.cwd, error);
+      this.coverage.lost(this.options.tsconfig ?? this.options.cwd, error);
     }
   }
 
@@ -1048,11 +1034,8 @@ export class WatchTopology {
       this.unreportedBuild = true;
       if (!this.membershipAwaitsReport && !this.rootListingPending()) return;
     }
-    // Every lane a failure left incomplete is registered again below, and
-    // whatever fails again says so. The answer to this refresh can end the loss
-    // for the caller (`covered`), so a later one is new (samchon/ttsc#3979).
-    this.missed = undefined;
-    this.reopening?.told.clear();
+    // Every lane a failure left incomplete is registered again below.
+    this.coverage.begin();
     const register = (): void => {
       try {
         this.refreshCompilerInputs(notify, false, false, programFiles, {
@@ -1062,7 +1045,7 @@ export class WatchTopology {
           startedAt,
         });
       } catch (error) {
-        this.missed = "decision";
+        this.coverage.withdraw();
         throw error;
       }
     };
@@ -1089,7 +1072,7 @@ export class WatchTopology {
   public get covered(): boolean {
     return (
       !this.closed &&
-      this.missed === undefined &&
+      this.coverage.stands &&
       this.projectInputWatchersReady &&
       this.placesStand()
     );
@@ -1164,44 +1147,10 @@ export class WatchTopology {
   private comparable(): boolean {
     return (
       !this.closed &&
-      this.missed !== "decision" &&
+      this.coverage.comparable &&
       !this.rootListingPending() &&
       this.placesKnown()
     );
-  }
-
-  /**
-   * Tell a failure after which a change may stay unheard.
-   *
-   * @param cause Whether only a watch is missing.
-   */
-  private lose(
-    location: string,
-    error: unknown,
-    reload?: true,
-    cause: "decision" | "watch" = "decision",
-  ): void {
-    if (this.missed !== "decision") this.missed = cause;
-    if (this.isNewLoss(`${location}\0${String(error)}`, reload))
-      this.callbacks.onError(location, error, reload);
-  }
-
-  /**
-   * Whether a loss was not told yet while closed watches are opened again. No
-   * refresh began since it was told, so the former one still stands, and its
-   * caller goes on reading everything. Told once more it would only repeat its
-   * line (samchon/ttsc#3803).
-   *
-   * @param reload Whether the loss reaches what selects the execution. The
-   *   former one does not cover that if it reached only sources.
-   */
-  private isNewLoss(loss: string, reload = false): boolean {
-    const { reopening } = this;
-    if (reopening === undefined) return true;
-    const told = reopening.told.get(loss);
-    if (told === true || told === reload) return false;
-    reopening.told.set(loss, reload);
-    return true;
   }
 
   /**
@@ -1222,7 +1171,7 @@ export class WatchTopology {
     try {
       return decide();
     } catch (error) {
-      if (!this.closed) this.lose(location, error, reload);
+      if (!this.closed) this.coverage.lost(location, error, reload);
       return undefined;
     }
   }
@@ -1718,7 +1667,7 @@ export class WatchTopology {
         this.compilerPostRegistrationReconciliationScheduled ||
         this.projectInputRecoveryScheduled ||
         this.projectInputPostRegistrationReconciliationScheduled ||
-        this.reopening?.trying === true ||
+        this.coverage.trying ||
         this.pendingNotifications.size !== 0 ||
         this.pendingPluginNotifications.size !== 0)
     );
@@ -2062,13 +2011,10 @@ export class WatchTopology {
             projectInputProgramOverlap,
           );
     // Only a build ends the wait of a watch that keeps ending. A listing can
-    // follow from its end, and would open it again without a pause. A place that
-    // is gone was told already, though this build may have read it before.
+    // follow from its end, and would open it again without a pause.
     if (built) {
       this.expireProjectInputRejections();
-      for (const ended of Object.values(this.endedWatches))
-        for (const location of ended)
-          if (fs.existsSync(location)) ended.delete(location);
+      this.coverage.expire();
     }
     // A first report inspects everything. Otherwise only a directory sync
     // or an unsettled include walk can expand coverage (#3529).
@@ -2288,7 +2234,7 @@ export class WatchTopology {
       if (due.release || this.releasePending)
         this.releaseUnnamedPackages(due.since);
     } catch (error) {
-      this.lose(this.options.tsconfig ?? this.options.cwd, error);
+      this.coverage.lost(this.options.tsconfig ?? this.options.cwd, error);
     }
   }
 
@@ -2432,7 +2378,7 @@ export class WatchTopology {
       }
       this.unreconciledOutputs = undefined;
     } catch (error) {
-      this.lose(this.projectInputs.root, error);
+      this.coverage.lost(this.projectInputs.root, error);
     }
   }
 
@@ -2847,16 +2793,14 @@ export class WatchTopology {
     this.idle.close();
     const waiting = [
       this.cancelWorkspacePoll,
-      this.reopening?.cancel,
+      this.coverage.close(),
       this.looksTimer?.cancel,
     ];
     this.cancelWorkspacePoll = undefined;
-    this.reopening = undefined;
     this.looksTimer = undefined;
     this.looks.clear();
     this.laterLooks.clear();
     this.workspaceEntries = [];
-    for (const ended of Object.values(this.endedWatches)) ended.clear();
     if (this.pluginAliasRetry !== undefined) {
       clearImmediate(this.pluginAliasRetry.immediate);
       this.pluginAliasRetry = undefined;
@@ -2900,7 +2844,7 @@ export class WatchTopology {
       const report = (): void => {
         if (!this.retirementFailures.delete(report)) return;
         if (this.closed) throw error;
-        this.lose(location, error);
+        this.coverage.lost(location, error);
       };
       this.retirementFailures.add(report);
       queueMicrotask(report);
@@ -3276,7 +3220,7 @@ export class WatchTopology {
   private syncFileWatchers(rearm?: ReadonlyMap<string, string>): string[] {
     const created: string[] = [];
     let files = this.watchedFiles();
-    retainWatchRetries(this.endedWatches.file, files);
+    this.coverage.retain("file", files);
     if (files.size === 0 && this.fileWatchers.size === 0) return created;
     if (rearm !== undefined) {
       // A rearm opens the watchers of the files it names and leaves every
@@ -3342,7 +3286,7 @@ export class WatchTopology {
       { persistent: true },
       () => {
         if (!current()) return;
-        this.endedWatches.file.delete(location);
+        this.coverage.heard("file", location);
         const moved = this.attempt(() => {
           this.beginLexicalTransaction();
           // A per-file watcher fires on any filesystem attention its target
@@ -3369,19 +3313,14 @@ export class WatchTopology {
     watcher?: DirectoryWatcher,
   ): void {
     if (watcher === undefined) {
-      // Still wanted until a build reports the members without it.
       if (
         missing === undefined &&
-        this.endedWatches.file.has(location) &&
-        !fs.existsSync(location)
-      ) {
-        this.missed ??= "watch";
+        this.coverage.awaits("file", location, fs.existsSync)
+      )
         return;
-      }
     } else {
       const gone = this.endedWithDirectory(watcher, error);
-      this.reopenLater();
-      if (this.reopensEnded("file", location) || gone)
+      if (this.coverage.end("file", location, gone))
         this.attempt(() => {
           this.beginLexicalTransaction();
           // It opens the watch again where the file has another owner now.
@@ -3393,10 +3332,11 @@ export class WatchTopology {
     }
     if (missing !== undefined) {
       for (const key of this.reloadFiles.keys())
-        if (missing(key)) return this.lose(location, error, true, "watch");
+        if (missing(key))
+          return this.coverage.lost(location, error, true, "watch");
     } else if (this.reloadFiles.has(this.pathKey(location)))
-      return this.lose(location, error, true, "watch");
-    this.lose(location, error, undefined, "watch");
+      return this.coverage.lost(location, error, true, "watch");
+    this.coverage.lost(location, error, undefined, "watch");
   }
 
   /**
@@ -3673,7 +3613,7 @@ export class WatchTopology {
       desired = next;
     }
     this.wantedDirectories = desired;
-    retainWatchRetries(this.endedWatches.compiler, desired);
+    this.coverage.retain("compiler", desired);
     const heard = [...this.directoryWatchers.keys()];
     const { registered } = this.syncInputDirectories(
       this.directoryWatchers,
@@ -3684,8 +3624,8 @@ export class WatchTopology {
         // A lost config or response file can change execution selection.
         for (const file of this.reloadFiles.keys())
           if (lost(path.dirname(file)))
-            return this.lose(location, error, true, "watch");
-        this.lose(location, error, undefined, "watch");
+            return this.coverage.lost(location, error, true, "watch");
+        this.coverage.lost(location, error, undefined, "watch");
       },
       // Decided as lost names: opened again, then searched for what it missed.
       (location) =>
@@ -3704,92 +3644,35 @@ export class WatchTopology {
   }
 
   /**
-   * Whether a watch the system ended after it was open is opened again at once.
-   *
-   * Every edit below it until then would start no build. One that ends again
-   * without an event in between waits for `reopenLater`: a backend that ends
-   * every watch it opens would otherwise keep this thread busy. One whose
-   * directory went (`endedWithDirectory`) is opened again each time, since each
-   * end is a new change.
-   */
-  private reopensEnded(
-    lane: "file" | "plugin" | PendingNotification["lane"],
-    location: string,
-  ): boolean {
-    const ended = this.endedWatches[lane];
-    if (this.closed || ended.has(location)) return false;
-    ended.add(location);
-    return true;
-  }
-
-  /**
-   * Look later whether everything the system ended is open again, and open what
-   * is not.
-   *
-   * The first look comes after a second. Each one that finds a closed watch
-   * doubles the delay, up to a minute, so a network drive that comes back is
-   * heard again without a build, and a backend that ends every watch costs
-   * little (samchon/ttsc#3803). A look that finds everything open is the last.
-   *
-   * The delay starts once the last look has ended. A drive that is gone can
-   * block a lookup for longer than the delay, and the next look would then be
-   * due at once, again and again.
-   */
-  private reopenLater(lane?: "plugin" | PendingNotification["lane"]): void {
-    if (this.closed) return;
-    const reopening = (this.reopening ??= {
-      delay: FIRST_REOPENING_MS,
-      lanes: new Set(),
-      told: new Map<string, boolean>(),
-      trying: false,
-    });
-    if (lane !== undefined) reopening.lanes.add(lane);
-    if (reopening.trying) return;
-    reopening.cancel ??= this.later(() => {
-      reopening.cancel = undefined;
-      reopening.trying = true;
-      // A look that failed says nothing about what is open.
-      if (this.attempt(() => this.reopenClosed(reopening)) === false) {
-        this.reopening = undefined;
-        return;
-      }
-      reopening.delay = Math.min(reopening.delay * 2, LONGEST_REOPENING_MS);
-      // What it asked for is opened in the next check phase. A timer started
-      // there would still count from before it (`uv_now`).
-      setImmediate(() =>
-        setImmediate(() => {
-          reopening.trying = false;
-          if (this.reopening === reopening) this.reopenLater();
-        }),
-      );
-    }, reopening.delay);
-  }
-
-  /**
    * Open every watch that is still closed. A directory or file that is missing
    * is only waited for: its absence was decided when its watch ended. One that
    * fails keeps none of the others closed.
    *
+   * @param lanes Whose watches ended. The plugins and the project inputs tell
+   *   by a flag of their own whether everything is open, so it is read only
+   *   where one of theirs ended.
    * @returns Whether anything was closed.
    */
-  private reopenClosed(reopening: Reopening): boolean {
+  private reopenClosed(
+    lanes: ReadonlySet<keyof WatchCoverage["ended"]>,
+  ): boolean {
     this.beginLexicalTransaction();
-    const directories = [...this.endedWatches.compiler].filter(
+    const { ended } = this.coverage;
+    const directories = [...ended.compiler].filter(
       (location) => !this.directoryWatchers.has(this.pathKey(location)),
     );
-    const watched =
-      this.endedWatches.file.size === 0 ? undefined : this.watchedFiles();
-    const files = [...this.endedWatches.file].filter((location) => {
+    const watched = ended.file.size === 0 ? undefined : this.watchedFiles();
+    const files = [...ended.file].filter((location) => {
       const key = this.pathKey(location);
       return watched!.has(key) && !this.fileWatchers.has(key);
     });
     // A drive out of reach leaves no directory to list, so the inputs are asked.
     const plugins =
-      reopening.lanes.has("plugin") && !this.pluginDirectoriesSettled
+      lanes.has("plugin") && !this.pluginDirectoriesSettled
         ? this.extraInputs
         : [];
     const projectInputs =
-      reopening.lanes.has("project-input") && !this.projectInputWatchersReady;
+      lanes.has("project-input") && !this.projectInputWatchersReady;
     // These register in a decision of their own, after this one.
     const places = this.placeOwners.filter((owner) => owner.reopen());
     if (
@@ -4036,7 +3919,7 @@ export class WatchTopology {
         const current = listener.current();
         listener.told?.(told, current);
         if (!current) return;
-        this.endedWatches[lane].delete(location);
+        this.coverage.heard(lane, location);
         listener.hear(told, folder);
       },
     );
@@ -4181,16 +4064,12 @@ export class WatchTopology {
     if (watcher === undefined) {
       if (this.debugs)
         this.reportWatch("refused", { error: String(error), lane, location });
-      // Still wanted until a build reports the members without it.
       if (
         missing === undefined &&
         lane === "compiler" &&
-        this.endedWatches[lane].has(location) &&
-        !WatchPaths.isDirectory(location)
-      ) {
-        this.missed ??= "watch";
+        this.coverage.awaits(lane, location, WatchPaths.isDirectory)
+      )
         return;
-      }
     } else {
       const gone = this.endedWithDirectory(watcher, error);
       if (this.debugs)
@@ -4200,15 +4079,16 @@ export class WatchTopology {
           lane,
           location,
         });
-      this.reopenLater(lane);
       if (gone && lane === "project-input") {
+        this.coverage.reopenLater(lane);
         // The declarations are watched where they stand now, then compared.
         this.scheduleProjectInputWatcherRecovery();
         this.scheduleProjectInputPostRegistrationReconciliation();
         return;
       }
-      if (reopen !== undefined) {
-        if (this.reopensEnded(lane, location) || gone) reopen(location);
+      if (reopen === undefined) this.coverage.reopenLater(lane);
+      else {
+        if (this.coverage.end(lane, location, gone)) reopen(location);
         if (gone) return;
       }
     }
@@ -4707,7 +4587,7 @@ export class WatchTopology {
     // Opened before the search below, so an edit is either found or announced.
     if (
       changed === undefined &&
-      this.endedWatches.compiler.has(location) &&
+      this.coverage.ended.compiler.has(location) &&
       WatchPaths.isDirectory(location)
     )
       this.syncDirectoryWatchers();
@@ -4922,7 +4802,7 @@ export class WatchTopology {
       try {
         await this.scanLocations(locations);
       } catch (error) {
-        if (!this.closed) this.lose(locations[0]!, error);
+        if (!this.closed) this.coverage.lost(locations[0]!, error);
       }
       for (const resolve of waiting) resolve();
     }
@@ -5270,7 +5150,7 @@ export class WatchTopology {
       try {
         await this.settleMembershipBatch(batch);
       } catch (error) {
-        if (!this.closed) this.lose(batch[0]!.location, error);
+        if (!this.closed) this.coverage.lost(batch[0]!.location, error);
       }
     }
     this.membershipSettlement = undefined;
@@ -5788,7 +5668,7 @@ export class WatchTopology {
         if (reported.has(this.pathKey(reload))) continue;
         this.callbacks.onInputChange({ kind: "config", path: reload });
       }
-      this.lose(
+      this.coverage.lost(
         reconciledChange === undefined
           ? (this.options.projectRoot ?? this.options.cwd)
           : path.dirname(reconciledChange),
@@ -6148,7 +6028,7 @@ export class WatchTopology {
         registrations.set(key, { target: parent, tree: parent, entry: name });
       }
     }
-    retainWatchRetries(this.endedWatches.plugin, directories);
+    this.coverage.retain("plugin", directories);
     syncWatchers(
       this.extraWatchers,
       directories,
@@ -6201,7 +6081,7 @@ export class WatchTopology {
         { encoding: "buffer", persistent: true },
         (_event, filename) => {
           if (!current()) return;
-          this.endedWatches.plugin.delete(location);
+          this.coverage.heard("plugin", location);
           this.beginLexicalTransaction();
           if (filename === null || plan.name !== undefined) {
             if (filename === null || plan.name?.equals(filename))
@@ -6283,14 +6163,13 @@ export class WatchTopology {
       // An input has several watches, which end together with it, and one
       // decision stands for all of them.
       const gone = this.endedWithDirectory(watcher, error);
-      this.reopenLater("plugin");
-      if (this.reopensEnded("plugin", location) || gone) {
+      if (this.coverage.end("plugin", location, gone)) {
         this.beginLexicalTransaction();
         this.notePluginNotification(location);
       }
       if (gone) return;
     }
-    this.lose(location, error, true, "watch");
+    this.coverage.lost(location, error, true, "watch");
   }
 
   /** Coalesce refused aliases into one owned reconciliation turn. */
@@ -6334,7 +6213,7 @@ export class WatchTopology {
   ): void {
     const reload =
       this.attempt(() => this.losesReloadInput(lane, lost), location) ?? true;
-    this.lose(location, error, reload || undefined, "watch");
+    this.coverage.lost(location, error, reload || undefined, "watch");
   }
 
   /** Whether a failed registration hears a declared reload input. */
@@ -6553,7 +6432,7 @@ export class WatchTopology {
         desired.set(identities.resolve(parent).key, parent);
       }
     }
-    retainWatchRetries(this.endedWatches["project-input"], desired, entries);
+    this.coverage.retain("project-input", desired, entries);
     return this.syncInputDirectories(
       this.projectInputLinkWatchers,
       desired,
@@ -6804,7 +6683,7 @@ export class WatchTopology {
         ([key]) =>
           !this.projectInputUnobservedWatchRoots.has(key) &&
           // One that opens for a moment in every attempt is told once.
-          this.isNewLoss(`unobserved\0${key}`),
+          this.coverage.isNew(`unobserved\0${key}`),
       )
       .map(([, location]) => location)
       .sort();
@@ -7533,7 +7412,7 @@ export class WatchTopology {
           this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots),
         location,
       );
-      this.lose(location, error);
+      this.coverage.lost(location, error);
       return false;
     }
   }
@@ -7736,10 +7615,10 @@ export class WatchTopology {
         }
       }
     } catch (error) {
-      this.lose(refreshes[0]!.location, error);
+      this.coverage.lost(refreshes[0]!.location, error);
     } finally {
       if (refreshFailure !== undefined)
-        this.lose(refreshes[0]!.location, refreshFailure.error);
+        this.coverage.lost(refreshes[0]!.location, refreshFailure.error);
     }
   }
 
@@ -8095,23 +7974,6 @@ type PlaceOwner = {
   reopen: () => boolean;
 };
 
-/** The attempts to open what the system ended (`reopenLater`). */
-type Reopening = {
-  /** Calls the next look off. */
-  cancel?: () => void;
-  /** Milliseconds until the next look. */
-  delay: number;
-  /** The lanes that tell by a flag of their own whether everything is open. */
-  lanes: Set<"plugin" | PendingNotification["lane"]>;
-  /**
-   * The locations and errors that were told since the last refresh began, each
-   * with whether it was told as a loss of what selects the execution.
-   */
-  told: Map<string, boolean>;
-  /** Whether one is under way, or what it asked for is. */
-  trying: boolean;
-};
-
 type ResolvedWatchTopology = {
   analysisOnly: boolean;
   /** Selection and options, with ordered input snapshots compared separately. */
@@ -8261,10 +8123,6 @@ type WatchTopologySnapshots = Pick<
 
 /** Milliseconds between two readings of workspace metadata. */
 const METADATA_POLL_MS = 200;
-
-/** Milliseconds until closed watches are looked for, first and at most. */
-const FIRST_REOPENING_MS = 1_000;
-const LONGEST_REOPENING_MS = 60_000;
 
 /**
  * Milliseconds for which Windows keeps an answer about a file or folder of a
