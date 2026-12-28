@@ -492,6 +492,14 @@ type LoadProgramOptions struct {
   // visible to the program and to incremental UpdateProgram calls.
   FS vfs.FS
 
+  // ReadFile reads one file of the disk for the compiler and returns its text,
+  // decoded as shim/vfs.DecodeBytes decodes it. A host that needs the bytes of
+  // every file for itself shares the compiler's read this way. path is absolute
+  // with forward slashes, and an error means that there is no text. The compiler
+  // calls it concurrently. nil leaves the reading to DefaultFS, and an FS of the
+  // caller reads by itself.
+  ReadFile func(path string) (string, error)
+
   // OnFailureInputs receives the actual CLI/config input observations if this
   // load exits after observation starts but before a Program is acquired. It
   // runs synchronously once; it does not report a completed source population.
@@ -961,7 +969,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   }
   fs := options.FS
   if fs == nil {
-    fs = DefaultFS()
+    fs = readingFS(options.ReadFile)
   }
   // Selected as the caller named the project, before a wrapper replaces it.
   programFiles := programFilesReport(fs, directory, tsconfigPath)

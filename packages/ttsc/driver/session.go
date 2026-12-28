@@ -53,8 +53,9 @@ type Session struct {
 
 // NewSession loads the project over an overlay filesystem and keeps the
 // resulting program resident. cwd must be absolute; tsconfig may be relative.
-// The session installs its own DefaultFS overlay, replacing options.FS. A
-// failed or absent program load returns no Session, with the load diagnostics.
+// The session installs its own overlay over DefaultFS, or over the disk that
+// options.ReadFile reads, replacing options.FS. A failed or absent program load
+// returns no Session, with the load diagnostics.
 //
 // @evidence contracts/common.md#principled-implementation Loading over the same overlay retained by the session lets subsequent edits reach the compiler's filesystem.
 // @evidence contracts/common.md#clear-and-simple-design Construction creates one overlay and delegates config and checker setup to LoadProgram.
@@ -65,7 +66,7 @@ type Session struct {
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves later session edits; updates use its existing compiler state instead of loading on every request.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A successful session owns the current checker lease and retains its Program, native filesystem caches and overlay. Program data, metadata and distinct overridden text have no session-wide byte/population cap. Close releases the checker lease; dropping caller ownership allows remaining state to be reclaimed only when other aliases no longer retain it.
 func NewSession(cwd, tsconfig string, options LoadProgramOptions) (*Session, []Diagnostic, error) {
-  overlay := NewOverlayFS(DefaultFS())
+  overlay := NewOverlayFS(readingFS(options.ReadFile))
   options.FS = overlay
   prog, diags, err := loadProgram(cwd, tsconfig, options, registeredPlugins(), nil)
   if err != nil {

@@ -63,7 +63,7 @@ func (m diskMetadata) precedes(reference int64) bool {
 // keeps the content comparison.
 //
 // The compiler reads the disk through load, so a source it parsed has its hash
-// from the same read (samchon/ttsc#ISSUE). A witness that never began has no
+// from the same read (samchon/ttsc#3795). A witness that never began has no
 // reference and proves nothing, as in a one-shot dump.
 type diskWitness struct {
   root string

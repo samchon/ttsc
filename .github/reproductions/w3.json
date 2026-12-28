@@ -98,5 +98,12 @@
       "tests/test-graph/src/features/test_ttscgraph_doc_of_returns_the_first_sentence_of_the_adjacent_jsdoc.ts"
     ],
     "failures": ["a comment behind documented code"]
+  },
+  {
+    "issue": 3795,
+    "tests": [
+      "packages/ttsc/cmd/ttscgraph/serve_load_reads_no_parsed_source_again_test.go"
+    ],
+    "failures": ["was read again after it was parsed"]
   }
 ]

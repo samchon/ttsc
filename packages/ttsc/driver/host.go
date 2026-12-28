@@ -10,6 +10,8 @@
 package driver
 
 import (
+  "path/filepath"
+  "strings"
   "sync/atomic"
 
   "github.com/microsoft/typescript-go/shim/ast"
@@ -38,6 +40,48 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call builds a fresh wrapper stack; callers that want one shared stack hold the returned value.
 func DefaultFS() vfs.FS {
   return compilerFS(osvfs.FS())
+}
+
+// readingFS is DefaultFS with every file read by read, or DefaultFS itself for
+// a nil read. The metadata questions stay with the native backend.
+func readingFS(read func(path string) (string, error)) vfs.FS {
+  if read == nil {
+    return DefaultFS()
+  }
+  return compilerFS(&readerFS{FS: osvfs.FS(), read: read, slots: make(chan struct{}, maxHostReads)})
+}
+
+// maxHostReads bounds the reads under way at once, as the native backend bounds
+// its own. The compiler asks for every file of a level at the same time.
+const maxHostReads = 128
+
+// readerFS answers ReadFile through read.
+type readerFS struct {
+  vfs.FS
+  read  func(path string) (string, error)
+  slots chan struct{}
+}
+
+func (fs *readerFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
+  if !namesLocalFile(string(file)) {
+    return fs.FS.ReadFile(file)
+  }
+  fs.slots <- struct{}{}
+  defer func() { <-fs.slots }()
+  text, err := fs.read(string(file))
+  return text, err == nil
+}
+
+// namesLocalFile reports whether the native backend would open file. It refuses
+// a network path, which could make Windows sign in to a foreign host, and what
+// is no plain name below a root, such as a device of Windows.
+func namesLocalFile(file string) bool {
+  if strings.HasPrefix(file, "//") || strings.HasPrefix(file, "/??") {
+    return false
+  }
+  below := strings.TrimPrefix(file[len(filepath.VolumeName(file)):], "/")
+  _, err := filepath.Localize(below)
+  return err == nil
 }
 
 // compilerFS is DefaultFS over disk.

@@ -101,7 +101,7 @@ func TestDumpRefusesAProjectItCannotDescribe(t *testing.T) {
   if err := os.Remove(source); err != nil {
     t.Fatal(err)
   }
-  prepared, err := prepareDump(program, root, "tsconfig.json", "")
+  prepared, err := prepareDump(program, newDiskWitness(root), root, "tsconfig.json", "")
   if err != nil {
     t.Fatal(err)
   }
@@ -127,7 +127,7 @@ func TestDumpRefusesAProjectItCannotDescribe(t *testing.T) {
   if err := os.Remove(config); err != nil {
     t.Fatal(err)
   }
-  if _, err := prepareDump(program, root, "tsconfig.json", ""); !errors.Is(err, fs.ErrNotExist) {
+  if _, err := prepareDump(program, newDiskWitness(root), root, "tsconfig.json", ""); !errors.Is(err, fs.ErrNotExist) {
     t.Errorf("a removed config gave %v", err)
   }
 }
