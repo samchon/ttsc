@@ -9,7 +9,8 @@ import { runBenchmarkCommand } from "../../internal/runBenchmarkCommand";
  *
  * 1. Mistype a flag of the sweep, then read a line of valid arguments.
  * 2. Pass the release command one argument too many.
- * 3. Pass the merge command an option in the place of a path.
+ * 3. Pass the merge command one of its two paths. It ignores further arguments,
+ *    which `test_benchmark_carried_cells_lose_to_newer_ones` passes.
  *
  * @evidence contracts/testing.md#behavioral-verification The case calls the functions that the executables call.
  * @evidence contracts/testing.md#independent-expectations A sweep takes hours and publishes, so a mistyped `--verify-only` must end it at once.
@@ -50,7 +51,7 @@ export async function test_benchmark_performance_options_refuse_mistakes(): Prom
     ),
     "TtscBenchmarkPerformanceWebsiteMerger",
     [],
-    [["partials", "--out"]],
+    [["--", "partials"]],
   );
   assert.deepEqual(merged, { exitCode: 1 });
 }

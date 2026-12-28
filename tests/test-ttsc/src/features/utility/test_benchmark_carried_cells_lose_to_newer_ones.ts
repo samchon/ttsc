@@ -11,7 +11,8 @@ import { createBenchmarkReport } from "../../internal/createBenchmarkReport";
  * 1. Publish two fixtures.
  * 2. Measure each of them in a report that also carries the other one as it was
  *    published. A third, later report measures nothing.
- * 3. Merge the three reports and read the result.
+ * 3. Merge the three reports and read the result. More arguments stand behind the
+ *    two paths, which release 0.41.2 ignored.
  *
  * @evidence contracts/testing.md#behavioral-verification The case runs the merge command on report files, as a publication does.
  * @evidence contracts/testing.md#independent-expectations Each fixture has one new sample, and the host belongs to the last report that contributed one.
@@ -45,6 +46,8 @@ export async function test_benchmark_carried_cells_lose_to_newer_ones(): Promise
   await TtscBenchmarkPerformanceWebsiteMerger.main([
     path.join(root, "partials"),
     website,
+    "--fast",
+    "more",
   ]);
   assert.deepEqual(
     samples(website),

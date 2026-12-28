@@ -74,17 +74,14 @@ export namespace TtscBenchmarkPerformanceWebsiteMerger {
    * Merges validated reports below one partial root into an existing website
    * report supplied by the CLI.
    *
-   * @param arguments_ Partial-report directory and website JSON path.
+   * @param arguments_ Partial-report directory and website JSON path. Further
+   *   ones are ignored.
    */
   export async function main(arguments_: readonly string[]): Promise<void> {
-    const paths = arguments_.filter((argument) => argument !== "--");
-    const [partialsDir, websiteJsonPath] = paths;
-    if (
-      !partialsDir ||
-      !websiteJsonPath ||
-      paths.length !== 2 ||
-      paths.some((argument) => argument.startsWith("-"))
-    ) {
+    const [partialsDir, websiteJsonPath] = arguments_.filter(
+      (argument) => argument !== "--",
+    );
+    if (!partialsDir || !websiteJsonPath) {
       console.error("usage: merge.ts <partials-dir> <website-benchmark.json>");
       process.exitCode = 1;
       return;
