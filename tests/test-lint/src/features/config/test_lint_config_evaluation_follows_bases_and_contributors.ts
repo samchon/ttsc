@@ -21,8 +21,8 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *    bases and contributors itself.
  * 3. Evaluate every export form a config may have, and the depth limit from both
  *    sides.
- * 4. Require the exact reason for a cycle, a malformed `extends` and each
- *    contributor without a source.
+ * 4. Require the exact reason for a cycle, a malformed `extends` or `plugins` and
+ *    each contributor without a source.
  *
  * @evidence contracts/testing.md#behavioral-verification The evaluation the loader processes run imports each authored config and returns its entries, value and records.
  * @evidence contracts/testing.md#independent-expectations Authored directories, literal values and the documented limit of 32 define every answer.
@@ -211,6 +211,7 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
 
   const contributor =
     /contributor "demo" must resolve to an object with a non-empty source string/;
+  const namespaces = /plugins must be an object of contributors by namespace/;
   for (const [name, text, reason] of [
     [
       "cycle.json",
@@ -229,6 +230,12 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
       "thrown.cjs",
       'throw new Error("authored reason");',
       /^Error: authored reason$/,
+    ],
+    ["plugins-string.json", '{"plugins":"./empty.cjs"}', namespaces],
+    [
+      "plugins-array.json",
+      '{"plugins":[{"source":"/authored/source"}]}',
+      namespaces,
     ],
     ["plugin-number.json", '{"plugins":{"demo":42}}', contributor],
     ["plugin-object.json", '{"plugins":{"demo":{}}}', contributor],

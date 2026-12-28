@@ -328,7 +328,10 @@ async function collectPluginEntries(value, location, chain, graph) {
       );
     }
   }
-  if (isObject(value.plugins)) {
+  if (value.plugins !== undefined && value.plugins !== null) {
+    if (!isObject(value.plugins) || Array.isArray(value.plugins)) {
+      throw new Error("plugins must be an object of contributors by namespace");
+    }
     for (const [namespace, plugin] of Object.entries(value.plugins)) {
       const source = extractPluginSource(plugin, location);
       if (source === undefined || source.length === 0) {
@@ -380,8 +383,10 @@ function extractPluginSource(value, location) {
 // one shows a copy. A loop that picks a few names, or a package that lists them
 // without a value, depends on no more than that.
 //
-// Native code, a worker thread and util.inspect reach the variables around this
-// object. Nothing observes them.
+// Object.getOwnPropertyDescriptors takes every value with the same calls that
+// Object.keys makes, so it counts as a listing of names. Native code, a worker
+// thread and util.inspect reach the variables around this object. Nothing
+// observes them.
 function createEnvironmentRecord(original = process.env) {
   const unrecorded = new RegExp(
     "^(?:" + PRIVATE_VARIABLES + ")$",

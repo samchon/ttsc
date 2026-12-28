@@ -136,5 +136,12 @@
       "packages/paths/test/unit/linked_program_resolves_an_alias_for_each_importer_test.go"
     ],
     "failures": ["names the module \""]
+  },
+  {
+    "issue": 3927,
+    "tests": [
+      "packages/lint/linthost/load_rule_config_rejects_malformed_shapes_test.go"
+    ],
+    "failures": ["{\"plugins\":\"./rules\"} ended with <nil>"]
   }
 ]

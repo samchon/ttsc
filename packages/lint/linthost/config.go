@@ -1613,25 +1613,27 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
   }
 
   if pluginsValue, hasPlugins := obj["plugins"]; hasPlugins && pluginsValue != nil {
-    if pluginsMap, ok := pluginsValue.(map[string]any); ok {
-      for namespace, rawPlugin := range pluginsMap {
-        if namespace == "" {
-          continue
-        }
-        if store.pluginNamespaces == nil {
-          store.pluginNamespaces = make(map[string]struct{})
-        }
-        store.pluginNamespaces[namespace] = struct{}{}
-        if pluginObj, ok := rawPlugin.(map[string]any); ok {
-          if rulesList, ok := pluginObj["rules"].([]any); ok {
-            for _, item := range rulesList {
-              if ruleName, ok := item.(string); ok && ruleName != "" {
-                if store.pluginRules == nil {
-                  store.pluginRules = make(map[string]struct{})
-                }
-                store.pluginRules[ruleName] = struct{}{}
-                store.pluginRules[namespace+"/"+ruleName] = struct{}{}
+    pluginsMap, ok := pluginsValue.(map[string]any)
+    if !ok {
+      return fmt.Errorf("@ttsc/lint: %s.plugins must be an object of contributors by namespace, got %T", path, pluginsValue)
+    }
+    for namespace, rawPlugin := range pluginsMap {
+      if namespace == "" {
+        continue
+      }
+      if store.pluginNamespaces == nil {
+        store.pluginNamespaces = make(map[string]struct{})
+      }
+      store.pluginNamespaces[namespace] = struct{}{}
+      if pluginObj, ok := rawPlugin.(map[string]any); ok {
+        if rulesList, ok := pluginObj["rules"].([]any); ok {
+          for _, item := range rulesList {
+            if ruleName, ok := item.(string); ok && ruleName != "" {
+              if store.pluginRules == nil {
+                store.pluginRules = make(map[string]struct{})
               }
+              store.pluginRules[ruleName] = struct{}{}
+              store.pluginRules[namespace+"/"+ruleName] = struct{}{}
             }
           }
         }

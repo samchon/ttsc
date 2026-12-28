@@ -54,6 +54,8 @@ func TestLoadRuleConfigRejectsMalformedShapes(t *testing.T) {
     {`{"ignores":[""]}`, `config.ignores[0] must not be empty`},
     {`{"ignores":[null]}`, `config.ignores[0] must be a string`},
     {`{"ignores":7}`, `config.ignores must be a string or string array`},
+    {`{"plugins":["./rules"]}`, `config.plugins must be an object of contributors by namespace`},
+    {`{"plugins":"./rules"}`, `config.plugins must be an object of contributors by namespace`},
     {`{"rules":["no-var"]}`, `config.rules must be a rule severity map`},
     {`{"format":true}`, `config.format must be an object`},
     {`{"rules":{"no-var":"error","eslint/no-var":"error"}}`, `config.rules: @ttsc/lint: rule keys "eslint/no-var" and "no-var" both resolve to "no-var"`},
