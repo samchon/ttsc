@@ -7,7 +7,8 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-// normalizeSyntaxGaps edits only horizontal trivia at parser boundaries.
+// normalizeSyntaxGaps edits only horizontal trivia at parser boundaries, beside
+// operators, colons, commas and call arguments. keywordGaps owns the keywords.
 // A child's full position follows its separator even when the separator
 // has no AST node. Never scan through comments or line terminators.
 func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
@@ -64,36 +65,10 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
     before(c.WhenTrue, " ")
     before(c.ColonToken, " ")
     before(c.WhenFalse, " ")
-  case shimast.KindForStatement, shimast.KindForOfStatement, shimast.KindForInStatement, shimast.KindIfStatement,
-    shimast.KindWhileStatement, shimast.KindDoStatement, shimast.KindWithStatement:
-    body, other := controlledBodies(node)
-    // The keyword is the one in front of the parenthesis.
-    start := shimscanner.SkipTrivia(src, node.Pos())
-    keyword := "for"
-    switch node.Kind {
-    case shimast.KindIfStatement:
-      keyword = "if"
-    case shimast.KindWhileStatement:
-      keyword = "while"
-    case shimast.KindWithStatement:
-      keyword = "with"
-    case shimast.KindDoStatement:
-      start = shimscanner.SkipTrivia(src, body.End())
-      keyword = "while"
-    case shimast.KindForStatement:
-      loop := node.AsForStatement()
-      separator(loop.Condition, ';')
-      separator(loop.Incrementor, ';')
-    }
-    end := start + len(keyword)
-    if end < len(src) && src[start:end] == keyword {
-      gap(end, shimscanner.SkipTrivia(src, end), " ")
-    }
-    for _, statement := range []*shimast.Node{body, other} {
-      if statement != nil && statement.Kind != shimast.KindEmptyStatement {
-        before(statement, " ")
-      }
-    }
+  case shimast.KindForStatement:
+    loop := node.AsForStatement()
+    separator(loop.Condition, ';')
+    separator(loop.Incrementor, ';')
   case shimast.KindCallExpression, shimast.KindNewExpression:
     var args *shimast.NodeList
     if node.Kind == shimast.KindCallExpression {
@@ -136,7 +111,7 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
     }
   }
   if len(edits) > 0 {
-    ctx.ReportRangeFix(edits[0].Pos, edits[0].End, "Normalize token spacing.", edits...)
+    ctx.ReportRangeFix(edits[0].Pos, edits[0].End, tokenSpacingMessage, edits...)
   }
 }
 

@@ -40,9 +40,7 @@ func (formatWhitespace) Visits() []shimast.Kind {
     shimast.KindFunctionExpression, shimast.KindMethodDeclaration, shimast.KindMethodSignature,
     shimast.KindArrowFunction, shimast.KindGetAccessor, shimast.KindCallSignature,
     shimast.KindConstructSignature, shimast.KindConditionalExpression,
-    shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindForOfStatement,
-    shimast.KindForInStatement, shimast.KindCallExpression, shimast.KindNewExpression,
-    shimast.KindDoStatement, shimast.KindWithStatement,
+    shimast.KindCallExpression, shimast.KindNewExpression,
   }
 }
 
@@ -58,7 +56,11 @@ func (formatWhitespace) Check(ctx *Context, node *shimast.Node) {
   if len(src) == 0 {
     return
   }
-  edits := whitespaceEdits(src, loadFormatLayout(ctx).eol, sourceLayoutOf(ctx))
+  source := sourceLayoutOf(ctx)
+  for _, gap := range source.gaps {
+    ctx.ReportRangeFix(gap.Pos, gap.End, tokenSpacingMessage, gap)
+  }
+  edits := whitespaceEdits(src, loadFormatLayout(ctx).eol, source)
   if len(edits) == 0 {
     return
   }
@@ -69,6 +71,9 @@ func (formatWhitespace) Check(ctx *Context, node *shimast.Node) {
     edits...,
   )
 }
+
+// tokenSpacingMessage reports a gap between two tokens of one line.
+const tokenSpacingMessage = "Normalize token spacing."
 
 // whitespaceEdits computes the disjoint edits that realize operations (a)-(d),
 // in source order, from one pass over the lines. What becomes of the space

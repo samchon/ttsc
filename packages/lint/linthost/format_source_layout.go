@@ -24,6 +24,8 @@ type sourceLayout struct {
   // break: template literals, JSX attribute values and other strings. Each is
   // sorted, and no two ranges of one list overlap.
   templates, attributes, strings []byteRange
+  // gaps holds the edits of the blanks beside keywords.
+  gaps []TextEdit
 }
 
 // statementList is one list of statements: the body of the file, of a Block or
@@ -62,7 +64,7 @@ func sourceLayoutOf(ctx *Context) *sourceLayout {
 }
 
 func collectSourceLayout(file *shimast.SourceFile) *sourceLayout {
-  w := &sourceLayoutWalker{file: file, src: file.Text(), layout: &sourceLayout{}}
+  w := &sourceLayoutWalker{file: file, src: file.Text(), layout: &sourceLayout{}, keywords: newKeywordGaps(file.Text())}
   w.visit = w.enter
   if file.Statements != nil {
     w.list(file.AsNode(), file.Statements.Nodes)
@@ -70,17 +72,19 @@ func collectSourceLayout(file *shimast.SourceFile) *sourceLayout {
       w.enter(stmt)
     }
   }
+  w.layout.gaps = w.keywords.edits
   return w.layout
 }
 
 // sourceLayoutWalker carries the depth of the current node. The child callback
 // is bound once, so the walk allocates only what it records.
 type sourceLayoutWalker struct {
-  file   *shimast.SourceFile
-  src    string
-  depth  int
-  layout *sourceLayout
-  visit  func(*shimast.Node) bool
+  file     *shimast.SourceFile
+  src      string
+  depth    int
+  layout   *sourceLayout
+  keywords *keywordGaps
+  visit    func(*shimast.Node) bool
 }
 
 // enter records node and walks its children.
@@ -142,6 +146,7 @@ func (w *sourceLayoutWalker) enter(node *shimast.Node) bool {
       w.literal(&w.layout.strings, node)
     }
   }
+  w.keywords.visit(node)
   node.ForEachChild(w.visit)
   w.depth = depth
   return false

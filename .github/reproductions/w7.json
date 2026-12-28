@@ -398,5 +398,22 @@
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_do (",
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_with ("
     ]
+  },
+  {
+    "issue": 4033,
+    "tests": [
+      "packages/lint/linthost/format_whitespace_spaces_every_keyword_test.go"
+    ],
+    "failures": [
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/switch (",
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/try (",
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/jumps (",
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/operators (",
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/functions (",
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/classes_and_members (",
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/other_declarations (",
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/modules (",
+      "--- FAIL: TestFormatWhitespaceSpacesEveryKeyword/types ("
+    ]
   }
 ]

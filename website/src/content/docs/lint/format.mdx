@@ -4,7 +4,7 @@ Use the `format` block in `@ttsc/lint` to configure spacing, quotes, semicolons,
 
 ## Scope
 
-`ttsc format` normalizes spaces around binary and assignment operators, arrows and conditional operators. It removes spaces before type colons and adds a space after them. It also spaces loop separators, control headers, call arguments and parameters.
+`ttsc format` normalizes spaces around binary and assignment operators, arrows and conditional operators. It removes spaces before type colons and adds a space after them. It also spaces loop separators, call arguments and parameters, each keyword, and the brace behind the head of a statement or declaration.
 
 For example, `let n:number=0;` becomes `let n: number = 0;` and `n+=1;` becomes `n += 1;`. The spacing rule keeps comments and line breaks in place. It preserves literal text, including the text between template substitutions.
 

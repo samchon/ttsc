@@ -33,6 +33,36 @@
     "expected": "do run();\nwhile (ready);\nwith (scope) run();\nif (ready) run();\nelse stop();\n"
   },
   {
+    "rule": "format/whitespace",
+    "name": "keywords-of-statements",
+    "source": "switch(x){\n  case  1 :\n    run();\n    break ;\n  default :\n    stop();\n}\ntry{\n  run();\n} catch(e){\n  throw  e;\n} finally{\n  stop();\n}\nfor(;;) ;\n",
+    "expected": "switch (x) {\n  case 1:\n    run();\n    break;\n  default:\n    stop();\n}\ntry {\n  run();\n} catch (e) {\n  throw e;\n} finally {\n  stop();\n}\nfor (;;);\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-expressions",
+    "source": "const a = typeof(b + c);\nconst d = void  0;\nconst e = f  as  G;\nconst h = new(i())();\nfunction *j() {\n  yield  a;\n  yield *d;\n}\nconst k = async(l) => l;\nconst m = function(n){};\nconst o = function*(){};\nconst p = { async  *q(){}, get  r(){}, * s(){} };\n",
+    "expected": "const a = typeof (b + c);\nconst d = void 0;\nconst e = f as G;\nconst h = new (i())();\nfunction* j() {\n  yield a;\n  yield* d;\n}\nconst k = async (l) => l;\nconst m = function (n) {};\nconst o = function* () {};\nconst p = { async *q() {}, get r() {}, *s() {} };\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-declarations",
+    "source": "export  abstract  class A  extends  B{\n  private  readonly  c = 1;\n  static{\n    run();\n  }\n  constructor (){\n    super();\n  }\n  static async  *d(){}\n}\ninterface E{}\nconst  enum F{}\nnamespace G.H{}\nfunction f (a){}\n",
+    "expected": "export abstract class A extends B {\n  private readonly c = 1;\n  static {\n    run();\n  }\n  constructor() {\n    super();\n  }\n  static async *d() {}\n}\ninterface E {}\nconst enum F {}\nnamespace G.H {}\nfunction f(a) {}\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-modules",
+    "source": "import{ a }from\"a\";\nimport  type  { B  as  C } from  \"b\";\nimport *as d from \"d\";\nexport{ a };\nexport*from \"e\";\nexport *as f from \"f\";\nexport default{};\n",
+    "expected": "import { a } from \"a\";\nimport type { B as C } from \"b\";\nimport * as d from \"d\";\nexport { a };\nexport * from \"e\";\nexport * as f from \"f\";\nexport default {};\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-types",
+    "source": "type A = keyof(B | C);\ntype D<E> = E  extends  infer  F?F:never;\ntype K = new(l: 1) => M;\nfunction n(o: P): o  is  Q {}\n",
+    "expected": "type A = keyof (B | C);\ntype D<E> = E extends infer F ? F : never;\ntype K = new (l: 1) => M;\nfunction n(o: P): o is Q {}\n"
+  },
+  {
     "rule": "format/arrow-parens",
     "name": "default",
     "source": "const identity = value => value;\n",
