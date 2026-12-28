@@ -13,14 +13,17 @@ import (
 // named import. Default, renamed and namespace exports and `export const`
 // passed, and neither the option nor a fix existed.
 //
-//  1. Apply the fixes until nothing changes, for each form and each import
-//     around it.
+// The fix also once deleted an import that a type still used, when a value of
+// the same name stood nearer.
+//
+//  1. Apply the fixes until nothing changes, for each form, each import around
+//     it and each inner declaration of its name.
 //  2. Withhold them where a comment would be lost.
 //  3. Pass exports without a counterpart and names with a second declaration.
 //  4. Set the option, and refuse one of another shape.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the rule on parsed TypeScript with each option, and its findings, settled texts and suggested texts are compared.
-// @evidence contracts/testing.md#independent-expectations The test file of eslint-plugin-unicorn 64.0.0 decides the rows, and every settled module exports the names of the first one by ECMAScript.
+// @evidence contracts/testing.md#independent-expectations The test file of eslint-plugin-unicorn 64.0.0 decides the rows, the scoping rules of TypeScript decide which use keeps an import, and every settled module exports the names of the first one by ECMAScript.
 // @evidence contracts/testing.md#distinguishing-cases Neighboring rows differ in one use, comment, attribute, `type` or existing export that decides what is written and whether the import stays.
 // @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a disk project.
 func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
@@ -59,6 +62,26 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     {"import type * as a from 'e';\nexport { a };\n", "export type * as a from 'e';\n"},
     {"import type { a } from 'e';\n{ const a = 1; b(a); }\nexport { a };\n", "{ const a = 1; b(a); }\nexport { type a } from 'e';\n"},
     {"import type { a } from 'e';\nlet b: a;\nexport { a };\n", "import type { a } from 'e';\nlet b: a;\nexport { type a } from 'e';\n"},
+    // An inner declaration takes the uses that ask for what it is: a value, a
+    // type or a namespace. Any other use keeps the import.
+    {"import type { a } from 'e';\n{ const a = 1; let b: a; }\nexport { a };\n", "import type { a } from 'e';\n{ const a = 1; let b: a; }\nexport { type a } from 'e';\n"},
+    {"import { a } from 'e';\n{ const a = 1; let b: a; }\nexport { a };\n", "import { a } from 'e';\n{ const a = 1; let b: a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ const a = 1; let b: typeof a; }\nexport { a };\n", "{ const a = 1; let b: typeof a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ const a = 1; let b: a.c; }\nexport { a };\n", "import { a } from 'e';\n{ const a = 1; let b: a.c; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ const a = 1; let b: typeof a.c; }\nexport { a };\n", "{ const a = 1; let b: typeof a.c; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ const a = 1; interface b extends a {} }\nexport { a };\n", "import { a } from 'e';\n{ const a = 1; interface b extends a {} }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ const a = 1; class b extends a {} }\nexport { a };\n", "{ const a = 1; class b extends a {} }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ type a = 1; let b: a; }\nexport { a };\n", "{ type a = 1; let b: a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ type a = 1; let b: typeof a; }\nexport { a };\n", "import { a } from 'e';\n{ type a = 1; let b: typeof a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ interface a {} let b: a; }\nexport { a };\n", "{ interface a {} let b: a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ class a {} let b: a = new a(); }\nexport { a };\n", "{ class a {} let b: a = new a(); }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ class a {} let b: a.c; }\nexport { a };\n", "import { a } from 'e';\n{ class a {} let b: a.c; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n{ enum a { c } let b: a, d: a.c = a.c; }\nexport { a };\n", "{ enum a { c } let b: a, d: a.c = a.c; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nfunction b<a>(c: a): a;\nfunction b<a>(c: a): a { return c; }\nexport { a };\n", "function b<a>(c: a): a;\nfunction b<a>(c: a): a { return c; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nclass b<a> { c: a; }\ntype d = { [a in e]: a } | (<a>() => a);\nexport { a };\n", "class b<a> { c: a; }\ntype d = { [a in e]: a } | (<a>() => a);\nexport { a } from 'e';\n"},
+    // The names in the body of a function are unknown to its parameters.
+    {"import { a } from 'e';\nfunction b(c: a) { type a = 1; }\nexport { a };\n", "import { a } from 'e';\nfunction b(c: a) { type a = 1; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nfunction b(c = a) { const a = 1; }\nexport { a };\n", "import { a } from 'e';\nfunction b(c = a) { const a = 1; }\nexport { a } from 'e';\n"},
     {"import { type a } from 'e';\nexport { a as b };\nexport { c } from 'e';\nexport type { d } from 'e';\n", "export { c } from 'e';\nexport type { d, a as b } from 'e';\n"},
     {"import { a } from 'e';\nexport { a };\nexport type { b } from 'e';\n", "export { a } from 'e';\nexport type { b } from 'e';\n"},
     {"import { a } from 'e';\nexport type { a };\n", "import { a } from 'e';\nexport { type a } from 'e';\n"},

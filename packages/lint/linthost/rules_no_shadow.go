@@ -9,9 +9,9 @@
 // only. As in ESLint's default, an outer variable declared after the inner one
 // is not hidden by it, while an outer function is, because it is hoisted.
 //
-// Type parameters, type-only imports, ambient bodies and the parameters of a
-// signature without a body bind nothing here. The scopes hold the name of a
-// namespace for other rules, while this rule passes over it.
+// Ambient bodies and the parameters of a signature without a body bind nothing
+// here. The scopes hold the names of types, type-only imports and namespaces for
+// other rules, while this rule passes over them.
 package linthost
 
 import (
@@ -54,14 +54,16 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
 }
 
 // shadowScope is one lexical scope. hoists marks the ones that take in the
-// `var` declarations of the blocks below them. typeImports holds the names that
-// a type-only import binds, which no value has. Most scopes declare nothing, and
-// both maps are nil in them.
+// `var` declarations of the blocks below them. names holds the values, and types
+// the names that no value has: of a type alias, an interface, a type parameter
+// and a type-only import. Most scopes declare nothing, and both maps are nil in
+// them. The scope of a function has the body of that function.
 type shadowScope struct {
-  parent      *shadowScope
-  names       map[string]*shadowBinding
-  typeImports map[string]*shadowBinding
-  hoists      bool
+  parent *shadowScope
+  names  map[string]*shadowBinding
+  types  map[string]*shadowBinding
+  body   *shimast.Node
+  hoists bool
 }
 
 // shadowBinding is the first declaration of a name in its scope.
@@ -154,19 +156,70 @@ func (collector *shadowCollector) bindingNamed(node *shimast.Node, name string) 
   return nil
 }
 
-// bindingOrTypeImportOf returns the nearest declaration of the identifier's
-// name, also when that is a type-only import.
-func (collector *shadowCollector) bindingOrTypeImportOf(identifier *shimast.Node) *shadowBinding {
-  name := identifierText(identifier)
+// bindingMeantBy returns the declaration that the identifier stands for as a
+// value, a type or a namespace, or nil when the scopes hold none. It passes over
+// a declaration of the name that lacks the meaning, and over one in the body of a
+// function whose parameters or return type hold the identifier.
+func (collector *shadowCollector) bindingMeantBy(identifier *shimast.Node) *shadowBinding {
+  name, asked := identifierText(identifier), meaningAskedBy(identifier)
   for scope := collector.scopeAround(identifier); scope != nil; scope = scope.parent {
-    if binding := scope.names[name]; binding != nil {
-      return binding
-    }
-    if binding := scope.typeImports[name]; binding != nil {
-      return binding
+    for _, binding := range [...]*shadowBinding{scope.names[name], scope.types[name]} {
+      if binding != nil && binding.meaning()&asked != 0 &&
+        (scope.body == nil || identifier.End() > scope.body.Pos() || binding.name.Pos() < scope.body.Pos()) {
+        return binding
+      }
     }
   }
   return nil
+}
+
+// nameMeaning is a set of the things that one name can stand for at a time.
+type nameMeaning uint8
+
+const (
+  valueMeaning nameMeaning = 1 << iota
+  typeMeaning
+  namespaceMeaning
+  anyMeaning = valueMeaning | typeMeaning | namespaceMeaning
+)
+
+// meaning returns what the name of the binding stands for. An import has every
+// meaning, since only its module could tell.
+func (binding *shadowBinding) meaning() nameMeaning {
+  switch binding.declaration.Kind {
+  case shimast.KindImportClause, shimast.KindNamespaceImport, shimast.KindImportSpecifier,
+    shimast.KindImportEqualsDeclaration, shimast.KindEnumDeclaration:
+    return anyMeaning
+  case shimast.KindClassDeclaration, shimast.KindClassExpression:
+    return valueMeaning | typeMeaning
+  case shimast.KindModuleDeclaration:
+    return valueMeaning | namespaceMeaning
+  case shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration, shimast.KindTypeParameter:
+    return typeMeaning
+  }
+  return valueMeaning
+}
+
+// meaningAskedBy returns the meanings of which the place of an identifier takes
+// the nearest. `typeof a` asks for a value, and `a.B` as a type for a namespace.
+func meaningAskedBy(identifier *shimast.Node) nameMeaning {
+  whole := identifier
+  for parent := whole.Parent; parent.Kind == shimast.KindQualifiedName && parent.AsQualifiedName().Left == whole ||
+    parent.Kind == shimast.KindPropertyAccessExpression && parent.Expression() == whole; parent = whole.Parent {
+    whole = parent
+  }
+  parent := whole.Parent
+  switch {
+  case whole != identifier:
+    if parent.Kind == shimast.KindImportEqualsDeclaration || shimast.IsPartOfTypeNode(whole) {
+      return namespaceMeaning
+    }
+  case parent.Kind == shimast.KindExportSpecifier, parent.Kind == shimast.KindExportAssignment, parent.Kind == shimast.KindImportEqualsDeclaration:
+    return anyMeaning
+  case parent.Kind != shimast.KindTypePredicate && shimast.IsPartOfTypeNode(identifier):
+    return typeMeaning
+  }
+  return valueMeaning
 }
 
 // scopeAround returns the innermost scope that holds node.
@@ -303,6 +356,40 @@ func (collector *shadowCollector) declare(scope *shadowScope, name, declaration 
   collector.bindings = append(collector.bindings, binding)
 }
 
+// declareType records the first declaration in scope of a name that is no value.
+// The bindings of the file are its values, so the name stays out of them.
+func (collector *shadowCollector) declareType(name, declaration *shimast.Node) {
+  scope, text := collector.scope, identifierText(name)
+  if text == "" || scope.types[text] != nil {
+    return
+  }
+  if scope.types == nil {
+    scope.types = map[string]*shadowBinding{}
+  }
+  scope.types[text] = &shadowBinding{name: name, declaration: declaration, scope: scope}
+}
+
+// declareTypes records type parameters in the current scope.
+func (collector *shadowCollector) declareTypes(parameters []*shimast.Node) {
+  for _, parameter := range parameters {
+    collector.declareType(parameter.Name(), parameter)
+  }
+}
+
+// ownTypeParameters returns the type parameters of a node that opens a scope for
+// nothing else.
+func ownTypeParameters(node *shimast.Node) []*shimast.Node {
+  switch node.Kind {
+  case shimast.KindClassDeclaration, shimast.KindClassExpression, shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration,
+    shimast.KindMethodSignature, shimast.KindCallSignature, shimast.KindConstructSignature,
+    shimast.KindFunctionType, shimast.KindConstructorType:
+    return node.TypeParameters()
+  case shimast.KindMappedType:
+    return []*shimast.Node{node.AsMappedTypeNode().TypeParameter}
+  }
+  return nil
+}
+
 func (collector *shadowCollector) declareList(node *shimast.Node) {
   list := node.AsVariableDeclarationList()
   if list == nil || list.Declarations == nil {
@@ -329,18 +416,25 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
     if node.Kind == shimast.KindFunctionDeclaration {
       collector.declare(collector.scope, node.Name(), node)
     }
+    outer := collector.scope
     if node.Body() == nil {
+      if parameters := node.TypeParameters(); len(parameters) != 0 {
+        collector.open(node, true)
+        collector.declareTypes(parameters)
+        collector.scope = outer
+      }
       return
     }
-    outer := collector.scope
     if node.Kind == shimast.KindFunctionExpression && node.Name() != nil {
       collector.open(node, false)
       collector.declare(collector.scope, node.Name(), node)
     }
     collector.open(node, true)
+    collector.scope.body = node.Body()
     for _, parameter := range node.Parameters() {
       collector.declarePattern(parameter.Name(), parameter)
     }
+    collector.declareTypes(node.TypeParameters())
     node.ForEachChild(collector.visitChild)
     collector.scope = outer
     return
@@ -350,10 +444,13 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
     collector.declareList(node)
   case shimast.KindClassDeclaration, shimast.KindEnumDeclaration:
     collector.declare(collector.scope, node.Name(), node)
+  case shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration:
+    collector.declareType(node.Name(), node)
   case shimast.KindClassExpression:
     if node.Name() != nil {
       outer := collector.open(node, false)
       collector.declare(collector.scope, node.Name(), node)
+      collector.declareTypes(node.TypeParameters())
       node.ForEachChild(collector.visitChild)
       collector.scope = outer
       return
@@ -362,9 +459,7 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
     collector.declareImports(node.AsImportDeclaration().ImportClause)
     return
   case shimast.KindImportEqualsDeclaration:
-    if !node.AsImportEqualsDeclaration().IsTypeOnly {
-      collector.declare(collector.scope, node.Name(), node)
-    }
+    collector.declareImport(node.Name(), node, node.AsImportEqualsDeclaration().IsTypeOnly)
     return
   case shimast.KindModuleDeclaration:
     if node.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
@@ -399,6 +494,13 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
     collector.scope = outer
     return
   }
+  if parameters := ownTypeParameters(node); len(parameters) != 0 {
+    outer := collector.open(node, false)
+    collector.declareTypes(parameters)
+    node.ForEachChild(collector.visitChild)
+    collector.scope = outer
+    return
+  }
   node.ForEachChild(collector.visitChild)
 }
 
@@ -424,22 +526,13 @@ func (collector *shadowCollector) declareImports(node *shimast.Node) {
   }
 }
 
-// declareImport binds an imported name in the current scope. The bindings of
-// the file are its values, so a type-only import stays out of them.
+// declareImport binds an imported name in the current scope.
 func (collector *shadowCollector) declareImport(name, declaration *shimast.Node, isType bool) {
-  scope := collector.scope
-  if !isType {
-    collector.declare(scope, name, declaration)
-    return
+  if isType {
+    collector.declareType(name, declaration)
+  } else {
+    collector.declare(collector.scope, name, declaration)
   }
-  text := identifierText(name)
-  if text == "" || scope.typeImports[text] != nil {
-    return
-  }
-  if scope.typeImports == nil {
-    scope.typeImports = map[string]*shadowBinding{}
-  }
-  scope.typeImports[text] = &shadowBinding{name: name, declaration: declaration, scope: scope}
 }
 
 func init() {

@@ -183,7 +183,7 @@ func unicornUsesOf(ctx *Context, file *shimast.Node, names map[string]int) map[*
     if node.Kind != shimast.KindIdentifier || names[identifierText(node)] == 0 || !unicornMayNameABinding(node) {
       return
     }
-    if binding := scopes.bindingOrTypeImportOf(node); binding != nil {
+    if binding := scopes.bindingMeantBy(node); binding != nil {
       uses[binding.name] = append(uses[binding.name], node)
     }
   })
