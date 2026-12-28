@@ -1279,7 +1279,7 @@ export class WatchTopology {
     const flat = new Set<string>();
     let level = this.backend.platform === "win32" ? [] : [project.root];
     const includes = declared?.includes ?? [];
-    const ends = (base: string) => declared?.flat.has(base) === true;
+    const enters = (base: string) => declared?.enters(base) === true;
     // Whether the walk below goes from a directory into this one.
     const passes = (directory: string): boolean => {
       const name = path.basename(directory);
@@ -1306,18 +1306,16 @@ export class WatchTopology {
     // What these enter is entered below a flat base too.
     const entered = [
       ...level,
-      ...includes.flatMap(({ base, recursive }) =>
-        recursive && !ends(base) ? base : [],
-      ),
+      ...includes.flatMap(({ base }) => (enters(base) ? base : [])),
     ];
-    for (const { base, recursive } of includes) {
+    for (const { base } of includes) {
       if (hears(base)) continue;
       if (WatchPaths.isDirectory(base)) {
         level.push(base);
         // A literal entry such as `src/v1.0` can name a folder that another
         // pattern enters. None enters `.storybook` (samchon/ttsc#4052).
         if (
-          (!recursive || ends(base)) &&
+          !enters(base) &&
           // Nothing asks for a whole volume (samchon/ttsc#3471).
           (path.dirname(base) === base ||
             !entered.some((root) => reaches(root, base)))
