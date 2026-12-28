@@ -259,21 +259,49 @@ type rewriter struct {
   // without the sources of installed packages, which have no output.
   sourceFiles map[string]string
 
-  // resolvedSpecs caches specifier -> source lookup results for this Program.
+  // resolvedSpecs caches what the paths table says about a specifier, which is
+  // the same for every file of this Program.
   resolvedSpecs map[string]resolvedSpec
 
   // resolvedOutputs caches source -> emitted output path mappings for this Program.
   resolvedOutputs map[string]string
 
-  // resolveModule reports whether the compiler resolves an importer's specifier
-  // and names the file, or "" for an installed package. It is nil in a rewriter
-  // built without a Program.
-  resolveModule func(importer *shimast.SourceFile, specifier string) (file string, resolved bool)
+  // modules answers what the compiler resolves the specifier of one file to. It
+  // is nil in a rewriter built without a Program.
+  modules *programModules
 }
 
+// resolvedSpec is the answer of the paths table for one specifier.
 type resolvedSpec struct {
+  // source is the Program source that the targets name, or "" without one.
   source string
-  ok     bool
+  // matched tells that a pattern covers the specifier.
+  matched bool
+  // first tells that source is the file of the first target itself.
+  first bool
+}
+
+// programModules answers what the compiler resolves a specifier to, which
+// depends on the file that writes it. An ES module may not name a directory or
+// omit an extension, so the compiler can leave the paths table there and find an
+// installed package where a CommonJS file gets a source. Packages are searched
+// from the folder of the file.
+type programModules struct {
+  program *shimcompiler.Program
+  // required keeps the answers for what the Program did not record.
+  required map[moduleRequest]resolvedModule
+}
+
+type moduleRequest struct {
+  folder    string
+  specifier string
+}
+
+// resolvedModule names the file of a resolved specifier, or "" for an installed
+// package.
+type resolvedModule struct {
+  file     string
+  resolved bool
 }
 
 // pathPattern is a single tsconfig paths entry with its wildcard pattern and
@@ -317,9 +345,7 @@ func newRewriter(prog *driver.Program) *rewriter {
     return out
   }
   out.checker = prog.Checker
-  out.resolveModule = func(importer *shimast.SourceFile, specifier string) (string, bool) {
-    return resolvedModuleFile(prog.TSProgram, importer, specifier)
-  }
+  out.modules = &programModules{program: prog.TSProgram, required: map[moduleRequest]resolvedModule{}}
   options := prog.ParsedConfig.ParsedConfig.CompilerOptions
   cwd := prog.TSProgram.GetCurrentDirectory()
   out.basePath = normalizePath(string(options.GetPathsBasePath(cwd)))
@@ -363,34 +389,36 @@ func fileSystemCaseSensitivity(prog *driver.Program) shimtspath.CaseSensitivity 
   return shimvfs.CaseSensitivityOf(prog.FS)
 }
 
-// resolvedModuleFile reports whether the compiler resolves specifier from
-// importer. It names the file, or "" for an installed package.
-//
-// The Program already holds the resolution of every import. It holds none for
-// a require call in TypeScript, so that one is resolved here. The mode does not
-// choose between paths targets. It only decides whether a target may be a
-// directory or omit its extension, which CommonJS allows. So any mode that
-// recorded a file answers, and CommonJS answers the rest.
-func resolvedModuleFile(program *shimcompiler.Program, importer *shimast.SourceFile, specifier string) (file string, resolved bool) {
+// recorded returns the resolution that the Program holds for an import of
+// importer. A file may import one name in both modes, and the one that found a
+// file answers for it.
+func (m *programModules) recorded(importer *shimast.SourceFile, specifier string) resolvedModule {
+  answer := resolvedModule{}
   for _, mode := range []shimcore.ResolutionMode{shimcore.ResolutionModeNone, shimcore.ResolutionModeCommonJS, shimcore.ResolutionModeESM} {
-    if module := program.GetResolvedModule(importer, specifier, mode); module.IsResolved() {
+    if module := m.program.GetResolvedModule(importer, specifier, mode); module.IsResolved() {
       if !module.IsExternalLibraryImport {
-        return string(module.ResolvedFileName), true
+        return resolvedModule{file: string(module.ResolvedFileName), resolved: true}
       }
-      resolved = true
+      answer.resolved = true
     }
   }
-  if resolved {
-    return "", true
+  return answer
+}
+
+// requires resolves specifier as a require call of importer does. The Program
+// records none in TypeScript.
+func (m *programModules) requires(importer *shimast.SourceFile, specifier string) resolvedModule {
+  request := moduleRequest{folder: shimtspath.GetDirectoryPath(string(importer.FileName())), specifier: specifier}
+  answer, asked := m.required[request]
+  if !asked {
+    module := shimcompiler.ResolveModuleName(m.program, specifier, importer.FileName(), shimcore.ResolutionModeCommonJS)
+    answer.resolved = module.IsResolved()
+    if answer.resolved && !module.IsExternalLibraryImport {
+      answer.file = string(module.ResolvedFileName)
+    }
+    m.required[request] = answer
   }
-  module := shimcompiler.ResolveModuleName(program, specifier, importer.FileName(), shimcore.ResolutionModeCommonJS)
-  if !module.IsResolved() {
-    return "", false
-  }
-  if module.IsExternalLibraryImport {
-    return "", true
-  }
-  return string(module.ResolvedFileName), true
+  return answer
 }
 
 // project returns held for this generation: held itself while every specifier
@@ -614,66 +642,67 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
 // it, so a rooted target, such as one a `${configDir}` template expanded to,
 // replaces the base instead of being appended to it.
 //
-// The first target's own file needs no resolution, because the compiler tries
-// it before anything else. Otherwise the compiler's answer comes first: only it
-// knows whether an earlier target is a directory and which file the
-// package.json there names. The layout rules answer what it leaves unresolved.
-// A source of an installed package has no output, so its name stays as authored
-// instead of naming a later target, which is another module. A declaration file
-// only describes a module, so `["./types/*", "./src/*"]` goes on to the target
-// that implements it (samchon/ttsc#2830).
+// The file of the first target answers unless the compiler gave importer an
+// installed package instead (programModules). Otherwise the compiler's answer
+// comes first: only it knows whether an earlier target is a directory and which
+// file the package.json there names. The layout rules answer what it leaves
+// unresolved. A source of an installed package has no output, so its name stays
+// as authored instead of naming a later target, which is another module. A
+// declaration file only describes a module, so `["./types/*", "./src/*"]` goes
+// on to the target that implements it (samchon/ttsc#2830).
 func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile) (string, bool) {
-  if r.resolvedSpecs != nil {
-    if cached, ok := r.resolvedSpecs[specifier]; ok {
-      return cached.source, cached.ok
+  spec := r.resolveSpec(specifier)
+  if !spec.matched {
+    return "", false
+  }
+  if r.modules != nil {
+    answer := r.modules.recorded(importer, specifier)
+    if !answer.resolved && !spec.first {
+      answer = r.modules.requires(importer, specifier)
+    }
+    if answer.resolved && answer.file == "" {
+      return "", false
+    }
+    if answer.resolved && !spec.first && !isDeclarationSource(answer.file) {
+      source := r.sourceFiles[r.sourceKey(answer.file)]
+      return source, source != ""
     }
   }
-  source, ok := r.resolveSourceUncached(specifier, importer)
-  if r.resolvedSpecs != nil {
-    r.resolvedSpecs[specifier] = resolvedSpec{source: source, ok: ok}
-  }
-  return source, ok
+  return spec.source, spec.source != ""
 }
 
-func (r *rewriter) resolveSourceUncached(specifier string, importer *shimast.SourceFile) (string, bool) {
+// resolveSpec answers a specifier from the paths table and the Program's file
+// names alone.
+func (r *rewriter) resolveSpec(specifier string) resolvedSpec {
+  if cached, ok := r.resolvedSpecs[specifier]; ok {
+    return cached
+  }
+  spec := resolvedSpec{}
   for _, pattern := range r.patterns {
     star, ok := matchPattern(pattern.pattern, specifier)
     if !ok {
       continue
     }
+    spec.matched = true
     basePath := normalizePath(r.basePath)
     for index, target := range pattern.targets {
       candidate := shimtspath.CombinePaths(basePath, strings.Replace(target, "*", star, 1))
       if index == 0 {
-        if source, ok := r.lookupFile(candidate); ok {
-          return source, true
-        }
-        if source, resolved := r.compilerSource(specifier, importer); resolved {
-          return source, source != ""
-        }
+        spec.source, spec.first = r.lookupFile(candidate)
       }
-      if source, ok := r.lookupSource(candidate); ok {
-        return source, true
+      if spec.source == "" {
+        spec.source, _ = r.lookupSource(candidate)
+      }
+      if spec.source != "" {
+        break
       }
     }
-    return "", false
+    break
   }
-  return "", false
-}
-
-// compilerSource reports whether the compiler resolves specifier to a module and
-// returns the Program source it names. The source is "" for an installed package
-// and a file outside the Program, which have no output. A project's declaration
-// file settles nothing: the layout rules look for the source it describes.
-func (r *rewriter) compilerSource(specifier string, importer *shimast.SourceFile) (source string, resolved bool) {
-  if r.resolveModule == nil {
-    return "", false
+  if r.resolvedSpecs != nil {
+    r.resolvedSpecs[specifier] = spec
   }
-  file, resolved := r.resolveModule(importer, specifier)
-  if isDeclarationSource(file) {
-    return "", false
-  }
-  return r.sourceFiles[r.sourceKey(file)], resolved
+  return spec
 }
 
 // lookupSource checks whether candidate corresponds to a Program source that

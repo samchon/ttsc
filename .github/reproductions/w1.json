@@ -129,5 +129,12 @@
     "failures": [
       "refusals ended the stream with 1: ttscgraph: read serve request: "
     ]
+  },
+  {
+    "issue": 3926,
+    "tests": [
+      "packages/paths/test/unit/linked_program_resolves_an_alias_for_each_importer_test.go"
+    ],
+    "failures": ["names the module \""]
   }
 ]

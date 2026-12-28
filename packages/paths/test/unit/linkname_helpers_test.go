@@ -5,7 +5,7 @@
 package paths_test
 
 import (
-  _ "unsafe"
+  "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -25,12 +25,13 @@ type pathsRewriter struct {
   sourceFiles       map[string]string
   resolvedSpecs     map[string]pathsResolvedSpec
   resolvedOutputs   map[string]string
-  resolveModule     func(importer *shimast.SourceFile, specifier string) (file string, resolved bool)
+  modules           unsafe.Pointer
 }
 
 type pathsResolvedSpec struct {
-  source string
-  ok     bool
+  source  string
+  matched bool
+  first   bool
 }
 
 type pathsPathPattern struct {

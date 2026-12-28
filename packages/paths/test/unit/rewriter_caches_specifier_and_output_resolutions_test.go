@@ -42,7 +42,7 @@ func TestRewriterCachesSpecifierAndOutputResolutions(t *testing.T) {
   if !ok || got != target {
     t.Fatalf("first resolveSource(@app/util) = (%q, %v), want (%q, true)", got, ok, target)
   }
-  if cached, exists := rewriter.resolvedSpecs["@app/util"]; !exists || !cached.ok || cached.source != target {
+  if cached, exists := rewriter.resolvedSpecs["@app/util"]; !exists || !cached.matched || !cached.first || cached.source != target {
     t.Fatalf("expected cached hit for @app/util, got (%+v, %v)", cached, exists)
   }
   got2, ok2 := pathsResolveSource(rewriter, "@app/util")
@@ -53,7 +53,7 @@ func TestRewriterCachesSpecifierAndOutputResolutions(t *testing.T) {
   if miss, ok := pathsResolveSource(rewriter, "@app/missing"); ok || miss != "" {
     t.Fatalf("resolveSource(@app/missing) = (%q, %v), want (\"\", false)", miss, ok)
   }
-  if cached, exists := rewriter.resolvedSpecs["@app/missing"]; !exists || cached.ok || cached.source != "" {
+  if cached, exists := rewriter.resolvedSpecs["@app/missing"]; !exists || !cached.matched || cached.first || cached.source != "" {
     t.Fatalf("expected cached miss for @app/missing, got (%+v, %v)", cached, exists)
   }
 
