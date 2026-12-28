@@ -52,7 +52,7 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     {rule: "unicorn/prefer-date-now", name: "Date", source: "new Date().getTime();"},
     {rule: "unicorn/prefer-event-target", name: "EventEmitter", source: "new EventEmitter();", module: "node:events"},
     {rule: "unicorn/prefer-import-meta-properties", name: "fileURLToPath", source: "fileURLToPath(import.meta.url);", module: "node:url"},
-    {rule: "unicorn/prefer-json-parse-buffer", name: "JSON", source: "JSON.parse(a.toString());"},
+    {rule: "unicorn/prefer-json-parse-buffer", name: "JSON", source: "JSON.parse(a.readFileSync(b, 'utf8'));"},
     {rule: "unicorn/prefer-set-size", name: "Set", source: "[...new Set(a)].length;"},
     // The label "utf-8" is right for the decoder and wrong everywhere else.
     {rule: "unicorn/text-encoding-identifier-case", name: "TextDecoder", source: "new TextDecoder('utf8');", module: "util"},

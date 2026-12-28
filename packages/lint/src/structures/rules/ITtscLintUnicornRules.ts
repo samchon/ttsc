@@ -940,9 +940,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-includes"?: TtscLintRuleSetting;
 
   /**
-   * Prefer passing a `Buffer` directly to `JSON.parse` (Node 21+) instead of
-   * decoding it by `toString()` first. The type of the value is not read, so
-   * check that it is a `Buffer`.
+   * Prefer reading a file without the encoding UTF-8 when its text is only
+   * handed to `JSON.parse`, which decodes a `Buffer` itself. The types of
+   * TypeScript let `JSON.parse` take a string only, so the rewrite is a
+   * suggestion.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-json-parse-buffer.md
    */

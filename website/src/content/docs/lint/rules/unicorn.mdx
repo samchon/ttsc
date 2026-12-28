@@ -101,7 +101,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-global-this`](#rule-unicorn-prefer-global-this): Prefer `globalThis` over `window`, `self`, and `global`.
 - [`unicorn/prefer-import-meta-properties`](#rule-unicorn-prefer-import-meta-properties): Prefer `import.meta.dirname` / `import.meta.filename` over `fileURLToPath` workarounds.
 - [`unicorn/prefer-includes`](#rule-unicorn-prefer-includes): Prefer `String#includes` / `Array#includes` over `indexOf(...) !== -1` and `some(x => x === value)`.
-- [`unicorn/prefer-json-parse-buffer`](#rule-unicorn-prefer-json-parse-buffer): Prefer passing a `Buffer` directly to `JSON.parse` (Node 21+).
+- [`unicorn/prefer-json-parse-buffer`](#rule-unicorn-prefer-json-parse-buffer): Read a file for `JSON.parse` without the encoding UTF-8.
 - [`unicorn/prefer-keyboard-event-key`](#rule-unicorn-prefer-keyboard-event-key): Prefer `KeyboardEvent#key` over the deprecated `KeyboardEvent#keyCode` / `charCode` / `which`.
 - [`unicorn/prefer-logical-operator-over-ternary`](#rule-unicorn-prefer-logical-operator-over-ternary): Prefer `a || b` / `a ?? b` over the equivalent ternary.
 - [`unicorn/prefer-math-min-max`](#rule-unicorn-prefer-math-min-max): Prefer `Math.min` / `Math.max` over ternaries computing the same value.
@@ -1771,14 +1771,17 @@ const found = arr.indexOf(2) !== -1;
 
 ### `unicorn/prefer-json-parse-buffer`
 
-Prefer passing a `Buffer` directly to `JSON.parse` (Node 21+) instead of decoding it by `toString()` first. The type of the value is not read, so check that it is a `Buffer`.
+Read a file without the encoding UTF-8 when its content is only handed to `JSON.parse`, which decodes a `Buffer` itself. The rule reports the encoding of `x.readFile(path, "utf8")` and `x.readFileSync(path, "utf8")`, also as `{ encoding: "utf8" }`, through `await`, and through a variable that nothing else reads. An option beside `encoding` keeps the argument, and the call passes.
+
+The upstream rule drops the argument by a fix. The types of TypeScript let `JSON.parse` take a string only, so the call needs a type assertion after it, and here the change is a suggestion.
 
 Example:
 
 ```ts
-const buf = Buffer.from('{"ok":true}');
+import fs from "node:fs";
+
 // reports: unicorn/prefer-json-parse-buffer (error)
-const data = JSON.parse(buf.toString());
+const data = JSON.parse(fs.readFileSync("package.json", "utf8"));
 ```
 
 <a id="rule-unicorn-prefer-keyboard-event-key"></a>
