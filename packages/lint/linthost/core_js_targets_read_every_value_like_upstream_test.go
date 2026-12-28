@@ -22,10 +22,9 @@ import (
 func TestCoreJSTargetsReadEveryValueLikeUpstream(t *testing.T) {
   opts := browserslistOpts{files: newBrowserslistFiles(ruleInputs{}, t.TempDir())}
   parse := func(text string) ([]string, error) {
-    t.Helper()
     value, err := browserslistParseOrderedJSON([]byte(text))
     if err != nil {
-      t.Fatal(err)
+      return nil, err
     }
     entries, err := polyfillParseTargets(value, opts)
     var got []string
