@@ -73,11 +73,11 @@ func TestIgnoredMembershipSeesAnIncludeEditedWhileGitListsIt(t *testing.T) {
   if lists != 2 {
     t.Errorf("the configuration was listed %d times, want 2", lists)
   }
-  if membership.moved(nil) {
+  if membership.moved(&diskWitness{}) {
     t.Error("unmoved rules judged a source differently")
   }
   writeGraphFile(t, after, "index.ts\n")
-  if !membership.moved(nil) {
+  if !membership.moved(&diskWitness{}) {
     t.Error("the ignore file named by the edited include is not observed")
   }
 }

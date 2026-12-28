@@ -19,7 +19,7 @@ import (
 // 1. Run check and require silence and an untouched project.
 // 2. Run transform, decode its payload and require the banner, the completeness declaration and still no output file.
 // 3. Run build --emit and require the banner in the JavaScript and at the head of the declaration.
-// 4. Name a config file that does not exist, and require each command to fail with that reason: transform in its payload, the others on stderr.
+// 4. Name a config file that does not exist, and require each command to fail with that reason on stderr, and transform to state it in its payload too.
 //
 // @evidence contracts/testing.md#behavioral-verification The real command dispatch runs a strict project whose manifest names a JSON banner config. check and build end with status zero and empty streams, transform with parseable JSON whose src/main.ts carries the banner. The linked SourcePreamble's completeness declaration arrives as exactly src/main.ts without dependency edges.
 // @evidence contracts/testing.md#independent-expectations The authored text, the sole cwd-relative source key and the hand-written JSDoc frame of bannerPrefix fix every expectation. Banner config files are universal host inputs, so per-file edges must be absent.
@@ -88,12 +88,10 @@ func TestCommandChecksTransformsAndBuildsAProject(t *testing.T) {
   }})
   for _, command := range []string{"check", "transform", "build"} {
     code, stdout, stderr := run(command)
-    // The caller of transform reads its answer, failures included, from stdout.
-    reason, silent := stderr, stdout
-    if command == "transform" {
-      reason, silent = stdout, stderr
-    }
-    if code == 0 || silent != "" || !strings.Contains(reason, "@ttsc/banner: read config file") {
+    // The caller of transform also reads its failures from the answer on stdout.
+    const reason = "@ttsc/banner: read config file"
+    if code == 0 || !strings.Contains(stderr, reason) ||
+      strings.Contains(stdout, reason) != (command == "transform") || command != "transform" && stdout != "" {
       t.Errorf("%s without its config file: code=%d stdout=%q stderr=%q", command, code, stdout, stderr)
     }
   }

@@ -101,9 +101,10 @@ func TestDiskWitnessTrustsOnlyStampsOlderThanItsClock(t *testing.T) {
   if witness := read(trusted, trusted, errors.New("denied")); len(witness.rows) != 0 {
     t.Error("an unreadable file was trusted")
   }
-  var absent *diskWitness
-  if _, proven := absent.proven(path, trusted); proven {
-    t.Error("a dump without a witness trusted a file")
+  unbegun := newDiskWitness("/project")
+  unbegun.rows[path] = diskRow{metadata: trusted, hash: sha256.Sum256([]byte("old"))}
+  if _, proven := unbegun.proven(path, trusted); proven {
+    t.Error("a witness that never began trusted a file")
   }
 
   // The earlier stamp of the probe is the one every later write is past.

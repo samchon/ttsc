@@ -228,7 +228,7 @@ func (m *ignoredMembership) stands(path string, metadata diskMetadata, disk *dis
   if metadata != rule.metadata || metadata.status == diskUnknown {
     return false
   }
-  if metadata.status != diskFile || disk != nil && disk.separable(metadata) {
+  if metadata.status != diskFile || disk.separable(metadata) {
     return true
   }
   if !rule.hashed {

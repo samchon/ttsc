@@ -35,6 +35,7 @@ import {
 export function test_graph_package_exports_its_owners_values(): void {
   // The loader adds the names under which it presents a CommonJS module.
   const {
+    __esModule: _marker,
     default: _whole,
     "module.exports": _module,
     ...actual
