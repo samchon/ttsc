@@ -23,8 +23,8 @@ func TestBoundariesDependenciesNormalizesWindowsAndPosixPaths(t *testing.T) {
     {Type: "domain", Pattern: "src/domain/**", Private: boundaryStringList{`internal\**`}},
   }
   matchers := compileBoundaryElements(elements).elements
-  app := classifyBoundaryFileCompiled(`C:\repo\src\app\main.ts`, "", matchers)
-  domain := classifyBoundaryFileCompiled(`/repo/src/domain/internal/model.ts`, "", matchers)
+  app := classifyBoundaryFileCompiled(`C:\repo\src\app\main.ts`, "", true, matchers)
+  domain := classifyBoundaryFileCompiled(`/repo/src/domain/internal/model.ts`, "", true, matchers)
   if app == nil || app.Type != "app" || app.LocalPath != "main.ts" {
     t.Fatalf("Windows app classification = %+v", app)
   }

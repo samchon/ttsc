@@ -12,6 +12,7 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // boundariesRule is embedded by the rules that share boundariesOptions.
@@ -122,7 +123,7 @@ func (boundariesNoUnknown) Check(ctx *Context, node *shimast.Node) {
     }
     ctx.Report(dep.node, fmt.Sprintf(
       "Imported file %q does not match any configured boundary element.%s",
-      boundaryDisplayPath(ctx.CurrentDirectory, path),
+      boundaryDisplayPath(ctx, path),
       describeBoundaryElements(opts.Elements),
     ))
   })
@@ -246,9 +247,10 @@ type decodedBoundariesOptions struct {
 }
 
 type boundaryClassifyKey struct {
-  cwd         string
-  elementsKey string
-  fileName    string
+  cwd             string
+  isCaseSensitive bool
+  elementsKey     string
+  fileName        string
 }
 
 const boundaryClassifyCacheLimit = 65536
@@ -361,12 +363,14 @@ func resolveBoundaryImportCached(ctx *Context, sourceFileName, specifier string)
 }
 
 func classifyBoundaryFileCached(ctx *Context, compiled compiledBoundaryElements, fileName string) *boundaryFile {
-  cwd := ctx.CurrentDirectory
   // The compiler uses slashes while import probes return native paths. Keep
   // one classification for both without folding case or POSIX backslashes.
-  key := boundaryClassifyKey{cwd: cwd, elementsKey: compiled.key, fileName: filepath.ToSlash(fileName)}
+  key := boundaryClassifyKey{
+    cwd: ctx.CurrentDirectory, isCaseSensitive: ctx.modules.isCaseSensitive(),
+    elementsKey: compiled.key, fileName: filepath.ToSlash(fileName),
+  }
   return boundaryClassifyCache.getOrCompute(key, func() *boundaryFile {
-    return classifyBoundaryFileCompiled(fileName, cwd, compiled.elements)
+    return classifyBoundaryFileCompiled(fileName, key.cwd, key.isCaseSensitive, compiled.elements)
   })
 }
 
@@ -503,9 +507,9 @@ func boundaryImportedNames(names []noRestrictedImportsImportedName) []string {
   return uniqueBoundaryStrings(out)
 }
 
-func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBoundaryElement) *boundaryFile {
+func classifyBoundaryFileCompiled(fileName, cwd string, isCaseSensitive bool, elements []compiledBoundaryElement) *boundaryFile {
   normalized := normalizeBoundaryPath(fileName)
-  candidates := boundaryPathCandidatesNormalized(fileName, normalized, cwd)
+  candidates := boundaryPathCandidatesBelow(cwd, fileName, isCaseSensitive)
   var best *boundaryFile
   bestRank := 0
   for i := range elements {
@@ -688,10 +692,13 @@ func compileBoundaryPattern(pattern string) *regexp.Regexp {
 // boundaryPathCandidates returns path and each of its suffixes. A path below
 // some directory is one of the suffixes, so no directory is asked for.
 func boundaryPathCandidates(path string) []string {
-  return boundaryPathCandidatesNormalized(path, normalizeBoundaryPath(path), "")
+  return boundaryPathCandidatesBelow("", path, true)
 }
 
-func boundaryPathCandidatesNormalized(rawPath, normalized, cwd string) []string {
+// boundaryPathCandidatesBelow returns the candidates of path. The one from cwd
+// on comes before the other suffixes, when path lies there.
+func boundaryPathCandidatesBelow(cwd, path string, isCaseSensitive bool) []string {
+  normalized := normalizeBoundaryPath(path)
   trimmed := strings.TrimPrefix(strings.TrimPrefix(normalized, "/"), "./")
   slashes := strings.Count(trimmed, "/")
   candidates := make([]string, 0, slashes+2)
@@ -701,10 +708,8 @@ func boundaryPathCandidatesNormalized(rawPath, normalized, cwd string) []string 
     }
   }
   appendUnique(trimmed)
-  if cwd != "" {
-    if rel, err := filepath.Rel(cwd, rawPath); err == nil && !strings.HasPrefix(rel, "..") {
-      appendUnique(strings.TrimPrefix(normalizeBoundaryPath(rel), "./"))
-    }
+  if relative, inside := pathidentity.Relative(cwd, path, isCaseSensitive); inside {
+    appendUnique(normalizeBoundaryPath(relative))
   }
   for index := range len(trimmed) {
     if trimmed[index] == '/' {
@@ -786,10 +791,10 @@ func boundaryPackageName(specifier string) string {
   return specifier
 }
 
-// boundaryDisplayPath names a file by its path below directory, or by its whole
-// path when it lies elsewhere.
-func boundaryDisplayPath(directory, path string) string {
-  if relative, err := filepath.Rel(directory, path); err == nil && filepath.IsLocal(relative) {
+// boundaryDisplayPath names a file by its path below the current directory, or by
+// its whole path when it lies elsewhere.
+func boundaryDisplayPath(ctx *Context, path string) string {
+  if relative, inside := pathidentity.Relative(ctx.CurrentDirectory, path, ctx.modules.isCaseSensitive()); inside {
     path = relative
   }
   return normalizeBoundaryPath(path)

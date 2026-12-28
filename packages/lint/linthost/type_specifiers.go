@@ -19,6 +19,7 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 type typeOrValueSpecifier struct {
@@ -238,35 +239,19 @@ func symbolMatchesSource(ctx *Context, symbol *shimast.Symbol, specifier typeOrV
 // any below the current directory that belongs neither to a package nor to a
 // library.
 func declaredInFile(ctx *Context, file *shimast.SourceFile, path *string) bool {
-  name := string(file.FileName())
+  name, isCaseSensitive := string(file.FileName()), ctx.modules.isCaseSensitive()
   if path != nil {
-    return declarationPathMatches(ctx.CurrentDirectory, name, *path, ctx.modules.isCaseSensitive())
+    return declarationPathMatches(ctx.CurrentDirectory, name, *path, isCaseSensitive)
   }
-  return pathIsWithin(ctx.CurrentDirectory, name, ctx.modules.isCaseSensitive()) && !ctx.modules.isLibrary(file) && !ctx.packageOf(file).External
+  return pathidentity.Inside(ctx.CurrentDirectory, name, isCaseSensitive) && !ctx.modules.isLibrary(file) && !ctx.packageOf(file).External
 }
 
 func declarationPathMatches(currentDirectory, declarationFile, configuredPath string, isCaseSensitive bool) bool {
-  configuredPath = filepath.Clean(filepath.FromSlash(configuredPath))
+  configuredPath = filepath.FromSlash(configuredPath)
   if !filepath.IsAbs(configuredPath) {
     configuredPath = filepath.Join(currentDirectory, configuredPath)
   }
-  return canonicalSpecifierPath(declarationFile, isCaseSensitive) == canonicalSpecifierPath(configuredPath, isCaseSensitive)
-}
-
-func pathIsWithin(currentDirectory, declarationFile string, isCaseSensitive bool) bool {
-  root := canonicalSpecifierPath(currentDirectory, isCaseSensitive)
-  declaration := canonicalSpecifierPath(declarationFile, isCaseSensitive)
-  relative, err := filepath.Rel(root, declaration)
-  // A file of another volume has no relative path.
-  return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
-}
-
-func canonicalSpecifierPath(path string, isCaseSensitive bool) string {
-  path = filepath.Clean(path)
-  if isCaseSensitive {
-    return path
-  }
-  return strings.ToLower(path)
+  return pathidentity.CompilerKey(declarationFile, isCaseSensitive) == pathidentity.CompilerKey(configuredPath, isCaseSensitive)
 }
 
 // declaredInModule reports whether declaration stands in a `declare module` block

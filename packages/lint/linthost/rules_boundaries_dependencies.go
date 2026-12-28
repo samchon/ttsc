@@ -419,7 +419,7 @@ func describeBoundaryDependency(
   source *boundaryFile,
   dependency boundaryDependency,
 ) boundaryDependenciesDescription {
-  from := boundaryDependenciesEntityFromFile(ctx.CurrentDirectory, source, string(ctx.File.FileName()), "local")
+  from := boundaryDependenciesEntityFromFile(ctx, source, string(ctx.File.FileName()), "local")
   from.File = string(ctx.File.FileName())
   resolvedPath, resolved := resolveBoundaryDependencyPath(ctx, dependency)
   if dependency.relative || resolved {
@@ -427,7 +427,7 @@ func describeBoundaryDependency(
       resolvedPath = filepath.Clean(filepath.Join(filepath.Dir(string(ctx.File.FileName())), filepath.FromSlash(dependency.specifier)))
     }
     target := classifyBoundaryFileCached(ctx, decoded.compiled, resolvedPath)
-    to := boundaryDependenciesEntityFromFile(ctx.CurrentDirectory, target, resolvedPath, "local")
+    to := boundaryDependenciesEntityFromFile(ctx, target, resolvedPath, "local")
     to.Source = dependency.specifier
     to.Unknown = target == nil
     return boundaryDependenciesDescription{
@@ -450,13 +450,13 @@ func describeBoundaryDependency(
   }
 }
 
-func boundaryDependenciesEntityFromFile(directory string, file *boundaryFile, path, origin string) boundaryDependenciesEntity {
+func boundaryDependenciesEntityFromFile(ctx *Context, file *boundaryFile, path, origin string) boundaryDependenciesEntity {
   entity := boundaryDependenciesEntity{
     Origin: origin,
     Source: normalizeBoundaryPath(path),
   }
   if file == nil {
-    entity.Path = boundaryDisplayPath(directory, path)
+    entity.Path = boundaryDisplayPath(ctx, path)
     return entity
   }
   entity.Type = file.Type

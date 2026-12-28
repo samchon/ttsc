@@ -37,7 +37,7 @@ func TestBoundariesClassifiedFilesShareTheirElement(t *testing.T) {
     {file: "src/features/b/internal/x.ts", kind: "feature", root: "src/features/b", local: "internal/x.ts", entries: 1, privates: 1},
     {file: "src/shared/text.ts", kind: "shared", root: "src/shared", local: "text.ts"},
   } {
-    file := classifyBoundaryFileCompiled(filepath.Join(root, filepath.FromSlash(row.file)), root, elements)
+    file := classifyBoundaryFileCompiled(filepath.Join(root, filepath.FromSlash(row.file)), root, true, elements)
     if file == nil {
       t.Fatalf("%s belongs to no element", row.file)
     }
