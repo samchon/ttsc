@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import { installPlaygroundDependencies } from "../../../../packages/playground/src/npm/installPlaygroundDependencies";
 import {
@@ -22,10 +22,12 @@ import {
  * 2. Reject invalid public limits before metadata fetch or decompressor setup.
  * 3. Keep the gzip small but set the expanded limit below its tar output.
  * 4. Assert each independent byte budget fails with its own context.
+ * 5. Without options, accept an archive at the documented default of each budget
+ *    and reject one a byte above it.
  *
- * @evidence contracts/testing.md#behavioral-verification installPlaygroundDependencies and downloadTarball enforce the compressed byte limit when Content-Length is absent or falsely low, cancel the response body on an oversized declared length and on HTTP 500, and reject limits of 0 (public options and unpackNpmTarball) before any fetch; the expanded limit is enforced through installPlaygroundDependencies, which rejects at expanded length minus one and accepts exactly the compressed and expanded lengths.
- * @evidence contracts/testing.md#independent-expectations The authored compressed length minus1 and independent Node gunzipSync expanded length minus1 pin different byte domains; literal cancellation1/fetch0 counters distinguish rejection before resource acquisition.
- * @evidence contracts/testing.md#distinguishing-cases Absent versus falsely low Content-Length, declared1000 versus limit999, HTTP500, invalid public limits and small-gzip/large-tar cases retain independent outcomes, with literal byte preservation at the exact inclusive limits.
+ * @evidence contracts/testing.md#behavioral-verification installPlaygroundDependencies and downloadTarball enforce the compressed byte limit when Content-Length is absent or falsely low, cancel the response body on an oversized declared length and on HTTP 500, and reject limits of 0 (public options and unpackNpmTarball) before any fetch; the expanded limit is enforced through installPlaygroundDependencies, which rejects at expanded length minus one and accepts exactly the compressed and expanded lengths. An installation without options applies the default of both budgets.
+ * @evidence contracts/testing.md#independent-expectations The authored compressed length minus1 and independent Node gunzipSync expanded length minus1 pin different byte domains; literal cancellation1/fetch0 counters distinguish rejection before resource acquisition. The defaults of 16 MiB and 64 MiB come from the documentation of the options.
+ * @evidence contracts/testing.md#distinguishing-cases Absent versus falsely low Content-Length, declared1000 versus limit999, HTTP500, invalid public limits and small-gzip/large-tar cases retain independent outcomes, with literal byte preservation at the exact inclusive limits. Each default is met exactly and exceeded by one byte.
  * @evidence contracts/testing.md#execution-ownership This entry owns every controlled response and fixture installation through injected fetch plus real in-process gzip extraction; no live registry, installed consumer or compiler host is involved.
  */
 export const test_npm_registry_bounds_compressed_and_expanded_archives =
@@ -148,5 +150,31 @@ export const test_npm_registry_bounds_compressed_and_expanded_archives =
         tarball,
       }),
       /expanded byte limit/,
+    );
+
+    const mebibyte = 1024 * 1024;
+    const declared = (length: number) =>
+      installNpmFixture({
+        responseHeaders: { "content-length": String(length) },
+        tarball,
+      });
+    await declared(16 * mebibyte);
+    await assert.rejects(
+      declared(16 * mebibyte + 1),
+      /16,777,216-byte compressed byte limit/,
+    );
+    // Zeros after the end marker of a tar are padding, so they only add length.
+    const padded = Buffer.alloc(64 * mebibyte + 1);
+    gunzipSync(new Uint8Array(tarball)).copy(padded);
+    const expanded = (length: number) =>
+      installNpmFixture({
+        tarball: new Uint8Array(
+          gzipSync(padded.subarray(0, length), { level: 1 }),
+        ).buffer,
+      });
+    await expanded(64 * mebibyte);
+    await assert.rejects(
+      expanded(64 * mebibyte + 1),
+      /67,108,864-byte expanded byte limit/,
     );
   };
