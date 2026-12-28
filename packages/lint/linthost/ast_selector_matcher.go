@@ -18,9 +18,6 @@ import (
 // selector reports each node once even when multiple alternatives or subject
 // paths reach it.
 func matchASTSelector(ctx *Context, selector *astSelector) []*shimast.Node {
-  if ctx == nil || ctx.File == nil || selector == nil {
-    return nil
-  }
   subjects := astSelectorSubjects(selector, selector)
   selected := make(map[*shimast.Node]struct{})
   ordered := make([]*shimast.Node, 0)
@@ -57,9 +54,6 @@ func matchASTSelector(ctx *Context, selector *astSelector) []*shimast.Node {
 }
 
 func astSelectorSubjects(selector, ancestor *astSelector) []*astSelector {
-  if selector == nil {
-    return nil
-  }
   subjects := make([]*astSelector, 0)
   if selector.subject {
     subjects = append(subjects, ancestor)
@@ -79,7 +73,7 @@ func astSelectorSubjects(selector, ancestor *astSelector) []*astSelector {
 // astSelectorMatchesNode reports whether selector selects node. Within a :has,
 // scopeRoot is the node of the :has, and nothing around that node counts.
 func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot *shimast.Node) bool {
-  if node == nil || selector == nil {
+  if node == nil {
     return false
   }
   switch selector.kind {
@@ -143,7 +137,7 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
         }
       }
     }
-    if selector.left != nil && selector.left.subject && astSelectorMatchesNode(node, selector.left, scopeRoot) {
+    if selector.left.subject && astSelectorMatchesNode(node, selector.left, scopeRoot) {
       for _, sibling := range selectorSiblings(node, scopeRoot, true) {
         if astSelectorMatchesNode(sibling, selector.right, scopeRoot) {
           return true
@@ -156,7 +150,7 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
       astSelectorMatchesNode(selectorAdjacent(node, scopeRoot, false), selector.left, scopeRoot) {
       return true
     }
-    return selector.left != nil && selector.left.subject &&
+    return selector.left.subject &&
       astSelectorMatchesNode(node, selector.left, scopeRoot) &&
       astSelectorMatchesNode(selectorAdjacent(node, scopeRoot, true), selector.right, scopeRoot)
   case astSelectorNthChild:
@@ -165,15 +159,14 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
   case astSelectorNthLastChild:
     index := selectorChildIndex(node, scopeRoot, true)
     return index != 0 && index == selector.index
-  case astSelectorClass:
+  default: // astSelectorClass
     return astSelectorMatchesClass(node, selector.name)
   }
-  return false
 }
 
 // selectorParent returns the parent of node, or nil for the node of a :has.
 func selectorParent(node, scopeRoot *shimast.Node) *shimast.Node {
-  if node == nil || node == scopeRoot {
+  if node == scopeRoot {
     return nil
   }
   return node.Parent
@@ -261,6 +254,7 @@ func selectorNodeIndex(nodes []*shimast.Node, node *shimast.Node) int {
   return slices.Index(nodes, node)
 }
 
+// astSelectorMatchesClass decides the classes that the parser accepts.
 func astSelectorMatchesClass(node *shimast.Node, class string) bool {
   switch strings.ToLower(class) {
   case "statement":
@@ -272,17 +266,12 @@ func astSelectorMatchesClass(node *shimast.Node, class string) bool {
     return astSelectorIsDeclaration(node)
   case "function":
     return isFunctionLikeKind(node)
-  case "pattern":
+  default: // "pattern"
     return astSelectorIsPattern(node) || astSelectorIsExpression(node)
-  default:
-    return false
   }
 }
 
 func astSelectorIsExpression(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   if astSelectorIsLiteral(node) {
     return true
   }
@@ -309,16 +298,10 @@ func astSelectorIsExpression(node *shimast.Node) bool {
 }
 
 func astSelectorIsDeclaration(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   return strings.HasSuffix(strings.TrimPrefix(node.Kind.String(), "Kind"), "Declaration")
 }
 
 func astSelectorIsPattern(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   return strings.HasSuffix(strings.TrimPrefix(node.Kind.String(), "Kind"), "Pattern")
 }
 
@@ -354,12 +337,12 @@ func astSelectorMatchesAttribute(node *shimast.Node, selector *astSelector) bool
   switch selector.value.kind {
   case astSelectorValueRegexp:
     if selector.operator == "!=" {
-      return selector.value.regexp == nil || !selector.value.regexp.MatchString(astSelectorRuntimeStringValue(value))
+      return !selector.value.regexp.MatchString(astSelectorRuntimeStringValue(value))
     }
-    matched = value.kind == astSelectorRuntimeString && selector.value.regexp != nil && selector.value.regexp.MatchString(value.text)
+    matched = value.kind == astSelectorRuntimeString && selector.value.regexp.MatchString(value.text)
   case astSelectorValueType:
     matched = selector.value.literal == astSelectorRuntimeType(value)
-  case astSelectorValueLiteral:
+  default: // astSelectorValueLiteral
     if selector.operator == "=" || selector.operator == "!=" {
       expected := selector.value.literal
       if selector.value.number != nil {
@@ -369,8 +352,6 @@ func astSelectorMatchesAttribute(node *shimast.Node, selector *astSelector) bool
     } else {
       return astSelectorCompare(value, selector.value, selector.operator)
     }
-  default:
-    return false
   }
   if selector.operator == "!=" {
     return !matched
@@ -380,18 +361,7 @@ func astSelectorMatchesAttribute(node *shimast.Node, selector *astSelector) bool
 
 func astSelectorCompare(value astSelectorRuntimeValue, expected astSelectorValue, operator string) bool {
   if left, stringValue := astSelectorRuntimeRelationalString(value); stringValue && expected.number == nil {
-    comparison := astSelectorCompareUTF16(left, expected.literal)
-    switch operator {
-    case ">":
-      return comparison > 0
-    case ">=":
-      return comparison >= 0
-    case "<":
-      return comparison < 0
-    case "<=":
-      return comparison <= 0
-    }
-    return false
+    return astSelectorInOrder(astSelectorCompareUTF16(left, expected.literal), operator)
   }
   if value.kind == astSelectorRuntimeBigInt {
     return astSelectorCompareBigInt(value.text, expected, operator)
@@ -409,42 +379,26 @@ func astSelectorCompare(value astSelectorRuntimeValue, expected astSelectorValue
   if !leftNumber || !rightNumber || math.IsNaN(left) || math.IsNaN(right) {
     return false
   }
+  return astSelectorInOrder(cmp.Compare(left, right), operator)
+}
+
+// astSelectorInOrder applies one of the four relational operators to the result
+// of a comparison.
+func astSelectorInOrder(comparison int, operator string) bool {
   switch operator {
   case ">":
-    return left > right
+    return comparison > 0
   case ">=":
-    return left >= right
+    return comparison >= 0
   case "<":
-    return left < right
-  case "<=":
-    return left <= right
+    return comparison < 0
+  default: // "<="
+    return comparison <= 0
   }
-  return false
 }
 
 func astSelectorCompareUTF16(left, right string) int {
-  leftUnits := utf16.Encode([]rune(left))
-  rightUnits := utf16.Encode([]rune(right))
-  length := len(leftUnits)
-  if len(rightUnits) < length {
-    length = len(rightUnits)
-  }
-  for index := 0; index < length; index++ {
-    if leftUnits[index] < rightUnits[index] {
-      return -1
-    }
-    if leftUnits[index] > rightUnits[index] {
-      return 1
-    }
-  }
-  switch {
-  case len(leftUnits) < len(rightUnits):
-    return -1
-  case len(leftUnits) > len(rightUnits):
-    return 1
-  default:
-    return 0
-  }
+  return slices.Compare(utf16.Encode([]rune(left)), utf16.Encode([]rune(right)))
 }
 
 func astSelectorRuntimeRelationalString(value astSelectorRuntimeValue) (string, bool) {
@@ -458,46 +412,24 @@ func astSelectorRuntimeRelationalString(value astSelectorRuntimeValue) (string, 
   return "", false
 }
 
+// astSelectorCompareBigInt compares a BigInt literal, given in decimal digits, with
+// a number or a text of the selector.
 func astSelectorCompareBigInt(value string, expected astSelectorValue, operator string) bool {
-  left, ok := new(big.Int).SetString(value, 10)
-  if !ok {
-    return false
-  }
+  left, _ := new(big.Rat).SetString(value)
   right := new(big.Rat)
-  comparison := 0
   if expected.number != nil {
-    if math.IsNaN(*expected.number) {
-      return false
-    }
     if math.IsInf(*expected.number, 1) {
-      comparison = -1
-    } else if math.IsInf(*expected.number, -1) {
-      comparison = 1
-    } else {
-      if right.SetFloat64(*expected.number) == nil {
-        return false
-      }
-      comparison = new(big.Rat).SetInt(left).Cmp(right)
+      return astSelectorInOrder(-1, operator)
     }
+    right.SetFloat64(*expected.number)
   } else {
     integer, ok := astSelectorParseBigIntString(expected.literal)
     if !ok {
       return false
     }
     right.SetInt(integer)
-    comparison = new(big.Rat).SetInt(left).Cmp(right)
   }
-  switch operator {
-  case ">":
-    return comparison > 0
-  case ">=":
-    return comparison >= 0
-  case "<":
-    return comparison < 0
-  case "<=":
-    return comparison <= 0
-  }
-  return false
+  return astSelectorInOrder(left.Cmp(right), operator)
 }
 
 func astSelectorParseBigIntString(value string) (*big.Int, bool) {
@@ -578,9 +510,7 @@ func astSelectorRuntimeStringValue(value astSelectorRuntimeValue) string {
     }
     return strings.TrimSuffix(strings.Repeat("[object Object],", len(value.nodes)), ",")
   case astSelectorRuntimeObject:
-    if value.text != "" {
-      return value.text
-    }
+    return value.text
   }
   return "[object Object]"
 }
@@ -606,18 +536,11 @@ func astSelectorRuntimeNumberValue(value astSelectorRuntimeValue) (float64, bool
   return 0, false
 }
 
+// astSelectorNumberString writes a number as JavaScript does. A literal and a
+// number of a selector are never negative.
 func astSelectorNumberString(value float64) string {
   if math.IsInf(value, 1) {
     return "Infinity"
-  }
-  if math.IsInf(value, -1) {
-    return "-Infinity"
-  }
-  if math.IsNaN(value) {
-    return "NaN"
-  }
-  if value == 0 {
-    return "0"
   }
   formatted := strconv.FormatFloat(value, 'g', -1, 64)
   exponentAt := strings.IndexByte(formatted, 'e')
@@ -625,32 +548,24 @@ func astSelectorNumberString(value float64) string {
     return formatted
   }
   mantissa := formatted[:exponentAt]
-  exponent, err := strconv.Atoi(formatted[exponentAt+1:])
-  if err != nil {
-    return formatted
-  }
-  sign := ""
-  if strings.HasPrefix(mantissa, "-") {
-    sign = "-"
-    mantissa = mantissa[1:]
-  }
+  exponent, _ := strconv.Atoi(formatted[exponentAt+1:])
   if exponent >= -6 && exponent < 21 {
     digits := strings.ReplaceAll(mantissa, ".", "")
     decimal := exponent + 1
     switch {
     case decimal <= 0:
-      return sign + "0." + strings.Repeat("0", -decimal) + digits
+      return "0." + strings.Repeat("0", -decimal) + digits
     case decimal >= len(digits):
-      return sign + digits + strings.Repeat("0", decimal-len(digits))
+      return digits + strings.Repeat("0", decimal-len(digits))
     default:
-      return sign + digits[:decimal] + "." + digits[decimal:]
+      return digits[:decimal] + "." + digits[decimal:]
     }
   }
   exponentSign := "+"
   if exponent < 0 {
     exponentSign = ""
   }
-  return sign + mantissa + "e" + exponentSign + strconv.Itoa(exponent)
+  return mantissa + "e" + exponentSign + strconv.Itoa(exponent)
 }
 
 func astSelectorParseNumberString(value string) (float64, bool) {
@@ -767,9 +682,6 @@ func astSelectorNodeInPath(node *shimast.Node, value astSelectorRuntimeValue, pa
 }
 
 func astSelectorNodeProperty(node *shimast.Node, field string) astSelectorRuntimeValue {
-  if node == nil {
-    return astSelectorRuntimeValue{kind: astSelectorRuntimeNull}
-  }
   switch field {
   case "type":
     return astSelectorString(strings.TrimPrefix(node.Kind.String(), "Kind"))
@@ -804,9 +716,7 @@ func astSelectorNodeProperty(node *shimast.Node, field string) astSelectorRuntim
     return astSelectorLiteralValue(node)
   case "raw":
     if astSelectorIsLiteral(node) || node.Kind == shimast.KindNoSubstitutionTemplateLiteral {
-      if file := shimast.GetSourceFileOfNode(node); file != nil {
-        return astSelectorString(nodeText(file, node))
-      }
+      return astSelectorString(nodeText(shimast.GetSourceFileOfNode(node), node))
     }
     return astSelectorRuntimeValue{}
   case "operator":
@@ -1054,36 +964,19 @@ func astSelectorLiteralValue(node *shimast.Node) astSelectorRuntimeValue {
   }
   switch node.Kind {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    if data := node.LiteralLikeData(); data != nil {
-      return astSelectorString(data.Text)
-    }
+    return astSelectorString(node.Text())
   case shimast.KindRegularExpressionLiteral:
-    if file := shimast.GetSourceFileOfNode(node); file != nil {
-      return astSelectorRuntimeValue{kind: astSelectorRuntimeObject, text: astSelectorRegexpString(nodeText(file, node))}
+    return astSelectorRuntimeValue{
+      kind: astSelectorRuntimeObject,
+      text: astSelectorRegexpString(nodeText(shimast.GetSourceFileOfNode(node), node)),
     }
-    return astSelectorRuntimeValue{kind: astSelectorRuntimeObject}
   case shimast.KindNumericLiteral:
-    if data := node.LiteralLikeData(); data != nil {
-      text := strings.ReplaceAll(data.Text, "_", "")
-      if number, err := strconv.ParseFloat(text, 64); err == nil || errors.Is(err, strconv.ErrRange) {
-        return astSelectorRuntimeValue{kind: astSelectorRuntimeNumber, number: number}
-      }
-      if integer, ok := new(big.Int).SetString(text, 0); ok {
-        number, _ := new(big.Float).SetInt(integer).Float64()
-        return astSelectorRuntimeValue{kind: astSelectorRuntimeNumber, number: number}
-      }
-    }
+    // The scanner writes every notation as JavaScript prints the number.
+    number, _ := strconv.ParseFloat(node.Text(), 64)
+    return astSelectorRuntimeValue{kind: astSelectorRuntimeNumber, number: number}
   case shimast.KindBigIntLiteral:
-    if data := node.LiteralLikeData(); data != nil {
-      text := strings.TrimSuffix(strings.ReplaceAll(data.Text, "_", ""), "n")
-      if integer, ok := new(big.Int).SetString(text, 0); ok {
-        text = integer.String()
-      }
-      return astSelectorRuntimeValue{
-        kind: astSelectorRuntimeBigInt,
-        text: text,
-      }
-    }
+    integer, _ := new(big.Int).SetString(strings.TrimSuffix(node.Text(), "n"), 0)
+    return astSelectorRuntimeValue{kind: astSelectorRuntimeBigInt, text: integer.String()}
   case shimast.KindTrueKeyword:
     return astSelectorBoolean(true)
   case shimast.KindFalseKeyword:
@@ -1126,9 +1019,6 @@ func astSelectorNodes(nodes []*shimast.Node) astSelectorRuntimeValue {
 }
 
 func astSelectorNodeOperator(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
   kind := shimast.KindUnknown
   switch node.Kind {
   case shimast.KindBinaryExpression:
@@ -1154,16 +1044,9 @@ func astSelectorOperatorText(kind shimast.Kind) string {
 }
 
 func astSelectorVariableKind(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
   list := node
   if node.Kind == shimast.KindVariableStatement {
-    statement := node.AsVariableStatement()
-    if statement == nil {
-      return ""
-    }
-    list = statement.DeclarationList
+    list = node.AsVariableStatement().DeclarationList
   } else if node.Kind == shimast.KindVariableDeclaration {
     list = node.Parent
   }
@@ -1186,17 +1069,11 @@ func astSelectorVariableKind(node *shimast.Node) string {
 }
 
 func astSelectorIsGenerator(node *shimast.Node) bool {
-  if node == nil || !isFunctionLikeKind(node) {
-    return false
-  }
   body := node.BodyData()
   return body != nil && body.AsteriskToken != nil
 }
 
 func astSelectorIsOptional(node *shimast.Node) (bool, bool) {
-  if node == nil {
-    return false, false
-  }
   switch node.Kind {
   case shimast.KindPropertyAccessExpression:
     return node.AsPropertyAccessExpression().QuestionDotToken != nil, true
@@ -1223,9 +1100,6 @@ func astSelectorIsOptional(node *shimast.Node) (bool, bool) {
 }
 
 func astSelectorSupportsStatic(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindClassStaticBlockDeclaration:
     return true
@@ -1240,9 +1114,6 @@ func astSelectorSupportsStatic(node *shimast.Node) bool {
 }
 
 func astSelectorSupportsReadonly(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindParameter,
     shimast.KindPropertyDeclaration,
@@ -1254,9 +1125,6 @@ func astSelectorSupportsReadonly(node *shimast.Node) bool {
 }
 
 func astSelectorIsDeclared(node *shimast.Node) (bool, bool) {
-  if node == nil {
-    return false, false
-  }
   declaration := node
   if node.Kind == shimast.KindVariableDeclaration {
     declaration = node.Parent
@@ -1274,9 +1142,6 @@ func astSelectorIsDeclared(node *shimast.Node) (bool, bool) {
 }
 
 func astSelectorIsComputed(node *shimast.Node) (bool, bool) {
-  if node == nil {
-    return false, false
-  }
   switch node.Kind {
   case shimast.KindElementAccessExpression, shimast.KindComputedPropertyName:
     return true, true
@@ -1301,25 +1166,9 @@ func astSelectorIsComputed(node *shimast.Node) (bool, bool) {
 }
 
 func astSelectorStatementBody(node *shimast.Node) astSelectorRuntimeValue {
-  if node == nil {
-    return astSelectorRuntimeValue{}
-  }
   switch node.Kind {
-  case shimast.KindSourceFile:
-    file := node.AsSourceFile()
-    if file != nil && file.Statements != nil {
-      return astSelectorNodes(file.Statements.Nodes)
-    }
-  case shimast.KindBlock:
-    block := node.AsBlock()
-    if block != nil && block.Statements != nil {
-      return astSelectorNodes(block.Statements.Nodes)
-    }
-  case shimast.KindModuleBlock:
-    block := node.AsModuleBlock()
-    if block != nil && block.Statements != nil {
-      return astSelectorNodes(block.Statements.Nodes)
-    }
+  case shimast.KindSourceFile, shimast.KindBlock, shimast.KindModuleBlock:
+    return astSelectorStatements(node)
   case shimast.KindCatchClause:
     if clause := node.AsCatchClause(); clause != nil {
       return astSelectorNode(clause.Block)
@@ -1349,9 +1198,6 @@ func astSelectorStatementBody(node *shimast.Node) astSelectorRuntimeValue {
 }
 
 func astSelectorUnaryArgument(node *shimast.Node) astSelectorRuntimeValue {
-  if node == nil {
-    return astSelectorRuntimeValue{}
-  }
   switch node.Kind {
   case shimast.KindPrefixUnaryExpression:
     return astSelectorNode(node.AsPrefixUnaryExpression().Operand)
@@ -1390,9 +1236,6 @@ func astSelectorUnaryArgument(node *shimast.Node) astSelectorRuntimeValue {
 }
 
 func astSelectorExpressionChild(node *shimast.Node) astSelectorRuntimeValue {
-  if node == nil {
-    return astSelectorRuntimeValue{}
-  }
   switch node.Kind {
   case shimast.KindPropertyAccessExpression,
     shimast.KindElementAccessExpression,
@@ -1436,9 +1279,6 @@ func astSelectorExpressionChild(node *shimast.Node) astSelectorRuntimeValue {
 }
 
 func astSelectorTestChild(node *shimast.Node) astSelectorRuntimeValue {
-  if node == nil {
-    return astSelectorRuntimeValue{}
-  }
   switch node.Kind {
   case shimast.KindIfStatement:
     return astSelectorNode(node.AsIfStatement().Expression)
@@ -1460,9 +1300,6 @@ func astSelectorTestChild(node *shimast.Node) astSelectorRuntimeValue {
 }
 
 func astSelectorPropertyKey(node *shimast.Node) astSelectorRuntimeValue {
-  if node == nil {
-    return astSelectorRuntimeValue{}
-  }
   switch node.Kind {
   case shimast.KindPropertyAssignment:
     return astSelectorNode(node.AsPropertyAssignment().Name())
@@ -1479,9 +1316,6 @@ func astSelectorPropertyKey(node *shimast.Node) astSelectorRuntimeValue {
 }
 
 func astSelectorStatements(node *shimast.Node) astSelectorRuntimeValue {
-  if node == nil {
-    return astSelectorRuntimeValue{}
-  }
   switch node.Kind {
   case shimast.KindSourceFile:
     file := node.AsSourceFile()

@@ -175,5 +175,21 @@
       "--- FAIL: TestFormatPrintWidthBreaksWhatExceedsTheWidth/arrow_token_at_the_width (",
       "--- FAIL: TestFormatPrintWidthBreaksWhatExceedsTheWidth/operators_of_two_kinds ("
     ]
+  },
+  {
+    "issue": 3749,
+    "tests": ["packages/lint/linthost/print_nodes_follow_their_kind_test.go"],
+    "failures": [
+      "for (let i = flag ? first : (second ? third : (y) => key in box); ; ) {} within 32:"
+    ]
+  },
+  {
+    "issue": 3751,
+    "tests": [
+      "packages/lint/linthost/ast_selector_errors_name_what_is_missing_test.go"
+    ],
+    "failures": [
+      "parseASTSelector(\":has(A,)\") = <nil>, want selector byte 8: expected selector after ','"
+    ]
   }
 ]

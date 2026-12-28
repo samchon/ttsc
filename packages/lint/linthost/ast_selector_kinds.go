@@ -127,20 +127,13 @@ var astSelectorAliases = map[string]astSelectorAlias{
   "assignmentexpression": {
     kinds: []shimast.Kind{shimast.KindBinaryExpression},
     accepts: func(node *shimast.Node) bool {
-      expression := node.AsBinaryExpression()
-      return expression != nil && expression.OperatorToken != nil &&
-        isAssignmentOperator(expression.OperatorToken.Kind) &&
-        !isDestructuringAssignmentTarget(node)
+      return isAssignmentOperator(node.AsBinaryExpression().OperatorToken.Kind) && !isDestructuringAssignmentTarget(node)
     },
   },
   "logicalexpression": {
     kinds: []shimast.Kind{shimast.KindBinaryExpression},
     accepts: func(node *shimast.Node) bool {
-      expression := node.AsBinaryExpression()
-      if expression == nil || expression.OperatorToken == nil {
-        return false
-      }
-      switch expression.OperatorToken.Kind {
+      switch node.AsBinaryExpression().OperatorToken.Kind {
       case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
         return true
       }
@@ -234,7 +227,7 @@ var astSelectorLiteralKinds = []shimast.Kind{
 }
 
 func astSelectorIsLiteral(node *shimast.Node) bool {
-  return node != nil && slices.Contains(astSelectorLiteralKinds, node.Kind)
+  return slices.Contains(astSelectorLiteralKinds, node.Kind)
 }
 
 func astSelectorIsRead(node *shimast.Node) bool {
