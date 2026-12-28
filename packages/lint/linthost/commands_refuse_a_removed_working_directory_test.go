@@ -5,13 +5,14 @@ import (
   "io"
   "os"
   "os/exec"
+  "path/filepath"
   "runtime"
   "strings"
   "testing"
 )
 
 // TestCommandsRefuseARemovedWorkingDirectory verifies that a process whose
-// working directory is gone fails with that cause.
+// working directory is gone fails with a cause and takes no other directory.
 //
 // A shell keeps standing in a directory another program has deleted. A relative
 // project path has no base there, and an empty one would silently become the
@@ -23,7 +24,7 @@ import (
 //     config of each kind and ask for the folder of the config cache.
 //
 // @evidence contracts/testing.md#behavioral-verification The flag parser, the directory resolver, the transform command, both config evaluators and the selection of the cache folder are called without a usable working directory, and each returns its refusal.
-// @evidence contracts/testing.md#independent-expectations getcwd has no answer for a removed directory, so no path may be returned. The messages name the option or the directory that failed.
+// @evidence contracts/testing.md#independent-expectations Linux has no answer to getcwd for a removed directory, so no path may be returned, and the messages name the option or the directory that failed. macOS keeps answering the old path, so the project is the removed one and its tsconfig.json cannot be read.
 // @evidence contracts/testing.md#distinguishing-cases The default directory and a relative --cwd fail with separate messages, and an absolute --cwd needs no working directory.
 // @evidence contracts/testing.md#execution-ownership The test owns the working directory of this process while it runs alone. Windows does not remove a directory somebody stands in, so only the injected failure runs there.
 func TestCommandsRefuseARemovedWorkingDirectory(t *testing.T) {
@@ -40,26 +41,34 @@ func TestCommandsRefuseARemovedWorkingDirectory(t *testing.T) {
 
   absolute := t.TempDir()
   removed := t.TempDir()
+  physical := realProjectPath(removed)
   t.Chdir(removed)
   if err := os.Remove(removed); err != nil {
     t.Fatal(err)
   }
-  for _, request := range []struct{ override, resolved, refusal string }{
-    {"", "", "@ttsc/lint: cwd: "},
+  refusal := "@ttsc/lint: cwd: "
+  requests := []struct{ override, resolved, refusal string }{
+    {"", "", refusal},
     {"project", "", "@ttsc/lint: --cwd: "},
     {absolute, absolute, ""},
-  } {
+  }
+  if runtime.GOOS == "darwin" {
+    refusal = "Cannot read file '" + physical + "/tsconfig.json'"
+    requests[0].resolved, requests[0].refusal = physical, ""
+    requests[1].resolved, requests[1].refusal = filepath.Join(physical, "project"), ""
+  }
+  for _, request := range requests {
     resolved, err := resolveCwd(request.override)
     if resolved != request.resolved || (err == nil) != (request.refusal == "") || (err != nil && !strings.HasPrefix(err.Error(), request.refusal)) {
       t.Errorf("--cwd %q: %q, %v", request.override, resolved, err)
     }
   }
   var stderr strings.Builder
-  if code := fixtureProcess.transformFile([]string{"--file", "main.ts"}, io.Discard, &stderr, nil); code != 2 || !strings.HasPrefix(stderr.String(), "@ttsc/lint: cwd: ") {
+  if code := fixtureProcess.transformFile([]string{"--file", "main.ts"}, io.Discard, &stderr, nil); code != 2 || !strings.Contains(stderr.String(), refusal) {
     t.Errorf("transform: code %d, %q", code, stderr.String())
   }
-  if physical := configDependencyRealpath("lint.config.js"); physical != nil {
-    t.Errorf("a config without a directory has the physical path %q", *physical)
+  if found := configDependencyRealpath("lint.config.js"); found != nil {
+    t.Errorf("a config without a directory has the physical path %q", *found)
   }
   start := func(*exec.Cmd) error {
     t.Error("a config without a directory started a process")
