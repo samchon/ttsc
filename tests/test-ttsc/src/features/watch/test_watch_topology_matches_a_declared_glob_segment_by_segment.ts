@@ -23,16 +23,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Declare a deeper folder's files below any folder of one name, beside those of
  *    its ancestor: one walk serves both, and passes over every folder that
  *    leads to neither.
- * 4. Edit a match whose name is not ASCII: no folder is listed. Delete another
- *    match before such an edit: the folders are listed, and the deletion's own
- *    event finds nothing left.
+ * 4. Edit a match whose name is not ASCII: no folder is listed. Replace another
+ *    match by a new one before such an edit: the folders are listed, one change
+ *    without a path names all three, and the late events find nothing left.
  * 5. Declare a glob inside the territory of another, whose root is a reload
  *    directory, and create the inner root with its first Program member: it is
  *    data and reloads no selection.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology walks real folders through a counted reader and decides recorded notifications.
  * @evidence contracts/testing.md#independent-expectations The authored tree and patterns fix which folders and files belong.
- * @evidence contracts/testing.md#distinguishing-cases Each match has a neighbor that differs in depth, folder name or name length, one candidate holds the named folder twice, and the nested globs differ only in where they start.
+ * @evidence contracts/testing.md#distinguishing-cases Each match has a neighbor that differs in depth, folder name or name length, one candidate holds the named folder twice, an unmoved set of matches is kept without a listing while a lost one forces it, and the nested globs differ only in where they start.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_matches_a_declared_glob_segment_by_segment(): Promise<void> {
@@ -186,13 +186,19 @@ export async function test_watch_topology_matches_a_declared_glob_segment_by_seg
     assert.equal(await edit('{"value":22}\n'), false);
     assert.deepEqual(changes, [{ kind: "project", path: foreign }]);
     const gone = path.join(root, "notes", "a.md");
+    const come = path.join(root, "notes", "come.md");
     fs.rmSync(gone);
+    fs.writeFileSync(come, '{"value":1}\n');
     assert.equal(await edit('{"value":333}\n'), true);
-    assert.deepEqual(changes, [{ kind: "project", path: undefined }]);
+    assert.deepEqual(changes, [
+      { invalidate: true, kind: "project", path: undefined },
+    ]);
     changes.length = 0;
-    deliverWatchEvent(recorder.watchers, gone, "rename");
-    await topology.whenIdle();
-    assert.deepEqual(changes, []);
+    for (const late of [gone, come]) {
+      deliverWatchEvent(recorder.watchers, late, "rename");
+      await topology.whenIdle();
+      assert.deepEqual(changes, [], late);
+    }
 
     // 5.
     topology.setProjectInputs({

@@ -649,20 +649,14 @@ export async function test_watch_topology_preserves_response_file_output_options
     fs.appendFileSync(formerProduct, "now declared ordinary data");
     deliverWatchEvent(selectedWatchers.watchers, formerProduct, "change");
     await selectedTopology.whenIdle();
-    // Reload changes several product/data memberships, so the first input
-    // event establishes the new baseline with one aggregate invalidation.
-    assert.ok(
-      selectedChanges
-        .slice(prior)
-        .some(
-          (change) =>
-            change.kind === "project" &&
-            change.invalidate === true &&
-            change.path === undefined,
-        ),
+    // The reload itself made the former products declared data (#3765), so
+    // the first edit of one names that file alone.
+    assert.deepEqual(
+      selectedChanges.slice(prior).filter(({ kind }) => kind === "project"),
+      [{ kind: "project", path: formerProduct }],
     );
-    // Once that baseline is current, former root/reference products are
-    // ordinary declared inputs, while the newly selected product stays quiet.
+    // Every later edit of a former product does too, while the newly selected
+    // product stays quiet.
     for (const [file, expected] of [
       [formerProduct, true],
       [path.join(child, "products/data.md"), true],
