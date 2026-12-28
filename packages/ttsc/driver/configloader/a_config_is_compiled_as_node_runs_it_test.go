@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The text that the compiler reads is decoded and compared as a whole, so an option more is seen as well as one less.
 // @evidence contracts/testing.md#independent-expectations Node's documentation gives each format, and the options are written out.
 // @evidence contracts/testing.md#distinguishing-cases Inner packages change the format in both directions. A folder without a manifest, a broken manifest and the extensions that decide by themselves differ from them in one property.
-// @evidence contracts/testing.md#execution-ownership An in-process Go unit over temporary manifests. The project is not compiled here.
+// @evidence contracts/testing.md#execution-ownership An in-process Go unit over temporary manifests. TestOnlyTheSyntaxOfAConfigIsJudged compiles the project.
 func TestAConfigIsCompiledAsNodeRunsIt(t *testing.T) {
   root, folder := t.TempDir(), t.TempDir()
   for name, manifest := range map[string]string{
@@ -57,16 +57,14 @@ func TestAConfigIsCompiledAsNodeRunsIt(t *testing.T) {
       "compilerOptions": map[string]any{
         "allowImportingTsExtensions":      true,
         "allowJs":                         true,
-        "checkJs":                         false,
         "jsx":                             "preserve",
         "module":                          module,
         "moduleResolution":                "bundler",
-        "noImplicitAny":                   false,
+        "noCheck":                         true,
         "outDir":                          filepath.ToSlash(folder) + "/out",
         "rewriteRelativeImportExtensions": true,
         "rootDir":                         filepath.ToSlash(filepath.VolumeName(folder)) + "/",
         "skipLibCheck":                    true,
-        "strict":                          false,
         "target":                          "ES2022",
         "types":                           []any{"*"},
       },

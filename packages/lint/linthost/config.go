@@ -3166,14 +3166,10 @@ func loadTypeScriptConfigEvaluationWithin(
     "--project", tsconfig,
     "--cwd", tempDir,
     "--cache-dir", filepath.Join(tempDir, "cache"),
-    // The loader only needs to type-check and execute the user's
-    // `*.config.ts`; it must NOT load the host project's transform /
-    // check plugins. Discovering them (`@nestia/core`, `typia`, …)
-    // would run their project checks against this ephemeral loader
-    // tsconfig — which is deliberately lenient (`strict: false`) — so a
-    // plugin like `@nestia/core` that demands strict mode would fail
-    // the build and abort config evaluation. `--no-plugins` makes the
-    // ttsx build hermetic.
+    // The loader only runs the user's `*.config.ts`. The transform and
+    // check plugins of the host project (`@nestia/core`, `typia`, …)
+    // have no part in it, and one that demands `strict` in the project
+    // it sees would refuse the loader's own tsconfig.
     "--no-plugins",
   }
   anchors := configloader.Anchors(location, resolutionRoot)

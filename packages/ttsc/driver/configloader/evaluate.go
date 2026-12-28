@@ -188,8 +188,7 @@ func typedCommand(folder, loader, project, config, root string) *exec.Cmd {
 // project, and returns the paths of the loader and of the project.
 //
 // The modules are required before a resolution is observed, so they are no input
-// of the config. The loader awaits nothing at its top level: its project gets the
-// format of the config, and TS1378 refuses such an await for CommonJS.
+// of the config.
 func (l *Loader) writeLoader(outside edge, folder, config string) (loader, project string, err error) {
   specifier, err := importSpecifier(folder, config)
   if err != nil {
@@ -199,8 +198,7 @@ func (l *Loader) writeLoader(outside edge, folder, config string) (loader, proje
   recorder := filepath.Join(folder, "ttsc-resolution-inputs.cjs")
   evaluation := filepath.Join(folder, "ttsc-config-evaluation.cjs")
   reader := filepath.Join(folder, "ttsc-config-reader.cjs")
-  source := fmt.Sprintf(`// @ts-nocheck
-import { createRequire } from "node:module";
+  source := fmt.Sprintf(`import { createRequire } from "node:module";
 
 const load = (file) => createRequire(file)(file);
 load(%s).runConfigLoader(

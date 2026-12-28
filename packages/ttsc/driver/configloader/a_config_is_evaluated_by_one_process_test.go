@@ -134,7 +134,7 @@ func TestAConfigIsEvaluatedByOneProcess(t *testing.T) {
           "ttsc-config-evaluation.cjs": evaluation,
           "ttsc-config-reader.cjs":     reader,
           "tsconfig.json":              Project(in("loader.mts"), config, folder),
-          "loader.mts": "// @ts-nocheck\nimport { createRequire } from \"node:module\";\n\n" +
+          "loader.mts": "import { createRequire } from \"node:module\";\n\n" +
             "const load = (file) => createRequire(file)(file);\n" +
             "load(" + quote(in("ttsc-config-evaluation.cjs")) + ").runConfigLoader(\n" +
             "  load(" + quote(in("ttsc-resolution-inputs.cjs")) + "),\n  process,\n" +
