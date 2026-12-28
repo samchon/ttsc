@@ -59,18 +59,6 @@ func keywordStart(file *shimast.SourceFile, node *shimast.Node, keyword string) 
   return astutil.KeywordStart(file, node, keyword)
 }
 
-// findKeyword scans [pos, end) for a keyword token whose lexeme is
-// `keyword`. Returns the byte offset of the keyword's first character,
-// or -1 if not found. Unlike keywordStart this is unbounded by a node's
-// leading-trivia start, so it can locate `module` inside a
-// ModuleDeclaration or insert points like the end of `import`.
-//
-// Matching uses compiler keyword tokens and excludes parser-classified
-// literals, comments and Unicode identifier prefixes.
-func findKeyword(file *shimast.SourceFile, pos, end int, keyword string) int {
-  return astutil.FindKeyword(file, pos, end, keyword)
-}
-
 // tokenRange returns the half-open byte range [pos, end) of `node` with
 // leading trivia stripped, mirroring what ReportFix would anchor to.
 // Returns (-1, -1) when either argument is nil or the computed range is
@@ -94,9 +82,6 @@ func tokenRange(file *shimast.SourceFile, node *shimast.Node) (int, int) {
 // for any tag. Template literal *types* can never be tagged and always
 // answer false.
 func isTaggedTemplateElement(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   template := node
   switch node.Kind {
   case shimast.KindNoSubstitutionTemplateLiteral:
@@ -104,23 +89,16 @@ func isTaggedTemplateElement(node *shimast.Node) bool {
   case shimast.KindTemplateHead:
     template = node.Parent
   case shimast.KindTemplateMiddle, shimast.KindTemplateTail:
-    if node.Parent == nil {
-      return false
-    }
     template = node.Parent.Parent
   default:
     return false
   }
-  if template == nil || template.Parent == nil ||
-    template.Parent.Kind != shimast.KindTaggedTemplateExpression {
-    return false
-  }
-  tagged := template.Parent.AsTaggedTemplateExpression()
-  return tagged != nil && tagged.Template == template
+  return template.Parent.Kind == shimast.KindTaggedTemplateExpression &&
+    template.Parent.AsTaggedTemplateExpression().Template == template
 }
 
 // hasCommentBetween reports whether a comment begins anywhere in the source
-// range [from, to). Fixers whose TextEdit keeps only part of the replaced
+// range [from, to) of the text. Fixers whose TextEdit keeps only part of the replaced
 // span use it on the discarded sub-ranges: a comment there would be silently
 // deleted by the edit, so the fix must be declined.
 //
@@ -131,12 +109,6 @@ func isTaggedTemplateElement(node *shimast.Node) bool {
 // string literal within the range would over-detect; callers only ever
 // decline an autofix on a hit, which is the safe direction.
 func hasCommentBetween(src string, from, to int) bool {
-  if from < 0 {
-    return false
-  }
-  if to > len(src) {
-    to = len(src)
-  }
   for pos := from; pos < to; {
     next := shimscanner.SkipTriviaEx(src, pos, &shimscanner.SkipTriviaOptions{StopAtComments: true})
     if next < pos || next >= to {
@@ -167,11 +139,7 @@ func identifierText(node *shimast.Node) string {
   if node == nil || node.Kind != shimast.KindIdentifier {
     return ""
   }
-  id := node.AsIdentifier()
-  if id == nil {
-    return ""
-  }
-  return id.Text
+  return node.AsIdentifier().Text
 }
 
 // stripParens descends through ParenthesizedExpression nodes and returns
@@ -179,11 +147,7 @@ func identifierText(node *shimast.Node) string {
 // the canonical form.
 func stripParens(node *shimast.Node) *shimast.Node {
   for node != nil && node.Kind == shimast.KindParenthesizedExpression {
-    next := node.AsParenthesizedExpression()
-    if next == nil || next.Expression == nil {
-      return node
-    }
-    node = next.Expression
+    node = node.AsParenthesizedExpression().Expression
   }
   return node
 }
@@ -236,10 +200,7 @@ func sameReferenceExpression(left, right *shimast.Node) bool {
   case shimast.KindThisKeyword, shimast.KindSuperKeyword:
     return left.Kind == right.Kind
   case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-    leftMember, ok := referenceMemberParts(left)
-    if !ok {
-      return false
-    }
+    leftMember, _ := referenceMemberParts(left)
     rightMember, ok := referenceMemberParts(right)
     if !ok || leftMember.optional != rightMember.optional ||
       !sameReferenceExpression(leftMember.object, rightMember.object) {
@@ -269,11 +230,7 @@ func unwrapReferenceExpression(node *shimast.Node) *shimast.Node {
       shimast.KindSatisfiesExpression,
       shimast.KindNonNullExpression,
       shimast.KindTypeAssertionExpression:
-      next := node.Expression()
-      if next == nil {
-        return node
-      }
-      node = next
+      node = node.Expression()
     default:
       return node
     }
@@ -299,28 +256,19 @@ func referenceMemberParts(node *shimast.Node) (referenceMember, bool) {
   switch node.Kind {
   case shimast.KindPropertyAccessExpression:
     access := node.AsPropertyAccessExpression()
-    if access == nil || access.Expression == nil || access.Name() == nil {
-      return referenceMember{}, false
-    }
     member := referenceMember{
       object:   access.Expression,
       optional: access.QuestionDotToken != nil,
     }
-    switch name := access.Name(); name.Kind {
-    case shimast.KindIdentifier:
-      member.staticKey = &name.AsIdentifier().Text
-    case shimast.KindPrivateIdentifier:
+    if name := access.Name(); name.Kind == shimast.KindPrivateIdentifier {
       member.staticKey = &name.AsPrivateIdentifier().Text
       member.private = true
-    default:
-      return referenceMember{}, false
+    } else {
+      member.staticKey = &name.AsIdentifier().Text
     }
     return member, true
   case shimast.KindElementAccessExpression:
     access := node.AsElementAccessExpression()
-    if access == nil || access.Expression == nil || access.ArgumentExpression == nil {
-      return referenceMember{}, false
-    }
     member := referenceMember{
       object:     access.Expression,
       dynamicKey: access.ArgumentExpression,
@@ -402,9 +350,6 @@ func objectPropertyValue(object *shimast.Node, key string) *shimast.Node {
 // brackets evaluates to, and whether the syntax alone tells it.
 func referenceStaticPropertyKey(node *shimast.Node) (string, bool) {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return "", false
-  }
   value, kind, ok := referencePrimitiveValue(node)
   if ok {
     if kind == "bigint" {
@@ -416,9 +361,6 @@ func referenceStaticPropertyKey(node *shimast.Node) (string, bool) {
     return "", false
   }
   prefix := node.AsPrefixUnaryExpression()
-  if prefix == nil || prefix.Operand == nil {
-    return "", false
-  }
   value, kind, ok = referencePrimitiveValue(prefix.Operand)
   if !ok || (kind != "number" && kind != "bigint") {
     return "", false
@@ -442,9 +384,6 @@ func referenceStaticPropertyKey(node *shimast.Node) (string, bool) {
 // they are receivers; referenceStaticPropertyKey intentionally collapses them
 // later because JavaScript converts both to the same string property key.
 func referencePrimitiveValue(node *shimast.Node) (value, kind string, ok bool) {
-  if node == nil {
-    return "", "", false
-  }
   switch node.Kind {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
     return stringLiteralText(node), "string", true
@@ -472,18 +411,12 @@ func isMatchingPropertyAccess(node *shimast.Node, head string, tail ...string) b
   }
   chain := []*shimast.Node{}
   cur := node
-  for cur != nil && cur.Kind == shimast.KindPropertyAccessExpression {
+  for cur.Kind == shimast.KindPropertyAccessExpression {
     access := cur.AsPropertyAccessExpression()
-    if access == nil {
-      return false
-    }
     chain = append([]*shimast.Node{access.Name()}, chain...)
     cur = access.Expression
   }
-  if cur == nil || identifierText(cur) != head {
-    return false
-  }
-  if len(chain) != len(tail) {
+  if identifierText(cur) != head || len(chain) != len(tail) {
     return false
   }
   for i, want := range tail {
@@ -495,27 +428,16 @@ func isMatchingPropertyAccess(node *shimast.Node, head string, tail ...string) b
 }
 
 // isLiteralBoolean returns the boolean value (and ok=true) for a
-// `KindTrueKeyword` / `KindFalseKeyword` literal. Other nodes return
+// `KindTrueKeyword` / `KindFalseKeyword` literal. Other nodes, and none, return
 // (false, false).
-func isLiteralBoolean(node *shimast.Node) (bool, bool) {
-  if node == nil {
-    return false, false
-  }
-  switch node.Kind {
-  case shimast.KindTrueKeyword:
-    return true, true
-  case shimast.KindFalseKeyword:
-    return false, true
-  }
-  return false, false
+func isLiteralBoolean(node *shimast.Node) (value, ok bool) {
+  value = node != nil && node.Kind == shimast.KindTrueKeyword
+  return value, value || node != nil && node.Kind == shimast.KindFalseKeyword
 }
 
 // isLiteralExpression returns true for nodes whose value is intrinsically
 // truthy / falsy at parse time — these flag `no-constant-condition` etc.
 func isLiteralExpression(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case
     shimast.KindStringLiteral,
@@ -535,9 +457,6 @@ func isLiteralExpression(node *shimast.Node) bool {
 // (e.g. `eval` from `eval("...")`). Returns "" when the callee is more
 // complex than a bare identifier.
 func callCalleeName(call *shimast.CallExpression) string {
-  if call == nil || call.Expression == nil {
-    return ""
-  }
   return identifierText(call.Expression)
 }
 
@@ -608,9 +527,6 @@ func walkDescendants(node *shimast.Node, visit func(*shimast.Node)) {
 // walkDescendantsWithJSDoc visits node and every child below it, also the types
 // of JSDoc comments, which use the names of the code.
 func walkDescendantsWithJSDoc(node *shimast.Node, visit func(*shimast.Node)) {
-  if node == nil {
-    return
-  }
   w := &descendantsWalker{visit: visit, jsdoc: true}
   w.childCB = w.visitChild
   w.walk(node)
@@ -623,9 +539,6 @@ type descendantsWalker struct {
 }
 
 func (w *descendantsWalker) walk(node *shimast.Node) {
-  if node == nil {
-    return
-  }
   w.visit(node)
   node.ForEachChild(w.childCB)
 }
@@ -652,9 +565,6 @@ func (w *descendantsWalker) visitChild(child *shimast.Node) bool {
 // the property value contributes; member-access targets (`obj.x`) declare no
 // local binding and are skipped. Returns nil for other shapes.
 func assignmentTargetIdentifiers(node *shimast.Node) []*shimast.Node {
-  if node == nil {
-    return nil
-  }
   if node.Kind == shimast.KindIdentifier {
     return []*shimast.Node{node}
   }
@@ -712,32 +622,25 @@ func canonicalValueSymbol(ctx *Context, identifier *shimast.Node) *shimast.Symbo
 // outer pattern and as a nested binary expression. Callers that report a full
 // tree must therefore deduplicate the returned identifier nodes.
 func writeTargetIdentifiers(node *shimast.Node) []*shimast.Node {
-  if node == nil {
-    return nil
-  }
   switch node.Kind {
   case shimast.KindBinaryExpression:
     expression := node.AsBinaryExpression()
-    if expression != nil && expression.OperatorToken != nil &&
-      isAssignmentOperator(expression.OperatorToken.Kind) {
+    if isAssignmentOperator(expression.OperatorToken.Kind) {
       return assignmentTargetIdentifiers(expression.Left)
     }
   case shimast.KindPrefixUnaryExpression:
     expression := node.AsPrefixUnaryExpression()
-    if expression != nil &&
-      (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken) {
+    if expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken {
       return assignmentTargetIdentifiers(expression.Operand)
     }
   case shimast.KindPostfixUnaryExpression:
     expression := node.AsPostfixUnaryExpression()
-    if expression != nil &&
-      (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken) {
+    if expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken {
       return assignmentTargetIdentifiers(expression.Operand)
     }
   case shimast.KindForInStatement, shimast.KindForOfStatement:
     statement := node.AsForInOrOfStatement()
-    if statement != nil && statement.Initializer != nil &&
-      statement.Initializer.Kind != shimast.KindVariableDeclarationList {
+    if statement.Initializer.Kind != shimast.KindVariableDeclarationList {
       return assignmentTargetIdentifiers(statement.Initializer)
     }
   }
@@ -750,38 +653,28 @@ func writeTargetIdentifiers(node *shimast.Node) []*shimast.Node {
 // Property keys, computed names, and default-value expressions are reads and
 // therefore stop the target walk.
 func isDestructuringAssignmentTarget(node *shimast.Node) bool {
-  child := node
-  for child != nil && child.Parent != nil {
-    parent := child.Parent
+  for child, parent := node, node.Parent; ; child, parent = parent, parent.Parent {
     switch parent.Kind {
     case shimast.KindBindingElement:
       binding := parent.AsBindingElement()
-      if binding != nil &&
-        (binding.PropertyName == child || binding.Initializer == child) {
+      if binding.PropertyName == child || binding.Initializer == child {
         return false
       }
     case shimast.KindPropertyAssignment:
-      property := parent.AsPropertyAssignment()
-      if property != nil && property.Name() == child {
+      if parent.AsPropertyAssignment().Name() == child {
         return false
       }
     case shimast.KindShorthandPropertyAssignment:
-      property := parent.AsShorthandPropertyAssignment()
-      if property != nil && property.ObjectAssignmentInitializer == child {
+      if parent.AsShorthandPropertyAssignment().ObjectAssignmentInitializer == child {
         return false
       }
     case shimast.KindComputedPropertyName:
       return false
     case shimast.KindForInStatement, shimast.KindForOfStatement:
-      statement := parent.AsForInOrOfStatement()
-      return statement != nil && statement.Initializer == child
+      return parent.AsForInOrOfStatement().Initializer == child
     case shimast.KindBinaryExpression:
       expression := parent.AsBinaryExpression()
-      if expression == nil || expression.OperatorToken == nil ||
-        expression.OperatorToken.Kind != shimast.KindEqualsToken {
-        return false
-      }
-      return expression.Left == child
+      return expression.OperatorToken.Kind == shimast.KindEqualsToken && expression.Left == child
     case shimast.KindParenthesizedExpression,
       shimast.KindAsExpression,
       shimast.KindSatisfiesExpression,
@@ -797,9 +690,7 @@ func isDestructuringAssignmentTarget(node *shimast.Node) bool {
       // evaluates `child` as an ordinary expression, so it is not a target.
       return false
     }
-    child = parent
   }
-  return false
 }
 
 // forEachAssignmentTarget visits every reference that an assignment target
@@ -808,9 +699,6 @@ func isDestructuringAssignmentTarget(node *shimast.Node) bool {
 // property key, a computed member or a default value is never visited.
 func forEachAssignmentTarget(node *shimast.Node, visit func(*shimast.Node)) {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return
-  }
   switch node.Kind {
   case shimast.KindIdentifier, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
     visit(node)
@@ -847,11 +735,7 @@ func forEachAssignmentTarget(node *shimast.Node, visit func(*shimast.Node)) {
 // in the default expression's right side leaves the outer target path and is
 // therefore not classified as a default.
 func isDestructuringDefaultAssignment(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  current := node
-  for parent := node.Parent; parent != nil; parent = parent.Parent {
+  for current, parent := node, node.Parent; ; current, parent = parent, parent.Parent {
     switch parent.Kind {
     case shimast.KindParenthesizedExpression,
       shimast.KindArrayLiteralExpression,
@@ -859,20 +743,14 @@ func isDestructuringDefaultAssignment(node *shimast.Node) bool {
       shimast.KindPropertyAssignment,
       shimast.KindSpreadElement,
       shimast.KindSpreadAssignment:
-      current = parent
-      continue
-    case shimast.KindShorthandPropertyAssignment:
-      return false
+      // Transparent: an outer assignment decides.
     case shimast.KindBinaryExpression:
       expression := parent.AsBinaryExpression()
-      return expression != nil && expression.OperatorToken != nil &&
-        isAssignmentOperator(expression.OperatorToken.Kind) &&
-        current.Pos() >= expression.Left.Pos() && current.End() <= expression.Left.End()
+      return isAssignmentOperator(expression.OperatorToken.Kind) && expression.Left == current
     default:
       return false
     }
   }
-  return false
 }
 
 // isLiteralLike reports whether `node` (after stripping parentheses) is a
@@ -881,22 +759,10 @@ func isDestructuringDefaultAssignment(node *shimast.Node) bool {
 // constant-valued operands (e.g. `no-constant-condition`).
 func isLiteralLike(node *shimast.Node) bool {
   node = stripParens(node)
-  if node == nil {
-    return false
+  if node.Kind != shimast.KindPrefixUnaryExpression {
+    return isLiteralExpression(node)
   }
-  if isLiteralExpression(node) {
-    return true
-  }
-  if node.Kind == shimast.KindPrefixUnaryExpression {
-    prefix := node.AsPrefixUnaryExpression()
-    if prefix == nil {
-      return false
-    }
-    switch prefix.Operator {
-    case shimast.KindPlusToken, shimast.KindMinusToken:
-      return prefix.Operand != nil &&
-        (prefix.Operand.Kind == shimast.KindNumericLiteral || prefix.Operand.Kind == shimast.KindBigIntLiteral)
-    }
-  }
-  return false
+  prefix := node.AsPrefixUnaryExpression()
+  return (prefix.Operator == shimast.KindPlusToken || prefix.Operator == shimast.KindMinusToken) &&
+    (prefix.Operand.Kind == shimast.KindNumericLiteral || prefix.Operand.Kind == shimast.KindBigIntLiteral)
 }
