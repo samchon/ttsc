@@ -12,7 +12,7 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs"
 )
 
-// TestLoadProgramBatchHookSignalsOncePerProcessAndSkipsSession verifies
+// TestLoadProgramAsksTheBatchGateAndNewSessionDoesNot verifies
 // LoadProgram calls the compiler shim's BeginBatchOnce gate at the right
 // lifecycle moments and NewSession takes no part in a batch.
 //
@@ -29,7 +29,7 @@ import (
 // @evidence contracts/testing.md#independent-expectations The begin -> read-source -> bound -> diagnostics ordering, bound source files before the load returns, zero calls on config failure and the pinned pool of a NewSession come directly from the driver batch contract rather than the implementation.
 // @evidence contracts/testing.md#distinguishing-cases Missing tsconfig, first and second loads and resident NewSession separate failed load, per-program binding callbacks and resident exclusion; TTSC_BATCH gating and once-per-process deduplication are owned by shim/compiler's batch_test.go.
 // @evidence contracts/testing.md#execution-ownership Go discovers this whitebox driver unit in package driver. It creates one temporary TypeScript project, hands its own gate to the load and builds no native host.
-func TestLoadProgramBatchHookSignalsOncePerProcessAndSkipsSession(t *testing.T) {
+func TestLoadProgramAsksTheBatchGateAndNewSessionDoesNot(t *testing.T) {
   root := writeMinimalBatchTestProject(t)
 
   t.Run("LoadProgram calls gate before parse and signals bound before Diagnostics", func(t *testing.T) {
