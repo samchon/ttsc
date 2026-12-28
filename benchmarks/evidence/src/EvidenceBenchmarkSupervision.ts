@@ -5,6 +5,7 @@ import typia from "typia";
 
 import { EvidenceBenchmarkCheckpoint } from "./EvidenceBenchmarkCheckpoint";
 import { EvidenceBenchmarkInstruction } from "./EvidenceBenchmarkInstruction";
+import { GoalRecord } from "./run/GoalRecord";
 import { ReviewTransition } from "./run/ReviewTransition";
 import type { ITtscEvidenceBenchmarkInputIdentity } from "./structures/ITtscEvidenceBenchmarkInputIdentity";
 import type { ITtscEvidenceBenchmarkRunState } from "./structures/ITtscEvidenceBenchmarkRunState";
@@ -191,15 +192,19 @@ export namespace EvidenceBenchmarkSupervision {
    * whoever produced it: the same parse, the same refusal to carry text into
    * the cell, the same immutable retained bytes, and the same continuation.
    *
-   * The caller owns persistence of the mutated state.
+   * The caller owns persistence of the mutated state. An error leaves the state
+   * as it was, so the same boundary can be decided again.
    */
-  export function apply(props: {
-    runRoot: string;
-    workspace: string;
-    instructionsRoot: string;
-    state: ITtscEvidenceBenchmarkRunState;
-    submitted: Buffer;
-  }): ITtscEvidenceBenchmarkSupervisionVerdict {
+  export function apply(
+    props: {
+      runRoot: string;
+      workspace: string;
+      instructionsRoot: string;
+      state: ITtscEvidenceBenchmarkRunState;
+      submitted: Buffer;
+    },
+    identify = EvidenceBenchmarkCheckpoint.identifyWorkspace,
+  ): ITtscEvidenceBenchmarkSupervisionVerdict {
     const runRoot: string = path.resolve(props.runRoot);
     assertUndecidedBoundary(props.state);
     assertHistory(runRoot, props.state);
@@ -230,17 +235,17 @@ export namespace EvidenceBenchmarkSupervision {
       throw new Error("A review verdict cannot inject text into the cell.");
 
     const step = ReviewTransition.next(pause, submitted.decision);
-    if (step.action === "retry") {
+    // An objective that cannot be sent is refused before anything is retained.
+    if (step.action === "retry")
       EvidenceBenchmarkInstruction.objective({
         arm: "plain",
         instructionsRoot: props.instructionsRoot,
         entry: step.entry,
       });
-      plan.splice(retained.state.nextInstructionIndex, 0, step.entry);
-    }
 
-    const workspace: ITtscEvidenceBenchmarkWorkspaceIdentity =
-      EvidenceBenchmarkCheckpoint.identifyWorkspace(retained.records.workspace);
+    const workspace: ITtscEvidenceBenchmarkWorkspaceIdentity = identify(
+      retained.records.workspace,
+    );
     const directory: string = path.join(runRoot, "supervision");
     fs.mkdirSync(directory, { recursive: true });
     const verdictRelativePath: string = path.posix.join(
@@ -269,6 +274,10 @@ export namespace EvidenceBenchmarkSupervision {
       verdictSha256: sha256(submittedBytes),
       workspace,
     };
+    // The verdict and the step that it earned enter the state together, so an
+    // error above leaves the pause as it was.
+    if (step.action === "retry")
+      plan.splice(retained.state.nextInstructionIndex, 0, step.entry);
     pause.verdict = verdict;
     return verdict;
   }
@@ -287,12 +296,9 @@ export namespace EvidenceBenchmarkSupervision {
       pause === undefined ||
       pause.resumedAt !== undefined ||
       verdict === undefined ||
-      goal === undefined ||
+      !GoalRecord.isSealed(goal) ||
       goal.index !== pause.goalIndex ||
       goal.name !== pause.afterGoal ||
-      goal.terminalTurnId === null ||
-      goal.terminalTurnCompleted !== true ||
-      goal.threadIdle !== true ||
       !ReviewTransition.judges(verdict, pause, goal.terminalTurnId)
     )
       throw new Error(
@@ -395,19 +401,13 @@ export namespace EvidenceBenchmarkSupervision {
       boundary.attempt !== pause.attempt ||
       pause.resumedAt !== undefined ||
       pause.verdict !== undefined ||
-      goal === undefined ||
+      !GoalRecord.isSealed(goal) ||
       goal.index !== pause.goalIndex ||
       goal.index !== state.nextInstructionIndex - 1 ||
       goal.name !== pause.afterGoal ||
       goal.name !== planEntry?.name ||
       goal.relativePath !== planEntry.relativePath ||
-      goal.goal?.threadId !== state.sessionId ||
-      goal.goal.status !== "complete" ||
-      goal.terminalTurnId === null ||
-      goal.terminalTurnCompleted !== true ||
-      goal.threadIdle !== true ||
-      goal.tokenUsageTurnId !== goal.terminalTurnId ||
-      goal.tokenUsageEnd === null ||
+      goal.goal.threadId !== state.sessionId ||
       process === undefined ||
       ((process.exitCode !== 0 || process.signal !== null) &&
         process.shutdownForced !== true)

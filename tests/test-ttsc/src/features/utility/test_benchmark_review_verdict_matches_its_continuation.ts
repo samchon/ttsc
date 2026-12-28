@@ -21,13 +21,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Resume from verdicts whose retained continuation follows the rule.
  * 2. Break one member of the verdict, the pause, the Goal or the plan at a time.
  * 3. Submit a verdict to an undecided pause with one broken member at a time.
- * 4. Submit verdicts to an exact pause that the rule refuses, and compare the
- *    run state before and after each refusal.
+ * 4. Submit verdicts to an exact pause that the rule refuses or that cannot be
+ *    retained, and compare the run state before and after each refusal. Then
+ *    submit the last one again without the obstacle, and resume (#3872).
  *
  * @evidence contracts/testing.md#behavioral-verification The case calls the two functions that the runner calls at a pause and at a resume, with retained verdict files on disk.
  * @evidence contracts/testing.md#independent-expectations The table states each continuation by hand from the rule of the experiment, with four written as a number.
  * @evidence contracts/testing.md#distinguishing-cases Each refused row differs from an accepted one in a single member and is named after it, so a failure names the comparison that is gone.
- * @evidence contracts/testing.md#execution-ownership The case owns the run folder and the states, and starts no process: every submitted verdict is refused before the workspace is read.
+ * @evidence contracts/testing.md#execution-ownership The case owns the run folder and the states, and starts no process: it gives the identity of the workspace itself.
  */
 export function test_benchmark_review_verdict_matches_its_continuation(): void {
   const failures = new TestFailureLedger();
@@ -40,6 +41,13 @@ type Pause = NonNullable<
   ITtscEvidenceBenchmarkRunState["supervisionPauses"]
 >[number];
 type Verdict = ITtscEvidenceBenchmarkSupervisionVerdict;
+
+const WORKSPACE: Verdict["workspace"] = {
+  materialSha256: "0".repeat(64),
+  fileCount: 1,
+  gitHead: "0".repeat(40),
+  gitStatus: "",
+};
 
 /** The parts of one paused run that a row changes. */
 interface Boundary {
@@ -166,23 +174,36 @@ function decide(
     rationale: "judged",
     verdictRelativePath,
     verdictSha256: crypto.createHash("sha256").update(content).digest("hex"),
-    workspace: {
-      materialSha256: "0".repeat(64),
-      fileCount: 1,
-      gitHead: "0".repeat(40),
-      gitStatus: "",
-    },
+    workspace: WORKSPACE,
   });
 }
 
-function resumes(failures: TestFailureLedger): void {
-  const resume = (boundary: Boundary): void =>
-    EvidenceBenchmarkSupervision.assertDecided({
+function resume(boundary: Boundary): void {
+  EvidenceBenchmarkSupervision.assertDecided({
+    runRoot: boundary.root,
+    workspace: boundary.root,
+    state: boundary.state,
+  });
+}
+
+function submit(
+  boundary: Boundary,
+  submitted: object,
+  identify: () => Verdict["workspace"],
+): Verdict {
+  return EvidenceBenchmarkSupervision.apply(
+    {
       runRoot: boundary.root,
       workspace: boundary.root,
+      instructionsRoot: boundary.root,
       state: boundary.state,
-    });
+      submitted: Buffer.from(JSON.stringify(submitted)),
+    },
+    identify,
+  );
+}
 
+function resumes(failures: TestFailureLedger): void {
   // `next` replaces the Final that the authored plan holds after the pause.
   const continuations: {
     attempt: number;
@@ -363,19 +384,12 @@ function submits(failures: TestFailureLedger): void {
     boundary: Boundary,
     submitted: object,
     message: string,
+    identify = (): Verdict["workspace"] => {
+      throw new Error("the workspace was read");
+    },
   ): void => {
     const before = structuredClone(boundary.state);
-    assert.throws(
-      () =>
-        EvidenceBenchmarkSupervision.apply({
-          runRoot: boundary.root,
-          workspace: boundary.root,
-          instructionsRoot: boundary.root,
-          state: boundary.state,
-          submitted: Buffer.from(JSON.stringify(submitted)),
-        }),
-      { message },
-    );
+    assert.throws(() => submit(boundary, submitted, identify), { message });
     assert.deepEqual(boundary.state, before, "a refusal changed the run");
   };
 
@@ -484,4 +498,51 @@ function submits(failures: TestFailureLedger): void {
       "Review verdict does not precede its matching Final.",
     );
   });
+
+  const steps: [number, Verdict["decision"], Verdict["action"]][] = [
+    [0, "pass", "final"],
+    [0, "fail", "retry"],
+    [3, "fail", "retry"],
+    [4, "fail", "final"],
+  ];
+  for (const [attempt, decision, action] of steps)
+    failures.row(`submit: ${decision} of attempt ${attempt}, retained`, () => {
+      const boundary = paused(attempt);
+      const { root, pause, plan } = boundary;
+      for (const file of ["backend/review.md", "backend/remind.md"])
+        instruct(root, file);
+      instruct(root, "continue.md");
+      const submitted = { decision, rationale: "judged" };
+      const file = path.join(
+        root,
+        `supervision/00-backend-${attempt}-verdict.json`,
+      );
+
+      refuse(boundary, submitted, "the workspace was read");
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, "{}");
+      refuse(
+        boundary,
+        submitted,
+        "A different review verdict already occupies this boundary.",
+        () => WORKSPACE,
+      );
+      fs.rmSync(file);
+
+      const next = [...plan];
+      if (action === "retry")
+        next.splice(attempt + 2, 0, supplement(attempt + 1));
+      const verdict = submit(boundary, submitted, () => WORKSPACE);
+      assert.equal(verdict.action, action);
+      assert.equal(pause.verdict, verdict);
+      assert.deepEqual(plan, next);
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), submitted);
+      resume(boundary);
+    });
+}
+
+function instruct(root: string, file: string): void {
+  const target = path.join(root, "plain", file);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, `${file}\n`);
 }
