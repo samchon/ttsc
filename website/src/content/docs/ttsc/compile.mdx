@@ -51,6 +51,8 @@ An import can also end at a file the Program does not load, such as a JavaScript
 
 On Windows, input matching follows each directory's observed case policy, including when a directory is named `enabled` or `disabled` and Windows uses a non-English display language. If policy cannot be established, possible case aliases remain eligible for observation without merging their identities.
 
+On Windows, a project on a network share works through a drive letter mapped to the share: `ttsc` checks, emits and watches it there, and `ttsx` runs it. If a watch of the drive ends, `ttsc` prints a `watch error` line and opens the watch again.
+
 Input decisions run on a separate thread so compiler listings, plugin content scans and filesystem case probes do not block the launcher's process retirement. Each build, including one that reuses unchanged project declarations, waits for its plugin and project-input baselines to be published before reading those inputs.
 
 When a build reports the root project's files, the watcher can reuse the file lists of unchanged references. It checks the response files once for all reused lists. A change inside a nested response file invalidates those lists even if the command line stays the same. The watcher also checks the project configuration and environment overrides before accepting a background listing.

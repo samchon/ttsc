@@ -110,7 +110,7 @@ For VS Code, add packages as workspace folders when each package should keep its
 
 ## Can I build a project on a network share?
 
-Not by its network name. On Windows, TypeScript 7.1 opens no path such as `\\server\share\app`, because Windows could send credentials to the named host. The refusal covers `\\wsl$\Ubuntu\app` as well. `ttsc` uses the same compiler, so it cannot build such a project either.
+Not by its network name. On Windows, TypeScript 7.1 opens no path such as `\\server\share\app`, because Windows could send credentials to the named host. The refusal covers `\\wsl$\Ubuntu\app` as well. `ttsc` uses the same compiler, so it cannot build such a project either. Map the share to a drive letter and use that name; see [Watch](/docs/ttsc/compile#watch).
 
 For a project inside WSL, run `ttsc` in WSL.
 
