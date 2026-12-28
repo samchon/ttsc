@@ -118,7 +118,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
           env: { ...environment, CODEX_HOME: home },
           input: prompt,
           windowsHide: true,
-          shell: true,
         },
       );
   }

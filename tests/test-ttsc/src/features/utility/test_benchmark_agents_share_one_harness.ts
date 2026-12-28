@@ -24,7 +24,7 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *
  * @evidence contracts/testing.md#behavioral-verification The case enters where the command of each agent does, and reads what the runner and the operator read afterwards.
  * @evidence contracts/testing.md#independent-expectations The answers are streams in the form that each agent documents, with counts chosen here.
- * @evidence contracts/testing.md#distinguishing-cases Only the graph arm may hold a server, whose checkout has an apostrophe in its name (#3936). A trace of an earlier run must go, and a login must be there for the agent and gone after it. One refused start is repeated, and an arm that is only refused reports the reason of the system.
+ * @evidence contracts/testing.md#distinguishing-cases Only the graph arm may hold a server, whose checkout has an apostrophe and a space in its name (#3936), so no shell may read the command line of an agent. A trace of an earlier run must go, and a login must be there for the agent and gone after it. One refused start is repeated, and an arm that is only refused reports the reason of the system.
  * @evidence contracts/testing.md#execution-ownership The case supplies the home, the checkout, the variables and the agents. It starts no process and spends nothing.
  */
 export async function test_benchmark_agents_share_one_harness(): Promise<void> {
@@ -173,6 +173,8 @@ async function measure(agent: IAgent): Promise<void> {
         });
       });
     }
+    // A shell would split the path of the checkout (#4026).
+    assert.equal(options.shell ?? false, false);
     const seen = agent.homeOf(options.env!);
     const configuration = agent.configurationOf(seen, args);
     const serves = configuration.includes(agent.server);

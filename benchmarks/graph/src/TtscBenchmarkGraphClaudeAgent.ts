@@ -121,7 +121,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
           input: delayed ? messageOf(prompt) : prompt,
           inputDelayMs: delayed ? graceMs : 0,
           windowsHide: true,
-          shell: true,
         })
         .finally(() => root.removeHome(home));
     };

@@ -21,7 +21,11 @@ export interface ITtscBenchmarkGraphAgentHost {
   /** Tells whether a process with this id runs. */
   runs(pid: number): boolean;
 
-  /** Starts an agent in a form that {@link end} can end with its descendants. */
+  /**
+   * Starts an agent in a form that {@link end} can end with its descendants.
+   *
+   * `PATH` resolves the command, and every argument arrives as it is.
+   */
   start(
     command: string,
     args: readonly string[],

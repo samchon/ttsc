@@ -8,6 +8,7 @@ import {
   probeLocalProcess,
 } from "ttsc/internal/process";
 
+import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
 import type { ITtscBenchmarkGraphAgentHost } from "./structures/ITtscBenchmarkGraphAgentHost.ts";
 import type { TtscBenchmarkProcess } from "./structures/TtscBenchmarkProcess.ts";
 
@@ -210,8 +211,11 @@ export namespace TtscBenchmarkGraphAgentRoot {
     exit: (code) => process.exit(code),
     // An id that refuses the signal can be a harness with more rights.
     runs: (pid) => probeLocalProcess(pid).result !== "absent",
-    start: (command, args, options) =>
-      StartedChild.start(() => ProcessTree.spawn(command, args, options)),
+    start: (command, args, options) => {
+      // A shell would split an argument that holds a space (#4026).
+      const [program, line] = TtscBenchmarkGraphToolCommand.of(command, args);
+      return StartedChild.start(() => ProcessTree.spawn(program, line, options));
+    },
     end: (agent) => ProcessTree.end(agent),
   };
 
