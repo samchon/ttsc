@@ -65,7 +65,7 @@ export async function test_resident_check_process_takes_the_owner_thread_opened_
   void dedicated.request({}).catch(() => {});
   assert.deepEqual(threads[0]!.commands, [
     { kind: "start", options: options("/first") },
-    { kind: "request", id: 1, line: "{}\n", project: "", release: false },
+    { kind: "request", id: 1, line: "{}", project: "", release: false },
   ]);
   pool.start(options("/second"));
   assert.deepEqual(taken, [threads[0], undefined]);
@@ -122,7 +122,7 @@ export async function test_resident_check_process_takes_the_owner_thread_opened_
   owned.emit("message", {
     kind: "request",
     id: 5,
-    line: "{}\n",
+    line: "{}",
     project: "",
     release: false,
   });
@@ -151,7 +151,7 @@ export async function test_resident_check_process_takes_the_owner_thread_opened_
   crashed.emit("message", {
     kind: "request",
     id: 6,
-    line: "{}\n",
+    line: "{}",
     project: "",
     release: false,
   });

@@ -89,7 +89,7 @@ export async function test_resident_check_process_owner_sends_an_unchanged_file_
     await ledger.rowAsync(name, async () => {
       answer = told;
       assert.deepEqual(
-        await owner.request("x\n", project, release),
+        await owner.request("x", project, release),
         { ...reply, diagnostics: [], ...expected },
         name,
       );

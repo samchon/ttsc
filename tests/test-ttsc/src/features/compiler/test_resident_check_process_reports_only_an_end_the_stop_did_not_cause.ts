@@ -20,7 +20,8 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 2. Send every malformed reply, and require the owner to retire the host.
  * 3. End a host in each way it can end, before and after the stop, on Windows and
  *    elsewhere. Close its input, or refuse a write, before a request reaches
- *    it.
+ *    it. Let one live on with a broken or a closed output, and require that cause
+ *    after the grace period.
  * 4. Leave a host that survives even the forced end, and require the owner to say
  *    so instead of authorizing a replacement.
  *
@@ -87,8 +88,8 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   });
   assert.deepEqual(
     await Promise.all([
-      healthy.owner.request("first\n"),
-      healthy.owner.request("second\n"),
+      healthy.owner.request("first"),
+      healthy.owner.request("second"),
     ]),
     [
       { ...reply, diagnostics: [] },
@@ -141,7 +142,7 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     await ledger.rowAsync(name, async () => {
       const { owner } = open(answering({ ...reply, ...optional }));
       try {
-        assert.deepEqual(await owner.request("x\n"), {
+        assert.deepEqual(await owner.request("x"), {
           ...reply,
           ...taken,
           diagnostics: [],
@@ -176,10 +177,10 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     await ledger.rowAsync(inspect(malformed), async () => {
       const { owner, host } = open(answering(malformed));
       const [first, second] = await Promise.allSettled([
-        owner.request("x\n"),
-        owner.request("y\n"),
+        owner.request("x"),
+        owner.request("y"),
       ]);
-      const [later] = await Promise.allSettled([owner.request("z\n")]);
+      const [later] = await Promise.allSettled([owner.request("z")]);
       for (const settled of [first, second, later]) {
         assert.ok(settled.status === "rejected");
         assert.match(String(settled.reason), /malformed reply/);
@@ -191,7 +192,7 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   const chatty = open({});
   chatty.host.stdout.write(`${JSON.stringify(reply)}\n`);
   await chatty.owner.waitForExit();
-  await assert.rejects(chatty.owner.request("x\n"), /unsolicited reply/);
+  await assert.rejects(chatty.owner.request("x"), /unsolicited reply/);
 
   // 3. The ends of a host.
   /** Stop a host that ends by `end` once it is asked, or before. */
@@ -204,7 +205,7 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   }): Promise<void> => {
     const { owner, host } = open({ deaf: true }, props.platform);
     const owed = props.busy
-      ? assert.rejects(owner.request("x\n"), /disposed|exited|boom/)
+      ? assert.rejects(owner.request("x"), /disposed|exited|boom/)
       : undefined;
     if (props.text !== undefined) host.stderr.write(props.text);
     if (props.when === "before") {
@@ -223,7 +224,7 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   ): Promise<NodeJS.Signals[]> => {
     const { owner, host } = open({ deaf: true }, "linux", grace);
     const owed = busy
-      ? assert.rejects(owner.request("x\n"), /disposed/)
+      ? assert.rejects(owner.request("x"), /disposed/)
       : undefined;
     const closing = Promise.all([owner.close(), owner.close(), owed]);
     await Promise.all([closing, expireTimer(grace)]);
@@ -265,22 +266,35 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   const broken = open({
     line: (_, host) => host.stdin.destroy(new Error("write EPIPE")),
   });
-  await assert.rejects(broken.owner.request("x\n"), /EPIPE/);
-  const cut = open({
-    line: (_, host) => host.stdout.destroy(new Error("read ECONNRESET")),
-  });
-  await assert.rejects(cut.owner.request("x\n"), /ECONNRESET/);
+  await assert.rejects(broken.owner.request("x"), /EPIPE/);
+  // The host may still tell why it broke its output. It lives on, so the pipe
+  // is all there is to tell.
+  for (const [grace, reason, cause] of [
+    [400, new Error("read ECONNRESET"), /^Error: read ECONNRESET$/],
+    [500, undefined, /^Error: ttsc: resident check host closed its output$/],
+  ] as const) {
+    const cut = open(
+      { line: (_, host) => host.stdout.destroy(reason) },
+      "linux",
+      grace,
+    );
+    await Promise.all([
+      assert.rejects(cut.owner.request("x"), cause),
+      cut.owner.waitForExit(),
+      expireTimer(grace),
+    ]);
+  }
   const missing = open({
     line: (_, host) => host.emit("error", new Error("spawn ENOENT")),
   });
-  await assert.rejects(missing.owner.request("x\n"), /ENOENT/);
+  await assert.rejects(missing.owner.request("x"), /ENOENT/);
   const closed = open({});
   closed.host.stdin.destroy();
-  for (const line of ["x\n", "y\n"])
+  for (const line of ["x", "y"])
     await assert.rejects(closed.owner.request(line), /host stdin is closed$/);
   const refused = open({ refuse: () => new Error("write EIO") });
   await Promise.all(
-    ["x\n", "y\n"].map((line) =>
+    ["x", "y"].map((line) =>
       assert.rejects(refused.owner.request(line), /write EIO/),
     ),
   );
@@ -295,9 +309,10 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     300,
   );
   await Promise.all([
-    assert.rejects(thrown.owner.request("x\n"), /write EIO/),
+    assert.rejects(thrown.owner.request("x"), /write EIO/),
     thrown.owner.waitForExit(),
-    expireTimer(300),
+    // The host lives on, and the end of its input never reaches it either.
+    expireTimer(300).then(() => expireTimer(300)),
   ]);
   assert.equal(thrown.host.running, false, "a host that hears nothing ends");
 

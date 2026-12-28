@@ -198,7 +198,7 @@ export class ResidentCheckProcess {
         release: release || undefined,
         programFilesHeld: this.programFiles.has(project) || undefined,
       };
-      line = `${JSON.stringify(request)}\n`;
+      line = JSON.stringify(request);
     } catch (error) {
       return Promise.reject(asError(error));
     }
