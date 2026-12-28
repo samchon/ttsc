@@ -95,7 +95,11 @@ export function test_vscode_server_launch_command_uses_command_mode() {
   assert.equal(parsed.cmd.command, "cmd.exe");
   // Without `/v:off` a machine that expands variables late would replace a
   // name between two exclamation marks (samchon/ttsc#4030).
-  assert.deepEqual(parsed.cmd.args.slice(0, -1), ["/d", "/v:off", "/s", "/c"]);
+  assert.deepEqual(
+    parsed.cmd.args.slice(0, -1),
+    ["/d", "/v:off", "/s", "/c"],
+    "cmd.exe expands no name between exclamation marks",
+  );
   const cmdPayload = parsed.cmd.args.at(-1);
   assert.equal(
     cmdPayload,
