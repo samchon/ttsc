@@ -166,7 +166,7 @@ func (p *residentProject) tsc(disk *residentDisk, args []string) (int, string) {
 func (p *residentProject) compile(name string, change ResidentChange) ResidentCompilationResult {
   p.t.Helper()
   copied := func() *residentDisk {
-    return &residentDisk{files: maps.Clone(p.disk.files), refused: p.disk.refused, clock: p.disk.clock, folds: p.disk.folds, links: p.disk.links}
+    return &residentDisk{files: maps.Clone(p.disk.files), refused: p.disk.refused, clock: p.disk.clock, folds: p.disk.folds, repeats: p.disk.repeats, links: p.disk.links}
   }
   _, listing := p.tsc(copied(), append(slices.Clone(p.options.Args), "--listFilesOnly", "--pretty", "false"))
   disk, full := copied(), copied()
@@ -348,6 +348,9 @@ type residentDisk struct {
   clock   int64
   // folds makes names equal that differ in letter case alone.
   folds bool
+  // repeats makes Realpath follow links alone and keep the letter case it was
+  // asked with, as macOS does. Otherwise it answers with the stored name.
+  repeats bool
   // asked lists what the compiler did with the disk: read, ask, list, resolve or
   // write, each with the path.
   asked []string
@@ -486,7 +489,10 @@ func (d *residentDisk) GetAccessibleEntries(directory tspath.RootedDirectoryPath
   for file := range d.files {
     below, inside := strings.CutPrefix(file, prefix)
     if !inside {
-      continue
+      if !d.folds || len(file) <= len(prefix) || !strings.EqualFold(file[:len(prefix)], prefix) {
+        continue
+      }
+      below = file[len(prefix):]
     }
     if child, _, nested := strings.Cut(below, "/"); nested {
       list(child)
@@ -517,6 +523,9 @@ func (d *residentDisk) Realpath(name tspath.RootedPath) tspath.RootedPath {
   d.note("resolve", name.AsString())
   d.mutex.RLock()
   defer d.mutex.RUnlock()
+  if d.repeats {
+    return tspath.RootedPathFromAbsolute(d.follow(name.AsString()))
+  }
   return tspath.RootedPathFromAbsolute(d.spelling(name.AsString()))
 }
 

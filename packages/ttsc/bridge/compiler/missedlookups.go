@@ -7,7 +7,6 @@ import (
   "strings"
   "sync"
 
-  innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
   "github.com/microsoft/TypeScript/tsc/internal/module"
   "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -329,19 +328,23 @@ func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers
 // @evidence contracts/common.md#prohibited-implementation-shortcuts File and directory answers come from the resolvers themselves.
 // @evidence contracts/common.md#meaningful-documentation The summary explains which raw misses survive a graph rebuild.
 // @evidence contracts/portability.md#os-neutral-implementation Program keys and the supplied filesystem determine identity.
-// @evidence contracts/performance.md#efficient-algorithms One member pass distinguishes unique from shared basenames. Both phases visit each distinct file miss once. Only a folded graph with duplicates needs a pass over configured roots.
+// @evidence contracts/performance.md#efficient-algorithms One member pass distinguishes unique from shared basenames. Both phases visit each distinct file miss once. Only a folded graph with duplicates needs a pass over the configured roots of the project and its references.
 // @evidence contracts/performance.md#reuse-equivalent-work Both phases share member summaries, file probes, link resolutions and package answers. A resident Program supplies its existing source aliases.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Local summaries end with indexing. Each retained spelling carries its reload requirement until the host replaces the graph.
 func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, config MissedLookups) MissedMembers {
   var found MissedMembers
   if program.CaseSensitivity().IsCaseInsensitive() && len(program.DuplicateSourceFiles()) != 0 {
-    for _, name := range program.CommandLine().FileNames() {
-      key := program.PathKeyForFileName(name)
-      if file := program.GetSourceFileByPath(key); file != nil && file.PathKey() == key && file.FileName() != name {
-        if found.roots == nil {
-          found.roots = make(map[tspath.PathKey]tspath.RootedFilePath)
+    for _, config := range selectingConfigs(program) {
+      for _, name := range config.FileNames() {
+        key := program.PathKeyForFileName(name)
+        if file := program.GetSourceFileByPath(key); file != nil && file.PathKey() == key && file.FileName() != name {
+          if found.roots == nil {
+            found.roots = make(map[tspath.PathKey]tspath.RootedFilePath)
+          }
+          if _, own := found.roots[key]; !own {
+            found.roots[key] = name
+          }
         }
-        found.roots[key] = name
       }
     }
   }
@@ -542,33 +545,6 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
     }
   }
   return found
-}
-
-// Respelled checks a member after its key and any package redirect have been
-// checked. The first import can lend its spelling to the SourceFile. Compare
-// the report and disk with the configured root in that case (#3083, #3486).
-//
-// @evidence contracts/common.md#principled-implementation Either the report or the disk can reveal a leaf or parent rename. A link to another key does not establish one.
-// @evidence contracts/common.md#clear-and-simple-design Both resident hosts use the same comparison.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts An alternate import does not authorize a rename to that spelling.
-// @evidence contracts/common.md#meaningful-documentation The comment states the key precondition and which spelling wins.
-// @evidence contracts/portability.md#os-neutral-implementation The Program supplies the case policy and the host supplies the current physical name.
-// @evidence contracts/performance.md#efficient-algorithms A folded path needs one indexed lookup and at most one realpath.
-// @evidence contracts/performance.md#reuse-equivalent-work The index belongs to the loaded graph and survives in-place edits.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This comparison retains no input.
-func (m MissedMembers) Respelled(program *Program, disk innervfs.FS, file *innerast.SourceFile, reported tspath.RootedFilePath) bool {
-  if !program.CaseSensitivity().IsCaseInsensitive() {
-    return false
-  }
-  held := m.roots[file.PathKey()]
-  if held == "" {
-    held = file.FileName()
-  }
-  if reported != held {
-    return true
-  }
-  physical := tspath.RootedFilePathFromPath(disk.Realpath(held.AsPath()))
-  return physical != held && program.PathKeyForFileName(physical) == file.PathKey()
 }
 
 // Has reports whether a lookup that missed one of members finds it on disk by

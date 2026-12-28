@@ -11,11 +11,13 @@ import (
 //
 //  1. Load a member on a disk that folds case and check an ordinary save.
 //  2. Rename its parent or its leaf and report either spelling.
-//  3. Require admission and membership to agree that a reload is needed.
+//  3. Require admission and membership to agree that a reload is needed, whether
+//     Realpath corrects the letter case, as on Windows, or repeats it, as on
+//     macOS (samchon/ttsc#3709).
 //
 // @evidence contracts/testing.md#behavioral-verification Session queries run on a loaded Program against the live disk.
 // @evidence contracts/testing.md#independent-expectations The authored rename changes the name in the directory listing and keeps the source text.
-// @evidence contracts/testing.md#distinguishing-cases A stale report requires the disk spelling. A new report alone suffices even when Realpath returns the old name.
+// @evidence contracts/testing.md#distinguishing-cases Either report has to reveal the rename, and neither may depend on Realpath, which gives the new name only in one half of the cases.
 // @evidence contracts/testing.md#execution-ownership A private memory project supplies the case policy and closes each session.
 func TestSessionFollowsPathSpelling(t *testing.T) {
   for _, name := range []string{"src/Group/item.ts", "src/group/Item.ts"} {
@@ -40,15 +42,15 @@ func TestSessionFollowsPathSpelling(t *testing.T) {
       }
       disk.remove(original)
       renamed := write(name, contents)
-      for _, report := range []string{renamed, original} {
-        if report == original {
+      for index, report := range []string{renamed, original, renamed, original} {
+        if index == 2 {
           aliases[shimtspath.RootedPath(original)] = shimtspath.RootedPath(renamed)
         }
         if session.Accepts(report) {
-          t.Errorf("session accepted a renamed member under %s", report)
+          t.Errorf("session accepted a renamed member under %s, corrected=%t", report, index >= 2)
         }
         if known, same := session.Membership([]string{report}); !known || same {
-          t.Errorf("rename reported as %s: known=%v same=%v", report, known, same)
+          t.Errorf("rename reported as %s, corrected=%t: known=%v same=%v", report, index >= 2, known, same)
         }
       }
     })

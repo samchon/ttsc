@@ -408,11 +408,11 @@ func parsedFrom(file *ast.SourceFile, text string) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text.
 // @evidence contracts/common.md#meaningful-documentation Native prose states both results, the preamble and who asks.
 // @evidence contracts/portability.md#os-neutral-implementation The compiler's rooted path conversion and case policy produce the lookup key.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and one comparison of the text. An equal text adds the disk questions of MissedMembers.Has.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and one comparison of the text. Where the letter case does not count, the folders of the file are listed once. An equal text adds the disk questions of MissedMembers.Has.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The question coordinates no shared computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question acquires and retains nothing.
 func (s *Session) Holds(absPath, content string) (member, same bool) {
-  file, redirected := s.indexedSource(absPath)
+  file, redirected := s.indexedSource(absPath, s.respelledSources())
   if file == nil {
     return false, false
   }
@@ -554,7 +554,7 @@ func (s *Session) Contains(absPath string) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
 // @evidence contracts/portability.md#os-neutral-implementation Configs and manifests use the physical paths the session's filesystem reports under the Program's case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. A folded key needs a live spelling check. The first candidate indexes the resolution inputs.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. A folded key needs the listings of its folders, each read once per batch. The first candidate indexes the resolution inputs.
 // @evidence contracts/performance.md#reuse-equivalent-work Edits that preserve resolutions keep the manifest index. A member supplies its key for lookup probes and its file name for a certified advance.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The manifest spellings and renamed targets remain indexed until the next Program construction.
 func (s *Session) Accepts(absPaths ...string) bool {
@@ -565,8 +565,9 @@ func (s *Session) Accepts(absPaths ...string) bool {
 // Only a successful batch authorizes its caller to use them.
 func (s *Session) accepts(absPaths []string, collect func(*ast.SourceFile)) bool {
   members := make([]shimtspath.PathKey, 0, len(absPaths))
+  respelled := s.respelledSources()
   for _, path := range absPaths {
-    file, redirected := s.indexedSource(path)
+    file, redirected := s.indexedSource(path, respelled)
     if file == nil || redirected || s.configures(file) {
       return false
     }
@@ -600,16 +601,25 @@ func (s *Session) lookupSource(absPath string) (*ast.SourceFile, shimtspath.Root
   return program.GetSourceFileByPath(key), name, key
 }
 
+// respelledSources starts the question of one batch, or returns nil without a
+// Program.
+func (s *Session) respelledSources() *shimcompiler.RespelledSources {
+  if s.prog == nil || s.prog.TSProgram == nil {
+    return nil
+  }
+  return s.missed.Respelled(s.prog.TSProgram, s.overlay.disk())
+}
+
 // indexedSource keeps redirected entries visible to Contains so an external
 // input cannot bypass resolution. A folded key can also hide a rename of
-// the file or a parent (#3486). Either the report or the live disk can
-// supply the new spelling. A link to another key is no evidence of a rename.
-func (s *Session) indexedSource(absPath string) (file *ast.SourceFile, redirected bool) {
-  file, name, key := s.lookupSource(absPath)
+// the file or a parent (#3486), which respelled finds on the live disk for the
+// whole batch.
+func (s *Session) indexedSource(absPath string, respelled *shimcompiler.RespelledSources) (file *ast.SourceFile, redirected bool) {
+  file, _, key := s.lookupSource(absPath)
   if file == nil || file.PathKey() != key {
     return file, file != nil
   }
-  return file, s.missed.Respelled(s.prog.TSProgram, s.overlay.disk(), file, name)
+  return file, respelled.Has(file)
 }
 
 // Program returns the resident driver facade, reflecting every Apply so far.
