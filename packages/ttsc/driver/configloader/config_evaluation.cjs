@@ -11,8 +11,22 @@ const { pathToFileURL } = require("node:url");
 
 module.exports = { runConfigLoader, runScriptConfigLoader };
 
-// runScriptConfigLoader evaluates the JavaScript config that the host's first
-// argument names.
+/**
+ * Evaluate the JavaScript config that the host's first argument names.
+ *
+ * @param {object} resolutions The exports of the resolution input recorder.
+ * @param {NodeJS.Process} host The process that evaluates the config.
+ * @param {(exported: unknown) => unknown} read The plugin's own function, which
+ *   turns what the config exports into a plain value.
+ * @evidence contracts/common.md#principled-implementation The config is imported by the URL of its file, so Node decides its module format as it does for any program.
+ * @evidence contracts/common.md#clear-and-simple-design It only names the file and leaves the evaluation to `runConfigLoader`.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The file is named as an input here, because no resolution leads to it.
+ * @evidence contracts/common.md#meaningful-documentation The sentence states where the file comes from, and each parameter has its own.
+ * @evidence contracts/portability.md#os-neutral-implementation `pathToFileURL` turns the path of each system into an address, also one on another drive.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms It converts one path and calls one function.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work The process evaluates one config and ends.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It holds nothing beyond the call.
+ */
 function runScriptConfigLoader(resolutions, host, read) {
   const file = host.argv[1];
   return runConfigLoader(
@@ -24,10 +38,26 @@ function runScriptConfigLoader(resolutions, host, read) {
   );
 }
 
-// runConfigLoader writes one JSON answer to the last line of the host's standard
-// output: the value of the config or the reason of a failure, with the inputs
-// the evaluation read. `load` imports the config, and `entry` names a config that
-// no resolution leads to.
+/**
+ * Write one JSON answer to the last line of the host's standard output: the
+ * value of the config or the reason of a failure, with the inputs that the
+ * evaluation read.
+ *
+ * @param {object} resolutions The exports of the resolution input recorder.
+ * @param {NodeJS.Process} host The process that evaluates the config.
+ * @param {(exported: unknown) => unknown} read The plugin's own function, which
+ *   turns what the config exports into a plain value.
+ * @param {() => Promise<unknown>} load Imports the config.
+ * @param {string} [entry] A config that no resolution leads to.
+ * @evidence contracts/common.md#principled-implementation The inputs are taken after the whole evaluation, and a failure carries those that led to it.
+ * @evidence contracts/common.md#clear-and-simple-design A JavaScript and a TypeScript config differ in `load` and `entry` alone and share everything else.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An answer without observations says that they are unknown. It never passes for a config without inputs.
+ * @evidence contracts/common.md#meaningful-documentation The comment states the form of the answer, and the lines inside say why the output is redirected and why the exit waits.
+ * @evidence contracts/portability.md#os-neutral-implementation The exit waits for the pending write to a pipe, which `process.exit` abandons on some systems.
+ * @evidence contracts/performance.md#efficient-algorithms The config is imported once, and its answer is written in one piece.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work The host of the process keeps the answer. This process evaluates one config.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A failure ends the process after its answer. A success ends it with its last pending work, which belongs to the config.
+ */
 async function runConfigLoader(resolutions, host, read, load, entry) {
   // Standard output carries the answer, so what the config prints goes to
   // standard error (samchon/ttsc#2931). A process the config starts inherits the

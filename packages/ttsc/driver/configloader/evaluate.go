@@ -309,9 +309,51 @@ func decode(output []byte) (configevaluations.Evaluation, error) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work An interface computes nothing.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources An interface holds nothing.
 type Reporter interface {
+  // ReportHostInput takes the path of one input. Alone it declines a reuse.
+  //
+  // @evidence contracts/common.md#principled-implementation Every input is named once, with or without a proof.
+  // @evidence contracts/common.md#clear-and-simple-design The path is the key under which the two proofs are reported.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts An input whose proof is unknown is named all the same.
+  // @evidence contracts/common.md#meaningful-documentation The comment states what the path alone means.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation The path passes through as it was observed.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The method is a signature without a body.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work The method is a signature without a body.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The receiver decides what it keeps.
   ReportHostInput(file string)
+  // ReportHostInputHash takes the digest of an input, or nil for an absent file.
+  //
+  // @evidence contracts/common.md#principled-implementation The digest is that of the text which the evaluation read.
+  // @evidence contracts/common.md#clear-and-simple-design One pointer tells a digest from an absent file.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts An unknown digest has no report, so it does not pass for an absent file.
+  // @evidence contracts/common.md#meaningful-documentation The comment states the meaning of nil.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation The path passes through as it was observed.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The method is a signature without a body.
+  // @evidence contracts/performance.md#reuse-equivalent-work A host with the digest compares the file instead of running the config again.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The receiver decides what it keeps.
   ReportHostInputHash(file string, hash *string)
+  // ReportHostInputRealpath takes the physical path of an input, or nil for an
+  // absent file.
+  //
+  // @evidence contracts/common.md#principled-implementation A link can move while the text at its end stays, so the place is a proof of its own.
+  // @evidence contracts/common.md#clear-and-simple-design It has the form of the digest and needs no second rule.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts An unknown place has no report, so it does not pass for an absent file.
+  // @evidence contracts/common.md#meaningful-documentation The comment states the meaning of nil.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Both paths pass through as they were observed.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The method is a signature without a body.
+  // @evidence contracts/performance.md#reuse-equivalent-work A host with the place can keep a config behind a link that did not move.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The receiver decides what it keeps.
   ReportHostInputRealpath(file string, realpath *string)
+  // ReportObservationIncomplete tells that the evaluation read more than the
+  // reported inputs, so nothing may be reused for them.
+  //
+  // @evidence contracts/common.md#principled-implementation A list that can lack an input is told apart from a complete one.
+  // @evidence contracts/common.md#clear-and-simple-design The call has no argument, since it concerns the evaluation as a whole.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The gap is reported and not hidden behind the inputs that are known.
+  // @evidence contracts/common.md#meaningful-documentation The comment states what the receiver may conclude.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation The method takes no path.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The method is a signature without a body.
+  // @evidence contracts/performance.md#reuse-equivalent-work It withdraws a reuse that nothing proves.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The receiver decides what it keeps.
   ReportObservationIncomplete()
 }
 
