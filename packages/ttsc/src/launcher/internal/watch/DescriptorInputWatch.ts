@@ -1,5 +1,6 @@
 import fs from "node:fs";
 
+import { LateLoads } from "./LateLoads";
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import type { watchDirectory } from "./watchDirectory";
@@ -24,7 +25,7 @@ import type { watchDirectory } from "./watchDirectory";
  * (samchon/ttsc#3903). A file that is gone by then is not, since a tool can
  * write, load and delete one of its own in every load. One it leaves behind
  * under another name each time looks like an edit, so only a few loads in a row
- * are answered that way.
+ * are answered that way (`LateLoads`).
  *
  * A POSIX path whose bytes are no UTF-8 has no string to name it by. It is not
  * followed here.
@@ -41,8 +42,8 @@ import type { watchDirectory } from "./watchDirectory";
 export class DescriptorInputWatch {
   /** What each file that moved held then, by its path. */
   private readonly digests = new Map<string, string>();
-  /** How many loads in a row changed a file nobody watched yet. */
-  private lateLoads = 0;
+  /** Limits the builds asked for by files that change while they are loaded. */
+  private readonly lateLoads = new LateLoads();
   private readonly places: PlaceWatch<Input>;
 
   /** Nothing is watched before the first `follow`. */
@@ -98,30 +99,31 @@ export class DescriptorInputWatch {
       held.size === inputs.length &&
       inputs.every((location) => held.has(location))
     ) {
-      this.lateLoads = 0;
+      this.lateLoads.ask(false);
       if (this.places.incomplete) this.places.settle();
       return;
     }
-    let late = false;
+    const late = new Set<string>();
+    const next = inputs.map((location): Input => {
+      const known = held.get(location);
+      if (known !== undefined) return known;
+      const state = stateOf(location);
+      // What a folder holds moves its time, and is no part of its state.
+      if (
+        state !== undefined &&
+        state !== "directory" &&
+        this.topology.changedSince(location, since)
+      )
+        late.add(location);
+      return { path: location, state };
+    });
     this.places.expect(
-      inputs.map((location) => {
-        const known = held.get(location);
-        if (known !== undefined) return known;
-        const state = stateOf(location);
-        // What a folder holds moves its time, and is no part of its state.
-        if (
-          state !== undefined &&
-          state !== "directory" &&
-          this.topology.changedSince(location, since)
-        ) {
-          late = true;
-          if (this.lateLoads < MAX_LATE_LOADS)
-            return { path: location, state: LATE };
-        }
-        return { path: location, state };
-      }),
+      this.lateLoads.ask(late.size !== 0)
+        ? next.map((input) =>
+            late.has(input.path) ? { path: input.path, state: LATE } : input,
+          )
+        : next,
     );
-    this.lateLoads = late ? this.lateLoads + 1 : 0;
     const named = new Set(inputs);
     for (const location of this.digests.keys())
       if (!named.has(location)) this.digests.delete(location);
@@ -250,9 +252,6 @@ type Input = {
 
 /** The state of an input that changed while it was loaded. No path has it. */
 const LATE = "late";
-
-/** How many loads in a row can have such a change answered with a build. */
-const MAX_LATE_LOADS = 3;
 
 /**
  * What stands at a path: nothing, a folder, a link with its target, or a file

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import { LateLoads } from "../../../launcher/internal/watch/LateLoads";
 import type { WatchMembershipAnswer } from "../../../launcher/internal/watch/WatchMembershipAnswer";
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
@@ -122,6 +123,13 @@ export class ResidentCheckWatchSession {
 
   /** Sorted paths workspace ownership consulted, watched beside the rules'. */
   private workspaceInputFiles: readonly string[] = [];
+
+  /**
+   * Limits the cycles asked for because a consulted path moved while it was
+   * read. A cycle that throws resets the session before the next one, so this
+   * count outlasts a reset.
+   */
+  private readonly lateWorkspaceLoads = new LateLoads();
   private entrySources: readonly string[] = [];
   private workspaceSources: readonly string[] = [];
   private entryWorkspace: Parameters<
@@ -1110,6 +1118,7 @@ export class ResidentCheckWatchSession {
     this.workspaceInputFiles = await publishConsultedWorkspaceInputs(
       this.workspaceInputFiles,
       consulted,
+      this.lateWorkspaceLoads,
       async (files) => {
         await publishProjectInputs(
           withWorkspaceInputFiles(projectInputs, files),
