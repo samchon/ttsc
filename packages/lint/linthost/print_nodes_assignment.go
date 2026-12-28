@@ -48,10 +48,10 @@ func valueLayoutOf(ctx *PrintContext, value *shimast.Node, shortKey bool) valueL
     inner = operand
   }
   switch {
-  case inner.Kind == shimast.KindStringLiteral, isModuleCall(inner), breaksPoorly(ctx, inner):
+  case inner.Kind == shimast.KindStringLiteral, breaksPoorly(ctx, inner):
     return valueMoves
   case value.Kind == shimast.KindObjectLiteralExpression, value.Kind == shimast.KindArrayLiteralExpression,
-    value.Kind == shimast.KindConditionalExpression, isChain(value), isJudged(inner):
+    value.Kind == shimast.KindConditionalExpression, isChain(value), isModuleCall(inner), isJudged(inner):
     return valueFlows
   }
   return valueStays

@@ -845,7 +845,15 @@
       "printWidth": 40
     },
     "source": "const lazy = import(\"./a/longer/path/than/the/line\");\nconst found = require.resolve(\"./a/longer/path/than/the/line\");\nimport.meta.resolve(\"./a/longer/path/than/the/line\");\nrequire(\"./a/longer/path/than/the/line/here\");\nrequire(\"./alpha/module/path\", onceItIsLoaded);\ndefine([\"alpha/module\", \"bravo/module\"], (one) => {\n  run(one);\n});\nconst made = define(firstArgument, secondArgument);\nrequire(`./a/longer/path/than/${theLine}`);\n",
-    "expected": "const lazy =\n  import(\"./a/longer/path/than/the/line\");\nconst found =\n  require.resolve(\"./a/longer/path/than/the/line\");\nimport.meta.resolve(\"./a/longer/path/than/the/line\");\nrequire(\"./a/longer/path/than/the/line/here\");\nrequire(\"./alpha/module/path\", onceItIsLoaded);\ndefine([\n  \"alpha/module\",\n  \"bravo/module\",\n], (one) => {\n  run(one);\n});\nconst made = define(\n  firstArgument,\n  secondArgument,\n);\nrequire(\n  `./a/longer/path/than/${theLine}`,\n);\n"
+    "expected": "const lazy =\n  import(\"./a/longer/path/than/the/line\");\nconst found =\n  require.resolve(\"./a/longer/path/than/the/line\");\nimport.meta\n  .resolve(\"./a/longer/path/than/the/line\");\nrequire(\"./a/longer/path/than/the/line/here\");\nrequire(\"./alpha/module/path\", onceItIsLoaded);\ndefine([\n  \"alpha/module\",\n  \"bravo/module\",\n], (one) => {\n  run(one);\n});\nconst made = define(\n  firstArgument,\n  secondArgument,\n);\nrequire(\n  `./a/longer/path/than/${theLine}`,\n);\n"
+  },
+  {
+    "name": "members of a callee whose arguments get no lines",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const found = import.meta.resolve(\"./a/longer/path/than/the/line\");\nconst near = import.meta.resolve(\"./a\");\nconst paths = require.resolve.paths(\"./a/longer/path/than/line\");\ntest.describe.only(\"a description longer than the line\", () => {\n  run();\n});\ntest.only(\"a description longer than the line\", () => {\n  run();\n});\n",
+    "expected": "const found = import.meta\n  .resolve(\"./a/longer/path/than/the/line\");\nconst near = import.meta.resolve(\"./a\");\nconst paths = require.resolve\n  .paths(\"./a/longer/path/than/line\");\ntest.describe\n  .only(\"a description longer than the line\", () => {\n  run();\n});\ntest.only(\"a description longer than the line\", () => {\n  run();\n});\n"
   },
   {
     "name": "members behind a colon",

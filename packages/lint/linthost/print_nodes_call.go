@@ -5,6 +5,7 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // printCallExpression renders a CallExpression with width-aware
@@ -36,8 +37,12 @@ func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   parts := []Doc{}
   covered := true
   if call.Expression != nil {
-    parts = append(parts, verbatim(ctx, call.Expression))
-    covered = covered && !nodeSpansMultipleLines(ctx, call.Expression)
+    callee, calleeCovered := verbatim(ctx, call.Expression), !nodeSpansMultipleLines(ctx, call.Expression)
+    if breaksInCallee(node) {
+      callee, calleeCovered = printCalleePath(ctx, call.Expression)
+    }
+    parts = append(parts, callee)
+    covered = covered && calleeCovered
   }
   // Question-dot for optional call: `foo?.(x)`. The token byte range
   // lives between Expression.End() and the open paren; copy
@@ -103,8 +108,8 @@ func isModuleCall(node *shimast.Node) bool {
     return true
   }
   return callee.Kind == shimast.KindImportKeyword ||
-    callee.Kind == shimast.KindPropertyAccessExpression && identifierText(callee.Name()) == "resolve" &&
-      callee.Expression().Kind == shimast.KindMetaProperty && callee.Expression().AsMetaProperty().KeywordToken == shimast.KindImportKeyword
+    callee.Kind == shimast.KindPropertyAccessExpression && callee.AsPropertyAccessExpression().QuestionDotToken == nil &&
+      identifierText(callee.Name()) == "resolve" && callee.Expression().Kind == shimast.KindMetaProperty && callee.Expression().AsMetaProperty().KeywordToken == shimast.KindImportKeyword
 }
 
 // joinsArguments reports the calls whose arguments Prettier gives no lines of
@@ -129,6 +134,29 @@ func joinsArguments(node *shimast.Node) bool {
       len(arguments) == 3 && arguments[0].Kind == shimast.KindStringLiteral && isArray(1)
   }
   return false
+}
+
+// breaksInCallee reports the calls that Prettier prints neither as a member
+// chain nor with a break in their arguments, and whose callee has more than two
+// names. What is left to break is the path of the callee.
+func breaksInCallee(node *shimast.Node) bool {
+  callee := node.Expression()
+  return callee.Kind == shimast.KindPropertyAccessExpression && callee.Expression().Kind != shimast.KindIdentifier &&
+    (isModuleCall(node) || isTestCall(node))
+}
+
+// printCalleePath ports print/member.js for the callee of such a call: each name
+// behind the first may begin a line, and the last one that can breaks first.
+func printCalleePath(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
+  if node.Kind != shimast.KindPropertyAccessExpression {
+    return verbatim(ctx, node), true
+  }
+  object, name := node.Expression(), node.Name()
+  if gapHasComment(ctx.Source, object.End(), shimscanner.SkipTrivia(ctx.Source, name.Pos())) {
+    return verbatim(ctx, node), false
+  }
+  doc, covered := printCalleePath(ctx, object)
+  return Concat(doc, Group(Indent(ctx.indentUnit(), Softline(), Text("."+name.Text())))), covered
 }
 
 // printNewExpression renders a NewExpression. It mirrors the call
@@ -328,10 +356,10 @@ var testCalleePatterns = map[string]bool{
 
 // calleeChain builds the dotted member-access chain of a callee rooted at a
 // plain identifier (`test.describe.only` becomes "test.describe.only"). A callee
-// of any other shape (a computed access, a call, `this`, a private name) gives a
-// text that no name of testCalleePatterns equals.
+// of any other shape (a computed or optional access, a call, `this`, a private
+// name) gives a text that no name of testCalleePatterns equals.
 func calleeChain(node *shimast.Node) string {
-  if node.Kind == shimast.KindPropertyAccessExpression {
+  if node.Kind == shimast.KindPropertyAccessExpression && node.AsPropertyAccessExpression().QuestionDotToken == nil {
     return calleeChain(node.Expression()) + "." + identifierText(node.Name())
   }
   return identifierText(node)

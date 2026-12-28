@@ -386,6 +386,13 @@ func firstBreakIn(src string, node *shimast.Node) int {
     }
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
+    if breaksInCallee(node) {
+      path := call.Expression
+      for path.Expression().Kind == shimast.KindPropertyAccessExpression {
+        path = path.Expression()
+      }
+      return path.Expression().End()
+    }
     return arguments(call.Expression, call.Arguments)
   case shimast.KindNewExpression:
     call := node.AsNewExpression()
@@ -552,8 +559,11 @@ func declaredPatternEnd(line *lineSplitter, declaration *shimast.Node) int {
 }
 
 // blockHeadEnd returns the end of what a block leaves on the line of its head:
-// the brace, or both of an empty block.
+// the brace, or both of an empty block. A block that is missing leaves nothing.
 func blockHeadEnd(src string, block *shimast.Node) int {
+  if block.Pos() == block.End() {
+    return block.Pos()
+  }
   open := shimscanner.SkipTrivia(src, block.Pos()) + 1
   if shimscanner.SkipTrivia(src, open) == block.End()-1 && !gapHasComment(src, open, block.End()) {
     return open + 1
