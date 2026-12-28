@@ -1,7 +1,12 @@
-import cp from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  ProcessTree,
+  StartedChild,
+  attemptEach,
+  probeLocalProcess,
+} from "ttsc/internal/process";
 
 import type { ITtscBenchmarkGraphAgentHost } from "./structures/ITtscBenchmarkGraphAgentHost.ts";
 import type { TtscBenchmarkProcess } from "./structures/TtscBenchmarkProcess.ts";
@@ -20,7 +25,10 @@ export class TtscBenchmarkGraphAgentRoot {
   public readonly path: string;
 
   private readonly host: ITtscBenchmarkGraphAgentHost;
-  private readonly agents: Set<number> = new Set();
+  /** Agents whose end is not known yet. */
+  private readonly agents: Set<StartedChild> = new Set();
+  /** Agents that the system refused to end with their descendants, and why. */
+  private readonly refusals: Map<StartedChild, Error> = new Map();
   private readonly listeners: Map<string, () => void> = new Map();
 
   /**
@@ -89,91 +97,93 @@ export class TtscBenchmarkGraphAgentRoot {
    * It never blocks the loop as `spawnSync` would, so every arm and run can be in
    * flight at once.
    *
+   * An agent past its limit is ended with its descendants, and its output so far
+   * is the result. That a kill was refused must not cost the paid samples of the
+   * other agents, so {@link close} reports it after the report was written.
+   *
    * @param command Agent program.
    * @param args Arguments of the program.
-   * @param options Options of the start, the input and the limits.
+   * @param options Options of the start, the input and the limit. A limit of
+   *   zero is none.
+   * @returns The output and the exit, or the error of a refused start. An agent
+   *   that still runs after its kill has neither a status nor a signal.
    */
-  public run(
+  public async run(
     command: string,
     args: string[],
     {
       input,
       inputDelayMs = 0,
-      timeout,
+      timeout = 0,
       ...options
     }: TtscBenchmarkProcess.ISpawnOptions,
   ): Promise<TtscBenchmarkProcess.ISpawnResult> {
-    return new Promise<TtscBenchmarkProcess.ISpawnResult>((resolve) => {
-      // The harness ends an agent with its descendants, which takes a process
-      // group of its own on POSIX.
-      const child = cp.spawn(command, args, {
-        ...options,
-        detached: process.platform !== "win32",
-      });
-      this.track(child, timeout);
-      let stdout = "";
-      let stderr = "";
-      child.stdout?.setEncoding("utf8");
-      child.stderr?.setEncoding("utf8");
-      child.stdout?.on("data", (data: string) => (stdout += data));
-      child.stderr?.on("data", (data: string) => (stderr += data));
-      child.on("error", (error) => resolve({ error, stdout, stderr }));
-      child.on("close", (status, signal) =>
-        resolve({ stdout, stderr, status, signal }),
-      );
-      // Nobody speaks the instant a client opens. Claude Code spawns its stdio
-      // MCP servers when the CLI starts but only opens the session when the
-      // first message arrives, so the question can be held back to let the
-      // servers finish booting first.
-      const writeInput = () => {
-        if (!child.stdin || child.stdin.destroyed || !child.stdin.writable)
-          return;
-        if (input) child.stdin.write(input);
-        child.stdin.end();
-      };
-      if (input && inputDelayMs > 0) setTimeout(writeInput, inputDelayMs);
-      else writeInput();
-    });
+    const agent: StartedChild = this.host.start(command, args, options);
+    // An agent that outlives its harness can write a renewed login, so close()
+    // ends the ones that are still here.
+    this.agents.add(agent);
+    void agent.ended.then(() => this.agents.delete(agent));
+
+    const output = { stdout: "", stderr: "" };
+    for (const name of ["stdout", "stderr"] as const) {
+      agent[name].setEncoding("utf8");
+      agent[name].on("data", (data: string) => (output[name] += data));
+    }
+
+    // Nobody speaks the instant a client opens. Claude Code spawns its stdio
+    // MCP servers when the CLI starts but only opens the session when the
+    // first message arrives, so the question can be held back to let the
+    // servers finish booting first.
+    const speak = (): void => void agent.stdin.end(input);
+    let delay: NodeJS.Timeout | undefined;
+    if (inputDelayMs > 0) delay = setTimeout(speak, inputDelayMs);
+    else speak();
+
+    let end: StartedChild.End | undefined = await within(agent.ended, timeout);
+    clearTimeout(delay);
+    if (end === undefined) {
+      this.end(agent);
+      end = await within(agent.ended, GRACE_MS);
+      // The agent goes on, or something it started holds a pipe. An agent stays
+      // in the set while it runs, so close() ends it once more.
+      if (end === undefined) agent.abandon();
+    }
+    if (end?.kind === "refused") return { ...output, error: end.error };
+    return {
+      ...output,
+      status: agent.process?.exitCode ?? null,
+      signal: agent.process?.signalCode ?? null,
+    };
   }
 
   /**
-   * Ends an agent with its descendants when the harness ends.
+   * Ends every agent and removes the directory, the login files first.
    *
-   * An agent that outlives its harness can write a renewed login. The agent
-   * must lead its own process group on POSIX, so spawn it with `detached`.
-   *
-   * @param agent Agent process that was just started.
-   * @param timeoutMs Limit in milliseconds after which the agent is ended, or
-   *   zero for no limit.
+   * The removal has its turn whatever the kills did. Then every refusal is
+   * thrown, also one of an agent that passed its limit.
    */
-  public track(
-    agent: {
-      readonly pid?: number | undefined;
-      once(event: "close", listener: () => void): unknown;
-    },
-    timeoutMs: number = 0,
-  ): void {
-    const pid: number | undefined = agent.pid;
-    if (pid === undefined) return;
-    this.agents.add(pid);
-    const timer: NodeJS.Timeout | undefined =
-      timeoutMs > 0
-        ? setTimeout(() => this.host.end(pid), timeoutMs)
-        : undefined;
-    agent.once("close", () => {
-      clearTimeout(timer);
-      this.agents.delete(pid);
-    });
-  }
-
-  /** Ends every agent and removes the directory, the login files first. */
   public close(): void {
     for (const [event, listener] of this.listeners)
       this.host.off(event, listener);
     this.listeners.clear();
-    for (const pid of this.agents) this.host.end(pid);
+    for (const agent of this.agents) this.end(agent);
     this.agents.clear();
-    removeRoot(this.path);
+    const refusals: Error[] = [...this.refusals.values()];
+    this.refusals.clear();
+    attemptEach<() => void>(
+      [
+        ...refusals.map((refusal) => () => {
+          throw refusal;
+        }),
+        () => removeRoot(this.path),
+      ],
+      (step) => step(),
+    );
+  }
+
+  private end(agent: StartedChild): void {
+    const refusal: Error | undefined = this.host.end(agent);
+    if (refusal !== undefined) this.refusals.set(agent, refusal);
   }
 
   private listen(event: string, listener: () => void): void {
@@ -193,29 +203,11 @@ export namespace TtscBenchmarkGraphAgentRoot {
     once: (event, listener) => void process.once(event as "exit", listener),
     off: (event, listener) => void process.off(event as "exit", listener),
     exit: (code) => process.exit(code),
-    runs: (pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        // EPERM names a process that this one may not signal.
-        return (error as NodeJS.ErrnoException).code !== "ESRCH";
-      }
-    },
-    end: (pid) => {
-      if (process.platform === "win32") {
-        cp.spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        return;
-      }
-      try {
-        process.kill(-pid, "SIGKILL");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      }
-    },
+    // An id that refuses the signal can be a harness with more rights.
+    runs: (pid) => probeLocalProcess(pid).result !== "absent",
+    start: (command, args, options) =>
+      StartedChild.start(() => ProcessTree.spawn(command, args, options)),
+    end: (agent) => ProcessTree.end(agent),
   };
 
   /**
@@ -257,6 +249,8 @@ const CREDENTIALS = [
   ".claude.json",
   ".claude/.credentials.json",
 ] as const;
+/** Wait for the end of a killed agent, in milliseconds. */
+const GRACE_MS = 10_000;
 const HOMES = "homes";
 const REMOVAL: fs.RmOptions = { force: true, maxRetries: 3, recursive: true };
 const ROOT = /^ttsc-benchmark-(?:claude|codex)-(\d+)-[A-Za-z0-9]{6}$/;
@@ -280,18 +274,26 @@ function credentialsOf(home: string): string[] {
 }
 
 /**
- * Removes every target in order, then reports the first refusal.
+ * Removes every target in order, then reports every refusal.
  *
  * Windows refuses to remove a program file that is still open, and that must
  * not keep a login.
  */
 function remove(targets: readonly string[]): void {
-  const refusals: unknown[] = [];
-  for (const target of targets)
-    try {
-      fs.rmSync(target, REMOVAL);
-    } catch (error) {
-      refusals.push(error);
-    }
-  if (refusals.length !== 0) throw refusals[0];
+  attemptEach(targets, (target) => fs.rmSync(target, REMOVAL));
+}
+
+/** Waits for an answer, but not longer than a limit. Zero is no limit. */
+function within<T>(
+  answer: Promise<T>,
+  limitMs: number,
+): Promise<T | undefined> {
+  if (limitMs <= 0) return answer;
+  return new Promise((resolve) => {
+    const timer: NodeJS.Timeout = setTimeout(() => resolve(undefined), limitMs);
+    void answer.then((value) => {
+      clearTimeout(timer);
+      resolve(value);
+    });
+  });
 }

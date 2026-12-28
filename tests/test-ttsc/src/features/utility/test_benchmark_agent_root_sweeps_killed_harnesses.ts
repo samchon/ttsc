@@ -28,7 +28,8 @@ export function test_benchmark_agent_root_sweeps_killed_harnesses(): void {
     off: () => {},
     exit: () => {},
     runs: (id) => running.has(id),
-    end: () => {},
+    start: () => assert.fail("a sweep starts no agent"),
+    end: () => assert.fail("a sweep ends no agent"),
   });
   const operator = TestProject.tmpdir("operator-");
   fs.writeFileSync(path.join(operator, "auth.json"), "login");

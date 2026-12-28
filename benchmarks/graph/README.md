@@ -8,7 +8,7 @@ The toolchain performance benchmark is a separate package, `benchmarks/performan
 
 ## Quickstart
 
-Prereq: `pnpm install` at the workspace root.
+Prereq: `pnpm install` and `pnpm run build` at the workspace root. The commands that run agents end them through the built `ttsc`.
 
 ```bash
 pnpm --dir benchmarks/graph run start -- --project=typeorm --models=gpt-5.4-mini --tools=ttsc-graph,codegraph,codebase-memory,serena # one agent cell

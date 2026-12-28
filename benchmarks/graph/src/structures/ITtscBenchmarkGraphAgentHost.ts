@@ -1,3 +1,6 @@
+import type cp from "node:child_process";
+import type { StartedChild } from "ttsc/internal/process";
+
 /** What an agent root asks of the process and system that own it. */
 export interface ITtscBenchmarkGraphAgentHost {
   /** Absolute directory that holds the roots of every harness. */
@@ -18,6 +21,17 @@ export interface ITtscBenchmarkGraphAgentHost {
   /** Tells whether a process with this id runs. */
   runs(pid: number): boolean;
 
-  /** Ends a process and its descendants. A process that ended is no error. */
-  end(pid: number): void;
+  /** Starts an agent in a form that {@link end} can end with its descendants. */
+  start(
+    command: string,
+    args: readonly string[],
+    options: cp.SpawnOptions,
+  ): StartedChild;
+
+  /**
+   * Ends an agent and its descendants without waiting for their end.
+   *
+   * @returns Why the system refused, or undefined.
+   */
+  end(agent: StartedChild): Error | undefined;
 }
