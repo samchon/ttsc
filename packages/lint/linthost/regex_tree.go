@@ -1504,14 +1504,6 @@ func (p *regexParser) parseClassAtom() (regexNode, error) {
   return simpleChar(r), nil
 }
 
-func isASCIILetter(r rune) bool {
-  return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
-}
-
-func isHexDigit(r rune) bool {
-  return r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F'
-}
-
 func isOctalDigit(r rune) bool {
   return r >= '0' && r <= '7'
 }

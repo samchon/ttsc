@@ -139,9 +139,6 @@ func (noOctal) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// isAsciiDigit reports whether b is an ASCII decimal digit (0–9).
-func isAsciiDigit(b byte) bool { return b >= '0' && b <= '9' }
-
 func init() {
   Register(noTemplateCurlyInString{})
   Register(noMultiStr{})

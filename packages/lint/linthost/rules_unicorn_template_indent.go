@@ -496,7 +496,7 @@ func unicornTemplateIndentEdits(
     joinedBuilder.WriteString(quasi.text)
   }
   joined := joinedBuilder.String()
-  eol := unicornTemplateIndentFirstEOL(joined)
+  eol := firstLineBreak(joined)
   if eol == "" {
     return nil, false
   }
@@ -622,17 +622,6 @@ func unicornTemplateIndentMarker(quasis []unicornTemplateIndentQuasi) string {
       return marker
     }
   }
-}
-
-func unicornTemplateIndentFirstEOL(text string) string {
-  newline := strings.IndexByte(text, '\n')
-  if newline < 0 {
-    return ""
-  }
-  if newline > 0 && text[newline-1] == '\r' {
-    return "\r\n"
-  }
-  return "\n"
 }
 
 func unicornTemplateIndentStrip(text string) string {

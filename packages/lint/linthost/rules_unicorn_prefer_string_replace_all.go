@@ -147,30 +147,6 @@ func regexpCharAsString(character *regexCharNode) (string, bool) {
   return "\\u{" + strconv.FormatInt(int64(codePoint), 16) + "}", true
 }
 
-// regexpTermsOf returns the terms the pattern matches one after the other. An
-// alternation is one term.
-func regexpTermsOf(pattern *regexRegExpNode) []regexNode {
-  switch body := pattern.Body.(type) {
-  case nil:
-    return nil
-  case *regexAlternativeNode:
-    return body.Expressions
-  default:
-    return []regexNode{body}
-  }
-}
-
-// regexpIsFixedText reports whether the terms are characters that stand for
-// themselves, one at least.
-func regexpIsFixedText(terms []regexNode) bool {
-  for _, term := range terms {
-    if character, ok := term.(*regexCharNode); !ok || character.Kind != "simple" {
-      return false
-    }
-  }
-  return len(terms) != 0
-}
-
 func init() {
   Register(unicornPreferStringReplaceAll{})
 }

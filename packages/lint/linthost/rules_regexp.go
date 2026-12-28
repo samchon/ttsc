@@ -24,41 +24,6 @@ type regexpSourceRule struct {
   repair func(regexpLiteralParts) regexpRepair
 }
 
-type regexpLiteralParts struct {
-  // start is the literal's offset in the source file. Repairs are computed in
-  // literal-relative coordinates and lifted onto the file through it.
-  start   int
-  raw     string
-  pattern string
-  flags   string
-  parsed  *regexpParsed
-}
-
-// regexpParsed is the syntax tree of a literal, or no tree when the parser
-// rejects the literal. The rules that visit the literal read one tree.
-type regexpParsed struct {
-  settled bool
-  tree    *regexRegExpNode
-}
-
-// tree returns the syntax tree of the literal, which no rule may change, or nil
-// when the parser rejects it.
-func (parts regexpLiteralParts) tree() *regexRegExpNode {
-  if parsed := parts.parsed; !parsed.settled {
-    parsed.settled = true
-    if tree, err := regexParseLiteral(parts.raw); err == nil {
-      parsed.tree = tree
-    }
-  }
-  return parts.parsed.tree
-}
-
-// patternOffset is where the pattern begins inside `raw`, past the opening `/`.
-func (regexpLiteralParts) patternOffset() int { return 1 }
-
-// flagsOffset is where the flag run begins inside `raw`, past the closing `/`.
-func (parts regexpLiteralParts) flagsOffset() int { return len(parts.pattern) + 2 }
-
 // regexpRepair is the correction a regexp rule computed for one literal.
 //
 // Its edits are relative to the literal's own text, so a rule never handles
@@ -140,75 +105,6 @@ func applyRegexpLiteralEdits(raw string, edits []TextEdit) string {
   return raw
 }
 
-type regexpNoUselessEscapeAlias struct{}
-
-func (regexpNoUselessEscapeAlias) Name() string { return "regexp/no-useless-escape" }
-func (regexpNoUselessEscapeAlias) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindRegularExpressionLiteral}
-}
-func (regexpNoUselessEscapeAlias) Check(ctx *Context, node *shimast.Node) {
-  pos, end := tokenRange(ctx.File, node)
-  reportRegexEscapes(ctx, ctx.File.Text()[pos:end], pos)
-}
-
-type regexpLiteralKey struct{}
-
-// regexpLiteral is the literal a walk met last. The walk calls the rules of one
-// literal in a row, so they all find it here.
-type regexpLiteral struct {
-  node  *shimast.Node
-  parts regexpLiteralParts
-  ok    bool
-}
-
-func parseRegexpLiteralParts(ctx *Context, node *shimast.Node) (regexpLiteralParts, bool) {
-  if cached, ok := ctx.fileValue(regexpLiteralKey{}); ok {
-    if literal := cached.(*regexpLiteral); literal.node == node {
-      return literal.parts, literal.ok
-    }
-  }
-  literal := &regexpLiteral{node: node}
-  literal.parts, literal.ok = splitRegexpLiteral(ctx, node)
-  ctx.setFileValue(regexpLiteralKey{}, literal)
-  return literal.parts, literal.ok
-}
-
-func splitRegexpLiteral(ctx *Context, node *shimast.Node) (regexpLiteralParts, bool) {
-  // `nodeText` and `tokenRange` skip the same leading trivia, so the text a
-  // repair reasons about always begins at exactly `start` in the file.
-  start, _ := tokenRange(ctx.File, node)
-  raw := nodeText(ctx.File, node)
-  pattern, flags, ended := cutRegexpLiteral(raw)
-  if start < 0 || !ended {
-    return regexpLiteralParts{}, false
-  }
-  return regexpLiteralParts{
-    start:   start,
-    raw:     raw,
-    pattern: pattern,
-    flags:   flags,
-    parsed:  &regexpParsed{},
-  }, true
-}
-
-// cutRegexpLiteral returns the pattern and the flags of the text of a regular
-// expression literal, and false for one that has no end, whose author still
-// types it.
-func cutRegexpLiteral(raw string) (pattern, flags string, ended bool) {
-  closing := strings.LastIndexByte(raw, '/')
-  if closing <= 0 || raw[0] != '/' {
-    return "", "", false
-  }
-  return raw[1:closing], raw[closing+1:], true
-}
-
-// regexpLiteralIsGlobal reports whether a regular expression literal has the
-// flag `g`.
-func regexpLiteralIsGlobal(file *shimast.SourceFile, node *shimast.Node) bool {
-  _, flags, _ := cutRegexpLiteral(nodeText(file, node))
-  return strings.Contains(flags, "g")
-}
-
 // regexpRuleMessages holds the message of each regexpSourceRule.
 var regexpRuleMessages = map[string]string{
   "regexp/no-control-character":               "Unexpected control character in regular expression.",
@@ -278,43 +174,6 @@ func regexpIsEmptyGroup(node regexNode) bool {
 func regexpIsEmptyLookaround(node regexNode) bool {
   assertion, ok := node.(*regexAssertionNode)
   return ok && strings.HasPrefix(assertion.Kind, "Look") && regexpBodyIsEmpty(assertion.Assertion)
-}
-
-// regexpHasEmptyCharacterClass reports non-negated character classes whose
-// parsed element list is empty. The compiler's regexp parser is the syntax
-// authority; the structural walk runs only after that parser accepts the full
-// literal, so malformed escapes, flags, and class-set expressions cannot
-// create lint findings.
-func regexpHasEmptyCharacterClass(parts regexpLiteralParts) bool {
-  if !shimscanner.IsValidRegularExpressionLiteral(parts.raw) {
-    return false
-  }
-  unicodeSets := strings.Contains(parts.flags, "v")
-  depth := 0
-  for i := 0; i < len(parts.pattern); i++ {
-    switch parts.pattern[i] {
-    case '\\':
-      i++
-    case '[':
-      if depth != 0 && !unicodeSets {
-        continue
-      }
-      depth++
-      content := i + 1
-      negated := content < len(parts.pattern) && parts.pattern[content] == '^'
-      if negated {
-        content++
-      }
-      if !negated && content < len(parts.pattern) && parts.pattern[content] == ']' {
-        return true
-      }
-    case ']':
-      if depth > 0 {
-        depth--
-      }
-    }
-  }
-  return false
 }
 
 func regexpQuantifierIsZero(quantifier regexpQuantifier) bool {
@@ -1171,7 +1030,6 @@ func init() {
   Register(regexpSourceRule{name: "regexp/no-empty-lookarounds-assertion", check: regexpHasNode(regexpIsEmptyLookaround)})
   Register(regexpNoMisleadingUnicodeCharacter{})
   Register(regexpSourceRule{name: "regexp/no-useless-character-class", check: regexpHasUselessCharacterClass})
-  Register(regexpNoUselessEscapeAlias{})
   Register(regexpSourceRule{
     name:   "regexp/no-useless-flag",
     check:  regexpHasUselessFlag,

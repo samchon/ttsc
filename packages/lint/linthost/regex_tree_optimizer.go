@@ -26,7 +26,6 @@ import (
   "sort"
   "strings"
   "unicode"
-  "unicode/utf16"
   "unicode/utf8"
 )
 
@@ -1280,12 +1279,6 @@ func regexCollectSingleChars(expr regexNode, charset map[string]*regexCharNode, 
     return true
   }
   return false
-}
-
-// regexUTF16Less compares strings by UTF-16 code units, matching the default
-// order of JavaScript's Array#sort.
-func regexUTF16Less(a, b string) bool {
-  return slices.Compare(utf16.Encode([]rune(a)), utf16.Encode([]rune(b))) < 0
 }
 
 // ---------------------------------------------------------------------------

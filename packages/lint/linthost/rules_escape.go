@@ -407,6 +407,20 @@ func isUselessRegexEscape(ch byte, inClass, unicodeSets bool) bool {
   return true
 }
 
+// regexpNoUselessEscapeAlias gives the half of no-useless-escape about regular
+// expressions the name that eslint-plugin-regexp has for it.
+type regexpNoUselessEscapeAlias struct{}
+
+func (regexpNoUselessEscapeAlias) Name() string { return "regexp/no-useless-escape" }
+func (regexpNoUselessEscapeAlias) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindRegularExpressionLiteral}
+}
+func (regexpNoUselessEscapeAlias) Check(ctx *Context, node *shimast.Node) {
+  pos, end := tokenRange(ctx.File, node)
+  reportRegexEscapes(ctx, ctx.File.Text()[pos:end], pos)
+}
+
 func init() {
   Register(noUselessEscape{})
+  Register(regexpNoUselessEscapeAlias{})
 }

@@ -122,17 +122,6 @@ func hasCommentBetween(src string, from, to int) bool {
   return false
 }
 
-// isIdentifierPart reports whether `ch` can appear inside a JavaScript
-// identifier in ASCII-oriented textual rule checks. It does not classify
-// Unicode identifier parts; language keyword search uses the compiler scanner.
-func isIdentifierPart(ch byte) bool {
-  return (ch >= 'a' && ch <= 'z') ||
-    (ch >= 'A' && ch <= 'Z') ||
-    (ch >= '0' && ch <= '9') ||
-    ch == '_' ||
-    ch == '$'
-}
-
 // identifierText returns the lexical name of an Identifier node, or "" if
 // the node isn't an Identifier.
 func identifierText(node *shimast.Node) string {

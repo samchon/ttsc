@@ -7,7 +7,6 @@ package linthost
 import (
   "maps"
   "slices"
-  "strconv"
   "strings"
   "unicode"
 
@@ -593,57 +592,6 @@ func (noControlRegex) Check(ctx *Context, node *shimast.Node) {
   if regexContainsControl(pattern, flags) {
     ctx.Report(node, "Unexpected control character(s) in regular expression.")
   }
-}
-
-// regexContainsControl reports whether pattern contains a literal control
-// character (U+0000–U+001F) or a \xNN, \uNNNN or, in Unicode mode, \u{N} escape
-// of one. A tab written as \t is wanted; a raw one is not. An escape without its
-// digits spells the letter, and a backslash before a raw character hides it.
-func regexContainsControl(pattern, flags string) bool {
-  unicodeMode := strings.ContainsAny(flags, "uv")
-  isControl := func(digits string) bool {
-    value, err := strconv.ParseUint(digits, 16, 32)
-    return err == nil && value < 0x20
-  }
-  for i := 0; i < len(pattern); i++ {
-    c := pattern[i]
-    if c == '\\' && i+1 < len(pattern) {
-      rest := pattern[i+2:]
-      switch pattern[i+1] {
-      case 'x':
-        if len(rest) >= 2 && isControl(rest[:2]) {
-          return true
-        }
-      case 'u':
-        if len(rest) >= 4 && isControl(rest[:4]) {
-          return true
-        }
-        if digits, _, closed := strings.Cut(rest, "}"); unicodeMode && closed && digits != "" && digits[0] == '{' && isControl(digits[1:]) {
-          return true
-        }
-      }
-      i++
-      continue
-    }
-    if c < 0x20 {
-      return true
-    }
-  }
-  return false
-}
-
-// hexDigit converts an ASCII hex byte ('0'-'9', 'a'-'f', 'A'-'F') to its
-// integer value. Returns -1 for non-hex bytes.
-func hexDigit(b byte) int {
-  switch {
-  case b >= '0' && b <= '9':
-    return int(b - '0')
-  case b >= 'a' && b <= 'f':
-    return int(b-'a') + 10
-  case b >= 'A' && b <= 'F':
-    return int(b-'A') + 10
-  }
-  return -1
 }
 
 // noIrregularWhitespace: zero-width spaces, NBSP, etc. The TS parser

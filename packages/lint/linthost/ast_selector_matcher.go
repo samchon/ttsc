@@ -361,7 +361,7 @@ func astSelectorMatchesAttribute(node *shimast.Node, selector *astSelector) bool
 
 func astSelectorCompare(value astSelectorRuntimeValue, expected astSelectorValue, operator string) bool {
   if left, stringValue := astSelectorRuntimeRelationalString(value); stringValue && expected.number == nil {
-    return astSelectorInOrder(astSelectorCompareUTF16(left, expected.literal), operator)
+    return astSelectorInOrder(compareUTF16(left, expected.literal), operator)
   }
   if value.kind == astSelectorRuntimeBigInt {
     return astSelectorCompareBigInt(value.text, expected, operator)
@@ -395,10 +395,6 @@ func astSelectorInOrder(comparison int, operator string) bool {
   default: // "<="
     return comparison <= 0
   }
-}
-
-func astSelectorCompareUTF16(left, right string) int {
-  return slices.Compare(utf16.Encode([]rune(left)), utf16.Encode([]rune(right)))
 }
 
 func astSelectorRuntimeRelationalString(value astSelectorRuntimeValue) (string, bool) {
