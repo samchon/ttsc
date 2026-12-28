@@ -6,12 +6,14 @@
 //
 // One walk collects the scopes of the file with their bindings, then each
 // binding is compared with the scopes around its own. Both steps read syntax
-// only. As in ESLint's default, an outer variable declared after the inner one
-// is not hidden by it, while an outer function is, because it is hoisted.
+// only. As in the defaults of typescript-eslint, an outer variable declared after
+// the inner one is not hidden by it, while an outer function, type alias or
+// interface is, because it is hoisted. A type and a value never hide each other.
+// https://typescript-eslint.io/rules/no-shadow/
 //
 // Ambient bodies and the parameters of a signature without a body bind nothing
-// here. The scopes hold the names of types, type-only imports and namespaces for
-// other rules, while this rule passes over them.
+// here. The scopes hold the names of namespaces for other rules, while this rule
+// passes over them.
 package linthost
 
 import (
@@ -36,16 +38,18 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
     return cmp.Compare(left.name.Pos(), right.name.Pos())
   })
   for _, binding := range bindings {
-    if binding.declaration.Kind == shimast.KindModuleDeclaration {
+    name := identifierText(binding.name)
+    // A type that shares its name with a value of its scope counts as that value.
+    if binding.declaration.Kind == shimast.KindModuleDeclaration || binding.scope.declared(name) != binding {
       continue
     }
-    name := identifierText(binding.name)
     for scope := binding.scope.parent; scope != nil; scope = scope.parent {
-      outer := scope.names[name]
+      outer := scope.declared(name)
       if outer == nil || outer.declaration.Kind == shimast.KindModuleDeclaration {
         continue
       }
-      if !binding.namesInitializerOf(outer) && !binding.precedes(outer) {
+      if binding.isType == outer.isType && !binding.namesInitializerOf(outer) && !binding.precedes(outer) &&
+        !(isStaticMethodTypeParameter(binding.declaration) && isClassTypeParameter(outer.declaration)) {
         ctx.Report(binding.name, "'"+name+"' is already declared in the upper scope.")
       }
       break
@@ -53,11 +57,23 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
+// isStaticMethodTypeParameter reports whether declaration is a type parameter of
+// a static method, which cannot read the ones of its class.
+func isStaticMethodTypeParameter(declaration *shimast.Node) bool {
+  return declaration.Kind == shimast.KindTypeParameter && declaration.Parent.Kind == shimast.KindMethodDeclaration &&
+    declaration.Parent.ModifierFlags()&shimast.ModifierFlagsStatic != 0
+}
+
+func isClassTypeParameter(declaration *shimast.Node) bool {
+  return declaration.Kind == shimast.KindTypeParameter &&
+    (declaration.Parent.Kind == shimast.KindClassDeclaration || declaration.Parent.Kind == shimast.KindClassExpression)
+}
+
 // shadowScope is one lexical scope. hoists marks the ones that take in the
 // `var` declarations of the blocks below them. names holds the values, and types
 // the names that no value has: of a type alias, an interface, a type parameter
-// and a type-only import. Most scopes declare nothing, and both maps are nil in
-// them. The scope of a function has the body of that function.
+// (also one of `infer`) and a type-only import. Most scopes declare nothing, and
+// both maps are nil in them. The scope of a function has the body of that function.
 type shadowScope struct {
   parent *shadowScope
   names  map[string]*shadowBinding
@@ -66,36 +82,74 @@ type shadowScope struct {
   hoists bool
 }
 
-// shadowBinding is the first declaration of a name in its scope.
+// declared returns the declaration of name in the scope. A value comes before a
+// type of that name.
+func (scope *shadowScope) declared(name string) *shadowBinding {
+  if value := scope.names[name]; value != nil {
+    return value
+  }
+  return scope.types[name]
+}
+
+// shadowBinding is the first declaration of a name in its scope, as a value or as
+// a type.
 type shadowBinding struct {
   name        *shimast.Node
   declaration *shimast.Node
   scope       *shadowScope
+  isType      bool
 }
 
 // namesInitializerOf reports whether the binding is the own name of a function
-// or class expression in the initializer of outer: `const a = function a() {}`.
+// or class expression that outer starts with: `const a = function a() {}`. The
+// expression may stand in a branch of `||`, `&&`, `??` or `?:`, but not inside a
+// call.
 func (binding *shadowBinding) namesInitializerOf(outer *shadowBinding) bool {
-  switch binding.declaration.Kind {
-  case shimast.KindFunctionExpression, shimast.KindClassExpression:
-    return outer.declaration.Kind == shimast.KindVariableDeclaration &&
-      outer.declaration.Pos() <= binding.name.Pos() && binding.name.End() <= outer.declaration.End()
+  expression := binding.declaration
+  if expression.Kind != shimast.KindFunctionExpression && expression.Kind != shimast.KindClassExpression {
+    return false
   }
-  return false
+  for {
+    expression = skipParents(expression)
+    parent := expression.Parent
+    switch parent.Kind {
+    case shimast.KindVariableDeclaration, shimast.KindBindingElement, shimast.KindParameter:
+      return parent.Name() == outer.name && parent.Initializer() == expression
+    case shimast.KindConditionalExpression:
+      if parent.AsConditionalExpression().Condition == expression {
+        return false
+      }
+    case shimast.KindBinaryExpression:
+      switch parent.AsBinaryExpression().OperatorToken.Kind {
+      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      default:
+        return false
+      }
+    default:
+      return false
+    }
+    expression = parent
+  }
 }
 
 // precedes reports whether outer is declared later and does not exist yet where
 // the binding stands.
 func (binding *shadowBinding) precedes(outer *shadowBinding) bool {
-  return binding.name.End() <= outer.name.Pos() && outer.declaration.Kind != shimast.KindFunctionDeclaration
+  switch outer.declaration.Kind {
+  case shimast.KindFunctionDeclaration, shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration:
+    return false
+  }
+  return binding.name.End() <= outer.name.Pos()
 }
 
 type shadowCollector struct {
-  scope      *shadowScope
+  scope *shadowScope
+  // bindings holds the values and the types of the file.
   bindings   []*shadowBinding
   visitChild func(*shimast.Node) bool
-  // opened holds the innermost scope each node opens, and for a decorator or a
-  // computed name of a node with a scope the one around that node.
+  // opened holds the innermost scope each node opens. A part that does not see
+  // the names of the node it belongs to has the scope around that node: a
+  // decorator, a computed name, and all of a conditional type but the true branch.
   opened map[*shimast.Node]*shadowScope
 }
 
@@ -393,23 +447,51 @@ func (collector *shadowCollector) declare(scope *shadowScope, name, declaration 
 }
 
 // declareType records the first declaration in scope of a name that is no value.
-// The bindings of the file are its values, so the name stays out of them.
-func (collector *shadowCollector) declareType(name, declaration *shimast.Node) {
-  scope, text := collector.scope, identifierText(name)
+func (collector *shadowCollector) declareType(scope *shadowScope, name, declaration *shimast.Node) {
+  text := identifierText(name)
   if text == "" || scope.types[text] != nil {
     return
   }
+  binding := &shadowBinding{name: name, declaration: declaration, scope: scope, isType: true}
   if scope.types == nil {
     scope.types = map[string]*shadowBinding{}
   }
-  scope.types[text] = &shadowBinding{name: name, declaration: declaration, scope: scope}
+  scope.types[text] = binding
+  collector.bindings = append(collector.bindings, binding)
 }
 
 // declareTypes records type parameters in the current scope.
 func (collector *shadowCollector) declareTypes(parameters []*shimast.Node) {
   for _, parameter := range parameters {
-    collector.declareType(parameter.Name(), parameter)
+    collector.declareType(collector.scope, parameter.Name(), parameter)
   }
+}
+
+// walkConditionalType gives the names that `infer` declares a scope of their own.
+// Only the true branch reads them.
+func (collector *shadowCollector) walkConditionalType(node *shimast.Node) {
+  conditional := node.AsConditionalTypeNode()
+  outer := collector.open(node, false)
+  inferred := collector.scope
+  collector.scope = outer
+  for _, part := range []*shimast.Node{conditional.CheckType, conditional.ExtendsType, conditional.FalseType} {
+    collector.opened[part] = outer
+    collector.walk(part)
+  }
+  collector.scope = inferred
+  collector.walk(conditional.TrueType)
+  collector.scope = outer
+}
+
+// scopeOfInfer returns the scope of the conditional type for which an `infer`
+// declares its name, or nil when it stands outside of an `extends` type.
+func (collector *shadowCollector) scopeOfInfer(node *shimast.Node) *shadowScope {
+  for ; node.Parent != nil; node = node.Parent {
+    if node.Parent.Kind == shimast.KindConditionalType && node.Parent.AsConditionalTypeNode().ExtendsType == node {
+      return collector.opened[node.Parent]
+    }
+  }
+  return nil
 }
 
 // ownTypeParameters returns the type parameters of a node that opens a scope for
@@ -454,11 +536,13 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
     }
     outer := collector.scope
     if node.Body() == nil {
+      // The parameters name nothing here, but their types may.
       if parameters := node.TypeParameters(); len(parameters) != 0 {
         collector.open(node, true)
         collector.declareTypes(parameters)
-        collector.scope = outer
       }
+      node.ForEachChild(collector.visitChild)
+      collector.scope = outer
       return
     }
     if node.Kind == shimast.KindFunctionExpression && node.Name() != nil {
@@ -486,10 +570,27 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
     }
   case shimast.KindVariableDeclarationList:
     collector.declareList(node)
-  case shimast.KindClassDeclaration, shimast.KindEnumDeclaration:
+  case shimast.KindClassDeclaration:
     collector.declare(collector.scope, node.Name(), node)
+  case shimast.KindEnumDeclaration:
+    collector.declare(collector.scope, node.Name(), node)
+    outer := collector.open(node, false)
+    for _, member := range node.AsEnumDeclaration().Members.Nodes {
+      collector.declare(collector.scope, member.Name(), member)
+    }
+    node.ForEachChild(collector.visitChild)
+    collector.scope = outer
+    return
   case shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration:
-    collector.declareType(node.Name(), node)
+    collector.declareType(collector.scope, node.Name(), node)
+  case shimast.KindConditionalType:
+    collector.walkConditionalType(node)
+    return
+  case shimast.KindInferType:
+    if scope := collector.scopeOfInfer(node); scope != nil {
+      parameter := node.AsInferTypeNode().TypeParameter
+      collector.declareType(scope, parameter.Name(), parameter)
+    }
   case shimast.KindClassExpression:
     if node.Name() != nil {
       outer := collector.open(node, false)
@@ -573,7 +674,7 @@ func (collector *shadowCollector) declareImports(node *shimast.Node) {
 // declareImport binds an imported name in the current scope.
 func (collector *shadowCollector) declareImport(name, declaration *shimast.Node, isType bool) {
   if isType {
-    collector.declareType(name, declaration)
+    collector.declareType(collector.scope, name, declaration)
   } else {
     collector.declare(collector.scope, name, declaration)
   }

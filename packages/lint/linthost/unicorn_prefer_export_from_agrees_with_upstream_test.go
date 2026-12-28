@@ -80,6 +80,8 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     {"import { a } from 'e';\n{ enum a { c } let b: a, d: a.c = a.c; }\nexport { a };\n", "{ enum a { c } let b: a, d: a.c = a.c; }\nexport { a } from 'e';\n"},
     {"import { a } from 'e';\nfunction b<a>(c: a): a;\nfunction b<a>(c: a): a { return c; }\nexport { a };\n", "function b<a>(c: a): a;\nfunction b<a>(c: a): a { return c; }\nexport { a } from 'e';\n"},
     {"import { a } from 'e';\nclass b<a> { c: a; }\ntype d = { [a in e]: a } | (<a>() => a);\nexport { a };\n", "class b<a> { c: a; }\ntype d = { [a in e]: a } | (<a>() => a);\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\ntype b<c> = c extends infer a ? a : 1;\nexport { a };\n", "type b<c> = c extends infer a ? a : 1;\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\ntype b<c> = c extends infer a ? 1 : a;\nexport { a };\n", "import { a } from 'e';\ntype b<c> = c extends infer a ? 1 : a;\nexport { a } from 'e';\n"},
     // The names in the body of a function are unknown to its parameters.
     {"import { a } from 'e';\nfunction b(c: a) { type a = 1; }\nexport { a };\n", "import { a } from 'e';\nfunction b(c: a) { type a = 1; }\nexport { a } from 'e';\n"},
     {"import { a } from 'e';\nfunction b(c = a) { const a = 1; }\nexport { a };\n", "import { a } from 'e';\nfunction b(c = a) { const a = 1; }\nexport { a } from 'e';\n"},

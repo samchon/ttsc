@@ -1071,12 +1071,14 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject a binding that shadows a same-name binding in an enclosing scope.
-   * Variables, parameters, patterns, functions, classes, enums and imported
-   * values count.
+   * Variables, parameters, patterns, functions, classes, enums, enum members
+   * and imported values count, and so do type aliases, interfaces, type
+   * parameters and type-only imports.
    *
-   * An outer variable declared after the inner one is not reported, while an
-   * outer function is, because it is hoisted. Type-only imports and ambient
-   * module bodies are left out.
+   * A type and a value of one name do not shadow each other. An outer variable
+   * declared after the inner one is not reported, while an outer function, type
+   * alias or interface is, because it is hoisted. Names of namespaces and in
+   * ambient module bodies are left out.
    *
    * @reference https://eslint.org/docs/latest/rules/no-shadow
    */
