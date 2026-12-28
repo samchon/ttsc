@@ -10,9 +10,7 @@ import { GraphHost } from "./internal/GraphHost";
 import type { IGraphHost } from "./internal/IGraphHost";
 import { InstalledGraphBinary } from "./internal/InstalledGraphBinary";
 import { viewResponse } from "./internal/viewResponse";
-import { TtscGraphNativeArguments } from "./model/TtscGraphNativeArguments";
-import { publishArtifacts } from "./model/publishedArtifacts";
-import { captureProcessOutput, ensureExecutable } from "./nativeExecutable";
+import { runNativeDump } from "./model/runNativeDump";
 import { reduce } from "./reduce";
 import { resolveGraphBinary } from "./resolveGraphBinary";
 
@@ -29,7 +27,7 @@ import { resolveGraphBinary } from "./resolveGraphBinary";
  * @evidence contracts/portability.md#os-neutral-implementation Binary selection and Node paths/fs use native abstractions; browser opening isolates Windows start, macOS open and other-host xdg-open commands.
  * @evidence contracts/performance.md#efficient-algorithms Native capture and reduction process the dump once; JSON and viewer assets are materialized once and reused by HTTP responses.
  * @evidence contracts/performance.md#reuse-equivalent-work All requests to this one-shot viewer share the same reduced graph string and asset buffers; a new source snapshot requires another viewer invocation.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Capture descriptors are created after artifact publication, whose plugin wait a signal can end at once, and are disposed in finally. Signal cancellation cancels scheduled preparation or publication, drops the payload and closes owned sockets/server; bind failure releases signal listeners without starting native work. The listeners are held, so a synchronous wait for another process during preparation, such as a plugin build lock, sets them aside and a signal ends the viewer at once; a child the preparation runs keeps them, and its signal is handled once the child returns.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources runNativeDump has released its capture when it returns. Signal cancellation cancels scheduled preparation or publication, drops the payload and closes owned sockets/server; bind failure releases signal listeners without starting native work. The listeners are held, so a synchronous wait for another process during preparation, such as a plugin build lock, sets them aside and a signal ends the viewer at once; a child the preparation runs keeps them, and its signal is handled once the child returns.
  */
 export function runView(
   argv: readonly string[],
@@ -45,7 +43,6 @@ export function runView(
     host.write("stderr", `${InstalledGraphBinary.missingMessage(host)}\n`);
     return 1;
   }
-  ensureExecutable(binary, host.platform);
 
   let prepared: Exclude<ReturnType<typeof prepareView>, number> | undefined;
   let stopped = false;
@@ -170,60 +167,27 @@ function prepareView(
     "stderr",
     `@ttsc/graph: building the graph for ${opts.cwd} (${opts.tsconfig})...\n`,
   );
-  // The same artifacts the dump, the loader, and the resident session ask for.
-  // Without this the viewer draws a different graph from the one every other
-  // entry point answers with, and it already carries the colours for the nodes
-  // it would be missing. It may wait for another process's plugin build, which
-  // a signal ends at once, so it runs before this run owns any temporary file.
-  const artifacts = publishArtifacts(
+  // The viewer draws the graph every other entry point answers with, its
+  // artifacts included.
+  const dump = runNativeDump(
     {
+      binary,
       cwd: opts.cwd,
       tsconfig: opts.tsconfig,
       runExternalCode: opts.runExternalCode,
     },
     host,
   );
-  // The dump goes to a file rather than a pipe, so no output ceiling applies.
-  const capture = captureProcessOutput(opts.cwd, host.temporary);
-  let dump;
-  let dumpStdout: string;
-  let dumpStderr: string;
-  try {
-    // A wait before it may have set the held listeners aside; the dump runs
-    // with them back, so a signal meanwhile still releases the capture.
-    dump = HeldTerminationSignals.whileChildRuns(() =>
-      host.spawnSync(
-        binary,
-        [
-          "dump",
-          "--cwd",
-          opts.cwd,
-          "--tsconfig",
-          opts.tsconfig,
-          ...(artifacts.file === null ? [] : ["--artifacts", artifacts.file]),
-          ...TtscGraphNativeArguments.permission(opts.runExternalCode),
-        ],
-        {
-          stdio: ["ignore", capture.stdoutFd, capture.stderrFd],
-          windowsHide: true,
-        },
-      ),
-    );
-    dumpStdout = capture.read("stdout");
-    dumpStderr = capture.read("stderr");
-  } finally {
-    capture.dispose();
-  }
   if (dump.error) {
     host.write("stderr", `@ttsc/graph: ${dump.error.message}\n`);
     return 1;
   }
   if (dump.status !== 0) {
-    host.write("stderr", dumpStderr || "@ttsc/graph: dump failed\n");
+    host.write("stderr", dump.stderr || "@ttsc/graph: dump failed\n");
     return dump.status ?? 1;
   }
 
-  const snapshot = TtscGraphViewSnapshot.decode(dumpStdout);
+  const snapshot = TtscGraphViewSnapshot.decode(dump.stdout);
   if (!snapshot.ok) {
     host.write("stderr", snapshot.diagnostic);
     return snapshot.code;
