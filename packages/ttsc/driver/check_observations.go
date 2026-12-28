@@ -5,6 +5,8 @@ import (
   "fmt"
   "maps"
   "path/filepath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
 )
 
 type linkedWorkspaceChecks struct {
@@ -163,7 +165,7 @@ func writeCheckObservations(fileName string, program *Program, recovery *Transfo
   if err != nil {
     return err
   }
-  return writePrivateResult(fileName, data)
+  return atomicfile.Write(fileName, data)
 }
 
 // checkObservationRecord is the document the launcher reads after a check.

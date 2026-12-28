@@ -3,8 +3,6 @@ package main
 import (
   "encoding/json"
   "errors"
-  "os"
-  "path/filepath"
   "strings"
 )
 
@@ -56,18 +54,5 @@ func writeUsageReceipt(store *artifactStore, usage usageReceipt) error {
   if len(raw) > 1<<20 {
     return errors.New("usage receipt exceeds one MiB")
   }
-  stage := filepath.ToSlash(filepath.Join("receipts", randomName()))
-  file, err := store.root.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-  if err != nil {
-    return err
-  }
-  defer store.root.Remove(stage)
-  _, writeErr := file.Write(append(raw, '\n'))
-  syncErr := file.Sync()
-  closeErr := file.Close()
-  if writeErr != nil || syncErr != nil || closeErr != nil {
-    return errors.Join(writeErr, syncErr, closeErr)
-  }
-  final := filepath.ToSlash(filepath.Join("receipts", store.receiptName))
-  return store.root.Rename(stage, final)
+  return store.publish("receipts/"+randomName(), "receipts/"+store.receiptName, append(raw, '\n'))
 }

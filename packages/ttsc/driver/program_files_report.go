@@ -7,6 +7,8 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
 )
 
 // ProgramFilesEnv names the file a watch coordinator asks a host process to
@@ -49,8 +51,5 @@ func writeProgramFiles(destination string, program *shimcompiler.Program) {
     text.WriteString(string(file.FileName()))
     text.WriteByte('\n')
   }
-  part := destination + ".part"
-  if os.WriteFile(part, []byte(text.String()), 0o600) != nil || os.Rename(part, destination) != nil {
-    _ = os.Remove(part)
-  }
+  _ = atomicfile.Write(destination, []byte(text.String()))
 }

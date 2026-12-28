@@ -16,6 +16,8 @@ import (
   "sort"
   "sync"
   "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
 )
 
 // Run executes the private source-process protocol. The first stdin line is a
@@ -207,20 +209,7 @@ func commandResult(pid int, exit *commandExit, err error) result {
 
 func writeResult(location string, value result) error {
   data, _ := json.Marshal(value)
-  file, err := os.CreateTemp(filepath.Dir(location), ".source-process-result-*")
-  if err != nil {
-    return err
-  }
-  temporary := file.Name()
-  defer os.Remove(temporary)
-  if _, err = file.Write(data); err != nil {
-    _ = file.Close()
-    return err
-  }
-  if err = file.Close(); err != nil {
-    return err
-  }
-  return os.Rename(temporary, location)
+  return atomicfile.Write(location, data)
 }
 
 // readResult reads a complete result record; value is unchanged on an error.

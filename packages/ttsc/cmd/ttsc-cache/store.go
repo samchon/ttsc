@@ -16,6 +16,7 @@ import (
   "time"
   "unicode/utf8"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
@@ -381,18 +382,16 @@ func (store *artifactStore) publishMapping(actionID string, value mapping) error
   if err != nil {
     return err
   }
-  indexStage := filepath.ToSlash(filepath.Join("overlay", "staging", randomName()))
-  indexFile, err := store.root.OpenFile(indexStage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-  if err != nil {
-    return err
-  }
-  defer store.root.Remove(indexStage)
-  _, writeErr := indexFile.Write(data)
-  if err := errors.Join(writeErr, indexFile.Sync(), indexFile.Close()); err != nil {
-    return err
-  }
-  index := filepath.ToSlash(filepath.Join("overlay", "actions", actionID))
-  return store.root.Rename(indexStage, index)
+  return store.publish("overlay/staging/"+randomName(), "overlay/actions/"+actionID, data)
+}
+
+// publish puts data at path. It syncs the bytes first, because a store outlives
+// the machine's session.
+func (store *artifactStore) publish(staging, path string, data []byte) error {
+  return atomicfile.ReplaceIn(store.root, staging, path, func(file *os.File) error {
+    _, err := file.Write(data)
+    return errors.Join(err, file.Sync())
+  })
 }
 
 // bodyInfo checks the directory entry before either reader opens a body.

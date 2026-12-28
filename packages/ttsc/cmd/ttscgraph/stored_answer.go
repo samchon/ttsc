@@ -18,6 +18,7 @@ import (
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
@@ -365,14 +366,11 @@ func (a *storedAnswers) replace(step storedStep) {
     return
   }
   defer directory.Close()
-  name := storedAnswersStaging + rand.Text()
   content := encodeStoredStep(step)
-  err := directory.WriteFile(name, content, 0o600)
-  if err == nil {
-    err = directory.Rename(name, filepath.Base(a.path))
-  }
-  if err != nil {
-    _ = directory.Remove(name)
+  if atomicfile.ReplaceIn(directory, storedAnswersStaging+rand.Text(), filepath.Base(a.path), func(file *os.File) error {
+    _, err := file.Write(content)
+    return err
+  }) != nil {
     return
   }
   a.generation, a.settings, a.first, a.size = step.Generation, step.Settings, len(content), len(content)

@@ -12,6 +12,8 @@ import (
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
 )
 
 // NewEmitProvenanceRecorder wraps a writer and returns a build-owned snapshot
@@ -161,5 +163,5 @@ func WriteEmitProvenanceJSON(fileName string, emittedSources map[string][]string
   if err != nil {
     return err
   }
-  return writePrivateResult(fileName, data)
+  return atomicfile.Write(fileName, data)
 }
