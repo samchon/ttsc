@@ -70,9 +70,6 @@ func LineCommentEnd(text string, start int) int {
       return i + width
     }
     _, size := utf8.DecodeRuneInString(text[i:])
-    if size == 0 {
-      return len(text)
-    }
     i += size
   }
   return len(text)

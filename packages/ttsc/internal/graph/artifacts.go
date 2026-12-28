@@ -266,9 +266,6 @@ func ApplyArtifacts(g *Graph, artifacts []Artifact) {
     seen[edgeKey{from: edge.From, to: edge.To, kind: wireEdgeKind(edge.Kind, edge.Origin)}] = struct{}{}
   }
   for _, tag := range g.DocTags {
-    if tag == nil {
-      continue
-    }
     target := leadingToken(tag.Text)
     if target == "" {
       continue

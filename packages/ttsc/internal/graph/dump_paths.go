@@ -198,20 +198,12 @@ func (m *dumpPathMapper) mapPath(file string) string {
     return wire
   }
   physical := m.canonicalize(rawPhysical)
-  if !dumpPathRootsEqual(m.project, physical, m.caseSensitive) {
-    m.fail(fmt.Errorf(
-      "ttscgraph: source path %q cannot be represented relative to project %q because they are on different filesystem roots",
-      rawPhysical,
-      m.project,
-    ))
-    return rawPhysical
-  }
   caseSensitivity := shimtspath.CaseInsensitive
   if m.caseSensitive {
     caseSensitivity = shimtspath.CaseSensitive
   }
   wire := shimtspath.RelativePathFromDirectoryWith(caseSensitivity, m.project, physical)
-  if shimtspath.GetRootLength(wire) != 0 {
+  if !dumpPathRootsEqual(m.project, physical, m.caseSensitive) || shimtspath.GetRootLength(wire) != 0 {
     m.fail(fmt.Errorf(
       "ttscgraph: source path %q cannot be represented relative to project %q because they are on different filesystem roots",
       rawPhysical,
@@ -244,15 +236,8 @@ func (m *dumpPathMapper) claim(physical, wire string) string {
   if !m.caseSensitive && !strings.HasPrefix(physical, "bundled:///") {
     key = strings.ToLower(key)
   }
+  // Spellings that differ in case are one file here, so the first one names it.
   if previous, ok := m.physicalToWire[key]; ok {
-    if previous != wire {
-      m.fail(fmt.Errorf(
-        "ttscgraph: source path %q mapped inconsistently to %q and %q",
-        physical,
-        previous,
-        wire,
-      ))
-    }
     return previous
   }
   if previous, ok := m.wireToPhysical[wire]; ok && previous != key {
@@ -307,12 +292,11 @@ func canonicalDumpPath(location string) string {
     }
     parent := filepath.Dir(candidate)
     if parent == candidate {
-      break
+      return normalized
     }
     suffix = append(suffix, filepath.Base(candidate))
     candidate = parent
   }
-  return normalized
 }
 
 func dumpPathUsesHostFilesystem(path string) bool {
@@ -340,9 +324,6 @@ func dumpPathRootsEqual(left, right string, caseSensitive bool) bool {
 func dumpFilesystemRoot(path string) string {
   normalized := shimtspath.NormalizeSlashes(path)
   rootLength := shimtspath.GetRootLength(normalized)
-  if rootLength == 0 {
-    return ""
-  }
   root := normalized[:rootLength]
   if !strings.HasPrefix(root, "//") {
     return root

@@ -56,9 +56,6 @@ type Target struct {
 // A node's resolution cannot change while the program is fixed, which it is for
 // the length of a build, so the second answer is always the first one.
 func (g *Graph) resolve(checker *shimchecker.Checker, ref *shimast.Node) *Target {
-  if ref == nil {
-    return nil
-  }
   if cached, hit := g.resolved[ref]; hit {
     return cached
   }
@@ -88,9 +85,6 @@ func Resolve(checker *shimchecker.Checker, ref *shimast.Node) *Target {
   // named property and must not be mistaken for the index variable's symbol.
   if ref.Kind == shimast.KindElementAccessExpression {
     argument := ref.AsElementAccessExpression().ArgumentExpression
-    if argument == nil {
-      return nil
-    }
     switch argument.Kind {
     case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindNumericLiteral:
       ref = argument

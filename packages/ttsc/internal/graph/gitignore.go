@@ -94,9 +94,6 @@ func GitIgnoredFiles(project string, g *Graph, git GitCommand) map[string]bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each graph is a new input; callers keep the list they need.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing outlives the returned list.
 func PhysicalSources(g *Graph) []string {
-  if g == nil {
-    return nil
-  }
   files := map[string]bool{}
   for _, node := range g.Nodes {
     if node.File != "" && !strings.HasPrefix(node.File, "bundled:///") {
@@ -135,13 +132,10 @@ func GitIgnoredPaths(project string, files []string, git GitCommand) map[string]
   ignored := map[string]bool{}
   repositories := newGitRepositories()
   groups, spellings := repositories.group(files)
-  folder, holder, below := "", "", func(string) bool { return false }
+  folder, holder := "", ""
   if project != "" {
     folder = filepath.Dir(repositories.locate(filepath.Join(project, "tsconfig.json")))
     holder = repositories.top(folder)
-    below = func(path string) bool {
-      return strings.HasPrefix(filepath.Clean(path), strings.TrimSuffix(folder, string(filepath.Separator))+string(filepath.Separator))
-    }
   }
   for top, owned := range groups {
     if top == "" {
@@ -160,7 +154,8 @@ func GitIgnoredPaths(project string, files []string, git GitCommand) map[string]
     out, _ := git([]string{"-C", top, "check-ignore", "--stdin", "-z"}, gitIgnoreQuery(owned))
     answer := gitIgnoredAnswer(string(out))
     if asksFolder && slices.Contains(answer, folder) {
-      answer = slices.DeleteFunc(answer, below)
+      below := strings.TrimSuffix(folder, string(filepath.Separator)) + string(filepath.Separator)
+      answer = slices.DeleteFunc(answer, func(path string) bool { return strings.HasPrefix(filepath.Clean(path), below) })
     }
     for _, path := range answer {
       for _, file := range spellings[path] {

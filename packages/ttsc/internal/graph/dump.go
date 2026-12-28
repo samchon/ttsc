@@ -310,23 +310,7 @@ func NewDump(g *Graph, project, tsconfig string, ignored map[string]bool, source
   // A nil slice encodes as JSON null, and null is not an empty list: a reader
   // validating `string[]` rejects it, and a reader that does not would have to
   // guess which of the two the producer meant. Every list on the wire is a list.
-  if provenance.Capabilities == nil {
-    provenance.Capabilities = []string{}
-  }
-  if provenance.Sources == nil {
-    provenance.Sources = []SourceDigest{}
-  }
-  if provenance.Universe.Configs == nil {
-    provenance.Universe.Configs = []FileDigest{}
-  }
-  if provenance.Universe.Roots == nil {
-    provenance.Universe.Roots = []RootFile{}
-  }
-
   diagnostics := ctx.diagnostics(origin.Diagnostics)
-  if diagnostics == nil {
-    diagnostics = []Diagnostic{}
-  }
   target := ctx.rel(tsconfig)
   if err := ctx.pathError(); err != nil {
     return Dump{}, err
@@ -665,15 +649,7 @@ func wireEdgeKind(kind EdgeKind, origin string) string {
 // recorded at build time, so a quoted member whose name contains a dot
 // (`"a.b"` becomes Name `C.a.b`) splits exactly; the qualified form is the full Name
 // when it differs from the simple name, and "" for a top-level declaration.
-// A node without a recorded simple name (a future virtual node) falls back to
-// the last dot-separated segment.
 func nodeNames(n *Node) (simple, qualified string) {
-  if n.Simple == "" && !n.HasSimple {
-    if dot := strings.LastIndex(n.Name, "."); dot >= 0 {
-      return n.Name[dot+1:], n.Name
-    }
-    return n.Name, ""
-  }
   if n.Simple == n.Name {
     return n.Simple, ""
   }
@@ -729,7 +705,7 @@ func (c *dumpContext) evidence(file string, pos, end int) *DumpEvidence {
 }
 
 func (c *dumpContext) evidenceWithFile(file string, pos, end int, includeFile bool) *DumpEvidence {
-  if pos < 0 || c.sources == nil {
+  if pos < 0 {
     return nil
   }
   text, ok := c.sources[file]
@@ -765,7 +741,7 @@ func (c *dumpContext) evidenceWithFile(file string, pos, end int, includeFile bo
 // disk write. Empty when the producer could not bound the head, which leaves the
 // consumer on its existing line scan rather than handing it a wrong cut.
 func (c *dumpContext) declarationSignature(n *Node) string {
-  if n == nil || n.SignatureEnd <= n.Pos || c.sources == nil {
+  if n.SignatureEnd <= n.Pos {
     return ""
   }
   text, ok := c.sources[n.File]
@@ -785,9 +761,6 @@ func (c *dumpContext) declarationSignature(n *Node) string {
 // instead of reopening the live file later.
 func (c *dumpContext) objectMemberSignature(file string, member ObjectMember) string {
   pos, end := member.Pos, member.SignatureEnd
-  if pos < 0 || end <= pos || c.sources == nil {
-    return ""
-  }
   text, ok := c.sources[file]
   if !ok || pos > len(text) {
     return ""
@@ -937,9 +910,6 @@ func (c *dumpContext) edgeEvidence(e *Edge, includeFile bool) *DumpEvidence {
   if file == "" {
     file = nodeFile(e.From)
   }
-  if file == "" {
-    return nil
-  }
   return c.evidenceWithFile(file, e.Pos, e.End, includeFile)
 }
 
@@ -963,12 +933,6 @@ func newLineStarts(text string) lineStarts {
 
 // at returns the 1-based line and column of a byte offset.
 func (ls lineStarts) at(offset int) (line, col int) {
-  if offset < 0 || len(ls) == 0 {
-    return 0, 0
-  }
   i := sort.Search(len(ls), func(i int) bool { return ls[i] > offset }) - 1
-  if i < 0 {
-    i = 0
-  }
   return i + 1, offset - ls[i] + 1
 }

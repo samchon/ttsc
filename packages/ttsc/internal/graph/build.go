@@ -105,7 +105,6 @@ func BuildFiles(prog *driver.Program, selected []string, baseNodes map[string]*N
 func (g *Graph) releaseBuildState() {
   g.docTagPositions = nil
   g.docHosts = nil
-  g.docHostPositions = nil
   g.bodyNodes = nil
   g.seen = nil
   g.resolved = nil
@@ -127,18 +126,12 @@ func (g *Graph) releaseBuildState() {
 // @evidence contracts/performance.md#bound-retention-and-release-resources The uncapped returned map and shared source/filename strings transfer to the caller; no Program pointer is stored in the map. Program owns linked state and callbacks, whose independently retained references are not released by this extraction.
 // @evidence contracts/portability.md#os-neutral-implementation Reported compiler filenames are preserved without native alias resolution. Pending linked callbacks can perform native work; this adapter does not certify path identity or hook effects.
 func SourceTexts(prog *driver.Program) map[string]string {
-  if prog == nil || prog.TSProgram == nil {
-    return map[string]string{}
-  }
   // Discarded on purpose: this returns text, not an error channel. A failed
   // apply reaches the dump through `NewDiagnostics`, which asks `Diagnostics`.
   _ = prog.ApplyLinkedPlugins()
   files := prog.TSProgram.SourceFiles()
   out := make(map[string]string, len(files))
   for _, file := range files {
-    if file == nil {
-      continue
-    }
     out[string(file.FileName())] = file.Text()
   }
   return out
@@ -158,9 +151,6 @@ func SourceTexts(prog *driver.Program) map[string]string {
 // @evidence contracts/performance.md#bound-retention-and-release-resources The uncapped selection set is call-local and output map/shared strings transfer to the caller. Program owns linked state and independently retained callbacks; output selection is not their reclamation policy.
 // @evidence contracts/portability.md#os-neutral-implementation Selection uses exact reported filename spelling, not physical alias or per-directory case equivalence. Pending linked callbacks retain their own native boundary responsibilities.
 func SourceTextsForFiles(prog *driver.Program, files []string) map[string]string {
-  if prog == nil || prog.TSProgram == nil {
-    return map[string]string{}
-  }
   _ = prog.ApplyLinkedPlugins()
   selected := make(map[string]bool, len(files))
   for _, file := range files {
@@ -168,7 +158,7 @@ func SourceTextsForFiles(prog *driver.Program, files []string) map[string]string
   }
   out := make(map[string]string, len(files))
   for _, source := range prog.TSProgram.SourceFiles() {
-    if source != nil && selected[string(source.FileName())] {
+    if selected[string(source.FileName())] {
       out[string(source.FileName())] = source.Text()
     }
   }
@@ -181,9 +171,6 @@ func SourceTextsForFiles(prog *driver.Program, files []string) map[string]string
 // so a `namespace X { … }` member is a node too, keyed by its namespace-qualified
 // name. This pass establishes the symbol nodes that cross-file edges connect.
 func collectDeclarations(g *Graph, file *shimast.SourceFile) {
-  if file.Statements == nil {
-    return
-  }
   collectStatements(g, string(file.FileName()), file.Statements.Nodes)
 }
 
@@ -230,15 +217,7 @@ func collectStatements(g *Graph, path string, statements []*shimast.Node) {
 // variable statement (both bindings of `const a = 1, b = 2`), then the functions
 // declared inside a binding that holds one.
 func collectVariables(g *Graph, path string, statement *shimast.Node) {
-  variables := statement.AsVariableStatement()
-  if variables == nil || variables.DeclarationList == nil {
-    return
-  }
-  list := variables.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return
-  }
-  for _, binding := range list.Declarations.Nodes {
+  for _, binding := range variableBindings(statement) {
     addNode(g, path, binding, NodeVariable)
     g.collectObjectMembers(path, binding)
     if expression := boundClassExpression(binding); expression != nil {
@@ -246,6 +225,11 @@ func collectVariables(g *Graph, path string, statement *shimast.Node) {
     }
     collectClosures(g, path, binding)
   }
+}
+
+// variableBindings returns the bindings of a variable statement.
+func variableBindings(statement *shimast.Node) []*shimast.Node {
+  return statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
 }
 
 // collectClosures records a node for each function a declaration's body declares,
@@ -366,19 +350,41 @@ func ownerName(declaration *shimast.Node) (string, bool) {
 // seeing through the wrappers a codebase writes around one, or nil when the
 // function is anonymous.
 func bindingOf(fn *shimast.Node) *shimast.Node {
-  for parent := fn.Parent; parent != nil; parent = parent.Parent {
-    switch parent.Kind {
-    case shimast.KindVariableDeclaration, shimast.KindPropertyAssignment:
-      return parent
-    case shimast.KindAsExpression,
-      shimast.KindSatisfiesExpression,
-      shimast.KindParenthesizedExpression:
-      continue
-    default:
-      return nil
-    }
+  parent := wrappedParent(fn)
+  if parent.Kind == shimast.KindVariableDeclaration || parent.Kind == shimast.KindPropertyAssignment {
+    return parent
   }
   return nil
+}
+
+// isTransparentExpression reports whether a node has the value of the one
+// expression it wraps, so a declaration holds that value all the same.
+func isTransparentExpression(node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindParenthesizedExpression, shimast.KindAsExpression, shimast.KindSatisfiesExpression,
+    shimast.KindTypeAssertionExpression, shimast.KindNonNullExpression:
+    return true
+  }
+  return false
+}
+
+// unwrapExpression returns the expression whose value an initializer has, or
+// nil for no initializer.
+func unwrapExpression(expression *shimast.Node) *shimast.Node {
+  for expression != nil && isTransparentExpression(expression) {
+    expression = expression.Expression()
+  }
+  return expression
+}
+
+// wrappedParent returns the first parent of an expression that does more than
+// wrap its value.
+func wrappedParent(expression *shimast.Node) *shimast.Node {
+  parent := expression.Parent
+  for isTransparentExpression(parent) {
+    parent = parent.Parent
+  }
+  return parent
 }
 
 // ClosuresIn returns the functions a declaration's body declares — a nested
@@ -448,75 +454,15 @@ func IsClosure(node *shimast.Node) bool {
 // a variable binds.
 func functionBody(declaration *shimast.Node) *shimast.Node {
   switch declaration.Kind {
-  case shimast.KindFunctionDeclaration:
-    if fn := declaration.AsFunctionDeclaration(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindFunctionExpression:
-    if fn := declaration.AsFunctionExpression(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindArrowFunction:
-    if fn := declaration.AsArrowFunction(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindMethodDeclaration:
-    if fn := declaration.AsMethodDeclaration(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindConstructor:
-    if fn := declaration.AsConstructorDeclaration(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindGetAccessor:
-    if fn := declaration.AsGetAccessorDeclaration(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindSetAccessor:
-    if fn := declaration.AsSetAccessorDeclaration(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindVariableDeclaration:
-    if binding := declaration.AsVariableDeclaration(); binding != nil {
-      return functionBodyOfInitializer(binding.Initializer)
-    }
-  case shimast.KindPropertyAssignment:
-    if binding := declaration.AsPropertyAssignment(); binding != nil {
-      return functionBodyOfInitializer(binding.Initializer)
-    }
-  }
-  return nil
-}
-
-// functionBodyOfInitializer unwraps a binding's initializer to the body of the
-// function it holds, seeing through the `as const` / satisfies wrappers a
-// codebase writes around one.
-func functionBodyOfInitializer(initializer *shimast.Node) *shimast.Node {
-  for initializer != nil {
-    switch initializer.Kind {
-    case shimast.KindFunctionExpression, shimast.KindArrowFunction:
-      return functionBody(initializer)
-    case shimast.KindAsExpression:
-      as := initializer.AsAsExpression()
-      if as == nil {
-        return nil
-      }
-      initializer = as.Expression
-    case shimast.KindSatisfiesExpression:
-      satisfies := initializer.AsSatisfiesExpression()
-      if satisfies == nil {
-        return nil
-      }
-      initializer = satisfies.Expression
-    case shimast.KindParenthesizedExpression:
-      parenthesized := initializer.AsParenthesizedExpression()
-      if parenthesized == nil {
-        return nil
-      }
-      initializer = parenthesized.Expression
-    default:
+  case shimast.KindVariableDeclaration, shimast.KindPropertyAssignment:
+    function := unwrapExpression(declaration.Initializer())
+    if function == nil || function.Kind != shimast.KindFunctionExpression && function.Kind != shimast.KindArrowFunction {
       return nil
     }
+    return function.Body()
+  case shimast.KindFunctionDeclaration, shimast.KindMethodDeclaration, shimast.KindConstructor,
+    shimast.KindGetAccessor, shimast.KindSetAccessor:
+    return declaration.Body()
   }
   return nil
 }
@@ -571,7 +517,6 @@ func putDeclaredNode(g *Graph, path, name string, kind NodeKind, declaration *sh
     ID:           id,
     Name:         name,
     Simple:       simpleName(declaration.Symbol()),
-    HasSimple:    declaration.Symbol() != nil,
     Kind:         kind,
     File:         path,
     Pos:          declaration.Pos(),
@@ -594,9 +539,6 @@ func putDeclaredNode(g *Graph, path, name string, kind NodeKind, declaration *sh
 // A boundary at or before the declaration's own start, or past its end, is no
 // boundary; those report 0 and leave the consumer on its existing behavior.
 func declarationSignatureEnd(declaration *shimast.Node) int {
-  if declaration == nil {
-    return 0
-  }
   boundary, found := sourceBodyBoundary(declaration)
   if !found || boundary.end <= declaration.Pos() || boundary.end > declaration.End() {
     return 0
@@ -659,17 +601,11 @@ func classMembers(statement *shimast.Node) []*shimast.Node {
   var members []*shimast.Node
   switch statement.Kind {
   case shimast.KindClassDeclaration:
-    if decl := statement.AsClassDeclaration(); decl != nil && decl.Members != nil {
-      members = decl.Members.Nodes
-    }
+    members = statement.AsClassDeclaration().Members.Nodes
   case shimast.KindClassExpression:
-    if decl := statement.AsClassExpression(); decl != nil && decl.Members != nil {
-      members = decl.Members.Nodes
-    }
+    members = statement.AsClassExpression().Members.Nodes
   case shimast.KindInterfaceDeclaration:
-    if decl := statement.AsInterfaceDeclaration(); decl != nil && decl.Members != nil {
-      members = decl.Members.Nodes
-    }
+    members = statement.AsInterfaceDeclaration().Members.Nodes
   case shimast.KindTypeAliasDeclaration:
     return typeLiteralMembers(statement.Type())
   }
@@ -729,53 +665,36 @@ func methodName(symbol *shimast.Symbol) string {
 }
 
 // simpleName is the unqualified declared name of a symbol with no owner prefix,
-// the same form qualifiedName uses for the trailing member. Only an actual
-// private declaration loses its binder counter; public literal names can contain
-// the same text. A constructor's internal-name prefix (\xFE) becomes "__".
+// the same form qualifiedName uses for the trailing member.
+//
+// The compiler names some declarations with a prefix no source text has, \xFE. A
+// private member then carries a counter that advances as the Program is bound,
+// and so does a member with a computed name when a type resolved it. Left in the
+// node id, that counter would give one unedited source another identity in every
+// run. Members with different computed names would also share `__computed`. Both
+// kinds therefore answer with what the source calls them. Any other internal
+// name, as of a constructor, keeps its word after "__".
 func simpleName(symbol *shimast.Symbol) string {
-  if symbol == nil || shimast.SymbolNameOf(symbol) == "" {
-    return ""
+  name := shimast.SymbolNameOf(symbol)
+  if !strings.Contains(name, "\xFE") {
+    return name
   }
-  name := strings.ReplaceAll(shimast.SymbolNameOf(symbol), "\xFE", "__")
   for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if declared := declaration.Name(); declared != nil && declared.Kind == shimast.KindPrivateIdentifier {
-      return stripPrivateMangling(name)
+    declared := declaration.Name()
+    if declared == nil {
+      continue
+    }
+    if text, ok := staticObjectMemberName(declared); ok {
+      return text
+    }
+    switch declared.Kind {
+    case shimast.KindPrivateIdentifier:
+      return declared.Text()
+    case shimast.KindComputedPropertyName:
+      return "[" + strings.Join(strings.Fields(shimast.NodeText(declared.Expression())), " ") + "]"
     }
   }
-  return name
-}
-
-// stripPrivateMangling removes the checker's per-run counter from the name of a
-// private class member.
-//
-// A `#field` is bound under a mangled name — `__#41@#field` — whose number comes
-// from a counter that advances as the program is bound, so the same field is
-// `__#41@#field` in one run and `__#38@#field` in the next. Left in the node id
-// that counter would reach the wire: the same unedited source would produce
-// different identities in two dumps, a handle given out in one session would
-// name nothing after a restart, and no two dumps could be compared to prove a
-// change had left the facts alone.
-//
-// The number identifies nothing a reader can use — the class already
-// distinguishes the field, and `#field` is what the source calls it. Dropping it
-// keeps the id a function of the code.
-func stripPrivateMangling(name string) string {
-  const prefix = "__#"
-  start := strings.Index(name, prefix)
-  if start == -1 {
-    return name
-  }
-  rest := name[start+len(prefix):]
-  at := strings.IndexByte(rest, '@')
-  if at <= 0 {
-    return name
-  }
-  for _, char := range rest[:at] {
-    if char < '0' || char > '9' {
-      return name
-    }
-  }
-  return name[:start] + rest[at+1:]
+  return strings.ReplaceAll(name, "\xFE", "__")
 }
 
 // qualifiedName is the identity name of a symbol: its own name, prefixed by the
@@ -784,9 +703,6 @@ func stripPrivateMangling(name string) string {
 // returned unchanged, which keeps every existing top-level node id stable. A
 // constructor's internal-name prefix (\xFE) is escaped to "__".
 func qualifiedName(symbol *shimast.Symbol) string {
-  if symbol == nil {
-    return ""
-  }
   for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
     if name, ok := objectDeclarationName(declaration); ok {
       return name
@@ -859,12 +775,8 @@ func moduleStatements(statement *shimast.Node) []*shimast.Node {
   for body != nil && body.Kind == shimast.KindModuleDeclaration {
     body = body.Body()
   }
-  if body == nil || body.Kind != shimast.KindModuleBlock {
+  if body == nil {
     return nil
   }
-  block := body.AsModuleBlock()
-  if block == nil || block.Statements == nil {
-    return nil
-  }
-  return block.Statements.Nodes
+  return body.AsModuleBlock().Statements.Nodes
 }

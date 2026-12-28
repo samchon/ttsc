@@ -72,11 +72,6 @@ type Node struct {
   // split exact instead of guessing.
   Simple string
 
-  // HasSimple records an actual compiler-bound declaration name, including the
-  // valid empty string member name. Nonempty Simple remains sufficient for
-  // callers that construct ordinary nodes without this presence flag.
-  HasSimple bool
-
   Kind NodeKind
   File string
 
@@ -367,9 +362,9 @@ type Graph struct {
   // Decorators is.
   DocTags []*DocTag
 
-  // docTagPositions deduplicates DocTags by where each tag is written, so a
-  // declaration presented to putDeclaredNode more than once contributes its tags
-  // once. Build-only, like bodyNodes.
+  // docTagPositions deduplicates DocTags by where each tag is written, since two
+  // declarations of a name can share a documentation block. Build-only, like
+  // bodyNodes.
   docTagPositions map[docTagKey]struct{}
 
   // docHosts are the declarations the node pass found documentation on, paired
@@ -379,8 +374,6 @@ type Graph struct {
   // per file so a project's whole documented population is never rescanned for
   // each one. Build-only.
   docHosts map[string][]docHost
-
-  docHostPositions map[docTagKey]struct{}
 
   // bodyNodes tracks whether a callable node's display span is the overload
   // implementation rather than an overload signature. It is build-only metadata

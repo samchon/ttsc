@@ -56,11 +56,7 @@ func (g *Graph) collectDecorators(path string, statements []*shimast.Node) {
       }
       g.memberDecorators(path, statement)
     case shimast.KindVariableStatement:
-      list := statement.AsVariableStatement().DeclarationList
-      if list == nil || list.AsVariableDeclarationList().Declarations == nil {
-        continue
-      }
-      for _, binding := range list.AsVariableDeclarationList().Declarations.Nodes {
+      for _, binding := range variableBindings(statement) {
         if expression := boundClassExpression(binding); expression != nil {
           if id := topLevelID(path, binding, NodeVariable); id != "" {
             g.nodeDecorators(id, path, expression)
@@ -110,22 +106,13 @@ func (g *Graph) nodeDecorators(targetID, path string, node *shimast.Node) {
 // literal argument; a bare `@Injectable` yields name "Injectable" and no
 // arguments.
 func decoratorFact(dec *shimast.Node) *Decorator {
-  decl := dec.AsDecorator()
-  if decl == nil || decl.Expression == nil {
-    return nil
-  }
   fact := &Decorator{Pos: dec.Pos(), End: dec.End()}
-  expr := decl.Expression
+  expr := dec.AsDecorator().Expression
   if expr.Kind == shimast.KindCallExpression {
     call := expr.AsCallExpression()
-    if call == nil || call.Expression == nil {
-      return nil
-    }
     fact.Name = shimast.NodeText(call.Expression)
-    if call.Arguments != nil {
-      for _, arg := range call.Arguments.Nodes {
-        fact.Arguments = append(fact.Arguments, decoratorArg(arg))
-      }
+    for _, arg := range call.Arguments.Nodes {
+      fact.Arguments = append(fact.Arguments, decoratorArg(arg))
     }
   } else {
     fact.Name = shimast.NodeText(expr)
