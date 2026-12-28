@@ -19,7 +19,8 @@ import (
 //     and with unreadable private documents: each names its cause and returns no
 //     Program.
 //  2. Load with the config itself as the semantic one: the project is the same.
-//  3. Parse a config against a directory without a root: refused.
+//  3. Parse a config against a directory without a root, which is refused, and
+//     against one without a drive, which every system accepts.
 //  4. Read a missing source through the preamble: it stays missing.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadProgram and ParseTSConfig run over a project in memory and answer for each input.
@@ -75,6 +76,15 @@ func TestLoadRefusesWhatItCannotFollow(t *testing.T) {
     if parsed, _, err := ParseTSConfig(disk, directory, "tsconfig.json", DefaultHost(root, disk), nil); err == nil || parsed != nil {
       t.Errorf("the directory %s gave %v, %v", directory, parsed, err)
     }
+  }
+  memoryDisk(root).write("/project/tsconfig.json", memoryConfig)
+  memoryDisk(root).write("/project/src/index.ts", "export const value = 1;\n")
+  parsed, findings, err := ParseTSConfig(disk, "/project", "tsconfig.json", DefaultHost("/project", disk), nil)
+  if err != nil || len(findings) != 0 || parsed == nil {
+    t.Fatalf("a directory without a drive: %v, %v, %v", parsed, findings, err)
+  }
+  if files := parsed.FileNames(); len(files) != 1 || string(files[0]) != "/project/src/index.ts" {
+    t.Errorf("the project without a drive has the files %v", files)
   }
   injected := sourcePreambleFS{FS: disk, preamble: "// banner\n"}
   if text, ok := injected.ReadFile(shimtspath.RootedFilePathFromAbsolute(filepath.Join(root, "src", "missing.ts"))); ok || text != "" {

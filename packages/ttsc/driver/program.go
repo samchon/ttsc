@@ -24,7 +24,6 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/compilerproject"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
   "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
-  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
@@ -1177,11 +1176,12 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
 
 // rootedWorkingDirectory converts the caller's working directory to the
 // rooted directory the compiler's command-line and tsconfig parsers resolve
-// against. A relative or empty directory has no such anchor and is an error.
+// against. A relative or empty directory has no such anchor and is an error. A
+// directory without a drive has one on Windows too.
 func rootedWorkingDirectory(cwd string) (tspath.RootedDirectoryPath, error) {
-  path, err := pathidentity.Rooted(cwd)
-  if err != nil {
-    return "", fmt.Errorf("driver: working directory must be absolute: %w", err)
+  path, ok := tspath.TryRootedPathFromAbsolute(cwd)
+  if !ok {
+    return "", fmt.Errorf("driver: working directory must be absolute: %q", cwd)
   }
   return tspath.RootedDirectoryPathFromPath(path), nil
 }
