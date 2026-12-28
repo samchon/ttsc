@@ -76,6 +76,16 @@ export function test_reported_case_policy_and_retry_inputs_preserve_capture_fact
             sources: [config],
             useCaseSensitiveFileNames: report,
           });
+          for (const list of [
+            "excludedDirectories",
+            "inputExtensions",
+            "sources",
+          ] as const)
+            assert.equal(
+              selected.membershipPolicy[list],
+              primed[list],
+              `${list} is not copied`,
+            );
           assert.equal(
             primed.useCaseSensitiveFileNames,
             primer,
