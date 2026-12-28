@@ -82,7 +82,6 @@ func TestPrintHelpersStayInsideTheSource(t *testing.T) {
     {"brackets", generic, types, 1, 4},
     {"no list", generic, nil, -1, -1},
     {"no entry", generic, &shimast.NodeList{}, -1, 4},
-    {"a missing entry", generic, &shimast.NodeList{Nodes: []*shimast.Node{nil}}, -1, 4},
     {"no bracket", "f(b);\n", &shimast.NodeList{Nodes: []*shimast.Node{{}}}, -1, 0},
   } {
     if start, end := typeArgsStart(c.src, c.list), typeArgsEnd(c.src, c.list); start != c.start || end != c.end {

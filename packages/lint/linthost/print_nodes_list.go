@@ -106,7 +106,7 @@ func blankBeforeItems(src string, elems []*shimast.Node) []bool {
   for i := 1; i < len(elems); i++ {
     // A hole ends before its own comma, so the line break in front of that comma
     // would count for a blank line behind it. Prettier keeps none there.
-    if elems[i-1] == nil || elems[i] == nil || elems[i-1].Kind == shimast.KindOmittedExpression {
+    if elems[i-1].Kind == shimast.KindOmittedExpression {
       continue
     }
     out[i] = blankLineBetweenStatements(src, elems[i-1].End(), elems[i].Pos())

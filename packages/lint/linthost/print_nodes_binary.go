@@ -413,7 +413,7 @@ func prefixedOperand(node *shimast.Node) *shimast.Node {
   switch node.Kind {
   case shimast.KindPrefixUnaryExpression:
     unary := node.AsPrefixUnaryExpression()
-    if unary.Operator == shimast.KindPlusPlusToken || unary.Operator == shimast.KindMinusMinusToken {
+    if isUpdateOperator(unary.Operator) {
       return nil
     }
     return unary.Operand

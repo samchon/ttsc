@@ -28,14 +28,14 @@ func printControlFlowStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool
     shimast.KindForInStatement,
     shimast.KindWhileStatement:
     body := singleControlFlowBody(node)
-    if body == nil || body.Kind != shimast.KindBlock {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    if body.Kind != shimast.KindBlock {
+      return verbatimNode(ctx, node)
     }
     return printNodeAroundChildren(ctx, node, []*shimast.Node{body})
   case shimast.KindIfStatement:
     children, ok := printableIfChildren(node)
     if !ok {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+      return verbatimNode(ctx, node)
     }
     return printNodeAroundChildren(ctx, node, children)
   case shimast.KindTryStatement:
@@ -115,7 +115,7 @@ func printNodeAroundChildren(ctx *PrintContext, node *shimast.Node, children []*
     childEnd := child.End()
     if childEnd < childStart {
       // The parser puts a missing child in front of the trivia it stands behind.
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+      return verbatimNode(ctx, node)
     }
     gap := ctx.Source[cursor:childStart]
     covered = covered && !hasLineBreak(gap)
@@ -140,7 +140,7 @@ func printSwitchCaseBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   start := shimscanner.SkipTrivia(ctx.Source, node.Pos())
   end := node.End()
   if end <= start || ctx.Source[start] != '{' || ctx.Source[end-1] != '}' {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    return verbatimNode(ctx, node)
   }
   clauses := node.AsCaseBlock().Clauses.Nodes
   if nodeHasNonItemComment(ctx, node, clauses) {
@@ -244,13 +244,12 @@ func joinPrintedNodes(ctx *PrintContext, nodes []*shimast.Node, docs []Doc) Doc 
   parts := make([]Doc, 0, len(docs)*2)
   for i, doc := range docs {
     if i > 0 {
-      if nodes[i-1] != nil && nodes[i] != nil &&
-        nodes[i-1].Kind == shimast.KindEmptyStatement &&
+      if nodes[i-1].Kind == shimast.KindEmptyStatement &&
         !rangeHasNewline(ctx.Source, nodes[i-1].End(), shimscanner.SkipTrivia(ctx.Source, nodes[i].Pos())) {
         parts = append(parts, doc)
         continue
       }
-      if nodes[i-1] != nil && nodes[i] != nil && blankLineBetweenStatements(ctx.Source, nodes[i-1].End(), nodes[i].Pos()) {
+      if blankLineBetweenStatements(ctx.Source, nodes[i-1].End(), nodes[i].Pos()) {
         parts = append(parts, Literalline())
       }
       parts = append(parts, Hardline())

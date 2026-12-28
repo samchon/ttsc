@@ -277,12 +277,10 @@ func printArgList(ctx *PrintContext, list *shimast.NodeList, addComma bool, deco
 // layout keeps the opening line through `=>` but leaves the call's closing
 // parenthesis on its own line after the expression body.
 func lastArgumentBreaksAfterArrow(ctx *PrintContext, args []*shimast.Node) bool {
-  if len(args) == 0 || args[len(args)-1] == nil ||
-    args[len(args)-1].Kind != shimast.KindArrowFunction {
+  if len(args) == 0 || args[len(args)-1].Kind != shimast.KindArrowFunction {
     return false
   }
-  arrow := args[len(args)-1].AsArrowFunction()
-  return arrow != nil && arrow.Body != nil && arrowBodyBreaksAfterArrow(ctx.arrowBody(arrow.Body))
+  return arrowBodyBreaksAfterArrow(ctx.arrowBody(args[len(args)-1].AsArrowFunction().Body))
 }
 
 // testCalleePatterns is Prettier's exact testCallCalleePatterns set (the dotted
@@ -437,10 +435,8 @@ func callForcesFunctionBreak(node *shimast.Node) bool {
 // isFunctionCompositionArgs, so a leading expression-bodied arrow before a
 // non-array huggable last argument (`f((x) => g(x), { a: 1 })`) must still hug.
 func isUseMemoArrowArrayShape(args []*shimast.Node) bool {
-  if len(args) != 2 || args[0] == nil || args[1] == nil {
-    return false
-  }
-  return args[0].Kind == shimast.KindArrowFunction &&
+  return len(args) == 2 &&
+    args[0].Kind == shimast.KindArrowFunction &&
     args[1].Kind == shimast.KindArrayLiteralExpression
 }
 
@@ -451,15 +447,10 @@ func isUseMemoArrowArrayShape(args []*shimast.Node) bool {
 // [deps])`. A callback with a parameter (`subscribe((e) => { … }, [])`) is not
 // this shape.
 func isReactHookDepsCall(args []*shimast.Node) bool {
-  if len(args) == 3 && args[0] != nil && args[0].Kind == shimast.KindIdentifier {
+  if len(args) == 3 && args[0].Kind == shimast.KindIdentifier {
     args = args[1:]
   }
-  if len(args) != 2 || args[0] == nil || args[1] == nil {
-    return false
-  }
-  return args[1].Kind == shimast.KindArrayLiteralExpression &&
-    args[0].Kind == shimast.KindArrowFunction && isBlockBodiedCallback(args[0]) &&
-    len(args[0].Parameters()) == 0
+  return isUseMemoArrowArrayShape(args) && isBlockBodiedCallback(args[0]) && len(args[0].Parameters()) == 0
 }
 
 // anyLeadingItemBreaks reports whether any item before the last carries a
@@ -493,7 +484,7 @@ func shouldHugLastArgument(args []*shimast.Node) bool {
     return false
   }
   last := args[len(args)-1]
-  if last == nil || !couldExpandArg(last, false) {
+  if !couldExpandArg(last, false) {
     return false
   }
   // Prettier's shouldGroupLastArg declines only when the penultimate argument
@@ -502,17 +493,14 @@ func shouldHugLastArgument(args []*shimast.Node) bool {
   // A different-kind penultimate (an arrow before an object, `@OneToMany(() =>
   // P, (p) => p.c, { … })`, or a plain `foo(a, b, { … })`) still hugs.
   if len(args) >= 2 {
-    if pen := args[len(args)-2]; pen != nil && stripParens(pen).Kind == last.Kind {
+    if stripParens(args[len(args)-2]).Kind == last.Kind {
       return false
     }
     // Prettier's shouldExpandLastArg also declines a CONCISELY-PRINTED numeric
     // array as the last of two-plus arguments: it fills on its own line, so
     // `drawPolygon(ctx, [1, 2, 3, …])` explodes rather than hugging.
-    if last.Kind == shimast.KindArrayLiteralExpression {
-      if arr := last.AsArrayLiteralExpression(); arr != nil && arr.Elements != nil &&
-        isConciselyPrintedArray(arr.Elements.Nodes) {
-        return false
-      }
+    if last.Kind == shimast.KindArrayLiteralExpression && isConciselyPrintedArray(last.Elements()) {
+      return false
     }
   }
   return true
@@ -534,14 +522,11 @@ func couldExpandArg(arg *shimast.Node, inChain bool) bool {
   case shimast.KindObjectLiteralExpression:
     // An empty `{}` does not expand, so `foo(a, b, {})` explodes the list. The
     // same holds for an empty array.
-    obj := arg.AsObjectLiteralExpression()
-    return obj != nil && obj.Properties != nil && len(obj.Properties.Nodes) > 0
+    return len(arg.Properties()) > 0
   case shimast.KindArrayLiteralExpression:
-    arr := arg.AsArrayLiteralExpression()
-    return arr != nil && arr.Elements != nil && len(arr.Elements.Nodes) > 0
+    return len(arg.Elements()) > 0
   case shimast.KindAsExpression, shimast.KindSatisfiesExpression, shimast.KindTypeAssertionExpression:
-    inner := arg.Expression()
-    return inner != nil && !isJSDocCast(arg) && couldExpandArg(stripParens(inner), false)
+    return !isJSDocCast(arg) && couldExpandArg(stripParens(arg.Expression()), false)
   case shimast.KindArrowFunction:
     arrow := arg.AsArrowFunction()
     // The parentheses of `(x) => ({ … })` are no node of Prettier's tree.
@@ -569,12 +554,8 @@ func couldExpandArg(arg *shimast.Node, inChain bool) bool {
 // `;`. A block that holds only a comment is printed as it is written, so its
 // answer never matters.
 func isNonEmptyBlock(node *shimast.Node) bool {
-  if node.Kind != shimast.KindBlock {
-    return false
-  }
-  block := node.AsBlock()
-  return block != nil && block.Statements != nil && slices.ContainsFunc(block.Statements.Nodes, func(statement *shimast.Node) bool {
-    return statement != nil && statement.Kind != shimast.KindEmptyStatement
+  return node.Kind == shimast.KindBlock && slices.ContainsFunc(node.Statements(), func(statement *shimast.Node) bool {
+    return statement.Kind != shimast.KindEmptyStatement
   })
 }
 
@@ -619,8 +600,7 @@ func isHopefullyShortArg(ctx *PrintContext, node *shimast.Node) bool {
     // `setTimeout(fn, 1000 - elapsed)`. An operand that is a binary expression
     // itself is not simple, so `60 * 60 * 1000` explodes the list.
     bin := node.AsBinaryExpression()
-    return bin != nil && bin.OperatorToken != nil &&
-      bin.OperatorToken.Kind != shimast.KindCommaToken && !isAssignmentOperator(bin.OperatorToken.Kind) &&
+    return bin.OperatorToken.Kind != shimast.KindCommaToken && !isAssignmentOperator(bin.OperatorToken.Kind) &&
       isSimpleCallArg(ctx, bin.Left, 1) && isSimpleCallArg(ctx, bin.Right, 1)
   case shimast.KindRegularExpressionLiteral:
     return true
@@ -776,7 +756,7 @@ func forceBreakFirstGroup(doc Doc) (Doc, bool) {
 // typeArgsStart returns the byte offset of the `<` that opens a
 // type-argument list. Returns -1 when absent.
 func typeArgsStart(src string, list *shimast.NodeList) int {
-  if list == nil || len(list.Nodes) == 0 || list.Nodes[0] == nil {
+  if list == nil || len(list.Nodes) == 0 {
     return -1
   }
   // `<` is the byte immediately before the first type argument
