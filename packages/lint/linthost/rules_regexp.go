@@ -107,9 +107,9 @@ func (r regexpSourceRule) Check(ctx *Context, node *shimast.Node) {
 //
 // The gate is the compiler's own regexp parser applied to the rewritten literal
 // as a whole. Every repair here is a splice into live regex syntax, where a
-// locally correct edit can still leave a pattern the engine rejects: `/{1,}/`
-// carries no atom, so its brace run is an Annex B literal rather than a
-// quantifier, and rewriting it to `/+/` yields "nothing to repeat". Rules stay
+// locally correct edit can still leave a pattern the engine rejects. The
+// quantifier of `/{1,}/` has no atom, which is an error already, and `/+/`
+// repeats it. Without its `{1}`, `/{1}/` becomes a line comment. Rules stay
 // free to compute the ideal edit and cannot emit one that fails to parse.
 //
 // Validity is not equivalence. That a rewrite still parses says nothing about
