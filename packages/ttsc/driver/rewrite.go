@@ -460,7 +460,7 @@ func (p *Program) emitWithBuildInfo(program *shimcompiler.Program, emit shimcomp
   var parsedNames, prepare func() func()
   if len(p.imports) != 0 {
     parsedNames = p.checkImports
-    prepare = func() func() { return p.declarationImports(program, emit) }
+    prepare = func() func() { return p.declarationImports(emit) }
   }
   checking := program
   if p.transformed {
@@ -532,7 +532,7 @@ func (p *Program) emitNative(ctx context.Context, program *shimcompiler.Program,
   if len(p.imports) == 0 || program.Options().NoEmit.IsTrue() && emit.EmitOnly != shimcompiler.EmitOnlyBuilderSignature {
     return program.Emit(ctx, emit)
   }
-  restore := p.declarationImports(program, emit)
+  restore := p.declarationImports(emit)
   if restore == nil {
     return program.Emit(ctx, emit)
   }
@@ -544,17 +544,11 @@ func (p *Program) emitNative(ctx context.Context, program *shimcompiler.Program,
     }
     return program.Emit(ctx, options)
   }()
-  if ctx.Err() != nil {
-    return nil
-  }
   if emit.EmitOnly != shimcompiler.EmitAll || program.Options().EmitDeclarationOnly.IsTrue() {
     return declarations
   }
   emit.EmitOnly = shimcompiler.EmitOnlyJs
   scripts := program.Emit(ctx, emit)
-  if ctx.Err() != nil {
-    return nil
-  }
   return shimcompiler.CombineEmitResults([]*shimcompiler.EmitResult{declarations, scripts})
 }
 
@@ -1029,14 +1023,11 @@ func rewriteAliases(r Rewrite, emittedBindings map[string][]emittedImportBinding
   switch {
   case len(preferred) == 1:
     binding = preferred[0]
-  case len(preferred) > 1:
-    return []string{r.RootName}
-  case len(candidates) == 1:
+  case len(preferred) == 0 && len(candidates) == 1:
     binding = candidates[0]
-  case len(candidates) > 1:
-    return []string{r.RootName}
   default:
-    // An ESM emit retains the source binding instead of creating a require.
+    // An ESM emit retains the source binding instead of creating a require,
+    // and several bindings name none.
     return []string{r.RootName}
   }
   if imported.kind == sourceImportDefault {

@@ -154,19 +154,17 @@ func (p *Program) checkImports() func() {
 // parsed name. A declaration check completes late visibility marks, including
 // aliases exposed by inferred types. Only an import without any visible
 // binding can become a side-effect import. Keep the clause for JavaScript.
-func (p *Program) declarationImports(program *shimcompiler.Program, emit shimcompiler.EmitOptions) func() {
+//
+// Only an edited generation remembers imports, and its loaded Program writes
+// every output.
+func (p *Program) declarationImports(emit shimcompiler.EmitOptions) func() {
+  program := p.TSProgram
   if len(p.imports) == 0 || emit.EmitOnly == shimcompiler.EmitOnlyJs ||
     emit.EmitOnly != shimcompiler.EmitOnlyBuilderSignature && !program.Options().GetEmitDeclarations() {
     return nil
   }
   ctx := context.Background()
-  checker := p.Checker
-  if program != p.TSProgram {
-    var done func()
-    checker, done = program.GetTypeChecker(ctx)
-    defer done()
-  }
-  resolver := checker.NewEmitResolver(shimprinter.NewEmitContext())
+  resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())
   type edit struct {
     decl             *shimast.ImportDeclaration
     clause, original *shimast.Node

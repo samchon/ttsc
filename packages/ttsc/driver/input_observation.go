@@ -669,9 +669,6 @@ func (fs *inputObservationFS) observedPaths() []string {
 // set. Any predicate that changed between construction and replay becomes a
 // stable proof failure instead of authorizing output from mixed generations.
 func (fs *inputObservationFS) mergeFrom(replay *inputObservationFS) {
-  if replay == nil {
-    return
-  }
   replay.mu.Lock()
   observations := make(map[string]observedInput, len(replay.observations))
   for key, observation := range replay.observations {

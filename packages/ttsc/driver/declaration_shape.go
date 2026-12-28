@@ -47,9 +47,6 @@ func (p *Program) DeclarationShapeDigest(file *ast.SourceFile) (string, error) {
   // keeps what stripInternal would leave out.
   options := declarationShapeEmitOptions(file, func(_ shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
     emitted = true
-    if data != nil && data.SourceMapUrlPos >= 0 && data.SourceMapUrlPos <= len(text) {
-      text = text[:data.SourceMapUrlPos]
-    }
     signature.WriteString(text)
     if data != nil {
       for _, diagnostic := range data.Diagnostics {

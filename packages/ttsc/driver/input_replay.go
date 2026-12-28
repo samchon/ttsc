@@ -135,10 +135,7 @@ func (inputs *pluginHostInputScopes) environmentIsCurrent() bool {
 // native predicate, so an observation that holds one differs.
 func (fs *inputObservationFS) replay(path tspath.RootedPath, recorded TransformInputObservation) bool {
   if recorded.FileExists != nil || recorded.ReadFile != nil {
-    file, ok := tspath.TryRootedFilePathFromAbsolute(string(path))
-    if !ok {
-      return false
-    }
+    file := tspath.RootedFilePathFromPath(path)
     if recorded.FileExists != nil {
       fs.FileExists(file)
     }

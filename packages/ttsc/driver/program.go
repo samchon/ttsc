@@ -742,7 +742,11 @@ func projectionFS(inputs *inputObservationFS, preamble string) vfs.FS {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This parse invocation coordinates no completed or in-flight config cache.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The supplied filesystem and host are borrowed; returned config and diagnostics become caller-owned values.
 func ParseTSConfig(fs vfs.FS, cwd, tsconfigPath string, host shimcompiler.CompilerHost, cliOptions *core.CompilerOptions) (*tsoptions.ParsedCommandLine, []Diagnostic, error) {
-  return parseTSConfig(fs, cwd, tsconfigPath, host, cliOptions, nil)
+  directory, err := rootedWorkingDirectory(cwd)
+  if err != nil {
+    return nil, nil, err
+  }
+  return parseTSConfig(fs, directory, tsconfigPath, host, cliOptions, nil)
 }
 
 // parseTSConfig is ParseTSConfig with the parsed forwarded command line, when
@@ -754,11 +758,7 @@ func ParseTSConfig(fs vfs.FS, cwd, tsconfigPath string, host shimcompiler.Compil
 // its zero value, which the merge reads as "not given", so without it the
 // config's own location survives. ttsc forwards exactly these resets to keep a
 // private build's outputs in one directory (`isolatedTsgoOutputArgs`).
-func parseTSConfig(fs vfs.FS, cwd, tsconfigPath string, host shimcompiler.CompilerHost, cliOptions *core.CompilerOptions, commandLine *tsoptions.ParsedCommandLine) (*tsoptions.ParsedCommandLine, []Diagnostic, error) {
-  directory, err := rootedWorkingDirectory(cwd)
-  if err != nil {
-    return nil, nil, err
-  }
+func parseTSConfig(fs vfs.FS, directory tspath.RootedDirectoryPath, tsconfigPath string, host shimcompiler.CompilerHost, cliOptions *core.CompilerOptions, commandLine *tsoptions.ParsedCommandLine) (*tsoptions.ParsedCommandLine, []Diagnostic, error) {
   if tsconfigPath == "" {
     return nil, nil, fmt.Errorf("tsconfig not found: %s", string(directory))
   }
@@ -803,20 +803,17 @@ func resolveTsgoArgs(explicit []string) ([]string, error) {
 // command-line parser, yielding the parsed command line whose options
 // parseTSConfig merges over the tsconfig. This is how a plugin build — which
 // constructs its Program in-process rather than shelling out to `tsgo` — still
-// honors flags like `ttsc --strict`. Returns (nil, nil, nil) when there are no
+// honors flags like `ttsc --strict`. Returns (nil, nil) when there are no
 // forwarded flags.
-func parseTsgoArgs(args []string, host shimcompiler.CompilerHost, cwd tspath.RootedDirectoryPath) (*tsoptions.ParsedCommandLine, []Diagnostic, error) {
+func parseTsgoArgs(args []string, host shimcompiler.CompilerHost, cwd tspath.RootedDirectoryPath) (*tsoptions.ParsedCommandLine, []Diagnostic) {
   if len(args) == 0 {
-    return nil, nil, nil
+    return nil, nil
   }
   cli := tsoptions.ParseCommandLineAt(args, host.FS(), cwd)
-  if cli == nil {
-    return nil, nil, fmt.Errorf("driver: tsgo argument parser returned nil")
-  }
   if len(cli.Errors) > 0 {
-    return nil, convertDiagnostics(cli.Errors), nil
+    return nil, convertDiagnostics(cli.Errors)
   }
-  return cli, nil, nil
+  return cli, nil
 }
 
 // CreateProgramFromConfig builds a tsgo Program from the parsed config.
@@ -1024,10 +1021,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   if len(tsgoArgs) != 0 {
     fs.DirectoryExists(argumentDirectory)
   }
-  commandLine, cliDiags, err := parseTsgoArgs(tsgoArgs, host, argumentDirectory)
-  if err != nil {
-    return nil, nil, err
-  }
+  commandLine, cliDiags := parseTsgoArgs(tsgoArgs, host, argumentDirectory)
   if len(cliDiags) > 0 {
     return nil, cliDiags, nil
   }
@@ -1043,7 +1037,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   if err != nil {
     return nil, nil, err
   }
-  parsed, diags, err := parseTSConfig(fs, cwd, tsconfigPath, host, commandLine.CompilerOptions(), commandLine)
+  parsed, diags, err := parseTSConfig(fs, directory, tsconfigPath, host, commandLine.CompilerOptions(), commandLine)
   if err != nil {
     return nil, nil, err
   }
@@ -1051,7 +1045,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
     return nil, diags, nil
   }
   if semanticConfig != "" {
-    if parsed, diags, err = parseSemanticConfig(fs, cwd, semanticConfig, host, parsed, commandLine); err != nil {
+    if parsed, diags, err = parseSemanticConfig(fs, directory, semanticConfig, host, parsed, commandLine); err != nil {
       return nil, nil, err
     }
     if len(diags) > 0 {
@@ -1201,13 +1195,13 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
 // merged options, which already carry the user config's own options, the
 // overlay and the command line, take command-line precedence over a fresh
 // parse of the user config; the command line's raw options keep its resets.
-func parseSemanticConfig(fs vfs.FS, cwd string, semanticConfig tspath.RootedFilePath, host shimcompiler.CompilerHost, wrapper *tsoptions.ParsedCommandLine, commandLine *tsoptions.ParsedCommandLine) (*tsoptions.ParsedCommandLine, []Diagnostic, error) {
+func parseSemanticConfig(fs vfs.FS, directory tspath.RootedDirectoryPath, semanticConfig tspath.RootedFilePath, host shimcompiler.CompilerHost, wrapper *tsoptions.ParsedCommandLine, commandLine *tsoptions.ParsedCommandLine) (*tsoptions.ParsedCommandLine, []Diagnostic, error) {
   caseSensitivity := vfs.CaseSensitivityOf(fs)
   wrapperConfig := wrapper.CompilerOptions().ConfigFilePath
   if wrapperConfig != "" && tspath.CompareFilePaths(caseSensitivity, wrapperConfig, semanticConfig) == 0 {
     return wrapper, nil, nil
   }
-  return parseTSConfig(fs, cwd, string(semanticConfig), host, wrapper.CompilerOptions().Clone(), commandLine)
+  return parseTSConfig(fs, directory, string(semanticConfig), host, wrapper.CompilerOptions().Clone(), commandLine)
 }
 
 // semanticConfigFile validates the user-authored config a generated wrapper

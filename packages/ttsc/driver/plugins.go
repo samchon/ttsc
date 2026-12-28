@@ -872,18 +872,12 @@ func (inputs *pluginHostInputs) addObservation(target map[string]pluginHostInput
 }
 
 func (inputs *pluginHostInputs) addHash(file string, hash *string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   inputs.addObservation(inputs.hashes, file, hash)
 }
 
 func (inputs *pluginHostInputs) invalidateHash(file string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   inputs.files[file] = struct{}{}
@@ -891,18 +885,12 @@ func (inputs *pluginHostInputs) invalidateHash(file string) {
 }
 
 func (inputs *pluginHostInputs) addRealpath(file string, realpath *string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   inputs.addObservation(inputs.realpaths, file, realpath)
 }
 
 func (inputs *pluginHostInputs) invalidateRealpath(file string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   inputs.files[file] = struct{}{}
@@ -925,18 +913,12 @@ func sameStringPointer(left, right *string) bool {
 }
 
 func (inputs *pluginHostInputs) add(file string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   inputs.files[file] = struct{}{}
   inputs.mu.Unlock()
 }
 
 func (inputs *pluginHostInputs) copyFilesInto(union map[string]struct{}) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   for file := range inputs.files {
@@ -948,9 +930,6 @@ func (inputs *pluginHostInputs) mergeObservationsInto(
   combined map[string]pluginHostInputHash,
   selectMap func(*pluginHostInputs) map[string]pluginHostInputHash,
 ) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   observed := selectMap(inputs)

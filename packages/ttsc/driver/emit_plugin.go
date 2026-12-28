@@ -60,9 +60,6 @@ func newOriginalMemberIndex(files []*shimast.SourceFile) *originalMemberIndex {
     declFiles: make(map[*shimast.SourceFile]struct{}),
   }
   for _, sf := range files {
-    if sf == nil {
-      continue
-    }
     if sf.IsDeclarationFile {
       index.declFiles[sf] = struct{}{}
       continue
@@ -223,14 +220,8 @@ func (p *Program) EmitLinkedTransforms(writeFile shimcompiler.WriteFile) ([]Diag
 // unaffected either way: it walks MostOriginal before testing the predicate, so
 // it always lands on the genuine parse node.
 func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, root *shimast.Node) {
-  if root == nil {
-    return
-  }
   var visit func(*shimast.Node) bool
   visit = func(node *shimast.Node) bool {
-    if node == nil {
-      return false
-    }
     if data := node.DeclarationData(); data != nil && data.Symbol == nil {
       if original := ec.MostOriginal(node); original != nil {
         if originalData := original.DeclarationData(); originalData != nil {

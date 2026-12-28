@@ -71,11 +71,7 @@ func (p *Program) CompilerArgumentsAreCurrent() bool {
       current.DirectoryExists(shimtspath.RootedDirectoryPathFromPath(expected.path))
     }
     if expected.read != nil {
-      file, ok := shimtspath.TryRootedFilePathFromAbsolute(string(expected.path))
-      if !ok {
-        return false
-      }
-      current.ReadFile(file)
+      current.ReadFile(shimtspath.RootedFilePathFromPath(expected.path))
     }
     actual, failure := current.predicateProof(string(expected.path))
     if failure != "" || (expected.read != nil && (actual.ReadFile == nil || !sameReadObservation(expected.read, actual.ReadFile))) ||

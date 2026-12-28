@@ -222,11 +222,7 @@ func correctAuthoredSourceMap(sourceMap string, resolve func(string) *authoredRe
   if !valid {
     return "", false
   }
-  encoded, err := marshalSourceMapJSON(remapped)
-  if err != nil {
-    return "", false
-  }
-  doc["mappings"] = encoded
+  doc["mappings"] = marshalSourceMapJSON(remapped)
   if raw, present := doc["sourcesContent"]; present {
     var contents []*string
     if json.Unmarshal(raw, &contents) != nil {
@@ -238,15 +234,9 @@ func correctAuthoredSourceMap(sourceMap string, resolve func(string) *authoredRe
         contents[index] = &text
       }
     }
-    if doc["sourcesContent"], err = marshalSourceMapJSON(contents); err != nil {
-      return "", false
-    }
+    doc["sourcesContent"] = marshalSourceMapJSON(contents)
   }
-  out, err := marshalSourceMapJSON(doc)
-  if err != nil {
-    return "", false
-  }
-  return string(out), true
+  return string(marshalSourceMapJSON(doc)), true
 }
 
 // authoredRegion is where a source preamble sits in one parsed file, in the
