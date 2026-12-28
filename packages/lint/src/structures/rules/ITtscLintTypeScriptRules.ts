@@ -654,17 +654,16 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-unnecessary-qualifier"?: TtscLintRuleSetting;
 
   /**
-   * Reject template literals that carry no template-only behavior — a
-   * `${"abc"}` interpolation, a lone `${name}` span around a string-typed
-   * value, or a `abc` no-substitution literal with no escaped backticks. Each
-   * of these collapses to a regular string literal without changing meaning, so
-   * the backtick form is just noise.
+   * Reject template literals and interpolations that a plainer text can
+   * replace: a lone `${name}` around a string-typed value, an interpolated
+   * literal such as `a${"b"}` or `a${1}`, and a `abc` template without an
+   * interpolation or an escaped backtick.
    *
-   * Type-aware via the Checker. The interpolation forms are flagged only when
-   * the span's expression statically resolves to a string-like type and the
-   * surrounding head / tail text is empty. Unlike upstream, a template with
-   * other text, such as `a${"b"}`, is not reported, and a plain template
-   * without an interpolation is.
+   * Type-aware via the Checker. `undefined`, `Infinity`, `NaN` and a nested
+   * template count as literals, and template types are judged the same way. An
+   * interpolation with a comment, blanks before a line break and the template
+   * of a tag are left alone. Unlike upstream, a plain template without an
+   * interpolation is reported too.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-template-expression
    */
@@ -1220,13 +1219,13 @@ export interface ITtscLintTypeScriptRules {
    * prints `"null"`, and so on.
    *
    * Type-aware via the Checker. Each `${...}` span's type must be string-like,
-   * number-like, bigint-like, or boolean-like; `any`, `unknown`, and `never`
-   * pass through to avoid false positives on generic helpers. The upstream
-   * defaults also accept `null`, `undefined`, `RegExp`, `Error`, `URL` and
-   * `URLSearchParams`, and reject `never`. Every member of a union must
-   * stringify cleanly, and one part of an intersection is enough, so a branded
-   * string passes. The values of a tagged template are not converted and pass
-   * too.
+   * number-like, bigint-like, or boolean-like, or an `Error`, `RegExp`, `URL`
+   * or `URLSearchParams`, which print their content; `any`, `unknown`, and
+   * `never` pass through to avoid false positives on generic helpers. The
+   * upstream defaults also accept `null` and `undefined`, and reject `never`.
+   * Every member of a union must stringify cleanly, and one part of an
+   * intersection is enough, so a branded string passes. The values of a tagged
+   * template are not converted and pass too.
    *
    * @reference https://typescript-eslint.io/rules/restrict-template-expressions
    */

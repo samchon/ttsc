@@ -56,7 +56,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-unnecessary-condition`](#rule-typescript-no-unnecessary-condition): Reject conditions whose static type proves the runtime truthiness is fixed.
 - [`typescript/no-unnecessary-parameter-property-assignment`](#rule-typescript-no-unnecessary-parameter-property-assignment): Reject `this.x = x` in a constructor when `x` is a parameter property.
 - [`typescript/no-unnecessary-qualifier`](#rule-typescript-no-unnecessary-qualifier): Reject `Foo.Bar` references written inside `namespace Foo { ... }` or `enum Foo { ..., X = Foo.Y, ... }`.
-- [`typescript/no-unnecessary-template-expression`](#rule-typescript-no-unnecessary-template-expression): Reject template literals that a regular string literal can replace.
+- [`typescript/no-unnecessary-template-expression`](#rule-typescript-no-unnecessary-template-expression): Reject template literals and interpolations that a plainer text can replace.
 - [`typescript/no-unnecessary-type-arguments`](#rule-typescript-no-unnecessary-type-arguments): Reject type arguments that repeat the default of the type parameter.
 - [`typescript/no-unnecessary-type-assertion`](#rule-typescript-no-unnecessary-type-assertion): Reject `x as T`, `<T>x` and `x!` assertions that do not change the type of `x`.
 - [`typescript/no-unnecessary-type-constraint`](#rule-typescript-no-unnecessary-type-constraint): Reject `<T extends unknown>` and similar constraints.
@@ -1140,19 +1140,23 @@ namespace Foo {
 
 ### `typescript/no-unnecessary-template-expression`
 
-Reject template literals that carry no template-only behavior, a `${"abc"}` interpolation, a lone `${name}` span around a string-typed value, or a `abc` no-substitution literal with no escaped backticks.
+Reject template literals and interpolations that a plainer text can replace:
 
-Each of these collapses to a regular string literal without changing meaning, so the backtick form is just noise.
+- a lone interpolation of a string-typed value, such as `` `${name}` ``
+- an interpolated literal, such as `` `a${"b"}` `` or `` `a${1}` ``; `undefined`, `Infinity`, `NaN` and a nested template count as literals
+- a template without an interpolation or an escaped backtick, such as `` `abc` ``, which upstream does not report
 
-Type-aware via the Checker. The interpolation forms are flagged only when the span's expression statically resolves to a string-like type and the surrounding head / tail text is empty.
+Template types are judged the same way. An interpolation with a comment, blanks before a line break and the template of a tag are left alone.
 
-Unlike upstream, a template with other text, such as `` `a${"b"}` ``, is not reported, and a plain template without an interpolation is.
+Type-aware via the Checker.
 
 Example:
 
 ```ts
 // reports: typescript/no-unnecessary-template-expression (error)
 const a = `${"abc"}`;
+// reports: typescript/no-unnecessary-template-expression (error)
+const b = `total: ${1}`;
 ```
 
 <a id="rule-typescript-no-unnecessary-type-arguments"></a>
@@ -1939,9 +1943,9 @@ const a = 1 + "a";
 
 Reject template-literal interpolations whose expression carries a type that does not stringify cleanly, `${obj}` prints `"[object Object]"`, `${null}` prints `"null"`, and so on.
 
-Type-aware via the Checker. Each `${...}` span's type must be string-like, number-like, bigint-like, or boolean-like.
+Type-aware via the Checker. Each `${...}` span's type must be string-like, number-like, bigint-like, or boolean-like, or an `Error`, `RegExp`, `URL` or `URLSearchParams`, which print their content.
 
-`any`, `unknown`, and `never` pass through to avoid false positives on generic helpers. The upstream defaults also accept `null`, `undefined`, `RegExp`, `Error`, `URL` and `URLSearchParams`, and reject `never`. Every member of a union must stringify cleanly, and one part of an intersection is enough, so a branded string passes. The values of a tagged template are not converted and pass too.
+`any`, `unknown`, and `never` pass through to avoid false positives on generic helpers. The upstream defaults also accept `null` and `undefined`, and reject `never`. Every member of a union must stringify cleanly, and one part of an intersection is enough, so a branded string passes. The values of a tagged template are not converted and pass too.
 
 Example:
 

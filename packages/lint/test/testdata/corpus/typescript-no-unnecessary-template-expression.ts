@@ -16,6 +16,10 @@ const b = `${label}`;
 // expect: typescript/no-unnecessary-template-expression error
 const c = `plain text`;
 
+// Positive: an interpolated literal can stand in the text itself.
+// expect: typescript/no-unnecessary-template-expression error
+const h = `total: ${1}`;
+
 // Negative: surrounding head text forces the template form.
 const d = `prefix${label}`;
 
@@ -28,4 +32,4 @@ const f = `${label}-${count}`;
 // Negative: tagged templates must preserve the raw payload for the tag.
 const g = String.raw`${label}`;
 
-JSON.stringify({ a, b, c, d, e, f, g });
+JSON.stringify({ a, b, c, d, e, f, g, h });

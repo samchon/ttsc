@@ -115,6 +115,12 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unnecessary-template-expression", source: "declare const id: string & { brand: 1 };\nconst s = `${id}`;", lines: []int{2}},
     {rule: "no-unnecessary-template-expression", source: "const a = `x\\`y`;\nconst b = `x\ny`;"},
     {rule: "no-unnecessary-template-expression", source: "declare const label: string;\nconst s = label;"},
+    // A literal can stand in the text of the template itself.
+    {rule: "no-unnecessary-template-expression", source: "declare const n: number;\n`a${'b'}`;\n`${1}${(true)} ${null}`;\n`${n}${undefined}, ${Infinity}`;\n`a${`b${n}`}`;\n`a${`b`}`;\n`a${'  '}b`;", lines: []int{2, 3, 3, 3, 4, 4, 5, 6, 7}, texts: []string{"${'b'}", "${1}", "${(true)}", "${null}", "${undefined}", "${Infinity}", "${`b${n}`}", "${`b`}", "${'  '}"}},
+    // A comment has no place in the text, and an editor strips blanks at the end of a line.
+    {rule: "no-unnecessary-template-expression", source: "declare const n: number, label: string;\n`a${n}`; `a${-1}`; `a${label}`; `${/* a */ 'b'}`; `${label /* a */}`; `a${'  '}\n`; `a${`  `}\n`; `a${''}\n`;\nfunction f(undefined: string) { return `a${undefined}`; }"},
+    {rule: "no-unnecessary-template-expression", source: "type A = 'a' | 'b';\ntype B = `${A}`;\ntype C = `a${'b'}${1}`;\ntype D = `${A}${null}${undefined}${`c`}`;", lines: []int{2, 3, 3, 4, 4, 4}, texts: []string{"`${A}`", "${'b'}", "${1}", "${null}", "${undefined}", "${`c`}"}},
+    {rule: "no-unnecessary-template-expression", source: "enum E { A = 'a' }\ntype B = `${E}`; type C<T extends string> = `${T}`; type D = `a${string}`; type F = `${number}`; type G = `a${-1}`; type H = `a${/* b */ 'c'}`;"},
     // A tag reads the text of its own template and the value of what is in it.
     {rule: "no-unnecessary-template-expression", source: "declare const label: string; declare function tag(...a: unknown[]): any;\ntag`a`; tag`${label}`;\ntag`${`${label}`}`;\ntag`${`a`}`;\ntag(`b`)`c`;", lines: []int{3, 4, 5}, texts: []string{"`${label}`", "`a`", "`b`"}},
 
@@ -207,6 +213,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "restrict-plus-operands", source: "const sum = 1 + 2;"},
     {rule: "restrict-template-expressions", source: "declare const obj: { id: number };\nconst s = `value=${obj}`;", lines: []int{2}},
     {rule: "restrict-template-expressions", source: "declare const value: string;\nconst s = `value=${value}`;"},
+    // These library objects print their content. A type of the project under such a name need not.
+    {rule: "restrict-template-expressions", source: "class E extends Error {} interface R extends RegExp {}\ndeclare const e: E | TypeError, r: R, x: RegExp, u: URL, q: URLSearchParams | string; function f<T extends Error>(t: T) { return `${t}`; }\n`${e}${r}${x}${u}${q}`;"},
+    {rule: "restrict-template-expressions", source: "declare const e: Error | null, d: Date, m: Map<1, 1>;\n`${e}${d}${m}`;\n{ class URL { a = 1; } const u = new URL(); `${u}`; }", lines: []int{2, 2, 2, 3}, texts: []string{"e", "d", "m", "u"}},
 
     {rule: "return-await", source: promise + "async function main(): Promise<number> {\n  try {\n    return p();\n  } catch (err) {\n    return 0;\n  }\n}", lines: []int{4}},
     {rule: "return-await", source: promise + "async function main(): Promise<number> { try { return await p(); } catch (err) { return 0; } }"},
