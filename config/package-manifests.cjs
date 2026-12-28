@@ -26,6 +26,9 @@ const NO_GO_TESTS = "!**/*_test.go";
  * - `kept`: files that stay in the repository.
  * - `reached`: sources that something loads by path, so that no source of the
  *   package imports them.
+ * - `released`: entries that no package here imports any more. An installed
+ *   sibling of an earlier release does, and accepts this version of the package.
+ *   An entry can go once no released sibling accepts the version without it.
  * - `inert`: sources whose top-level statements only complete their own state. A
  *   program that uses nothing of them loses nothing without them.
  * - `writes`: files the build writes besides the compiler output.
@@ -45,6 +48,8 @@ const PACKAGES = {
       // E2E cases about the plugin cache.
       "src/plugin/internal/source/resolvePluginCacheRoot.ts",
     ],
+    // `@ttsc/graph` 0.41.2, which accepts every later 0.41 (samchon/ttsc#3915).
+    released: ["./internal/termination-signals"],
     writes: ["README.md", "lib/contents.js", "lib/pack.js", "lib/pack.txt"],
   },
   "@ttsc/banner": { kept: ["test/"] },
@@ -134,7 +139,10 @@ function readPackages(directory) {
 
   return packages.map((read) => ({
     faults: (manifest = read.manifest) =>
-      findFaults(manifest, read, consumed.get(read.manifest.name) ?? []),
+      findFaults(manifest, read, [
+        ...(consumed.get(read.manifest.name) ?? []),
+        ...read.released,
+      ]),
     folder: read.folder,
     manifest: read.manifest,
     name: read.manifest.name,
@@ -152,6 +160,7 @@ function readPackage(root) {
     inert = [],
     kept = [],
     reached = [],
+    released = [],
     writes = native ? ["bin/"] : [],
   } = PACKAGES[manifest.name] ?? {};
   const sources = new Set(
@@ -164,6 +173,7 @@ function readPackage(root) {
     manifest,
     modules: readModules(root, manifest, sources),
     reached,
+    released,
     sdk: native && !manifest.name.startsWith("@ttsc/graph-"),
     sources,
     writes,

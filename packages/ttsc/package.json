@@ -46,6 +46,10 @@
       "types": "./src/system/process/index.ts",
       "default": "./lib/system/process/index.js"
     },
+    "./internal/termination-signals": {
+      "types": "./src/system/process/HeldTerminationSignals.ts",
+      "default": "./lib/system/process/HeldTerminationSignals.js"
+    },
     "./internal/compiler-input": {
       "types": "./src/internal/compilerInput.ts",
       "default": "./lib/internal/compilerInput.js"
@@ -99,6 +103,10 @@
       "./internal/process": {
         "types": "./lib/system/process/index.d.ts",
         "default": "./lib/system/process/index.js"
+      },
+      "./internal/termination-signals": {
+        "types": "./lib/system/process/HeldTerminationSignals.d.ts",
+        "default": "./lib/system/process/HeldTerminationSignals.js"
       },
       "./internal/compiler-input": {
         "types": "./lib/internal/compilerInput.d.ts",
