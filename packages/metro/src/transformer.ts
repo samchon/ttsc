@@ -49,6 +49,7 @@ import {
   resolveProjectView,
   stableStringify,
 } from "./core/fingerprint";
+import { manifestVersion } from "./core/manifestVersion";
 import { remapAstLocations } from "./core/remapAstLocations";
 import {
   buildTransformEvidence,
@@ -553,6 +554,5 @@ export function shouldTransform(
 
 /** A key without the adapter's version would outlive an upgrade. */
 function packageVersion(): string {
-  return (nodeRequire("@ttsc/metro/package.json") as { version: string })
-    .version;
+  return manifestVersion(() => nodeRequire("@ttsc/metro/package.json"));
 }
