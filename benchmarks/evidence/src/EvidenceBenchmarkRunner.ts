@@ -4,8 +4,10 @@ import typia from "typia";
 
 import { EvidenceBenchmarkInspection } from "./EvidenceBenchmarkInspection";
 import { EvidenceBenchmarkInstruction } from "./EvidenceBenchmarkInstruction";
+import { EvidenceBenchmarkRequestTable } from "./EvidenceBenchmarkRequestTable";
 import { EvidenceBenchmarkReviewLedger } from "./EvidenceBenchmarkReviewLedger";
 import { EvidenceBenchmarkRuntime } from "./EvidenceBenchmarkRuntime";
+import { EvidenceBenchmarkSpawn } from "./EvidenceBenchmarkSpawn";
 import { EvidenceBenchmarkSupervision } from "./EvidenceBenchmarkSupervision";
 import type { ITtscEvidenceBenchmarkCheckpointStorage } from "./structures/ITtscEvidenceBenchmarkCheckpointStorage";
 import type { ITtscEvidenceBenchmarkCodexHome } from "./structures/ITtscEvidenceBenchmarkCodexHome";
@@ -373,6 +375,9 @@ export namespace EvidenceBenchmarkRunner {
       | undefined;
     let outcome: Outcome | undefined;
     const reviewCommandAbort = new AbortController();
+    const requests = new EvidenceBenchmarkRequestTable((message) =>
+      send(message),
+    );
     let resolveOutcome!: (value: Outcome) => void;
     const outcomePromise = new Promise<Outcome>((resolve) => {
       resolveOutcome = resolve;
@@ -382,6 +387,11 @@ export namespace EvidenceBenchmarkRunner {
         state.interruption = normalizeInterruption(interruption);
       if (outcome !== undefined) return;
       outcome = value;
+      if (value === "interrupted")
+        requests.interrupt(
+          new Error("The benchmark was interrupted before Codex answered."),
+          shutdownGraceMs,
+        );
       reviewCommandAbort.abort();
       resolveOutcome(value);
     };
@@ -405,19 +415,33 @@ export namespace EvidenceBenchmarkRunner {
     publish();
 
     const started: bigint = process.hrtime.bigint();
-    const child = spawn(command, arguments_, {
-      cwd: props.cwd,
-      detached: process.platform !== "win32",
-      env: environment,
-      shell: false,
-      windowsVerbatimArguments: executable.windowsVerbatimArguments,
-      windowsHide: true,
-      stdio: "pipe",
+    const child = await EvidenceBenchmarkSpawn.start(() =>
+      spawn(command, arguments_, {
+        cwd: props.cwd,
+        detached: process.platform !== "win32",
+        env: environment,
+        shell: false,
+        windowsVerbatimArguments: executable.windowsVerbatimArguments,
+        windowsHide: true,
+        stdio: "pipe",
+      }),
+    ).catch((error: unknown) => {
+      finish("interrupted", error);
+      return undefined;
     });
-    if (child.pid === undefined)
-      throw new Error("Codex app-server omitted its process ID.");
-    processRecord.processId = child.pid;
-    monitorProcess(process.pid, child.pid, codexHome.copies, (error) =>
+    // A refused start is an interruption of this cell, and `run` releases its
+    // home (#3701).
+    if (child === undefined) {
+      requests.close(new Error("Codex app-server did not start."));
+      processRecord.elapsedMs = elapsed(started);
+      state.status = "interrupted";
+      publish();
+      await publication;
+      return state;
+    }
+    const processId: number = child.pid!;
+    processRecord.processId = processId;
+    monitorProcess(process.pid, processId, codexHome.copies, (error) =>
       finish("interrupted", error),
     );
     child.stdout.setEncoding("utf8");
@@ -476,26 +500,13 @@ export namespace EvidenceBenchmarkRunner {
     child.stderr.on("data", (text: string) => append("stderr", text));
     child.stdin.on("error", (error) => finish("interrupted", error));
 
-    let requestId = 0;
-    const pending = new Map<
-      number,
-      {
-        resolve: (value: unknown) => void;
-        reject: (reason: unknown) => void;
-      }
-    >();
     const send = (message: Record<string, unknown>): void => {
       const text: string = `${JSON.stringify(message)}\n`;
       append("stdin", text);
       child.stdin.write(text, "utf8");
     };
-    const request = (method: string, params: unknown): Promise<unknown> => {
-      const id: number = ++requestId;
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        send({ method, id, params });
-      });
-    };
+    const request = (method: string, params: unknown): Promise<unknown> =>
+      requests.request(method, params);
 
     let advancing = false;
     const beginGoal = async (): Promise<void> => {
@@ -1098,12 +1109,7 @@ export namespace EvidenceBenchmarkRunner {
             .catch((error: unknown) => finish("interrupted", error));
         return;
       }
-      if (typeof message.id !== "number") return;
-      const waiter = pending.get(message.id);
-      if (waiter === undefined) return;
-      pending.delete(message.id);
-      if ("error" in message) waiter.reject(message.error);
-      else waiter.resolve(message.result);
+      requests.answer(message);
     };
 
     let stdout = "";
@@ -1141,9 +1147,7 @@ export namespace EvidenceBenchmarkRunner {
       processRecord.elapsedMs = elapsed(started);
       processRecord.exitCode = exitCode;
       processRecord.signal = signal;
-      for (const waiter of pending.values())
-        waiter.reject(new Error("Codex app-server exited."));
-      pending.clear();
+      requests.close(new Error("Codex app-server exited."));
       if (
         outcome === "completed" &&
         (exitCode !== 0 || signal !== null) &&
@@ -1572,10 +1576,10 @@ export namespace EvidenceBenchmarkRunner {
     child.stdin.end();
     if (!(await waitFor(exited, shutdownGraceMs))) {
       processRecord.shutdownForced = true;
-      await terminateProcessTree(child.pid);
+      await terminateProcessTree(processId);
       if (
         !(await waitFor(exited, shutdownGraceMs)) &&
-        isProcessAlive(child.pid)
+        isProcessAlive(processId)
       ) {
         finish("interrupted", new Error(PROCESS_CLEANUP_ERROR));
       }
@@ -1676,9 +1680,13 @@ export namespace EvidenceBenchmarkRunner {
         stageLogRelativePath: "",
       };
       pause.inspections.push(record);
-      try {
-        const request: EvidenceBenchmarkInspection.IRequest =
-          EvidenceBenchmarkInspection.prepare({
+      let request!: EvidenceBenchmarkInspection.IRequest;
+      let executable!: ITtscEvidenceBenchmarkExecutable;
+      await EvidenceBenchmarkInspection.judge({
+        record,
+        measured: [...homes],
+        prepare: () => {
+          request = EvidenceBenchmarkInspection.prepare({
             runRoot,
             pauseIndex: pauses.length - 1,
             attempt,
@@ -1686,41 +1694,37 @@ export namespace EvidenceBenchmarkRunner {
             model: props.model,
             effort: props.effort,
           });
-        record.logRelativePath = `${EvidenceBenchmarkInspection.DIRECTORY}/${request.prefix}`;
-        record.stageLogRelativePath = request.stageLogRelativePath;
-        const executable: ITtscEvidenceBenchmarkExecutable = resolveExecutable({
-          name: "codex",
-          environment: props.environment ?? process.env,
-          command: props.command,
-          commandPrefixArguments: props.commandPrefixArguments,
-        });
-        const home: ITtscEvidenceBenchmarkCodexHome =
-          EvidenceBenchmarkRuntime.prepareJudgeHome();
-        homes.push(home);
-        const finished = await runInspection(executable, request, home);
-        record.elapsedMs = elapsed(inspectionStarted);
-        const result: EvidenceBenchmarkInspection.IResult =
+          record.logRelativePath = `${EvidenceBenchmarkInspection.DIRECTORY}/${request.prefix}`;
+          record.stageLogRelativePath = request.stageLogRelativePath;
+          executable = resolveExecutable({
+            name: "codex",
+            environment: props.environment ?? process.env,
+            command: props.command,
+            commandPrefixArguments: props.commandPrefixArguments,
+          });
+          const home: ITtscEvidenceBenchmarkCodexHome =
+            EvidenceBenchmarkRuntime.prepareJudgeHome();
+          homes.push(home);
+          return home;
+        },
+        run: (home) => runInspection(executable, request, home),
+        complete: (finished) =>
           EvidenceBenchmarkInspection.complete({
             runRoot,
             request,
             ...finished,
+          }),
+        apply: (submitted) => {
+          EvidenceBenchmarkSupervision.apply({
+            runRoot,
+            workspace: props.cwd,
+            instructionsRoot: props.instructionsRoot,
+            state,
+            submitted,
           });
-        // An attempt that decided nothing still spent its tokens.
-        record.tokenUsage = result.tokenUsage;
-        if (result.threadId !== undefined) record.threadId = result.threadId;
-        home.release();
-        if (result.submitted === undefined) throw new Error(result.failure);
-        EvidenceBenchmarkSupervision.apply({
-          runRoot,
-          workspace: props.cwd,
-          instructionsRoot: props.instructionsRoot,
-          state,
-          submitted: result.submitted,
-        });
-      } catch (error) {
-        record.elapsedMs = elapsed(inspectionStarted);
-        record.failure = normalizeInterruption(error).message;
-      }
+        },
+        elapsedMs: () => elapsed(inspectionStarted),
+      });
     }
 
     /** Drives one inspecting Codex process to completion under a hard bound. */
@@ -1734,21 +1738,23 @@ export namespace EvidenceBenchmarkRunner {
         throw new Error(
           "Review inspection timeout must be a positive integer.",
         );
-      const inspector = spawn(
-        executable.command,
-        executable.composeArguments(request.arguments),
-        {
-          cwd: request.cwd,
-          detached: process.platform !== "win32",
-          env: {
-            ...(props.environment ?? process.env),
-            CODEX_HOME: home.path,
+      const inspector = await EvidenceBenchmarkSpawn.start(() =>
+        spawn(
+          executable.command,
+          executable.composeArguments(request.arguments),
+          {
+            cwd: request.cwd,
+            detached: process.platform !== "win32",
+            env: {
+              ...(props.environment ?? process.env),
+              CODEX_HOME: home.path,
+            },
+            shell: false,
+            windowsVerbatimArguments: executable.windowsVerbatimArguments,
+            windowsHide: true,
+            stdio: "pipe",
           },
-          shell: false,
-          windowsVerbatimArguments: executable.windowsVerbatimArguments,
-          windowsHide: true,
-          stdio: "pipe",
-        },
+        ),
       );
       let stdout = "";
       let stderr = "";

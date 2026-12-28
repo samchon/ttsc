@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EvidenceBenchmarkStageLog } from "./EvidenceBenchmarkStageLog";
+import type { ITtscEvidenceBenchmarkCodexHome } from "./structures/ITtscEvidenceBenchmarkCodexHome";
 import type { ITtscEvidenceBenchmarkGoalRecord } from "./structures/ITtscEvidenceBenchmarkGoalRecord";
+import type { ITtscEvidenceBenchmarkInspection } from "./structures/ITtscEvidenceBenchmarkInspection";
 import type { ITtscEvidenceBenchmarkTokenUsage } from "./structures/ITtscEvidenceBenchmarkTokenUsage";
 import type { EvidenceBenchmarkEffort } from "./typings/EvidenceBenchmarkEffort";
 
@@ -95,6 +97,61 @@ export namespace EvidenceBenchmarkInspection {
 
     /** Native thread identifier, when the inspection reported one. */
     threadId?: string;
+  }
+
+  /** Steps of one inspection, in the order in which {@link judge} takes them. */
+  export interface ISteps {
+    /** Retained record, which receives the cost and any failure. */
+    record: ITtscEvidenceBenchmarkInspection;
+
+    /** Homes of the measured processes, which the judge must not find. */
+    measured: readonly ITtscEvidenceBenchmarkCodexHome[];
+
+    /** Writes the request and returns the home of the judge. */
+    prepare(): ITtscEvidenceBenchmarkCodexHome;
+
+    /** Runs the inspecting process in its home until it ends. */
+    run(home: ITtscEvidenceBenchmarkCodexHome): Promise<IProcess>;
+
+    /** Reads the cost and the decision of the ended process. */
+    complete(process: IProcess): IResult;
+
+    /** Applies the verdict to the pause. */
+    apply(submitted: Buffer): void;
+
+    /** Milliseconds since the inspection began. */
+    elapsedMs(): number;
+  }
+
+  /**
+   * Judges one review attempt and records what that cost.
+   *
+   * The judge can read the run root, so the logins of the measured processes
+   * leave it first, and a refused removal starts no judge (#3667). The tokens
+   * are recorded before anything can fail, because the account paid for them
+   * (#3677). A failure stays on the record and leaves the pause undecided.
+   */
+  export async function judge(steps: ISteps): Promise<void> {
+    const { record } = steps;
+    try {
+      for (const home of steps.measured) home.release();
+      const home: ITtscEvidenceBenchmarkCodexHome = steps.prepare();
+      let result: IResult;
+      try {
+        const process: IProcess = await steps.run(home);
+        record.elapsedMs = steps.elapsedMs();
+        result = steps.complete(process);
+        record.tokenUsage = result.tokenUsage;
+        if (result.threadId !== undefined) record.threadId = result.threadId;
+      } finally {
+        home.release();
+      }
+      if (result.submitted === undefined) throw new Error(result.failure);
+      steps.apply(result.submitted);
+    } catch (error) {
+      record.elapsedMs = steps.elapsedMs();
+      record.failure = error instanceof Error ? error.message : String(error);
+    }
   }
 
   /**
