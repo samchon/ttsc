@@ -2,6 +2,7 @@ package linthost
 
 import (
   "encoding/json"
+  "strings"
   "testing"
 )
 
@@ -61,8 +62,11 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     {"import * as a from 'e';\nexport { type a };\n", "import * as a from 'e';\nexport type * as a from 'e';\n"},
   } {
     got := row[0]
-    for changed := 1; changed != 0; {
-      got, changed = runFixSnapshot(t, rule, got)
+    // Each run takes at least one export away.
+    for range strings.Count(row[0], "export") {
+      if _, _, findings := runRuleFindingsSnapshot(t, rule, got, nil); len(findings) != 0 {
+        got, _ = applySnapshotFixes(got, findings)
+      }
     }
     if got != row[1] {
       t.Errorf("%q settles as %q, want %q", row[0], got, row[1])

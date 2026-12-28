@@ -21,7 +21,7 @@ import "testing"
 func TestUnicornPreferJsonParseBufferAgreesWithUpstream(t *testing.T) {
   const rule = "unicorn/prefer-json-parse-buffer"
   assertUnicornRuleRows(t, "main.ts", []unicornRuleRow{
-    {rule, "JSON.parse(await a.readFile(b, 'utf8')); JSON.parse(a.readFileSync(b, 'UTF-8',)); JSON.parse(await (a['readFile'](b, `utf8`)));", []string{"'utf8'", "'UTF-8'", "`utf8`"}},
+    {rule, "JSON.parse(await a.readFile(b, 'utf8')); JSON.parse(a.readFileSync(b, 'UTF-8',)); async function f() { JSON.parse(await (a['readFile'](b, `utf8`))); }", []string{"'utf8'", "'UTF-8'", "`utf8`"}},
     {rule, "const c = 'utF8', d = 8, e = 'encoding', f = 'readFile'; JSON.parse(a.readFile(b, c)); JSON.parse(a.readFile(b, `utf${d}`)); JSON.parse(a[f](b, { [e]: c }));", []string{"c", "`utf${d}`", "{ [e]: c }"}},
     {rule, "const encoding = 'utf8', c = { encoding }; JSON.parse(a.readFile(b, { encoding: 'utf8' })); JSON.parse(a.readFile(b, { encoding })); JSON.parse(a.readFile(b, c)); JSON.parse(a.readFile(b, { ...({ encoding: 'utf8' }) }));", []string{"{ encoding: 'utf8' }", "{ encoding }", "c", "{ ...({ encoding: 'utf8' }) }"}},
     {rule, "const c = a.readFile(b, 'utf8'); async function f() { let d = await await c; { const c = 1; var e = d; JSON.parse(e); } }", []string{"'utf8'"}},
