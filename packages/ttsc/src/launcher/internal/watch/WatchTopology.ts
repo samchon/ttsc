@@ -125,10 +125,11 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
  * directory found only then gets its watch before its entries are read
  * (#3449).
  *
- * `TTSC_WATCH_DEBUG_INPUTS` reports every directory watch it opens or loses,
- * every event it decides, the observed population deltas, the reload decision
- * and every compiler listing it starts. These diagnostics reuse the decision's
- * existing inputs; they perform no extra filesystem observations.
+ * `TTSC_WATCH_DEBUG_INPUTS` reports every directory watch it opens, loses or is
+ * refused, every event as the system told it and again when it is decided, what
+ * the search after lost names found, the observed population deltas, the reload
+ * decision and every compiler listing it starts. These diagnostics reuse the
+ * decision's existing inputs; they perform no extra filesystem observations.
  *
  * @evidence contracts/common.md#principled-implementation The compiler-input operation's membership, published rule inputs and actual content fingerprints qualify notifications; its native default obtains the real compiler list. Post-registration reconciliation compares baselines to recover observed handoff changes, not an atomic guarantee against every transient mutation. Explicit operations preserve native defaults without replacing global filesystem or compiler methods. Project-input attribution: Observed member deltas establish attribution; stale selected names cannot override them, while directory names retain supported population causality and unrelated multiple members remain unnamed.
  * @evidence contracts/common.md#clear-and-simple-design Compiler, plugin and project-input watch populations keep their own baselines and callbacks under one topology owner; small classifiers separate membership, selection and handle replacement. Distinct operations own directory subscriptions, file subscriptions, immediate reload-directory reads, compiler membership with its background form, each decision's case-policy observations and tracked-file snapshots; existing callers need no new argument. Project-input attribution: One private reconciliation separates member deltas from immediate resolution-directory digests before choosing a supported event name or an observed single member.
@@ -3387,7 +3388,19 @@ export class WatchTopology {
       registration,
       recursive,
       (event, filename, gap) => {
-        if (!active()) return;
+        const current = active();
+        // Before anything passes over it, so the log tells an event that was
+        // left out from one that never came.
+        if (this.debugs)
+          this.reportWatch("told", {
+            current,
+            event,
+            filename,
+            gap: gap === true,
+            lane,
+            location,
+          });
+        if (!current) return;
         this.endedWatches[lane].delete(location);
         // Inotify and FSEvents can report loss of the directory itself
         // by its own name, or its target's name behind a link. A real
@@ -3479,6 +3492,8 @@ export class WatchTopology {
     this.forgetHeldDirectories();
     this.links.forget();
     if (watcher === undefined) {
+      if (this.debugs)
+        this.reportWatch("refused", { error: String(error), lane, location });
       // Still wanted until a build reports the members without it.
       if (
         missing === undefined &&
@@ -4252,6 +4267,14 @@ export class WatchTopology {
         edits.push(file);
       }
     }
+    if (this.debugs)
+      this.reportWatch("searched", {
+        edits,
+        locations,
+        moved: suspects.length,
+        named,
+        names: names.size,
+      });
     if (this.closed) return;
     this.rearmFileWatchers(rearm, true);
     for (const file of edits) {

@@ -20,13 +20,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * (samchon/ttsc#3717).
  *
  * 1. Watch one project with the variable and one without it.
- * 2. Edit a member and a declared input, add a source, and let the system end the
- *    watch of the project with an error.
- * 3. Compare what both reported, and read the lines of the first.
+ * 2. Edit a member and a declared input, and add a source.
+ * 3. Write a file of ttsc's own build cache, then edit the member again and lose
+ *    the name of that event.
+ * 4. Let the system end the watch of the project with an error, and refuse to open
+ *    it again.
+ * 5. Compare what both reported, and read the lines of the first. The event in the
+ *    cache was told and never decided on.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded events over real files. The case reads the lines it hands to its owner and the changes it reports.
  * @evidence contracts/testing.md#independent-expectations The case itself makes each edit and supplies the error, so it knows each path, lane and message that a line has to hold.
- * @evidence contracts/testing.md#distinguishing-cases The same steps run with and without the variable. Both report the same changes and errors, and only the first writes lines. The edit, the declared input, the new source and the ended watch each have a line of their own.
+ * @evidence contracts/testing.md#distinguishing-cases The same steps run with and without the variable. Both report the same changes and errors, and only the first writes lines. The edit, the declared input, the new source, the search and the ended and the refused watch each have a line of their own. Only the event in the cache has a line of what was told and none of what was heard.
  * @evidence contracts/testing.md#execution-ownership A source unit with its own temporary projects, recorded watchers and a supplied compiler listing. It starts no compiler and no watcher of the system.
  */
 export async function test_a_watch_that_is_asked_tells_what_it_heard_and_decided(): Promise<void> {
@@ -37,7 +41,9 @@ export async function test_a_watch_that_is_asked_tells_what_it_heard_and_decided
     "compiler src/main.ts",
     "project notes.txt",
     "topology",
+    "compiler src/main.ts",
     "lost . watch died",
+    "lost . watch refused",
   ]);
   assert.deepEqual(silent.lines, []);
 
@@ -76,8 +82,32 @@ export async function test_a_watch_that_is_asked_tells_what_it_heard_and_decided
       ),
       name,
     );
-  for (const { at } of [...opened, ...heard])
+  const said = told("watch told");
+  for (const { at } of [...opened, ...said, ...heard])
     assert.equal(new Date(at as string).toISOString(), at);
+  const source = path.join(root, "src");
+  assert.ok(
+    said.some(
+      ({ current, event, filename, lane, location }) =>
+        current === true &&
+        event === "rename" &&
+        filename === "cache" &&
+        lane === "compiler" &&
+        location === source,
+    ),
+  );
+  assert.ok(
+    heard.every(({ changed }) => changed !== path.join(source, "cache")),
+  );
+  assert.ok(
+    said.some(
+      ({ filename, gap, location }) =>
+        filename === null && gap === true && location === source,
+    ),
+  );
+  const [searched] = told("watch searched");
+  assert.deepEqual(searched?.locations, [source]);
+  assert.deepEqual(searched?.edits, [path.join(source, "main.ts")]);
   assert.ok(
     told("project-input decision").some(
       ({ contentChanged, namedChange, notify }) =>
@@ -100,6 +130,14 @@ export async function test_a_watch_that_is_asked_tells_what_it_heard_and_decided
   assert.equal(ended?.location, root);
   assert.equal(ended?.gone, false);
   assert.equal(ended?.error, "Error: watch died");
+  assert.deepEqual(
+    told("watch refused").map(({ error, lane, location }) => [
+      error,
+      lane,
+      location,
+    ]),
+    [["Error: watch refused", "compiler", root]],
+  );
 }
 
 /** Take one project through every step, and return what its owner was told. */
@@ -122,11 +160,13 @@ async function runWatch(
   const lines: string[] = [];
   const reported: string[] = [];
   const failures: ((error: Error) => void)[] = [];
+  let refuses = false;
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const named = (location: string): string =>
     path.relative(root, location).split(path.sep).join("/") || ".";
   const topology = new WatchTopology(
     {
+      cacheDir: path.join(root, "src", "cache"),
       cwd: root,
       emit: false,
       env: { TTSC_WATCH_DEBUG_INPUTS: debug },
@@ -145,6 +185,10 @@ async function runWatch(
       onTopologyChange: () => reported.push("topology"),
     },
     (location, recursive, listener) => {
+      if (refuses && location === root) {
+        refuses = false;
+        throw new Error("watch refused");
+      }
       const watcher = recorder.openDirectoryWatch(
         location,
         recursive,
@@ -185,7 +229,16 @@ async function runWatch(
     fs.writeFileSync(added, "export const b = 1;\n");
     members.push(added);
     await tell(added, "rename");
+    await tell(path.join(root, "src", "cache"), "rename");
+    fs.writeFileSync(main, "export const a = 333;\n");
+    const source = recorder.watchers.find(
+      ({ active, location }) => active && location === path.join(root, "src"),
+    );
+    assert.ok(source);
+    source.listener("change", null);
+    await topology.whenIdle();
     assert.notEqual(failures.length, 0);
+    refuses = true;
     failures[0]!(new Error("watch died"));
     await topology.whenIdle();
   } finally {
