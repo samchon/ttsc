@@ -81,6 +81,12 @@
     "expected": "if (ready) run();\nelse stop();\ndo tick();\nwhile (ready);\nwith (scope) visit();\nouter: for (const item of items) {\n  break outer;\n}\n"
   },
   {
+    "rule": "format/clause-join",
+    "name": "blocks-of-a-switch",
+    "source": "switch (a) {\n  case 1:\n  {\n    b();\n  }\n  default:\n  {\n    c();\n  }\n}\n",
+    "expected": "switch (a) {\n  case 1: {\n    b();\n  }\n  default: {\n    c();\n  }\n}\n"
+  },
+  {
     "rule": "format/brace-continuation",
     "name": "pulled-up-and-pushed-down",
     "source": "if (a) {\n  x();\n}\nelse {\n  y();\n}\ntry {\n  x();\n}\ncatch (error) {\n  y();\n}\nfinally {\n  z();\n}\ndo {\n  tick();\n}\nwhile (ready);\nif (b) run(); else stop();\n",
@@ -517,6 +523,11 @@
     },
     "source": "class Shape {\n  size = firstAmount + secondAmount + third;\n  check() {\n    return firstCondition && secondCondition;\n  }\n  fail() {\n    throw firstCondition && secondCondition;\n  }\n}\nif (firstCondition && !secondCondition) {\n  run();\n}\ndo {\n  run();\n} while (firstCondition && secondCondition);\nswitch (firstAmount + secondAmount + third) {\n  default:\n    run();\n}\n",
     "expected": "class Shape {\n  size =\n    firstAmount + secondAmount + third;\n  check() {\n    return (\n      firstCondition && secondCondition\n    );\n  }\n  fail() {\n    throw (\n      firstCondition && secondCondition\n    );\n  }\n}\nif (\n  firstCondition &&\n  !secondCondition\n) {\n  run();\n}\ndo {\n  run();\n} while (\n  firstCondition &&\n  secondCondition\n);\nswitch (\n  firstAmount +\n  secondAmount +\n  third\n) {\n  default:\n    run();\n}\n"
+  },
+  {
+    "name": "blocks and braces of a switch",
+    "source": "switch (a) {\n  case 1: {\n    b();\n  }\n    break;\n  case 2: { c(); } d();\n  case 3:\n  {\n    e();\n  }\n  default: {\n    f();\n  }\n}\nfunction g() {\n  switch (a) {}\n}\nrun(() => {\n  switch (a) { case 1: { b(); } break; case 2:\n { c(); } }\n  switch (d) {}\n});\n",
+    "expected": "switch (a) {\n  case 1:\n    {\n      b();\n    }\n    break;\n  case 2:\n    {\n      c();\n    }\n    d();\n  case 3: {\n    e();\n  }\n  default: {\n    f();\n  }\n}\nfunction g() {\n  switch (a) {\n  }\n}\nrun(() => {\n  switch (a) {\n    case 1:\n      {\n        b();\n      }\n      break;\n    case 2: {\n      c();\n    }\n  }\n  switch (d) {\n  }\n});\n"
   },
   {
     "name": "hugged object pattern",

@@ -6,7 +6,8 @@ import "testing"
 // braces the rule pulls onto the line of their header.
 //
 // A body joins when it fits the width, no comment stands between the two and it
-// is not an empty statement. A block below its header belongs to another rule.
+// is not an empty statement. A block below its header stays, except behind a
+// label and as the only statement of a `case`.
 //
 //  1. Write each header kind above a body that fits, does not fit, is empty,
 //     is commented or has braces.
@@ -44,6 +45,12 @@ func TestFormatClauseJoinJoinsEveryBodyThatFits(t *testing.T) {
       want:    "outer: for (const item of items) {\n  break outer;\n}\n",
     },
     {name: "label of a block", options: wide, src: "outer:\n{\n  run();\n}\n", want: "outer: {\n  run();\n}\n"},
+    {
+      name:    "block of a case",
+      options: wide,
+      src:     "switch (x) {\n  case 1:\n    {\n      run();\n    }\n  default:\n  {}\n}\n",
+      want:    "switch (x) {\n  case 1: {\n    run();\n  }\n  default: {}\n}\n",
+    },
     {
       name:    "label of an indented loop",
       options: wide,
@@ -89,6 +96,7 @@ func TestFormatClauseJoinJoinsEveryBodyThatFits(t *testing.T) {
       want:    "if (cond) thisIsAVeryLongFunctionCallThatWouldExceedTheEightyColumnPrintWidthBudget();\n",
     },
 
+    {name: "block and a statement of a case", options: wide, src: "switch (x) {\n  case 1:\n    {\n      run();\n    }\n    break;\n}\n"},
     {name: "joined body", options: wide, src: "if (a) b();\n"},
     {name: "block", options: wide, src: "if (a) {\n  b();\n}\n"},
     {name: "block below if", options: wide, src: "if (a)\n{ b(); }\n"},

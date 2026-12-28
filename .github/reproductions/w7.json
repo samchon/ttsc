@@ -227,5 +227,14 @@
       "beside null a query resolves to",
       "{\"node\":\"99999999999999999999\"} lacks Array#toSorted"
     ]
+  },
+  {
+    "issue": 3771,
+    "tests": ["packages/lint/linthost/format_prettier_conformance_test.go"],
+    "with": ["packages/lint/test/testdata/prettier-conformance.json"],
+    "failures": [
+      "--- FAIL: TestFormatPrettierConformance/format/clause-join/blocks-of-a-switch (",
+      "--- FAIL: TestFormatPrettierConformance/blocks_and_braces_of_a_switch ("
+    ]
   }
 ]

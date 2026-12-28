@@ -30,6 +30,8 @@ func TestFormatIndentPlacesStatementsAndMembers(t *testing.T) {
       src:     "switch (s) {\n  case A: {\n        doThing()\n  }\n}\n",
       want:    "switch (s) {\n  case A: {\n    doThing()\n  }\n}\n",
     },
+    {name: "switch without a clause", src: "switch (x) {}\n", want: "switch (x) {\n}\n"},
+    {name: "switch without a clause in a callback", src: "run(() => {\n  switch (x) {}\n});\n"},
     {
       name: "statements on one line",
       src:  "function f() {\n      const a = 1; const b = 2;\n}\n",

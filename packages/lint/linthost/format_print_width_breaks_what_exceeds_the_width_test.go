@@ -270,9 +270,9 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       want: "run(() => {\n  switch (n) {\n    case 1:\n      f();\n\n      g();\n      break;\n\n    default:\n      h();\n  }\n});\n",
     },
     {
-      name: "block beside a case and a statement behind it",
+      name: "block of a case and a statement behind it",
       src:  "run(() => {\n  switch (n) { case 1: { f(); } g(); }\n});\n",
-      want: "run(() => {\n  switch (n) {\n    case 1: {\n      f();\n    }\n      g();\n  }\n});\n",
+      want: "run(() => {\n  switch (n) {\n    case 1:\n      {\n        f();\n      }\n      g();\n  }\n});\n",
     },
     {
       name: "leading semicolon in a case",

@@ -23,6 +23,7 @@ let d: number | undefined, e!: string
 const { f, g: { h = 1, ...i }, ['j']: j, "k-l": k, 0: zero } = a, [l, , m = 2, [n], ...o] = b
 ;
 ;[a, b] = [b, a]
+;({ a: b, c = 1, ...d } = e)
 ;(function () {})()
 { a; { b } }
 {}

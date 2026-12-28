@@ -131,13 +131,13 @@ func statementSplitGap(file *shimast.SourceFile, list statementList, index int, 
       return 0, 0, false
     }
   }
-  // A block that opens right after its own `case`/`default` label
-  // (`case 2: {`) is not sharing a line with a preceding statement;
-  // the only thing before it is the clause label, and Prettier keeps
-  // the brace on the label line. Abstain so the rule does not break
-  // the block off into `case 2:\n{`.
+  // A block that is the only statement of its clause stays behind the
+  // `case`/`default` label. Any other one gets a line of its own, and
+  // format/indent then moves the lines inside it one level deeper. Where that
+  // rule leaves them, the brace stays as well.
   if index == 0 && stmt.Kind == shimast.KindBlock &&
-    (list.owner.Kind == shimast.KindCaseClause || list.owner.Kind == shimast.KindDefaultClause) {
+    (list.owner.Kind == shimast.KindCaseClause || list.owner.Kind == shimast.KindDefaultClause) &&
+    (loneBlock(list.statements) != nil || statementIndentCeded(file, stmt)) {
     return 0, 0, false
   }
   // A statement sharing its line with the `{` that opened its own block,

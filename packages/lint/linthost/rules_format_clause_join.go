@@ -21,10 +21,11 @@ import (
 // body, a body that already shares the header line, a multi-line body, or a
 // join that would overflow printWidth is left untouched.
 //
-// Two clauses join unconditionally because Prettier gives them no group of
+// Three clauses join unconditionally because Prettier gives them no group of
 // their own: an `else` whose alternate is another `if` (the `else if` chain),
-// and a labeled statement, which prints `label: statement` on one line whatever
-// the statement is, braces included. Those are the only clauses that can hoist a
+// a labeled statement, which prints `label: statement` on one line whatever
+// the statement is, braces included, and a `case` or `default` whose only
+// statement is a block. Those are the only clauses that can hoist a
 // multi-line body, and their continuation lines move by the same column delta
 // their first line travels, so the join does not settle on output Prettier would
 // still reindent.
@@ -74,6 +75,8 @@ func (formatClauseJoin) Visits() []shimast.Kind {
     shimast.KindDoStatement,
     shimast.KindWithStatement,
     shimast.KindLabeledStatement,
+    shimast.KindCaseClause,
+    shimast.KindDefaultClause,
   }
 }
 
@@ -105,8 +108,8 @@ type clauseJoinTarget struct {
   body   *shimast.Node
   anchor string
   // alwaysJoin marks a clause Prettier keeps on the header line regardless of
-  // the body's own line count or the joined width: an `else if` chain and a
-  // labeled statement.
+  // the body's own line count or the joined width: an `else if` chain, a
+  // labeled statement and the only block of a `case`.
   alwaysJoin bool
 }
 
@@ -151,6 +154,10 @@ func clauseControlledBodies(node *shimast.Node) []clauseJoinTarget {
       anchor:     ":",
       alwaysJoin: true,
     }}
+  case shimast.KindCaseClause, shimast.KindDefaultClause:
+    if block := loneBlock(node.Statements()); block != nil {
+      return []clauseJoinTarget{{body: block, anchor: ":", alwaysJoin: true}}
+    }
   }
   return nil
 }
@@ -167,8 +174,8 @@ func joinClauseBody(
   if body == nil {
     return
   }
-  // A braced body already owns its own line layout, except behind a label,
-  // where Prettier writes `label: {`.
+  // A braced body already owns its own line layout, except behind a label or a
+  // `case`, where Prettier writes `label: {`.
   if body.Kind == shimast.KindBlock && !target.alwaysJoin {
     return
   }

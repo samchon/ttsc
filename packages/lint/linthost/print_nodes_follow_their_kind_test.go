@@ -12,7 +12,8 @@ import (
 //  1. Print lists, imports, calls, functions, blocks and statements within a
 //     width they fit and one they exceed.
 //  2. Print what holds a comment or an unknown part over several lines, below
-//     every kind that has children, and require that it is reported as uncovered.
+//     every kind that has children, and require that it is reported as uncovered,
+//     also to a caller that stops at the first uncovered part.
 //  3. Take a part away from a parsed node, and require its source text.
 //  4. Hand each printer no node, and nodes that stand in no source.
 //
@@ -26,6 +27,7 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     arrow      = shimast.KindArrowFunction
     block      = shimast.KindBlock
     call       = shimast.KindCallExpression
+    cases      = shimast.KindCaseBlock
     cast       = shimast.KindAsExpression
     prefix     = shimast.KindTypeAssertionExpression
     construct  = shimast.KindNewExpression
@@ -38,6 +40,7 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     paren      = shimast.KindParenthesizedExpression
     result     = shimast.KindReturnStatement
     ternary    = shimast.KindConditionalExpression
+    thrown     = shimast.KindThrowStatement
   )
   const names = "{\n  alpha,\n  bravo,\n  charlie,\n  delta,\n  echo,\n}"
   const nested = "outer(() => {\n  inner(() => {\n    deep();\n  });\n})"
@@ -53,7 +56,10 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "x = [1, 2, 3];", kind: array, want: "[1, 2, 3]"},
     {source: "x = [\"alpha\", \"beta\", \"gamma\"];", kind: array, width: 20, want: "[\n  \"alpha\",\n  \"beta\",\n  \"gamma\",\n]"},
     {source: "x = [100000, 200000, 300000, 4];", kind: array, width: 20, want: "[\n  100000, 200000,\n  300000, 4,\n]"},
+    {source: "x = [~1, ~2];", kind: array, width: 6, want: "[\n  ~1,\n  ~2,\n]"},
     {source: "x = { a: 1 };", kind: object, want: "{ a: 1 }"},
+    {source: "x = { m() };", kind: object, want: "{ m() }"},
+    {source: "x = { a: /* note */ b };", kind: object},
     {source: "x = { aa: 1, bb: 2, cc: 3 };", kind: object, width: 20, want: "{\n  aa: 1,\n  bb: 2,\n  cc: 3,\n}"},
     {source: "x = ({ aa: 1, bb: 2, cc: 3 });", kind: paren, width: 20, want: "({\n  aa: 1,\n  bb: 2,\n  cc: 3,\n})"},
 
@@ -78,6 +84,7 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "import Default from \"x\";", kind: module, want: "import Default from \"x\";"},
     {source: "import * as ns from \"x\";", kind: module, want: "import * as ns from \"x\";"},
     {source: "import \"x\";", kind: module, want: "import \"x\";"},
+    {source: "import { a /* note */, b } from \"x\";", kind: module, want: "import { a /* note */, b } from \"x\";"},
     {source: "import { a } from \"x\" assert { type: \"json\" };", kind: module, want: "import { a } from \"x\" assert { type: \"json\" };"},
 
     {source: "foo(a, b);", kind: call, want: "foo(a, b)"},
@@ -91,9 +98,17 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "stocks.find((stock) => stock.id === wantedId);", kind: call, width: 24, want: "stocks.find(\n  (stock) =>\n    stock.id ===\n    wantedId,\n)"},
     {source: "outer(() => { inner(() => { deep(); }); });", kind: call, want: nested},
     {source: nested + ";", kind: call, want: nested},
+    {source: "foo<>(a);", kind: call},
+    {source: "it(\"a\", () => {});", kind: call, want: "it(\"a\", () => {})"},
+    {source: "this.#it(\"a\", () => {});", kind: call, want: "this.#it(\"a\", () => {})"},
+    {source: "foo(() => {}, target);", kind: call, want: "foo(() => {}, target)"},
+    {source: "foo(() => { a(); }, `x`);", kind: call, want: "foo(() => {\n  a();\n}, `x`)"},
+    {source: "foo(() => { a(); }, `x\n${b}`);", kind: call},
+    {source: "foo(() => { a(); }, { ...b });", kind: call, want: "foo(\n  () => {\n    a();\n  },\n  { ...b },\n)"},
 
     {source: "x = () => { doStuff(); return 1; };", kind: arrow, want: "() => {\n  doStuff();\n  return 1;\n}"},
     {source: "x = (\n  a: string,\n  b: number\n) => { return a; };", kind: arrow},
+    {source: "x = (\n  a: string\n) => run(a);", kind: arrow},
     {source: "x = function () { step(); };", kind: function, want: "function () {\n  step();\n}"},
     {source: "x = () => {};", kind: block, want: "{}"},
     {source: "x = () => {\n  setup();\n\n  teardown();\n};", kind: block, want: "{\n  setup();\n\n  teardown();\n}"},
@@ -121,12 +136,19 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "x = (y) => (a /* note */ && b);", kind: arrow, want: "(y) => a /* note */ && b"},
     {source: "x = (y) => (/* note */ a && b);", kind: arrow},
     {source: "x = flag ? (alpha && bravo) : (charlie ?? delta);", kind: ternary, width: 24, want: "flag\n  ? alpha && bravo\n  : (charlie ?? delta)"},
+    {source: "x = a ? /* note */ b : c;", kind: ternary},
     {source: "for (let i = flag ? (\"alpha\" in box) : second; ; ) {}", kind: ternary, width: 24, want: "flag\n  ? (\"alpha\" in box)\n  : second"},
     {source: "for (let i = flag ? first : (second ? third : (y) => key in box); ; ) {}", kind: ternary, width: 32, want: "flag\n  ? first\n  : (second\n      ? third\n      : (y) => key in box)"},
     {source: "let i = flag ? first : (second ? third : (y) => key in box);", kind: ternary, width: 32, want: "flag\n  ? first\n  : second\n    ? third\n    : (y) => key in box"},
     {source: "for (let f = () => (flag ? first : (y) => key in box); ; ) {}", kind: arrow, width: 24, want: "() => (flag\n  ? first\n  : (y) => key in box)"},
     {source: "function f() { return; }", kind: result, want: "return;"},
     {source: "function f() { return { aa: 1, bb: 2, cc: 3 }; }", kind: result, width: 20, want: "return {\n  aa: 1,\n  bb: 2,\n  cc: 3,\n};"},
+    {source: "throw ;", kind: thrown, want: "throw ;"},
+    {source: "switch (a) {}", kind: cases, want: "{\n}"},
+    {source: "switch (a) { case 1: }", kind: cases, want: "{\n  case 1:\n}"},
+    {source: "switch (a) { case 1: { b(); } }", kind: cases, want: "{\n  case 1: {\n    b();\n  }\n}"},
+    {source: "switch (a) { case 1: { b(); } break; }", kind: cases, want: "{\n  case 1:\n    {\n      b();\n    }\n    break;\n}"},
+    {source: "switch (a) { case 1: b();", kind: cases, want: "{ case 1: b();"},
     {source: "type Alias = number;", kind: shimast.KindTypeAliasDeclaration, want: "type Alias = number;"},
 
     {source: "x = [a,  b];", kind: array, want: "[a,  b]", damage: func(node *shimast.Node) { node.AsArrayLiteralExpression().Elements = nil }},
@@ -158,6 +180,13 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
       t.Errorf("%s: covered is %v", c.source, covered)
     } else if got := Print(doc, options); covered && got != c.want {
       t.Errorf("%s within %d:\nwant %q\ngot  %q", c.source, options.PrintWidth, c.want, got)
+    }
+    if c.want == "" {
+      strict := NewPrintContext(file, options)
+      strict.coveredOnly = true
+      if _, covered := PrintNode(strict, node); covered {
+        t.Errorf("%s: covered for a caller that needs the whole", c.source)
+      }
     }
   }
 
