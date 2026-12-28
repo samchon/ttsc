@@ -16,8 +16,6 @@ type packageAnswer struct {
   // `semver/index.d.ts`. It is empty for a file of the project and for one below
   // no named package.
   ID string `json:"id,omitempty"`
-  // External tells that the Program found the file by the name of a package.
-  External bool `json:"external,omitempty"`
 }
 
 // packageOf answers for file, whose package has the name in the nearest manifest
@@ -32,7 +30,6 @@ func (m programModules) packageOf(file *shimast.SourceFile) packageAnswer {
   if m.program == nil || !m.program.IsSourceFileFromExternalLibrary(file) {
     return answer
   }
-  answer.External = true
   for directory := shimtspath.FileDirectory(name); ; {
     directory = m.program.GetNearestAncestorDirectoryWithPackageJson(directory)
     if directory == "" {
@@ -59,11 +56,6 @@ func (m programModules) packagesStand(answers []packageAnswer) bool {
     file := m.program.GetSourceFile(shimtspath.RootedFilePath(answer.File))
     return file == nil || m.packageOf(file) != answer
   })
-}
-
-// isLibrary reports whether file is one of the libraries of TypeScript.
-func (m programModules) isLibrary(file *shimast.SourceFile) bool {
-  return isBundledSourceFile(file) || m.program != nil && m.program.IsSourceFileDefaultLibrary(file.PathKey())
 }
 
 // isCaseSensitive reports whether two paths of the Program that differ in case

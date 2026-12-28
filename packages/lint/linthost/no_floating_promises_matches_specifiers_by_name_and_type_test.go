@@ -8,8 +8,7 @@ import (
 )
 
 // TestNoFloatingPromisesMatchesSpecifiersByNameAndType verifies a listed call
-// or Promise is found by its name, its type and the place of its declaration,
-// and every option of an unsupported form is refused.
+// or Promise is found by its name, its type and the place of its declaration.
 //
 // A callee without a name has no symbol. Asking the checker for one ended the
 // rule for the rest of the file.
@@ -17,10 +16,9 @@ import (
 //  1. Run the rule on each authored text with one set of options.
 //  2. Compare the reported statements, in order.
 //  3. Read the advice of the message when `void` is no escape.
-//  4. Validate malformed and well-formed specifiers.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the rule on a checked Program with authored options and returns its findings.
-// @evidence contracts/testing.md#independent-expectations The option documentation of typescript-eslint decides which declaration each specifier names.
+// @evidence contracts/testing.md#independent-expectations The option documentation of typescript-eslint decides which declaration each specifier names. A specifier of a file also finds a called member, as in version 0.41.2.
 // @evidence contracts/testing.md#distinguishing-cases Each listed declaration stands beside one of another name, place or type.
 // @evidence contracts/testing.md#execution-ownership Every row checks one text held in memory by the lint Go process.
 func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
@@ -60,10 +58,16 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
       []string{"b();"},
     },
     {
-      // A name before the call is that of the text, and the file that of the value.
+      // A specifier of a file also names the member that is called.
       `{"allowForKnownSafeCalls":[{"from":"file","name":["mine","other"],"path":"src/main.ts"},{"from":"lib","name":"near"}]}`,
-      "declare const mine: () => Promise<void>, near: () => Promise<void>; const api = { mine, other: mine }; mine(); near(); api.other();",
-      []string{"near();", "api.other();"},
+      "declare const mine: () => Promise<void>, near: () => Promise<void>; const api = { mine, other: mine, last: mine }; mine(); near(); api.other(); api['mine'](); api.last();",
+      []string{"near();", "api.last();"},
+    },
+    {
+      // It names a function behind an import too, by its own name and by the other.
+      `{"allowForKnownSafeCalls":[{"from":"file","name":["load","slow"]}]}`,
+      "declare namespace Outer { function load(): Promise<void>; function save(): Promise<void>; function send(): Promise<void>; } import quick = Outer.load; import slow = Outer.save; import last = Outer.send; quick(); slow(); last();",
+      []string{"last();"},
     },
     {
       `{}`,
@@ -95,17 +99,6 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
       if strings.Contains(finding.Message, "`void`") != escape {
         t.Errorf("%s advises %q", options, finding.Message)
       }
-    }
-  }
-
-  for options, valid := range map[string]bool{
-    `{"allowForKnownSafeCalls":[5]}`:                               false,
-    `{"allowForKnownSafeCalls":[{"from":"file","name":5}]}`:        false,
-    `{"allowForKnownSafeCalls":[{"from":"npm","name":"a"}]}`:       false,
-    `{"allowForKnownSafeCalls":["a",{"from":"lib","name":["b"]}]}`: true,
-  } {
-    if _, err := newRuleSnapshotEngine("typescript/no-floating-promises", json.RawMessage(options)); (err == nil) != valid {
-      t.Errorf("%s validates with %v", options, err)
     }
   }
 }

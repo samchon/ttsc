@@ -216,7 +216,7 @@ Options:
 
 - `"ts-check"?`, `"ts-expect-error"?`, `"ts-ignore"?`, `"ts-nocheck"?: boolean | "allow-with-description" | { descriptionFormat: string }`
 
-  Per-directive policy: `true` reports every use, `false` allows the directive, `"allow-with-description"` allows it with a long-enough description, and `{ descriptionFormat }` additionally requires the description to match the given regular expression in Go's RE2 syntax. Any other value and an invalid expression are configuration errors. Defaults: `"ts-check": false`, `"ts-expect-error": "allow-with-description"`, `"ts-ignore": true`, `"ts-nocheck": true`.
+  Per-directive policy: `true` reports every use, `false` allows the directive, `"allow-with-description"` allows it with a long-enough description, and `{ descriptionFormat }` additionally requires the description to match the given regular expression in Go's RE2 syntax. An invalid expression only asks for the description, and any other value keeps the default of the directive. Defaults: `"ts-check": false`, `"ts-expect-error": "allow-with-description"`, `"ts-ignore": true`, `"ts-nocheck": true`.
 
 Example:
 
@@ -690,10 +690,10 @@ Acceptable sinks are `await`, a callable rejection handler, assignment, the conf
 }
 ```
 
-- A name or a package between slashes, such as `"/^safe/i"`, is a regular expression in the RE2 syntax of Go. RE2 has no lookahead, lookbehind or backreference. An expression with one of them is a configuration error, as an invalid one is.
+- A name or a package between slashes, such as `"/^safe/i"`, is a regular expression in the RE2 syntax of Go. RE2 has no lookahead, lookbehind or backreference. An expression with one of them counts as a plain name, as an invalid one does.
 - A package has the `name` of the nearest `package.json` that holds one, not that of its folder. The name of a `declare module` block counts as well, and so does `semver` for `@types/semver`.
 - A specifier meets a union when it names each member. Write the names of the members into one `name` list.
-- `"from": "file"` without a `path` means the files of the project, without its packages.
+- `"from": "file"` without a `path` means every file below the project directory, also one of an installed package. It also names a called member, such as `run` in `api.run()`.
 
 Upstream compares only the name of a called function with a specifier from a file or a library. This rule compares the place too, as the upstream documentation describes. For a file without a `path`, upstream asks whether its path starts with the text of the current directory, so `/work/app-old` passes as a part of `/work/app`. This rule compares whole folder names.
 

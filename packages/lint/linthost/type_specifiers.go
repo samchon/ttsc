@@ -10,7 +10,6 @@ package linthost
 import (
   "encoding/json"
   "errors"
-  "fmt"
   "path/filepath"
   "regexp"
   "slices"
@@ -23,15 +22,22 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
+// typeOrValueSpecifier is a specifier as the options give it. One that says
+// nothing useful, such as a package without its name, matches nothing.
 type typeOrValueSpecifier struct {
-  // From is empty for a specifier that is a name alone.
-  From    string
-  Names   []specifierPattern
-  Path    *string
-  Package *specifierPattern
+  From    string           `json:"from"`
+  Names   specifierNames   `json:"name"`
+  Path    string           `json:"path"`
+  Package specifierPattern `json:"package"`
+  // anywhere marks a specifier that is a name alone.
+  anywhere bool
 }
 
+// specifierNames are the names that a specifier gives as one string or as a list.
+type specifierNames []specifierPattern
+
 // specifierPattern is a name, or a regular expression that a name has to match.
+// An empty name matches nothing, and an invalid expression is a name.
 type specifierPattern struct {
   text       string
   expression *regexp.Regexp
@@ -41,11 +47,11 @@ func (p specifierPattern) matches(name string) bool {
   if p.expression != nil {
     return p.expression.MatchString(name)
   }
-  return p.text == name
+  return p.text != "" && p.text == name
 }
 
 func (p *specifierPattern) UnmarshalJSON(data []byte) error {
-  if err := textOption(&p.text)(data); err != nil {
+  if err := json.Unmarshal(data, &p.text); err != nil {
     return err
   }
   literal := specifierPatternLiteral.FindStringSubmatch(p.text)
@@ -55,7 +61,7 @@ func (p *specifierPattern) UnmarshalJSON(data []byte) error {
   source, flags := literal[1], literal[2]
   for i, flag := range flags {
     if strings.ContainsRune(flags[:i], flag) || flag == 'v' && strings.Contains(flags, "u") {
-      return fmt.Errorf("a name or a valid regular expression: the flags of %q exclude each other", p.text)
+      return nil
     }
     switch flag {
     case 'i', 'm', 's':
@@ -64,76 +70,37 @@ func (p *specifierPattern) UnmarshalJSON(data []byte) error {
       source = `\A(?:` + source + ")"
     }
   }
-  expression, err := regexp.Compile(source)
-  if err != nil {
-    return fmt.Errorf("a name or a valid Go regular expression (RE2): %q: %w", p.text, err)
+  if expression, err := regexp.Compile(source); err == nil {
+    p.expression = expression
   }
-  p.expression = expression
   return nil
 }
 
 var specifierPatternLiteral = regexp.MustCompile(`^/(.+)/([dgimsuvy]*)$`)
 
-func (s *typeOrValueSpecifier) UnmarshalJSON(data []byte) error {
-  if data[0] == '"' {
-    s.Names = make([]specifierPattern, 1)
-    return s.Names[0].UnmarshalJSON(data)
-  }
-  if err := readRuleObject(data, map[string]func(json.RawMessage) error{
-    "from": textOption(&s.From),
-    "name": func(raw json.RawMessage) error {
-      if raw[0] == '"' {
-        s.Names = make([]specifierPattern, 1)
-        return s.Names[0].UnmarshalJSON(raw)
-      }
-      if err := json.Unmarshal(raw, &s.Names); err != nil {
-        return fmt.Errorf("a string or a list of strings: %w", err)
-      }
-      return nil
-    },
-    "path": func(raw json.RawMessage) error {
-      s.Path = new(string)
-      return textOption(s.Path)(raw)
-    },
-    "package": func(raw json.RawMessage) error {
-      s.Package = &specifierPattern{}
-      return s.Package.UnmarshalJSON(raw)
-    },
-  }); err != nil {
-    return fmt.Errorf("a type or value specifier: %w", err)
-  }
-  if s.From != "file" && s.From != "lib" && s.From != "package" {
-    return errors.New(`the "from" of a type or value specifier must be "file", "lib" or "package"`)
-  }
-  if len(s.Names) == 0 {
-    return errors.New(`the "name" of a type or value specifier must be a string or a list of strings`)
-  }
-  for i, name := range s.Names {
-    if slices.ContainsFunc(s.Names[:i], func(earlier specifierPattern) bool { return earlier.text == name.text }) {
-      return fmt.Errorf(`the "name" of a type or value specifier repeats %q`, name.text)
-    }
-  }
-  if s.Path != nil && s.From != "file" {
-    return errors.New(`only a type or value specifier with "from": "file" takes a "path"`)
-  }
-  if (s.Package != nil) != (s.From == "package") {
-    return errors.New(`a type or value specifier has a "package" with "from": "package", and only then`)
-  }
-  return nil
-}
-
-func specifierListOption(out *[]typeOrValueSpecifier) func(json.RawMessage) error {
-  return func(raw json.RawMessage) error {
-    var specifiers []typeOrValueSpecifier
-    if err := json.Unmarshal(raw, &specifiers); err != nil {
-      return fmt.Errorf("a list of type or value specifiers: %w", err)
-    }
-    if specifiers == nil {
-      return errors.New("a list of type or value specifiers")
-    }
-    *out = specifiers
+func (n *specifierNames) UnmarshalJSON(data []byte) error {
+  var name specifierPattern
+  if name.UnmarshalJSON(data) == nil {
+    *n = specifierNames{name}
     return nil
   }
+  return json.Unmarshal(data, (*[]specifierPattern)(n))
+}
+
+func (s *typeOrValueSpecifier) UnmarshalJSON(data []byte) error {
+  var name specifierPattern
+  if name.UnmarshalJSON(data) == nil {
+    s.Names, s.anywhere = specifierNames{name}, true
+    return nil
+  }
+  type members typeOrValueSpecifier
+  if err := json.Unmarshal(data, (*members)(s)); err != nil {
+    return err
+  }
+  if s.Names == nil {
+    return errors.New(`a type or value specifier has a "name"`)
+  }
+  return nil
 }
 
 func typeMatchesSomeSpecifier(ctx *Context, t *shimchecker.Type, specifiers []typeOrValueSpecifier) bool {
@@ -154,7 +121,8 @@ func typeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier typeOrVal
 // wholeTypeMatchesSpecifier compares the name and the place of t itself. A type
 // goes by the name of its alias, and a type that the compiler has built in, such
 // as `string`, by its own. The latter has no declaration and counts as one of the
-// library. A type that could not be resolved meets nothing.
+// library. The file of a type is that of the name it goes by. A type that could
+// not be resolved meets nothing.
 func wholeTypeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier typeOrValueSpecifier) bool {
   alias, symbol, intrinsic := t.Alias().Symbol(), t.Symbol(), ""
   switch flags := t.Flags(); {
@@ -170,30 +138,34 @@ func wholeTypeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier type
   if name == nil {
     name = symbol
   }
-  if place == nil {
-    place = alias
+  if place == nil || specifier.From == "file" {
+    place = name
   }
   if !(name != nil && specifier.names(shimast.SymbolNameOf(name)) || intrinsic != "" && specifier.names(intrinsic)) {
     return false
   }
-  return specifier.From == "" || symbolMatchesSource(ctx, place, specifier)
+  return specifier.anywhere || symbolMatchesSource(ctx, place, specifier)
 }
 
 // valueMatchesSomeSpecifier reports whether the text of callee, a name without
 // an object before it, meets one of specifiers. The package is that of its type.
 //
 // A file or a library is that of the declaration. Upstream compares the name
-// alone there, although its documentation asks for the place as well.
+// alone there, although its documentation asks for the place as well. A
+// specifier of a file also names the member that callee reads, and the
+// declaration behind an import of another name.
 func valueMatchesSomeSpecifier(ctx *Context, callee *shimast.Node, t *shimchecker.Type, specifiers []typeOrValueSpecifier) bool {
-  if callee.Kind != shimast.KindIdentifier {
-    return false
-  }
   name := identifierText(callee)
   return slices.ContainsFunc(specifiers, func(specifier typeOrValueSpecifier) bool {
-    if !specifier.names(name) {
+    if specifier.From == "file" && !specifier.anywhere {
+      symbol := calledSymbol(ctx, callee)
+      return symbol != nil && (specifier.names(name) || specifier.names(shimast.SymbolNameOf(symbol))) &&
+        symbolMatchesSource(ctx, symbol, specifier)
+    }
+    if name == "" || !specifier.names(name) {
       return false
     }
-    if specifier.From == "" {
+    if specifier.anywhere {
       return true
     }
     if specifier.From == "package" {
@@ -203,12 +175,29 @@ func valueMatchesSomeSpecifier(ctx *Context, callee *shimast.Node, t *shimchecke
       }
       return symbolMatchesSource(ctx, place, specifier)
     }
-    symbol := ctx.Checker.GetSymbolAtLocation(callee)
-    if symbol != nil && shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
-      symbol = ctx.Checker.GetAliasedSymbol(symbol)
-    }
+    symbol := calledSymbol(ctx, callee)
     return symbol != nil && symbolMatchesSource(ctx, symbol, specifier)
   })
+}
+
+// calledSymbol returns the declaration that callee names, behind its imports, or
+// nil. callee is a name, or a member with a key that its text tells.
+func calledSymbol(ctx *Context, callee *shimast.Node) *shimast.Symbol {
+  var symbol *shimast.Symbol
+  switch callee.Kind {
+  case shimast.KindIdentifier:
+    symbol = ctx.Checker.GetSymbolAtLocation(callee)
+  case shimast.KindPropertyAccessExpression:
+    symbol = ctx.Checker.GetSymbolAtLocation(callee.Name())
+  case shimast.KindElementAccessExpression:
+    if member, _ := referenceMemberParts(callee); member.staticKey != nil {
+      symbol = ctx.Checker.GetPropertyOfType(ctx.Checker.GetTypeAtLocation(member.object), *member.staticKey)
+    }
+  }
+  if symbol != nil && shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
+    symbol = ctx.Checker.GetAliasedSymbol(symbol)
+  }
+  return symbol
 }
 
 func (s typeOrValueSpecifier) names(name string) bool {
@@ -226,25 +215,30 @@ func symbolMatchesSource(ctx *Context, symbol *shimast.Symbol, specifier typeOrV
   case "lib":
     return len(declarations) == 0 || ctx.Checker.IsLibSymbolForHoverVerbosity(symbol)
   case "file":
+    return len(declarations) != 0 && !ctx.Checker.IsLibSymbolForHoverVerbosity(symbol) &&
+      slices.ContainsFunc(declarations, func(declaration *shimast.Node) bool {
+        return declaredInFile(ctx, shimast.GetSourceFileOfNode(declaration), specifier.Path)
+      })
+  case "package":
+    if specifier.Package.text == "" {
+      return false
+    }
     return slices.ContainsFunc(declarations, func(declaration *shimast.Node) bool {
-      return declaredInFile(ctx, shimast.GetSourceFileOfNode(declaration), specifier.Path)
-    })
+      return declaredInModule(declaration, specifier.Package) ||
+        packageMatches(ctx.packageOf(shimast.GetSourceFileOfNode(declaration)), specifier.Package)
+    }) || symbol != nil && exportedFromModule(ctx, symbol, specifier.Package)
   }
-  return slices.ContainsFunc(declarations, func(declaration *shimast.Node) bool {
-    return declaredInModule(declaration, *specifier.Package) ||
-      packageMatches(ctx.packageOf(shimast.GetSourceFileOfNode(declaration)), *specifier.Package)
-  }) || symbol != nil && exportedFromModule(ctx, symbol, *specifier.Package)
+  return false
 }
 
 // declaredInFile reports whether file is the one at path. Without a path, it is
-// any below the current directory that belongs neither to a package nor to a
-// library.
-func declaredInFile(ctx *Context, file *shimast.SourceFile, path *string) bool {
+// any below the current directory, also one of an installed package.
+func declaredInFile(ctx *Context, file *shimast.SourceFile, path string) bool {
   name, isCaseSensitive := string(file.FileName()), ctx.modules.isCaseSensitive()
-  if path != nil {
-    return declarationPathMatches(ctx.CurrentDirectory, name, *path, isCaseSensitive)
+  if path != "" {
+    return declarationPathMatches(ctx.CurrentDirectory, name, path, isCaseSensitive)
   }
-  return pathidentity.Inside(ctx.CurrentDirectory, name, isCaseSensitive) && !ctx.modules.isLibrary(file) && !ctx.packageOf(file).External
+  return ctx.CurrentDirectory == "" || pathidentity.Inside(ctx.CurrentDirectory, name, isCaseSensitive)
 }
 
 func declarationPathMatches(currentDirectory, declarationFile, configuredPath string, isCaseSensitive bool) bool {

@@ -25,8 +25,8 @@ export interface ITtscLintFileTypeOrValueSpecifier {
   /**
    * Restrict the declaration file by path. Relative paths are resolved from the
    * rule's current directory; absolute paths are also accepted. Without it,
-   * every file below that directory counts, except those of a library or of a
-   * package.
+   * every file below that directory counts, also one of an installed package,
+   * except those of a library.
    */
   path?: string;
 }
@@ -190,10 +190,10 @@ export interface ITtscLintTypeScriptNoFloatingPromisesRuleOptions {
  *   description of at least `minimumDescriptionLength` characters.
  * - `{ descriptionFormat }` — a nonempty pattern also requires a minimum-length
  *   description matching Go's RE2 `regexp` syntax, for example `"^: TS\\d+
- *   because .+$"`. An empty pattern allows the directive, and an invalid one is
- *   a configuration error.
+ *   because .+$"`. An empty pattern allows the directive; an invalid nonempty
+ *   pattern retains the length gate without a regex match gate.
  *
- * @evidence contracts/common.md#principled-implementation Boolean, description-required and regex-object alternatives separate rejection, allowance and text gates; an empty pattern allows the directive, and an invalid one is refused.
+ * @evidence contracts/common.md#principled-implementation Boolean, description-required and regex-object alternatives separate rejection, allowance and text gates; empty and invalid regex policies are documented rather than treated as enforceable patterns.
  * @evidence contracts/common.md#clear-and-simple-design One union carries each directive's policy while the containing options object owns the shared minimum length.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The regex form states Go RE2 semantics explicitly rather than claiming unsupported JavaScript regex behavior.
  * @evidence contracts/common.md#meaningful-documentation The native list explains every alternative and gives an anchored description-format example; the regex member explains raw leading whitespace.

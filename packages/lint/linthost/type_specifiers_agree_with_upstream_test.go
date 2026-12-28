@@ -9,25 +9,25 @@ import (
 
 // TestTypeSpecifiersAgreeWithUpstream verifies that every rule with specifiers
 // finds a type by the name, the pattern and the place that typescript-eslint
-// finds it by, and refuses a specifier that names nothing.
+// finds it by, and goes on where a specifier is malformed.
 //
 // A string between slashes used to be a name that no type has, and a package was
 // the folder it is installed in, so the option did nothing without a word.
 //
 //  1. Give one value a type of the project, of an alias or a nested folder of a
 //     package, of DefinitelyTyped, of a `declare module` block or of the library.
-//  2. Discard the value and spread it, and run the rule of each with one specifier.
+//  2. Discard the value, and run the rule with one specifier.
 //  3. Require silence exactly where the specifier names the type.
-//  4. Require an error for each malformed specifier.
+//  4. Write the name of the type into malformed specifiers, and require that one
+//     without a use matches nothing.
 //
-// @evidence contracts/testing.md#behavioral-verification The production cycle runs both rules over a loaded Program with each specifier, and their findings are counted.
-// @evidence contracts/testing.md#independent-expectations The rows follow the specifier tests of typescript-eslint 8.77.0 and the rules of Node.js for package names.
+// @evidence contracts/testing.md#behavioral-verification The production cycle runs the rule over a loaded Program with each specifier, and its findings are counted.
+// @evidence contracts/testing.md#independent-expectations The rows follow the specifier tests of typescript-eslint 8.77.0 and the rules of Node.js for package names. A file of an installed package and a malformed specifier have the answers of version 0.41.2.
 // @evidence contracts/testing.md#distinguishing-cases Each name, flag, package and place that matches stands beside one that differs in that part alone.
 // @evidence contracts/testing.md#execution-ownership Every row checks a project that exists in memory, in the lint Go process.
 func TestTypeSpecifiersAgreeWithUpstream(t *testing.T) {
   rules := map[string]string{
     "typescript/no-floating-promises": "allowForKnownSafePromises",
-    "typescript/no-misused-spread":    "allow",
   }
   files := map[string]string{
     "tsconfig.json": `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"types":[]},"files":["src/main.ts","src/ambient.d.ts"]}`,
@@ -78,7 +78,10 @@ interface Local extends Promise<void> {}
     {"Packaged", inPackage(`"Packaged"`, `"/index/"`), false},
     {"Packaged", inPackage(`"Packaged"`, `"alias"`), false},
     {"Packaged", inPackage(`"Other"`, `"@scope/real"`), false},
-    {"Packaged", `{"from":"file","name":"Packaged"}`, false},
+    // An installed package lies below the project too.
+    {"Packaged", `{"from":"file","name":"Packaged"}`, true},
+    {"Packaged", `{"from":"file","name":"Packaged","path":"node_modules/alias/index.d.ts"}`, true},
+    {"Packaged", `{"from":"file","name":"Packaged","path":"src/main.ts"}`, false},
     {"Nested", inPackage(`"Nested"`, `"@scope/real"`), true},
     {"Nested", inPackage(`"Nested"`, `"@scope/real/nested"`), true},
     {"Nested", inPackage(`"Nested"`, `"project"`), false},
@@ -100,6 +103,26 @@ interface Local extends Promise<void> {}
     {"Promise<void>", `{"from":"lib","name":"/^Prom/"}`, true},
     {"Promise<void>", `{"from":"file","name":"Promise"}`, false},
     {"Promise<void>", inPackage(`"Promise"`, `"typescript"`), false},
+
+    // An expression that is none stands for itself.
+    {"Mine", `"/(Mine/"`, false},
+    {"Mine", `"/Mine/uv"`, false},
+    {"Mine", `"/Mine/gg"`, false},
+    {"Packaged", inPackage(`"Packaged"`, `"/[@scope/"`), false},
+    // A part that says nothing matches nothing, and one that is unknown, of
+    // another place or repeated changes nothing.
+    {"Mine", `null`, false},
+    {"Mine", `{"from":"file","name":[]}`, false},
+    {"Mine", `{"from":"npm","name":"Mine"}`, false},
+    {"Mine", `{"name":"Mine"}`, false},
+    {"Packaged", `{"from":"package","name":"Packaged"}`, false},
+    {"Mine", `{"from":"file","name":"Mine","kind":"type"}`, true},
+    {"Mine", `{"from":"file","name":["Mine",null,"Mine"]}`, true},
+    {"Promise<void>", `{"from":"lib","name":"Promise","package":"b","path":"a.ts"}`, true},
+    // A specifier of another kind leaves the rule with its defaults.
+    {"Mine", `"Mine",5`, false},
+    {"Mine", `"Mine",{"from":"file"}`, false},
+    {"Mine", `"Mine",{"from":"file","name":["Mine",5]}`, false},
   } {
     project := maps.Clone(files)
     project["src/main.ts"] = `import type { Own } from "ambient";
@@ -109,7 +132,6 @@ import type { Typed } from "@scope/typed";
 interface Mine extends Promise<void> {}
 declare const value: ` + row.subject + `;
 value;
-({ ...value });
 `
     want := 1
     if row.matches {
@@ -129,24 +151,6 @@ value;
         t.Errorf("%s with %s reports %d times on %s, want %d", rule, row.specifier, len(findings), row.subject, want)
       }
       program.close()
-    }
-  }
-
-  for rule, option := range rules {
-    for _, specifier := range []string{
-      `"/(/"`, `"/a/uv"`, `"/a/gg"`, `5`, `null`,
-      `{"from":"package","name":"A"}`,
-      inPackage(`"A"`, `"/[/"`),
-      `{"from":"lib","name":"A","package":"b"}`,
-      `{"from":"lib","name":"A","path":"a.ts"}`,
-      `{"from":"file","name":[]}`,
-      `{"from":"file","name":["A","A"]}`,
-      `{"from":"file","name":["A",null]}`,
-      `{"from":"file","name":"A","kind":"type"}`,
-    } {
-      if _, err := newRuleSnapshotEngine(rule, json.RawMessage(`{"`+option+`":[`+specifier+`]}`)); err == nil {
-        t.Errorf("%s must refuse the specifier %s", rule, specifier)
-      }
     }
   }
 }
