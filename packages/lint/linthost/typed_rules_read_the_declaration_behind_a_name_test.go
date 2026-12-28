@@ -95,6 +95,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-for-in-array", source: "declare const arr: number[];\nfor (const key in arr) { key; }", lines: []int{2}},
     {rule: "no-for-in-array", source: "declare const record: { value: number };\nfor (const key in record) { key; }"},
     {rule: "no-for-in-array", source: "declare const a: string[] | undefined, b: string[] & { c: 1 };\nfor (const k in a) {}\nfor (const k in b) {}\nfunction f<T extends string[]>(c: T) { for (const k in c) {} }", lines: []int{2, 3, 4}},
+    // Every list with numeric keys and a `length` yields its keys as strings.
+    {rule: "no-for-in-array", source: "declare const a: Uint8Array | null, b: RegExpMatchArray, c: string;\nfor (const k in a) {}\nfor (const k in b) {}\nfor (const k in c) {}\nfunction f() { for (const k in arguments) {} }", lines: []int{2, 3, 4, 5}},
+    {rule: "no-for-in-array", source: "declare const a: { [k: number]: 1 }, b: { [k: number]: 1; length: string }, c: { length: number }, d: Map<1, 1>;\nfor (const k in a) {} for (const k in b) {} for (const k in c) {} for (const k in d) {}"},
     {rule: "no-for-in-array", source: "declare const a: string[] | { b: 1 }, c: undefined, d: any;\nfor (const k in a) {} for (const k in c) {} for (const k in d) {}\nfunction f<T>(e: T) { for (const k in e) {} }"},
     {rule: "no-meaningless-void-operator", source: "function fn(): void {}\nvoid fn();", lines: []int{2}},
     {rule: "no-meaningless-void-operator", source: "function fn(): number { return 1; }\nvoid fn();"},
@@ -255,6 +258,12 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unnecessary-boolean-literal-compare", source: "function f<T extends boolean>(t: T) { return t === true; }", lines: []int{1}},
     {rule: "no-unnecessary-boolean-literal-compare", source: "declare const b: boolean | undefined;\nb === true;"},
     {rule: "prefer-includes", source: "declare const id: string & { brand: 1 };\nid.indexOf('a') !== -1;\nfunction f<T extends string[]>(t: T) { return t.indexOf('a') < 0; }", lines: []int{2, 3}},
+    // Another type with a matching pair of methods takes the same advice.
+    {rule: "prefer-includes", source: "declare const a: Uint8Array, b: RegExpMatchArray, c: { indexOf(x: 1, y?: 2): number; includes(x: 1, y?: 2): boolean };\na.indexOf(1) !== -1;\nb.indexOf('a') < 0;\nc.indexOf(1) >= 0;\nconst none = -1; b.indexOf('a', 1) === none;", lines: []int{2, 3, 4, 5}},
+    {rule: "prefer-includes", source: "declare const a: { indexOf(x: 1, y?: 2): number; includes(x: 1): boolean }, b: { indexOf(x: 1): number; includes: boolean };\na.indexOf(1) !== -1; b.indexOf(1) !== -1;"},
+    // A test of one fixed text asks a string for it.
+    {rule: "prefer-includes", source: "declare const s: string;\n/ab/.test(s);\n/a\\.b/u.test(s);\nconst p = new RegExp('ab'); p.test(s);", lines: []int{2, 3, 4}, texts: []string{"/ab/.test(s)", "/a\\.b/u.test(s)", "p.test(s)"}},
+    {rule: "prefer-includes", source: "declare const s: string, x: any, l: string[], t: { test(s: string): 1 };\n/ab/i.test(s); /ab/g.test(s); /ab/y.test(s); /a[rz]/.test(s); /a|b/.test(s); /^ab/.test(s); /ab/.test(x); /ab/.exec(s); t.test(s);\nfunction f(RegExp: any) { return new RegExp('a').test(s); }"},
     {rule: "prefer-includes", source: "declare const a: { indexOf(x: 1): number }, b: string[] | undefined;\na.indexOf(1) !== -1; b?.indexOf('a') !== -1;\nfunction f<T extends { indexOf(x: 1): number }>(t: T) { return t.indexOf(1) < 0; }"},
     {rule: "prefer-regexp-exec", source: "function f<T extends string>(t: T) { return t.match(/a/); }", lines: []int{1}},
     // The page of the rule states these two readings of the types, which upstream

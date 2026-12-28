@@ -391,8 +391,9 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-floating-promises"?: TtscLintRuleOptionsSetting<ITtscLintTypeScriptNoFloatingPromisesRuleOptions>;
 
   /**
-   * Reject `for (const k in arr)` where `arr` is statically typed as an array
-   * or tuple.
+   * Reject `for (const k in arr)` where `arr` is statically typed as an array,
+   * a tuple or another list with numeric keys and a `length`, such as a typed
+   * array, `arguments` or a string.
    *
    * Type-aware via the Checker. `for...in` iterates enumerable property names
    * (yielded as strings, including any inherited or custom-added members), not
@@ -958,13 +959,16 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Prefer `array.includes(x)` over `array.indexOf(x) !== -1` (and the matching
-   * `=== -1`, `>= 0`, `< 0`, `> -1` shapes).
+   * `=== -1`, `>= 0`, `< 0`, `> -1` shapes), and `text.includes("abc")` over
+   * `/abc/.test(text)`.
    *
-   * Type-aware via the Checker. Fires only when the receiver of `indexOf` is
-   * provably an array, tuple, or string, and only when the `lib` of the project
-   * declares `includes` for it. The `includes`-style call states the intent
-   * directly and avoids the sentinel-vs-position confusion that comes with
-   * comparing an `indexOf` return value against `-1`.
+   * Type-aware via the Checker. Fires only when the receiver of `indexOf` has
+   * an `includes` with the same parameters under the `lib` of the project, as
+   * arrays, tuples, typed arrays and strings do. A test is reported when its
+   * pattern is one fixed text without the flags `i`, `g` and `y`, and its
+   * argument is a string. The `includes`-style call states the intent directly
+   * and avoids the sentinel-vs-position confusion that comes with comparing an
+   * `indexOf` return value against `-1`.
    *
    * @reference https://typescript-eslint.io/rules/prefer-includes
    */

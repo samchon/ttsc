@@ -34,7 +34,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-explicit-any`](#rule-typescript-no-explicit-any): Reject `any` type annotations.
 - [`typescript/no-extra-non-null-assertion`](#rule-typescript-no-extra-non-null-assertion): Reject the repeated assertions `x!!` and `x!?.y`.
 - [`typescript/no-floating-promises`](#rule-typescript-no-floating-promises): Reject discarded built-in Promises, invalid rejection-handler chains, and Promise-bearing arrays.
-- [`typescript/no-for-in-array`](#rule-typescript-no-for-in-array): Reject `for (const k in arr)` where `arr` is statically typed as an array or tuple.
+- [`typescript/no-for-in-array`](#rule-typescript-no-for-in-array): Reject `for (const k in arr)` where `arr` is an array, a tuple or another list with numeric keys and a `length`, such as a typed array or a string.
 - [`typescript/no-import-type-side-effects`](#rule-typescript-no-import-type-side-effects): Hoist inline `type` modifiers on individual imports into a single top-level `import type {}`.
 - [`typescript/no-inferrable-types`](#rule-typescript-no-inferrable-types): Reject explicit type annotations that TypeScript can already infer from the initializer.
 - [`typescript/no-invalid-void-type`](#rule-typescript-no-invalid-void-type): Reject `void` used as anything other than a return type or a type argument.
@@ -697,7 +697,7 @@ getPromise();
 
 ### `typescript/no-for-in-array`
 
-Reject `for (const k in arr)` where `arr` is statically typed as an array or tuple.
+Reject `for (const k in arr)` where `arr` is statically typed as an array, a tuple or another list with numeric keys and a `length`, such as a typed array, `arguments` or a string.
 
 Type-aware via the Checker. `for...in` iterates enumerable property names (yielded as strings, including any inherited or custom-added members).
 
@@ -1598,9 +1598,11 @@ interface F {
 
 ### `typescript/prefer-includes`
 
-Prefer `array.includes(x)` over `array.indexOf(x) !== -1` (and the matching `=== -1`, `>= 0`, `< 0`, `> -1` shapes).
+Prefer `array.includes(x)` over `array.indexOf(x) !== -1` (and the matching `=== -1`, `>= 0`, `< 0`, `> -1` shapes), and `text.includes("abc")` over `/abc/.test(text)`.
 
-Type-aware via the Checker. Fires only when the receiver of `indexOf` is provably an array, tuple, or string, and only when the `lib` of the project declares `includes` for it.
+Type-aware via the Checker. Fires only when the receiver of `indexOf` has an `includes` with the same parameters under the `lib` of the project, as arrays, tuples, typed arrays and strings do.
+
+A test is reported when its pattern is one fixed text without the flags `i`, `g` and `y`, and its argument is a string.
 
 The `includes`-style call states the intent directly and avoids the sentinel-vs-position confusion that comes with comparing an `indexOf` return value against `-1`.
 

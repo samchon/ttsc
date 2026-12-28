@@ -168,5 +168,12 @@
       "no-unnecessary-template-expression on",
       "restrict-template-expressions on"
     ]
+  },
+  {
+    "issue": 3708,
+    "tests": [
+      "packages/lint/linthost/typed_rules_read_the_declaration_behind_a_name_test.go"
+    ],
+    "failures": ["no-for-in-array on", "prefer-includes on"]
   }
 ]
