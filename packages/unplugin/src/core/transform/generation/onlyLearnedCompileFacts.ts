@@ -1,13 +1,13 @@
 import type { TtscGenerationProofFailures } from "./TtscGenerationProofFailures";
+import { proofFailureKindsThatSay } from "./proofFailureKindsThatSay";
 
-/** Failures that say an attempt learned a fact of its compile too late to use. */
-const LEARNED_FACTS = new Set([
-  // A plugin-reported dependency path first named by this compile's envelope,
-  // which had no witness read before it (samchon/ttsc#1541).
-  "dependency-unwitnessed",
-  // Effective suffix/output settings reported after provisional root discovery.
-  "membership-policy-learned",
-]);
+/**
+ * Failures that say an attempt learned a fact of its compile too late to use: a
+ * dependency that this compile's envelope named first, which had no witness
+ * read before it (samchon/ttsc#1541), and the suffix and output settings that
+ * the compiler reported after the provisional discovery of the roots.
+ */
+const LEARNED_FACTS = proofFailureKindsThatSay("learned");
 
 /**
  * Whether the retained, lossless failure aggregate names only facts learned

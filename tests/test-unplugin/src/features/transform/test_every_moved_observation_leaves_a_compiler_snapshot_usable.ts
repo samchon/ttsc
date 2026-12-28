@@ -3,6 +3,7 @@ import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
+import type { TtscGenerationProofFailure } from "../../../../../packages/unplugin/src/core/transform/generation/TtscGenerationProofFailure";
 import { compilerSnapshotFailureClassifier } from "../../../../../packages/unplugin/src/core/transform/generation/compilerSnapshotFailureClassifier";
 import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/validation/captureExternalInputSnapshot";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
@@ -29,6 +30,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
 export function test_every_moved_observation_leaves_a_compiler_snapshot_usable(): void {
   type Observation = ITtscCompilerTransformation.IInputObservation;
   type Native = NonNullable<Observation["nativePredicates"]>[number];
+  type Kind = TtscGenerationProofFailure["kind"];
   const root = TestProject.physicalPath(
     TestProject.createProject({ "outside/input.ts": "export {};\n" }),
   );
@@ -47,7 +49,7 @@ export function test_every_moved_observation_leaves_a_compiler_snapshot_usable()
       },
     ],
   });
-  const moved: [string, Observation, string][] = [
+  const moved: [string, Observation, Kind][] = [
     [file, native("file", file), "graph-native-file-changed"],
     [folder, native("directory", folder), "graph-native-directory-changed"],
     [file, native("entry", file), "graph-native-entry-changed"],
@@ -87,7 +89,7 @@ export function test_every_moved_observation_leaves_a_compiler_snapshot_usable()
       assert.equal(judge({ domain: "external", kind, path: foreign }), false);
       for (const unknown of ["graph-proof-missing", "graph-owner-changed"])
         assert.equal(
-          judge({ domain: "external", kind: unknown, path: input }),
+          judge({ domain: "external", kind: unknown as Kind, path: input }),
           false,
           unknown,
         );

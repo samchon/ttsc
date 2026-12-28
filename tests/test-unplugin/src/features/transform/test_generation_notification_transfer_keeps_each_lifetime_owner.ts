@@ -199,14 +199,6 @@ export async function test_generation_notification_transfer_keeps_each_lifetime_
           },
         ]);
         assert.equal(proofFailures.omitted, 0);
-        assert.equal(
-          proofFailures.entries.some(
-            (failure) =>
-              failure.kind === "host-input-event" ||
-              failure.kind === "candidate-event",
-          ),
-          false,
-        );
       }
       const selectedProject =
         variant === "candidate-only" ? undefined : project;

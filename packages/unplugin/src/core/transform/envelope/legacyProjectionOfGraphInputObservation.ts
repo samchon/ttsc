@@ -12,7 +12,7 @@ import { InputStateHash } from "../inputs/InputStateHash";
  * does not establish generic path absence. Rich predicates must still be
  * replayed.
  *
- * @evidence contracts/common.md#principled-implementation Branch order matches inputObservationFS.proof in the Go producer so paired rich/legacy records can be checked for producer consistency; null projection is lossy and cannot replace exact predicate replay.
+ * @evidence contracts/common.md#principled-implementation Branch order matches inputledger.Observation.Legacy in the Go producer so paired rich/legacy records can be checked for producer consistency; null projection is lossy and cannot replace exact predicate replay.
  * @evidence contracts/common.md#clear-and-simple-design This pure adapter owns only producer encoding; normalization, cross-predicate compatibility and live filesystem comparison remain separate operations.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The directory marker is the supported legacy encoding and missing content/realpath stays an explicit failure; the adapter does not invent a content digest from a positive file predicate.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain successful projections, incomplete file proof and the negative-predicate null limitation, with separate acknowledgment tags following the documentation skill.
