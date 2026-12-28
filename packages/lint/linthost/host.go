@@ -30,6 +30,7 @@ import (
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/compilerproject"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
   "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
@@ -165,7 +166,8 @@ type loadProgramOptions struct {
   // parse/check/emit.
   singleThreaded bool
   // checkers mirrors `tsgo --checkers`: type-checker pool size. Zero leaves
-  // TypeScript-Go's default; ignored when singleThreaded is set.
+  // TypeScript-Go's default; ignored when singleThreaded is set. Type-aware
+  // rules use their own checker, so the pool serves the Program's diagnostics.
   checkers int
   // tsgoArgs carries tsgo CLI flags the `ttsc` launcher forwarded (`--strict`,
   // `--target es2020`, …). They are parsed through TypeScript-Go's own
@@ -213,9 +215,7 @@ type loadProgramOptions struct {
 // Mirrors the canonical bootstrap pattern documented in
 // website/src/content/docs/development/concepts/tsgo.mdx. Launcher argv keeps its
 // own cwd; nil inherits that transport and an empty array suppresses it.
-// The forceEmit, forceNoEmit and outDir overrides are merged into the parsed config
-// before the program is created so `--noEmit` and friends behave like
-// they do in `ttsc check`.
+// compilerproject decides which options win, as it does for `ttsc check`.
 func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error) {
   resolved := tsconfigPath
   if !filepath.IsAbs(resolved) {
@@ -264,54 +264,30 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if len(arguments.diagnostics) > 0 {
     return nil, arguments.diagnostics, nil
   }
-  argumentDir := arguments.directory
-  commandLine := arguments.commandLine
-
-  // The options the command line spelled out go beside the merged ones, as
-  // TypeScript-Go's own command line passes them, so a forwarded reset such as
-  // `--declarationDir null` overrides the config instead of vanishing.
-  cliOptions := commandLine.CompilerOptions()
-  if cliOptions == nil {
-    cliOptions = &shimcore.CompilerOptions{}
+  semanticConfig, err := compilerproject.SemanticConfig(options.semanticConfigPath)
+  if err != nil {
+    return nil, nil, fmt.Errorf("linthost: semantic config path must be absolute: %w", err)
+  }
+  settings := compilerproject.Settings{
+    CommandLine:    arguments.commandLine,
+    SemanticConfig: semanticConfig,
+    ForceNoEmit:    options.forceNoEmit,
+    ForceEmit:      options.forceEmit,
+    SingleThreaded: options.singleThreaded,
+    Checkers:       options.checkers,
+  }
+  if options.outDir != "" {
+    settings.OutDir = shimtspath.ToRootedDirectoryPath(options.outDir, cwdDir)
   }
   var editorConfig, editorModules *editorDocuments
   configFS := fs
   if options.recordEditorDocuments {
     configFS, editorConfig = recordEditorDocuments(fs, true)
   }
-  parsed, parseDiags := tsoptions.GetParsedCommandLineOfConfigFile(
-    configFile,
-    cliOptions,
-    tsoptions.CommandLineRawOptions(commandLine),
-    tsoptions.NewParseConfigHost(configFS, argumentDir),
-    nil,
-  )
+  parsed, findings := compilerproject.Parse(configFS, configFile, settings)
   if parsed == nil {
-    // The config cannot be read, and the diagnostics say so.
-    return nil, parseDiags, nil
+    return nil, findings, nil
   }
-  // They include the errors of the parsed command line.
-  parseDiags = append(parseDiags, parsed.GetConfigFileParsingDiagnostics()...)
-  if len(parseDiags) > 0 {
-    return nil, parseDiags, nil
-  }
-  parsed, semanticDiags, err := parseSemanticConfig(parsed, options.semanticConfigPath, commandLine, configFS)
-  if err != nil {
-    return nil, nil, err
-  }
-  if len(semanticDiags) > 0 {
-    return nil, semanticDiags, nil
-  }
-  if options.forceNoEmit {
-    forceNoEmit(parsed)
-  }
-  if options.forceEmit {
-    forceEmit(parsed)
-  }
-  if options.outDir != "" {
-    overrideOutDir(cwdDir, parsed, options.outDir)
-  }
-  applyThreading(parsed, options.singleThreaded, options.checkers)
   if options.configOnly {
     return &program{cwd: cwd, parsed: parsed}, nil, nil
   }
@@ -409,47 +385,6 @@ func (p *lintProcess) shareParsedFiles(cache *shimcompiler.ParsedFileCache, host
     return host
   }
   return shimcompiler.ShareParsedFiles(cache, host)
-}
-
-// parseSemanticConfig makes the user-authored config the parsed project when
-// a generated wrapper extends it from a scratch directory. TypeScript-Go
-// anchors resolution, automatic type discovery and the Program's current
-// directory at the directory of the config file it parsed, so the wrapper must
-// not become the project. The wrapper's merged options, which already carry the
-// user config's own options, the overlay and the command line, take
-// command-line precedence over a fresh parse of the user config; the command
-// line's raw options keep its resets.
-func parseSemanticConfig(wrapper *tsoptions.ParsedCommandLine, semanticConfigPath string, commandLine *tsoptions.ParsedCommandLine, fs vfs.FS) (*tsoptions.ParsedCommandLine, []*shimast.Diagnostic, error) {
-  configured := strings.TrimSpace(semanticConfigPath)
-  if configured == "" {
-    return wrapper, nil, nil
-  }
-  if !filepath.IsAbs(configured) {
-    return nil, nil, fmt.Errorf("linthost: semantic config path must be absolute: %s", configured)
-  }
-  semanticConfig, ok := shimtspath.TryRootedFilePathFromAbsolute(configured)
-  if !ok {
-    return nil, nil, fmt.Errorf("linthost: semantic config path cannot be rooted: %s", configured)
-  }
-  wrapperConfig := wrapper.CompilerOptions().ConfigFilePath
-  if shimtspath.CompareFilePaths(vfs.CaseSensitivityOf(fs), wrapperConfig, semanticConfig) == 0 {
-    return wrapper, nil, nil
-  }
-  parsed, diagnostics := tsoptions.GetParsedCommandLineOfConfigFile(
-    semanticConfig,
-    wrapper.CompilerOptions().Clone(),
-    tsoptions.CommandLineRawOptions(commandLine),
-    tsoptions.NewParseConfigHost(fs, shimtspath.FileDirectory(semanticConfig)),
-    nil,
-  )
-  if parsed == nil {
-    return nil, diagnostics, nil
-  }
-  diagnostics = append(diagnostics, parsed.GetConfigFileParsingDiagnostics()...)
-  if len(diagnostics) > 0 {
-    return nil, diagnostics, nil
-  }
-  return parsed, nil, nil
 }
 
 func normalizeProjectIdentity(
@@ -1534,64 +1469,6 @@ func (p *program) findSourceFile(target string) *shimast.SourceFile {
     return matched[0]
   }
   return nil
-}
-
-// forceEmit clears the NoEmit and EmitDeclarationOnly flags so the
-// program emits JavaScript even when the tsconfig says otherwise.
-func forceEmit(parsed *tsoptions.ParsedCommandLine) {
-  options := parsed.ParsedConfig.CompilerOptions
-  options.NoEmit = shimcore.TSFalse
-  options.EmitDeclarationOnly = shimcore.TSFalse
-}
-
-// forceNoEmit sets the NoEmit flag regardless of what the tsconfig
-// specifies. Used by fix and check subcommands that must not write output
-// files as a side effect of type-checking.
-func forceNoEmit(parsed *tsoptions.ParsedCommandLine) {
-  parsed.ParsedConfig.CompilerOptions.NoEmit = shimcore.TSTrue
-}
-
-// parseTsgoArgs runs forwarded tsgo CLI flags through TypeScript-Go's own
-// command-line parser, yielding the parsed command line whose options
-// loadProgram merges over the tsconfig — so a flag like `ttsc --strict` reaches
-// the in-process lint program even though @ttsc/lint never shells out to
-// `tsgo`. Returns nil when there are no forwarded flags.
-func parseTsgoArgs(args []string, fs vfs.FS, cwd shimtspath.RootedDirectoryPath) (*tsoptions.ParsedCommandLine, []*shimast.Diagnostic) {
-  if len(args) == 0 {
-    return nil, nil
-  }
-  cli := tsoptions.ParseCommandLineAt(args, fs, cwd)
-  if len(cli.Errors) > 0 {
-    return nil, cli.Errors
-  }
-  return cli, nil
-}
-
-// applyThreading forwards the --singleThreaded / --checkers knobs onto the
-// parsed compiler options. ttsc mirrors tsgo here: the values land in
-// CompilerOptions, and both Program.SingleThreaded() and the checker pool read
-// them from there. SingleThreaded wins over Checkers, matching the pool.
-//
-// Type-aware lint rules use their own standalone checker, so this pool size is
-// preserved for the Program's semantic diagnostics. `--singleThreaded` still
-// takes full effect across the Program and the serial type-aware lint walk.
-func applyThreading(parsed *tsoptions.ParsedCommandLine, singleThreaded bool, checkers int) {
-  options := parsed.ParsedConfig.CompilerOptions
-  if singleThreaded {
-    options.SingleThreaded = shimcore.TSTrue
-  }
-  if checkers > 0 {
-    n := checkers
-    options.Checkers = &n
-  }
-}
-
-// overrideOutDir replaces the parsed config's OutDir with outDir, which the
-// caller has checked is nonempty. Relative values resolve against cwd, and
-// absolute values keep their location. The compiler stores the result as a
-// rooted directory, which expresses the forward-slash form tsgo expects.
-func overrideOutDir(cwd shimtspath.RootedDirectoryPath, parsed *tsoptions.ParsedCommandLine, outDir string) {
-  parsed.ParsedConfig.CompilerOptions.OutDir = shimtspath.ToRootedDirectoryPath(outDir, cwd)
 }
 
 // projectEvaluation describes the project rules of one package in this cycle.

@@ -88,7 +88,7 @@ func TestLoadProgramRestoresTheConfigOwnerOfAGeneratedWrapper(t *testing.T) {
   if refused != nil {
     defer refused.close()
   }
-  if err == nil || err.Error() != "linthost: semantic config path must be absolute: relative.json" {
+  if err == nil || err.Error() != `linthost: semantic config path must be absolute: no absolute path: "relative.json"` {
     t.Fatalf("relative owner gives error %v", err)
   }
 }

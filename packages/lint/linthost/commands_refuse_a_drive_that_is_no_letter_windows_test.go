@@ -44,7 +44,7 @@ func TestCommandsRefuseADriveThatIsNoLetter(t *testing.T) {
     {
       name: "a private config", arguments: []string{"check", "--cwd", root},
       environment: map[string]string{semanticConfigPathEnv: `1:\owner.json`},
-      want:        `linthost: semantic config path cannot be rooted: 1:\owner.json`,
+      want:        `linthost: semantic config path must be absolute: no absolute path: "1:\\owner.json"`,
     },
     {
       name: "a folder of the compiler arguments", arguments: []string{"check", "--cwd", root},

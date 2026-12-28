@@ -81,7 +81,7 @@ func TestResidentHostsRefuseWhatTheyCannotLoad(t *testing.T) {
   finds("an option the compiler does not have", 0)
   t.Setenv(tsgoArgsEnv, "")
   finds("repaired arguments", 1)
-  const relative = "linthost: semantic config path must be absolute: private.json"
+  const relative = `linthost: semantic config path must be absolute: no absolute path: "private.json"`
   editor.resident.programs.invalidate()
   editor.semanticConfigPath = "private.json"
   refuses("a relative private config", "@ttsc/lint: "+relative)

@@ -13,6 +13,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/compilerproject"
   "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
@@ -22,7 +23,6 @@ import (
 type compilerArguments struct {
   commandLine *tsoptions.ParsedCommandLine
   diagnostics []*shimast.Diagnostic
-  directory   shimtspath.RootedDirectoryPath
   inputs      []string
   identity    string
   reusable    bool
@@ -82,7 +82,7 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
     observer.record(string(rooted))
     observer.DirectoryExists(rooted)
   }
-  commandLine, diagnostics := parseTsgoArgs(args, observer, rooted)
+  commandLine, diagnostics := compilerproject.ParseArguments(args, observer, rooted)
   inputs := observer.inputs
   hash := sha256.New()
   write := func(value string) {
@@ -119,7 +119,7 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
     }
   }
   return &compilerArguments{
-    commandLine: commandLine, diagnostics: diagnostics, directory: rooted,
+    commandLine: commandLine, diagnostics: diagnostics,
     inputs: inputs, identity: hex.EncodeToString(hash.Sum(nil)), reusable: reusable,
   }, nil
 }
