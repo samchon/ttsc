@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { assertTtsxNoWatch } from "../../../../../packages/ttsc/src/launcher/internal/assertTtsxNoWatch";
 import { parseTtsxCLI } from "../../../../../packages/ttsc/src/launcher/internal/parseTtsxCLI";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies ttsx refuses a watch flag that arrives in a response file.
@@ -26,14 +27,7 @@ import { parseTtsxCLI } from "../../../../../packages/ttsc/src/launcher/internal
  */
 export function test_ttsx_response_watch_admission_preserves_compiler_and_program_boundaries(): void {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsx-response-guard-"));
-  const failures: Error[] = [];
-  const check = (name: string, action: () => void): void => {
-    try {
-      action();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   const admit = (argv: string[]): void => {
     const parsed = parseTtsxCLI(argv);
     assert.equal(typeof parsed, "object");
@@ -43,7 +37,7 @@ export function test_ttsx_response_watch_admission_preserves_compiler_and_progra
   const file = path.join(root, "flags.rsp");
   try {
     for (const text of ["--watch", "-w", "--WATCH false", "--watch null"])
-      check(text, () => {
+      ledger.row(text, () => {
         fs.writeFileSync(file, text);
         assert.throws(
           () => admit(["@flags.rsp", "entry.ts"]),
@@ -51,7 +45,7 @@ export function test_ttsx_response_watch_admission_preserves_compiler_and_progra
         );
       });
     for (const encoding of ["utf8", "utf8-bom", "utf16le", "utf16be"]) {
-      check(encoding, () => {
+      ledger.row(encoding, () => {
         const text = "--watch false";
         const bytes = encoding.startsWith("utf16")
           ? Buffer.concat([
@@ -67,7 +61,7 @@ export function test_ttsx_response_watch_admission_preserves_compiler_and_progra
         );
       });
     }
-    check("nested frames use compiler cwd", () => {
+    ledger.row("nested frames use compiler cwd", () => {
       fs.mkdirSync(path.join(root, "nested"));
       fs.writeFileSync(path.join(root, "nested", "outer.rsp"), "@flags.rsp");
       fs.writeFileSync(file, "--watch");
@@ -76,7 +70,7 @@ export function test_ttsx_response_watch_admission_preserves_compiler_and_progra
         /--watch is not supported/,
       );
     });
-    check("current contents and repeated frames", () => {
+    ledger.row("current contents and repeated frames", () => {
       fs.writeFileSync(file, "--target es2022");
       admit(["@flags.rsp", "@flags.rsp", "entry.ts"]);
       fs.writeFileSync(file, "--watch");
@@ -87,12 +81,12 @@ export function test_ttsx_response_watch_admission_preserves_compiler_and_progra
       fs.writeFileSync(file, "--target es2022");
       admit(["@flags.rsp", "entry.ts"]);
     });
-    check("scalar operands retain @ and dash text", () => {
+    ledger.row("scalar operands retain @ and dash text", () => {
       fs.writeFileSync(file, "--outDir @missing --rootDir --watch");
       admit(["@flags.rsp", "entry.ts"]);
       admit(["--outDir", "@missing", "entry.ts"]);
     });
-    check("program tails and terminals never open response files", () => {
+    ledger.row("program tails and terminals never open response files", () => {
       admit(["entry.ts", "@missing", "--watch"]);
       assert.equal(parseTtsxCLI(["@missing", "--help"]), "help");
       assert.equal(parseTtsxCLI(["--version", "@missing"]), "version");
@@ -101,11 +95,11 @@ export function test_ttsx_response_watch_admission_preserves_compiler_and_progra
       ["cycle", "@flags.rsp", /Cyclic compiler response file/],
       ["quote", '"--watch', /Unterminated compiler response quote/],
     ] as const)
-      check(name, () => {
+      ledger.row(name, () => {
         fs.writeFileSync(file, text);
         assert.throws(() => admit(["@flags.rsp", "entry.ts"]), expected);
       });
-    check("incomplete UTF16 and missing response fail", () => {
+    ledger.row("incomplete UTF16 and missing response fail", () => {
       fs.writeFileSync(file, Buffer.from([0xff, 0xfe, 0x20]));
       assert.throws(
         () => admit(["@flags.rsp", "entry.ts"]),
@@ -115,8 +109,7 @@ export function test_ttsx_response_watch_admission_preserves_compiler_and_progra
       assert.throws(() => admit(["@flags.rsp", "entry.ts"]), /ENOENT/);
     });
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    ledger.capture(() => fs.rmSync(root, { recursive: true, force: true }));
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "ttsx response admission failed");
+  ledger.throwIfFailed("ttsx response admission failed");
 }
