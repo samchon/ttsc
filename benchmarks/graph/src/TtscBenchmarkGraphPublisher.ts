@@ -31,6 +31,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmarkGraphWebsiteAgentCell.ts";
@@ -157,11 +158,17 @@ export namespace TtscBenchmarkGraphPublisher {
       "benchmark",
       "graph.json",
     );
-    const args: string[] = process.argv.slice(2);
-    const reset: boolean = args.includes("--reset");
-    const dryRun: boolean = args.includes("--dry-run");
-    const sourceDirs: string[] = parseSourceDirs(
-      args,
+    const { flags, lists } = TtscBenchmarkCommandLine.parse(
+      process.argv.slice(2),
+      {
+        flags: ["dry-run", "reset"],
+        values: ["from", "source"],
+      },
+    );
+    const reset: boolean = flags.has("--reset");
+    const dryRun: boolean = flags.has("--dry-run");
+    const sourceDirs: string[] = selectSourceDirs(
+      [...(lists.from ?? []), ...(lists.source ?? [])],
       path.join(benchmarkRoot, ".work"),
     );
 
@@ -652,23 +659,11 @@ export namespace TtscBenchmarkGraphPublisher {
    * directory on the way out and a different, non-existent one on the way in,
    * which is the whole documented parallel-sweep workflow.
    */
-  function parseSourceDirs(
-    argv: readonly string[],
+  function selectSourceDirs(
+    names: readonly string[],
     workRoot: string,
   ): string[] {
-    const dirs: string[] = [];
-    for (let i = 0; i < argv.length; i++) {
-      const arg = argv[i]!;
-      if (arg === "--from" || arg === "--source") {
-        const next = argv[++i];
-        if (!next) throw new Error(`${arg} requires a directory`);
-        dirs.push(path.resolve(next));
-      } else if (arg.startsWith("--from=")) {
-        dirs.push(path.resolve(arg.slice("--from=".length)));
-      } else if (arg.startsWith("--source=")) {
-        dirs.push(path.resolve(arg.slice("--source=".length)));
-      }
-    }
+    const dirs: string[] = names.map((name) => path.resolve(name));
     const selected = dirs.length > 0 ? dirs : [path.join(workRoot, "graph")];
     const unique = new Set(selected.map(pathIdentity));
     if (unique.size !== selected.length) {

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 
 /**
@@ -409,7 +410,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       "query",
     ]);
 
-    if (truthy(args["self-test"])) {
+    if (args["self-test"]) {
       runSelfTest();
       process.exit(0);
     }
@@ -3113,15 +3114,15 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       return JSON.stringify(value);
     }
 
-    function parseArgs(argv: string[]): CliArgs {
-      const out: CliArgs = {};
-      for (const arg of argv) {
-        const match = /^--([^=]+)=(.*)$/.exec(arg);
-        if (match?.[1] !== undefined && match[2] !== undefined) {
-          out[match[1]] = match[2];
-        } else if (arg.startsWith("--")) out[arg.slice(2)] = true;
-      }
-      return out;
+    function parseArgs(argv: readonly string[]): CliArgs {
+      const parsed = TtscBenchmarkCommandLine.parse(argv, {
+        flags: ["self-test"],
+        values: ["baseline", "compare", "dir", "out", "report"],
+      });
+      return {
+        ...parsed.values,
+        "self-test": parsed.flags.has("--self-test"),
+      };
     }
 
     function listArg(value: unknown): string[] {
@@ -3129,12 +3130,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         .split(",")
         .map((entry) => entry.trim())
         .filter(Boolean);
-    }
-
-    function truthy(value: unknown): boolean {
-      return (
-        value === true || value === "1" || value === "true" || value === "yes"
-      );
     }
 
     function runSelfTest(): void {

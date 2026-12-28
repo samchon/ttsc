@@ -41,6 +41,9 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
+import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
+import { TtscBenchmarkGraphSerenaArgument } from "./TtscBenchmarkGraphSerenaArgument.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
@@ -55,6 +58,35 @@ import type { TtscBenchmarkProcess } from "./structures/TtscBenchmarkProcess.ts"
  * remains export-free while the benchmark logic stays reusable and testable.
  */
 export namespace TtscBenchmarkGraphCodexAgent {
+  /** Option names of the harness. Each takes a value. */
+  const OPTIONS = [
+    "arm",
+    "cbm",
+    "cbm-binary",
+    "cbm-cache-dir",
+    "cg",
+    "corpus",
+    "fixture-branch",
+    "max-run-retries",
+    "mcp-startup-timeout-sec",
+    "mcp-tool-timeout-sec",
+    "model",
+    "no-install",
+    "prompt-family",
+    "prompt-id",
+    "question",
+    "repo",
+    "repo-dir",
+    "report",
+    "runs",
+    "serena",
+    "serena-args",
+    "serena-command",
+    "tool-setup-ms",
+    "trace-dir",
+    "tsconfig",
+  ] as const;
+
   /**
    * Runs the Codex baseline-versus-graph benchmark from its executable
    * entrypoint.
@@ -76,15 +108,12 @@ export namespace TtscBenchmarkGraphCodexAgent {
       "lib",
       "bin.js",
     );
-    const runRoot = fs.mkdtempSync(
-      path.join(os.tmpdir(), "ttsc-benchmark-codex-"),
-    );
-
-    function cleanupRunRoot(): void {
-      fs.rmSync(runRoot, { recursive: true, force: true });
-    }
-
-    process.once("exit", cleanupRunRoot);
+    const args: Record<string, string> = TtscBenchmarkCommandLine.parse(
+      process.argv.slice(2),
+      { values: OPTIONS },
+    ).values;
+    const root = new TtscBenchmarkGraphAgentRoot("codex");
+    const runRoot = root.path;
 
     /**
      * Loads and validates the reusable prompt manifest.
@@ -239,9 +268,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
       ];
     }
 
-    const args: Record<string, string> = TtscBenchmarkCommandLine.parseKeyValue(
-      process.argv.slice(2),
-    );
     // A manifest prompt (--prompt-id / --prompt-family) overrides the per-repo
     // question and pins the repo, fixtureBranch, and tsconfig. Resolve it first so it
     // can fill --repo when only --prompt-id is given.
@@ -492,7 +518,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
             ),
             arm.name,
           );
-          if (Number(m?.tokens ?? 0) > 0 && m?.ok !== false) break;
+          if (TtscBenchmarkGraphAgentSample.isMeasured(m)) break;
           if (attempt < MAX_RUN_RETRIES)
             console.log(
               `  ${arm.name.padEnd(8)} run ${r + 1}: [FAILED]${m?.error ? ` ${m.error}` : ""} retrying (${attempt + 1}/${MAX_RUN_RETRIES})`,
@@ -539,14 +565,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
     const med = (
       arm: ITtscBenchmarkAgentSample.Arm,
       key: ITtscBenchmarkAgentSample.Metric,
-    ): number =>
-      TtscBenchmarkNumber.median(
-        (samples[arm] ?? [])
-          .filter((m) => Number(m?.tokens ?? 0) > 0)
-          .map((sample: ITtscBenchmarkAgentSample): number =>
-            Number(sample[key] ?? 0),
-          ),
-      );
+    ): number => TtscBenchmarkGraphAgentSample.median(samples[arm], key);
     const pct = (graph: number, baseline: number): number =>
       baseline === 0 ? 0 : Math.round((1 - graph / baseline) * 100);
     type MetricFormatter = (value: number) => string | number;
@@ -605,8 +624,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
       reportPath,
       `${JSON.stringify({ tool: graphToolName(), ...(toolSetupMs !== undefined ? { toolSetupMs } : {}), repo: repoKey, fixtureBranch, repoDir, model, effort, ...(promptId ? { promptId } : {}), promptFamily, ...(manifestPrompt?.questionSha256 ? { questionSha256: manifestPrompt.questionSha256 } : {}), daemon: false, runs, question, traceDir, samples }, null, 2)}\n`,
     );
-    process.off("exit", cleanupRunRoot);
-    cleanupRunRoot();
+    root.close();
 
     // makeCodexHome builds a throwaway CODEX_HOME: the real auth.json plus a minimal
     // config.toml pinning the model and effort, and (for the graph arm) the
@@ -615,12 +633,8 @@ export namespace TtscBenchmarkGraphCodexAgent {
     // launcher the Claude harness configures. TOML literal strings ('...') carry
     // Windows paths verbatim with no escaping.
     function makeCodexHome(tag: string, serverArgs: string[] | null): string {
-      const home = path.join(runRoot, `codex-home-${tag}`);
-      fs.mkdirSync(home, { recursive: true });
-      fs.copyFileSync(
-        path.join(realHome, "auth.json"),
-        path.join(home, "auth.json"),
-      );
+      const home = root.createHome(tag);
+      root.copyCredential(home, realHome, "auth.json");
       let toml = `model = '${model}'\nmodel_reasoning_effort = '${effort}'\nweb_search = 'disabled'\n`;
       if (serverArgs) {
         if (cg) {
@@ -703,7 +717,11 @@ export namespace TtscBenchmarkGraphCodexAgent {
 
     function serenaServerArgs(targetRepoDir: string): string[] {
       const configured = args["serena-args"] ?? process.env.SERENA_MCP_ARGS;
-      if (configured) return parseConfiguredArgs(configured, targetRepoDir);
+      if (configured)
+        return TtscBenchmarkGraphSerenaArgument.parse(
+          configured,
+          targetRepoDir,
+        );
       return [
         "--from",
         "git+https://github.com/oraios/serena",
@@ -720,45 +738,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
         "--log-level",
         "WARNING",
       ];
-    }
-
-    /**
-     * Parses configured Serena arguments and expands repository placeholders.
-     *
-     * A value beginning with `[` is explicitly JSON and must be a string array;
-     * other values retain the existing shell-like tokenizer used by environment
-     * configuration.
-     */
-    function parseConfiguredArgs(raw: string, targetRepoDir: string): string[] {
-      let parsed: string[] | undefined;
-      if (raw.trimStart().startsWith("[")) {
-        const json: unknown = JSON.parse(raw);
-        if (!isStringArray(json)) {
-          throw new Error("--serena-args JSON must be a string array");
-        }
-        parsed = json;
-      } else {
-        parsed = raw
-          .match(/"[^"]*"|'[^']*'|\S+/g)
-          ?.map((part: string) => part.replace(/^(['"])(.*)\1$/, "$2"));
-      }
-      if (parsed === undefined) {
-        throw new Error(
-          "--serena-args must be a JSON string array or shell-like list",
-        );
-      }
-      return parsed.map((part) =>
-        part
-          .replaceAll("{repo}", targetRepoDir)
-          .replaceAll("{cwd}", targetRepoDir),
-      );
-    }
-
-    /** Tests whether a parsed configuration value is composed only of strings. */
-    function isStringArray(input: unknown): input is string[] {
-      return (
-        Array.isArray(input) && input.every((part) => typeof part === "string")
-      );
     }
 
     function promptForArm(
@@ -921,7 +900,13 @@ export namespace TtscBenchmarkGraphCodexAgent {
       { input, ...spawnOpts }: TtscBenchmarkProcess.ISpawnOptions,
     ): Promise<TtscBenchmarkProcess.ISpawnResult> {
       return new Promise<TtscBenchmarkProcess.ISpawnResult>((resolve) => {
-        const child = cp.spawn(command, commandArgs, spawnOpts);
+        // The harness ends an agent with its descendants, which takes a process
+        // group of its own on POSIX.
+        const child = cp.spawn(command, commandArgs, {
+          ...spawnOpts,
+          detached: process.platform !== "win32",
+        });
+        root.track(child);
         let stdout = "";
         let stderr = "";
         child.stdout?.setEncoding("utf8");

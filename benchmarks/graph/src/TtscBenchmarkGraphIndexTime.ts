@@ -31,6 +31,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
@@ -46,12 +47,6 @@ export namespace TtscBenchmarkGraphIndexTime {
     type JsonRecord = Record<string, unknown>;
     type Tool = "ttsc-graph" | "codegraph" | "codebase-memory" | "serena";
     type Command = [command: string, args: string[]];
-
-    interface IParsedArgs {
-      values: Record<string, string>;
-      flags: Set<string>;
-      positional: string[];
-    }
 
     interface IProjectScale {
       files: number;
@@ -814,7 +809,7 @@ export namespace TtscBenchmarkGraphIndexTime {
       flags,
       values,
       positional,
-    }: IParsedArgs): TtscBenchmarkGraph.ProjectName[] {
+    }: TtscBenchmarkCommandLine.IArguments): TtscBenchmarkGraph.ProjectName[] {
       const explicit = [...splitList(values.project ?? ""), ...positional];
       const names = flags.has("--all") ? projectNames() : explicit;
       const selectedNames: TtscBenchmarkGraph.ProjectName[] = [];
@@ -828,57 +823,32 @@ export namespace TtscBenchmarkGraphIndexTime {
       return [...new Set(selectedNames)];
     }
 
-    function parseArgs(argv: string[]): IParsedArgs {
-      const values: Record<string, string> = {};
-      const flags = new Set<string>();
-      const positional: string[] = [];
-      const valueOptions = new Set([
-        "project",
-        "tools",
-        "tool",
-        "out",
-        "publish",
-        "serena-command",
-        "serena-source",
-        "codebase-memory-binary",
-        "cbm-binary",
-      ]);
-      for (let i = 0; i < argv.length; i++) {
-        const arg = argv[i];
-        if (arg === undefined) continue;
-        if (arg.startsWith("--")) {
-          const match = /^--([^=]+)=(.*)$/.exec(arg);
-          const key = match?.[1];
-          const value = match?.[2];
-          if (key !== undefined && value !== undefined) {
-            if (value.length === 0)
-              throw new Error(`option --${key} requires a value`);
-            values[key] =
-              key === "project" ? appendCsv(values.project, value) : value;
-            continue;
-          }
-          const option = arg.slice(2);
-          if (!valueOptions.has(option)) {
-            flags.add(arg);
-            continue;
-          }
-          const next = argv[++i];
-          if (next === undefined || next.startsWith("--"))
-            throw new Error(`option ${arg} requires a value`);
-          values[option] =
-            option === "project" ? appendCsv(values.project, next) : next;
-        } else {
-          positional.push(arg);
-        }
-      }
-      return { values, flags, positional };
-    }
-
-    function appendCsv(
-      left: string | undefined,
-      right: string | undefined,
-    ): string {
-      return [left, right].filter(Boolean).join(",");
+    function parseArgs(
+      argv: readonly string[],
+    ): TtscBenchmarkCommandLine.IArguments {
+      return TtscBenchmarkCommandLine.parse(argv, {
+        flags: [
+          "all",
+          "list",
+          "no-install",
+          "no-setup",
+          "no-website",
+          "reset-index",
+        ],
+        positional: true,
+        repeatable: ["project"],
+        values: [
+          "project",
+          "tools",
+          "tool",
+          "out",
+          "publish",
+          "serena-command",
+          "serena-source",
+          "codebase-memory-binary",
+          "cbm-binary",
+        ],
+      });
     }
 
     function splitList(value: string): string[] {

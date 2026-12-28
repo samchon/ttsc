@@ -16,6 +16,7 @@ pnpm --dir benchmarks/graph run start -- --all --models=gpt-5.4-mini --arm=basel
 pnpm --dir benchmarks/graph run start -- --all --models=gpt-5.4-mini --arm=graph --tools=ttsc-graph,codegraph,codebase-memory,serena --prompt-family=all --runs=1 # comparator sweep
 pnpm --dir benchmarks/graph run audit -- --dir=.work/graph/<timestamp>  # inspect Codex message/tool/reasoning ledger and baseline savings
 pnpm --dir benchmarks/graph run audit -- --self-test                    # verify audit parser and savings semantics
+pnpm --dir benchmarks/graph run analyze -- --report=<cell.raw.json>     # tool use per run, failed samples left out of medians
 pnpm --dir benchmarks/graph run structural -- --runs=5                  # structural graph metrics for packages/ttsc
 pnpm --dir benchmarks/graph run index-time -- --all                     # cold index build time per (tool x fixture), quiet host only
 pnpm --dir benchmarks/graph run publish -- --from <out-dir>             # publish a completed --no-website suite
@@ -78,6 +79,10 @@ The prompt is tool-neutral. No graph-specific guidance is appended to the user p
 
 `src/executable/index-time.ts` measures what _readiness_ costs before a tool can answer its first question: per (tool × fixture) it deletes the tool's index, runs its build step once cold, and records wall time: `ttscgraph dump` for `ttsc-graph` (the MCP launcher runs exactly this at startup), `codegraph init`, `codebase-memory-mcp cli index_repository`, and `serena project index` after the untimed project-creation interview. Each fixture also gets a scale block (tracked non-`.d.ts` TypeScript/TSX files and lines via `git ls-files`) and the run records the host, because a wall-clock number without the machine it ran on is not a measurement. One run per cell, sequential, on a quiet host, never beside the agent benchmark, whose parallel cells would corrupt every number. Results are upserted under the top-level `index` key of `website/public/benchmark/graph.json` without disturbing `structural` or `agent`; `--no-website` keeps the run local, `--reset-index` discards prior index cells instead of merging.
 
+Each agent runs in a home of its own that holds a copy of the operator's login. The homes lie in a temporary directory of the harness, never beside the traces. The harness removes them when it ends, fails or is interrupted, and ends the agents it still runs. A harness that was killed cannot do that. The runner then removes its directory, and so does the next harness that starts.
+
+Tokens of Claude Code count once per response. Its stream repeats the usage of a response in every content block, and names the real output count only in the final `result` event. Cells published before #3669 counted each block.
+
 ## Prompt corpus
 
 `assets/questions/` holds one Markdown question file per fixture plus the shared `common.md`, and `assets/questions/manifest.json` registers every prompt outside the source tree. Each manifest entry pins an id such as `typeorm-dedicated-v1`, its repo, family (`dedicated` or `common`), question file, fixture branch, tsconfig, and the question's SHA-256, so a silently edited prompt cannot pass as the published one. Regenerate the manifest from the checked-in question files with `pnpm --dir benchmarks/graph run manifest`; the manifest carries no answers and no scoring policy.
@@ -90,6 +95,8 @@ Use `pnpm --dir benchmarks/graph run audit -- --compare=<before>,<after>` on aud
 
 ## CLI flags
 
+A command refuses an option or argument that it does not know, before it does any work.
+
 | Flag | Effect |
 | --- | --- |
 | `--project NAME` / `--all` | Select fixtures. One of the two is required. |
@@ -100,7 +107,6 @@ Use `pnpm --dir benchmarks/graph run audit -- --compare=<before>,<after>` on aud
 | `--runs N` | Measured samples per cell. |
 | `--max-run-retries 4` | Retry failed agent samples this many extra times. Keep the default for publication; use `0` for N=1 smoke probes when a failure signal is more useful than spending tokens on repeated attempts. |
 | `--fixture-branch graph` | Direct harness override for the graph fixture branch. The suite runner always uses the canonical `graph` branch. |
-| `--daemon=1` | Use the `ttscgraph` daemon for `@ttsc/graph` cells. `codegraph` manages its own index and does not use this path. |
 | `--list` | Print the resolved cell grid and exit. |
 | `--out DIR` | Write the run report somewhere other than `.work/graph/<timestamp>/`. Required, with `--no-website`, for parallel sweeps. |
 | `--no-website` | Do not publish into `website/public/benchmark/graph.json`. |
@@ -152,7 +158,7 @@ Every environment variable this package consults, `PATH` aside, is here.
 | `.work/graph/<timestamp>/codex-trace-audit.json` | Codex trace audit written automatically for Codex cells: full exposed message timeline, tool-call ledger, reasoning token counts, visible-input ledger, baseline-median savings, duplicate-output exact savings, graph-replaceable shell-output surface, candidate MCP overfetch estimates, and observed later-turn prompt replay exposure. |
 | `.work/graph/structural/report.json` | Deterministic structural metrics from `src/executable/bench.ts`: load time, graph build time, and the share the build adds on top of the load it rides. |
 | `.work/graph-index/<timestamp>/report.json` | Cold index build time per (tool × fixture) from `src/executable/index-time.ts`, with the per-fixture scale block and the host it ran on. |
-| `website/public/benchmark/graph.json` | Graph dashboard data consumed by https://ttsc.dev/benchmark. `src/executable/index.ts` upserts measured agent cells by the visible axes: harness, tool, repo, prompt id or family, stable model tier, and daemon mode. Fixture branch, effort, and setup time remain metadata and never fork a visible cell. `src/executable/publish.ts` folds local reports in, replacing the `structural` block whole and upserting agent cells by key. `src/executable/index-time.ts` owns only the top-level `index` key (`{ host, scale, cells }`), upserted by (project, tool). |
+| `website/public/benchmark/graph.json` | Graph dashboard data consumed by https://ttsc.dev/benchmark. `src/executable/index.ts` upserts measured agent cells by the visible axes: harness, tool, repo, prompt id or family, and stable model tier. Fixture branch, effort, and setup time remain metadata and never fork a visible cell. `src/executable/publish.ts` folds local reports in, replacing the `structural` block whole and upserting agent cells by key. `src/executable/index-time.ts` owns only the top-level `index` key (`{ host, scale, cells }`), upserted by (project, tool). |
 
 `.work/` is git-ignored; results are an ephemeral artifact and never committed. For parallel `--no-website` runs, publish afterward with `pnpm --dir benchmarks/graph run publish -- --from <out-dir>`; never let concurrent runners write `graph.json` directly.
 

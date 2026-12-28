@@ -3,7 +3,7 @@
 // structural question per repo it runs the Claude Code CLI headless twice, once
 // with the @ttsc/graph MCP server and once with an empty MCP config, both under
 // --strict-mcp-config, and reports the codegraph metrics: total tokens summed
-// per assistant turn, tool-call count, cost, and wall time, TtscBenchmarkNumber.median over N runs.
+// per response, tool-call count, cost, and wall time, TtscBenchmarkNumber.median over N runs.
 //
 // Only codegraph's TWO TypeScript repos are runnable by a checker-resolved graph:
 // excalidraw and vscode (the other five are Python/Rust/Java/Go/Swift). The
@@ -37,6 +37,10 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
+import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
+import { TtscBenchmarkGraphClaudeStream } from "./TtscBenchmarkGraphClaudeStream.ts";
+import { TtscBenchmarkGraphSerenaArgument } from "./TtscBenchmarkGraphSerenaArgument.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
 import type { ITtscBenchmarkGraphPrompt } from "./structures/ITtscBenchmarkGraphPrompt.ts";
@@ -50,6 +54,35 @@ import type { TtscBenchmarkProcess } from "./structures/TtscBenchmarkProcess.ts"
  * process, filesystem, or credit-spending side effects.
  */
 export namespace TtscBenchmarkGraphClaudeAgent {
+  /** Option names of the harness. Each takes a value. */
+  const OPTIONS = [
+    "arm",
+    "cbm",
+    "cbm-binary",
+    "cbm-cache-dir",
+    "cg",
+    "claude-run-timeout-ms",
+    "claude-startup-grace-ms",
+    "corpus",
+    "fixture-branch",
+    "max-run-retries",
+    "model",
+    "no-install",
+    "prompt-family",
+    "prompt-id",
+    "question",
+    "repo",
+    "repo-dir",
+    "report",
+    "runs",
+    "serena",
+    "serena-args",
+    "serena-command",
+    "tool-setup-ms",
+    "trace-dir",
+    "tsconfig",
+  ] as const;
+
   /**
    * Executes the Claude graph benchmark with the original CLI and report
    * format.
@@ -64,16 +97,12 @@ export namespace TtscBenchmarkGraphClaudeAgent {
       "lib",
       "bin.js",
     );
-    const runRoot = fs.mkdtempSync(
-      path.join(os.tmpdir(), "ttsc-benchmark-claude-"),
-    );
-
-    function cleanupRunRoot(): void {
-      fs.rmSync(runRoot, { recursive: true, force: true });
-    }
-
-    process.once("exit", cleanupRunRoot);
-    const SOURCE_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
+    const args: Record<string, string> = TtscBenchmarkCommandLine.parse(
+      process.argv.slice(2),
+      { values: OPTIONS },
+    ).values;
+    const root = new TtscBenchmarkGraphAgentRoot("claude");
+    const runRoot = root.path;
 
     /**
      * Loads the reusable graph benchmark prompts from
@@ -232,9 +261,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
       ];
     }
 
-    const args: Record<string, string> = TtscBenchmarkCommandLine.parseKeyValue(
-      process.argv.slice(2),
-    );
     // A manifest prompt (--prompt-id / --prompt-family) overrides the per-repo
     // question and pins the repo, fixtureBranch, and tsconfig. Resolve it first so
     // it can fill --repo when only --prompt-id is given.
@@ -514,7 +540,7 @@ export namespace TtscBenchmarkGraphClaudeAgent {
             ),
             arm.name,
           );
-          if (Number(m?.tokens ?? 0) > 0 && m?.ok !== false) break;
+          if (TtscBenchmarkGraphAgentSample.isMeasured(m)) break;
           if (attempt < MAX_RUN_RETRIES)
             console.log(
               `  ${arm.name.padEnd(8)} run ${r + 1}: [FAILED] ${m?.error || ""} retrying (${attempt + 1}/${MAX_RUN_RETRIES})`,
@@ -561,14 +587,7 @@ export namespace TtscBenchmarkGraphClaudeAgent {
     const med = (
       arm: ITtscBenchmarkAgentSample.Arm,
       key: ITtscBenchmarkAgentSample.Metric,
-    ): number =>
-      TtscBenchmarkNumber.median(
-        (samples[arm] ?? [])
-          .filter((m) => Number(m?.tokens ?? 0) > 0)
-          .map((sample: ITtscBenchmarkAgentSample): number =>
-            Number(sample[key] ?? 0),
-          ),
-      );
+    ): number => TtscBenchmarkGraphAgentSample.median(samples[arm], key);
     const pct = (graph: number, baseline: number): number =>
       baseline === 0 ? 0 : Math.round((1 - graph / baseline) * 100);
     type MetricFormatter = (value: number) => string | number;
@@ -653,8 +672,7 @@ export namespace TtscBenchmarkGraphClaudeAgent {
         2,
       )}\n`,
     );
-    process.off("exit", cleanupRunRoot);
-    cleanupRunRoot();
+    root.close();
 
     async function runClaude(
       question: string,
@@ -689,7 +707,7 @@ export namespace TtscBenchmarkGraphClaudeAgent {
         cfg,
       ];
       const base = `${armName}-run-${runNumber}`;
-      const claudeHome = prepareClaudeHome(path.join(traceDir, `${base}.home`));
+      const claudeHome = prepareClaudeHome(base);
       const result = await spawnAsync("claude", claudeArgs, {
         cwd: repoDir,
         env: {
@@ -710,14 +728,14 @@ export namespace TtscBenchmarkGraphClaudeAgent {
         windowsHide: true,
         shell: true,
         timeout: claudeRunTimeoutMs,
-      });
+      }).finally(() => root.removeHome(claudeHome));
       if (result.error) throw result.error;
       const stdout = result.stdout ?? "";
       const stderr = result.stderr ?? "";
       fs.writeFileSync(path.join(traceDir, `${base}.stream.jsonl`), stdout);
       if (stderr)
         fs.writeFileSync(path.join(traceDir, `${base}.stderr.log`), stderr);
-      return parseStream(stdout);
+      return TtscBenchmarkGraphClaudeStream.parse(stdout);
     }
 
     function streamJsonUserInput(text: string): string {
@@ -734,20 +752,14 @@ export namespace TtscBenchmarkGraphClaudeAgent {
       );
     }
 
-    function prepareClaudeHome(targetHome: string): string {
-      fs.rmSync(targetHome, { recursive: true, force: true });
-      fs.mkdirSync(path.join(targetHome, ".claude"), { recursive: true });
-      copyIfExists(path.join(os.homedir(), ".claude.json"), targetHome);
-      copyIfExists(
-        path.join(os.homedir(), ".claude", ".credentials.json"),
-        path.join(targetHome, ".claude"),
-      );
-      return targetHome;
-    }
-
-    function copyIfExists(source: string, targetDir: string): void {
-      if (!fs.existsSync(source)) return;
-      fs.copyFileSync(source, path.join(targetDir, path.basename(source)));
+    // The home holds the operator's login, so it lies in the temporary root and
+    // never in the trace directory, which stays after the run.
+    function prepareClaudeHome(name: string): string {
+      const home = root.createHome(name);
+      for (const file of [".claude.json", ".claude/.credentials.json"] as const)
+        if (fs.existsSync(path.join(os.homedir(), file)))
+          root.copyCredential(home, os.homedir(), file);
+      return home;
     }
 
     function observedModelVersion(
@@ -793,11 +805,18 @@ export namespace TtscBenchmarkGraphClaudeAgent {
       {
         input,
         inputDelayMs = 0,
+        timeout,
         ...spawnOpts
       }: TtscBenchmarkProcess.ISpawnOptions,
     ): Promise<TtscBenchmarkProcess.ISpawnResult> {
       return new Promise<TtscBenchmarkProcess.ISpawnResult>((resolve) => {
-        const child = cp.spawn(command, commandArgs, spawnOpts);
+        // The harness ends an agent with its descendants, which takes a process
+        // group of its own on POSIX.
+        const child = cp.spawn(command, commandArgs, {
+          ...spawnOpts,
+          detached: process.platform !== "win32",
+        });
+        root.track(child, timeout);
         let stdout = "";
         let stderr = "";
         child.stdout?.setEncoding("utf8");
@@ -888,7 +907,11 @@ export namespace TtscBenchmarkGraphClaudeAgent {
 
     function serenaServerArgs(targetRepoDir: string): string[] {
       const configured = args["serena-args"] ?? process.env.SERENA_MCP_ARGS;
-      if (configured) return parseConfiguredArgs(configured, targetRepoDir);
+      if (configured)
+        return TtscBenchmarkGraphSerenaArgument.parse(
+          configured,
+          targetRepoDir,
+        );
       return [
         "--from",
         "git+https://github.com/oraios/serena",
@@ -905,42 +928,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
         "--log-level",
         "WARNING",
       ];
-    }
-
-    /**
-     * Parses configured Serena arguments and expands repository placeholders.
-     *
-     * A value beginning with `[` is an explicit JSON representation and must be
-     * a string array. Other values retain the benchmark's shell-like
-     * convenience syntax, whose tokenizer already produces strings without
-     * coercing JSON data.
-     */
-    function parseConfiguredArgs(raw: string, targetRepoDir: string): string[] {
-      let parsed: string[] | undefined;
-      if (raw.trim().startsWith("[")) {
-        const json: unknown = JSON.parse(raw);
-        if (
-          !Array.isArray(json) ||
-          !json.every((part): part is string => typeof part === "string")
-        ) {
-          throw new Error("--serena-args JSON value must be a string array");
-        }
-        parsed = json;
-      } else {
-        parsed = raw
-          .match(/"[^"]*"|'[^']*'|\S+/g)
-          ?.map((part: string) => part.replace(/^(['"])(.*)\1$/, "$2"));
-      }
-      if (!parsed) {
-        throw new Error(
-          "--serena-args must be a JSON string array or shell-like list",
-        );
-      }
-      return parsed.map((part) =>
-        part
-          .replaceAll("{repo}", targetRepoDir)
-          .replaceAll("{cwd}", targetRepoDir),
-      );
     }
 
     function commandPath(command: string): string {
@@ -1013,290 +1000,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
 
     function truthy(value: string | undefined): boolean {
       return value === "1" || value === "true" || value === "yes";
-    }
-
-    function sourceInspectionCommand(command: string): boolean {
-      return (
-        /\b(git\s+grep|rg|grep|Select-String|findstr)\b/i.test(command) ||
-        /\b(Get-Content|gc|cat|type|sed|awk|head|tail)\b/i.test(command) ||
-        (/\b(git\s+ls-files|Get-ChildItem|gci|ls|dir)\b/i.test(command) &&
-          /\b(src|packages|apps|lib|server|client|test|\.[cm]?[tj]sx?)\b/i.test(
-            command,
-          ))
-      );
-    }
-
-    function sourceToolUse(
-      name: string,
-      input: Readonly<Record<string, unknown>>,
-    ): boolean {
-      const filePath =
-        typeof input.file_path === "string" ? input.file_path : "";
-      const command = typeof input.command === "string" ? input.command : "";
-      if (name === "Read") return SOURCE_FILE.test(filePath);
-      if (name === "Grep" || name === "Glob") return true;
-      if (name === "Bash" || name === "PowerShell" || name === "Shell")
-        return sourceInspectionCommand(command);
-      return false;
-    }
-
-    // parseStream mirrors codegraph's parse-bench-readme.mjs: tokens are summed over
-    // every assistant turn's usage (not the last-turn result.usage), and tool calls
-    // are counted across assistant events (ToolSearch excluded). It also captures the
-    // agent's final answer text: the `result` event's `result` string is the canonical
-    // final answer; the concatenated text of the last assistant turn is the fallback
-    // for a stream that ends without a result event.
-    interface IClaudeStreamBlock {
-      input?: Record<string, unknown>;
-      name?: string;
-      text?: string;
-      type?: string;
-    }
-
-    interface IClaudeStreamEvent {
-      duration_ms?: number;
-      is_error?: boolean;
-      message?: {
-        content?: IClaudeStreamBlock[];
-        model?: string;
-        usage?: {
-          cache_creation_input_tokens?: number;
-          cache_read_input_tokens?: number;
-          input_tokens?: number;
-          output_tokens?: number;
-        };
-      };
-      model?: string;
-      modelUsage?: Record<string, { outputTokens?: number }>;
-      result?: string;
-      subtype?: string;
-      total_cost_usd?: number;
-      type?: string;
-    }
-
-    /** Tests whether an optional JSON property is a finite number. */
-    function isOptionalNumber(value: unknown): value is number | undefined {
-      return (
-        value === undefined ||
-        (typeof value === "number" && Number.isFinite(value))
-      );
-    }
-
-    /** Tests whether an optional JSON property is a string. */
-    function isOptionalString(value: unknown): value is string | undefined {
-      return value === undefined || typeof value === "string";
-    }
-
-    /**
-     * Tests whether an unknown content item has the stream block fields we
-     * read.
-     */
-    function isClaudeStreamBlock(value: unknown): value is IClaudeStreamBlock {
-      return (
-        isRecord(value) &&
-        (value.input === undefined || isRecord(value.input)) &&
-        isOptionalString(value.name) &&
-        isOptionalString(value.text) &&
-        isOptionalString(value.type)
-      );
-    }
-
-    /**
-     * Tests whether an unknown assistant usage object contains numeric
-     * counters.
-     */
-    function isClaudeStreamUsage(
-      value: unknown,
-    ): value is NonNullable<
-      NonNullable<IClaudeStreamEvent["message"]>["usage"]
-    > {
-      return (
-        isRecord(value) &&
-        isOptionalNumber(value.cache_creation_input_tokens) &&
-        isOptionalNumber(value.cache_read_input_tokens) &&
-        isOptionalNumber(value.input_tokens) &&
-        isOptionalNumber(value.output_tokens)
-      );
-    }
-
-    /**
-     * Tests whether an unknown assistant message contains validated stream
-     * blocks.
-     */
-    function isClaudeStreamMessage(
-      value: unknown,
-    ): value is NonNullable<IClaudeStreamEvent["message"]> {
-      return (
-        isRecord(value) &&
-        (value.content === undefined ||
-          (Array.isArray(value.content) &&
-            value.content.every(isClaudeStreamBlock))) &&
-        isOptionalString(value.model) &&
-        (value.usage === undefined || isClaudeStreamUsage(value.usage))
-      );
-    }
-
-    /**
-     * Tests whether an unknown per-model usage entry contains a numeric token
-     * count.
-     */
-    function isClaudeModelUsage(
-      value: unknown,
-    ): value is { outputTokens?: number } {
-      return isRecord(value) && isOptionalNumber(value.outputTokens);
-    }
-
-    /**
-     * Tests whether an unknown model-usage map is safe to rank by output
-     * tokens.
-     */
-    function isClaudeModelUsageMap(
-      value: unknown,
-    ): value is NonNullable<IClaudeStreamEvent["modelUsage"]> {
-      return isRecord(value) && Object.values(value).every(isClaudeModelUsage);
-    }
-
-    /**
-     * Validates every Claude stream event field consumed by benchmark
-     * accounting.
-     *
-     * Unknown event kinds remain accepted when their common fields are well
-     * typed; the parser intentionally ignores those kinds while retaining
-     * compatibility with newer Claude CLI streams.
-     */
-    function isClaudeStreamEvent(value: unknown): value is IClaudeStreamEvent {
-      return (
-        isRecord(value) &&
-        isOptionalNumber(value.duration_ms) &&
-        (value.is_error === undefined || typeof value.is_error === "boolean") &&
-        (value.message === undefined || isClaudeStreamMessage(value.message)) &&
-        isOptionalString(value.model) &&
-        (value.modelUsage === undefined ||
-          isClaudeModelUsageMap(value.modelUsage)) &&
-        isOptionalString(value.result) &&
-        isOptionalString(value.subtype) &&
-        isOptionalNumber(value.total_cost_usd) &&
-        isOptionalString(value.type)
-      );
-    }
-
-    function parseStream(text: string): ITtscBenchmarkAgentSample {
-      let tokens = 0,
-        tools = 0,
-        reads = 0,
-        grep = 0,
-        shell = 0,
-        web = 0,
-        graph = 0,
-        other = 0,
-        sourceTouches = 0,
-        shellSource = 0,
-        modelVersion: string | null = null,
-        result: IClaudeStreamEvent | null = null,
-        lastAssistantText = "";
-      const shellCommands: string[] = [];
-      for (const raw of text.split("\n")) {
-        if (!raw.trim()) continue;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(raw);
-        } catch {
-          continue;
-        }
-        if (!isClaudeStreamEvent(parsed)) continue;
-        const e = parsed;
-        if (typeof e.model === "string") modelVersion ??= e.model;
-        if (e.type === "assistant") {
-          if (typeof e.message?.model === "string")
-            modelVersion ??= e.message.model;
-          const u = e.message?.usage;
-          if (u)
-            tokens +=
-              (u.input_tokens || 0) +
-              (u.output_tokens || 0) +
-              (u.cache_read_input_tokens || 0) +
-              (u.cache_creation_input_tokens || 0);
-          const textBlocks: string[] = [];
-          for (const b of e.message?.content || []) {
-            if (b.type === "text" && typeof b.text === "string") {
-              textBlocks.push(b.text);
-              continue;
-            }
-            if (b.type !== "tool_use") continue;
-            if (b.name === "ToolSearch") continue;
-            const toolName = b.name ?? "";
-            tools++;
-            const input: Record<string, unknown> = b.input ?? {};
-            if (sourceToolUse(toolName, input)) sourceTouches++;
-            if (toolName === "Read") reads++;
-            else if (toolName === "Grep" || toolName === "Glob") grep++;
-            else if (
-              toolName === "Bash" ||
-              toolName === "PowerShell" ||
-              toolName === "Shell"
-            ) {
-              shell++;
-              const command =
-                typeof input.command === "string" ? input.command : "";
-              shellCommands.push(command);
-              if (sourceInspectionCommand(command)) shellSource++;
-            } else if (graphToolUseName(toolName)) graph++;
-            else if (/web/i.test(toolName)) web++;
-            else other++;
-          }
-          // Keep the last assistant turn that carried prose, so a trailing tool-only
-          // turn does not blank the fallback answer.
-          if (textBlocks.length) lastAssistantText = textBlocks.join("\n");
-        } else if (e.type === "result") {
-          result = e;
-          // modelUsage also lists helper models (haiku title generation), so pick
-          // the claude-* entry that produced the most output: the measured model.
-          const usageModel = Object.entries(e.modelUsage ?? {})
-            .filter(([key]) => key.startsWith("claude-"))
-            .sort(
-              ([, a], [, b]) => (b?.outputTokens ?? 0) - (a?.outputTokens ?? 0),
-            )[0]?.[0];
-          if (usageModel) modelVersion ??= usageModel;
-        }
-      }
-      const ok = result?.subtype === "success" && !result?.is_error;
-      // The result event's `result` is the agent's final answer on success; on a
-      // 529-overload (is_error) it is the error message, so fall back to the last
-      // assistant prose for the answer either way.
-      const answer =
-        ok && typeof result?.result === "string" && result.result.trim()
-          ? result.result
-          : lastAssistantText;
-      return {
-        tokens,
-        tools,
-        reads,
-        grep,
-        shell,
-        web,
-        graph,
-        other,
-        sourceTouches,
-        shellSource,
-        shellCommands: shellCommands.slice(-20),
-        cost: result?.total_cost_usd || 0,
-        durMs: result?.duration_ms || 0,
-        ...(modelVersion ? { modelVersion } : {}),
-        // A 529-overloaded run still reports subtype "success" while carrying
-        // is_error: true and zero token usage, so it must be excluded explicitly or
-        // its empty sample drags the TtscBenchmarkNumber.median down and the comparison goes garbage.
-        ok,
-        answer,
-        error: result?.is_error
-          ? String(result?.result || "").slice(0, 80)
-          : "",
-      };
-    }
-
-    function graphToolUseName(name: string): boolean {
-      return /graph|ttsc|codebase|memory|serena|architecture|trace_path|search_code|semantic_query|index_status|list_projects|find_symbol|references|symbols_overview/i.test(
-        name,
-      );
     }
 
     /**

@@ -56,6 +56,7 @@ export namespace TtscBenchmarkGraphReduceCommand {
     );
     const parsed: TtscBenchmarkCommandLine.IArguments =
       TtscBenchmarkCommandLine.parse(process.argv.slice(2), {
+        flags: ["demo", "keep-external"],
         values: [
           "in",
           "max-nodes",

@@ -2,8 +2,10 @@ import cp from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
@@ -122,14 +124,31 @@ export namespace TtscBenchmarkGraphSuite {
       "attempts",
     ] as const satisfies readonly (keyof IPublishedSample)[];
 
+    const parsed = TtscBenchmarkCommandLine.parse(process.argv.slice(2), {
+      flags: ["no-setup", "no-website"],
+      values: [
+        "arm",
+        "baseline-store",
+        "concurrency",
+        "family",
+        "harness",
+        "inner-concurrency",
+        "max-run-retries",
+        "model",
+        "out",
+        "publish-suite",
+        "repo",
+        "runs",
+      ],
+    });
+
     function arg(name: string): string | undefined;
     function arg(name: string, fallback: string): string;
     function arg(name: string, fallback?: string): string | undefined {
-      const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
-      return hit ? hit.slice(name.length + 3) : fallback;
+      return parsed.values[name] ?? fallback;
     }
 
-    const noWebsite = process.argv.includes("--no-website");
+    const noWebsite = parsed.flags.has("--no-website");
     const publishSuitePath = arg("publish-suite");
     if (publishSuitePath) {
       publishWebsiteReports(reportsFromSuite(path.resolve(publishSuitePath)));
@@ -170,7 +189,7 @@ export namespace TtscBenchmarkGraphSuite {
       ),
     );
     const outPath = arg("out");
-    const setup = !process.argv.includes("--no-setup");
+    const setup = !parsed.flags.has("--no-setup");
 
     const harnessScript = path.resolve(
       entrypointDirectory,
@@ -330,6 +349,8 @@ export namespace TtscBenchmarkGraphSuite {
         child.stdout?.on("data", (data: Buffer | string) => (out += data));
         child.stderr?.on("data", (data: Buffer | string) => (err += data));
         child.on("close", (code) => {
+          // A killed harness leaves its login copies behind.
+          TtscBenchmarkGraphAgentRoot.sweep();
           if (out) fs.writeFileSync(childOut, out);
           if (err) fs.writeFileSync(childErr, err);
           let samples: IPublishedSample[] = [];

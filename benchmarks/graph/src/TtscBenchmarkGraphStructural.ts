@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
@@ -52,7 +53,10 @@ export namespace TtscBenchmarkGraphStructural {
     const repoRoot: string = TtscBenchmarkConstant.REPOSITORY_ROOT;
     const ttscDir: string = path.join(repoRoot, "packages", "ttsc");
     const workRoot: string = path.join(benchmarkRoot, ".work");
-    const args: Record<string, string> = parseArgs(process.argv.slice(2));
+    const args: Record<string, string> = TtscBenchmarkCommandLine.parse(
+      process.argv.slice(2),
+      { values: ["project", "runs", "tsconfig", "warmup"] },
+    ).values;
     const project: string = path.resolve(args.project ?? ttscDir);
     const tsconfig: string = args.tsconfig ?? "tsconfig.json";
     const runs: number = positiveInteger(args.runs ?? "5", "--runs");
@@ -252,15 +256,6 @@ export namespace TtscBenchmarkGraphStructural {
       input.buildMs,
       input.buildShareOfLoad,
     ].every((value: unknown) => typeof value === "number");
-  }
-
-  function parseArgs(argv: readonly string[]): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (const argument of argv) {
-      const match: RegExpExecArray | null = /^--([^=]+)=(.*)$/.exec(argument);
-      if (match !== null) out[match[1]!] = match[2]!;
-    }
-    return out;
   }
 
   function positiveInteger(value: string, label: string): number {

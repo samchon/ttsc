@@ -22,6 +22,7 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
@@ -139,7 +140,6 @@ export namespace TtscBenchmarkGraphRunner {
       branch: string;
       cells: IGraphCell[];
       codexTraceAudit?: string;
-      daemon: boolean;
       date: string;
       maxRunRetries: number;
       outDir: string;
@@ -153,8 +153,6 @@ export namespace TtscBenchmarkGraphRunner {
       branch: string;
       codebaseMemoryCacheDir: string | null;
       codexModel: string;
-      daemon: string;
-      effort: string;
       model: string;
       outDir: string;
       project: string;
@@ -289,8 +287,6 @@ export namespace TtscBenchmarkGraphRunner {
       parsed.values["max-run-retries"] ?? "4",
       "--max-run-retries",
     );
-    const daemon = parsed.values.daemon ?? "0";
-    const effort = "high";
     const codexModel = parsed.values["codex-model"] ?? "gpt-5.4-mini";
     const outDir = path.resolve(
       parsed.values.out ??
@@ -333,7 +329,6 @@ export namespace TtscBenchmarkGraphRunner {
       promptFamilies,
       runs: runCount,
       maxRunRetries,
-      daemon: daemon === "1" || daemon === "true",
       outDir,
       cells: [],
     };
@@ -379,8 +374,6 @@ export namespace TtscBenchmarkGraphRunner {
                 promptFamily,
                 arm,
                 runs,
-                daemon,
-                effort,
                 codexModel,
                 outDir,
               });
@@ -509,8 +502,6 @@ export namespace TtscBenchmarkGraphRunner {
       promptFamily,
       arm,
       runs,
-      daemon,
-      effort,
       codexModel,
       outDir,
     }: IRunAgentCellOptions): IRunAgentCellResult {
@@ -532,7 +523,6 @@ export namespace TtscBenchmarkGraphRunner {
         `--repo-dir=${repoDir}`,
         `--tsconfig=${spec.tsconfig}`,
         `--runs=${runs}`,
-        `--daemon=${daemon}`,
         `--model=${resolvedModel}`,
         `--prompt-family=${promptFamily}`,
         // The fixture this runner clones is the branch it names, so say so. Left
@@ -560,16 +550,20 @@ export namespace TtscBenchmarkGraphRunner {
         if (parsed.values["serena-args"])
           args.push(`--serena-args=${parsed.values["serena-args"]}`);
       }
-      if (codex) args.push(`--effort=${effort}`);
 
-      runChecked(
-        process.execPath,
-        TtscBenchmarkConstant.nodeTypeScriptArguments(harness, args),
-        {
-          label: `${project} ${branch} ${tool} ${resolvedModel}`,
-          logBase: path.join(outDir, logStem),
-        },
-      );
+      try {
+        runChecked(
+          process.execPath,
+          TtscBenchmarkConstant.nodeTypeScriptArguments(harness, args),
+          {
+            label: `${project} ${branch} ${tool} ${resolvedModel}`,
+            logBase: path.join(outDir, logStem),
+          },
+        );
+      } finally {
+        // The timeout can kill the harness before it removes its login copies.
+        TtscBenchmarkGraphAgentRoot.sweep();
+      }
 
       const data = parseAgentHarnessReport(
         fs.readFileSync(sourceReport, "utf8"),
@@ -600,7 +594,8 @@ export namespace TtscBenchmarkGraphRunner {
         promptFamily: websitePromptFamily,
         ...(data.questionSha256 ? { questionSha256: data.questionSha256 } : {}),
         fixtureBranch: data.fixtureBranch ?? branch,
-        daemon: daemon === "1" || daemon === "true",
+        // No tool has a daemon mode. Cells published before keep their keys.
+        daemon: false,
         runs: data.runs ?? Number(runs),
         question: data.question,
         samples: sanitizeSamples(data.samples),
@@ -1463,6 +1458,22 @@ export namespace TtscBenchmarkGraphRunner {
       argv: readonly string[],
     ): TtscBenchmarkCommandLine.IArguments {
       return TtscBenchmarkCommandLine.parse(argv, {
+        flags: [
+          "all",
+          "keep-codebase-memory-index",
+          "keep-codegraph-index",
+          "keep-serena-project",
+          "list",
+          "no-codebase-memory-index",
+          "no-codegraph-index",
+          "no-install",
+          "no-serena-index",
+          "no-setup",
+          "no-website",
+          "reset",
+          "setup-only",
+        ],
+        positional: true,
         repeatable: ["project"],
         values: [
           "project",
@@ -1476,7 +1487,6 @@ export namespace TtscBenchmarkGraphRunner {
           "prompt-families",
           "runs",
           "max-run-retries",
-          "daemon",
           "codex-model",
           "out",
           "serena-command",
