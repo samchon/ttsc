@@ -11,6 +11,7 @@ import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
  * When it is missing, the deepest existing parent must support creation and
  * traversal. Creation mode acquires each missing component.
  *
+ * @param native The native lookup of the parent; the system's own by default.
  * @evidence contracts/common.md#principled-implementation Checks the physical temporary parent and each managed component in order before descending into it.
  * @evidence contracts/common.md#clear-and-simple-design The adapter's read-only probe and record acquisition share one path walk.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Linked or nonowned directories never qualify as record storage, even if the final name already exists.
@@ -23,8 +24,9 @@ import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
 export function fallbackRecordStorage(
   directory: string,
   create: boolean,
+  native?: (location: string) => string,
 ): boolean | undefined {
-  const state = inspect(directory, create ? "create" : "probe");
+  const state = inspect(directory, create ? "create" : "probe", native);
   return state === undefined ? undefined : state !== "blocked";
 }
 
@@ -54,6 +56,7 @@ export namespace fallbackRecordStorage {
 function inspect(
   directory: string,
   mode: "create" | "probe" | "inventory",
+  native?: (location: string) => string,
 ): "present" | "missing" | "blocked" | undefined {
   const tool = path.dirname(directory);
   const hosts = path.dirname(tool);
@@ -69,7 +72,7 @@ function inspect(
     return undefined;
   try {
     // The parent was selected as a physical path that keeps a mapped drive.
-    if (nativeRealpath(temporary) !== temporary) return "blocked";
+    if (nativeRealpath(temporary, native) !== temporary) return "blocked";
     let prior = temporary;
     for (const component of [state, hosts, tool, directory]) {
       let stat = fs.lstatSync(component, { throwIfNoEntry: false });

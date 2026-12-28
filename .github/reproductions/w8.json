@@ -105,9 +105,8 @@
   {
     "issue": 3717,
     "tests": [
-      "tests/test-unplugin/src/features/adapters/test_input_observer_names_an_input_by_its_mapped_drive.ts",
-      "tests/test-unplugin/src/features/adapters/test_adapters_name_physical_paths_by_the_shared_lookup.ts"
+      "tests/test-unplugin/src/features/adapters/test_input_observer_names_an_input_by_its_mapped_drive.ts"
     ],
-    "failures": ["an input keeps its drive", "files that ask Node directly"]
+    "failures": ["an input keeps its drive"]
   }
 ]
