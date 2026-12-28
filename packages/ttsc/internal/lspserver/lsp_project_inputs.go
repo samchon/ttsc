@@ -1127,13 +1127,25 @@ func projectInputPhysicalPathKey(location string) string {
   physical, below, _ := pathidentity.NearestExisting(location)
   missing := filepath.Join(below...)
   if runtime.GOOS == "windows" && missing != "" && pathidentity.CaseIn(physical) == pathidentity.CaseIgnored {
-    missing = strings.ToLower(missing)
+    missing = foldMissingDirectoryName(missing)
   }
   key := filepath.ToSlash(filepath.Join(physical, missing))
   if key == filepath.ToSlash(filepath.VolumeName(physical)) {
     return key + "/"
   }
   return key
+}
+
+// foldMissingDirectoryName lowers the letters A to Z alone, as foldAsciiCase of
+// the launcher does. Volumes differ about the case of other letters, and both
+// sides must give a missing directory one name (samchon/ttsc#3851).
+func foldMissingDirectoryName(name string) string {
+  return strings.Map(func(letter rune) rune {
+    if 'A' <= letter && letter <= 'Z' {
+      return letter + 'a' - 'A'
+    }
+    return letter
+  }, name)
 }
 
 // A suffix restored after an ancestor lookup can include a dangling link.
