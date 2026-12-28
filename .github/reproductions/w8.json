@@ -107,6 +107,9 @@
     "tests": [
       "tests/test-unplugin/src/features/adapters/test_input_observer_names_an_input_by_its_mapped_drive.ts"
     ],
+    "moved": {
+      "tests/test-unplugin/src/internal/observeInputPath.ts": "import fs from \"node:fs\";\nimport { realpath } from \"../../../../packages/unplugin/src/core/observer/realpath\";\nexport const observeInputPath = (location, lookup) => {\n  const { native } = fs.realpathSync;\n  fs.realpathSync.native = lookup;\n  try {\n    return realpath(location);\n  } finally {\n    fs.realpathSync.native = native;\n  }\n};"
+    },
     "failures": ["an input keeps its drive"]
   },
   {

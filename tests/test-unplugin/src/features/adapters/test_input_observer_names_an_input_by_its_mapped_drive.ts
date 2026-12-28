@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { realpath } from "../../../../../packages/unplugin/src/core/observer/realpath";
+import { observeInputPath } from "../../internal/observeInputPath";
 
 /**
  * Verifies the observer names the physical path of an input on a mapped network
@@ -28,7 +28,7 @@ export async function test_input_observer_names_an_input_by_its_mapped_drive(): 
       .replace("\\project\\link", "\\store\\package");
   };
   const physical = (location: string): string | undefined =>
-    realpath(location, native, "win32");
+    observeInputPath(location, native);
   assert.equal(
     physical("Z:\\project\\src\\main.ts"),
     "Z:\\project\\src\\main.ts",
