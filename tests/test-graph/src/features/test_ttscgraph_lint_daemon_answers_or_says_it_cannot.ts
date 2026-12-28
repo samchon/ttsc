@@ -56,12 +56,12 @@ const admitted = async (
  *
  * 1. Ask two supported verbs and check each reply's content, the invalidate flag
  *    written for each, and the whole lint argv with and without a context.
- * 2. Decline a verb, or lose the sidecar without a reply; require pending
- *    and later asks to wait for its end, joined or refused, then return null
- *    with no new port. Ask two verbs at once and require the second request
- *    line to be written only after the first reply arrives. Reply with no
- *    object, fail the start and the write, and send a line nobody waits for:
- *    each asks for the direct command and none throws.
+ * 2. Decline a verb, or lose the sidecar without a reply; require pending and
+ *    later asks to wait for its end, joined or refused, then return null with
+ *    no new port. Ask two verbs at once and require the second request line to
+ *    be written only after the first reply arrives. Reply with no object, fail
+ *    the start and the write, and send a line nobody waits for: each asks for
+ *    the direct command and none throws.
  * 3. Release the Program between two verbs, granted, refused and answered with
  *    something else, and before the first and after the last.
  * 4. End a sidecar that had answered, idle and with an open question. The next

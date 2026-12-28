@@ -19,7 +19,8 @@ const digest = (value: string | Buffer): string =>
  *    and require the same lines from independent byte and checker digests.
  * 2. Refuse digests retaining the removed BOM and BOM-less UTF-16 assumptions.
  * 3. Decode empty, malformed and valid surrogate sequences in both byte orders;
- *    retain valid pairs, BMP characters, an inner BOM and the line coordinates.
+ *    retain valid pairs, BMP characters, an inner BOM and the line
+ *    coordinates.
  * 4. Read a Latin-1 file, with and without a UTF-8 mark, under the digest of its
  *    own bytes, which the compiler keeps, and refuse the digest of the text a
  *    replacement makes of them (samchon/ttsc#2990).

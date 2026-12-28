@@ -206,11 +206,7 @@ export async function case_ttscgraph_line_peer_joins_actual_child_lifetimes(
       if (scenario === "unread")
         peer.write(JSON.stringify({ changed: ["x".repeat(8 * 1024 * 1024)] }));
       const closing = peer.close();
-      assert.equal(
-        peer.close(),
-        closing,
-        "repeated close owns one completion",
-      );
+      assert.equal(peer.close(), closing, "repeated close owns one completion");
       if (scenario === "blocked-event-loop") {
         const blocked = spawnSync(process.execPath, [
           path.join(root, "blocker.cjs"),

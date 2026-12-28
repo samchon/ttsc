@@ -3,9 +3,9 @@
  *
  * A remote call of tgrid is rejected with a record of `name`, `message` and
  * `stack` instead of an `Error`, so the message counts and not the class. A
- * value without a message is shown by the sentence of the caller, if it has one.
- * Otherwise it is shown as JSON, and one without JSON, such as `undefined`, by
- * its own text.
+ * value without a message is shown by the sentence of the caller, if it has
+ * one. Otherwise it is shown as JSON, and one without JSON, such as
+ * `undefined`, by its own text.
  *
  * @evidence contracts/common.md#principled-implementation Anything can be thrown, so each kind of value has an answer, and the stack never stands where a message exists.
  * @evidence contracts/common.md#clear-and-simple-design One function serves the worker, the dialog, the boot screen and the diagnostics, which show the same rejections.
