@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "cmp"
   "slices"
   "sort"
   "strings"
@@ -174,6 +175,10 @@ func exportDeclarationEntries(
   return entries
 }
 
+// dedupeModuleExports drops repeated exports and orders the rest by public and
+// local name. Two bindings under one public name are an error of TypeScript, and
+// a message about them must still not change between runs. The stars keep the
+// order of the source.
 func dedupeModuleExports(exports []moduleExport) []moduleExport {
   seen := map[moduleExport]bool{}
   unique := make([]moduleExport, 0, len(exports))
@@ -184,8 +189,8 @@ func dedupeModuleExports(exports []moduleExport) []moduleExport {
     seen[export] = true
     unique = append(unique, export)
   }
-  sort.SliceStable(unique, func(left int, right int) bool {
-    return unique[left].Public < unique[right].Public
+  slices.SortStableFunc(unique, func(left moduleExport, right moduleExport) int {
+    return cmp.Or(strings.Compare(left.Public, right.Public), strings.Compare(left.Local, right.Local))
   })
   return unique
 }
