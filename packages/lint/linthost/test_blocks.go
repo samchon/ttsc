@@ -234,7 +234,7 @@ func reportDescribeCallback(ctx *Context, callback *shimast.Node, takesRow bool,
   if !takesRow {
     for _, parameter := range callback.Parameters() {
       // `this` only types the function.
-      if jestParameterName(parameter) != "this" {
+      if identifierText(parameter.Name()) != "this" {
         ctx.Report(parameter, runner+" describe callback must not take parameters.")
         break
       }

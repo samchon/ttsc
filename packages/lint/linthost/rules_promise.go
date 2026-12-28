@@ -196,55 +196,6 @@ func checkAwaitThenableAwaitUsing(ctx *Context, node *shimast.Node) {
   }
 }
 
-// hasCallableWellKnownSymbolProperty reports whether `t` — or, for a union,
-// ANY constituent — exposes a callable property keyed by the global
-// well-known symbol `Symbol.<symbolName>`:
-//
-//   - the property NAME is resolved through the checker's own
-//     `getPropertyNameForKnownSymbolName`, i.e. through the unique-symbol
-//     type of the real global `SymbolConstructor` member, never by matching
-//     source text or declared type names;
-//   - the property LOOKUP goes through `GetPropertyOfType`, which resolves
-//     inherited members, intersections, and type aliases;
-//   - the property TYPE is resolved at the source location before checking
-//     call signatures, so a same-named non-callable property is not mistaken
-//     for an implemented protocol;
-//   - constrained type parameters recurse through their base constraint.
-//
-// Union constituents are tested individually because a union type only
-// surfaces properties present on every constituent, while upstream accepts a
-// union when at least one constituent implements the protocol (e.g.
-// `AsyncIterable<T> | Iterable<T>` stays valid under `for await`).
-func hasCallableWellKnownSymbolProperty(
-  checker *shimchecker.Checker,
-  location *shimast.Node,
-  t *shimchecker.Type,
-  symbolName string,
-) bool {
-  if t.Flags()&shimchecker.TypeFlagsTypeParameter != 0 {
-    constraint := checker.GetBaseConstraintOfType(t)
-    if constraint == nil || constraint == t {
-      return false
-    }
-    return hasCallableWellKnownSymbolProperty(checker, location, constraint, symbolName)
-  }
-  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
-    for _, part := range t.Types() {
-      if hasCallableWellKnownSymbolProperty(checker, location, part, symbolName) {
-        return true
-      }
-    }
-    return false
-  }
-  name := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, symbolName)
-  property := checker.GetPropertyOfType(t, name)
-  if property == nil {
-    return false
-  }
-  propertyType := checker.GetTypeOfSymbolAtLocation(property, location)
-  return len(checker.GetSignaturesOfType(propertyType, shimchecker.SignatureKindCall)) > 0
-}
-
 type promiseAwaitability uint8
 
 const (
@@ -294,86 +245,6 @@ func classifyPromiseAwaitability(
   return promiseAwaitabilityNever
 }
 
-// isThenableAtLocation mirrors ts-api-utils' thenable predicate. A `then`
-// property is valid only when one call signature accepts a first parameter
-// whose apparent type is callable. Resolving both symbols at `location`
-// mirrors upstream's contextual symbol lookup.
-func isThenableAtLocation(checker *shimchecker.Checker, location *shimast.Node, t *shimchecker.Type) bool {
-  return hasThenTaking(checker, location, t, 1)
-}
-
-// hasThenTaking reports whether a part of t has a method `then` whose first
-// callbacks parameters each take a function.
-func hasThenTaking(
-  checker *shimchecker.Checker,
-  location *shimast.Node,
-  t *shimchecker.Type,
-  callbacks int,
-) bool {
-  for _, part := range promiseUnionParts(checker.GetApparentType(t)) {
-    thenProperty := checker.GetPropertyOfType(part, "then")
-    if thenProperty == nil {
-      continue
-    }
-    thenType := checker.GetTypeOfSymbolAtLocation(thenProperty, location)
-    for _, thenPart := range promiseUnionParts(thenType) {
-      for _, signature := range checker.GetSignaturesOfType(thenPart, shimchecker.SignatureKindCall) {
-        parameters := signature.Parameters()
-        if len(parameters) >= callbacks && !slices.ContainsFunc(parameters[:callbacks], func(parameter *shimast.Symbol) bool {
-          return !isCallableCallbackParameter(checker, location, parameter)
-        }) {
-          return true
-        }
-      }
-    }
-  }
-  return false
-}
-
-func isCallableCallbackParameter(
-  checker *shimchecker.Checker,
-  location *shimast.Node,
-  parameter *shimast.Symbol,
-) bool {
-  callbackType := checker.GetApparentType(checker.GetTypeOfSymbolAtLocation(parameter, location))
-  if declaration := shimast.SymbolValueDeclarationOf(parameter); declaration != nil {
-    if parameterDeclaration := declaration.AsParameterDeclaration(); parameterDeclaration != nil && parameterDeclaration.DotDotDotToken != nil {
-      callbackType = checker.GetNumberIndexType(callbackType)
-      if callbackType == nil {
-        return false
-      }
-    }
-  }
-  for _, part := range promiseUnionParts(callbackType) {
-    if len(checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall)) > 0 {
-      return true
-    }
-  }
-  return false
-}
-
-// constrainedPromiseType returns the constraint of a type parameter, and any
-// other type itself. A place without a contextual type gives nil, which stays.
-func constrainedPromiseType(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
-  if t == nil || t.Flags()&shimchecker.TypeFlagsTypeParameter == 0 {
-    return t
-  }
-  if constraint := checker.GetBaseConstraintOfType(t); constraint != nil && constraint != t {
-    return constraint
-  }
-  return t
-}
-
-func promiseUnionParts(t *shimchecker.Type) []*shimchecker.Type {
-  if t == nil {
-    return nil
-  }
-  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
-    return t.Types()
-  }
-  return []*shimchecker.Type{t}
-}
-
 func promiseTypePartsAllHaveAwaitability(
   checker *shimchecker.Checker,
   location *shimast.Node,
@@ -400,71 +271,6 @@ func promiseTypePartsHaveAwaitability(
     }
   }
   return false
-}
-
-func promiseAggregatorCallParts(call *shimast.CallExpression) (*shimast.Node, string, bool) {
-  object, method, ok := memberParts(call.Expression)
-  switch method {
-  case "all", "allSettled", "any", "race":
-    return object, method, ok
-  }
-  return nil, "", false
-}
-
-// isNativePromiseConstructorLike reports whether every member of t is the
-// constructor of the standard Promise or a type that extends it.
-func isNativePromiseConstructorLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  return libTypeSearch{checker: checker, name: "PromiseConstructor", everyMember: true}.
-    accepts(t, map[*shimchecker.Type]struct{}{})
-}
-
-// isNativePromiseInstanceLike reports whether a member of t is the standard
-// Promise or a type that extends it.
-func isNativePromiseInstanceLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  return libTypeSearch{checker: checker, name: "Promise"}.accepts(t, map[*shimchecker.Type]struct{}{})
-}
-
-// libTypeSearch asks whether a type is the one that the standard library calls
-// name, or extends it. One part of an intersection is enough, and so is one
-// member of a union unless everyMember is set.
-type libTypeSearch struct {
-  checker     *shimchecker.Checker
-  name        string
-  everyMember bool
-}
-
-// accepts answers for t. The types above it are in seen, because a base or a
-// constraint can lead back to one of them.
-func (s libTypeSearch) accepts(t *shimchecker.Type, seen map[*shimchecker.Type]struct{}) bool {
-  // A type parameter without a valid constraint has none.
-  if _, ok := seen[t]; ok || t == nil {
-    return false
-  }
-  seen[t] = struct{}{}
-  defer delete(seen, t)
-
-  accepts := func(part *shimchecker.Type) bool { return s.accepts(part, seen) }
-  flags := t.Flags()
-  if flags&shimchecker.TypeFlagsUnion != 0 && s.everyMember {
-    return !slices.ContainsFunc(t.Types(), func(part *shimchecker.Type) bool { return !accepts(part) })
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    return slices.ContainsFunc(t.Types(), accepts)
-  }
-  if flags&shimchecker.TypeFlagsTypeParameter != 0 {
-    return accepts(s.checker.GetBaseConstraintOfType(t))
-  }
-
-  symbol := t.Symbol()
-  if symbol == nil {
-    return false
-  }
-  if shimast.SymbolNameOf(symbol) == s.name && s.checker.IsLibSymbolForHoverVerbosity(symbol) {
-    return true
-  }
-  declared := s.checker.GetDeclaredTypeOfSymbol(symbol)
-  return declared.ObjectFlags()&shimchecker.ObjectFlagsClassOrInterface != 0 &&
-    slices.ContainsFunc(s.checker.GetBaseTypes(declared), accepts)
 }
 
 func isIterablePromiseAggregatorInput(
@@ -1620,32 +1426,6 @@ func floatingPromiseParameterType(
   return floatingPromiseSignatureParameterType(checker, signature, index, call.Expression)
 }
 
-func floatingPromiseSignatureParameterType(
-  checker *shimchecker.Checker,
-  signature *shimchecker.Signature,
-  index int,
-  location *shimast.Node,
-) *shimchecker.Type {
-  parameters := signature.Parameters()
-  if len(parameters) == 0 {
-    return nil
-  }
-  parameterIndex := index
-  if parameterIndex >= len(parameters) {
-    if !signature.HasRestParameter() {
-      return nil
-    }
-    parameterIndex = len(parameters) - 1
-  }
-  parameterType := checker.GetTypeOfSymbolAtLocation(parameters[parameterIndex], location)
-  if signature.HasRestParameter() && parameterIndex == len(parameters)-1 && index >= parameterIndex {
-    if elementType := checker.GetNumberIndexType(parameterType); elementType != nil {
-      return elementType
-    }
-  }
-  return parameterType
-}
-
 func floatingPromiseSignatureIsJavaScript(signature *shimchecker.Signature) bool {
   declaration := signature.Declaration()
   return declaration != nil && declaration.Flags&shimast.NodeFlagsJavaScriptFile != 0
@@ -1829,20 +1609,6 @@ func isImmediatelyInvokedFunctionExpression(node *shimast.Node) bool {
     return false
   }
   return isFunctionExpression(stripParens(node.Expression()))
-}
-
-// isPromiseTypedExpression reports whether `t`, or a part of it, is a Promise or
-// a thenable: its `then` takes a callback. no-floating-promises has its own
-// option-aware native Promise and catchable-thenable boundary above. Unlike
-// classifyPromiseAwaitability, `any`, `unknown`, and `never` are no Promise,
-// because they cannot prove that one is present.
-func isPromiseTypedExpression(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if t.Flags()&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    return slices.ContainsFunc(t.Types(), func(part *shimchecker.Type) bool {
-      return isPromiseTypedExpression(checker, part)
-    })
-  }
-  return checker.GetPromisedTypeOfPromise(t) != nil
 }
 
 // returnAwait: a promise that leaves an async function without an `await`
@@ -2626,13 +2392,6 @@ func (flow *resolverFlow) reach(target *resolverPath, in resolverPath) {
   }
 }
 
-// namesPromise reports whether node is called `Promise`. The rules of this file
-// ask no scope: a library such as Bluebird is imported by that name, makes
-// promises as well, and is what `spec-only` looks for.
-func namesPromise(node *shimast.Node) bool {
-  return identifierText(stripParens(node)) == "Promise"
-}
-
 func promiseExecutor(node *shimast.Node) *shimast.Node {
   ne := node.AsNewExpression()
   if ne == nil || !namesPromise(ne.Expression) || ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
@@ -2643,36 +2402,6 @@ func promiseExecutor(node *shimast.Node) *shimast.Node {
     return nil
   }
   return executor
-}
-
-func promiseCallMethod(call *shimast.CallExpression) (*shimast.Node, string, bool) {
-  if call == nil || call.Expression == nil {
-    return nil, "", false
-  }
-  object, method, ok := memberParts(call.Expression)
-  if !ok {
-    return nil, "", false
-  }
-  if namesPromise(object) && !isPromiseStaticMethod(method) {
-    return nil, "", false
-  }
-  return object, method, true
-}
-
-func promiseStaticMethod(node *shimast.Node) (string, bool) {
-  object, method, ok := memberParts(node)
-  if !ok || !namesPromise(object) || !isPromiseStaticMethod(method) {
-    return "", false
-  }
-  return method, true
-}
-
-func isPromiseStaticMethod(method string) bool {
-  switch method {
-  case "all", "allSettled", "any", "race", "reject", "resolve", "try", "withResolvers":
-    return true
-  }
-  return false
 }
 
 func isPromiseInstanceMethod(method string) bool {
@@ -2736,29 +2465,6 @@ func isPromiseReaction(fn *shimast.Node) bool {
 func isPromiseCallbackFunctionFor(fn *shimast.Node, method string) bool {
   _, actual, ok := promiseCallMethod(callTaking(fn))
   return ok && actual == method
-}
-
-// callTaking returns the call that takes the function fn, or `fn.bind(...)`, as
-// an argument. It returns nil when there is none.
-func callTaking(fn *shimast.Node) *shimast.CallExpression {
-  for {
-    child, parent := outsideWrappers(fn)
-    switch parent.Kind {
-    case shimast.KindCallExpression:
-      call := parent.AsCallExpression()
-      if !slices.Contains(call.Arguments.Nodes, child) {
-        return nil
-      }
-      return call
-    case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-      if _, name, _ := memberParts(parent); name != "bind" || !isCalleeOfCall(parent) {
-        return nil
-      }
-      _, fn = outsideWrappers(parent)
-    default:
-      return nil
-    }
-  }
 }
 
 // isDeferredFunction reports whether fn runs in a later turn of the event loop.

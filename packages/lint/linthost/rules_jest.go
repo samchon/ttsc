@@ -121,17 +121,6 @@ func jestSuiteKey(node *shimast.Node) string {
   return fmt.Sprintf("%d:%d", node.Pos(), node.End())
 }
 
-func jestParameterName(param *shimast.Node) string {
-  if param == nil || param.Kind != shimast.KindParameter {
-    return ""
-  }
-  decl := param.AsParameterDeclaration()
-  if decl == nil {
-    return ""
-  }
-  return identifierText(decl.Name())
-}
-
 func runJestFocusedTests(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, func(chain []string) bool {
     return isJestTestLikeCall(chain) && (chain[0] == "fit" || chain[0] == "fdescribe" || jestChainHas(chain, "only"))
@@ -223,7 +212,7 @@ func runJestNoDoneCallback(ctx *Context, root *shimast.Node) {
     }
     parameters := callback.Parameters()
     // `this` only types the function.
-    if len(parameters) != 0 && jestParameterName(parameters[0]) == "this" {
+    if len(parameters) != 0 && identifierText(parameters[0].Name()) == "this" {
       parameters = parameters[1:]
     }
     if len(parameters) == row+1 {

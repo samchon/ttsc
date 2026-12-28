@@ -92,24 +92,6 @@ func typeNodeParts(checker *shimchecker.Checker, node *shimast.Node) []constitue
   return parts
 }
 
-// withoutTypeParens returns the type inside the parentheses around node, and nil
-// for no type.
-func withoutTypeParens(node *shimast.Node) *shimast.Node {
-  for node != nil && node.Kind == shimast.KindParenthesizedType {
-    node = node.Type()
-  }
-  return node
-}
-
-// typeNodePlace returns the node that holds node, around its parentheses.
-func typeNodePlace(node *shimast.Node) *shimast.Node {
-  parent := node.Parent
-  for parent.Kind == shimast.KindParenthesizedType {
-    parent = parent.Parent
-  }
-  return parent
-}
-
 // constituentName returns the name of a member in a message, and whether its
 // type is an error that acts as `any`.
 func constituentName(checker *shimchecker.Checker, t *shimchecker.Type) (string, bool) {
