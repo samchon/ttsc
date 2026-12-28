@@ -21,6 +21,7 @@ import {
   recordWatchers,
 } from "../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../utils/src/TestProject";
+import type { AuthoredCaselessDisk } from "./AuthoredCaselessDisk";
 import { AuthoredOwnerThread } from "./AuthoredOwnerThread";
 import { waitPastFileTimeSlack } from "./waitPastFileTimeSlack";
 
@@ -69,18 +70,26 @@ export namespace AuthoredWatchLoop {
     return roots;
   }
 
+  /** What a test supplies in place of the loop's own disk and builds. */
+  export type Surroundings = {
+    /** The disk the topology and the builds see. */
+    disk?: AuthoredCaselessDisk;
+    /** Parts of the project's session, such as those of real hosts. */
+    session?: Partial<ReturnType<Edges["session"]>>;
+  };
+
   /** Start one watch whose events, builds and process are the test's. */
   export function open(
     root: string,
     argv: string[] = [],
     checkOnly: boolean = false,
     backend?: ConstructorParameters<typeof WatchTopology>[10],
+    { disk, session }: Surroundings = {},
   ) {
     const source = path.join(root, "src");
     const at = (file: string) => path.join(source, file);
     const members = (directory: string = source): string[] =>
-      fs
-        .readdirSync(directory)
+      (disk?.names(directory) ?? fs.readdirSync(directory))
         .sort()
         .map((name) => path.join(directory, name))
         .flatMap((location) =>
@@ -164,13 +173,13 @@ export namespace AuthoredWatchLoop {
           };
         },
         recorder.openFileWatch,
-        fs.readdirSync,
+        disk?.readDirectory ?? fs.readdirSync,
         () => {
           ++listings;
           return members();
         },
-        undefined,
-        undefined,
+        disk?.policy,
+        disk?.snapshots,
         async () => {
           ++listings;
           return members();
@@ -251,6 +260,7 @@ export namespace AuthoredWatchLoop {
           emits.push(request.emit);
           return build(change);
         },
+        ...session,
       }),
       topology: (options, callbacks) =>
         (topology = new AsyncWatchTopology(options, callbacks, shared.connect)),

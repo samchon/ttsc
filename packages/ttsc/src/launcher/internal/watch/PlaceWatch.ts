@@ -5,6 +5,7 @@ import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { WatchPaths } from "./WatchPaths";
 import { closeWatchers } from "./closeWatchers";
 import { directoryIdentity } from "./directoryIdentity";
+import { physicalPathOf } from "./physicalPathOf";
 import { syncWatchers } from "./syncWatchers";
 import { visitWatchGroup } from "./visitWatchGroup";
 import type { watchDirectory } from "./watchDirectory";
@@ -39,8 +40,17 @@ export class PlaceWatch<
   /** Directories whose watch failed since an event last came from them. */
   private readonly failed = new Set<string>();
   private held: readonly Place[] = [];
-  /** The directory each watch was opened on. */
-  private readonly identities = new Map<string, string | undefined>();
+  /** The directory each watch was opened on, and the path it opened under. */
+  private readonly identities = new Map<
+    string,
+    { identity: string | undefined; physical: string }
+  >();
+  /**
+   * Watched directories an event named themselves. One renamed in letter case
+   * alone is the same directory, but a macOS stream goes on asking for the old
+   * path and hears nothing below the new one (samchon/ttsc#3689).
+   */
+  private readonly renamed = new Set<string>();
   private scheduled: NodeJS.Immediate | undefined;
   /** Possible steps by folded name, with true only at exact places (#3480). */
   private readonly steps = new Map<string, boolean>();
@@ -145,9 +155,14 @@ export class PlaceWatch<
       for (const directory of this.failed)
         if (!directories.has(directory)) this.failed.delete(directory);
       for (const directory of refused) directories.delete(directory);
-      for (const [directory, identity] of this.identities) {
+      for (const [directory, { identity, physical }] of this.identities) {
         const watcher = this.watchers.get(directory);
-        if (watcher !== undefined && directoryIdentity(directory) === identity)
+        if (
+          watcher !== undefined &&
+          directoryIdentity(directory) === identity &&
+          (!this.renamed.has(directory) ||
+            physicalPathOf(directory) === physical)
+        )
           continue;
         this.watchers.delete(directory);
         this.identities.delete(directory);
@@ -157,6 +172,7 @@ export class PlaceWatch<
           (retirements ??= []).push(error);
         }
       }
+      this.renamed.clear();
       try {
         syncWatchers(
           this.watchers,
@@ -171,6 +187,12 @@ export class PlaceWatch<
                 if (!current()) return;
                 this.failed.delete(directory);
                 if (
+                  name !== null &&
+                  PlaceWatch.candidateKey(name) ===
+                    PlaceWatch.candidateKey(path.basename(physical))
+                )
+                  this.renamed.add(directory);
+                if (
                   name === null ||
                   gap === true ||
                   this.expects(directory, physical, name)
@@ -178,7 +200,7 @@ export class PlaceWatch<
                   this.schedule();
               },
             );
-            this.identities.set(directory, identity);
+            this.identities.set(directory, { identity, physical });
             opened = true;
             return watcher;
           },
@@ -210,7 +232,8 @@ export class PlaceWatch<
     const stands =
       WatchPaths.isDirectory(directory) &&
       (opening ||
-        this.identities.get(directory) === directoryIdentity(directory));
+        this.identities.get(directory)?.identity ===
+          directoryIdentity(directory));
     if (!stands) return this.schedule();
     const again = this.failed.has(directory);
     this.failed.add(directory);
@@ -274,6 +297,7 @@ export class PlaceWatch<
     this.whole.clear();
     this.failed.clear();
     this.identities.clear();
+    this.renamed.clear();
     closeWatchers([this.watchers]);
   }
 

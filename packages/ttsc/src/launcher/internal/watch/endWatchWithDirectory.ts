@@ -19,6 +19,10 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * closed and told as failed once, which every owner answers by looking at the
  * place again.
  *
+ * A directory renamed in letter case alone keeps its watch. The listener hears
+ * a `rename` with the directory's new name, as other systems tell a watch of
+ * its own directory (samchon/ttsc#3689).
+ *
  * Every other event names an entry relative to the watched directory. A failure
  * before the caller can subscribe rejects the open itself (#3333).
  *
@@ -67,7 +71,9 @@ export function endWatchWithDirectory(
       visitWatchGroup(owners, (report) => report(error), close);
     };
     // Opened first, so no move falls between the two.
-    const release = parents.follow(String(location), end);
+    const release = parents.follow(String(location), end, (name) => {
+      if (!opening && !closed) listener("rename", name);
+    });
     let watcher: DirectoryWatcher;
     try {
       watcher = native(location, options, (event, name) => {

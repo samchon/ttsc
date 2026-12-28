@@ -43,6 +43,7 @@ import { PlaceWatch } from "./PlaceWatch";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { SilentImportScan } from "./SilentImportScan";
+import { StoredNames } from "./StoredNames";
 import { UnresolvedImportWatch } from "./UnresolvedImportWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { WatchIdle } from "./WatchIdle";
@@ -197,6 +198,8 @@ export class WatchTopology {
       identity: string | undefined;
       location: string;
       parent?: { identity: string | undefined; location: string };
+      /** The physical path a directory's own watch was opened under. */
+      registration?: string;
     }
   >();
 
@@ -361,6 +364,13 @@ export class WatchTopology {
    * was replaced (`forgetHeldDirectories`).
    */
   private readonly heldCases = new Map<string, boolean>();
+
+  /** What the disk calls the entries it was seen to name otherwise. */
+  private readonly storedNames = new StoredNames((directory) =>
+    this.snapshots.readEntries === undefined
+      ? fs.readdirSync(directory)
+      : this.snapshots.readEntries(directory).map(({ name }) => name),
+  );
   private heldDirectories:
     | { holders: ReadonlySet<string>; paths: ReadonlySet<string> }
     | undefined;
@@ -1712,6 +1722,8 @@ export class WatchTopology {
     );
     const heardDirectories = this.directories;
     this.directories = next.directories;
+    if (previousFiles !== next.files)
+      this.storedNames.retain((key) => this.trackedEntry(key) !== undefined);
     this.fixedOutputFiles = next.fixedOutputFiles;
     this.outputFiles = next.products.files;
     this.outputs = next.outputs;
@@ -2612,6 +2624,10 @@ export class WatchTopology {
    * watcher: the directory's return names it again, and its absence moves
    * membership.
    *
+   * A macOS stream asks for its directories by path. One renamed in letter case
+   * alone is the same directory, but its events carry the new path, so its
+   * watch is opened again under that one (samchon/ttsc#3689).
+   *
    * @returns Whether a watcher was closed. The caller opens its successor.
    */
   private retireReplacedWatchers(
@@ -2627,7 +2643,14 @@ export class WatchTopology {
       if (opened === undefined || opened.parent || !within(opened.location))
         continue;
       const identity = directoryIdentity(opened.location);
-      if (identity === undefined || identity === opened.identity) continue;
+      if (
+        identity === undefined ||
+        (identity === opened.identity &&
+          (this.backend.platform !== "darwin" ||
+            opened.registration === undefined ||
+            watcherRegistrationPath(opened.location) === opened.registration))
+      )
+        continue;
       this.retireWatch(watchers, key, opened.location);
       retired = true;
     }
@@ -3248,15 +3271,22 @@ export class WatchTopology {
         // by its own name, or its target's name behind a link. A real
         // child can have that name too. Compare the opened directory
         // before routing the event to any cache or member (#2906, #3226).
+        // A Windows watch hears its own name only when the directory was
+        // renamed in letter case alone (`endWatchWithDirectory`).
         if (
           lane === "compiler" &&
           event === "rename" &&
-          this.backend.platform !== "win32" &&
-          (filename === path.basename(location) ||
-            filename === path.basename(registration))
+          filename !== null &&
+          (this.backend.platform === "win32"
+            ? filename.toLowerCase() ===
+              path.basename(registration).toLowerCase()
+            : filename === path.basename(location) ||
+              filename === path.basename(registration))
         ) {
           const current = directoryIdentity(location);
-          if (identity === undefined || current !== identity) {
+          if (identity !== undefined && current === identity)
+            this.deferOwnRename(location, filename);
+          else if (this.backend.platform !== "win32") {
             this.deferNotification({
               changed: location,
               gap: gap === true,
@@ -3278,8 +3308,34 @@ export class WatchTopology {
         });
       },
     );
-    this.watchedDirectories.set(watcher, { identity, location });
+    this.watchedDirectories.set(watcher, { identity, location, registration });
     return watcher;
+  }
+
+  /**
+   * Ask whether a watched directory, which stands where it stood, has another
+   * letter case now. Its parent's watch tells that too, but nothing hears the
+   * parent of a package linked from outside the project.
+   *
+   * Where names compare exactly the event names a child, and only a macOS
+   * stream has to look at its own path.
+   *
+   * @param name The new name on Windows, and elsewhere the one the watch was
+   *   opened under.
+   */
+  private deferOwnRename(location: string, name: string): void {
+    if (
+      this.backend.platform === "darwin" ||
+      this.caseObservations(path.dirname(location)) === false
+    )
+      this.deferNotification({
+        changed: path.join(path.dirname(location), name),
+        gap: false,
+        lane: "compiler",
+        location,
+        own: true,
+        rename: true,
+      });
   }
 
   private inputDirectoryFailed(
@@ -3366,6 +3422,7 @@ export class WatchTopology {
       notification.lane,
       notification.location,
       notification.changed ?? "",
+      notification.own === true ? "own" : "",
     ].join("\0");
     const pending = this.pendingNotifications.get(key);
     if (
@@ -3382,7 +3439,8 @@ export class WatchTopology {
       )
     )
       return;
-    this.forgetReplacedDirectory(notification);
+    // A directory that only names itself was not replaced.
+    if (notification.own !== true) this.forgetReplacedDirectory(notification);
     if (pending !== undefined) {
       pending.rename ||= notification.rename;
       pending.gap ||= notification.gap;
@@ -3658,9 +3716,13 @@ export class WatchTopology {
           (heard !== undefined && heard(directory, key))
         );
       },
+      respelled: (directory) => this.goesByAnotherName(directory),
       known: (file) => {
         const key = this.pathKey(file);
-        return this.files.has(key) || this.outputFiles.has(key);
+        return (
+          this.outputFiles.has(key) ||
+          (this.files.has(key) && !this.goesByAnotherName(file, key))
+        );
       },
       readable: (file) =>
         compilerMayReadName(
@@ -3670,6 +3732,64 @@ export class WatchTopology {
         ),
       since: this.compilerMembershipReadSince(true),
     });
+  }
+
+  /** The path under which a member, or a directory above one, is tracked. */
+  private trackedEntry(key: string): string | undefined {
+    return this.files.get(key) ?? this.directories.get(key);
+  }
+
+  /** Whether a listing names a tracked entry otherwise than the watch does. */
+  private goesByAnotherName(
+    location: string,
+    key: string = this.pathKey(location),
+  ): boolean {
+    const tracked = this.trackedEntry(key);
+    return (
+      tracked !== undefined &&
+      tracked !== location &&
+      this.storedNames.differs(key, location, tracked)
+    );
+  }
+
+  /**
+   * The path of a tracked entry under the name the disk gives it now, where an
+   * event names it in another letter case and that name is new to the watch
+   * (samchon/ttsc#3689).
+   *
+   * Windows and Linux tell a move as a `rename`, so a content event asks
+   * nothing. A key folds letters only where the folder ignores them, so
+   * elsewhere no other name reaches a tracked entry. The batch reads a folder
+   * once.
+   */
+  private respelledEntry(
+    { changed, gap, own, rename }: PendingNotification,
+    batch: ProjectInputBatch,
+  ): string | undefined {
+    if (
+      changed === undefined ||
+      (!rename &&
+        !gap &&
+        (this.backend.platform === "win32" ||
+          this.backend.platform === "linux"))
+    )
+      return undefined;
+    const key = this.pathKey(changed);
+    const tracked = this.trackedEntry(key);
+    if (
+      tracked === undefined ||
+      // Only Windows puts the new name into a directory's own event.
+      (own === true && this.backend.platform !== "win32"
+        ? this.caseObservations(path.dirname(changed)) !== false
+        : !this.storedNames.differs(key, changed, tracked))
+    )
+      return undefined;
+    return this.storedNames.take(
+      key,
+      changed,
+      tracked,
+      (batch.listed ??= new Map()),
+    );
   }
 
   /**
@@ -3686,6 +3806,20 @@ export class WatchTopology {
     batch.admission = undefined;
     if (admission === undefined) this.beginLexicalTransaction();
     const { changed, location } = notification;
+    if (notification.own === true) {
+      const respelled = this.respelledEntry(notification, batch);
+      if (this.backend.platform === "darwin")
+        this.renewReplacedDirectories([location]);
+      else if (respelled === undefined) batch.admission = admission ?? {};
+      if (respelled !== undefined)
+        refreshes.push({
+          changed: location,
+          location: path.dirname(location),
+          own: true,
+          respelled,
+        });
+      return;
+    }
     // Opened before the search below, so an edit is either found or announced.
     if (
       changed === undefined &&
@@ -3732,6 +3866,7 @@ export class WatchTopology {
       if (replaced.length === 0) batch.admission = admission ?? {};
       return;
     }
+    const respelled = this.respelledEntry(notification, batch);
     const plan = planCompilerDirectoryWatchEvent({
       changed,
       contentChangedAt: compilerContentChangedAt,
@@ -3752,6 +3887,7 @@ export class WatchTopology {
     });
     if (
       replaced.length === 0 &&
+      respelled === undefined &&
       plan.changes.length === 0 &&
       !plan.refresh &&
       (plan.observe ?? []).length === 0
@@ -3766,12 +3902,16 @@ export class WatchTopology {
       this.reportCompilerFileChange(file);
     }
     if (plan.refresh && this.recordOutsideEdit(notification)) return;
-    if (plan.refresh || this.observeCreatedDirectories(plan.observe)) {
+    if (
+      plan.refresh ||
+      respelled !== undefined ||
+      this.observeCreatedDirectories(plan.observe)
+    ) {
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
         this.writeDebug(
           `[ttsc:debug] compiler directory refresh ${JSON.stringify({ location, changed })}\n`,
         );
-      refreshes.push({ changed, location });
+      refreshes.push({ changed, location, respelled });
       // A package.json moves module formats, exports and type roots without
       // moving membership, so a listing alone would rebuild nothing. tsc's
       // watch rebuilds for the package.json files it resolved through, which
@@ -4018,7 +4158,8 @@ export class WatchTopology {
    * An entry that appears, leaves or is renamed moves its directory's time, so
    * the files of a directory older than `since` are passed over, except a
    * manifest, which decides resolution by its content. A directory above a
-   * member whose entries moved names its manifest even when it is gone. Return
+   * member whose entries moved names its manifest even when it is gone. An
+   * entry renamed in letter case alone is named although it is tracked. Return
    * undefined as soon as the names exceed the limit or an I/O error leaves them
    * incomplete. Either requires a whole listing (#3174, #3175).
    */
@@ -4083,10 +4224,14 @@ export class WatchTopology {
               )
             )
               continue;
+            const key = this.pathKey(location);
+            const respelled = moved && this.goesByAnotherName(location, key);
+            if (respelled && (await movedSince(location))) record(location);
             // One that holds no member and moved can have arrived whole.
             if (
               moved &&
-              !ancestors.has(this.pathKey(location)) &&
+              !respelled &&
+              !ancestors.has(key) &&
               (await movedSince(location))
             )
               record(location);
@@ -4106,7 +4251,11 @@ export class WatchTopology {
           )
             continue;
           const key = this.pathKey(location);
-          if (this.files.has(key) || this.outputFiles.has(key)) continue;
+          if (
+            this.outputFiles.has(key) ||
+            (this.files.has(key) && !this.goesByAnotherName(location, key))
+          )
+            continue;
           if (await movedSince(location)) record(location);
         }
         if (!pending()) return;
@@ -4319,13 +4468,21 @@ export class WatchTopology {
       // A member that is gone needs no question.
       question.moved ||= this.files.has(key);
     };
-    for (const { changed } of batch) {
+    for (const { changed, own, respelled } of batch) {
       if (changed === undefined) {
         question.named = false;
         continue;
       }
       const tracked = this.files.get(this.pathKey(changed));
       const stats = this.snapshots.stat(changed);
+      if (respelled !== undefined && stats !== undefined) {
+        // The entry stands, so only the host knows whether its name counts.
+        const key = this.pathKey(respelled);
+        const state = candidateState(stats);
+        if (this.announcedCandidates.get(key) !== state)
+          question.candidates.set(key, { path: respelled, state });
+      }
+      if (own === true) continue;
       if (stats?.isDirectory()) {
         // An empty replacement still removed the file at this path (#3112).
         if (tracked !== undefined) ask(tracked, stats);
@@ -6471,9 +6628,10 @@ export class WatchTopology {
     // Background listings already opened these watches before reading.
     if (this.backgroundListings === undefined) {
       const arrivals: CreatedDirectory[] = [];
-      for (const { changed } of refreshes)
+      for (const { changed, own } of refreshes)
         if (
           changed !== undefined &&
+          own !== true &&
           WatchPaths.isDirectory(changed) &&
           !this.isCompilerOutputDirectory(changed)
         )
@@ -6861,6 +7019,8 @@ type ProjectInputBatch = {
   };
   /** Whether lost names already asked every place that is waited at. */
   asked?: true;
+  /** The names in each folder a differing event name made the batch read. */
+  listed?: Map<string, readonly string[]>;
 };
 
 /**
@@ -6889,12 +7049,18 @@ type PendingNotification = {
   gap: boolean;
   lane: "compiler" | "project-input";
   location: string;
+  /** The watched directory itself was named, and it stands where it stood. */
+  own?: true;
   rename: boolean;
 };
 
 type DirectoryRefresh = {
   changed: string | undefined;
   location: string;
+  /** Ask about the watched directory's own name, and not about what it holds. */
+  own?: true;
+  /** The entry under a stored name that is new to the watch. */
+  respelled?: string;
   /** Leave project-input roots no watcher could observe to their own retry. */
   skipUnobserved?: boolean;
 };
