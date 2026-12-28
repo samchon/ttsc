@@ -10,6 +10,7 @@ import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
+import { SdkFileDigests } from "./SdkFileDigests";
 import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOperations";
 import { createGoToolMemo } from "./createGoToolMemo";
 import { observedClockReferences } from "./observedClockReferences";
@@ -61,8 +62,8 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Cache signatures use observed metadata and effective Go settings. Only a matched installed platform package can stand for its SDK tree. The mutable-SDK fallback needs a complete content witness for reuse.
  * @evidence contracts/common.md#meaningful-documentation Native documentation names the input classes and witness purpose; private comments explain context-sensitive compiler memoization and SDK exclusions without treating a passing check as proof.
  * @evidence contracts/portability.md#os-neutral-implementation Node path/stat/process APIs resolve native tool identities; platform-specific executable suffixes and environment lookup are isolated in GoToolResolution, and Go supplies its own effective build settings.
- * @evidence contracts/performance.md#efficient-algorithms A packaged SDK uses two small files and a fixed set of path observations. A mutable SDK walk resolves the root and link targets, inherits physical paths for ordinary descendants, sorts and observes its topology, and reads selected bytes on a miss. Only unsettled files need individual digests from those bytes for later validation. Compiler byte observations retry movement up to three times. Go environment queries and external command resolution add process, path and byte costs.
- * @evidence contracts/performance.md#reuse-equivalent-work The aggregate memo always checks the selected population. Environment witnesses reuse the walk's entries on devices without a settled listing proof, and retain byte checks for unsettled files. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
+ * @evidence contracts/performance.md#efficient-algorithms A packaged SDK uses two small files and a fixed set of path observations. A mutable SDK walk resolves the root and link targets, inherits physical paths for ordinary descendants, sorts and observes its topology, and reads selected bytes on a miss, each file once into a digest of its own. A reading that learned digests beside an unsettled file walks once more before it records them. Compiler byte observations retry movement up to three times. Go environment queries and external command resolution add process, path and byte costs.
+ * @evidence contracts/performance.md#reuse-equivalent-work The aggregate memo always checks the selected population. While a file is unsettled, the recorded digests of the settled ones stand and only the unsettled ones are read. Environment witnesses reuse the walk's entries on devices without a settled listing proof, and retain byte checks for unsettled files. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains the latest compiler and SDK observations for up to 64 paths each. The single-file collector owns persisted records. SDK topology and individual file reads contribute transient bytes. The process owner manages command capture. The entry limit does not bound individual file or output sizes.
  */
 export function hashPluginBuildEnvironment(
@@ -575,8 +576,8 @@ interface GoRootIdentitySnapshot {
   /** Whether every file stamp precedes its device's reference. */
   separable: boolean;
 
-  /** Selected files needing individual byte checks in the outer witness. */
-  unsettled?: Set<string>;
+  /** The metadata of each file, and whether its own stamps precede it. */
+  states: Map<string, PluginContentIdentities.Observation>;
 }
 
 interface GoIdentity {
@@ -587,8 +588,9 @@ interface GoIdentity {
 // GOROOT is usually stable but its selected source/tool payloads contribute to
 // every plugin key. Retain only the final aggregate
 // identity, guarded by a fresh metadata/topology manifest on every call. A
-// changed or incomplete manifest falls through to the record store, then to a
-// full content read.
+// changed or incomplete manifest falls through to the record store, then to the
+// content. While only the files of the newest tick withhold the aggregate, the
+// digests of the others come from their own records (`SdkFileDigests`).
 //
 // WARNING (#1186, #1722): this map lives only as long as the process. #1186
 // stopped at it, so every CLI launch, worker and bundler restart still read the
@@ -647,6 +649,19 @@ function resolveGoRootCacheIdentity(
       return cached.identity;
     }
   }
+  const observe = (
+    references: ReadonlyMap<bigint, bigint>,
+  ): GoRootIdentitySnapshot =>
+    collectGoRootIdentitySnapshot(
+      resolved,
+      undefined,
+      references,
+      realpath,
+      filesystem.readRawFile !== undefined,
+    );
+  // The settled files, and whether the content of one of them was read here.
+  const rows = new Map<string, [signature: string, digest: string]>();
+  let learned = false;
   // A disk hit proves the first observation. Reading bytes withdraws that
   // proof until the store observes a matching manifest again (#3337).
   let first = true;
@@ -656,15 +671,7 @@ function resolveGoRootCacheIdentity(
     "goroot",
     resolved,
     (references) => {
-      const current = first
-        ? snapshot
-        : collectGoRootIdentitySnapshot(
-            resolved,
-            undefined,
-            references,
-            realpath,
-            filesystem.readRawFile !== undefined,
-          );
+      const current = first ? snapshot : observe(references);
       first = false;
       proven =
         current.complete &&
@@ -676,29 +683,50 @@ function resolveGoRootCacheIdentity(
       proven = false;
       const hash = crypto.createHash("sha256");
       hash.update(JSON.stringify(snapshot.topology));
+      const known: SdkFileDigests.Rows =
+        identities !== undefined && snapshot.complete
+          ? SdkFileDigests.read(identities, resolved)
+          : new Map();
       for (const file of snapshot.files) {
         const relative = sdkRelative(resolved, file);
-        const raw = RuntimeFilesystem.rawRealpath(file);
-        const contents =
-          raw === undefined
-            ? filesystem.readFile(file)
-            : filesystem.readRawFile?.(raw);
-        if (contents === undefined) continue;
-        if (
-          witness !== undefined &&
-          (identities === undefined || snapshot.unsettled?.has(file))
-        )
-          PluginBuildEnvironmentWitness.executableDigest(
+        const state = snapshot.states.get(file);
+        const settled = state?.separable === true;
+        const row = settled ? known.get(relative) : undefined;
+        let digest: string;
+        if (row !== undefined && row[0] === state?.signature) digest = row[1];
+        else {
+          const raw = RuntimeFilesystem.rawRealpath(file);
+          const contents =
+            raw === undefined
+              ? filesystem.readFile(file)
+              : filesystem.readRawFile?.(raw);
+          if (contents === undefined) continue;
+          digest = PluginBuildEnvironmentWitness.executableDigest(
             file,
-            witness,
+            settled ? undefined : witness,
             contents,
           );
-        hash.update(JSON.stringify([relative, contents.length]));
-        hash.update(contents);
+          learned ||= settled;
+        }
+        if (settled) rows.set(relative, [state.signature, digest]);
+        // Equal files give an equal SDK, whether or not one was settled.
+        hash.update(JSON.stringify([relative, digest]));
       }
       return `sha256:${hash.digest("hex")}`;
     },
   );
+  // One file in the newest tick withholds the aggregate. The other digests
+  // are kept under the same proof (samchon/ttsc#4053).
+  if (
+    identities !== undefined &&
+    learned &&
+    snapshot.complete &&
+    !snapshot.separable
+  ) {
+    const current = observe(identities.references);
+    if (current.complete && current.signature === snapshot.signature)
+      SdkFileDigests.write(identities, resolved, rows);
+  }
   if (proven) {
     goRootIdentityCache.set(resolved, {
       identity,
@@ -718,8 +746,7 @@ function collectGoRootIdentitySnapshot(
   listings?: ReadonlySet<bigint>,
 ): GoRootIdentitySnapshot {
   const out: string[] = [];
-  let unsettled: Set<string> | undefined;
-  const state = { complete: true, separable: references !== undefined };
+  const state = { complete: true };
   const topology: string[] = [];
   const directories: string[] = [];
   walkGoRootIdentity(
@@ -742,54 +769,49 @@ function collectGoRootIdentitySnapshot(
       return a < b ? -1 : a > b ? 1 : 0;
     });
   } else out.sort();
-  const signature = crypto.createHash("sha256");
-  signature.update(JSON.stringify(topology));
   const observed: { file: string; stats: fs.BigIntStats }[] = [];
-  for (const file of out) {
-    const relative = sdkRelative(root, file);
+  for (const file of out)
     try {
       const raw = RuntimeFilesystem.rawRealpath(file);
       if (raw !== undefined && !canReadRawFiles) state.complete = false;
       const stats = fs.statSync(raw ?? file, { bigint: true });
       PluginBuildEnvironmentWitness.add(witness, file, stats);
       observed.push({ file, stats });
-      signature.update(
-        [
-          relative,
-          stats.dev,
-          stats.ino,
-          stats.mode,
-          stats.size,
-          stats.mtimeNs,
-          stats.ctimeNs,
-        ].join("\0"),
-      );
-      signature.update("\n");
     } catch {
       state.complete = false;
     }
-  }
-  if (references !== undefined) {
-    // Every file was observed and none is read yet, so the SDK's own change
-    // times can stand in on a device without a minted one (samchon/ttsc#4053).
-    const clock = observedClockReferences(
-      references,
-      observed.map(({ stats }) => stats),
-      directories,
-    );
-    for (const { file, stats } of observed)
-      if (!PluginContentIdentities.separable(clock, stats)) {
-        state.separable = false;
-        if (witness !== undefined) (unsettled ??= new Set()).add(file);
-      }
+  // Every file was observed and none is read yet, so the SDK's own change
+  // times can stand in on a device without a minted one (samchon/ttsc#4053).
+  const clock =
+    references === undefined
+      ? new Map<bigint, bigint>()
+      : observedClockReferences(
+          references,
+          observed.map(({ stats }) => stats),
+          directories,
+        );
+  const signature = crypto.createHash("sha256");
+  signature.update(JSON.stringify(topology));
+  const states = new Map<string, PluginContentIdentities.Observation>();
+  let separable = references !== undefined;
+  for (const { file, stats } of observed) {
+    const current = PluginContentIdentities.statObservation(clock, stats);
+    // Another kind of entry took the place of the file since the walk.
+    if (current === undefined) {
+      state.complete = false;
+      continue;
+    }
+    states.set(file, current);
+    separable &&= current.separable;
+    signature.update(`${sdkRelative(root, file)}\0${current.signature}\n`);
   }
   return {
     complete: state.complete,
     files: out,
     topology,
     signature: signature.digest("hex"),
-    separable: state.separable,
-    unsettled,
+    separable,
+    states,
   };
 }
 

@@ -148,7 +148,8 @@ function judge(
     settled: files.map((stamp) =>
       PluginContentIdentities.separable(references, {
         ...stamp,
-        // A user can set this one, so it never decides for a file.
+        // It has to be older than the reference too. Here it always is, so the
+        // change time decides each row.
         mtimeNs: 0n,
       } as fs.BigIntStats),
     ),
