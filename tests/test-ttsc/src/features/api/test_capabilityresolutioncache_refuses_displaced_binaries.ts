@@ -6,6 +6,8 @@ import path from "node:path";
 import { CapabilityResolutionFormat } from "../../../../../packages/ttsc/src/plugin/internal/CapabilityResolutionFormat";
 import { readCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/readCapabilityResolution";
 import { PluginBinaryUse } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBinaryUse";
+import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
+import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -94,9 +96,10 @@ export function test_capabilityresolutioncache_refuses_displaced_binaries(): voi
 
   assert.ok(b.write());
   const lock = `${b.directory}.lock`;
-  fs.mkdirSync(lock);
+  const lease = acquirePluginBuildLock(lock);
+  assert.ok(lease, "nobody holds the lock of the key");
   assert.equal(b.read(true), null, "a locked key");
-  fs.rmdirSync(lock);
+  assert.equal(releasePluginBuildLock(lock, lease), true);
   const unkeyed = request("z");
   assert.equal(unkeyed.read(true), null, "a name that is no key");
   const plugins = path.join(cache, "plugins");
