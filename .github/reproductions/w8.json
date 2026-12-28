@@ -149,5 +149,15 @@
       "tests/test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject.ts"
     ],
     "failures": ["the compiling delivery tells the host"]
+  },
+  {
+    "issue": 3840,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_a_jsconfig_project_compiles_once_on_a_cold_start.ts"
+    ],
+    "with": [
+      "tests/test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject.ts"
+    ],
+    "failures": ["a cold start compiles once"]
   }
 ]

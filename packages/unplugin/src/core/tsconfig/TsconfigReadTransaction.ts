@@ -245,9 +245,10 @@ export class TsconfigReadTransaction {
    * supplying a value, as an invalid own file list does; a parent ignores that
    * empty result. First queries search later bases first; last queries visit
    * all bases forward. The caller's physical ancestor set is copied once and
-   * never mutated. Selectors must preserve the parsed inputs and give the same
-   * declaration for the same source; query reuse does not repeat their
-   * incidental effects.
+   * never mutated. A selector also receives the lexical path of the config, for
+   * an option whose default depends on the file name. Selectors must preserve the
+   * parsed inputs and give the same declaration for the same source and path;
+   * query reuse does not repeat their incidental effects.
    *
    * @evidence contracts/common.md#principled-implementation A completed answer is reusable only when its encountered physical identities have the same intersection with current ancestry. That preserves every observed cycle decision, including cuts; own declarations and first/last traversal retain lexical origins and key-specific precedence.
    * @evidence contracts/common.md#clear-and-simple-design A query-local visitor owns selection and contextual completed answers; transaction nodes separately share lexical source, identity and edge observations across keys.
@@ -260,7 +261,7 @@ export class TsconfigReadTransaction {
    */
   public find<T>(
     tsconfig: string,
-    select: (parsed: object) => T | undefined | null,
+    select: (parsed: object, file: string) => T | undefined | null,
     seen: Set<string>,
     collect?: Set<string>,
     order: "first" | "last" = "first",
@@ -298,7 +299,7 @@ export class TsconfigReadTransaction {
       let declared: Selection["declared"] = null;
       const parsed = this.read(file);
       if (parsed !== null) {
-        const own = select(parsed);
+        const own = select(parsed, file);
         if (own !== undefined) {
           if (own !== null)
             declared = { baseDir: path.dirname(file), value: own };

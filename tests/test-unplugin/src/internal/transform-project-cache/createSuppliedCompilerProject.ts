@@ -21,10 +21,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * A real project of two sources whose compiler is supplied. The compiler marks
  * each source it reads, and the project records every request for it.
- * `observed` replaces operations through which the project is read.
+ * `observed` replaces operations through which the project is read, and `config`
+ * names the file that configures it.
  */
 export function createSuppliedCompilerProject(
   observed: Partial<TtscTransformFilesystemOperations> = {},
+  config: "jsconfig.json" | "tsconfig.json" = "tsconfig.json",
 ) {
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-unplugin-generation-"),
@@ -32,7 +34,7 @@ export function createSuppliedCompilerProject(
   TestProject.writeFiles(root, {
     "src/a.ts": "export const a = 1;\n",
     "src/b.ts": "export const b = 1;\n",
-    "tsconfig.json": '{"include":["src"]}',
+    [config]: '{"include":["src"]}',
   });
   const requests: {
     /** The text of the tsconfig that the request names. */
@@ -49,7 +51,7 @@ export function createSuppliedCompilerProject(
     const sources = fs
       .readdirSync(path.join(root, "src"))
       .map((name) => `src/${name}`);
-    const inputs = [...sources, "tsconfig.json"];
+    const inputs = [...sources, config];
     const hash = (file: string): string =>
       compilerInputTextHash(Buffer.from(read(file)));
     return {
@@ -58,7 +60,7 @@ export function createSuppliedCompilerProject(
         sources.map((file) => [file, `/* compiled */ ${read(file)}`]),
       ),
       graph: {
-        configs: ["tsconfig.json"],
+        configs: [config],
         edges: Object.fromEntries(sources.map((file) => [file, []])),
         globals: [],
         inputHashes: Object.fromEntries(
@@ -112,7 +114,7 @@ export function createSuppliedCompilerProject(
           path.join(root, "src", name),
           read(`src/${name}`),
           resolveOptions({
-            project: path.join(root, "tsconfig.json"),
+            project: path.join(root, config),
             ...options,
           }),
           undefined,

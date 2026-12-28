@@ -46,7 +46,8 @@ import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
  */
 export function findDeclaredValue<T>(
   tsconfig: string,
-  select: (parsed: object) => T | undefined,
+  /** Reads one config's own declaration; `file` is the config's lexical path. */
+  select: (parsed: object, file: string) => T | undefined,
   seen: Set<string>,
   /** Accumulated input observations, separate from branch-cycle ancestry. */
   collect?: Set<string>,
@@ -58,8 +59,8 @@ export function findDeclaredValue<T>(
       : new TsconfigReadTransaction(configs);
   const declared = transaction.find(
     tsconfig,
-    (parsed) => {
-      const value = select(parsed);
+    (parsed, file) => {
+      const value = select(parsed, file);
       return value === undefined ? undefined : { value };
     },
     seen,

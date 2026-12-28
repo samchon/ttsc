@@ -8,6 +8,7 @@ import { absolutizePathsTarget } from "./absolutizePathsTarget";
 import { findDeclaredFileSpecs } from "./findDeclaredFileSpecs";
 import { findDeclaredValue } from "./findDeclaredValue";
 import { flattenDirectoryExclusionOrigins } from "./flattenDirectoryExclusionOrigins";
+import { jsconfigAllowsJavaScript } from "./jsconfigAllowsJavaScript";
 import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSeparators";
 import { resolveConfigDirTemplatePath } from "./resolveConfigDirTemplatePath";
 import { resolveMembershipInputExtensions } from "./resolveMembershipInputExtensions";
@@ -27,13 +28,13 @@ const DEFAULT_INCLUDE_SPEC = "**/*";
  * root matcher still applies extension, package and hidden-path admission; this
  * policy does not enumerate every dependency in the compiler program.
  *
- * `allowJs` (implicitly enabled by `checkJs`), effective `resolveJsonModule`
- * and literal content mapper extensions prime root-discovery suffixes, not the
- * complete set of imported or externally observed program inputs. `outDir`,
- * `declarationDir`, and plain `exclude` entries supply conservative directory
- * exclusions for that discovery walk. TypeScript supplies the two output
- * directories as implicit exclusions only when no top-level `exclude` replaces
- * that default.
+ * `allowJs` (implicitly enabled by `checkJs` and by the name `jsconfig.json`),
+ * effective `resolveJsonModule` and literal content mapper extensions prime
+ * root-discovery suffixes, not the complete set of imported or externally
+ * observed program inputs. `outDir`, `declarationDir`, and plain `exclude`
+ * entries supply conservative directory exclusions for that discovery walk.
+ * TypeScript supplies the two output directories as implicit exclusions only
+ * when no top-level `exclude` replaces that default.
  *
  * A glob in `exclude` is no directory exclusion. Failing to exclude costs a
  * walk; excluding the wrong tree hides real sources, and this function refuses
@@ -124,16 +125,21 @@ export function readProjectMembershipPolicy(
   const option = (key: string): unknown =>
     findDeclaredValue(
       resolved,
-      (parsed) => {
+      (parsed, file) => {
         const options = (
           parsed as { compilerOptions?: Record<string, unknown> }
         ).compilerOptions;
         // Boxing null stops inheritance: upstream clears the inherited value.
-        return options !== null &&
+        const own =
+          options !== null &&
           typeof options === "object" &&
           Object.hasOwn(options, key)
-          ? { value: options[key] }
-          : undefined;
+            ? { value: options[key] }
+            : undefined;
+        return key === "allowJs" &&
+          jsconfigAllowsJavaScript(file, parsed, own?.value, resolved)
+          ? { value: true }
+          : own;
       },
       new Set(),
       sources,
