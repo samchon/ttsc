@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { CaseReceipts } from "../../../utils/src/CaseReceipts";
+import { OpenWork } from "../../../utils/src/OpenWork";
 import { GoBoundary } from "../internal/GoBoundary";
 import { InstalledSdk } from "../internal/InstalledSdk";
 import { installedSdkBoundaries } from "../internal/installedSdkBoundaries";
@@ -152,7 +153,13 @@ export async function runCandidateBoundaries(
       | { skip: string }
       | Promise<void | false | { skip: string }>,
   ): Promise<void> => {
-    if (!elsewhere.has(id)) await receipts.run(id, operation);
+    if (elsewhere.has(id)) return;
+    const ended = OpenWork.begin(`case ${id}`);
+    try {
+      await receipts.run(id, operation);
+    } finally {
+      ended();
+    }
   };
   const consumer = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-cli-smoke-"));
   let installed: InstalledSdk.Workspace | undefined;
@@ -650,10 +657,13 @@ export async function runCandidateBoundaries(
   } catch (error) {
     failures.push(error);
   } finally {
+    const joined = OpenWork.begin(`companion process of ${cell}`);
     try {
       await joinCompanion?.();
     } catch (error) {
       failures.push(error);
+    } finally {
+      joined();
     }
     try {
       await BatchWorkspace.close();

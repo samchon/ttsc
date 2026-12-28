@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+
+import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 
 /**
  * Name a local folder by a network drive, as a user of a file server would.
@@ -34,7 +35,7 @@ export function mapDrive(
     const mapped = `${letter}:`;
     if (fs.existsSync(`${mapped}\\`)) continue;
     const net = (...args: string[]) =>
-      spawnSync("net", ["use", mapped, ...args], {
+      E2eProcessTrace.spawnSync("net", ["use", mapped, ...args], {
         encoding: "utf8",
         windowsHide: true,
       });

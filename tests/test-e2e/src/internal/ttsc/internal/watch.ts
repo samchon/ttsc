@@ -2,6 +2,7 @@ import { TestProject } from "@ttsc/testing";
 import { randomUUID } from "node:crypto";
 
 import { SidecarEnvironment } from "../../../../../../packages/ttsc/lib/compiler/internal/sharedHost/SidecarEnvironment";
+import { OpenWork } from "../../../../../utils/src/OpenWork";
 import { WatchBuildObservation } from "../../../../../utils/src/WatchBuildObservation";
 import { WatchSettleReceipt } from "../../../../../utils/src/WatchSettleReceipt";
 import { waitFor } from "../../../../../utils/src/internal/waitFor";
@@ -71,6 +72,8 @@ export class WatchSession {
       "ttsc",
       ...(options.args ?? []),
       options.watchFlag ?? "--watch",
+      "--cwd",
+      root,
     ].join(" ");
     this.observation = new WatchBuildObservation(this.label);
     const child = child_process.spawn(
@@ -250,7 +253,9 @@ export class WatchSession {
       }
       // Only the original close event ends this join. Operator cancellation is
       // owned by the containing native E2E entry, not an elapsed kill deadline.
+      const ended = OpenWork.begin(`the end of ${this.label}`);
       await this.closure;
+      ended();
       if (this.startupError !== undefined) failure ??= this.startupError;
       if (receipt === undefined)
         failure ??= new Error(

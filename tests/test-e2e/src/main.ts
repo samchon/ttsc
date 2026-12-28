@@ -1,5 +1,6 @@
 import util from "node:util";
 
+import { OpenWork } from "../../utils/src/OpenWork";
 import { CompanionBoundaries } from "./batch/CompanionBoundaries";
 import { runCandidateBoundaries } from "./batch/runCandidateBoundaries";
 
@@ -14,6 +15,8 @@ if (boundary === undefined)
   throw new Error(
     `Select one compatibility cell with ${boundaryOption}<cell>; package units own every other assertion`,
   );
+// A cell has no time limit of its own, so its log has to name a hang.
+OpenWork.start();
 try {
   await runCandidateBoundaries(boundary, option(CompanionBoundaries.OPTION));
 } catch (error) {
