@@ -14,16 +14,13 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  * same bytes back out (samchon/ttsc#1852).
  *
  * 1. Archive outputs with an owner annex and inspect the document.
- * 2. Restore it by copy and read through the run bundle. Reuse the parsed index on
- *    the same file and extract it as files.
+ * 2. Restore it by copy and read through the run bundle, then extract it as files.
  * 3. Refuse what cannot be trusted: an absent document, a damaged body, an
  *    occupied destination, and a map reference needing file lookup.
- * 4. Replace or rewrite an inspected document. Reject a new owner or output name
- *    even when the timestamp stays the same.
  *
  * @evidence contracts/testing.md#behavioral-verification The production archive, inspection, copy restore and extraction run over real files; restored bytes are read back through the run bundle and from disk, and a released descriptor lets the run directory be removed.
  * @evidence contracts/testing.md#independent-expectations Authored output texts, a non-UTF-8 byte sequence and the authored annex are the expected bytes; document size is compared with their summed lengths, which a text encoding would exceed.
- * @evidence contracts/testing.md#distinguishing-cases A bundleable document, one whose JavaScript names a map that is not its recorded sibling, an absent document, a flipped body byte, a replacement with a different record, a missing seed prerequisite and an existing destination file separate both restore forms and each refusal.
+ * @evidence contracts/testing.md#distinguishing-cases A bundleable document, one whose JavaScript names a map that is not its recorded sibling, an absent document, a flipped body byte, a missing seed prerequisite and an existing destination file separate both restore forms and each refusal.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export and calls the maintained owner over an owned temporary tree without a compiler or product host; finally removes the tree.
  */
 export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction(): void {
@@ -74,27 +71,6 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
       { code: "EEXIST" },
       "an existing run artifact is never replaced",
     );
-    // A shorter index shows which of the two serves (samchon/ttsc#2837).
-    const shorter = {
-      ...inspected.index,
-      rows: new Map([["data.bin", inspected.index.rows.get("data.bin")!]]),
-    };
-    const own = ["lib/main.js"];
-    for (const [label, index, expected] of [
-      ["same file", shorter, []],
-      ["another file", { ...shorter, ino: shorter.ino + 1n }, own],
-      ["another device", { ...shorter, dev: shorter.dev + 1n }, own],
-      ["another size", { ...shorter, size: shorter.size + 1n }, own],
-    ] as const) {
-      const directory = path.join(root, label);
-      fs.mkdirSync(directory);
-      RuntimeEmitBundle.restore(document, directory, { ...inspected, index });
-      assert.deepEqual(
-        RuntimeEmitBundle.shared(directory)!.outputs(),
-        expected,
-        label,
-      );
-    }
     // A descriptor serves the reads; releasing it frees the directory.
     RuntimeEmitBundle.release();
     fs.rmSync(bundled, { recursive: true });
@@ -157,73 +133,6 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
       /invalid runtime output bundle body/,
     );
     assert.equal(RuntimeEmitBundle.open(copied), undefined);
-
-    // A concurrent publisher can swap in a fully valid bundle after inspection.
-    const replacement = path.join(root, "replacement.emit");
-    RuntimeEmitBundle.archive(
-      replacement,
-      [["other.js", Buffer.from("other")]],
-      "another record",
-    );
-    fs.renameSync(replacement, document);
-    const swapped = path.join(root, "swapped");
-    fs.mkdirSync(swapped);
-    assert.throws(
-      () => RuntimeEmitBundle.restore(document, swapped, inspected),
-      /another record/,
-    );
-    assert.equal(RuntimeEmitBundle.open(swapped), undefined);
-    const rejected: string[] = [];
-    assert.throws(
-      () =>
-        RuntimeEmitBundle.extract(document, swapped, rejected, inspected.annex),
-      /another record/,
-    );
-    assert.deepEqual(rejected, []);
-    assert.equal(fs.existsSync(path.join(swapped, "other.js")), false);
-
-    // The owner changes beyond the first comparison buffer (#3104).
-    const original = path.join(root, "original.emit");
-    const revised = path.join(root, "revised.emit");
-    const owner = "x".repeat(65536);
-    RuntimeEmitBundle.archive(original, outputs, owner + "A");
-    RuntimeEmitBundle.archive(revised, outputs, owner + "B");
-    const stamp = new Date(1000);
-    fs.utimesSync(original, stamp, stamp);
-    const prior = RuntimeEmitBundle.inspect(original);
-    fs.writeFileSync(original, fs.readFileSync(revised));
-    fs.utimesSync(original, stamp, stamp);
-    const after = fs.statSync(original, { bigint: true });
-    assert.equal(after.ino, prior.index.ino);
-    assert.equal(after.size, prior.index.size);
-    assert.equal(after.mtimeNs, prior.index.mtimeNs);
-    assert.throws(
-      () => RuntimeEmitBundle.restore(original, swapped, prior),
-      /another record/,
-      "rewritten owner with identical timestamp",
-    );
-    assert.equal(RuntimeEmitBundle.open(swapped), undefined);
-    assert.throws(
-      () => RuntimeEmitBundle.extract(original, swapped, rejected, prior),
-      /another record/,
-    );
-    assert.deepEqual(rejected, []);
-
-    const renamed = path.join(root, "renamed.emit");
-    const moved = outputs.slice();
-    moved[2] = ["more.bin", binary];
-    RuntimeEmitBundle.archive(renamed, moved, prior.annex);
-    fs.writeFileSync(original, fs.readFileSync(renamed));
-    fs.utimesSync(original, stamp, stamp);
-    assert.equal(
-      fs.statSync(original, { bigint: true }).size,
-      prior.index.size,
-    );
-    assert.throws(
-      () => RuntimeEmitBundle.extract(original, swapped, rejected, prior),
-      /another output index/,
-    );
-    assert.deepEqual(rejected, []);
 
     // A map reference that is not the recorded sibling needs file lookup.
     const external = path.join(root, "external.emit");

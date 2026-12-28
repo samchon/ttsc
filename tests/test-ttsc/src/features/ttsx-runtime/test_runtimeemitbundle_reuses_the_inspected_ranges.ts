@@ -11,6 +11,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Archive many outputs and count queries on the supplied index.
  * 2. Touch the cache age and restore a link. Read two outputs and a miss.
  * 3. Extract from the same inspection and check the required-name lookup.
+ * 4. Hand over an index that tells of another file, which is read again.
  *
  * @evidence contracts/testing.md#behavioral-verification A forwarding view of the unit's inspected rows counts real lookup operations during delivery and extraction.
  * @evidence contracts/testing.md#independent-expectations The unit supplies numbered bytes and names. A requested file and a missing file each require one lookup.
@@ -64,6 +65,27 @@ export function test_runtimeemitbundle_reuses_the_inspected_ranges(): void {
     assert.deepEqual(asked, ["has m255.js"]);
     assert.equal(written.length, 256);
     assert.equal(fs.readFileSync(written[255]!, "utf8"), "255");
+
+    // A shorter index shows which of the two serves (samchon/ttsc#2837).
+    const shorter = {
+      ...inspected.index,
+      rows: new Map([["m0.js", inspected.index.rows.get("m0.js")!]]),
+    };
+    for (const [label, index, count] of [
+      ["same file", shorter, 1],
+      ["another file", { ...shorter, ino: shorter.ino + 1n }, 256],
+      ["another device", { ...shorter, dev: shorter.dev + 1n }, 256],
+      ["another size", { ...shorter, size: shorter.size + 1n }, 256],
+    ] as const) {
+      const directory = path.join(root, label);
+      fs.mkdirSync(directory);
+      RuntimeEmitBundle.restore(file, directory, { ...inspected, index });
+      assert.equal(
+        RuntimeEmitBundle.shared(directory)!.outputs().length,
+        count,
+        label,
+      );
+    }
   } finally {
     RuntimeEmitBundle.release();
   }
