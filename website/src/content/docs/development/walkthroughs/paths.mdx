@@ -79,148 +79,93 @@ The host supplies the loaded module directory, so the factory resolves the sibli
 
 Everything below is in [`packages/paths/driver/paths.go`](https://github.com/samchon/ttsc/tree/master/packages/paths/driver/paths.go). Six steps:
 
-1. **Build the rewriter** from the loaded Program. This is where tsconfig paths, `rootDir`, `outDir`, and the source-file index get cached.
-2. **Sort patterns by specificity** so `@lib/foo/*` wins before `@lib/*` for the same specifier.
+1. **Build the rewriter** from the loaded Program. This is where the `paths` table and the source-file index get cached.
+2. **Ask the compiler for the best pattern** so `@lib/foo/*` wins before `@lib/*` for the same specifier.
 3. **For each file**, walk every node and select only string literals that are module references in that file.
 4. **Resolve the specifier** to a source file inside the Program.
-5. **Compute the relative output path** from the rewriter's source file to the target's emitted JS.
+5. **Compute the relative output path** from the importing file's output to the target's emitted JS.
 6. **Mutate the string literal's `Text`**: with the synthesize-flag invariant.
 
 ### 1. Building the rewriter
 
 ```go
 type rewriter struct {
-  checker           *shimchecker.Checker
-  basePath          string
-  canonicalFileName func(string) string
-  jsxPreserve       bool
-  outDir            string
-  patterns          []pathPattern
-  rootDir           string
-  sourceFiles       map[string]string
-  resolvedSpecs     map[string]resolvedSpec
-  resolvedOutputs   map[string]string
-  modules           *programModules
-}
-
-type pathPattern struct {
-  pattern string
-  targets []string
+  checker         *shimchecker.Checker
+  program         *shimcompiler.Program
+  aliases         *shimcompiler.PathMappings
+  basePath        string
+  caseSensitivity shimtspath.CaseSensitivity
+  sourceFiles     map[string]*shimast.SourceFile
+  resolvedSpecs   map[string]resolvedSpec
+  resolvedOutputs map[*shimast.SourceFile]string
+  modules         *programModules
 }
 
 func newRewriter(prog *driver.Program) *rewriter {
-  caseSensitivity := fileSystemCaseSensitivity(prog)
+  program := prog.TSProgram
+  options := program.Options()
+  aliases := shimcompiler.PathMappingsOf(options)
+  if aliases == nil || options.OutDir == "" {
+    return nil
+  }
   out := &rewriter{
-    canonicalFileName: func(text string) string { return shimtspath.Canonicalize(caseSensitivity, text) },
-    sourceFiles:       map[string]string{},
-    resolvedSpecs:     map[string]resolvedSpec{},
-    resolvedOutputs:   map[string]string{},
+    checker:         prog.Checker,
+    program:         program,
+    aliases:         aliases,
+    basePath:        string(options.GetPathsBasePath(program.GetCurrentDirectory())),
+    caseSensitivity: program.CaseSensitivity(),
+    sourceFiles:     map[string]*shimast.SourceFile{},
+    resolvedSpecs:   map[string]resolvedSpec{},
+    resolvedOutputs: map[*shimast.SourceFile]string{},
+    modules:         &programModules{program: program, required: map[moduleRequest]resolvedModule{}},
   }
-  if prog == nil || prog.ParsedConfig == nil || prog.ParsedConfig.ParsedConfig == nil || prog.ParsedConfig.ParsedConfig.CompilerOptions == nil {
-    return out
-  }
-  out.checker = prog.Checker
-  out.modules = &programModules{program: prog.TSProgram, required: map[moduleRequest]resolvedModule{}}
-  options := prog.ParsedConfig.ParsedConfig.CompilerOptions
-  cwd := prog.TSProgram.GetCurrentDirectory()
-  out.basePath = normalizePath(string(options.GetPathsBasePath(cwd)))
-  out.jsxPreserve = options.Jsx == shimcore.JsxEmitPreserve
-  out.outDir = optionalPath(string(options.OutDir), string(cwd))
-  out.rootDir = optionalPath(string(options.RootDir), string(cwd))
-  files := prog.SourceFiles()
-  fileNames := make([]string, 0, len(files))
-  for _, file := range files {
-    fileNames = append(fileNames, normalizePath(string(file.FileName())))
-  }
-  if out.rootDir == "" {
-    out.rootDir = inferredRootDir(string(options.ConfigFilePath), fileNames, string(cwd), caseSensitivity)
-  }
-  for index, file := range files {
+  for _, file := range prog.SourceFiles() {
     // The compiler emits no source of an installed package, so an alias that
     // names one has no output to point at (samchon/ttsc#2381).
-    if !prog.TSProgram.IsSourceFileFromExternalLibrary(file) {
-      out.sourceFiles[out.sourceKey(fileNames[index])] = fileNames[index]
+    if !program.IsSourceFileFromExternalLibrary(file) {
+      out.sourceFiles[out.sourceKey(string(file.FileName()))] = file
     }
   }
-  if options.Paths != nil {
-    for key, targets := range options.Paths.Entries() {
-      out.patterns = append(out.patterns, pathPattern{
-        pattern: key,
-        targets: append([]string(nil), targets...),
-      })
-    }
-  }
-  orderPatterns(out.patterns)
   return out
 }
 ```
 
-The constructor reads these facts of the Program once and keeps them for all its files:
+A project without aliases or without an `outDir` gets no rewriter, and the plugin leaves it alone. Otherwise the constructor reads these facts of the Program once and keeps them for all its files:
 
-**`basePath`**, the directory that paths in `compilerOptions.paths` resolve relative to. Tsgo's `GetPathsBasePath` handles the `baseUrl` vs no-`baseUrl` logic.
+**`aliases`**, the `paths` table with its parsed patterns. `PathMappingsOf` returns `nil` when the table has no entry.
 
-**`outDir`** and **`rootDir`** determine where emitted JavaScript lands and which subtree owns the source. If `rootDir` is empty, `inferredRootDir` mirrors TypeScript-Go's `GetCommonSourceDirectory` fallback: the tsconfig's directory when the program was loaded from one, else the deepest directory shared by every input file. `commonSourceDir` compares path components and reports no common root for inputs spanning two Windows volumes, avoiding the loop reported in #310. Using the compiler's emit anchor keeps rewritten specifiers in agreement with its output layout.
+**`basePath`**, the directory that paths in `compilerOptions.paths` resolve relative to. `GetPathsBasePath` answers it as module resolution does.
 
-**`sourceFiles`**, a string → string map of the Program's sources. Keys follow the case policy of the Program's filesystem. Values keep the original normalized spelling. The compiler emits no source of an installed package, so those files are left out:
+**`program`** also tells where an output goes, which [§5](#5-mapping-source-to-emitted-output-path) uses. The rewriter keeps no `rootDir` and no `outDir` of its own.
 
-```go
-for index, file := range files {
-  if !prog.TSProgram.IsSourceFileFromExternalLibrary(file) {
-    out.sourceFiles[out.sourceKey(fileNames[index])] = fileNames[index]
-  }
-}
-```
-
-`lookupSource` later finds an extensionless target such as `src/modules/greet` in this map. It tries the extensions in a fixed order, so `foo.ts` beside `foo.tsx` never depends on the order of the Program's files.
-
-**`patterns`**, copied from `options.Paths.Entries()`. Each entry's targets slice is deep-copied with `append([]string(nil), targets...)` so a later mutation in tsgo's options does not leak back into the rewriter.
+**`sourceFiles`** finds a source of the Program by its path. The keys follow the case policy of the Program. The compiler emits no source of an installed package, so those files are left out. `lookupSource` later finds an extensionless target such as `src/modules/greet` in this map. It tries the extensions in a fixed order, so `foo.ts` beside `foo.tsx` never depends on the order of the Program's files.
 
 **`modules`** asks the compiler which file a specifier names at one place of an importing file. The rewriter needs it when a target is a directory whose `package.json` names the file, and when an ES module gets an installed package instead of the target.
 
 **`resolvedSpecs`** and **`resolvedOutputs`** keep each answer, because many files import the same module. `resolvedSpecs` holds only what the `paths` table says, which is the same for every importing file.
 
-### Sidebar: Go map iteration order is randomised
-
-Notice the explicit `orderPatterns(out.patterns)` at the end. Without sorting, the order of patterns would depend on Go's map iteration, which is intentionally randomised, different runs of the same plugin would resolve `@lib/foo/bar` against either `@lib/*` or `@lib/foo/*` non-deterministically. The sort makes the resolution stable and follows tsc's own precedence (next section). `SliceStable` preserves the relative order of equal-rank patterns so the final tie-break is "whichever entry tsgo gave us first."
-
 ### Sidebar: `normalizePath` and the Windows path discipline
 
-The helper `normalizePath` spells a path as the compiler does: dots resolved, forward slashes, and no trailing slash except on a root. The driver uses the path functions of `shimtspath` alone, so a path means the same on every platform. `sourceKey` then applies `shimtspath.Canonicalize` with the case sensitivity of `prog.FS`. Insertion and lookup use the same key policy, while emitted paths retain source spelling.
+The helper `normalizePath` spells a path as the compiler does: dots resolved, forward slashes, and no trailing slash except on a root. The driver uses the path functions of `shimtspath` alone, so a path means the same on every platform. `sourceKey` then applies `shimtspath.Canonicalize` with the case sensitivity of the Program. Insertion and lookup use the same key policy, while emitted paths retain source spelling.
 
 Separator normalization alone does not establish file identity. Use the actual host's case policy rather than assuming every Windows filesystem ignores case. See [Pitfalls → Windows Path Failures](/docs/development/reference/pitfalls#windows-path-failures) for the catalogue entry.
 
-### 2. Sort patterns by specificity
+### 2. Ask the compiler for the best pattern
 
 ```go
-func orderPatterns(patterns []pathPattern) {
-  sort.SliceStable(patterns, func(i, j int) bool {
-    a, b := patterns[i].pattern, patterns[j].pattern
-    aExact, bExact := !strings.Contains(a, "*"), !strings.Contains(b, "*")
-    if aExact != bExact {
-      return aExact
-    }
-    return patternPrefixLength(a) > patternPrefixLength(b)
-  })
-}
-
-func patternPrefixLength(pattern string) int {
-  if i := strings.IndexByte(pattern, '*'); i >= 0 {
-    return i
-  }
-  return len(pattern)
-}
+targets, matched := r.aliases.Targets("@lib/greet")
+// targets: ["./src/modules/greet"], matched: true
 ```
 
-The order follows tsc's `matchPatternOrExact` contract: an exact pattern (no `*`) wins, and among wildcards the longest literal prefix wins. `@lib/foo/*` (prefix 9) beats `@lib/*` (prefix 5). Ranking by total literal length would let a long-suffix pattern like `*-styles` capture a specifier that tsc's module resolution routes through `@app/*`, making the rewrite disagree with the type checker.
+`Targets` uses the matcher of the compiler's module resolution. An exact pattern (no `*`) wins, then the wildcard with the longest text before its `*`, then the one that the config declares first. `@lib/foo/*` beats `@lib/*` for `@lib/foo/bar`.
+
+A rule of your own is easy to get wrong here. The longest pattern as a whole would let `*-styles` take `@app/foo-styles`, which the type checker reads through `@app/*`. The rewritten import would then load a module that was never checked. Two more details belong to the rule: a pattern with two `*` never matches, and `@lib/x*x` does not cover `@lib/x`, although that name has both its prefix and its suffix.
 
 ### 3. Walk every node that could hold a module reference
 
 ```go
 func (r *rewriter) apply(file *shimast.SourceFile) {
-  if r == nil || file == nil || len(r.patterns) == 0 || r.outDir == "" || r.rootDir == "" {
-    return
-  }
-  fromOut := r.outputPathForSource(string(file.FileName()))
+  fromOut := r.outputPathForSource(file)
   if fromOut == "" {
     return
   }
@@ -266,9 +211,6 @@ func walkModuleSpecifiers(file *shimast.SourceFile, report func(literal, loader 
   }
   var walk func(node *shimast.Node) bool
   walk = func(node *shimast.Node) bool {
-    if node == nil {
-      return false
-    }
     switch node.Kind {
     case shimast.KindImportDeclaration, shimast.KindJSImportDeclaration:
       // The parser turns an @import tag of a JavaScript file into the second
@@ -318,7 +260,7 @@ func moduleSpecifierCall(call *shimast.CallExpression) (loader *shimast.Node, ok
 }
 
 func isModuleLoader(checker *shimchecker.Checker, expression *shimast.Node) bool {
-  if checker == nil || expression == nil {
+  if checker == nil {
     return false
   }
   symbol := checker.GetSymbolAtLocation(expression)
@@ -372,11 +314,11 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
   if specifier == "" || shimtspath.PathIsRelative(specifier) {
     return specifier, false
   }
-  targetSource, ok := r.resolveSource(specifier, importer, usage)
-  if !ok {
+  source := r.resolveSource(specifier, importer, usage)
+  if source == nil {
     return specifier, false
   }
-  targetOut := r.outputPathForSource(targetSource)
+  targetOut := r.outputPathForSource(source)
   if targetOut == "" {
     return specifier, false
   }
@@ -396,98 +338,58 @@ Only names that start with `./` or `../` are relative, and no pattern applies to
 The resolution chain:
 
 1. `resolveSource(specifier, importer, usage)`: find the source file the alias names. `usage` is the literal that holds the specifier.
-2. `outputPathForSource(targetSource)`: map it to its emitted path. `apply` has mapped the importing file already.
+2. `outputPathForSource(source)`: map it to its emitted path. `apply` has mapped the importing file already.
 3. `GetRelativePathFromDirectory(fromDir, targetOut)`: compute the relative path from one to the other.
 4. Add the leading `./` if missing: Node.js requires it for relative imports.
 
 `resolveSource` combines two answers. `resolveSpec` reads the `paths` table, once per specifier. `modules` tells what the compiler found for this place in the importing file:
 
 ```go
-func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool) {
+func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile, usage *shimast.Node) *shimast.SourceFile {
   spec := r.resolveSpec(specifier)
   if !spec.matched {
-    return "", false
+    return nil
   }
-  if r.modules != nil {
-    answer := r.modules.recorded(importer, usage)
-    if !answer.resolved && !spec.first {
-      answer = r.modules.requires(importer, specifier)
-    }
-    if answer.resolved && answer.file == "" {
-      return "", false
-    }
-    if answer.resolved && !spec.first && !isDeclarationSource(answer.file) {
-      source := r.sourceFiles[r.sourceKey(answer.file)]
-      return source, source != ""
-    }
+  answer := r.modules.recorded(importer, usage)
+  if !answer.resolved && !spec.first {
+    answer = r.modules.requires(importer, specifier)
   }
-  return spec.source, spec.source != ""
+  if answer.resolved && answer.file == "" {
+    return nil
+  }
+  if answer.resolved && !spec.first && !answer.file.IsDeclarationFile() {
+    return r.sourceFiles[r.sourceKey(string(answer.file))]
+  }
+  return spec.source
 }
 
 func (r *rewriter) resolveSpec(specifier string) resolvedSpec {
   if cached, ok := r.resolvedSpecs[specifier]; ok {
     return cached
   }
-  spec := resolvedSpec{}
-  for _, pattern := range r.patterns {
-    star, ok := matchPattern(pattern.pattern, specifier)
-    if !ok {
-      continue
+  targets, matched := r.aliases.Targets(specifier)
+  spec := resolvedSpec{matched: matched}
+  for index, target := range targets {
+    candidate := shimtspath.CombinePaths(r.basePath, target)
+    if index == 0 {
+      spec.source = r.lookupFile(candidate)
+      spec.first = spec.source != nil
     }
-    spec.matched = true
-    basePath := normalizePath(r.basePath)
-    for index, target := range pattern.targets {
-      candidate := shimtspath.CombinePaths(basePath, strings.Replace(target, "*", star, 1))
-      if index == 0 {
-        spec.source, spec.first = r.lookupFile(candidate)
-      }
-      if spec.source == "" {
-        spec.source, _ = r.lookupSource(candidate)
-      }
-      if spec.source != "" {
-        break
-      }
+    if spec.source == nil {
+      spec.source = r.lookupSource(candidate)
     }
-    break
+    if spec.source != nil {
+      break
+    }
   }
-  if r.resolvedSpecs != nil {
-    r.resolvedSpecs[specifier] = spec
-  }
+  r.resolvedSpecs[specifier] = spec
   return spec
-}
-
-func matchPattern(pattern string, specifier string) (string, bool) {
-  star := strings.IndexByte(pattern, '*')
-  if star < 0 {
-    return "", pattern == specifier
-  }
-  prefix := pattern[:star]
-  suffix := pattern[star+1:]
-  if strings.IndexByte(suffix, '*') >= 0 {
-    // More than one wildcard is not a pattern at all in tsc
-    // (TryParsePattern discards it), so it must never match here either.
-    return "", false
-  }
-  if len(specifier) < len(prefix)+len(suffix) ||
-    !strings.HasPrefix(specifier, prefix) ||
-    !strings.HasSuffix(specifier, suffix) {
-    return "", false
-  }
-  return specifier[len(prefix) : len(specifier)-len(suffix)], true
 }
 ```
 
-For pattern `@lib/*` and specifier `@lib/greet`:
+For `@lib/greet`, `Targets` returns `./src/modules/greet`. The candidate is that target joined to `basePath`, and `lookupFile` finds `src/modules/greet.ts` for it.
 
-- `prefix = "@lib/"` and `suffix = ""`
-- `specifier` has the prefix `@lib/` and the suffix `""`: match.
-- Return `specifier[5 : 10-0] = "greet"` (length 10 minus suffix length 0).
-
-The two guards mirror tsc: `TryParsePattern` discards a pattern with more than one `*`, and a specifier shorter than the combined literal halves must not match. That short specifier can still satisfy both prefix and suffix probes (`"@lib/x"` against `"@lib/x*x"`); slicing its wildcard capture would panic on inverted bounds.
-
-Resolution also _commits_ to the first (best-precedence) matching pattern, exactly like tsc's `tryLoadModuleUsingPaths`: only that pattern's targets are tried, and when none of them names a program source the specifier stays unrewritten. Falling through to a weaker pattern would rewrite the import at a module the type checker never resolved.
-
-The captured `*` substitutes into each target: `./src/modules/*` → `./src/modules/greet`. The candidate is then joined against `basePath` (the tsconfig directory) and looked up in `r.sourceFiles`.
+Resolution _commits_ to the best pattern, like the compiler: only that pattern's targets are tried, and when none of them names a source of the Program the specifier stays as written. Falling through to a weaker pattern would rewrite the import at a module the type checker never resolved.
 
 The first target is special. The compiler tries its own file before anything else, so a source found there answers unless the compiler gave the import an installed package. That happens to an ES import, which may not name a directory or omit an extension: for `"lib": ["./src/lib"]` it gets an installed `lib`, while a CommonJS import gets `src/lib.ts`. One file can hold both, such as an ES module with `import lib = require("lib")`, so the compiler is asked for each literal. Otherwise the answer of the compiler comes first, because only it reads the `package.json` of a directory. An installed package has no output, so its specifier stays as written. A declaration file only describes a module, so the source that the `paths` table names is used instead.
 
@@ -496,56 +398,28 @@ The first target is special. The compiler tries its own file before anything els
 ### 5. Mapping source to emitted-output path
 
 ```go
-func (r *rewriter) outputPathForSource(source string) string {
-  if r.outDir == "" || r.rootDir == "" {
-    return ""
+func (r *rewriter) outputPathForSource(source *shimast.SourceFile) string {
+  if cached, ok := r.resolvedOutputs[source]; ok {
+    return cached
   }
-  if r.resolvedOutputs != nil {
-    if cached, ok := r.resolvedOutputs[source]; ok {
-      return cached
+  out := shimtspath.RootedFilePath("")
+  if place, inside := r.caseSensitivity.RelativeFilePathFromDirectory(r.program.CommonSourceDirectory(), source.FileName()); inside {
+    options := r.program.Options()
+    out = shimcompiler.GetOutputPathsFor(source, options, r.program, shimcompiler.ForceEmitPaths{Js: true}).JsFilePath()
+    if out == "" {
+      out = options.OutDir.ResolveRelativeFile(place)
     }
   }
-  rel, ok := r.pathBelowRootDir(source)
-  if !ok {
-    if r.resolvedOutputs != nil {
-      r.resolvedOutputs[source] = ""
-    }
-    return ""
-  }
-  out := normalizePath(shimtspath.CombinePaths(r.outDir, replaceSourceExtension(rel, emittedExtension(rel, r.jsxPreserve))))
-  if r.resolvedOutputs != nil {
-    r.resolvedOutputs[source] = out
-  }
-  return out
-}
-
-func emittedExtension(source string, jsxPreserve bool) string {
-  ext := path.Ext(source)
-  switch strings.ToLower(ext) {
-  case ".ts", ".js":
-    return ".js"
-  case ".mts", ".mjs":
-    return ".mjs"
-  case ".cts", ".cjs":
-    return ".cjs"
-  case ".tsx", ".jsx":
-    if jsxPreserve {
-      return ".jsx"
-    }
-    return ".js"
-  default:
-    return ext
-  }
+  r.resolvedOutputs[source] = string(out)
+  return string(out)
 }
 ```
 
-The mapping follows tsgo's emit rule because the plugin needs to predict the compiler's output path. `replaceSourceExtension(rel, ext)` strips the source extension and appends the predicted one. TypeScript/JavaScript-family sources transpile to `.js`, `.mjs`, `.cjs` or `.jsx` depending on the source and `jsx` mode.
+The plugin predicts no output path. It asks the function that the emitter asks, so a `.mts` source gives `.mjs`, a `.tsx` source gives `.js` or `.jsx` by the `jsx` option, and a `.json` source keeps its extension.
 
-The default branch preserves the source extension. A `.json` source imported through `resolveJsonModule` is copied with that extension, so its rewritten specifier names the emitted `./data.json`.
+`CommonSourceDirectory` is the folder whose layout the outputs repeat: `rootDir`, or the folder of the tsconfig without one. A source outside it returns no output path, and an alias of it stays as written. The comparison uses the case policy of the Program and not the one of the operating system. A source spelled `SRC/index.ts` lies below `src` wherever the Program treats both as one folder.
 
-`pathBelowRootDir` normalizes the root and source, then compares the root prefix through `sourceKey` using the Program's case policy. It preserves the remaining source spelling for the output path. Sources outside that root return no output path.
-
-This follows the compiler's comparison rather than the operating system's `filepath.Rel` behavior. A case-insensitive volume on POSIX can contain a source spelled `SRC/DIRECTORY/index.ts` beneath a configured `src` root even though the native lexical comparison distinguishes those spellings.
+`ForceEmitPaths{Js: true}` names the script even if the config prints declarations alone, because a declaration file names a module by its script. Two sources have no script of their own: a JSON file that `outDir` leaves in its place, and a source of a content mapper. Their place below `outDir` answers for them.
 
 ### 6. Mutating a string literal: the synthesize-flag invariant
 
@@ -633,13 +507,13 @@ The pattern generalizes to any plugin that needs to query _project-level_ inform
 **Copy:**
 
 - The pattern of caching tsconfig facts on a constructor-built struct (`rewriter`). Avoids re-querying for every node.
-- The pattern-precedence sort. Whenever you read a user-supplied map keyed on globs or patterns, copy this idiom: pull entries into a slice, then `sort.SliceStable` into the upstream tool's own precedence order. This makes resolution deterministic across runs and keeps it in agreement with the resolver you are mirroring.
+- Asking the compiler for what it decides. The best `paths` pattern, the folder of the outputs and the name of an output have an owner there. A rule that you write again agrees with the compiler only until one of the two changes.
 - The syntax enumeration plus semantic gates. Do not infer a module reference from node kind or identifier text alone. Use `SourceFile` and `Checker` facts when TypeScript gives a construct different meanings.
 - The synthesize-flag invariant. Read it once; tattoo it.
 
 **Do not copy:**
 
-- The `optionalPath` / `normalizePath` / `stripKnownSourceExtension` helpers wholesale: they were tuned to match tsgo's exact behavior and contain edge cases (Windows drive prefixes, `.d.ts` vs `.ts`) that are mostly noise to a plugin that does not rewrite module specifiers. Re-derive them as you need them.
+- The `lookupSource` / `lookupFile` / `normalizePath` helpers wholesale: they find a source of the Program by a name without its extension, which is noise to a plugin that does not rewrite module specifiers.
 - The standalone `plugin/paths.go` wrapper when your descriptor points directly at an executable command package.
 - Reading by package name. Linked plugins receive the project plugin entry paired with their registration order through `driver.PluginContext`; executable plugins should parse `--plugins-json` according to their own protocol.
 

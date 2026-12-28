@@ -50,6 +50,11 @@ export const value = exact + extensionless + explicit + directory;`,
     t.Run(map[bool]string{true: "sensitive", false: "insensitive"}[sensitive], func(t *testing.T) {
       filesystem := &pathsCaseFixtureFS{FS: driver.DefaultFS(), root: filepath.ToSlash(root), sensitive: sensitive, files: map[string]string{}}
       for name, contents := range files {
+        if name == "tsconfig.json" && !sensitive {
+          // The sources lie below this rootDir only where letter case does not
+          // count.
+          contents = strings.Replace(contents, `"rootDir":"src"`, `"rootDir":"SRC"`, 1)
+        }
         filesystem.files[filepath.ToSlash(filepath.Join(root, name))] = contents
       }
       prog, diagnostics, err := driver.LoadProgram(root, filepath.Join(root, "tsconfig.json"), driver.LoadProgramOptions{FS: filesystem, SingleThreaded: true, ForceEmit: true, TsgoArgs: []string{}})

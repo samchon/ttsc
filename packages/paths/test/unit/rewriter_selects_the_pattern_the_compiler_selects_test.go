@@ -1,85 +1,103 @@
 package paths_test
 
 import (
-  "reflect"
+  "path/filepath"
+  "strings"
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver"
+
+  shared "github.com/samchon/ttsc/packages/paths/test/internal/shared"
 )
 
-// TestRewriterSelectsThePatternTheCompilerSelects verifies the precedence among
-// overlapping paths patterns.
+// TestRewriterSelectsThePatternTheCompilerSelects verifies that an import covered
+// by several patterns of "paths" is rewritten to the module that the checker
+// read.
 //
-// tsc's matchPatternOrExact tries exact keys first, then takes the wildcard with
-// the longest literal prefix, and only a strictly longer one displaces an
-// earlier declaration. It then tries that pattern's targets alone. Any other
-// choice rewrites an import to a module the checker never resolved.
+//  1. Load a project whose patterns overlap, where each one leads to a module of
+//     its own.
+//  2. Apply the linked paths plugin.
+//  3. Compare each import with the module that its best pattern leads to, and
+//     require a name to stay where that pattern leads nowhere.
+//  4. Repeat it with the patterns in the opposite order, which decides only
+//     between equal prefixes.
 //
-//  1. Order a table of twenty interleaved patterns and compare the whole sequence.
-//  2. Resolve specifiers that several patterns match.
-//  3. Resolve one through both declaration orders of an equal prefix.
-//  4. Require failure where the best pattern's target is missing.
-//
-// @evidence contracts/testing.md#behavioral-verification orderPatterns returns exact patterns first, then three prefix lengths in descending order, each rank in declaration order. resolveSource then picks @app/* over *-styles, the exact @app/main over @app/*, the suffix pattern when nothing else matches, and the first of two equal prefixes. It resolves nothing when only a weaker pattern has a source.
-// @evidence contracts/testing.md#independent-expectations The order is TypeScript's documented matching rule, written out as four literal groups. Every competing pattern leads to another authored source, so the returned path names the pattern.
-// @evidence contracts/testing.md#distinguishing-cases Twenty entries exceed the length below which Go's unstable sort keeps equal entries in place. *-styles has the longer total text and @app/* the longer prefix. The missing target competes with a catch-all whose target exists, and another specifier proves that catch-all works.
-// @evidence contracts/testing.md#execution-ownership orderPatterns and resolveSource run in the Go test process on literal slices and maps. No checker, Program or filesystem resolution is involved.
+// @evidence contracts/testing.md#behavioral-verification LoadProgram and ApplyLinkedPlugins run the compiler and the registered plugin, and every specifier of the main file is compared with a literal.
+// @evidence contracts/testing.md#independent-expectations TypeScript documents the order: an exact name, then the longest text before the wildcard, then the earlier declaration. Every pattern leads to another authored module, so the specifier names the pattern.
+// @evidence contracts/testing.md#distinguishing-cases *-styles has the longer text and @app/* the longer prefix. @app/widget exists only for the catch-all, and other/name proves that the catch-all works. A relative name that the catch-all covers as well keeps its own module. The two orders part only the equal prefixes.
+// @evidence contracts/testing.md#execution-ownership This named test/unit entry runs two noLib Programs in the shared utility Go process over t-owned projects.
 func TestRewriterSelectsThePatternTheCompilerSelects(t *testing.T) {
-  patterns := []pathsPathPattern{}
-  for _, pattern := range []string{
-    "@a/*s0", "@e0", "@a/b/*s1", "@a/b/c/*s2",
-    "@a/*s3", "@e1", "@a/b/*s4", "@a/b/c/*s5",
-    "@a/*s6", "@e2", "@a/b/*s7", "@a/b/c/*s8",
-    "@a/*s9", "@e3", "@a/b/*s10", "@a/b/c/*s11",
-    "@a/*s12", "@e4", "@a/b/*s13", "@a/b/c/*s14",
-  } {
-    patterns = append(patterns, pathsPathPattern{pattern: pattern, targets: []string{"src/*"}})
+  t.Setenv(driver.LinkedPluginsEnv, pathsManifest(t))
+  patterns := []string{
+    `"*-styles":["./src/styles/*"]`,
+    `"*":["./src/anywhere/*"]`,
+    `"@app/*":["./src/app/*"]`,
+    `"@app/main":["./src/entry.ts"]`,
+    `"@a/*x":["./src/suffixed/*"]`,
+    `"@a/*":["./src/open/*"]`,
   }
-  pathsOrderPatterns(patterns)
-  got := []string{}
-  for _, pattern := range patterns {
-    got = append(got, pattern.pattern)
-  }
-  if want := []string{
-    "@e0", "@e1", "@e2", "@e3", "@e4",
-    "@a/b/c/*s2", "@a/b/c/*s5", "@a/b/c/*s8", "@a/b/c/*s11", "@a/b/c/*s14",
-    "@a/b/*s1", "@a/b/*s4", "@a/b/*s7", "@a/b/*s10", "@a/b/*s13",
-    "@a/*s0", "@a/*s3", "@a/*s6", "@a/*s9", "@a/*s12",
-  }; !reflect.DeepEqual(got, want) {
-    t.Errorf("pattern order: got %q, want %q", got, want)
-  }
-
-  styles := pathsPathPattern{pattern: "*-styles", targets: []string{"src/styles/*"}}
-  app := pathsPathPattern{pattern: "@app/*", targets: []string{"src/app/*"}}
-  entry := pathsPathPattern{pattern: "@app/main", targets: []string{"src/entry.ts"}}
-  suffixed := pathsPathPattern{pattern: "@a/*x", targets: []string{"src/tie/x/*"}}
-  open := pathsPathPattern{pattern: "@a/*", targets: []string{"src/tie/all/*"}}
-  anywhere := pathsPathPattern{pattern: "*", targets: []string{"src/anywhere/*"}}
-  sources := map[string]string{}
-  for _, source := range []string{
-    "/repo/src/styles/@app/foo.ts", "/repo/src/styles/bar.ts",
-    "/repo/src/app/foo-styles.ts", "/repo/src/app/main.ts", "/repo/src/entry.ts",
-    "/repo/src/tie/x/z.ts", "/repo/src/tie/all/zx.ts",
-    "/repo/src/anywhere/@app/widget.ts", "/repo/src/anywhere/other.ts",
-  } {
-    sources[source] = source
+  backwards := make([]string, len(patterns))
+  for index, pattern := range patterns {
+    backwards[len(patterns)-1-index] = pattern
   }
   for _, scenario := range []struct {
-    name      string
-    patterns  []pathsPathPattern
-    specifier string
-    want      string
+    label string
+    table []string
+    // styles and scoped are the modules that the two pairs of equal prefixes
+    // lead to.
+    styles string
+    scoped string
   }{
-    {"longest prefix", []pathsPathPattern{styles, app, entry}, "@app/foo-styles", "/repo/src/app/foo-styles.ts"},
-    {"exact before wildcard", []pathsPathPattern{styles, app, entry}, "@app/main", "/repo/src/entry.ts"},
-    {"suffix alone", []pathsPathPattern{styles, app, entry}, "bar-styles", "/repo/src/styles/bar.ts"},
-    {"tie, suffixed declared first", []pathsPathPattern{suffixed, open}, "@a/zx", "/repo/src/tie/x/z.ts"},
-    {"tie, open declared first", []pathsPathPattern{open, suffixed}, "@a/zx", "/repo/src/tie/all/zx.ts"},
-    {"no fall-through", []pathsPathPattern{anywhere, app}, "@app/widget", ""},
-    {"catch-all", []pathsPathPattern{anywhere, app}, "other", "/repo/src/anywhere/other.ts"},
+    {"the patterns with a suffix first", patterns, "./styles/bar.js", "./suffixed/z.js"},
+    {"the patterns without a suffix first", backwards, "./anywhere/bar-styles.js", "./open/zx.js"},
   } {
-    pathsOrderPatterns(scenario.patterns)
-    rewriter := &pathsRewriter{basePath: "/repo", patterns: scenario.patterns, sourceFiles: sources}
-    if source, ok := pathsResolveSource(rewriter, scenario.specifier); ok != (scenario.want != "") || source != scenario.want {
-      t.Errorf("%s: source=%q ok=%v, want %q", scenario.name, source, ok, scenario.want)
-    }
+    t.Run(scenario.label, func(t *testing.T) {
+      files := map[string]string{
+        "tsconfig.json": `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","noLib":true,"types":[],"rootDir":"src","outDir":"dist","paths":{` + strings.Join(scenario.table, ",") + `}},"include":["src"]}`,
+        "src/main.ts": `import "@app/main";
+import "@app/foo-styles";
+import "bar-styles";
+import "@a/zx";
+import "@app/widget";
+import "other/name";
+import "./styles/bar";`,
+      }
+      for _, name := range []string{
+        "entry", "app/main", "app/foo-styles", "styles/@app/foo", "styles/bar", "suffixed/z", "open/zx",
+        "anywhere/@app/widget", "anywhere/other/name", "anywhere/styles/bar", "anywhere/bar-styles",
+      } {
+        files["src/"+name+".ts"] = `export {};`
+      }
+      root := shared.SeedProject(t, files)
+      prog, diagnostics, err := driver.LoadProgram(root, filepath.Join(root, "tsconfig.json"), driver.LoadProgramOptions{SingleThreaded: true, TsgoArgs: []string{}})
+      if err != nil || len(diagnostics) != 0 || prog == nil {
+        t.Fatalf("load: program=%v diagnostics=%v error=%v", prog != nil, diagnostics, err)
+      }
+      defer prog.Close()
+      var main *shimast.SourceFile
+      for _, file := range prog.TSProgram.SourceFiles() {
+        if string(file.FileName()) == filepath.ToSlash(root)+"/src/main.ts" {
+          main = file
+        }
+      }
+      if main == nil {
+        t.Fatal("missing main.ts")
+      }
+      authored := []string{"@app/main", "@app/foo-styles", "bar-styles", "@a/zx", "@app/widget", "other/name", "./styles/bar"}
+      want := []string{"./entry.js", "./app/foo-styles.js", scenario.styles, scenario.scoped, "@app/widget", "./anywhere/other/name.js", "./styles/bar"}
+      if len(main.Imports()) != len(want) {
+        t.Fatalf("main.ts has %d imports, want %d", len(main.Imports()), len(want))
+      }
+      if err := prog.ApplyLinkedPlugins(); err != nil {
+        t.Fatal(err)
+      }
+      for index, literal := range main.Imports() {
+        if got := literal.Text(); got != want[index] {
+          t.Errorf("%s became %s, want %s", authored[index], got, want[index])
+        }
+      }
+    })
   }
 }

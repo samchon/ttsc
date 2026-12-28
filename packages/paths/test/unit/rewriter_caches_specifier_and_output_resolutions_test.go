@@ -3,76 +3,72 @@ package paths_test
 import (
   "path/filepath"
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver"
+
+  shared "github.com/samchon/ttsc/packages/paths/test/internal/shared"
 )
 
-// TestRewriterCachesSpecifierAndOutputResolutions verifies per-Program specifier
-// and output-path caches serve repeated lookups and misses consistently without
-// walking files when outDir is absent.
+// TestRewriterCachesSpecifierAndOutputResolutions verifies that the rewriter
+// decides an alias and an output once for a whole Program.
 //
-//  1. Build a rewriter with initialized specifier and output-path caches.
-//  2. Resolve both a matching specifier and a non-matching specifier twice, and
-//     assert both hits and misses are cached with identical results.
-//  3. Map a source file inside rootDir and a source file outside rootDir twice,
-//     and assert both output mappings are cached with identical results.
+// Many files import the same module. A miss costs the most, because every target
+// is tried with every extension, so it has to be kept as well.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls pathsResolveSource and pathsOutputPathForSource on a cache-enabled rewriter and asserts both hit and miss results match and populate the per-Program caches.
-// @evidence contracts/testing.md#independent-expectations Expected resolved source path, miss status, and mapped .js output path derive directly from the fixture paths and rootDir/outDir layout.
-// @evidence contracts/testing.md#distinguishing-cases Owns per-Program specifier/output caching and negative-cache hit behavior; uncached synthetic rewriter edge cases remain owned by the helper resolution tests.
-// @evidence contracts/testing.md#execution-ownership Go unit test in packages/paths/test/unit invoking driver helpers directly via linkname with no filesystem I/O or subprocesses.
+//  1. Ask for an alias with a source, for one without and for the outputs of a
+//     source inside the rootDir and of one outside.
+//  2. Take away everything that the answers came from.
+//  3. Ask again, and require the same answers.
+//
+// @evidence contracts/testing.md#behavioral-verification resolveSpec and outputPathForSource run on the rewriter of a loaded Program. The second question can only be answered by what the first one kept.
+// @evidence contracts/testing.md#independent-expectations The authored layout and the rootDir src and outDir dist give the source and the output. A pattern covers the missing alias, and no pattern covers a bare name.
+// @evidence contracts/testing.md#distinguishing-cases A rewriter that keeps only hits fails at the alias without a source, at the uncovered name or at the source outside the rootDir. After the removal an uncached question panics or finds nothing.
+// @evidence contracts/testing.md#execution-ownership This named test/unit entry loads one noLib Program in the shared utility Go process over a t-owned project.
 func TestRewriterCachesSpecifierAndOutputResolutions(t *testing.T) {
-  root := filepath.ToSlash(t.TempDir())
-  src := root + "/src"
-  out := root + "/dist"
-  target := src + "/util.ts"
-  rewriter := &pathsRewriter{
-    basePath: root,
-    outDir:   out,
-    rootDir:  src,
-    patterns: []pathsPathPattern{
-      {pattern: "@app/*", targets: []string{"src/*"}},
-    },
-    sourceFiles: map[string]string{
-      target: target,
-    },
-    resolvedSpecs:   map[string]pathsResolvedSpec{},
-    resolvedOutputs: map[string]string{},
+  t.Setenv(driver.LinkedPluginsEnv, pathsManifest(t))
+  root := shared.SeedProject(t, map[string]string{
+    "tsconfig.json": `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","noLib":true,"types":[],"rootDir":"src","outDir":"dist","paths":{"@app/*":["./missing/*","./src/*"]}},"files":["src/util.ts","other/file.ts"]}`,
+    "src/util.ts":   `export const util = 1;`,
+    "other/file.ts": `export const other = 2;`,
+  })
+  prog, diagnostics, err := driver.LoadProgram(root, filepath.Join(root, "tsconfig.json"), driver.LoadProgramOptions{SingleThreaded: true, TsgoArgs: []string{}})
+  if err != nil || len(diagnostics) != 0 || prog == nil {
+    t.Fatalf("load: program=%v diagnostics=%v error=%v", prog != nil, diagnostics, err)
+  }
+  defer prog.Close()
+  sources := map[string]*shimast.SourceFile{}
+  for _, file := range prog.TSProgram.SourceFiles() {
+    sources[filepath.Base(string(file.FileName()))] = file
+  }
+  util, outside := sources["util.ts"], sources["file.ts"]
+  if util == nil || outside == nil {
+    t.Fatalf("the Program holds %v", sources)
   }
 
-  got, ok := pathsResolveSource(rewriter, "@app/util")
-  if !ok || got != target {
-    t.Fatalf("first resolveSource(@app/util) = (%q, %v), want (%q, true)", got, ok, target)
+  rewriter := pathsNewRewriter(prog)
+  ask := func(label string) {
+    t.Helper()
+    for specifier, want := range map[string]pathsResolvedSpec{
+      "@app/util":    {source: util, matched: true},
+      "@app/missing": {matched: true},
+      "util":         {},
+    } {
+      if got := pathsResolveSpec(rewriter, specifier); got != want {
+        t.Errorf("%s: %s leads to %+v, want %+v", label, specifier, got, want)
+      }
+    }
+    for source, want := range map[*shimast.SourceFile]string{
+      util:    filepath.ToSlash(root) + "/dist/util.js",
+      outside: "",
+    } {
+      if got := pathsOutputPathForSource(rewriter, source); got != want {
+        t.Errorf("%s: the output of %s is %q, want %q", label, source.FileName(), got, want)
+      }
+    }
   }
-  if cached, exists := rewriter.resolvedSpecs["@app/util"]; !exists || !cached.matched || !cached.first || cached.source != target {
-    t.Fatalf("expected cached hit for @app/util, got (%+v, %v)", cached, exists)
-  }
-  got2, ok2 := pathsResolveSource(rewriter, "@app/util")
-  if !ok2 || got2 != target {
-    t.Fatalf("cached resolveSource(@app/util) = (%q, %v), want (%q, true)", got2, ok2, target)
-  }
-
-  if miss, ok := pathsResolveSource(rewriter, "@app/missing"); ok || miss != "" {
-    t.Fatalf("resolveSource(@app/missing) = (%q, %v), want (\"\", false)", miss, ok)
-  }
-  if cached, exists := rewriter.resolvedSpecs["@app/missing"]; !exists || !cached.matched || cached.first || cached.source != "" {
-    t.Fatalf("expected cached miss for @app/missing, got (%+v, %v)", cached, exists)
-  }
-
-  wantOut := out + "/util.js"
-  if out1 := pathsOutputPathForSource(rewriter, target); out1 != wantOut {
-    t.Fatalf("first outputPathForSource = %q, want %q", out1, wantOut)
-  }
-  if cached, exists := rewriter.resolvedOutputs[target]; !exists || cached != wantOut {
-    t.Fatalf("expected cached output path %q, got (%q, %v)", wantOut, cached, exists)
-  }
-  if out2 := pathsOutputPathForSource(rewriter, target); out2 != wantOut {
-    t.Fatalf("cached outputPathForSource = %q, want %q", out2, wantOut)
-  }
-
-  outside := root + "/other/file.ts"
-  if out1 := pathsOutputPathForSource(rewriter, outside); out1 != "" {
-    t.Fatalf("outside outputPathForSource = %q, want empty", out1)
-  }
-  if cached, exists := rewriter.resolvedOutputs[outside]; !exists || cached != "" {
-    t.Fatalf("expected cached empty output for outside path, got (%q, %v)", cached, exists)
-  }
+  ask("the first question")
+  rewriter.aliases, rewriter.program, rewriter.sourceFiles = nil, nil, nil
+  ask("the second question")
 }

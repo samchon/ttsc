@@ -21,14 +21,14 @@ import (
 // the CommonJS loader. A guess would break an ordinary function called require.
 //
 //  1. Ask for a projection outside a Program and expect none.
-//  2. Load a project without aliases as a resident host does, and expect the parsed trees.
-//  3. Apply the aliases to a source outside rootDir, and expect its text to stay.
-//  4. Apply them inside rootDir without a checker, and expect only the import to change.
+//  2. Load a project without aliases and one without an outDir as a resident host does, and expect the parsed trees.
+//  3. Load a project whose rootDir leaves out a source, and expect the import in that source and the import of it to stay beside one that changes.
+//  4. Apply the aliases without a checker, and expect only the import to change.
 //
-// @evidence contracts/testing.md#behavioral-verification The registered plugin and the rewriter of a real Program run on one source with an import and a require call. Trees are compared by identity and the source by its printed specifiers.
-// @evidence contracts/testing.md#independent-expectations The compiler emits below outDir only what lies below rootDir. The layout src/value.ts with rootDir src fixes "./value.js".
-// @evidence contracts/testing.md#distinguishing-cases The last two steps rewrite the same tree. Only rootDir separates an untouched import from a rewritten one, and only the missing checker keeps the require call beside it.
-// @evidence contracts/testing.md#execution-ownership The case loads two noLib Programs of a t-owned project in the Go test process and starts no process.
+// @evidence contracts/testing.md#behavioral-verification The registered plugin and the rewriter of a real Program run on sources with an import and a require call. Trees are compared by identity and a source by its printed specifiers.
+// @evidence contracts/testing.md#independent-expectations The compiler emits below outDir only what lies below rootDir. The layout src/value.ts with rootDir src fixes "./value.js", and src/nested/inner.ts with rootDir src/nested fixes "./inner.js".
+// @evidence contracts/testing.md#distinguishing-cases One source below rootDir imports a module there and one beside it, so only the place of the target separates the two names. Only the missing checker keeps the require call beside a rewritten import.
+// @evidence contracts/testing.md#execution-ownership The case loads five noLib Programs of a t-owned project in the Go test process and starts no process.
 func TestRewriterLeavesSourcesItCannotPlaceOrJudge(t *testing.T) {
   registered, ok := registeredPlugins()[0].(interface {
     SourceTransform(driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error)
@@ -40,12 +40,19 @@ func TestRewriterLeavesSourcesItCannotPlaceOrJudge(t *testing.T) {
     t.Fatalf("a projection without a Program: %t %v", project != nil, err)
   }
 
-  const options = `"target":"ES2022","module":"CommonJS","moduleResolution":"Bundler","noLib":true,"types":[],"outDir":"dist","rootDir":"src"`
+  const (
+    options = `"target":"ES2022","module":"CommonJS","moduleResolution":"Bundler","noLib":true,"types":[]`
+    aliases = `,"paths":{"@/*":["./src/*"]}`
+  )
   root := shared.SeedProject(t, map[string]string{
-    "plain.json":    `{"compilerOptions":{` + options + `},"files":["src/value.ts"]}`,
-    "tsconfig.json": `{"compilerOptions":{` + options + `,"paths":{"@/*":["./src/*"]}},"files":["src/main.ts"]}`,
-    "src/main.ts":   `import { value } from "@/value"; export const loaded = [value, require("@/value")];`,
-    "src/value.ts":  `export const value = 1;`,
+    "plain.json":          `{"compilerOptions":{` + options + `,"outDir":"dist","rootDir":"src"},"files":["src/value.ts"]}`,
+    "in-place.json":       `{"compilerOptions":{` + options + aliases + `},"files":["src/main.ts"]}`,
+    "nested.json":         `{"compilerOptions":{` + options + aliases + `,"outDir":"dist","rootDir":"src/nested"},"files":["src/main.ts","src/nested/entry.ts"]}`,
+    "tsconfig.json":       `{"compilerOptions":{` + options + aliases + `,"outDir":"dist","rootDir":"src"},"files":["src/main.ts"]}`,
+    "src/main.ts":         `import { value } from "@/value"; export const loaded = [value, require("@/value")];`,
+    "src/value.ts":        `export const value = 1;`,
+    "src/nested/entry.ts": `import { value } from "@/value"; import { inner } from "@/nested/inner"; export const entry = [value, inner];`,
+    "src/nested/inner.ts": `export const inner = 2;`,
   })
   t.Setenv(driver.LinkedPluginsEnv, pathsManifest(t))
   t.Setenv("TTSC_COMPILATION_SNAPSHOT_PUBLISH", "0")
@@ -78,26 +85,31 @@ func TestRewriterLeavesSourcesItCannotPlaceOrJudge(t *testing.T) {
   if _, parsed, projected := load("plain.json", "value.ts"); parsed != projected {
     t.Error("a project without aliases got a new tree")
   }
-
-  program, main, projected := load("tsconfig.json", "main.ts")
-  if main == projected {
-    t.Fatal("the project with an alias got no new tree")
+  if _, parsed, projected := load("in-place.json", "main.ts"); parsed != projected {
+    t.Error("a project without an outDir got a new tree")
   }
-  requireSpecifiers := func(label string, want ...string) {
+
+  requireSpecifiers := func(label string, file *shimast.SourceFile, want ...string) {
     t.Helper()
-    text := shimprinter.EmitSourceFile(shimprinter.NewPrinter(shimprinter.PrinterOptions{}, shimprinter.PrintHandlers{}, nil), main)
+    text := shimprinter.EmitSourceFile(shimprinter.NewPrinter(shimprinter.PrinterOptions{}, shimprinter.PrintHandlers{}, nil), file)
     for _, specifier := range want {
       if !strings.Contains(text, specifier) {
         t.Errorf("%s: no %s in:\n%s", label, specifier, text)
       }
     }
   }
-  outside := pathsNewRewriter(program)
-  outside.rootDir += "/nested"
-  pathsApply(outside, main)
-  requireSpecifiers("outside rootDir", `from "@/value"`, `require("@/value")`)
+  if _, parsed, projected := load("nested.json", "main.ts"); parsed != projected {
+    t.Error("a source outside the rootDir got a new tree")
+  }
+  _, _, entry := load("nested.json", "entry.ts")
+  requireSpecifiers("a target outside the rootDir", entry, `from "@/value"`, `from "./inner.js"`)
+
+  program, main, projected := load("tsconfig.json", "main.ts")
+  if main == projected {
+    t.Fatal("the project with an alias got no new tree")
+  }
   unchecked := pathsNewRewriter(program)
   unchecked.checker = nil
   pathsApply(unchecked, main)
-  requireSpecifiers("without a checker", `from "./value.js"`, `require("@/value")`)
+  requireSpecifiers("without a checker", main, `from "./value.js"`, `require("@/value")`)
 }
