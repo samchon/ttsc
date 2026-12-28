@@ -148,7 +148,6 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   }
 
   base := src[lineStartOffset(ctx.File, headerStart):headerStart]
-  startCol := visualWidth(base, layout.TabWidth)
   flat := prefix + flatTypeParams(paramTexts) + flatHeritage(clauses) + " {"
   region := src[headerStart : bracePos+1]
 
@@ -164,7 +163,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   }
 
   var target string
-  if startCol+visualWidth(flat, layout.TabWidth)+flatExtra <= layout.PrintWidth {
+  if displayWidthFromColumn(base+flat, layout.TabWidth, 0)+flatExtra <= layout.PrintWidth {
     target = flat
   } else if t, ok2 := singleGenericHeritageHeader(src, base, prefix, typeParams, heritage, layout); ok2 {
     // A lone heritage clause whose single generic type has two or more type
@@ -355,14 +354,14 @@ func clausesHeader(prefix string, clauses []heritageClauseText, layout formatLay
     b.WriteString(layout.eol)
     b.WriteString(line)
     inline := " " + strings.Join(c.types, ", ")
-    width := visualWidth(line+inline, layout.TabWidth)
+    whole := line + inline
     if ci == len(clauses)-1 && !strings.HasPrefix(brace, layout.eol) {
-      width += visualWidth(brace, layout.TabWidth)
+      whole += brace
       if emptyBody {
-        width++
+        whole += "}"
       }
     }
-    if width <= layout.PrintWidth {
+    if displayWidthFromColumn(whole, layout.TabWidth, 0) <= layout.PrintWidth {
       b.WriteString(inline)
       continue
     }
@@ -511,8 +510,7 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout formatLayout, p
   // Break after `=` only when the flat parameter line overflows and the
   // parameter has a default; Prettier hangs the default one level deeper.
   if decl != nil && decl.DefaultType != nil {
-    flatWidth := visualWidth(paramIndent, layout.TabWidth) + visualWidth(full, layout.TabWidth)
-    if flatWidth > layout.PrintWidth {
+    if displayWidthFromColumn(paramIndent+full, layout.TabWidth, 0) > layout.PrintWidth {
       defStart := shimscanner.SkipTrivia(src, decl.DefaultType.Pos())
       // Guard the slice: defStart must sit strictly inside the parameter
       // (between its name and end) for the head/default split to be sound.

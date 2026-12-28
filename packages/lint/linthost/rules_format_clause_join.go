@@ -204,9 +204,8 @@ func joinClauseBody(
     if hasLineBreak(src[bodyStart:bodyEnd]) {
       return
     }
-    joined := visualWidth(src[headerLineStart:gapStart], layout.TabWidth) + 1 +
-      visualWidth(src[bodyStart:bodyEnd], layout.TabWidth)
-    if joined > layout.PrintWidth {
+    joined := src[headerLineStart:gapStart] + " " + src[bodyStart:bodyEnd]
+    if displayWidthFromColumn(joined, layout.TabWidth, 0) > layout.PrintWidth {
       return
     }
   }
@@ -217,7 +216,7 @@ func joinClauseBody(
   // body; the others already abstained above.
   if hasLineBreak(src[bodyStart:bodyEnd]) {
     edits = append(edits, reindentJoinedClauseBody(
-      ctx, src, headerLineStart, bodyStart, bodyEnd, layout,
+      ctx, src, gapStart, bodyStart, bodyEnd, layout,
     )...)
   }
   ctx.ReportRangeFix(
@@ -247,20 +246,14 @@ func joinClauseBody(
 func reindentJoinedClauseBody(
   ctx *Context,
   src string,
-  headerLineStart int,
+  headerEnd int,
   bodyStart int,
   bodyEnd int,
   layout formatLayout,
 ) []TextEdit {
   content := clauseJoinContentOf(ctx)
-  headerIndentEnd := headerLineStart
-  for headerIndentEnd < len(src) &&
-    (src[headerIndentEnd] == ' ' || src[headerIndentEnd] == '\t') {
-    headerIndentEnd++
-  }
-  bodyLineStart := lineStartOffset(ctx.File, bodyStart)
-  delta := visualWidth(src[headerLineStart:headerIndentEnd], layout.TabWidth) -
-    visualWidth(src[bodyLineStart:bodyStart], layout.TabWidth)
+  delta := lineLeadingIndent(ctx.File, headerEnd, layout.TabWidth) -
+    lineLeadingIndent(ctx.File, bodyStart, layout.TabWidth)
   if delta == 0 {
     return nil
   }
@@ -284,7 +277,7 @@ func reindentJoinedClauseBody(
     if indentEnd >= bodyEnd || sourceLineBreakSize(src, indentEnd) > 0 {
       continue // a blank line carries no column
     }
-    width := visualWidth(src[lineStart:indentEnd], layout.TabWidth) + delta
+    width := displayWidthFromColumn(src[lineStart:indentEnd], layout.TabWidth, 0) + delta
     if width < 0 {
       continue
     }
@@ -372,26 +365,6 @@ func isIndentableBlockComment(src string, start, end int) bool {
 // and an identifier ending in `else` or `do` cannot reach it.
 func isClauseAnchorWord(anchor string) bool {
   return anchor == "else" || anchor == "do"
-}
-
-// visualWidth returns the display-column width of `s`: a tab expands to a flat
-// `tabWidth` columns and everything else is charged by displayWidth, which is
-// Prettier's own measurement. The only approximation left is the flat tab
-// expansion (no tab-stop rounding), which never changes a real clause-join
-// decision.
-//
-// Split on tabs rather than walked per rune, because displayWidth is not a sum
-// over runes: an emoji sequence is measured whole, and splitting it would
-// charge its parts.
-func visualWidth(s string, tabWidth int) int {
-  width := 0
-  for i, segment := range strings.Split(s, "\t") {
-    if i > 0 {
-      width += tabWidth
-    }
-    width += displayWidth(segment)
-  }
-  return width
 }
 
 func init() {

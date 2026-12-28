@@ -371,5 +371,18 @@
       "format: outDir \"dist\", tsconfig \"other.json\"",
       "a transform with its file behind the dashes: code"
     ]
+  },
+  {
+    "issue": 3930,
+    "tests": [
+      "packages/lint/linthost/format_rules_measure_a_tab_to_its_stop_test.go"
+    ],
+    "failures": [
+      "--- FAIL: TestFormatRulesMeasureATabToItsStop/joined_line_that_fits (",
+      "--- FAIL: TestFormatRulesMeasureATabToItsStop/tab_inside_a_joined_line_that_fits (",
+      "--- FAIL: TestFormatRulesMeasureATabToItsStop/header_that_fits (",
+      "--- FAIL: TestFormatRulesMeasureATabToItsStop/clause_that_fits (",
+      "--- FAIL: TestFormatRulesMeasureATabToItsStop/type_parameter_that_fits ("
+    ]
   }
 ]

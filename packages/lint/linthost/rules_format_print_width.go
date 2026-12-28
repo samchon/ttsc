@@ -295,7 +295,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
 // of `text`. The first line is charged `startingColumn`, the prefix
 // already on that source line that the reflow does not re-emit, and
 // the last line is charged `trailingWidth` for the un-movable suffix
-// that follows the node. Tabs count as `tabWidth` columns.
+// that follows the node. A tab reaches to the next tab stop of its line.
 //
 // The rule compares the rendered output's widest line against the
 // source node's: a reflow that cannot fit an un-breakable token is
@@ -311,10 +311,11 @@ func maxLineWidth(text string, startingColumn, trailingWidth, tabWidth int) int 
     if offset := lineBreakIndex(text[start:]); offset >= 0 {
       end = start + offset
     }
-    width := displayWidthFromColumn(text[start:end], tabWidth, 0)
+    width := 0
     if start == 0 {
-      width += startingColumn
+      width = startingColumn
     }
+    width += displayWidthFromColumn(text[start:end], tabWidth, width)
     if end == len(text) {
       width += trailingWidth
     }

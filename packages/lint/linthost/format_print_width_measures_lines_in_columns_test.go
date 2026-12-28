@@ -91,6 +91,7 @@ func TestFormatPrintWidthMeasuresLinesInColumns(t *testing.T) {
     {"\tab", 0, 0, -1, 4},
     {"\tab", 0, 0, 4, 6},
     {" \tab", 0, 0, 4, 6},
+    {"a\tb", 2, 0, 4, 5},
   } {
     if got := maxLineWidth(c.text, c.prefix, c.suffix, c.tab); got != c.w {
       t.Errorf("maxLineWidth(%q, %d, %d, %d): want %d, got %d", c.text, c.prefix, c.suffix, c.tab, c.w, got)
