@@ -262,6 +262,13 @@
     "failures": ["a record read another file system"]
   },
   {
+    "issue": 4024,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_the_scratch_of_a_compile_lies_outside_every_project.ts"
+    ],
+    "failures": ["nothing is created in a refused folder"]
+  },
+  {
     "issue": 4025,
     "tests": [
       "tests/test-unplugin/src/features/transform/test_a_rejected_compile_hands_over_only_a_record_that_is_a_file.ts"
