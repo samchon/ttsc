@@ -53,13 +53,13 @@ func (buildApplyErrorPlugin) ApplyProgram(*driver.Program, driver.PluginContext)
 // @evidence contracts/testing.md#distinguishing-cases Bad flags/cwd/config, semantic mismatch, invalid module, file-shaped outDir, linked apply failure and three post-emit artifact failures preserve the existing branch matrix; positive manifest publication belongs to the aggregate family.
 // @evidence contracts/testing.md#execution-ownership The owning build operation and real filesystem/compiler execute in the Go process, without a product child or build. Each call has a command of its own, and the failing hook comes with its entry. runBuild closes actual Programs and TempDir owns artifacts.
 func TestBuildBranches(t *testing.T) {
-  code, _, _ := captureCommand(t, func(c command) int {
+  code, _, errText := captureCommand(t, func(c command) int {
     return c.runBuild([]string{"--cwd"})
   })
-  if code != 2 {
-    t.Fatalf("bad flag status mismatch: %d", code)
+  if code != 2 || !strings.Contains(errText, "flag needs an argument") {
+    t.Fatalf("bad flag mismatch: code=%d stderr=%q", code, errText)
   }
-  code, _, errText := captureCommand(t, func(c command) int {
+  code, _, errText = captureCommand(t, func(c command) int {
     c.getwd = failGetwd
     return c.runBuild(nil)
   })
