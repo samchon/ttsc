@@ -257,5 +257,12 @@
       "packages/lint/linthost/no_param_reassign_props_tell_a_written_property_from_a_read_test.go"
     ],
     "failures": ["no-param-reassign finding count mismatch"]
+  },
+  {
+    "issue": 3809,
+    "tests": [
+      "packages/lint/linthost/solid_rules_read_the_place_of_an_expression_test.go"
+    ],
+    "failures": ["solid/no-react-deps on "]
   }
 ]

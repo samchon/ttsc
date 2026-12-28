@@ -7,7 +7,6 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -22,9 +21,6 @@ func (r solidRule) Name() string { return "solid/" + r.name }
 // effects are absent, so its rule-wide tag cannot promise safe deletion.
 func (r solidRule) DiagnosticTags() []publicrule.DiagnosticTag {
   return nil
-}
-func (r solidRule) NeedsTypeChecker() bool {
-  return r.name == "no-react-deps"
 }
 
 func (r solidRule) Visits() []shimast.Kind {
@@ -87,52 +83,46 @@ type solidState struct {
   newExprs  []*shimast.Node
   variables []*shimast.Node
   // components holds the functions that are components, in source order.
-  components   []*shimast.Node
-  returns      []*shimast.Node
-  jsxAttrs     []*shimast.Node
-  jsxOpenings  []*shimast.Node
-  jsxElements  []*shimast.Node
-  jsxExprs     []*shimast.Node
-  jsxSpreads   []*shimast.Node
-  importedFrom map[string]string
-  solidImport  map[string]string
-  solidSymbols map[string]*shimast.Symbol
+  components  []*shimast.Node
+  returns     []*shimast.Node
+  jsxAttrs    []*shimast.Node
+  jsxOpenings []*shimast.Node
+  jsxElements []*shimast.Node
+  jsxExprs    []*shimast.Node
+  jsxSpreads  []*shimast.Node
+  // solidImport holds the exported name behind each name imported from Solid,
+  // and solidNamespaces the names of its namespace imports.
+  solidImport     map[string]string
+  solidNamespaces map[string]bool
   // namespaces holds the names of the namespaces at the top of the file, with
   // the ambient ones that the scopes leave out.
   namespaces map[string]bool
 }
 
-// solidStateKey keeps the state of the typed rule apart from the one of the
-// source rules, whose Context has no checker to resolve the imports with.
-type solidStateKey struct{ typed bool }
+type solidStateKey struct{}
 
 // solidStateOf returns the state every rule of the family reads. No rule changes
 // it, so the walk of a file builds it once.
 func solidStateOf(ctx *Context) *solidState {
-  key := solidStateKey{typed: ctx != nil && ctx.Checker != nil}
-  if cached, ok := ctx.fileValue(key); ok {
+  if cached, ok := ctx.fileValue(solidStateKey{}); ok {
     return cached.(*solidState)
   }
   state := collectSolidState(ctx)
-  ctx.setFileValue(key, state)
+  ctx.setFileValue(solidStateKey{}, state)
   return state
 }
 
 func collectSolidState(ctx *Context) *solidState {
   state := &solidState{
-    importedFrom: map[string]string{},
-    solidImport:  map[string]string{},
-    solidSymbols: map[string]*shimast.Symbol{},
-    namespaces:   map[string]bool{},
-  }
-  if ctx == nil || ctx.File == nil {
-    return state
+    solidImport:     map[string]string{},
+    solidNamespaces: map[string]bool{},
+    namespaces:      map[string]bool{},
   }
   for _, stmt := range ctx.File.Statements.Nodes {
     switch stmt.Kind {
     case shimast.KindImportDeclaration:
       state.imports = append(state.imports, stmt)
-      state.collectImport(ctx, stmt)
+      state.collectImport(stmt.AsImportDeclaration())
     case shimast.KindModuleDeclaration:
       state.namespaces[identifierText(stmt.Name())] = true
     }
@@ -172,70 +162,26 @@ func collectSolidState(ctx *Context) *solidState {
   return state
 }
 
-func (s *solidState) collectImport(ctx *Context, node *shimast.Node) {
-  decl := node.AsImportDeclaration()
-  if decl == nil {
+func (s *solidState) collectImport(decl *shimast.ImportDeclaration) {
+  if !isSolidModuleSource(stringLiteralText(decl.ModuleSpecifier)) {
     return
   }
-  source := stringLiteralText(decl.ModuleSpecifier)
-  if isSolidModuleSource(source) {
-    s.hasSolid = true
-  }
+  s.hasSolid = true
   if decl.ImportClause == nil {
     return
   }
-  clause := decl.ImportClause.AsImportClause()
-  if clause == nil {
-    return
-  }
-  if name := identifierText(clause.Name()); name != "" {
-    s.importedFrom[name] = source
-    if isSolidModuleSource(source) {
-      s.solidSymbols[name] = canonicalValueSymbol(ctx, clause.Name())
-    }
-  }
-  bindings := clause.NamedBindings
+  bindings := decl.ImportClause.AsImportClause().NamedBindings
   if bindings == nil {
     return
   }
   if bindings.Kind == shimast.KindNamespaceImport {
-    namespace := bindings.AsNamespaceImport()
-    if namespace == nil {
-      return
-    }
-    local := identifierText(namespace.Name())
-    if local != "" {
-      s.importedFrom[local] = source
-      if isSolidModuleSource(source) {
-        s.solidSymbols[local] = canonicalValueSymbol(ctx, namespace.Name())
-      }
-    }
+    s.solidNamespaces[identifierText(bindings.Name())] = true
     return
   }
-  if bindings.Kind != shimast.KindNamedImports {
-    return
-  }
-  named := bindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
-    return
-  }
-  for _, specNode := range named.Elements.Nodes {
+  for _, specNode := range bindings.AsNamedImports().Elements.Nodes {
     spec := specNode.AsImportSpecifier()
-    if spec == nil {
-      continue
-    }
-    imported := solidImportName(spec.PropertyName)
-    local := identifierText(spec.Name())
-    if imported == "" {
-      imported = local
-    }
-    if local == "" {
-      continue
-    }
-    s.importedFrom[local] = source
-    if isSolidModuleSource(source) {
-      s.solidImport[local] = imported
-      s.solidSymbols[local] = canonicalValueSymbol(ctx, spec.Name())
+    if local := identifierText(spec.Name()); local != "" {
+      s.solidImport[local] = cmp.Or(solidImportName(spec.PropertyName), local)
     }
   }
 }
@@ -243,21 +189,15 @@ func (s *solidState) collectImport(ctx *Context, node *shimast.Node) {
 func (s *solidState) reportImports(ctx *Context) {
   for _, node := range s.imports {
     decl := node.AsImportDeclaration()
-    if decl == nil || decl.ImportClause == nil {
-      continue
-    }
     source := stringLiteralText(decl.ModuleSpecifier)
-    if !isSolidSource(source) {
+    if decl.ImportClause == nil || !isSolidSource(source) {
       continue
     }
     clause := decl.ImportClause.AsImportClause()
-    if clause == nil || clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
+    if clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
       continue
     }
     named := clause.NamedBindings.AsNamedImports()
-    if named == nil || named.Elements == nil {
-      continue
-    }
     for _, specNode := range named.Elements.Nodes {
       spec := specNode.AsImportSpecifier()
       imported := cmp.Or(solidImportName(spec.PropertyName), identifierText(spec.Name()))
@@ -300,20 +240,16 @@ func (s *solidState) reportImports(ctx *Context) {
 func (s *solidState) solidNamedImportFrom(source string, typeOnly bool) *shimast.NamedImports {
   for _, node := range s.imports {
     decl := node.AsImportDeclaration()
-    if decl == nil || decl.ImportClause == nil {
-      continue
-    }
-    if stringLiteralText(decl.ModuleSpecifier) != source {
+    if decl.ImportClause == nil || stringLiteralText(decl.ModuleSpecifier) != source {
       continue
     }
     clause := decl.ImportClause.AsImportClause()
-    if clause == nil || clause.Name() != nil || clause.IsTypeOnly() != typeOnly ||
+    if clause.Name() != nil || clause.IsTypeOnly() != typeOnly ||
       clause.NamedBindings == nil ||
       clause.NamedBindings.Kind != shimast.KindNamedImports {
       continue
     }
-    if named := clause.NamedBindings.AsNamedImports(); named != nil &&
-      named.Elements != nil && len(named.Elements.Nodes) > 0 {
+    if named := clause.NamedBindings.AsNamedImports(); len(named.Elements.Nodes) > 0 {
       return named
     }
   }
@@ -348,9 +284,6 @@ func solidImportSourceEdits(
   specNode *shimast.Node,
   destination *shimast.NamedImports,
 ) []TextEdit {
-  if clause == nil || named == nil || named.Elements == nil || file == nil {
-    return nil
-  }
   // "Alone" means alone among the NAMED bindings. A default binding beside them
   // does not make the specifier a sibling of anything, but it does decide how
   // much has to be cut, which is why the two are tracked apart.
@@ -361,35 +294,31 @@ func solidImportSourceEdits(
   // declarations of it — the duplicate the rule's own description promises to
   // avoid.
   if destination != nil {
-    insert, ok := solidAppendPoint(file, destination)
-    if !ok {
-      return nil
-    }
     cut, text, ok := solidBindingCut(file, clause, named, specNode)
     if !ok {
       return nil
     }
+    insert := destination.Elements.Nodes[len(destination.Elements.Nodes)-1].End()
     // Disjoint: the cut lies in this declaration and the append in another.
     return []TextEdit{cut, {Pos: insert, End: insert, Text: ", " + text}}
   }
+  pos, end := tokenRange(file, moduleSpecifier)
+  quote := file.Text()[pos : pos+1]
   if alone && bare {
     // The declaration IS the import, so retarget it where it stands. The
-    // narrowest edit available, and the only one the rule used to make.
-    pos, end, ok := solidQuotedTextRange(file, moduleSpecifier)
-    if !ok {
+    // narrowest edit available, and the only one the rule used to make. The
+    // quotes stay, and a literal that lacks the closing one is left alone.
+    if file.Text()[end-1:end] != quote {
       return nil
     }
-    return []TextEdit{{Pos: pos, End: end, Text: correct}}
+    return []TextEdit{{Pos: pos + 1, End: end - 1, Text: correct}}
   }
   cut, text, ok := solidBindingCut(file, clause, named, specNode)
   if !ok {
     return nil
   }
-  declaration, ok := solidDeclarationStart(file, clause)
-  if !ok {
-    return nil
-  }
-  quote := solidQuoteCharacter(file, moduleSpecifier)
+  // The keyword starts the line that the new declaration goes above.
+  declaration, _ := solidDeclarationRange(file, clause)
   // A type-only declaration synthesizes a type-only one. Dropping the keyword
   // emits a runtime import under `verbatimModuleSyntax` for a symbol that has
   // no runtime existence.
@@ -419,22 +348,11 @@ func solidBindingCut(
   if len(named.Elements.Nodes) > 1 {
     return solidSpecifierCut(file, named, specNode)
   }
-  pos, end := tokenRange(file, specNode)
-  if pos < 0 || end < pos || end > len(file.Text()) {
-    return TextEdit{}, "", false
-  }
+  from, to := solidDeclarationRange(file, clause)
   if name := clause.Name(); name != nil {
-    from := name.End()
-    to := named.AsNode().End()
-    if from < 0 || to > len(file.Text()) || from >= to {
-      return TextEdit{}, "", false
-    }
-    return solidCutAround(file, from, to, pos, end)
+    from, to = name.End(), named.AsNode().End()
   }
-  from, to, ok := solidDeclarationRange(file, clause)
-  if !ok {
-    return TextEdit{}, "", false
-  }
+  pos, end := tokenRange(file, specNode)
   return solidCutAround(file, from, to, pos, end)
 }
 
@@ -452,24 +370,16 @@ func solidCutAround(file *shimast.SourceFile, from, to, pos, end int) (TextEdit,
 // solidDeclarationRange bounds the whole import declaration owning `clause`,
 // including the line break after it so removing the declaration does not leave
 // a blank line where it stood.
-func solidDeclarationRange(file *shimast.SourceFile, clause *shimast.ImportClause) (int, int, bool) {
-  node := clause.AsNode()
-  if node == nil || node.Parent == nil {
-    return 0, 0, false
-  }
+func solidDeclarationRange(file *shimast.SourceFile, clause *shimast.ImportClause) (int, int) {
   text := file.Text()
-  pos := shimscanner.SkipTrivia(text, node.Parent.Pos())
-  end := node.Parent.End()
-  if pos < 0 || end < pos || end > len(text) {
-    return 0, 0, false
-  }
+  pos, end := tokenRange(file, clause.AsNode().Parent)
   if end < len(text) && text[end] == '\r' {
     end++
   }
   if end < len(text) && text[end] == '\n' {
     end++
   }
-  return pos, end, true
+  return pos, end
 }
 
 // solidSpecifierCut removes one specifier from a named-import list along with
@@ -486,97 +396,12 @@ func solidSpecifierCut(
   specNode *shimast.Node,
 ) (TextEdit, string, bool) {
   nodes := named.Elements.Nodes
-  index := -1
-  for i, node := range nodes {
-    if node == specNode {
-      index = i
-      break
-    }
-  }
-  if index < 0 || len(nodes) < 2 {
-    return TextEdit{}, "", false
-  }
   pos, end := tokenRange(file, specNode)
-  if pos < 0 || end < pos {
-    return TextEdit{}, "", false
+  if index := slices.Index(nodes, specNode); index > 0 {
+    return solidCutAround(file, nodes[index-1].End(), end, pos, end)
   }
-  src := file.Text()
-  if index > 0 {
-    previousEnd := nodes[index-1].End()
-    if previousEnd < 0 || previousEnd > pos {
-      return TextEdit{}, "", false
-    }
-    return solidCutAround(file, previousEnd, end, pos, end)
-  }
-  nextPos := shimscanner.SkipTrivia(src, nodes[index+1].Pos())
-  if nextPos < end || nextPos > len(src) {
-    return TextEdit{}, "", false
-  }
-  return solidCutAround(file, pos, nextPos, pos, end)
-}
-
-// solidAppendPoint returns the offset just past a named-import list's last
-// specifier, where a relocated one is appended.
-func solidAppendPoint(file *shimast.SourceFile, named *shimast.NamedImports) (int, bool) {
-  nodes := named.Elements.Nodes
-  if len(nodes) == 0 {
-    return 0, false
-  }
-  end := nodes[len(nodes)-1].End()
-  if end < 0 || end > len(file.Text()) {
-    return 0, false
-  }
-  return end, true
-}
-
-// solidDeclarationStart returns the offset of the `import` keyword owning
-// `clause`, which is where a synthesized declaration is inserted so it lands on
-// its own line directly above.
-func solidDeclarationStart(file *shimast.SourceFile, clause *shimast.ImportClause) (int, bool) {
-  node := clause.AsNode()
-  if node == nil || node.Parent == nil {
-    return 0, false
-  }
-  pos := shimscanner.SkipTrivia(file.Text(), node.Parent.Pos())
-  if pos < 0 || pos > len(file.Text()) {
-    return 0, false
-  }
-  return pos, true
-}
-
-// solidQuoteCharacter returns the quote the file already used for this module
-// specifier, so a synthesized import matches the surrounding style instead of
-// fighting `format/quotes`.
-func solidQuoteCharacter(file *shimast.SourceFile, moduleSpecifier *shimast.Node) string {
-  pos, end := tokenRange(file, moduleSpecifier)
-  if pos < 0 || end-pos < 2 {
-    return "\""
-  }
-  if quote := file.Text()[pos]; quote == '\'' || quote == '"' {
-    return string(quote)
-  }
-  return "\""
-}
-
-// solidQuotedTextRange returns the byte range of the text inside a string
-// literal's quotes, so a rewrite replaces the contents and leaves the
-// surrounding quote characters exactly as the author wrote them. Reports false
-// for anything that is not a plainly quoted literal, such as a
-// parse-recovered node with no closing quote.
-func solidQuotedTextRange(file *shimast.SourceFile, node *shimast.Node) (int, int, bool) {
-  pos, end := tokenRange(file, node)
-  if pos < 0 || end-pos < 2 {
-    return 0, 0, false
-  }
-  src := file.Text()
-  quote := src[pos]
-  if quote != '"' && quote != '\'' {
-    return 0, 0, false
-  }
-  if src[end-1] != quote {
-    return 0, 0, false
-  }
-  return pos + 1, end - 1, true
+  next, _ := tokenRange(file, nodes[1])
+  return solidCutAround(file, pos, next, pos, end)
 }
 
 func (s *solidState) reportNoDestructure(ctx *Context) {
@@ -841,17 +666,13 @@ func (s *solidState) reportReactSpecificProps(ctx *Context) {
 // without offering a rename or deletion. It does not prove that the DOM cannot
 // expose a `key` attribute.
 //
-// Returns nil when the name token cannot be located or the element already has
-// a prop of the new name, which downgrades the caller to a plain diagnostic.
+// Returns nil when the element already has a prop of the new name, which
+// downgrades the caller to a plain diagnostic.
 func solidAttrRenameEdits(file *shimast.SourceFile, attrNode *shimast.Node, name string) []TextEdit {
-  attr := attrNode.AsJsxAttribute()
-  if attr == nil || solidOpeningHasAttr(attrNode.Parent.Parent, name) {
+  if solidOpeningHasAttr(attrNode.Parent.Parent, name) {
     return nil
   }
-  pos, end := tokenRange(file, attr.Name())
-  if pos < 0 {
-    return nil
-  }
+  pos, end := tokenRange(file, attrNode.Name())
   return []TextEdit{{Pos: pos, End: end, Text: name}}
 }
 
@@ -876,16 +697,15 @@ func (s *solidState) reportUnknownNamespaces(ctx *Context) {
 
 func (s *solidState) reportReactDeps(ctx *Context) {
   for _, node := range s.calls {
-    call := node.AsCallExpression()
-    if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
+    arguments := node.Arguments()
+    if len(arguments) != 2 {
       continue
     }
-    name := s.solidTrackedCallName(ctx, call)
-    if name != "createEffect" && name != "createMemo" {
+    if name := s.calledExport(ctx, node); name != "createEffect" && name != "createMemo" {
       continue
     }
-    callback := tracedValue(ctx, call.Arguments.Nodes[0])
-    dependencies := call.Arguments.Nodes[1]
+    callback := tracedValue(ctx, arguments[0])
+    dependencies := arguments[1]
     if solidIsFunction(callback) && len(callback.Parameters()) == 0 &&
       tracedValue(ctx, dependencies).Kind == shimast.KindArrayLiteralExpression {
       ctx.Report(stripParens(dependencies), "Solid automatically tracks dependencies; remove React-style dependency arrays.")
@@ -893,45 +713,9 @@ func (s *solidState) reportReactDeps(ctx *Context) {
   }
 }
 
-// solidTrackedCallName returns the canonical Solid name only when the call is
-// proven to come from a Solid module binding. A same-named local helper cannot
-// be treated as a Solid primitive merely because the file imports another Solid
-// symbol. Findings remain untagged because argument evaluation can have effects.
-func (s *solidState) solidTrackedCallName(ctx *Context, call *shimast.CallExpression) string {
-  if ctx == nil || call == nil {
-    return ""
-  }
-  expr := stripParens(call.Expression)
-  if expr == nil {
-    return ""
-  }
-  if name := identifierText(expr); name != "" {
-    if s.solidSymbols[name] == nil || canonicalValueSymbol(ctx, expr) != s.solidSymbols[name] {
-      return ""
-    }
-    return s.solidImport[name]
-  }
-  if expr.Kind != shimast.KindPropertyAccessExpression {
-    return ""
-  }
-  access := expr.AsPropertyAccessExpression()
-  if access == nil {
-    return ""
-  }
-  object := stripParens(access.Expression)
-  local := identifierText(object)
-  if !isSolidModuleSource(s.importedFrom[local]) ||
-    s.solidSymbols[local] == nil ||
-    canonicalValueSymbol(ctx, object) != s.solidSymbols[local] {
-    return ""
-  }
-  return identifierText(access.Name())
-}
-
 func (s *solidState) reportProxyAPIs(ctx *Context) {
   for _, node := range s.imports {
-    decl := node.AsImportDeclaration()
-    if decl != nil && stringLiteralText(decl.ModuleSpecifier) == "solid-js/store" {
+    if stringLiteralText(node.AsImportDeclaration().ModuleSpecifier) == "solid-js/store" {
       ctx.Report(node, "Solid store APIs use Proxies.")
     }
   }
@@ -941,11 +725,7 @@ func (s *solidState) reportProxyAPIs(ctx *Context) {
     }
   }
   for _, node := range s.calls {
-    call := node.AsCallExpression()
-    if call == nil {
-      continue
-    }
-    if readsGlobalMember(ctx, call.Expression, "Proxy", "revocable") {
+    if readsGlobalMember(ctx, node.Expression(), "Proxy", "revocable") {
       ctx.Report(node, "Avoid Proxy-based Solid APIs.")
     }
     if s.calledExport(ctx, node) == "mergeProps" {
@@ -989,7 +769,7 @@ func (s *solidState) exportOf(ctx *Context, reference *shimast.Node) string {
     return ""
   }
   namespace := stripParens(reference.Expression())
-  if !isSolidModuleSource(s.importedFrom[identifierText(namespace)]) {
+  if !s.solidNamespaces[identifierText(namespace)] {
     return ""
   }
   if binding := lexicalScopesOf(ctx, namespace).bindingOf(namespace); binding == nil ||
@@ -1074,9 +854,6 @@ func (s *solidState) reportPreferShow(ctx *Context) {
 func solidShowsConditionally(node *shimast.Node) bool {
   shows := func(arm *shimast.Node) bool {
     arm = unwrapReferenceExpression(arm)
-    if arm == nil {
-      return false
-    }
     switch arm.Kind {
     case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxFragment:
       return true
@@ -1107,9 +884,6 @@ func solidIsChildExpression(container *shimast.Node) bool {
 func (s *solidState) reportSelfClosing(ctx *Context) {
   for _, node := range s.jsxElements {
     elem := node.AsJsxElement()
-    if elem == nil || elem.OpeningElement == nil || elem.Children == nil {
-      continue
-    }
     if solidJSXChildrenEmpty(ctx.File, elem.Children.Nodes) {
       ctx.Report(elem.OpeningElement, "Empty Solid JSX elements should be self-closing.")
     }
@@ -1317,9 +1091,6 @@ func solidCallPropertyName(call *shimast.CallExpression, name string) bool {
 // blank text that spans lines, and renders a space written on one line.
 func solidJSXChildrenEmpty(file *shimast.SourceFile, children []*shimast.Node) bool {
   for _, child := range children {
-    if child == nil {
-      continue
-    }
     if child.Kind != shimast.KindJsxText {
       return false
     }
