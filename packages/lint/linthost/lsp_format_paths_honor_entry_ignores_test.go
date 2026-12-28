@@ -5,11 +5,11 @@ import (
   "testing"
 )
 
-// TestLSPFormatPathsHonorEntryIgnores guards scoping parity across the four exercised
-// formatting front door. A rules-bearing entry is important here: it proves
-// ignores are preserved even when the config is not an ignore-only entry.
+// TestLSPFormatPathsHonorEntryIgnores verifies that the action list, the disk
+// command and the buffer command of the formatter leave an ignored file alone.
 //
-// The rules-bearing ignore entry must apply to each exercised formatting front door, rather than only the ignore-only resolver branch.
+// The entry carries rules beside its ignores. An entry of ignores alone excludes
+// files from the whole config, so it takes another branch of the resolver.
 //
 //  1. Configure a source ignored by an entry that also carries a lint rule.
 //  2. Require empty action/edit responses from each format path.
@@ -27,17 +27,13 @@ func TestLSPFormatPathsHonorEntryIgnores(t *testing.T) {
   })
   uri := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
 
-  actions := runLSPCodeActionsForTest(t, root, uri, `{"only":["source.format"]}`)
-  if len(actions) != 0 {
-    t.Fatalf("ignored format actions = %#v, want none", actions)
-  }
-  if got := actionCommandsForTest(actions); len(got) != 0 {
-    t.Fatalf("ignored format actions = %#v, want none", got)
+  if actions := runLSPCodeActionsForTest(t, root, uri, `{"only":["source.format"]}`); len(actions) != 0 {
+    t.Errorf("ignored format actions = %#v, want none", actions)
   }
   if edit := executeLSPCommandEditForTest(t, root, uri, commandFormatDocument); edit != nil {
-    t.Fatalf("ignored disk format edit = %#v, want nil", edit)
+    t.Errorf("ignored disk format edit = %#v, want nil", edit)
   }
   if edit := executeLSPFormatBufferEditForTest(t, root, uri, source); len(edit.Changes) != 0 {
-    t.Fatalf("ignored buffer format edit = %#v, want no changes", edit)
+    t.Errorf("ignored buffer format edit = %#v, want no changes", edit)
   }
 }

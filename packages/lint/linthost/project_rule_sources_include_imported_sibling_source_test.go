@@ -7,12 +7,11 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// importedSourcePopulationRule records paths and basenames of the population one
-// project cycle handed it, so a scenario can assert on ctx.Sources directly
-// instead of through a rendered diagnostic.
+// importedSourcePopulationRule records the paths of the population one project
+// cycle handed it, so a scenario can assert on ctx.Sources directly instead of
+// through a rendered diagnostic.
 type importedSourcePopulationRule struct {
-  observed *[]string
-  paths    *[]string
+  paths *[]string
 }
 
 func (importedSourcePopulationRule) Name() string {
@@ -24,7 +23,6 @@ func (r importedSourcePopulationRule) Check(ctx *publicrule.ProjectContext) {
     if file == nil {
       continue
     }
-    *r.observed = append(*r.observed, filepath.Base(string(file.FileName())))
     *r.paths = append(*r.paths, string(file.FileName()))
   }
 }
@@ -37,12 +35,12 @@ func (r importedSourcePopulationRule) Check(ctx *publicrule.ProjectContext) {
 // population. Exact physical paths distinguish those files from unrelated
 // files that happen to share their basenames.
 //
-// 1. Register a project rule that records every ctx.Sources path and basename.
-// 2. Evaluate one project cycle over a consumer importing a sibling source.
-// 3. Assert the population holds the consumer file and the sibling file.
+//  1. Register a project rule that records every ctx.Sources path.
+//  2. Evaluate one project cycle over a consumer importing a sibling source.
+//  3. Assert the population holds the consumer file and the sibling file.
 //
 // @evidence contracts/testing.md#behavioral-verification A real loaded Program hands both the consumer main.ts and imported sibling index.ts to the registered project rule through ctx.Sources.
-// @evidence contracts/testing.md#independent-expectations The authored consumer import references the literal sibling fixture outside its files list. Standard-library EvalSymlinks of the authored main.ts and sibling paths independently requires their exact physical identities in the callback, in addition to the original basename assertions. Population cardinality and order are not claimed.
+// @evidence contracts/testing.md#independent-expectations The authored consumer import references the literal sibling fixture outside its files list. Standard-library EvalSymlinks of the authored main.ts and sibling paths independently requires their exact physical identities in the callback. Population cardinality and order are not claimed.
 // @evidence contracts/testing.md#distinguishing-cases One directly selected consumer and one import-reached sibling distinguish config-only population from all user sources; the test retains actual load diagnostics and closes the Program.
 // @evidence contracts/testing.md#execution-ownership A fixture filesystem feeds owning loadProgram and program.runProjectCycle in one Go process with the rule in a registry of the case. No consumer installation, native artifact build or compiler child is used.
 func TestProjectRuleSourcesIncludeImportedSiblingSource(t *testing.T) {
@@ -51,9 +49,8 @@ func TestProjectRuleSourcesIncludeImportedSiblingSource(t *testing.T) {
     "import { value } from \"../../api/src/index\";\nJSON.stringify(value);\n",
     "export const value = 1;\n",
   )
-  observed := make([]string, 0)
   paths := make([]string, 0)
-  population := importedSourcePopulationRule{observed: &observed, paths: &paths}
+  population := importedSourcePopulationRule{paths: &paths}
   registry := contributedRegistry(t, nil, population)
 
   prog, diags, err := loadProgram(consumer, "tsconfig.json", loadProgramOptions{process: fixtureProcess})
@@ -81,19 +78,7 @@ func TestProjectRuleSourcesIncludeImportedSiblingSource(t *testing.T) {
       t.Fatalf("resolve authored source %q: %v", authored, err)
     }
     if !physicalPaths[filepath.Clean(physical)] {
-      t.Fatalf("project source paths %v are missing authored identity %q", paths, physical)
-    }
-  }
-  for _, want := range []string{"main.ts", "index.ts"} {
-    found := false
-    for _, got := range observed {
-      if got == want {
-        found = true
-        break
-      }
-    }
-    if !found {
-      t.Fatalf("project sources %v are missing %q", observed, want)
+      t.Errorf("project source paths %v are missing authored identity %q", paths, physical)
     }
   }
 }

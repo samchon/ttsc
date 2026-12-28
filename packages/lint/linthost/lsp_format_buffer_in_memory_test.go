@@ -13,7 +13,7 @@ import (
 //  2. Format the buffer through the disk path (no --content-stdin).
 //  3. Format the same buffer through the in-memory path (--content-stdin,
 //     buffer fed on stdin).
-//  4. Assert both applied texts agree.
+//  4. Require the authored text of both.
 //
 // @evidence contracts/testing.md#behavioral-verification Disk command and stdin buffer command both return the authored multiline import/object text; agreeing on the same wrong formatting now fails.
 // @evidence contracts/testing.md#independent-expectations The literal double quotes, semicolons, three import entries, three object entries and 20-column line breaks are authored independently of either output.
@@ -36,12 +36,6 @@ func TestLSPFormatBufferMatchesDiskPath(t *testing.T) {
 
   want := "import {\n  alpha,\n  bravo,\n  charlie,\n} from \"long-module\";\nconst x = {\n  aa: 1,\n  bb: 2,\n  cc: 3,\n};\n"
   if diskText != want || bufferText != want {
-    t.Fatalf("format paths violated authored text: want %q disk %q buffer %q", want, diskText, bufferText)
-  }
-  if bufferText != diskText {
-    t.Fatalf("in-memory format text != disk format text:\ndisk   %q\nbuffer %q", diskText, bufferText)
-  }
-  if bufferText == source {
-    t.Fatalf("expected formatting to change the buffer, got unchanged %q", bufferText)
+    t.Errorf("format paths violated authored text: want %q disk %q buffer %q", want, diskText, bufferText)
   }
 }

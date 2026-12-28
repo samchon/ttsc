@@ -3,7 +3,7 @@ package linthost
 import (
   "encoding/json"
   "path/filepath"
-  "reflect"
+  "slices"
   "testing"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
@@ -22,7 +22,7 @@ import (
 //  3. Assert no old pattern leaks and the snapshot uses the real project root.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual successive project input publications replace old Markdown/JSON patterns with new Markdown/YAML patterns and share the physical root, although the selected root is a real directory link.
-// @evidence contracts/testing.md#independent-expectations Authored old/new relative patterns and standard-library EvalSymlinks of the physical temporary directory independently specify exact first and replacement lists, supplementing original product-normalizer expectations.
+// @evidence contracts/testing.md#independent-expectations Authored old/new relative patterns and standard-library EvalSymlinks of the physical temporary directory specify the exact first and replacement lists without a path function of the product.
 // @evidence contracts/testing.md#distinguishing-cases Different files/glob extensions distinguish replacing from accumulating old dependencies; the linked root distinguishes the physical project from the spelling it was selected by.
 // @evidence contracts/testing.md#execution-ownership Real resolver binding, public publisher and native temporary filesystem identity execute in-process with cleanup. The link is a junction where Windows refuses a symlink; no watcher, native plugin producer or installed consumer is claimed.
 func TestProjectInputSnapshotReconcilesOptionsAndPhysicalPaths(t *testing.T) {
@@ -58,29 +58,28 @@ func TestProjectInputSnapshotReconcilesOptionsAndPhysicalPaths(t *testing.T) {
 
   first := collect("docs/old.md", "api/old/**/*.json")
   second := collect("docs/new.md", "api/new/**/*.yaml")
-  canonicalRoot := realProjectPath(physicalRoot)
-  if first.Root != filepath.ToSlash(canonicalRoot) ||
-    second.Root != first.Root {
-    t.Fatalf("physical roots = %q then %q, want %q", first.Root, second.Root, canonicalRoot)
-  }
-  wantFiles := []string{
-    filepath.ToSlash(realProjectPath(filepath.Join(physicalRoot, "docs", "new.md"))),
-  }
-  wantGlobs := []string{
-    filepath.ToSlash(realProjectGlob(filepath.Join(physicalRoot, "api", "new", "**", "*.yaml"))),
-  }
-  if !reflect.DeepEqual(second.Files, wantFiles) {
-    t.Fatalf("replacement files = %#v, want %#v", second.Files, wantFiles)
-  }
-  if !reflect.DeepEqual(second.Globs, wantGlobs) {
-    t.Fatalf("replacement globs = %#v, want %#v", second.Globs, wantGlobs)
-  }
   physical, err := filepath.EvalSymlinks(physicalRoot)
   if err != nil {
     t.Fatal(err)
   }
-  if first.Root != filepath.ToSlash(physical) || !reflect.DeepEqual(first.Files, []string{filepath.ToSlash(filepath.Join(physical, "docs", "old.md"))}) || !reflect.DeepEqual(first.Globs, []string{filepath.ToSlash(filepath.Join(physical, "api", "old", "**", "*.json"))}) || !reflect.DeepEqual(second.Files, []string{filepath.ToSlash(filepath.Join(physical, "docs", "new.md"))}) || !reflect.DeepEqual(second.Globs, []string{filepath.ToSlash(filepath.Join(physical, "api", "new", "**", "*.yaml"))}) {
-    t.Fatalf("authored physical dependency patterns were not preserved independently: first=%#v second=%#v", first, second)
+  root := filepath.ToSlash(physical)
+  for _, row := range []struct {
+    name       string
+    snapshot   ProjectInputSnapshot
+    file, glob string
+  }{
+    {"first", first, root + "/docs/old.md", root + "/api/old/**/*.json"},
+    {"replacement", second, root + "/docs/new.md", root + "/api/new/**/*.yaml"},
+  } {
+    if row.snapshot.Root != root {
+      t.Errorf("%s root = %q, want %q", row.name, row.snapshot.Root, root)
+    }
+    if !slices.Equal(row.snapshot.Files, []string{row.file}) {
+      t.Errorf("%s files = %q, want %q", row.name, row.snapshot.Files, row.file)
+    }
+    if !slices.Equal(row.snapshot.Globs, []string{row.glob}) {
+      t.Errorf("%s globs = %q, want %q", row.name, row.snapshot.Globs, row.glob)
+    }
   }
 }
 

@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "path/filepath"
   "strings"
@@ -39,18 +38,7 @@ func TestLSPServeReusesResidentRulesAndScopesDocumentWalk(t *testing.T) {
   ruleCache := base.resident.rules
   send := func(req serveLSPRequest) serveLSPResponse {
     t.Helper()
-    raw, err := json.Marshal(req)
-    if err != nil {
-      t.Fatal(err)
-    }
-    var out bytes.Buffer
-    if err := handleServeLSPLine(string(raw), base, json.NewEncoder(&out)); err != nil {
-      t.Fatal(err)
-    }
-    var resp serveLSPResponse
-    if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &resp); err != nil {
-      t.Fatalf("decode reply %q: %v", out.String(), err)
-    }
+    resp := sendEditorRequest(t, base, req)
     if resp.Code != 0 {
       t.Fatalf("verb %q returned code %d", req.Verb, resp.Code)
     }
