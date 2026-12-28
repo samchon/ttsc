@@ -68,7 +68,7 @@ func requireNoFolder(t *testing.T, label, folder string) {
 //
 // @evidence contracts/testing.md#behavioral-verification The production load builds the command that would start, and the test reads it at the place where it would.
 // @evidence contracts/testing.md#independent-expectations Arguments and the loader are written out here. Only the program and the recorder, which are sources of their own, are taken from their place.
-// @evidence contracts/testing.md#distinguishing-cases Three JavaScript and three TypeScript extensions, one in capitals, take two different ways. The reader of the plugin stands in both.
+// @evidence contracts/testing.md#distinguishing-cases Three JavaScript and three TypeScript extensions, one in capitals, take two different ways. The reader of the plugin stands in both, and its checks in the project of the typed ones.
 // @evidence contracts/testing.md#execution-ownership An in-process Go unit over temporary folders. The process is a supplied function.
 func TestAConfigIsEvaluatedByOneProcess(t *testing.T) {
   shedTools(t)
@@ -133,8 +133,8 @@ func TestAConfigIsEvaluatedByOneProcess(t *testing.T) {
           "ttsc-resolution-inputs.cjs": resolutioninputs.Recorder,
           "ttsc-config-evaluation.cjs": evaluation,
           "ttsc-config-reader.cjs":     reader,
-          "tsconfig.json":              Project(in("loader.mts"), config, folder),
-          "loader.mts": "import { createRequire } from \"node:module\";\n\n" +
+          "tsconfig.json":              Project(in("loader.mts"), config, folder, map[string]any{"strict": false}),
+          "loader.mts": "// @ts-nocheck\nimport { createRequire } from \"node:module\";\n\n" +
             "const load = (file) => createRequire(file)(file);\n" +
             "load(" + quote(in("ttsc-config-evaluation.cjs")) + ").runConfigLoader(\n" +
             "  load(" + quote(in("ttsc-resolution-inputs.cjs")) + "),\n  process,\n" +
@@ -168,7 +168,7 @@ func TestAConfigIsEvaluatedByOneProcess(t *testing.T) {
       linked = source + " into " + folder
       return nil
     }
-    loader := &Loader{Plugin: "sample", Reader: reader}
+    loader := &Loader{Plugin: "sample", Reader: reader, Checks: map[string]any{"strict": false}}
     got, err := loader.load(outside, config, root)
     if want := answeredEvaluation(); err != nil || runs != 1 || !reflect.DeepEqual(got, want) {
       t.Errorf("%s: %d processes gave %+v and %v, want %+v", extension, runs, got, err, want)

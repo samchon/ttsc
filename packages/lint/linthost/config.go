@@ -3180,7 +3180,7 @@ func loadTypeScriptConfigEvaluationWithin(
   ); err != nil {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: write config loader: %w", err)
   }
-  if err := os.WriteFile(tsconfig, []byte(configloader.Project(loader, location, tempDir)), 0o644); err != nil {
+  if err := os.WriteFile(tsconfig, []byte(configloader.Project(loader, location, tempDir, configloader.LenientChecks())), 0o644); err != nil {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: write config loader tsconfig: %w", err)
   }
 
@@ -3188,10 +3188,10 @@ func loadTypeScriptConfigEvaluationWithin(
     "--project", tsconfig,
     "--cwd", tempDir,
     "--cache-dir", filepath.Join(tempDir, "cache"),
-    // The loader only runs the user's `*.config.ts`. The transform and
-    // check plugins of the host project (`@nestia/core`, `typia`, …)
-    // have no part in it, and one that demands `strict` in the project
-    // it sees would refuse the loader's own tsconfig.
+    // The loader only checks and runs the user's `*.config.ts`. The
+    // transform and check plugins of the host project (`@nestia/core`,
+    // `typia`, …) have no part in it, and one that demands `strict` in the
+    // project it sees would refuse the loader's own lenient tsconfig.
     "--no-plugins",
   }
   anchors := configloader.Anchors(location, resolutionRoot)

@@ -1142,9 +1142,12 @@ export function evaluateConfigWithTtsx(
           compilerOptions: {
             // `.mjs` and `.js` configs reach this loader because Node
             // cannot `require()` ESM synchronously, and the compiler admits
-            // them only with `allowJs`.
+            // them only with `allowJs`. The checks are those of the native
+            // host (configloader.LenientChecks): a type error stops the run,
+            // while an untyped parameter passes.
             allowImportingTsExtensions: true,
             allowJs: true,
+            checkJs: false,
             // The config is a Node module, so Node's rule decides its format:
             // the nearest `package.json` `type` above it. Hardcoding one answer
             // ran every ambiguous `.ts` config as ESM and broke `__dirname` in
@@ -1154,14 +1157,12 @@ export function evaluateConfigWithTtsx(
             module: configModuleOption(configPath),
             moduleResolution: "bundler",
             jsx: "preserve",
-            // The loader reads data out of a config and does not judge its
-            // types. No choice of checks accepts every config, and a syntax
-            // error is still refused (configloader/project.go).
-            noCheck: true,
+            noImplicitAny: false,
             outDir: path.join(tempDir, "out").replace(/\\/g, "/"),
             rewriteRelativeImportExtensions: true,
             rootDir: path.parse(tempDir).root.replace(/\\/g, "/"),
             skipLibCheck: true,
+            strict: false,
             target: "ES2022",
             // TypeScript 7 includes no ambient type package unless `types` asks
             // for it, and this Program extends nothing, so without the wildcard
@@ -1185,10 +1186,10 @@ export function evaluateConfigWithTtsx(
 
     const anchors = configToolAnchors(configPath, context);
     const ttsxBinary = resolveTtsxLauncher(anchors, host.env);
-    // The loader only runs the user's lint config to extract its plugin
-    // entries. The transform and check plugins of the host project
+    // The loader only checks and runs the user's lint config to extract its
+    // plugin entries. The transform and check plugins of the host project
     // (`@nestia/core`, `typia`, …) have no part in it, and one that demands
-    // `strict` in the project it sees would refuse the loader's own tsconfig.
+    // `strict` in the project it sees would refuse this lenient tsconfig.
     // The bootstrap is unique to this evaluation and is removed afterward.
     // It has no reusable project generation or persistent-cache lifetime, so
     // its runtime storage stays inside the scratch too. ttsx would otherwise

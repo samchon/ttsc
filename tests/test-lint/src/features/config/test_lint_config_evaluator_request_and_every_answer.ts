@@ -221,20 +221,23 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       assert.doesNotMatch(files["loader.mts"]!, /%CONFIG_/);
       const tsconfig = JSON.parse(files["tsconfig.json"]!);
       const slashed = (file: string) => file.replaceAll("\\", "/");
-      // TestAConfigIsCompiledAsNodeRunsIt holds the native host to the same
+      // TestAConfigIsCompiledAsNodeRunsIt and
+      // TestTheChecksOfAPluginJudgeItsConfigs hold the native host to the same
       // project.
       assert.deepEqual(tsconfig, {
         compilerOptions: {
           allowImportingTsExtensions: true,
           allowJs: true,
+          checkJs: false,
           module,
           moduleResolution: "bundler",
           jsx: "preserve",
-          noCheck: true,
+          noImplicitAny: false,
           outDir: slashed(path.join(directory, "out")),
           rewriteRelativeImportExtensions: true,
           rootDir: slashed(path.parse(directory).root),
           skipLibCheck: true,
+          strict: false,
           target: "ES2022",
           types: ["*"],
         },

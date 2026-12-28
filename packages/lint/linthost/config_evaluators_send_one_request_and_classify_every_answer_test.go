@@ -154,7 +154,10 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
           literal(filepath.Join(directory, "result.json")),
           literal(resolution),
         ),
-        "tsconfig.json": configloader.Project(loader, typed, directory),
+        // The checks are those of v0.41.2: a type error stops the run.
+        "tsconfig.json": configloader.Project(loader, typed, directory, map[string]any{
+          "allowJs": true, "checkJs": false, "noImplicitAny": false, "strict": false,
+        }),
       } {
         if body, err := os.ReadFile(filepath.Join(directory, name)); err != nil || string(body) != want {
           t.Errorf("the typed evaluator is given another %s (%v)", name, err)

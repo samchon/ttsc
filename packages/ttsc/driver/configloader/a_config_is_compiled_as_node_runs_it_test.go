@@ -17,13 +17,14 @@ import (
 // "types".
 //
 //  1. Write packages that agree with the package around them and that differ.
-//  2. Ask for the project of one config for each package and extension.
+//  2. Ask for the project of one config for each package and extension, with two
+//     checks that a plugin chose.
 //  3. Compare the whole project, in which only the format and the config change.
 //
 // @evidence contracts/testing.md#behavioral-verification The text that the compiler reads is decoded and compared as a whole, so an option more is seen as well as one less.
 // @evidence contracts/testing.md#independent-expectations Node's documentation gives each format, and the options are written out.
 // @evidence contracts/testing.md#distinguishing-cases Inner packages change the format in both directions. A folder without a manifest, a broken manifest and the extensions that decide by themselves differ from them in one property.
-// @evidence contracts/testing.md#execution-ownership An in-process Go unit over temporary manifests. TestOnlyTheSyntaxOfAConfigIsJudged compiles the project.
+// @evidence contracts/testing.md#execution-ownership An in-process Go unit over temporary manifests. TestTheChecksOfAPluginJudgeItsConfigs compiles the project.
 func TestAConfigIsCompiledAsNodeRunsIt(t *testing.T) {
   root, folder := t.TempDir(), t.TempDir()
   for name, manifest := range map[string]string{
@@ -49,22 +50,22 @@ func TestAConfigIsCompiledAsNodeRunsIt(t *testing.T) {
   } {
     config := filepath.Join(root, filepath.FromSlash(name))
     var got map[string]any
-    if err := json.Unmarshal([]byte(Project(loader, config, folder)), &got); err != nil {
+    if err := json.Unmarshal([]byte(Project(loader, config, folder, map[string]any{"strict": false, "checkJs": true})), &got); err != nil {
       t.Errorf("%s: %v", name, err)
       continue
     }
     want := map[string]any{
       "compilerOptions": map[string]any{
         "allowImportingTsExtensions":      true,
-        "allowJs":                         true,
+        "checkJs":                         true,
         "jsx":                             "preserve",
         "module":                          module,
         "moduleResolution":                "bundler",
-        "noCheck":                         true,
         "outDir":                          filepath.ToSlash(folder) + "/out",
         "rewriteRelativeImportExtensions": true,
         "rootDir":                         filepath.ToSlash(filepath.VolumeName(folder)) + "/",
         "skipLibCheck":                    true,
+        "strict":                          false,
         "target":                          "ES2022",
         "types":                           []any{"*"},
       },

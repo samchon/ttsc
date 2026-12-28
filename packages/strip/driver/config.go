@@ -40,7 +40,7 @@ var configReader string
 
 // configs evaluates the strip configs of this process. The plugin's hooks have
 // no owner that outlives one Program, and a value lasts longer.
-var configs = &configloader.Loader{Plugin: "strip", Reader: configReader}
+var configs = &configloader.Loader{Plugin: "strip", Reader: configReader, Checks: configloader.LenientChecks()}
 
 // loadStripConfigMap validates the tsconfig plugin entry and loads the strip
 // configuration from either an explicit configFile or an auto-discovered

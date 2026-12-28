@@ -954,7 +954,7 @@ A finding can name a related source location with `ctx.ReportRelated(node, messa
 
 ## Config object and per-file overrides
 
-The TypeScript-side config surface is a plain object. Use `satisfies ITtscLintConfig` for type checking in the editor or in a project that includes the config. The evaluation of a config checks no types:
+The TypeScript-side config surface is a plain object. Use `satisfies ITtscLintConfig` for type checking:
 
 ```ts
 import type { ITtscLintConfig } from "@ttsc/lint";

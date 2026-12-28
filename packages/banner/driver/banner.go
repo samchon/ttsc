@@ -56,7 +56,7 @@ var configReader string
 
 // configs evaluates the banner configs of this process. The plugin's hook has no
 // owner that outlives one Program, and a value lasts longer.
-var configs = &configloader.Loader{Plugin: "banner", Reader: configReader}
+var configs = &configloader.Loader{Plugin: "banner", Reader: configReader, Checks: map[string]any{"strict": true}}
 
 // SourcePreamble resolves the banner text from the plugin config and returns it
 // formatted as JSDoc source for the host to prepend before parsing.

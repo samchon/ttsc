@@ -28,7 +28,7 @@ var program string
 // executable ones. A plugin holds one Loader for its whole process, by pointer.
 //
 // @evidence contracts/common.md#principled-implementation What differs between plugins is given as data, so every plugin runs a config the same way.
-// @evidence contracts/common.md#clear-and-simple-design A name and a reader describe a plugin. Everything else belongs to this package.
+// @evidence contracts/common.md#clear-and-simple-design A name, a reader and the checks describe a plugin. Everything else belongs to this package.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The loader knows no plugin and no shape of a config.
 // @evidence contracts/common.md#meaningful-documentation The comments state the lifetime of a loader and what each field decides.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation A type declaration asks nothing of the system.
@@ -42,6 +42,9 @@ type Loader struct {
   // Reader is the source of a CommonJS module. The function it exports turns
   // what a config exports into the plain value, or throws the reason against it.
   Reader string
+  // Checks holds the compiler options by which a typed config is judged. An
+  // option that it lacks has the default of the compiler.
+  Checks map[string]any
 
   evaluations configevaluations.Store
 }
@@ -188,7 +191,9 @@ func typedCommand(folder, loader, project, config, root string) *exec.Cmd {
 // project, and returns the paths of the loader and of the project.
 //
 // The modules are required before a resolution is observed, so they are no input
-// of the config.
+// of the config. The loader awaits nothing at its top level: its project gets the
+// format of the config, and TS1378 refuses such an await for CommonJS. It is not
+// checked, since a config need not have the types of Node.
 func (l *Loader) writeLoader(outside edge, folder, config string) (loader, project string, err error) {
   specifier, err := importSpecifier(folder, config)
   if err != nil {
@@ -198,7 +203,8 @@ func (l *Loader) writeLoader(outside edge, folder, config string) (loader, proje
   recorder := filepath.Join(folder, "ttsc-resolution-inputs.cjs")
   evaluation := filepath.Join(folder, "ttsc-config-evaluation.cjs")
   reader := filepath.Join(folder, "ttsc-config-reader.cjs")
-  source := fmt.Sprintf(`import { createRequire } from "node:module";
+  source := fmt.Sprintf(`// @ts-nocheck
+import { createRequire } from "node:module";
 
 const load = (file) => createRequire(file)(file);
 load(%s).runConfigLoader(
@@ -218,7 +224,7 @@ load(%s).runConfigLoader(
       return "", "", fmt.Errorf("write config loader: %w", err)
     }
   }
-  if err := outside.writeFile(project, []byte(Project(loader, config, folder)), 0o644); err != nil {
+  if err := outside.writeFile(project, []byte(Project(loader, config, folder, l.Checks)), 0o644); err != nil {
     return "", "", fmt.Errorf("write config loader tsconfig: %w", err)
   }
   return loader, project, nil
