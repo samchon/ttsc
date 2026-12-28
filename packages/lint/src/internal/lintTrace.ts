@@ -20,8 +20,9 @@ let writer:
  * fixed across calls. Events retain actual results and honest call bounds; sink
  * failures never change product bytes/errors or write protocol streams. The
  * coordinator detects missing/corrupt evidence and owns file retention. Each
- * append closes its own descriptor and output is capped at 256 MiB for this
- * writer. This helper does not count delegate calls as process starts.
+ * append closes its own descriptor. An event that would take this writer's
+ * output past `budget` bytes is not written, and the trace says so. This helper
+ * does not count delegate calls as process starts.
  *
  * @evidence contracts/common.md#principled-implementation A process nonce, per-call ordinal and event sequence correlate actual owner observations in the shared private schema without modifying product requests.
  * @evidence contracts/common.md#clear-and-simple-design One private writer owns event encoding, the retained byte budget and closed appends; callers provide actual primitive results.
@@ -30,6 +31,7 @@ let writer:
  */
 export function beginLintTrace(
   root: string | undefined = process.env.TTSC_E2E_TRACE,
+  budget: number = 256 * 1024 * 1024,
 ):
   | {
       record: (event: string, data: Record<string, unknown>) => void;
@@ -68,16 +70,19 @@ export function beginLintTrace(
               data: { ...data, writerRuntime: process.version },
             }) + "\n",
           );
-          if (body.length > 256 * 1024 * 1024 - state.bytes) return;
-          descriptor = fs.openSync(
-            path.join(state.root, `${process.pid}-${state.instance}.jsonl`),
-            "a",
-            0o600,
-          );
-          const written = fs.writeSync(descriptor, body);
-          state.bytes += written;
-          if (written !== body.length)
-            failure = `partial trace write: ${written}/${body.length}`;
+          if (body.length > budget - state.bytes)
+            failure = "writer output budget exceeded";
+          else {
+            descriptor = fs.openSync(
+              path.join(state.root, `${process.pid}-${state.instance}.jsonl`),
+              "a",
+              0o600,
+            );
+            const written = fs.writeSync(descriptor, body);
+            state.bytes += written;
+            if (written !== body.length)
+              failure = `partial trace write: ${written}/${body.length}`;
+          }
         } catch (error) {
           failure = error instanceof Error ? error.message : String(error);
           // Missing or partial observation is an integrity failure for the
