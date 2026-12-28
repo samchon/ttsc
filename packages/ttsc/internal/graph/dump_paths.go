@@ -9,6 +9,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // dumpPathMapper owns the dump path vocabulary for one dump. Every
@@ -16,10 +17,10 @@ import (
 // reject both an unportable filesystem root and a non-injective projection
 // before any JSON is written.
 type dumpPathMapper struct {
-  rawProject    string
-  project       string
-  caseSensitive bool
-  canonicalize  func(string) string
+  rawProject   string
+  project      string
+  policy       shimtspath.CaseSensitivity
+  canonicalize func(string) string
 
   rawToWire      map[string]string
   physicalToWire map[string]string
@@ -28,16 +29,16 @@ type dumpPathMapper struct {
 }
 
 func newDumpPathMapper(project string, caseSensitive ...bool) *dumpPathMapper {
-  sensitive := true
-  if len(caseSensitive) != 0 {
-    sensitive = caseSensitive[0]
+  policy := shimtspath.CaseSensitive
+  if len(caseSensitive) != 0 && !caseSensitive[0] {
+    policy = shimtspath.CaseInsensitive
   }
   raw := shimtspath.NormalizePath(shimtspath.NormalizeSlashes(project))
   normalized := canonicalDumpPath(raw)
   mapper := &dumpPathMapper{
     rawProject:     raw,
     project:        normalized,
-    caseSensitive:  sensitive,
+    policy:         policy,
     canonicalize:   canonicalDumpPath,
     rawToWire:      map[string]string{},
     physicalToWire: map[string]string{},
@@ -193,17 +194,13 @@ func (m *dumpPathMapper) mapPath(file string) string {
     // m.rawProject is rooted whenever m.project is: canonicalDumpPath keeps an unrooted spelling unrooted, and mapPath returned above for an unrooted m.project.
     rawPhysical = shimtspath.GetNormalizedAbsolutePath(rawPhysical, shimtspath.RootedDirectoryPathFromAbsolute(m.rawProject))
   }
-  rawKey := m.pathKey(rawPhysical)
+  rawKey := pathidentity.CompilerKey(rawPhysical, m.policy)
   if wire, ok := m.rawToWire[rawKey]; ok {
     return wire
   }
   physical := m.canonicalize(rawPhysical)
-  caseSensitivity := shimtspath.CaseInsensitive
-  if m.caseSensitive {
-    caseSensitivity = shimtspath.CaseSensitive
-  }
-  wire := shimtspath.RelativePathFromDirectoryWith(caseSensitivity, m.project, physical)
-  if !dumpPathRootsEqual(m.project, physical, m.caseSensitive) || shimtspath.GetRootLength(wire) != 0 {
+  wire := shimtspath.RelativePathFromDirectoryWith(m.policy, m.project, physical)
+  if !dumpPathRootsEqual(m.project, physical, m.policy == shimtspath.CaseSensitive) || shimtspath.GetRootLength(wire) != 0 {
     m.fail(fmt.Errorf(
       "ttscgraph: source path %q cannot be represented relative to project %q because they are on different filesystem roots",
       rawPhysical,
@@ -221,20 +218,13 @@ func wireText(path string) string {
   return rewriteText(path, func(run string) string { return run }, quoteInvalidByte)
 }
 
-func (m *dumpPathMapper) pathKey(path string) string {
-  if !m.caseSensitive {
-    return strings.ToLower(path)
-  }
-  return path
-}
-
 // claim records both directions of the projection. The reverse map is the
 // injectivity gate: two distinct compiler sources may never acquire one wire
 // identity, even if a future coordinate rule is added incorrectly.
 func (m *dumpPathMapper) claim(physical, wire string) string {
   key := physical
-  if !m.caseSensitive && !strings.HasPrefix(physical, "bundled:///") {
-    key = strings.ToLower(key)
+  if !strings.HasPrefix(physical, "bundled:///") {
+    key = pathidentity.CompilerKey(physical, m.policy)
   }
   // Spellings that differ in case are one file here, so the first one names it.
   if previous, ok := m.physicalToWire[key]; ok {
