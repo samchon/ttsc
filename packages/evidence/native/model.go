@@ -398,7 +398,7 @@ type artifactInventory struct {
   // about is the rule's own business — this records only that they belong to
   // one identity. The graph scanner uses the association transiently to bind a
   // physical JSDoc declaration to semantic claim-host identities, then releases
-  // it; callers with no such use leave it nil.
+  // it.
   UnitNodes map[string][]*shimast.Node
   // UnitContent maps a unit ID to the nodes whose text is that identity's
   // content, and is a subset of UnitNodes.
@@ -410,7 +410,8 @@ type artifactInventory struct {
   // are declared, and their text is not this identity's content. Answering the
   // second question with the first makes one declarator's edit move another
   // declarator's fingerprint. Each declaration site states which of its nodes
-  // is which; nothing here is derived from spans.
+  // is which; nothing here is derived from spans. A caller that derives no
+  // digest leaves it nil.
   UnitContent map[string][]*shimast.Node
   // SemanticHash is the precomputed SHA-256 digest of this inventory's
   // evaluation-relevant surface (units, declarations, reviews, problems,
@@ -432,7 +433,7 @@ func (inventory *artifactInventory) recordUnitNode(id string, node *shimast.Node
 // agreeing.
 func (inventory *artifactInventory) recordUnitContent(id string, node *shimast.Node) {
   inventory.recordUnitNode(id, node)
-  if inventory.UnitNodes == nil || inventory.UnitContent == nil {
+  if inventory.UnitContent == nil {
     return
   }
   inventory.UnitContent[id] = append(inventory.UnitContent[id], node)

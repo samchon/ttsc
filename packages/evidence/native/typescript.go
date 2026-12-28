@@ -1978,12 +1978,16 @@ func declarationName(node *shimast.Node) string {
   }
 }
 
+// bindingIdentifierNodes returns the names that a declaration binds.
+//
+// A hole of an array pattern has no name. A name that the source lacks, as in
+// `const { a: } = value`, is an identifier without text.
 func bindingIdentifierNodes(node *shimast.Node) []*shimast.Node {
-  if node == nil {
-    return nil
-  }
   if declarationName(node) != "" {
     return []*shimast.Node{node}
+  }
+  if node == nil || !shimast.IsBindingPattern(node) {
+    return nil
   }
   pattern := node.AsBindingPattern()
   nodes := []*shimast.Node{}

@@ -304,7 +304,9 @@ func typeScriptUnitDigest(
 //
 // Two spans can overlap. A statement and the arrow function that opens it
 // report the same comments, and only the function counts one behind the
-// previous statement on its line.
+// previous statement on its line. No span crosses the end, in a broken source
+// either: a node ends with a token, and the parser gives no node a comment that
+// ends behind it.
 func withoutSpans(content string, start int, end int, spans []sourceSpan) string {
   first := sort.Search(len(spans), func(index int) bool { return spans[index].pos >= start })
   builder := strings.Builder{}
