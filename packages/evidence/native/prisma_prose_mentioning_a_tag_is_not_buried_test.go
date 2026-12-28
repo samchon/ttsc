@@ -8,7 +8,8 @@ import (
  * Verifies prose that merely mentions the tag is not mistaken for a buried
  * citation.
  *
- * The negative twin of the case above, and the reason its detection strips only
+ * The negative twin of TestPrismaReportsACitationBuriedBehindASlash, and the
+ * reason its detection strips only
  * *leading* slashes. A comment explaining the convention, or a sentence with a
  * tag name in the middle of it, is ordinary documentation — reporting it would
  * teach an author to stop reading these diagnostics, which costs more than the

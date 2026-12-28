@@ -9,7 +9,8 @@ import (
  * Verifies the accessor's obligation is real rather than absent.
  *
  * An operation that materializes no unit at all would also be silent when
- * nobody cites it, which is indistinguishable from the fix above and is the
+ * nobody cites it, which is indistinguishable from
+ * TestGraphResolvesAFunctionMergedAccessorToOneUnit and is the
  * failure mode this product exists to prevent. Removing the citation must
  * therefore leave exactly one missing acknowledgement, named for the accessor.
  *

@@ -8,7 +8,7 @@ import (
 /**
  * Verifies a resolvable TypeScript root that selects nothing stays silent.
  *
- * This is the negative twin of the two cases above, and it guards the property
+ * This is the negative twin of the unresolvable roots, and it guards the property
  * the repair could most easily overrun. A root that exists and simply admits no
  * Program source is an empty population, not a broken one: the claim
  * deactivates and owes no message. Reporting here would turn every staged or

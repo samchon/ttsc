@@ -7,7 +7,7 @@ import (
 /**
  * Verifies which sources are classified as remote.
  *
- * The loader's own case above cannot isolate this, so the classifier is pinned
+ * The cases of the loader cannot isolate this, so the classifier is pinned
  * directly. Scheme matching is case-insensitive because a configuration is
  * hand-written, and a path merely containing the text is local — the graph's
  * own configuration decoder already refuses anything ambiguous, so this only

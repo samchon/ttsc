@@ -19,17 +19,10 @@ import (
  * 3. Resolve a new snapshot whose nested directories were never saved.
  * 4. Replace that snapshot and require the missing exported name diagnostic.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check through the file-link fixture exercises this case. Verifies Windows 8.3 project roots retain snapshots after path deletion.
- *
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check through the file-link fixture resolves a citation under an 8.3 project root while the target exists, after its file and its folder are deleted, and for a snapshot whose folders were never saved. The last snapshot must report the missing export.
  * @evidence contracts/testing.md#independent-expectations The retained snapshot exports value through a real distinct DOS alias even after file and parent deletion; replacing it with renamed must yield the literal missing value export diagnostic.
- *
  * @evidence contracts/testing.md#distinguishing-cases Select a barrel and its snapshot through an actual DOS project-root alias. Delete the saved target and its parent while retaining the snapshot. Resolve a new snapshot whose nested directories were never saved. Replace that snapshot and require the missing exported name diagnostic.
- *
- * @evidence contracts/testing.md#execution-ownership TestFileLinksKeepUnsavedShortPaths is a Windows-only Go unit entry of package evidence, run by go test on a Windows host. It creates real NTFS directory junctions through linkWindowsPopulationDirectory and drives the rule in-process; it starts no ttsc check, lint sidecar or installed consumer.
- *
- *
- *
- *
+ * @evidence contracts/testing.md#execution-ownership TestFileLinksKeepUnsavedShortPaths is a Windows-only Go unit entry of package evidence, run by go test on a Windows host. It asks GetShortPathName for the 8.3 alias of its own temporary folder and drives the rule in-process; it starts no ttsc check, lint sidecar or installed consumer.
  */
 func TestFileLinksKeepUnsavedShortPaths(t *testing.T) {
   fixture := newLinkableFileFixture(t, map[string]string{

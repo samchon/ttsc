@@ -7,7 +7,8 @@ import (
 /**
  * Verifies an asterisk in ordinary prose is not mistaken for a buried citation.
  *
- * The negative twin of the case above, and the reason the detector strips only
+ * The negative twin of TestPrismaReportsACitationBuriedBehindASlash, and the
+ * reason the detector strips only
  * *leading* punctuation. A bulleted doc comment is ordinary documentation, and
  * reporting it would teach an author to stop reading these diagnostics — which
  * costs more than the case being caught.

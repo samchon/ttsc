@@ -8,8 +8,8 @@ import (
  * Verifies a document behind a link is named through the root the author
  * declared.
  *
- * The negative twin of the case above, and the property that decides how the
- * link is followed rather than whether. Walking the target and reporting its own
+ * The negative twin of TestALinkedMarkdownRootMaterializesItsDocuments. It
+ * decides how the link is followed rather than whether. Walking the target and reporting its own
  * path would name a directory that appears nowhere in the configuration and
  * would move every citation target with it, which is the coupling a declared
  * root exists to remove.

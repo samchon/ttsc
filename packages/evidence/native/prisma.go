@@ -530,7 +530,7 @@ func prismaInventoriesByDisplay(
 // symbol or the problem's symbol is `*` (the reference materializers in
 // `graph.go`), so a set that failed to parse would look
 // problem-free to a reference selecting only columns or relations — which then
-// reports that its globs "materialized no selected evidence units", sending the
+// reports that it "found no selected evidence units", sending the
 // author to widen a selector when the schema is what could not be read. A
 // failure that belongs to the whole set belongs to every selector over it.
 func failPrismaSet(

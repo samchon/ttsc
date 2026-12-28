@@ -7,8 +7,8 @@ import (
 /**
  * Verifies a tag inside an HTML comment is untouched.
  *
- * Every case above asserts that something new is said, and a reporter that said
- * it about every tag would satisfy them all while making the rule unusable. A
+ * The cases of a prose tag assert that something is said, and a reporter that
+ * said it about every tag would satisfy them all while making the rule unusable. A
  * comment spanning several lines is the shape that fails first if the scan
  * forgets it is still inside one, and it is the only citation here, so the
  * assertion also proves the tag was read rather than merely unreported.

@@ -7,8 +7,8 @@ import (
 /**
  * Verifies a tag the parser does attach is not reported.
  *
- * Every case above asserts that something new is said, and a reporter that says
- * it about every tag would satisfy all of them while making the rule unusable.
+ * The cases of an unread tag assert that something is said, and a reporter that
+ * says it about every tag would satisfy all of them while making the rule unusable.
  * This is the population the repair must leave silent, and it is the ordinary
  * one: a block above a declaration, which is where citations are written.
  *
