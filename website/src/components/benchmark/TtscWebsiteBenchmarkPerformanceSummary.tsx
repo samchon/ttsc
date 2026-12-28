@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 import type { ITtscWebsiteBenchmark } from "../../structures/ITtscWebsiteBenchmark";
 import TtscWebsiteBenchmarkFormat from "./TtscWebsiteBenchmarkFormat";
+import useTtscWebsiteBenchmarkPerformanceData from "./useTtscWebsiteBenchmarkPerformanceData";
 
 const {
   findMeasurement,
@@ -15,7 +14,6 @@ const {
 
 type BenchmarkOp = ITtscWebsiteBenchmark.Operation;
 type BenchmarkProject = ITtscWebsiteBenchmark.Project;
-type BenchmarkReport = ITtscWebsiteBenchmark.Report;
 type BenchmarkThreading = ITtscWebsiteBenchmark.Threading;
 
 // ---------------------------------------------------------------------------
@@ -324,27 +322,7 @@ function Notice({ children }: { children: React.ReactNode }) {
 }
 
 export default function TtscWebsiteBenchmarkPerformanceSummary() {
-  const [report, setReport] = useState<BenchmarkReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/benchmark/performance.json")
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<BenchmarkReport>;
-      })
-      .then((data) => {
-        if (!cancelled) setReport(data);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { report, error } = useTtscWebsiteBenchmarkPerformanceData();
 
   if (error)
     return (

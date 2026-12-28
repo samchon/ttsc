@@ -1,41 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import type { ITtscWebsiteBenchmarkGraph } from "../../../structures/ITtscWebsiteBenchmarkGraph";
+import createTtscWebsiteBenchmarkLoader from "../createTtscWebsiteBenchmarkLoader";
+import useTtscWebsiteBenchmarkResource from "../useTtscWebsiteBenchmarkResource";
 import TtscWebsiteBenchmarkGraphData from "./TtscWebsiteBenchmarkGraphData";
 
-type GraphReport = ITtscWebsiteBenchmarkGraph.Report;
+const loadReport =
+  createTtscWebsiteBenchmarkLoader<ITtscWebsiteBenchmarkGraph.Report>(
+    "/benchmark/graph.json",
+  );
 
-let graphReportPromise: Promise<GraphReport> | null = null;
-
-function loadGraphReport(): Promise<GraphReport> {
-  graphReportPromise ??= fetch("/benchmark/graph.json").then((res) => {
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json() as Promise<GraphReport>;
-  });
-  return graphReportPromise;
-}
-
+/** Reads the published report of the graph benchmark, grouped by its prompts. */
 export default function useTtscWebsiteBenchmarkGraphData() {
-  const [report, setReport] = useState<GraphReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    loadGraphReport()
-      .then((data) => {
-        if (!cancelled) setReport(data);
-      })
-      .catch((err: unknown) => {
-        graphReportPromise = null;
-        if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { data: report, error } = useTtscWebsiteBenchmarkResource(loadReport);
 
   const modes = useMemo(() => {
     if (!report) return [];

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { ITtscWebsiteBenchmark } from "../../structures/ITtscWebsiteBenchmark";
 import TtscWebsiteBenchmarkFormat from "./TtscWebsiteBenchmarkFormat";
 import TtscWebsiteBenchmarkHostPanel from "./TtscWebsiteBenchmarkHostPanel";
+import useTtscWebsiteBenchmarkPerformanceData from "./useTtscWebsiteBenchmarkPerformanceData";
 
 const {
   findMeasurement,
@@ -39,32 +40,12 @@ const panelHeaderClass =
   "flex flex-wrap items-end justify-between gap-2 border-b border-[#c7dff4] bg-[#f2f8fe] px-4 py-3";
 
 export default function TtscWebsiteBenchmarkDashboard() {
-  const [report, setReport] = useState<BenchmarkReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { report, error } = useTtscWebsiteBenchmarkPerformanceData();
   const [activeTab, setActiveTab] = useState<BenchmarkTab>(() =>
     typeof window === "undefined"
       ? "summary"
       : tabFromHash(window.location.hash),
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/benchmark/performance.json")
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<BenchmarkReport>;
-      })
-      .then((data) => {
-        if (!cancelled) setReport(data);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     const onHashChange = () => setActiveTab(tabFromHash(window.location.hash));
