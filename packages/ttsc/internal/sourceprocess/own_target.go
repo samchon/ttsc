@@ -8,6 +8,8 @@ import (
   "os"
   "path/filepath"
   "syscall"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
 )
 
 // startedTarget binds admission to the original suspended process. The inner
@@ -161,11 +163,10 @@ func publishTarget(dir string, target *suspendedTarget) error {
     return err
   }
   data, _ := json.Marshal(startedTarget{Version: 1, Pid: uint32(target.pid), Created: created})
-  pending := filepath.Join(dir, "started.pending")
-  if err := os.WriteFile(pending, data, 0600); err != nil {
+  return atomicfile.Replace(filepath.Join(dir, "started.pending"), filepath.Join(dir, "started.json"), func(file *os.File) error {
+    _, err := file.Write(data)
     return err
-  }
-  return os.Rename(pending, filepath.Join(dir, "started.json"))
+  })
 }
 
 // runTarget resumes the target once and joins it.
