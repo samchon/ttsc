@@ -29,7 +29,7 @@ type respelledSources struct {
 }
 
 func newRespelledSources(p *program) *respelledSources {
-  project, _ := rootedDirectory(p.cwd)
+  project := shimtspath.RootedDirectoryPathFromAbsolute(p.cwd)
   return &respelledSources{program: p, names: shimcompiler.NewStoredNames(p.sourceDisk(), project)}
 }
 

@@ -4,7 +4,6 @@ import (
   "crypto/sha256"
   "encoding/binary"
   "encoding/hex"
-  "fmt"
   "path/filepath"
   "strconv"
 
@@ -54,13 +53,6 @@ func (fs *argumentObservationFS) ReadFile(path shimtspath.RootedFilePath) (strin
 // Maps, parser data and input names belong to this call's result, with no handle
 // or historical cache. Cost follows argument, path and response-file bytes.
 func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd string) (*compilerArguments, error) {
-  if !filepath.IsAbs(cwd) {
-    absolute, err := filepath.Abs(cwd)
-    if err != nil {
-      return nil, err
-    }
-    cwd = absolute
-  }
   if args == nil {
     inherited, err := decodeTsgoArgs("")
     if err != nil {
@@ -78,10 +70,7 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
       directory = filepath.Join(cwd, directory)
     }
   }
-  rooted, ok := rootedDirectory(directory)
-  if !ok {
-    return nil, fmt.Errorf("loadProgram: tsgo args cwd is not absolute: %s", directory)
-  }
+  rooted := shimtspath.RootedDirectoryPathFromAbsolute(directory)
   observer := &argumentObservationFS{inputObservationFS: newInputObservationFS(fs), seen: map[string]struct{}{}}
   if len(args) != 0 {
     observer.record(string(rooted))

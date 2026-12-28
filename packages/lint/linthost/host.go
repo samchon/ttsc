@@ -9,7 +9,6 @@ package linthost
 
 import (
   "context"
-  "errors"
   "fmt"
   "os"
   "path/filepath"
@@ -206,7 +205,8 @@ type loadProgramOptions struct {
   process *lintProcess
 }
 
-// loadProgram parses the given tsconfig and builds a Program. When
+// loadProgram parses the given tsconfig and builds a Program for the absolute
+// directory cwd. It returns no Program together with diagnostics or an error. When
 // needsRuleChecker is set, it also creates a standalone checker for lint rules.
 // Mirrors the canonical bootstrap pattern documented in
 // website/src/content/docs/development/concepts/tsgo.mdx. Launcher argv keeps its
@@ -215,13 +215,6 @@ type loadProgramOptions struct {
 // before the program is created so `--noEmit` and friends behave like
 // they do in `ttsc check`.
 func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error) {
-  if !filepath.IsAbs(cwd) {
-    abs, err := filepath.Abs(cwd)
-    if err != nil {
-      return nil, nil, fmt.Errorf("loadProgram: cwd: %w", err)
-    }
-    cwd = abs
-  }
   resolved := tsconfigPath
   if !filepath.IsAbs(resolved) {
     resolved = filepath.Join(cwd, resolved)
@@ -230,10 +223,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if base == nil {
     base = osvfs.FS()
   }
-  cwdDir, ok := rootedDirectory(cwd)
-  if !ok {
-    return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
-  }
+  cwdDir := shimtspath.RootedDirectoryPathFromAbsolute(cwd)
   // A one-shot check never updates its Program.
   disk := base
   var recorder *shimcompiler.MissedLookupRecorder
@@ -246,10 +236,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if err != nil {
     return nil, nil, err
   }
-  configFile, ok := shimtspath.TryRootedFilePathFromAbsolute(resolved)
-  if !ok {
-    return nil, nil, fmt.Errorf("loadProgram: tsconfig path is not absolute: %s", resolved)
-  }
+  configFile := shimtspath.RootedFilePathFromAbsolute(resolved)
 
   var observer *inputObservationFS
   var reader *projectInputReader
@@ -295,12 +282,10 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     // The config cannot be read, and the diagnostics say so.
     return nil, parseDiags, nil
   }
+  // They include the errors of the parsed command line.
   parseDiags = append(parseDiags, parsed.GetConfigFileParsingDiagnostics()...)
   if len(parseDiags) > 0 {
     return nil, parseDiags, nil
-  }
-  if len(parsed.Errors) > 0 {
-    return nil, parsed.Errors, nil
   }
   parsed, semanticDiags, err := parseSemanticConfig(parsed, options.semanticConfigPath, commandLine, configFS)
   if err != nil {
@@ -369,9 +354,6 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if constructionErr != nil {
     return nil, nil, constructionErr
   }
-  if tsProgram == nil {
-    return nil, nil, errors.New("compiler.NewProgram returned nil")
-  }
   var missed shimcompiler.MissedMembers
   if recorder != nil {
     answers := recorder.Settle()
@@ -437,12 +419,9 @@ func parseSemanticConfig(wrapper *tsoptions.ParsedCommandLine, semanticConfigPat
   if !filepath.IsAbs(configured) {
     return nil, nil, fmt.Errorf("linthost: semantic config path must be absolute: %s", configured)
   }
-  semanticConfig, ok := shimtspath.TryRootedFilePathFromAbsolute(configured)
-  if !ok {
-    return nil, nil, fmt.Errorf("linthost: semantic config path cannot be rooted: %s", configured)
-  }
+  semanticConfig := shimtspath.RootedFilePathFromAbsolute(configured)
   wrapperConfig := wrapper.CompilerOptions().ConfigFilePath
-  if wrapperConfig != "" && shimtspath.CompareFilePaths(vfs.CaseSensitivityOf(fs), wrapperConfig, semanticConfig) == 0 {
+  if shimtspath.CompareFilePaths(vfs.CaseSensitivityOf(fs), wrapperConfig, semanticConfig) == 0 {
     return wrapper, nil, nil
   }
   parsed, diagnostics := tsoptions.GetParsedCommandLineOfConfigFile(
@@ -458,9 +437,6 @@ func parseSemanticConfig(wrapper *tsoptions.ParsedCommandLine, semanticConfigPat
   diagnostics = append(diagnostics, parsed.GetConfigFileParsingDiagnostics()...)
   if len(diagnostics) > 0 {
     return nil, diagnostics, nil
-  }
-  if len(parsed.Errors) > 0 {
-    return nil, parsed.Errors, nil
   }
   return parsed, nil, nil
 }
@@ -589,9 +565,6 @@ func resolveProjectPathAncestor(target string) (string, bool) {
 // results, when the program carries them, stand as in runDocumentLintCycle,
 // which evaluates the same population.
 func (p *program) runProjectCycle(engine *Engine) *projectCycle {
-  if p == nil || engine == nil {
-    return nil
-  }
   if p.projectCycle == nil {
     p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, p.userSourceFiles(), p.projectResults))
   }
@@ -613,9 +586,6 @@ func (p *program) runLintCycle(engine *Engine) []*Finding {
 // results, when the program carries them, stand until a source, config, or
 // declared input they read has moved.
 func (p *program) runDocumentLintCycle(engine *Engine, target string) []*Finding {
-  if p == nil || engine == nil {
-    return nil
-  }
   files := p.userSourceFiles()
   if p.projectCycle == nil {
     p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, files, p.projectResults))
@@ -634,38 +604,21 @@ func (p *program) runDocumentLintCycle(engine *Engine, target string) []*Finding
 
 // excludeSourceFiles returns files without the pointers in drop.
 func excludeSourceFiles(files, drop []*shimast.SourceFile) []*shimast.SourceFile {
-  if len(drop) == 0 {
-    return files
-  }
-  skip := make(map[*shimast.SourceFile]struct{}, len(drop))
-  for _, file := range drop {
-    skip[file] = struct{}{}
-  }
   out := make([]*shimast.SourceFile, 0, len(files))
   for _, file := range files {
-    if file == nil {
-      continue
+    // A document has one file, or one for each of its linked names.
+    if !slices.Contains(drop, file) {
+      out = append(out, file)
     }
-    if _, omitted := skip[file]; omitted {
-      continue
-    }
-    out = append(out, file)
   }
   return out
 }
 
 // runLimitedFileRules runs only the cache scopes in `only`. The file cache is
 // left unused: a partial walk must not replace a document's full entry, and
-// rules with no cache scope run on every request.
+// rules with no cache scope run on every request. The project cycle has run.
 func (p *program) runLimitedFileRules(engine *Engine, files []*shimast.SourceFile, only ruleScopes) []*Finding {
-  if p == nil || engine == nil || len(files) == 0 || only == 0 {
-    return nil
-  }
-  var results publicrule.ProjectResultReader
-  if p.projectCycle != nil {
-    results = p.projectCycle.results
-  }
-  lint := p.packageLint(engine, files, p.cwd, results, nil, allFilesAffected())
+  lint := p.packageLint(engine, files, p.cwd, p.projectCycle.results, nil, allFilesAffected())
   lint.only = only
   return lintPackages([]*packageLint{lint}, lintWorkers())[0]
 }
@@ -678,9 +631,6 @@ func (p *program) matchingSourceFiles(files []*shimast.SourceFile, target string
   want := canonicalProjectPath("", realProjectPath(absoluteProjectPath(p.cwd, target)))
   var matched []*shimast.SourceFile
   for _, file := range files {
-    if file == nil {
-      continue
-    }
     name := string(file.FileName())
     if bundled.IsBundled(name) {
       continue
@@ -714,9 +664,6 @@ func (p *program) runWriteScopedCycle(engine *Engine) []*Finding {
 // An update of the Program between two cascade passes drops its cycle, so fixes
 // never reuse a project result from the preceding document state.
 func (p *program) runDocumentWriteScopedCycle(engine *Engine, target *shimast.SourceFile) []*Finding {
-  if p == nil || engine == nil || target == nil {
-    return nil
-  }
   if p.projectCycle == nil {
     p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, p.projectSourceFiles(), p.projectResults))
   }
@@ -733,9 +680,6 @@ func (p *program) runDocumentWriteScopedCycle(engine *Engine, target *shimast.So
 // mix lint and write scopes while retaining it; a new resident request resets
 // the memo before selecting its scope over the reused Program.
 func (p *program) runCycleOver(engine *Engine, files []*shimast.SourceFile) []*Finding {
-  if p == nil || engine == nil {
-    return nil
-  }
   run := p.consumerRun(engine, files)
   p.runPackages([]*packageRun{run})
   return run.findings
@@ -922,41 +866,16 @@ func (p *program) checkerForFile(file *shimast.SourceFile) (*shimchecker.Checker
 // unknownRules returns the deduplicated, sorted union of consumer and
 // in-process sibling workspace unknown rule names for the latest lint cycle.
 func (p *program) unknownRules(engine *Engine) []string {
-  consumer := engine.UnknownRules()
-  if p == nil || len(p.workspaceUnknownRules) == 0 {
-    return consumer
-  }
-  if len(consumer) == 0 {
-    return p.workspaceUnknownRules
-  }
-  seen := make(map[string]struct{}, len(consumer)+len(p.workspaceUnknownRules))
-  out := make([]string, 0, len(consumer)+len(p.workspaceUnknownRules))
-  for _, name := range consumer {
-    if _, dup := seen[name]; dup {
-      continue
-    }
-    seen[name] = struct{}{}
-    out = append(out, name)
-  }
-  for _, name := range p.workspaceUnknownRules {
-    if _, dup := seen[name]; dup {
-      continue
-    }
-    seen[name] = struct{}{}
-    out = append(out, name)
-  }
-  slices.Sort(out)
-  return out
+  names := append(engine.UnknownRules(), p.workspaceUnknownRules...)
+  slices.Sort(names)
+  return slices.Compact(names)
 }
 
 // close drops the standalone lint checker and stops the project's
-// content-mapper processes. Safe to call on a nil receiver and idempotent after
-// the first call. A mapper that fails to stop has already been killed, and no
-// lint result depends on its exit, so the close error is not reported.
+// content-mapper processes. It is idempotent after the first call. A mapper that
+// fails to stop has already been killed, and no lint result depends on its exit,
+// so the close error is not reported.
 func (p *program) close() {
-  if p == nil {
-    return
-  }
   p.checker = nil
   p.physicalPaths = nil
   p.editorBindings = editorBindings{}
@@ -998,9 +917,6 @@ func (p *program) sourceFileByPath(absPath string) *shimast.SourceFile {
 // of a different package installation. Check before normalizing notifications
 // to the tree's name or treating an input as external (samchon/ttsc#3077).
 func (p *program) indexedSource(absPath string) (file *shimast.SourceFile, redirected bool) {
-  if p == nil || p.tsProgram == nil {
-    return nil, false
-  }
   name, ok := shimtspath.TryRootedFilePathFromAbsolute(absPath)
   if !ok {
     return nil, false
@@ -1048,13 +964,11 @@ func (b *sourceBatch) capture(file *shimast.SourceFile) batchReading {
 
 // decidesResolution reports whether the Program resolved modules or took its
 // options from the content of the file at path, including package manifests,
-// referenced configs, their bases and nested response files. Any source
+// referenced configs, their bases and nested response files. The path is
+// absolute, as the hosts resolve every one they are told of. Any source
 // name can link to one of those files (#3450).
 func (p *program) decidesResolution(path string) bool {
-  name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
-  if !ok {
-    return strings.EqualFold(filepath.Base(path), "package.json")
-  }
+  name := shimtspath.RootedFilePathFromAbsolute(path)
   return p.manifestAliases.IsResolutionInput(p.tsProgram, p.parsed, p.sourceDisk(), name)
 }
 
@@ -1196,15 +1110,10 @@ func (p *program) compilerHostFS() vfs.FS {
 func replacedSources(before, after []*shimast.SourceFile) int {
   previous := make(map[string]*shimast.SourceFile, len(before))
   for _, file := range before {
-    if file != nil {
-      previous[string(file.FileName())] = file
-    }
+    previous[string(file.FileName())] = file
   }
   parsed := 0
   for _, file := range after {
-    if file == nil {
-      continue
-    }
     if previous[string(file.FileName())] != file {
       parsed++
     }
@@ -1215,21 +1124,18 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 // applyChange incrementally updates the resident Program for one changed file:
 // tsgo re-parses only that file and reuses every other file's AST, and the
 // standalone lint checker is dropped, for ruleChecker to build again. File
-// checker leases always come from the current Program. The caller has already
-// confirmed absPath is a known source file; a config edit or a new/removed file
-// is handled by a full reload upstream, not here. tsgo returns a rebuilt Program
-// when the edit reshaped the import graph, and that rebuilt Program is still
-// correct, but callers use the reused flag to distinguish incremental updates
-// from full Program reconstruction in product telemetry.
-// It returns false, leaving the Program unchanged, when absPath has no rooted
-// file name. A file whose disk text, read once more, equals the parsed text
+// checker leases always come from the current Program. absPath is absolute and
+// names a source, or in an editor any document whose text a command lends. A
+// config edit or a new/removed file is handled by a full reload upstream, not
+// here. tsgo returns a rebuilt Program when the edit reshaped the import graph,
+// and that rebuilt Program is still correct, but callers use the reused flag to
+// distinguish incremental updates from full Program reconstruction in product
+// telemetry.
+// A file whose disk text, read once more, equals the parsed text
 // keeps the generation and returns true. One that was gone when the Program's
 // imports were resolved, and is back, gets a new Program whatever its text is,
 // since an update would keep those imports (samchon/ttsc#2884).
 func (p *program) applyChange(absPath string) bool {
-  if p == nil || p.tsProgram == nil {
-    return false
-  }
   file := p.findSourceFile(absPath)
   if p.physicalPaths != nil {
     names := []string{absoluteProjectPath(p.cwd, absPath)}
@@ -1240,11 +1146,12 @@ func (p *program) applyChange(absPath string) bool {
   }
   disk := p.sourceDisk()
   if file == nil {
-    cwd, ok := rootedDirectory(p.cwd)
-    if !ok || absPath == "" {
-      return false
+    // The compiler updates a file it holds. One it has only looked for can
+    // resolve an import now, and one it never asked for moves nothing.
+    if !p.changedEditorDocument(absPath) {
+      return true
     }
-    return p.applySource(shimtspath.ToRootedFilePath(absPath, cwd), disk, false)
+    return p.applySource(shimtspath.RootedFilePathFromAbsolute(absPath), disk, true)
   }
   if p.missed.Has(disk, file.PathKey()) {
     return p.applySource(file.FileName(), disk, true)
@@ -1323,17 +1230,6 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
   return reused
 }
 
-// rootedDirectory gives an absolute native directory the compiler's rooted
-// identity. A relative directory has no such identity, so it reports false
-// instead of resolving against an implicit working directory.
-func rootedDirectory(absolute string) (shimtspath.RootedDirectoryPath, bool) {
-  path, ok := shimtspath.TryRootedPathFromAbsolute(absolute)
-  if !ok {
-    return "", false
-  }
-  return shimtspath.RootedDirectoryPathFromPath(path), true
-}
-
 // userSourceFiles returns the source files the lint engine reads for one cycle:
 // the tsconfig-selected TS/JS roots plus every TypeScript source the Program
 // pulled in through an import.
@@ -1362,7 +1258,7 @@ func (p *program) userSourceFiles() []*shimast.SourceFile {
   roots := p.projectSourceFileNames()
   out := make([]*shimast.SourceFile, 0)
   for _, file := range p.tsProgram.SourceFiles() {
-    if file != nil && (p.selectedByProject(roots, string(file.FileName())) || isImportedLintSourceFile(file)) {
+    if p.selectedByProject(roots, string(file.FileName())) || isImportedLintSourceFile(file) {
       out = append(out, file)
     }
   }
@@ -1389,7 +1285,7 @@ func (p *program) prepareWorkspacePaths() {
       return
     }
     if previous != nil && slices.EqualFunc(previous.SourceFiles(), p.tsProgram.SourceFiles(), func(a, b *shimast.SourceFile) bool {
-      return a == b || a != nil && b != nil && a.FileName() == b.FileName()
+      return a.FileName() == b.FileName()
     }) {
       index.borrowed = weak.Make(p.tsProgram)
       return
@@ -1399,9 +1295,6 @@ func (p *program) prepareWorkspacePaths() {
   }
   var files []string
   for _, file := range p.tsProgram.SourceFiles() {
-    if file == nil {
-      continue
-    }
     if name := string(file.FileName()); !bundled.IsBundled(name) && isLintSourceFileName(name) {
       files = append(files, absoluteProjectPath(p.cwd, name))
     }
@@ -1432,9 +1325,6 @@ func (p *program) partitionWorkspaceLintSources(
   }
   caseSensitive := p.tsProgram.UseCaseSensitiveFileNames()
   for _, f := range p.tsProgram.SourceFiles() {
-    if f == nil {
-      continue
-    }
     name := string(f.FileName())
     if bundled.IsBundled(name) {
       if _, ok := roots[name]; ok {
@@ -1494,9 +1384,6 @@ func (p *program) projectSourceFiles() []*shimast.SourceFile {
   roots := p.projectSourceFileNames()
   out := make([]*shimast.SourceFile, 0, len(roots))
   for _, f := range p.tsProgram.SourceFiles() {
-    if f == nil {
-      continue
-    }
     if !p.selectedByProject(roots, string(f.FileName())) {
       continue
     }
@@ -1527,9 +1414,6 @@ func (p *program) projectSourceFiles() []*shimast.SourceFile {
 // The selection is immutable for this loaded Program, so all projections share
 // this index until reload. It retains at most two keys per selected syntax file.
 func (p *program) projectSourceFileNames() map[string]struct{} {
-  if p == nil {
-    return map[string]struct{}{}
-  }
   if p.projectRoots != nil {
     return p.projectRoots
   }
@@ -1565,9 +1449,6 @@ func (p *program) selectedByProject(
   roots map[string]struct{},
   fileName string,
 ) bool {
-  if p == nil || len(roots) == 0 {
-    return false
-  }
   if bundled.IsBundled(fileName) {
     _, ok := roots[fileName]
     return ok
@@ -1595,31 +1476,21 @@ func (p *program) projectWritableFindings(findings []*Finding) []*Finding {
   roots := p.projectSourceFileNames()
   out := make([]*Finding, 0, len(findings))
   for _, finding := range findings {
-    if finding == nil || finding.File == nil {
-      continue
+    if finding.File != nil && p.selectedByProject(roots, string(finding.File.FileName())) {
+      out = append(out, finding)
     }
-    if !p.selectedByProject(roots, string(finding.File.FileName())) {
-      continue
-    }
-    out = append(out, finding)
   }
   return out
 }
 
 func canonicalProjectPath(cwd, fileName string) string {
-  if !filepath.IsAbs(fileName) {
-    fileName = filepath.Join(cwd, fileName)
-  }
-  return filepath.ToSlash(filepath.Clean(fileName))
+  return filepath.ToSlash(absoluteProjectPath(cwd, fileName))
 }
 
 // isImportedLintSourceFile reports whether a Program source file the tsconfig
 // did not select is authored TypeScript the lint pass must still read.
 func isImportedLintSourceFile(file *shimast.SourceFile) bool {
-  if file == nil || file.IsDeclarationFile {
-    return false
-  }
-  return isTypeScriptSourceFileName(string(file.FileName()))
+  return !file.IsDeclarationFile && isTypeScriptSourceFileName(string(file.FileName()))
 }
 
 // isLintSourceFileName reports whether a tsconfig-selected file is a lint/format
@@ -1654,9 +1525,6 @@ func isTypeScriptSourceFileName(fileName string) bool {
 // its first answer: upstream skips the semantic stage when asked again after
 // its checking found a global diagnostic.
 func (p *program) programDiagnostics() []*shimast.Diagnostic {
-  if p == nil || p.tsProgram == nil {
-    return nil
-  }
   p.checkedFiles = 0
   if p.diagnosticsOf != p.tsProgram {
     p.diagnostics = p.computeProgramDiagnostics()
@@ -1697,20 +1565,11 @@ func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
 // that conversion. Normalize both sides through tspath instead — the same gap
 // this closes in ttsc's resident serve host (samchon/ttsc#319).
 //
-// The compiler's path index answers the exact spelling without the scan, which
-// a cascade would otherwise repeat over the whole Program for each edited file.
+// The compiler's path index holds every file under its own name, so it answers
+// the exact spelling without a scan of the whole Program for each edited file.
 func (p *program) findSourceFile(target string) *shimast.SourceFile {
-  if p == nil || p.tsProgram == nil {
-    return nil
-  }
-  want := shimtspath.NormalizePath(target)
-  if file := p.sourceFileByPath(target); file != nil && shimtspath.NormalizePath(string(file.FileName())) == want {
+  if file := p.sourceFileByPath(target); file != nil && string(file.FileName()) == shimtspath.NormalizePath(target) {
     return file
-  }
-  for _, file := range p.tsProgram.SourceFiles() {
-    if shimtspath.NormalizePath(string(file.FileName())) == want {
-      return file
-    }
   }
   // A Windows 8.3 cwd or another link alias can give the Program a different
   // spelling for the same physical file. Reconcile through physical identity
@@ -1725,9 +1584,6 @@ func (p *program) findSourceFile(target string) *shimast.SourceFile {
 // forceEmit clears the NoEmit and EmitDeclarationOnly flags so the
 // program emits JavaScript even when the tsconfig says otherwise.
 func forceEmit(parsed *tsoptions.ParsedCommandLine) {
-  if parsed == nil || parsed.ParsedConfig == nil || parsed.ParsedConfig.CompilerOptions == nil {
-    return
-  }
   options := parsed.ParsedConfig.CompilerOptions
   options.NoEmit = shimcore.TSFalse
   options.EmitDeclarationOnly = shimcore.TSFalse
@@ -1737,9 +1593,6 @@ func forceEmit(parsed *tsoptions.ParsedCommandLine) {
 // specifies. Used by fix and check subcommands that must not write output
 // files as a side effect of type-checking.
 func forceNoEmit(parsed *tsoptions.ParsedCommandLine) {
-  if parsed == nil || parsed.ParsedConfig == nil || parsed.ParsedConfig.CompilerOptions == nil {
-    return
-  }
   parsed.ParsedConfig.CompilerOptions.NoEmit = shimcore.TSTrue
 }
 
@@ -1753,9 +1606,6 @@ func parseTsgoArgs(args []string, fs vfs.FS, cwd shimtspath.RootedDirectoryPath)
     return nil, nil
   }
   cli := tsoptions.ParseCommandLineAt(args, fs, cwd)
-  if cli == nil {
-    return nil, nil
-  }
   if len(cli.Errors) > 0 {
     return nil, cli.Errors
   }
@@ -1771,9 +1621,6 @@ func parseTsgoArgs(args []string, fs vfs.FS, cwd shimtspath.RootedDirectoryPath)
 // preserved for the Program's semantic diagnostics. `--singleThreaded` still
 // takes full effect across the Program and the serial type-aware lint walk.
 func applyThreading(parsed *tsoptions.ParsedCommandLine, singleThreaded bool, checkers int) {
-  if parsed == nil || parsed.ParsedConfig == nil || parsed.ParsedConfig.CompilerOptions == nil {
-    return
-  }
   options := parsed.ParsedConfig.CompilerOptions
   if singleThreaded {
     options.SingleThreaded = shimcore.TSTrue
@@ -1789,9 +1636,6 @@ func applyThreading(parsed *tsoptions.ParsedCommandLine, singleThreaded bool, ch
 // absolute values keep their location. The compiler stores the result as a
 // rooted directory, which expresses the forward-slash form tsgo expects.
 func overrideOutDir(cwd shimtspath.RootedDirectoryPath, parsed *tsoptions.ParsedCommandLine, outDir string) {
-  if parsed == nil || parsed.ParsedConfig == nil || parsed.ParsedConfig.CompilerOptions == nil {
-    return
-  }
   parsed.ParsedConfig.CompilerOptions.OutDir = shimtspath.ToRootedDirectoryPath(outDir, cwd)
 }
 

@@ -153,16 +153,13 @@ func (s *residentCheckState) retire() {
 // check compared yet and a type-aware rule over an unchanged Program need new
 // checkers then. A Program that the compiler does not reuse keeps its pool.
 func (s *residentCheckState) rest() {
-  if s.program == nil || s.program.tsProgram == nil {
+  if s.program == nil {
     return
   }
   // The memo of the last cycle can reach the standalone checker.
   s.program.projectCycle, s.program.checker = nil, nil
   checked := s.program.tsProgram
   rested := s.program.incremental.Rest(checked)
-  if rested == checked {
-    return
-  }
   s.program.tsProgram = rested
   if s.program.diagnosticsOf == checked {
     s.program.diagnosticsOf = rested
@@ -318,15 +315,6 @@ func (p *lintProcess) runCheckServeWithIO(in io.Reader, out, errOut io.Writer, a
 // joined: exit returns the memory anyway, and the launcher allows a host one
 // second to exit after EOF.
 func (p *lintProcess) serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
-  if in == nil {
-    in = strings.NewReader("")
-  }
-  if out == nil {
-    out = io.Discard
-  }
-  if errOut == nil {
-    errOut = io.Discard
-  }
   var startup bytes.Buffer
   base, err := parseSubcommandFlagsWithIO(
     "check-serve",
@@ -644,34 +632,22 @@ func (s *residentCheckState) run(
         process:            opts.process,
       },
     )
-    if err == nil && len(parseDiags) == 0 && prog != nil && s.retired != nil {
-      // The lent files keep their per-file diagnostics, as a generation that
-      // an update moves forward keeps them.
-      prog.incremental = s.retired.incremental
-    }
+    retired := s.retired
     s.retired = nil
-    if err != nil || len(parseDiags) > 0 || prog == nil {
+    if prog == nil {
       // The cached findings name files no Program holds any more.
       s.clearResidentLintState()
-    }
-    if err != nil {
-      fmt.Fprintf(&stderr, "@ttsc/lint: %v\n", err)
-      return s.response(2, stdout, stderr, false)
-    }
-    if len(parseDiags) > 0 {
-      shimdw.FormatASTDiagnosticsWithColorAndContext(
-        &stderr,
-        parseDiags,
-        opts.cwd,
-      )
-      if prog != nil {
-        prog.close()
+      if err != nil {
+        fmt.Fprintf(&stderr, "@ttsc/lint: %v\n", err)
+      } else {
+        shimdw.FormatASTDiagnosticsWithColorAndContext(&stderr, parseDiags, opts.cwd)
       }
       return s.response(2, stdout, stderr, false)
     }
-    if prog == nil {
-      fmt.Fprintln(&stderr, "@ttsc/lint: Program load returned nil")
-      return s.response(2, stdout, stderr, false)
+    if retired != nil {
+      // The lent files keep their per-file diagnostics, as a generation that
+      // an update moves forward keeps them.
+      prog.incremental = retired.incremental
     }
     prog.retainIncremental = true
     s.program = prog
@@ -758,7 +734,7 @@ func (s *residentCheckState) response(
 // lookups says where the compiler looks for what the resident Program left
 // unresolved, or nothing without a Program.
 func (s *residentCheckState) lookups() *shimcompiler.UnresolvedLookups {
-  if s.program == nil || s.program.tsProgram == nil {
+  if s.program == nil {
     return nil
   }
   found := shimcompiler.UnresolvedLookupsOf(s.program.tsProgram, s.program.compilerHostFS())

@@ -22,9 +22,11 @@ import (
   "encoding/json"
   "errors"
   "fmt"
+  "maps"
   "math/bits"
   "os"
   "reflect"
+  "slices"
   "sort"
   "sync"
 
@@ -1377,48 +1379,22 @@ func (r *ruleRegistry) newEngine(config RuleResolver, formatOnly bool) *Engine {
 // maps, which take no effect there. Directive-side unknowns are deduped so the
 // same misspelling on every page doesn't flood the warning channel.
 //
-// Callers must treat the returned slice as read-only: when no directive
-// names have been collected, it may share the engine's configuration list.
+// The returned slice belongs to the caller.
 //
 // @evidence contracts/common.md#principled-implementation A locked snapshot of directive names is unioned with construction-time unknowns and sorted, preserving one warning identity per collected name.
 // @evidence contracts/common.md#clear-and-simple-design The accessor merges the two sources of unknown identity while mutation remains in the narrowly locked directive collector.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown names come from resolver entries and parsed directives, not a whitelist of expected diagnostics.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains both sources, deduplication and borrowed-slice ownership before the tags.
+// @evidence contracts/common.md#meaningful-documentation Native prose explains both sources, deduplication and the ownership of the result before the tags.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation UnknownRules merges rule-name lists and touches no filesystem path or process.
-// @evidence contracts/performance.md#efficient-algorithms Copies m directive names under the lock and borrows the already sorted configured list when m is zero. Otherwise a hash-set union over n+m names sorts u unique names, requiring O(n+m+u log u) name operations and O(n+m) temporary entries; hashing and comparison also examine name bytes.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work UnknownRules reads the current engine state for one warning snapshot; it does not coordinate a shared producer across requests or consumers. With no directive additions it directly reuses the construction-time sorted list.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The directive mutex is held only while the discovered names are copied and is released before the merge; the returned slice is new when extras exist.
+// @evidence contracts/performance.md#efficient-algorithms Copies n configured and m directive names under the lock, then sorts and compacts the copy in O((n+m) log(n+m)) name comparisons, which also examine name bytes. Both lists hold only names the project misspelled.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work UnknownRules reads the current engine state for one warning snapshot; it does not coordinate a shared producer across requests or consumers.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The directive mutex is held only while the discovered names are copied and is released before the sort; the returned slice is new.
 func (e *Engine) UnknownRules() []string {
-  if e == nil {
-    return nil
-  }
   e.unknownDirectiveMu.Lock()
-  extras := make([]string, 0, len(e.unknownDirectives))
-  for name := range e.unknownDirectives {
-    extras = append(extras, name)
-  }
+  names := slices.AppendSeq(slices.Clone(e.unknown), maps.Keys(e.unknownDirectives))
   e.unknownDirectiveMu.Unlock()
-  if len(extras) == 0 {
-    return e.unknown
-  }
-  seen := make(map[string]struct{}, len(e.unknown)+len(extras))
-  out := make([]string, 0, len(e.unknown)+len(extras))
-  for _, name := range e.unknown {
-    if _, dup := seen[name]; dup {
-      continue
-    }
-    seen[name] = struct{}{}
-    out = append(out, name)
-  }
-  for _, name := range extras {
-    if _, dup := seen[name]; dup {
-      continue
-    }
-    seen[name] = struct{}{}
-    out = append(out, name)
-  }
-  sort.Strings(out)
-  return out
+  slices.Sort(names)
+  return slices.Compact(names)
 }
 
 // resetUnknownDirectives clears per-cycle directive warnings before reusing

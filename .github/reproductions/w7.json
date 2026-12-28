@@ -310,5 +310,16 @@
       "a cursor at the end is offered \"\", want \"Append a tail, Append two tails\"",
       "a cursor there overlaps an empty range: want true, got false"
     ]
+  },
+  {
+    "issue": 3811,
+    "tests": [
+      "packages/lint/linthost/lsp_commands_answer_for_a_document_the_program_lacks_test.go"
+    ],
+    "failures": [
+      "fixing a file no config selects: code 2 with \"@ttsc/lint lsp-serve: request panicked: ",
+      "replaced the Program of the editor",
+      "formatting a document that is not saved: code 2 with"
+    ]
   }
 ]

@@ -34,7 +34,7 @@ func (r readsModuleRule) Check(ctx *publicrule.ProjectContext) {
 //  3. Change only the manifest to redirect, lose and restore the import.
 //
 // @evidence contracts/testing.md#behavioral-verification The project engine runs a registered rule against the compiler's resolved modules and retains its findings between generations.
-// @evidence contracts/testing.md#independent-expectations The manifest alone names the entry file. An empty package with no index resolves nothing. Repeated questions on one Program have the same answer.
+// @evidence contracts/testing.md#independent-expectations The manifest alone names the entry file. An empty package with no index resolves nothing, and neither does an importer that names no place. Repeated questions on one Program have the same answer.
 // @evidence contracts/testing.md#distinguishing-cases Both targets stay selected, including during the miss. Equal reloads reuse a result and unchanged resolution maps need no lookup.
 // @evidence contracts/testing.md#execution-ownership Real Programs load from a temporary directory in the unit process. The test closes each one and owns the rule registry.
 func TestProjectResultsFollowResolvedModules(t *testing.T) {
@@ -64,6 +64,9 @@ func TestProjectResultsFollowResolvedModules(t *testing.T) {
       t.Fatalf("load %s: %v, diagnostics: %v", row.manifest, err, diagnostics)
     }
     main := filepath.ToSlash(filepath.Join(root, "main.ts"))
+    if target, found := prog.resolvedModule("main.ts", "./dep"); found {
+      t.Errorf("%s: an importer without a directory resolved to %s", row.manifest, target)
+    }
     target, found := prog.resolvedModule(main, "./dep")
     if found != (row.want != "missing") || found && filepath.Base(target) != row.want {
       prog.close()

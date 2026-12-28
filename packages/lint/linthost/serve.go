@@ -343,15 +343,6 @@ func (p *lintProcess) runLSPServeWithIO(in io.Reader, out, errOut io.Writer, arg
 // is written. The end of in cancels a release that has not started and joins no
 // running one, since exit returns all memory.
 func (p *lintProcess) serveLSPRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
-  if in == nil {
-    in = strings.NewReader("")
-  }
-  if out == nil {
-    out = io.Discard
-  }
-  if errOut == nil {
-    errOut = io.Discard
-  }
   base, ok := parseLSPCommandOptionsWithIO("lsp-serve", args, errOut)
   if !ok {
     return 2
