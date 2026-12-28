@@ -2,17 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
-import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
-import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  type IRecordedWatcher,
-  deliverWatchEvent,
-  recordWatchers,
-} from "../../../../utils/src/RecordedWatchers";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
-
-const subscriptions = new WeakMap<WatchTopology, IRecordedWatcher[]>();
+import { AuthoredTopology } from "../../internal/AuthoredTopology";
 
 /**
  * Verifies an output directory containing the project cannot erase its compiler
@@ -37,7 +29,7 @@ const subscriptions = new WeakMap<WatchTopology, IRecordedWatcher[]>();
  */
 export const test_watch_topology_keeps_compiler_inputs_when_outdir_contains_project =
   async (): Promise<void> => {
-    const failures: unknown[] = [];
+    const ledger = new TestFailureLedger();
     for (const test of [
       {
         emit: true,
@@ -79,22 +71,18 @@ export const test_watch_topology_keeps_compiler_inputs_when_outdir_contains_proj
           path.join(root, "src", "main.js"),
       },
     ] as const) {
-      try {
+      await ledger.rowAsync(test.name, async () => {
         const container = TestProject.physicalPath(
           TestProject.tmpdir("ttsc-compiler-outdir-watch-"),
         );
         const root = path.join(container, "project");
         const source = path.join(root, "src", "main.ts");
-        const config = path.join(root, "tsconfig.json");
         fs.mkdirSync(path.dirname(source), { recursive: true });
         fs.writeFileSync(source, "export const value = 1;\n", "utf8");
         fs.writeFileSync(
-          config,
+          path.join(root, "tsconfig.json"),
           JSON.stringify({
-            compilerOptions: {
-              outDir: test.outDir,
-              rootDir: ".",
-            },
+            compilerOptions: { outDir: test.outDir, rootDir: "." },
             files: ["src/main.ts"],
           }),
           "utf8",
@@ -103,135 +91,43 @@ export const test_watch_topology_keeps_compiler_inputs_when_outdir_contains_proj
         if (projectInput !== undefined)
           fs.writeFileSync(projectInput, '{"external":false}\n', "utf8");
 
-        const changes: WatchInputChange[] = [];
-        const observed = recordWatchers(watchDirectoryThroughFsWatch);
-        const topology = new WatchTopology(
-          {
-            cwd: root,
-            emit: test.emit,
-            files: [],
-            projectRoot: root,
-            tsconfig: config,
-          },
-          {
-            onError: (location, error) => {
-              throw new Error(`watch error on ${location}`, { cause: error });
-            },
-            onInputChange: (change) => changes.push(change),
-            onTopologyChange: () => undefined,
-          },
-          observed.openDirectoryWatch,
-          observed.openFileWatch,
-          fs.readdirSync,
-          () => [source],
-        );
-        subscriptions.set(topology, observed.watchers);
+        const watch = new AuthoredTopology(root, () => [source], {
+          emit: test.emit,
+        });
         try {
-          topology.refresh(false);
-          fs.writeFileSync(source, "export const value = 2;\n", "utf8");
-          notify(topology, source);
-          await topology.whenIdle();
+          watch.topology.refresh(false);
+          const edited = await watch.edit(source, "export const value = 2;\n");
           assert.ok(
-            changes.some(
-              (change) =>
-                change.kind === "compiler" &&
-                change.path !== undefined &&
-                physicalPath(change.path) === physicalPath(source),
+            edited.some(
+              (change) => change.kind === "compiler" && change.path === source,
             ),
-            `${test.name}: source edit did not reach compiler watch lane`,
+            `the source edit reported ${JSON.stringify(edited)}`,
           );
-          const previous = compilerChangeCount(changes);
-
-          const output = test.output(container, root);
-          fs.mkdirSync(path.dirname(output), { recursive: true });
-          fs.writeFileSync(output, "export const value = 2;\n", "utf8");
-          notify(topology, output, false);
-          await topology.whenIdle();
-          assert.equal(
-            compilerChangeCount(changes),
-            previous,
-            `${test.name}: emitted JavaScript retriggered the compiler lane`,
+          const emitted = await watch.edit(
+            test.output(container, root),
+            "export const value = 2;\n",
+            true,
           );
-
-          if (projectInput !== undefined) {
-            topology.setProjectInputs({
-              root,
-              files: [projectInput],
-              globs: [],
-            });
-            await topology.whenIdle();
-            const projectChanges = projectChangeCount(changes);
-            fs.writeFileSync(projectInput, '{"external":true}\n', "utf8");
-            notify(topology, projectInput);
-            await topology.whenIdle();
-            assert.ok(
-              projectChangeCount(changes) > projectChanges,
-              `${test.name}: project input inside source output was not observed`,
-            );
-          }
+          assert.deepEqual(
+            emitted.filter((change) => change.kind === "compiler"),
+            [],
+            "emitted JavaScript asked for another build",
+          );
+          if (projectInput === undefined) return;
+          watch.declare([projectInput]);
+          await watch.topology.whenIdle();
+          const declared = await watch.edit(
+            projectInput,
+            '{"external":true}\n',
+          );
+          assert.ok(
+            declared.some((change) => change.kind === "project"),
+            "a declared input between the outputs was not heard",
+          );
         } finally {
-          topology.close();
+          watch.close();
         }
-        assert.ok(observed.watchers.every((watcher) => !watcher.active));
-      } catch (error) {
-        failures.push(error);
-      }
+      });
     }
-    if (failures.length)
-      throw new AggregateError(
-        failures,
-        "output-directory source preservation matrix failed",
-      );
+    ledger.throwIfFailed("an output directory hid an input");
   };
-
-function compilerChangeCount(changes: readonly WatchInputChange[]): number {
-  return changes.filter((change) => change.kind === "compiler").length;
-}
-
-function projectChangeCount(changes: readonly WatchInputChange[]): number {
-  return changes.filter((change) => change.kind === "project").length;
-}
-
-function physicalPath(location: string): string {
-  return fs.realpathSync.native?.(location) ?? fs.realpathSync(location);
-}
-
-/**
- * Deliver attention only through a recorded subscription covering the entry.
- * Positive input mutations require a subscription. Products can have none:
- * their omitted registration itself keeps that path outside observer delivery.
- */
-function notify(
-  topology: WatchTopology,
-  changed: string,
-  requireSubscription = true,
-): void {
-  const watchers = subscriptions.get(topology);
-  assert.ok(watchers);
-  let entry = TestProject.physicalPath(changed);
-  while (
-    !watchers.some((watcher) => {
-      if (!watcher.active) return false;
-      const relative = path.relative(watcher.location, entry);
-      return (
-        relative === "" ||
-        relative === path.basename(entry) ||
-        (watcher.recursive &&
-          !relative.startsWith("..") &&
-          !path.isAbsolute(relative))
-      );
-    })
-  ) {
-    const parent = path.dirname(entry);
-    if (parent === entry) {
-      assert.equal(
-        requireSubscription,
-        false,
-        `no subscription covers ${changed}`,
-      );
-      return;
-    }
-    entry = parent;
-  }
-  deliverWatchEvent(watchers, entry, "rename");
-}
