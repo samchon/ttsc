@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { createHostInputMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createHostInputMutationTracker";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -27,7 +28,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership The test-unplugin runner discovers this async entry and calls authored tracker construction over a real temporary tree through supplied watch/caseSensitive capabilities. Events are invoked in-process; no native watcher, broker or compiler runs. Tracker close executes in finally.
  */
 export async function test_host_input_tracker_rechecks_native_unicode_alias_events(): Promise<void> {
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   for (const [name, event] of [
     ["ordinary.config", "unrelated.config"],
     ["\u00e9.config", "e\u0301.config"],
@@ -39,15 +40,11 @@ export async function test_host_input_tracker_rechecks_native_unicode_alias_even
           ["LONGCO~1.CON", "LongConfig.config"],
         ] as const)
       : []),
-  ] as const) {
-    try {
-      await assertTrackerAuthority(name, event);
-    } catch (cause) {
-      failures.push(new Error(`${name} -> ${event}`, { cause }));
-    }
-  }
-  if (failures.length)
-    throw new AggregateError(failures, "Native alias tracker scenarios failed");
+  ] as const)
+    await ledger.rowAsync(`${name} -> ${event}`, () =>
+      assertTrackerAuthority(name, event),
+    );
+  ledger.throwIfFailed("Native alias tracker scenarios failed");
 }
 
 /** Each row owns fresh tracker authority and a finally-closed watch handle. */

@@ -5,6 +5,7 @@ import path from "node:path";
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import type { TtscSharedCompilePublication } from "../../../../../packages/unplugin/src/core/transform/session/TtscSharedCompilePublication";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -26,7 +27,7 @@ export async function test_persisted_environment_inputs_reject_malformed_records
   const root = TestProject.tmpdir("ttsc-persisted-environment-record-");
   const identity = "a".repeat(32);
   const state = "b".repeat(32);
-  const failures: unknown[] = [];
+  const ledger = new TestFailureLedger();
   const cases: {
     name: string;
     recorded?: unknown;
@@ -105,16 +106,12 @@ export async function test_persisted_environment_inputs_reject_malformed_records
         tsconfig: path.join(directory, "tsconfig.json"),
       }),
     );
-    try {
+    ledger.row(`${test.name}: project record`, () =>
       assert.equal(
         readProjectRecordFile(recordFile) !== undefined,
         test.valid === true,
-      );
-    } catch (error) {
-      failures.push(
-        new Error(`${test.name}: project record`, { cause: error }),
-      );
-    }
+      ),
+    );
     const publication: TtscSharedCompilePublication = {
       externalInputHashes: {},
       externalInputRealpaths: {},
@@ -158,16 +155,12 @@ export async function test_persisted_environment_inputs_reject_malformed_records
         );
       }
     } catch (error) {
-      failures.push(
+      ledger.add(
         new Error(`${test.name}: shared publication`, { cause: error }),
       );
     } finally {
       if (claim?.kind === "compile") claim.release();
     }
   }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "Persisted environment record cases failed",
-    );
+  ledger.throwIfFailed("Persisted environment record cases failed");
 }
