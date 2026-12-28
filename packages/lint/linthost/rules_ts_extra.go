@@ -1015,7 +1015,7 @@ func (arrayType) Check(ctx *Context, node *shimast.Node) {
   case "ReadonlyArray":
     ctx.Report(node, "Use 'readonly T[]' instead of 'ReadonlyArray<T>'.")
   case "Readonly":
-    if preferAsConstUnwrapType(node.TypeArguments()[0]).Kind == shimast.KindArrayType {
+    if withoutTypeParens(node.TypeArguments()[0]).Kind == shimast.KindArrayType {
       ctx.Report(node, "Use 'readonly T[]' instead of 'Readonly<T[]>'.")
     }
   }
@@ -1060,7 +1060,7 @@ func mapsEveryKeyAlike(mapped *shimast.MappedTypeNode) bool {
   if mapped.Type == nil || mapped.NameType != nil || parameter.Constraint == nil {
     return false
   }
-  keys := preferAsConstUnwrapType(parameter.Constraint)
+  keys := withoutTypeParens(parameter.Constraint)
   if keys.Kind == shimast.KindTypeOperator && keys.AsTypeOperatorNode().Operator == shimast.KindKeyOfKeyword {
     return false
   }

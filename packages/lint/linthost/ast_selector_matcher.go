@@ -272,7 +272,7 @@ func astSelectorMatchesClass(node *shimast.Node, class string) bool {
 }
 
 func astSelectorIsExpression(node *shimast.Node) bool {
-  if astSelectorIsLiteral(node) {
+  if isESTreeLiteral(node) {
     return true
   }
   switch node.Kind {
@@ -683,7 +683,7 @@ func astSelectorNodeProperty(node *shimast.Node, field string) astSelectorRuntim
     }
     return astSelectorLiteralValue(node)
   case "raw":
-    if astSelectorIsLiteral(node) || node.Kind == shimast.KindNoSubstitutionTemplateLiteral {
+    if isESTreeLiteral(node) || node.Kind == shimast.KindNoSubstitutionTemplateLiteral {
       return astSelectorString(nodeText(shimast.GetSourceFileOfNode(node), node))
     }
     return astSelectorRuntimeValue{}
@@ -958,11 +958,10 @@ func astSelectorLiteralValue(node *shimast.Node) astSelectorRuntimeValue {
 }
 
 func astSelectorRegexpString(raw string) string {
-  delimiter := strings.LastIndexByte(raw, '/')
-  if delimiter <= 0 || delimiter == len(raw)-1 {
+  _, flags, ended := cutRegexpLiteral(raw)
+  if !ended {
     return raw
   }
-  flags := raw[delimiter+1:]
   var canonical strings.Builder
   for _, flag := range "dgimsuvy" {
     if strings.ContainsRune(flags, flag) {
@@ -972,7 +971,7 @@ func astSelectorRegexpString(raw string) string {
   if canonical.Len() != len(flags) {
     return raw
   }
-  return raw[:delimiter+1] + canonical.String()
+  return raw[:len(raw)-len(flags)] + canonical.String()
 }
 
 func astSelectorNode(node *shimast.Node) astSelectorRuntimeValue {
@@ -1006,10 +1005,6 @@ func astSelectorNodeOperator(node *shimast.Node) string {
   case shimast.KindVoidExpression:
     return "void"
   }
-  return astSelectorOperatorText(kind)
-}
-
-func astSelectorOperatorText(kind shimast.Kind) string {
   return shimscanner.TokenToString(kind)
 }
 

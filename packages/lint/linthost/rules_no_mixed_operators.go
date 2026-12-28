@@ -25,6 +25,7 @@ package linthost
 import (
   "encoding/json"
   "fmt"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -207,16 +208,7 @@ func noMixedOperatorsParentSymbol(parent *shimast.Node) (string, bool) {
 // true when some group contains both operator names.
 func noMixedOperatorsIncludesBothInAGroup(groups [][]string, left, right string) bool {
   for _, group := range groups {
-    if noMixedOperatorsGroupContains(group, left) && noMixedOperatorsGroupContains(group, right) {
-      return true
-    }
-  }
-  return false
-}
-
-func noMixedOperatorsGroupContains(group []string, symbol string) bool {
-  for _, member := range group {
-    if member == symbol {
+    if slices.Contains(group, left) && slices.Contains(group, right) {
       return true
     }
   }

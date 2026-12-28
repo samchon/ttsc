@@ -110,9 +110,7 @@ func preferReturnThisTypeNamedClass(class, annotation *shimast.Node) (*shimast.N
     return node.Kind == shimast.KindTypeReference &&
       identifierText(node.AsTypeReferenceNode().TypeName) == name
   }
-  for annotation.Kind == shimast.KindParenthesizedType {
-    annotation = annotation.Type()
-  }
+  annotation = withoutTypeParens(annotation)
   if annotation.Kind == shimast.KindUnionType {
     for _, part := range unionOrIntersectionTypes(annotation) {
       if names(part) {

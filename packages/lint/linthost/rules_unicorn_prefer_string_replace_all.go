@@ -67,10 +67,7 @@ func matchesEveryOccurrence(ctx *Context, node *shimast.Node) bool {
     followed[node] = true
     switch node.Kind {
     case shimast.KindRegularExpressionLiteral:
-      literal := nodeText(ctx.File, node)
-      // A literal without its end has one slash and no flags.
-      end := strings.LastIndexByte(literal, '/')
-      return end > 0 && strings.Contains(literal[end:], "g")
+      return regexpLiteralIsGlobal(ctx.File, node)
     case shimast.KindIdentifier:
       node = constantInitializer(ctx, node)
     case shimast.KindNewExpression, shimast.KindCallExpression:

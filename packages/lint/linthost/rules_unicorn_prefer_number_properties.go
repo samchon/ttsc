@@ -208,16 +208,8 @@ func isWrittenReference(node *shimast.Node) bool {
       isAssignmentOperator(binary.OperatorToken.Kind) {
       return true
     }
-  case shimast.KindPrefixUnaryExpression:
-    unary := parent.AsPrefixUnaryExpression()
-    if unary != nil && unary.Operand == node &&
-      (unary.Operator == shimast.KindPlusPlusToken || unary.Operator == shimast.KindMinusMinusToken) {
-      return true
-    }
-  case shimast.KindPostfixUnaryExpression:
-    unary := parent.AsPostfixUnaryExpression()
-    if unary != nil && unary.Operand == node &&
-      (unary.Operator == shimast.KindPlusPlusToken || unary.Operator == shimast.KindMinusMinusToken) {
+  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+    if updateOperand(parent) == node {
       return true
     }
   case shimast.KindDeleteExpression:

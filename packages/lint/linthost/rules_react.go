@@ -356,14 +356,10 @@ func checkReactNoDirectMutationState(ctx *Context, node *shimast.Node) {
       return
     }
     target = expr.Left
-  case shimast.KindPrefixUnaryExpression:
-    expr := node.AsPrefixUnaryExpression()
-    if expr.Operator != shimast.KindPlusPlusToken && expr.Operator != shimast.KindMinusMinusToken {
+  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+    if target = updateOperand(node); target == nil {
       return
     }
-    target = expr.Operand
-  case shimast.KindPostfixUnaryExpression:
-    target = node.AsPostfixUnaryExpression().Operand
   }
   if reactIsThisStateAccess(target) && reactOwnsMountedState(node) {
     ctx.Report(target, "Do not mutate this.state directly.")
@@ -388,7 +384,7 @@ func reactOwnsMountedState(node *shimast.Node) bool {
     case shimast.KindObjectLiteralExpression:
       if _, parent := outsideWrappers(cur); parent != nil && parent.Kind == shimast.KindCallExpression {
         call := parent.AsCallExpression()
-        if callCalleeName(call) == "createReactClass" || reactIsNamedPropertyCall(call, "createReactClass") {
+        if identifierText(call.Expression) == "createReactClass" || reactIsNamedPropertyCall(call, "createReactClass") {
           return true
         }
       }
@@ -413,7 +409,7 @@ func checkReactNoFindDOMNode(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  if callCalleeName(call) == "findDOMNode" || reactIsNamedPropertyCall(call, "findDOMNode") {
+  if identifierText(call.Expression) == "findDOMNode" || reactIsNamedPropertyCall(call, "findDOMNode") {
     ctx.Report(node, "Do not use findDOMNode.")
   }
 }
@@ -811,7 +807,7 @@ func reactJSXElementFromNode(node *shimast.Node) reactJSXElementInfo {
       return info
     }
     info.opening = el.OpeningElement.AsNode()
-    info.tag = reactJSXTagName(el.OpeningElement.TagName())
+    info.tag = identifierText(el.OpeningElement.TagName())
     info.attrs = reactJSXAttrs(el.OpeningElement.Attributes())
     info.children = el.Children
   case shimast.KindJsxSelfClosingElement:
@@ -820,20 +816,10 @@ func reactJSXElementFromNode(node *shimast.Node) reactJSXElementInfo {
       return info
     }
     info.opening = node
-    info.tag = reactJSXTagName(el.TagName)
+    info.tag = identifierText(el.TagName)
     info.attrs = reactJSXAttrs(el.Attributes)
   }
   return info
-}
-
-func reactJSXTagName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  if name := identifierText(node); name != "" {
-    return name
-  }
-  return ""
 }
 
 func reactJSXAttrs(node *shimast.Node) []reactJSXAttr {
@@ -857,7 +843,7 @@ func reactJSXAttrs(node *shimast.Node) []reactJSXAttr {
     if attr == nil || attr.Name() == nil {
       continue
     }
-    name := reactJSXAttrName(attr.Name())
+    name := jsxAttrName(attr.Name())
     if name == "" {
       continue
     }
@@ -870,26 +856,6 @@ func reactJSXAttrs(node *shimast.Node) []reactJSXAttr {
     })
   }
   return out
-}
-
-func reactJSXAttrName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  if name := identifierText(node); name != "" {
-    return name
-  }
-  if node.Kind == shimast.KindJsxNamespacedName {
-    ns := node.AsJsxNamespacedName()
-    if ns != nil {
-      left := identifierText(ns.Namespace)
-      right := identifierText(ns.Name())
-      if left != "" && right != "" {
-        return left + ":" + right
-      }
-    }
-  }
-  return ""
 }
 
 func reactFindJSXAttr(attrs []reactJSXAttr, name string) (reactJSXAttr, bool) {

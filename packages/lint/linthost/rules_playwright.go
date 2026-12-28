@@ -49,7 +49,7 @@ func declaresPlaywrightTest(call *shimast.CallExpression, chain []string) bool {
   }
   switch chain[len(chain)-1] {
   case "skip", "fixme", "fail", "slow":
-    callback := playwrightCallbackArg(call)
+    callback := callbackArgument(call)
     return callback != nil && callback != callArgument(call, 0)
   }
   return true
@@ -160,13 +160,6 @@ func isNoPlaywrightPage(ctx *Context, node *shimast.Node) bool {
   }
 }
 
-func callArgument(call *shimast.CallExpression, index int) *shimast.Node {
-  if call == nil || call.Arguments == nil || index < 0 || index >= len(call.Arguments.Nodes) {
-    return nil
-  }
-  return stripParens(call.Arguments.Nodes[index])
-}
-
 func isPlaywrightTrueLiteral(node *shimast.Node) bool {
   return node != nil && node.Kind == shimast.KindTrueKeyword
 }
@@ -181,19 +174,6 @@ func enclosingPlaywrightCall(ctx *Context, node *shimast.Node, match func([]stri
   for cur := node.Parent; cur != nil; cur = cur.Parent {
     if cur.Kind == shimast.KindCallExpression && match(testChainOf(ctx, playwrightTool, cur)) {
       return cur
-    }
-  }
-  return nil
-}
-
-func playwrightCallbackArg(call *shimast.CallExpression) *shimast.Node {
-  if call == nil || call.Arguments == nil {
-    return nil
-  }
-  for _, arg := range call.Arguments.Nodes {
-    arg = stripParens(arg)
-    if arg != nil && isFunctionLikeKind(arg) {
-      return arg
     }
   }
   return nil
@@ -216,35 +196,14 @@ func runPlaywrightSkippedTest(ctx *Context, root *shimast.Node) {
   })
 }
 
-func runPlaywrightNoPagePause(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
-    return playwrightPageMethod(ctx, call, chain) == "pause"
-  }, "Unexpected page.pause().")
-}
-
-func runPlaywrightNoWaitForTimeout(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
-    return playwrightPageMethod(ctx, call, chain) == "waitForTimeout"
-  }, "Unexpected page.waitForTimeout().")
-}
-
-func runPlaywrightNoWaitForNavigation(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
-    return playwrightPageMethod(ctx, call, chain) == "waitForNavigation"
-  }, "Unexpected page.waitForNavigation().")
-}
-
-func runPlaywrightNoWaitForSelector(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
-    return playwrightPageMethod(ctx, call, chain) == "waitForSelector"
-  }, "Unexpected page.waitForSelector(). Use locators instead.")
-}
-
-func runPlaywrightNoEval(ctx *Context, root *shimast.Node) {
-  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
-    method := playwrightPageMethod(ctx, call, chain)
-    return method == "$eval" || method == "$$eval"
-  }, "Unexpected page eval helper.")
+// refusePlaywrightPageMethod returns the run of a rule that reports each call of
+// the methods on a page.
+func refusePlaywrightPageMethod(message string, methods ...string) func(*Context, *shimast.Node) {
+  return func(ctx *Context, root *shimast.Node) {
+    reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+      return slices.Contains(methods, playwrightPageMethod(ctx, call, chain))
+    }, message)
+  }
 }
 
 func runPlaywrightNoElementHandle(ctx *Context, root *shimast.Node) {
@@ -363,7 +322,7 @@ func runPlaywrightExpectExpect(ctx *Context, root *shimast.Node) {
     if !declaresPlaywrightTest(call, chain) {
       return
     }
-    callback := playwrightCallbackArg(call)
+    callback := callbackArgument(call)
     if callback == nil {
       return
     }
@@ -420,7 +379,7 @@ func runPlaywrightNoDuplicateSlow(ctx *Context, root *shimast.Node) {
     if !declaresPlaywrightTest(call, chain) {
       return
     }
-    callback := playwrightCallbackArg(call)
+    callback := callbackArgument(call)
     if callback == nil || callback.Body() == nil {
       return
     }
@@ -562,7 +521,7 @@ func runPlaywrightValidDescribeCallback(ctx *Context, root *shimast.Node) {
     if !isPlaywrightDescribeCall(chain) {
       return
     }
-    callback := playwrightCallbackArg(call)
+    callback := callbackArgument(call)
     if callback == nil {
       ctx.Report(node, "Playwright describe must have a callback.")
       return
@@ -663,7 +622,7 @@ func runPlaywrightMaxExpects(ctx *Context, root *shimast.Node) {
     if !declaresPlaywrightTest(call, chain) {
       return
     }
-    callback := playwrightCallbackArg(call)
+    callback := callbackArgument(call)
     if callback == nil || callback.Body() == nil {
       return
     }
@@ -687,7 +646,7 @@ func init() {
   Register(playwrightRule{name: "no-duplicate-hooks", run: runPlaywrightNoDuplicateHooks})
   Register(playwrightRule{name: "no-duplicate-slow", run: runPlaywrightNoDuplicateSlow})
   Register(playwrightRule{name: "no-element-handle", run: runPlaywrightNoElementHandle})
-  Register(playwrightRule{name: "no-eval", run: runPlaywrightNoEval})
+  Register(playwrightRule{name: "no-eval", run: refusePlaywrightPageMethod("Unexpected page eval helper.", "$eval", "$$eval")})
   Register(playwrightRule{name: "no-focused-test", run: runPlaywrightFocusedTest})
   Register(playwrightRule{name: "no-force-option", run: runPlaywrightNoForceOption})
   Register(playwrightRule{name: "no-get-by-title", run: runPlaywrightNoGetByTitle})
@@ -695,13 +654,13 @@ func init() {
   Register(playwrightRule{name: "no-nested-step", run: runPlaywrightNoNestedStep})
   Register(playwrightRule{name: "no-networkidle", run: runPlaywrightNoNetworkidle})
   Register(playwrightRule{name: "no-nth-methods", run: runPlaywrightNoNthMethods})
-  Register(playwrightRule{name: "no-page-pause", run: runPlaywrightNoPagePause})
+  Register(playwrightRule{name: "no-page-pause", run: refusePlaywrightPageMethod("Unexpected page.pause().", "pause")})
   Register(playwrightRule{name: "no-skipped-test", run: runPlaywrightSkippedTest})
   Register(playwrightRule{name: "no-slowed-test", run: runPlaywrightNoSlowedTest})
   Register(playwrightRule{name: "no-standalone-expect", run: runPlaywrightNoStandaloneExpect})
-  Register(playwrightRule{name: "no-wait-for-navigation", run: runPlaywrightNoWaitForNavigation})
-  Register(playwrightRule{name: "no-wait-for-selector", run: runPlaywrightNoWaitForSelector})
-  Register(playwrightRule{name: "no-wait-for-timeout", run: runPlaywrightNoWaitForTimeout})
+  Register(playwrightRule{name: "no-wait-for-navigation", run: refusePlaywrightPageMethod("Unexpected page.waitForNavigation().", "waitForNavigation")})
+  Register(playwrightRule{name: "no-wait-for-selector", run: refusePlaywrightPageMethod("Unexpected page.waitForSelector(). Use locators instead.", "waitForSelector")})
+  Register(playwrightRule{name: "no-wait-for-timeout", run: refusePlaywrightPageMethod("Unexpected page.waitForTimeout().", "waitForTimeout")})
   Register(playwrightRule{name: "prefer-locator", run: runPlaywrightPreferLocator})
   Register(playwrightRule{name: "prefer-to-have-count", run: runPlaywrightPreferToHaveCount})
   Register(playwrightRule{name: "prefer-to-have-length", run: runPlaywrightPreferToHaveLength})

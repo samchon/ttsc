@@ -175,15 +175,7 @@ func preferStringStartsEndsWithRegexTest(
 // like `i` would lower-case both sides, which `startsWith` does not
 // do — so the rewrite would change meaning.
 func preferStringStartsEndsWithIsAnchoredStaticRegex(raw string) bool {
-  if len(raw) < 3 || raw[0] != '/' {
-    return false
-  }
-  closing := strings.LastIndexByte(raw, '/')
-  if closing <= 0 {
-    return false
-  }
-  pattern := raw[1:closing]
-  flags := raw[closing+1:]
+  pattern, flags, _ := cutRegexpLiteral(raw)
   if pattern == "" {
     return false
   }

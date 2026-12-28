@@ -511,7 +511,7 @@ func (s *testingLibraryState) reportDOMImports(ctx *Context) {
 func (s *testingLibraryState) reportGlobalRegexQueries(ctx *Context) {
   report := func(node *shimast.Node) {
     value := tracedValue(ctx, node)
-    if value != nil && value.Kind == shimast.KindRegularExpressionLiteral && regexLiteralHasGlobalFlag(ctx.File, value) {
+    if value != nil && value.Kind == shimast.KindRegularExpressionLiteral && regexpLiteralIsGlobal(ctx.File, value) {
       ctx.Report(node, "Do not use the global RegExp flag in Testing Library queries.")
     }
   }
@@ -1321,12 +1321,6 @@ func isInsideLifecycleCallback(ctx *Context, node *shimast.Node) bool {
     }
   }
   return false
-}
-
-func regexLiteralHasGlobalFlag(file *shimast.SourceFile, node *shimast.Node) bool {
-  text := nodeText(file, node)
-  slash := strings.LastIndexByte(text, '/')
-  return slash >= 0 && strings.Contains(text[slash+1:], "g")
 }
 
 // testingLibraryFileName returns what `{fileName}` stands for: the name of the

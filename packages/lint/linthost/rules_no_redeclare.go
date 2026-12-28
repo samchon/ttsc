@@ -27,7 +27,7 @@ func (noRedeclare) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile, shimast.KindModuleBlock, shimast.KindBlock}
 }
 func (noRedeclare) Check(ctx *Context, node *shimast.Node) {
-  statements := scopeStatements(node)
+  statements := parentStatements(node)
   if statements == nil {
     return
   }
@@ -87,30 +87,6 @@ func (noRedeclare) Check(ctx *Context, node *shimast.Node) {
       })
     }
   }
-}
-
-// scopeStatements returns the direct statement list of a scope-defining
-// container (source file, module block, or block). Returns nil for any
-// other node kind so the caller can bail without further checks.
-func scopeStatements(node *shimast.Node) []*shimast.Node {
-  switch node.Kind {
-  case shimast.KindSourceFile:
-    file := node.AsSourceFile()
-    if file != nil && file.Statements != nil {
-      return file.Statements.Nodes
-    }
-  case shimast.KindModuleBlock:
-    mb := node.AsModuleBlock()
-    if mb != nil && mb.Statements != nil {
-      return mb.Statements.Nodes
-    }
-  case shimast.KindBlock:
-    block := node.AsBlock()
-    if block != nil && block.Statements != nil {
-      return block.Statements.Nodes
-    }
-  }
-  return nil
 }
 
 // isFunctionScopeContainer reports whether node is a scope into which

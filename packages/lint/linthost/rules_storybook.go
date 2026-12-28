@@ -293,7 +293,7 @@ func (storybookNoRendererPackages) Check(ctx *Context, node *shimast.Node) {
     return
   }
   message := "Do not import Storybook renderer packages directly. Use a framework package instead: " +
-    storybookDisjunction(frameworks) + "."
+    backtickedDisjunctionOf(frameworks) + "."
   pos, end, quoted := storybookQuotedTextRange(ctx.File, decl.ModuleSpecifier)
   if !quoted {
     ctx.Report(node, message)
@@ -307,26 +307,6 @@ func (storybookNoRendererPackages) Check(ctx *Context, node *shimast.Node) {
     })
   }
   ctx.ReportFixSuggestions(node, message, nil, suggestions...)
-}
-
-// storybookDisjunction renders a package list the way upstream's
-// `Intl.ListFormat("en-US", {type: "disjunction"})` does: "a", "a or b",
-// "a, b, or c".
-func storybookDisjunction(items []string) string {
-  quoted := make([]string, 0, len(items))
-  for _, item := range items {
-    quoted = append(quoted, "`"+item+"`")
-  }
-  switch len(quoted) {
-  case 0:
-    return ""
-  case 1:
-    return quoted[0]
-  case 2:
-    return quoted[0] + " or " + quoted[1]
-  default:
-    return strings.Join(quoted[:len(quoted)-1], ", ") + ", or " + quoted[len(quoted)-1]
-  }
 }
 
 // storybookQuotedTextRange returns the byte range of the text inside a string
@@ -366,7 +346,7 @@ func (storybookNoStoriesOf) Check(ctx *Context, node *shimast.Node) {
   spec := node.AsImportSpecifier()
   if spec != nil &&
     storybookImportSpecifierImportedName(spec) == "storiesOf" &&
-    isStorybookStoriesOfModule(storybookImportSpecifierModule(node)) {
+    slices.Contains(storybookStoriesOfModules, storybookImportSpecifierModule(node)) {
     reported := spec.Name()
     if spec.PropertyName != nil {
       reported = spec.PropertyName
@@ -982,13 +962,12 @@ func storybookDescriptors(file *shimast.SourceFile, node *shimast.Node) ([]story
 // flags do not change which name matches. It returns false for one that has no
 // end.
 func storybookRegexpPattern(literal string) (string, bool) {
-  last := strings.LastIndexByte(literal, '/')
-  if last < 1 {
-    // The author is still typing the expression.
+  pattern, written, ended := cutRegexpLiteral(literal)
+  if !ended {
     return "", false
   }
-  pattern, flags := literal[1:last], ""
-  for _, flag := range literal[last+1:] {
+  flags := ""
+  for _, flag := range written {
     switch flag {
     case 'i', 'm', 's':
       flags += string(flag)
@@ -1030,15 +1009,6 @@ func storybookDescriptorsMatch(descriptors []storybookDescriptor, name string) b
 
 func storybookHasStoriesOfImport(file *shimast.SourceFile) bool {
   return storybookHasNamedImport(file, "storiesOf", storybookStoriesOfModules...)
-}
-
-func isStorybookStoriesOfModule(module string) bool {
-  for _, candidate := range storybookStoriesOfModules {
-    if module == candidate {
-      return true
-    }
-  }
-  return false
 }
 
 func storybookImportSpecifierModule(node *shimast.Node) string {

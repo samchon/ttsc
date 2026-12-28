@@ -676,14 +676,7 @@ func (noPlusPlus) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression}
 }
 func (noPlusPlus) Check(ctx *Context, node *shimast.Node) {
-  var op shimast.Kind
-  if node.Kind == shimast.KindPrefixUnaryExpression {
-    op = node.AsPrefixUnaryExpression().Operator
-  } else {
-    op = node.AsPostfixUnaryExpression().Operator
-  }
-  switch op {
-  case shimast.KindPlusPlusToken, shimast.KindMinusMinusToken:
+  if updateOperand(node) != nil {
     ctx.Report(node, "Unary operator '++'/'--' used.")
   }
 }
@@ -704,12 +697,7 @@ func (noRegexSpaces) Visits() []shimast.Kind {
 func (noRegexSpaces) Check(ctx *Context, node *shimast.Node) {
   var pattern, flags string
   if node.Kind == shimast.KindRegularExpressionLiteral {
-    src := nodeText(ctx.File, node)
-    end := strings.LastIndex(src, "/")
-    if end <= 0 {
-      return
-    }
-    pattern, flags = src[1:end], src[end+1:]
+    pattern, flags, _ = cutRegexpLiteral(nodeText(ctx.File, node))
   } else {
     arguments := globalRegExpArguments(ctx, node)
     if len(arguments) == 0 || arguments[0].Kind != shimast.KindStringLiteral ||
@@ -1285,14 +1273,9 @@ func noUnusedExpressionsDisallows(expr *shimast.Node, opts noUnusedExpressionsOp
     // `a === b`, `key in obj`, …) compute a value nobody reads.
     return true
   case shimast.KindPrefixUnaryExpression:
-    prefix := expr.AsPrefixUnaryExpression()
-    if prefix == nil {
-      return false
-    }
     // `++x` / `--x` are ESTree UpdateExpressions (productive); the
     // remaining prefix operators (`+`, `-`, `!`, `~`) are pure.
-    return prefix.Operator != shimast.KindPlusPlusToken &&
-      prefix.Operator != shimast.KindMinusMinusToken
+    return updateOperand(expr) == nil
   case shimast.KindConditionalExpression:
     cond := expr.AsConditionalExpression()
     if cond == nil {

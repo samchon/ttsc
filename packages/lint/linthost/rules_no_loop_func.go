@@ -214,11 +214,8 @@ func (a *noLoopFuncAnalysis) checkFunctions() {
     if len(unsafeNames) == 0 {
       return
     }
-    quoted := make([]string, len(unsafeNames))
-    for index, name := range unsafeNames {
-      quoted[index] = "'" + name + "'"
-    }
-    a.ctx.Report(function, "Function declared in a loop contains unsafe references to variable(s) "+strings.Join(quoted, ", ")+".")
+    a.ctx.Report(function, "Function declared in a loop contains unsafe references to variable(s) "+
+      strings.Join(quoteEach(unsafeNames, "'"), ", ")+".")
   })
 }
 

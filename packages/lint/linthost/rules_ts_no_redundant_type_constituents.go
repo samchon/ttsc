@@ -92,8 +92,10 @@ func typeNodeParts(checker *shimchecker.Checker, node *shimast.Node) []constitue
   return parts
 }
 
+// withoutTypeParens returns the type inside the parentheses around node, and nil
+// for no type.
 func withoutTypeParens(node *shimast.Node) *shimast.Node {
-  for node.Kind == shimast.KindParenthesizedType {
+  for node != nil && node.Kind == shimast.KindParenthesizedType {
     node = node.Type()
   }
   return node

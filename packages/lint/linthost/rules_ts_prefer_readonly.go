@@ -96,16 +96,8 @@ func preferReadonlyWrittenFields(ctx *Context) map[*shimast.Node]preferReadonlyW
       if expr.OperatorToken != nil && isAssignmentOperator(expr.OperatorToken.Kind) && !isDestructuringDefaultAssignment(node) {
         preferReadonlyRecordTarget(ctx, expr.Left, written)
       }
-    case shimast.KindPrefixUnaryExpression:
-      expr := node.AsPrefixUnaryExpression()
-      if expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken {
-        preferReadonlyRecordTarget(ctx, expr.Operand, written)
-      }
-    case shimast.KindPostfixUnaryExpression:
-      expr := node.AsPostfixUnaryExpression()
-      if expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken {
-        preferReadonlyRecordTarget(ctx, expr.Operand, written)
-      }
+    case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+      preferReadonlyRecordTarget(ctx, updateOperand(node), written)
     case shimast.KindDeleteExpression:
       preferReadonlyRecordTarget(ctx, node.AsDeleteExpression().Expression, written)
     case shimast.KindForInStatement, shimast.KindForOfStatement:

@@ -14,6 +14,7 @@ import (
   "encoding/json"
   "fmt"
   "regexp"
+  "slices"
   "sort"
   "strings"
   "unicode"
@@ -856,7 +857,7 @@ func reportNoRestrictedImportsNames(
       imported.report(ctx, noRestrictedImportsCustomMessage(message, customMessage))
       continue
     }
-    restricted := control.hasImportNames && noRestrictedImportsContains(control.importNames, imported.name)
+    restricted := control.hasImportNames && slices.Contains(control.importNames, imported.name)
     restricted = restricted || (control.importNamePattern != nil && control.importNamePattern.MatchString(imported.name))
     if restricted {
       message := fmt.Sprintf("'%s' import from '%s' is restricted.", imported.name, reference.source)
@@ -865,7 +866,7 @@ func reportNoRestrictedImportsNames(
       }
       imported.report(ctx, noRestrictedImportsCustomMessage(message, customMessage))
     }
-    if control.hasAllowImportNames && !noRestrictedImportsContains(control.allowImportNames, imported.name) {
+    if control.hasAllowImportNames && !slices.Contains(control.allowImportNames, imported.name) {
       message := fmt.Sprintf(
         "'%s' import from '%s' is restricted because only %s %s allowed.",
         imported.name,
@@ -931,20 +932,8 @@ func (imported noRestrictedImportsImportedName) report(ctx *Context, message str
   ctx.ReportRange(imported.pos, imported.end, message)
 }
 
-func noRestrictedImportsContains(values []string, value string) bool {
-  for _, candidate := range values {
-    if candidate == value {
-      return true
-    }
-  }
-  return false
-}
-
 func noRestrictedImportsFormatNames(names []string) string {
-  quoted := make([]string, len(names))
-  for index, name := range names {
-    quoted[index] = "'" + name + "'"
-  }
+  quoted := quoteEach(names, "'")
   if len(quoted) < 3 {
     return strings.Join(quoted, " and ")
   }

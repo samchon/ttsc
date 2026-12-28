@@ -1767,14 +1767,8 @@ func unicornPreventAbbreviationsIsProperty(node *shimast.Node) bool {
       expression := parent.Parent.AsBinaryExpression()
       return expression != nil && expression.Left == parent && expression.OperatorToken != nil &&
         isAssignmentOperator(expression.OperatorToken.Kind)
-    case shimast.KindPrefixUnaryExpression:
-      expression := parent.Parent.AsPrefixUnaryExpression()
-      return expression != nil && expression.Operand == parent &&
-        (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken)
-    case shimast.KindPostfixUnaryExpression:
-      expression := parent.Parent.AsPostfixUnaryExpression()
-      return expression != nil && expression.Operand == parent &&
-        (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken)
+    case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+      return updateOperand(parent.Parent) == parent
     }
   case shimast.KindPropertyAssignment:
     assignment := parent.AsPropertyAssignment()

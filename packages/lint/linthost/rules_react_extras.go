@@ -166,7 +166,7 @@ func reactExtrasIsDisplayNameWrapperCall(call *shimast.CallExpression) bool {
   if call == nil {
     return false
   }
-  name := callCalleeName(call)
+  name := identifierText(call.Expression)
   if name == "memo" || name == "forwardRef" {
     return true
   }

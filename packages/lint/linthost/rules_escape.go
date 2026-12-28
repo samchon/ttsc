@@ -193,22 +193,15 @@ func reportStringEscapes(ctx *Context, raw string, base int, whitelist string, i
 // and the trailing `v` (unicodeSets) flag widens it further because more
 // punctuation is meaningful inside a class in that mode.
 func reportRegexEscapes(ctx *Context, raw string, base int) {
-  if len(raw) < 3 || raw[0] != '/' {
+  body, flags, ended := cutRegexpLiteral(raw)
+  if !ended {
     return
   }
-  // The regex pattern is between the leading `/` and the trailing
-  // `/<flags>`; locate the closing slash by scanning right-to-left.
-  closing := strings.LastIndexByte(raw, '/')
-  if closing <= 0 {
-    return
-  }
-  body := raw[1:closing]
-  // Flags follow the closing slash. The `v` (unicodeSets) flag promotes the
-  // ClassSetSyntaxCharacters to meaningful members of a character class, so
-  // their escapes must be preserved there; deleting one corrupts the source.
-  // Mirrors ESLint selecting REGEX_CLASSSET_CHARACTER_ESCAPES over
-  // REGEX_GENERAL_ESCAPES on that flag.
-  unicodeSets := strings.IndexByte(raw[closing+1:], 'v') >= 0
+  // The `v` (unicodeSets) flag promotes the ClassSetSyntaxCharacters to
+  // meaningful members of a character class, so their escapes must be preserved
+  // there; deleting one corrupts the source. Mirrors ESLint selecting
+  // REGEX_CLASSSET_CHARACTER_ESCAPES over REGEX_GENERAL_ESCAPES on that flag.
+  unicodeSets := strings.IndexByte(flags, 'v') >= 0
   // Classes nest under `v` alone. Elsewhere `[` inside a class is a character.
   classDepth, classStart := 0, 0
   for i := 0; i < len(body); i++ {

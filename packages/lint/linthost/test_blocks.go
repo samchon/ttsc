@@ -56,6 +56,29 @@ func makesTestFunction(chain []string, call *shimast.Node) bool {
   return slices.Contains(testFunctionMakers, chain[len(chain)-1])
 }
 
+// callArgument returns the argument at index without its parentheses, or nil when
+// the call has none there.
+func callArgument(call *shimast.CallExpression, index int) *shimast.Node {
+  if call == nil || call.Arguments == nil || index < 0 || index >= len(call.Arguments.Nodes) {
+    return nil
+  }
+  return stripParens(call.Arguments.Nodes[index])
+}
+
+// callbackArgument returns the first argument that is a function where it stands,
+// or nil.
+func callbackArgument(call *shimast.CallExpression) *shimast.Node {
+  if call == nil || call.Arguments == nil {
+    return nil
+  }
+  for _, argument := range call.Arguments.Nodes {
+    if argument = stripParens(argument); isFunctionLikeKind(argument) {
+      return argument
+    }
+  }
+  return nil
+}
+
 // outsideWrappers climbs the parentheses and type assertions around node. It
 // returns the outermost of them, or node, with its parent.
 func outsideWrappers(node *shimast.Node) (*shimast.Node, *shimast.Node) {

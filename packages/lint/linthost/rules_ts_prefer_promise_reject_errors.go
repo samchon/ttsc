@@ -67,7 +67,7 @@ func preferPromiseRejectErrorsIsRejectCall(ctx *Context, call *shimast.CallExpre
     return false
   }
   // Bare identifier call — check Promise executor binding.
-  name := callCalleeName(call)
+  name := identifierText(call.Expression)
   if name == "" {
     return false
   }
@@ -85,7 +85,7 @@ func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shima
     return false
   }
   declaration := shimast.SymbolValueDeclarationOf(symbol)
-  for fn := nearestFunctionLike(node); fn != nil; fn = nearestFunctionLike(fn) {
+  for fn := nearestFunction(node); fn != nil; fn = nearestFunction(fn) {
     if !preferPromiseRejectErrorsIsPromiseExecutorFn(ctx, fn) {
       continue
     }

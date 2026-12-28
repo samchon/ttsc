@@ -48,7 +48,7 @@ func jsxElementFromNode(node *shimast.Node) jsxElementInfo {
       return info
     }
     info.opening = el.OpeningElement.AsNode()
-    info.tag = jsxTagName(el.OpeningElement.TagName())
+    info.tag = identifierText(el.OpeningElement.TagName())
     info.attrs, info.spread = jsxAttrs(el.OpeningElement.Attributes())
     info.children = el.Children
   case shimast.KindJsxSelfClosingElement:
@@ -57,7 +57,7 @@ func jsxElementFromNode(node *shimast.Node) jsxElementInfo {
       return info
     }
     info.opening = node
-    info.tag = jsxTagName(el.TagName)
+    info.tag = identifierText(el.TagName)
     info.attrs, info.spread = jsxAttrs(el.Attributes)
   case shimast.KindJsxOpeningElement:
     el := node.AsJsxOpeningElement()
@@ -65,20 +65,10 @@ func jsxElementFromNode(node *shimast.Node) jsxElementInfo {
       return info
     }
     info.opening = node
-    info.tag = jsxTagName(el.TagName)
+    info.tag = identifierText(el.TagName)
     info.attrs, info.spread = jsxAttrs(el.Attributes)
   }
   return info
-}
-
-func jsxTagName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  if name := identifierText(node); name != "" {
-    return name
-  }
-  return ""
 }
 
 // jsxAttrs collects the named attributes of a JSX attributes node. The

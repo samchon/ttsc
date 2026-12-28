@@ -446,7 +446,7 @@ func preferAsConstLiteralsMatch(file *shimast.SourceFile, expr, typeNode *shimas
   }
   // typescript-estree erases both expression and type parentheses, so tsgo's
   // ParenthesizedType wrappers must not affect the upstream raw-literal check.
-  typeNode = preferAsConstUnwrapType(typeNode)
+  typeNode = withoutTypeParens(typeNode)
   if typeNode == nil || typeNode.Kind != shimast.KindLiteralType {
     return false
   }
@@ -462,17 +462,6 @@ func preferAsConstLiteralsMatch(file *shimast.SourceFile, expr, typeNode *shimas
     return false
   }
   return nodeText(file, expr) == nodeText(file, literalType.Literal)
-}
-
-func preferAsConstUnwrapType(typeNode *shimast.Node) *shimast.Node {
-  for typeNode != nil && typeNode.Kind == shimast.KindParenthesizedType {
-    parenthesized := typeNode.AsParenthesizedTypeNode()
-    if parenthesized == nil || parenthesized.Type == nil {
-      return nil
-    }
-    typeNode = parenthesized.Type
-  }
-  return typeNode
 }
 
 // isPreferAsConstLiteral reports whether node is one of the literal token

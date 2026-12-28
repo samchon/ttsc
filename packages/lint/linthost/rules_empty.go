@@ -2,6 +2,7 @@ package linthost
 
 import (
   "encoding/json"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -168,7 +169,7 @@ func noEmptyFunctionIsGenerator(node *shimast.Node) bool {
 }
 
 func noEmptyFunctionAllowed(node *shimast.Node, kind string, allow []string) bool {
-  if noEmptyFunctionOptionIncludes(allow, kind) {
+  if slices.Contains(allow, kind) {
     return true
   }
   if kind == "constructors" {
@@ -176,28 +177,19 @@ func noEmptyFunctionAllowed(node *shimast.Node, kind string, allow []string) boo
       return true
     }
     modifiers := node.ModifierFlags()
-    if modifiers&shimast.ModifierFlagsPrivate != 0 && noEmptyFunctionOptionIncludes(allow, "privateConstructors") {
+    if modifiers&shimast.ModifierFlagsPrivate != 0 && slices.Contains(allow, "privateConstructors") {
       return true
     }
-    if modifiers&shimast.ModifierFlagsProtected != 0 && noEmptyFunctionOptionIncludes(allow, "protectedConstructors") {
+    if modifiers&shimast.ModifierFlagsProtected != 0 && slices.Contains(allow, "protectedConstructors") {
       return true
     }
   }
   switch kind {
   case "methods", "generatorMethods", "asyncMethods", "getters", "setters":
-    if len(node.Decorators()) != 0 && noEmptyFunctionOptionIncludes(allow, "decoratedFunctions") {
+    if len(node.Decorators()) != 0 && slices.Contains(allow, "decoratedFunctions") {
       return true
     }
-    if node.ModifierFlags()&shimast.ModifierFlagsOverride != 0 && noEmptyFunctionOptionIncludes(allow, "overrideMethods") {
-      return true
-    }
-  }
-  return false
-}
-
-func noEmptyFunctionOptionIncludes(allow []string, candidate string) bool {
-  for _, option := range allow {
-    if option == candidate {
+    if node.ModifierFlags()&shimast.ModifierFlagsOverride != 0 && slices.Contains(allow, "overrideMethods") {
       return true
     }
   }

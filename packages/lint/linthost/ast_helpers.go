@@ -94,8 +94,7 @@ func isTaggedTemplateElement(node *shimast.Node) bool {
   default:
     return false
   }
-  return template.Parent.Kind == shimast.KindTaggedTemplateExpression &&
-    template.Parent.AsTaggedTemplateExpression().Template == template
+  return isTaggedTemplateQuasi(template)
 }
 
 // hasCommentBetween reports whether a comment begins anywhere in the source
@@ -424,29 +423,26 @@ func isLiteralBoolean(node *shimast.Node) (value, ok bool) {
   return value, value || node != nil && node.Kind == shimast.KindFalseKeyword
 }
 
+// estreeLiteralKinds are the kinds that ESTree calls a `Literal`. It gives a
+// template a type of its own.
+var estreeLiteralKinds = []shimast.Kind{
+  shimast.KindNumericLiteral,
+  shimast.KindBigIntLiteral,
+  shimast.KindStringLiteral,
+  shimast.KindRegularExpressionLiteral,
+  shimast.KindTrueKeyword,
+  shimast.KindFalseKeyword,
+  shimast.KindNullKeyword,
+}
+
+func isESTreeLiteral(node *shimast.Node) bool {
+  return slices.Contains(estreeLiteralKinds, node.Kind)
+}
+
 // isLiteralExpression returns true for nodes whose value is intrinsically
 // truthy / falsy at parse time — these flag `no-constant-condition` etc.
 func isLiteralExpression(node *shimast.Node) bool {
-  switch node.Kind {
-  case
-    shimast.KindStringLiteral,
-    shimast.KindNumericLiteral,
-    shimast.KindBigIntLiteral,
-    shimast.KindNoSubstitutionTemplateLiteral,
-    shimast.KindRegularExpressionLiteral,
-    shimast.KindTrueKeyword,
-    shimast.KindFalseKeyword,
-    shimast.KindNullKeyword:
-    return true
-  }
-  return false
-}
-
-// callCalleeName returns the simple-identifier callee of a CallExpression
-// (e.g. `eval` from `eval("...")`). Returns "" when the callee is more
-// complex than a bare identifier.
-func callCalleeName(call *shimast.CallExpression) string {
-  return identifierText(call.Expression)
+  return node.Kind == shimast.KindNoSubstitutionTemplateLiteral || isESTreeLiteral(node)
 }
 
 // numericLiteralText returns the literal text of a numeric / bigint
@@ -601,6 +597,24 @@ func canonicalValueSymbol(ctx *Context, identifier *shimast.Node) *shimast.Symbo
   return ctx.Checker.GetMergedSymbol(symbol)
 }
 
+func isUpdateOperator(kind shimast.Kind) bool {
+  return kind == shimast.KindPlusPlusToken || kind == shimast.KindMinusMinusToken
+}
+
+// updateOperand returns what `x++`, `x--`, `++x` or `--x` writes to, and nil for
+// any other node.
+func updateOperand(node *shimast.Node) *shimast.Node {
+  switch node.Kind {
+  case shimast.KindPrefixUnaryExpression:
+    if expression := node.AsPrefixUnaryExpression(); isUpdateOperator(expression.Operator) {
+      return expression.Operand
+    }
+  case shimast.KindPostfixUnaryExpression:
+    return node.AsPostfixUnaryExpression().Operand
+  }
+  return nil
+}
+
 // writeTargetIdentifiers returns every identifier written by one reference-
 // modifying syntax node. It recognizes assignment operators, update
 // expressions, and expression initializers of for-in/of statements; nested
@@ -617,15 +631,9 @@ func writeTargetIdentifiers(node *shimast.Node) []*shimast.Node {
     if isAssignmentOperator(expression.OperatorToken.Kind) {
       return assignmentTargetIdentifiers(expression.Left)
     }
-  case shimast.KindPrefixUnaryExpression:
-    expression := node.AsPrefixUnaryExpression()
-    if expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken {
-      return assignmentTargetIdentifiers(expression.Operand)
-    }
-  case shimast.KindPostfixUnaryExpression:
-    expression := node.AsPostfixUnaryExpression()
-    if expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken {
-      return assignmentTargetIdentifiers(expression.Operand)
+  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+    if operand := updateOperand(node); operand != nil {
+      return assignmentTargetIdentifiers(operand)
     }
   case shimast.KindForInStatement, shimast.KindForOfStatement:
     statement := node.AsForInOrOfStatement()

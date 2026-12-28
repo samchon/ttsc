@@ -67,13 +67,10 @@ func referenceAccess(node *shimast.Node) (reads, writes bool) {
   switch parent.Kind {
   case shimast.KindDeleteExpression:
     return false, false
-  case shimast.KindPrefixUnaryExpression:
-    switch parent.AsPrefixUnaryExpression().Operator {
-    case shimast.KindPlusPlusToken, shimast.KindMinusMinusToken:
+  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+    if updateOperand(parent) != nil {
       return true, true
     }
-  case shimast.KindPostfixUnaryExpression:
-    return true, true
   case shimast.KindBinaryExpression:
     expression := parent.AsBinaryExpression()
     if operator := expression.OperatorToken.Kind; expression.Left == child &&

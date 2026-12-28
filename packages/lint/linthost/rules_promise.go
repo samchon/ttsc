@@ -299,6 +299,17 @@ func classifyPromiseAwaitability(
 // whose apparent type is callable. Resolving both symbols at `location`
 // mirrors upstream's contextual symbol lookup.
 func isThenableAtLocation(checker *shimchecker.Checker, location *shimast.Node, t *shimchecker.Type) bool {
+  return hasThenTaking(checker, location, t, 1)
+}
+
+// hasThenTaking reports whether a part of t has a method `then` whose first
+// callbacks parameters each take a function.
+func hasThenTaking(
+  checker *shimchecker.Checker,
+  location *shimast.Node,
+  t *shimchecker.Type,
+  callbacks int,
+) bool {
   for _, part := range promiseUnionParts(checker.GetApparentType(t)) {
     thenProperty := checker.GetPropertyOfType(part, "then")
     if thenProperty == nil {
@@ -308,7 +319,9 @@ func isThenableAtLocation(checker *shimchecker.Checker, location *shimast.Node, 
     for _, thenPart := range promiseUnionParts(thenType) {
       for _, signature := range checker.GetSignaturesOfType(thenPart, shimchecker.SignatureKindCall) {
         parameters := signature.Parameters()
-        if len(parameters) > 0 && isCallableCallbackParameter(checker, location, parameters[0]) {
+        if len(parameters) >= callbacks && !slices.ContainsFunc(parameters[:callbacks], func(parameter *shimast.Symbol) bool {
+          return !isCallableCallbackParameter(checker, location, parameter)
+        }) {
           return true
         }
       }
@@ -398,15 +411,31 @@ func promiseAggregatorCallParts(call *shimast.CallExpression) (*shimast.Node, st
   return nil, "", false
 }
 
+// isNativePromiseConstructorLike reports whether every member of t is the
+// constructor of the standard Promise or a type that extends it.
 func isNativePromiseConstructorLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  return isNativePromiseConstructorLikeSeen(checker, t, map[*shimchecker.Type]struct{}{})
+  return libTypeSearch{checker: checker, name: "PromiseConstructor", everyMember: true}.
+    accepts(t, map[*shimchecker.Type]struct{}{})
 }
 
-func isNativePromiseConstructorLikeSeen(
-  checker *shimchecker.Checker,
-  t *shimchecker.Type,
-  seen map[*shimchecker.Type]struct{},
-) bool {
+// isNativePromiseInstanceLike reports whether a member of t is the standard
+// Promise or a type that extends it.
+func isNativePromiseInstanceLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
+  return libTypeSearch{checker: checker, name: "Promise"}.accepts(t, map[*shimchecker.Type]struct{}{})
+}
+
+// libTypeSearch asks whether a type is the one that the standard library calls
+// name, or extends it. One part of an intersection is enough, and so is one
+// member of a union unless everyMember is set.
+type libTypeSearch struct {
+  checker     *shimchecker.Checker
+  name        string
+  everyMember bool
+}
+
+// accepts answers for t. The types above it are in seen, because a base or a
+// constraint can lead back to one of them.
+func (s libTypeSearch) accepts(t *shimchecker.Type, seen map[*shimchecker.Type]struct{}) bool {
   // A type parameter without a valid constraint has none.
   if _, ok := seen[t]; ok || t == nil {
     return false
@@ -414,44 +443,28 @@ func isNativePromiseConstructorLikeSeen(
   seen[t] = struct{}{}
   defer delete(seen, t)
 
+  accepts := func(part *shimchecker.Type) bool { return s.accepts(part, seen) }
   flags := t.Flags()
-  if flags&shimchecker.TypeFlagsIntersection != 0 {
-    for _, part := range t.Types() {
-      if isNativePromiseConstructorLikeSeen(checker, part, seen) {
-        return true
-      }
-    }
-    return false
+  if flags&shimchecker.TypeFlagsUnion != 0 && s.everyMember {
+    return !slices.ContainsFunc(t.Types(), func(part *shimchecker.Type) bool { return !accepts(part) })
   }
-  if flags&shimchecker.TypeFlagsUnion != 0 {
-    for _, part := range t.Types() {
-      if !isNativePromiseConstructorLikeSeen(checker, part, seen) {
-        return false
-      }
-    }
-    return true
+  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
+    return slices.ContainsFunc(t.Types(), accepts)
   }
   if flags&shimchecker.TypeFlagsTypeParameter != 0 {
-    return isNativePromiseConstructorLikeSeen(checker, checker.GetBaseConstraintOfType(t), seen)
+    return accepts(s.checker.GetBaseConstraintOfType(t))
   }
 
   symbol := t.Symbol()
   if symbol == nil {
     return false
   }
-  if shimast.SymbolNameOf(symbol) == "PromiseConstructor" && checker.IsLibSymbolForHoverVerbosity(symbol) {
+  if shimast.SymbolNameOf(symbol) == s.name && s.checker.IsLibSymbolForHoverVerbosity(symbol) {
     return true
   }
-  declared := checker.GetDeclaredTypeOfSymbol(symbol)
-  if declared.ObjectFlags()&shimchecker.ObjectFlagsClassOrInterface == 0 {
-    return false
-  }
-  for _, base := range checker.GetBaseTypes(declared) {
-    if isNativePromiseConstructorLikeSeen(checker, base, seen) {
-      return true
-    }
-  }
-  return false
+  declared := s.checker.GetDeclaredTypeOfSymbol(symbol)
+  return declared.ObjectFlags()&shimchecker.ObjectFlagsClassOrInterface != 0 &&
+    slices.ContainsFunc(s.checker.GetBaseTypes(declared), accepts)
 }
 
 func isIterablePromiseAggregatorInput(
@@ -1774,24 +1787,7 @@ func isCatchableThenableAtLocation(
   location *shimast.Node,
   t *shimchecker.Type,
 ) bool {
-  for _, part := range promiseUnionParts(checker.GetApparentType(t)) {
-    thenProperty := checker.GetPropertyOfType(part, "then")
-    if thenProperty == nil {
-      continue
-    }
-    thenType := checker.GetTypeOfSymbolAtLocation(thenProperty, location)
-    for _, thenPart := range promiseUnionParts(thenType) {
-      for _, signature := range checker.GetSignaturesOfType(thenPart, shimchecker.SignatureKindCall) {
-        parameters := signature.Parameters()
-        if len(parameters) >= 2 &&
-          isCallableCallbackParameter(checker, location, parameters[0]) &&
-          isCallableCallbackParameter(checker, location, parameters[1]) {
-          return true
-        }
-      }
-    }
-  }
-  return false
+  return hasThenTaking(checker, location, t, 2)
 }
 
 func isFloatingPromiseArray(
@@ -1814,54 +1810,6 @@ func isFloatingPromiseArray(
           return true
         }
       }
-    }
-  }
-  return false
-}
-
-func isNativePromiseInstanceLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  return isNativePromiseInstanceLikeSeen(checker, t, map[*shimchecker.Type]struct{}{})
-}
-
-func isNativePromiseInstanceLikeSeen(
-  checker *shimchecker.Checker,
-  t *shimchecker.Type,
-  seen map[*shimchecker.Type]struct{},
-) bool {
-  // A type parameter without a valid constraint has none.
-  if _, ok := seen[t]; ok || t == nil {
-    return false
-  }
-  seen[t] = struct{}{}
-  defer delete(seen, t)
-
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if isNativePromiseInstanceLikeSeen(checker, part, seen) {
-        return true
-      }
-    }
-    return false
-  }
-  if flags&shimchecker.TypeFlagsTypeParameter != 0 {
-    return isNativePromiseInstanceLikeSeen(checker, checker.GetBaseConstraintOfType(t), seen)
-  }
-
-  symbol := t.Symbol()
-  if symbol == nil {
-    return false
-  }
-  if shimast.SymbolNameOf(symbol) == "Promise" && checker.IsLibSymbolForHoverVerbosity(symbol) {
-    return true
-  }
-  declared := checker.GetDeclaredTypeOfSymbol(symbol)
-  if declared.ObjectFlags()&shimchecker.ObjectFlagsClassOrInterface == 0 {
-    return false
-  }
-  for _, base := range checker.GetBaseTypes(declared) {
-    if isNativePromiseInstanceLikeSeen(checker, base, seen) {
-      return true
     }
   }
   return false
@@ -1926,7 +1874,7 @@ func (returnAwait) Check(ctx *Context, node *shimast.Node) {
   if ret.Expression == nil {
     return
   }
-  if fn := nearestFunctionLike(node); fn == nil || !hasAsyncModifier(fn) {
+  if fn := nearestFunction(node); fn == nil || !hasAsyncModifier(fn) {
     return
   }
   if reason := returnAwaitReason(node); reason != "" && givesUnawaitedPromise(ctx, ret.Expression) {
@@ -2338,7 +2286,7 @@ func (promiseNoReturnInFinally) Check(ctx *Context, node *shimast.Node) {
     // It ends the callback and gives nothing back.
     return
   }
-  if fn := nearestFunctionLike(node); fn != nil && isPromiseCallbackFunctionFor(fn, "finally") {
+  if fn := nearestFunction(node); fn != nil && isPromiseCallbackFunctionFor(fn, "finally") {
     ctx.Report(node, "Do not return from a Promise finally() callback.")
   }
 }
@@ -2386,7 +2334,7 @@ func (promiseNoCallbackInPromise) Visits() []shimast.Kind {
 }
 func (promiseNoCallbackInPromise) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if isCallbackName(callCalleeName(call)) {
+  if isCallbackName(identifierText(call.Expression)) {
     if enclosingFunctionThat(node, isPromiseReaction) != nil && enclosingFunctionThat(node, isDeferredFunction) == nil {
       ctx.Report(node, "Avoid calling callbacks inside promise callbacks.")
     }
@@ -2435,7 +2383,7 @@ func (promisePreferAwaitToCallbacks) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
-    if name := callCalleeName(call); name == "callback" || name == "cb" {
+    if name := identifierText(call.Expression); name == "callback" || name == "cb" {
       ctx.Report(node, "Avoid callbacks. Prefer async/await.")
       return
     }
@@ -2786,17 +2734,8 @@ func promiseResolveRejectCall(node *shimast.Node) (string, bool) {
   return method, true
 }
 
-func nearestFunctionLike(node *shimast.Node) *shimast.Node {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) {
-      return cur
-    }
-  }
-  return nil
-}
-
 func isInsidePromiseCallbackFunction(node *shimast.Node) bool {
-  if fn := nearestFunctionLike(node); fn != nil {
+  if fn := nearestFunction(node); fn != nil {
     return isPromiseCallbackFunction(fn)
   }
   return false
@@ -2848,7 +2787,7 @@ func isDeferredFunction(fn *shimast.Node) bool {
   if call == nil {
     return false
   }
-  name := callCalleeName(call)
+  name := identifierText(call.Expression)
   if name == "" {
     _, name, _ = promisePropertyAccessParts(call.Expression)
   }
@@ -2862,7 +2801,7 @@ func isDeferredFunction(fn *shimast.Node) bool {
 // enclosingFunctionThat returns the nearest function around node that holds, or
 // nil.
 func enclosingFunctionThat(node *shimast.Node, holds func(fn *shimast.Node) bool) *shimast.Node {
-  for fn := nearestFunctionLike(node); fn != nil; fn = nearestFunctionLike(fn) {
+  for fn := nearestFunction(node); fn != nil; fn = nearestFunction(fn) {
     if holds(fn) {
       return fn
     }
@@ -2931,7 +2870,7 @@ func isArrayIterationCallback(call *shimast.CallExpression) bool {
   }
   takes := 1
   if !ok {
-    method, takes = callCalleeName(call), 2
+    method, takes = identifierText(call.Expression), 2
   } else if name := identifierText(object); name == "_" || name == "lodash" || name == "underscore" {
     takes = 2
   }

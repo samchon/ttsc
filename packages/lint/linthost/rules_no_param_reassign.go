@@ -173,35 +173,11 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
   }
 
   forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
-    switch child.Kind {
-    case shimast.KindBinaryExpression:
-      expression := child.AsBinaryExpression()
-      if !isAssignmentOperator(expression.OperatorToken.Kind) || isDestructuringDefaultAssignment(child) {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(expression.Left) {
-        reportDirectTarget(target)
-      }
-    case shimast.KindPrefixUnaryExpression:
-      expression := child.AsPrefixUnaryExpression()
-      if !isUpdateOperator(expression.Operator) {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(expression.Operand) {
-        reportDirectTarget(target)
-      }
-    case shimast.KindPostfixUnaryExpression:
-      for _, target := range assignmentTargetIdentifiers(child.AsPostfixUnaryExpression().Operand) {
-        reportDirectTarget(target)
-      }
-    case shimast.KindForInStatement, shimast.KindForOfStatement:
-      statement := child.AsForInOrOfStatement()
-      if statement.Initializer.Kind == shimast.KindVariableDeclarationList {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(statement.Initializer) {
-        reportDirectTarget(target)
-      }
+    if child.Kind == shimast.KindBinaryExpression && isDestructuringDefaultAssignment(child) {
+      return
+    }
+    for _, target := range writeTargetIdentifiers(child) {
+      reportDirectTarget(target)
     }
   })
 
@@ -292,7 +268,7 @@ func noParamReassignModifiesProperty(identifier *shimast.Node) bool {
         return expression.Left == current
       }
     case shimast.KindPrefixUnaryExpression:
-      if isUpdateOperator(parent.AsPrefixUnaryExpression().Operator) {
+      if updateOperand(parent) != nil {
         return true
       }
     case shimast.KindPostfixUnaryExpression, shimast.KindDeleteExpression:

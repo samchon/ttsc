@@ -178,20 +178,35 @@ func splitRegexpLiteral(ctx *Context, node *shimast.Node) (regexpLiteralParts, b
   // repair reasons about always begins at exactly `start` in the file.
   start, _ := tokenRange(ctx.File, node)
   raw := nodeText(ctx.File, node)
-  if start < 0 || len(raw) < 2 || raw[0] != '/' {
-    return regexpLiteralParts{}, false
-  }
-  closing := strings.LastIndexByte(raw, '/')
-  if closing <= 0 {
+  pattern, flags, ended := cutRegexpLiteral(raw)
+  if start < 0 || !ended {
     return regexpLiteralParts{}, false
   }
   return regexpLiteralParts{
     start:   start,
     raw:     raw,
-    pattern: raw[1:closing],
-    flags:   raw[closing+1:],
+    pattern: pattern,
+    flags:   flags,
     parsed:  &regexpParsed{},
   }, true
+}
+
+// cutRegexpLiteral returns the pattern and the flags of the text of a regular
+// expression literal, and false for one that has no end, whose author still
+// types it.
+func cutRegexpLiteral(raw string) (pattern, flags string, ended bool) {
+  closing := strings.LastIndexByte(raw, '/')
+  if closing <= 0 || raw[0] != '/' {
+    return "", "", false
+  }
+  return raw[1:closing], raw[closing+1:], true
+}
+
+// regexpLiteralIsGlobal reports whether a regular expression literal has the
+// flag `g`.
+func regexpLiteralIsGlobal(file *shimast.SourceFile, node *shimast.Node) bool {
+  _, flags, _ := cutRegexpLiteral(nodeText(file, node))
+  return strings.Contains(flags, "g")
 }
 
 // regexpRuleMessages holds the message of each regexpSourceRule.
@@ -560,10 +575,7 @@ func regexpUselessFlagRepair(parts regexpLiteralParts) regexpRepair {
 // rediscover which one the analysis found inert. Only `i` and `m` are ever
 // judged, so the list is one or two entries.
 func regexpUselessFlagMessage(useless string) string {
-  quoted := make([]string, 0, len(useless))
-  for i := 0; i < len(useless); i++ {
-    quoted = append(quoted, "`"+string(useless[i])+"`")
-  }
+  quoted := quoteEach(strings.Split(useless, ""), "`")
   if len(quoted) == 1 {
     return "Unexpected useless regular expression flag " + quoted[0] + "."
   }

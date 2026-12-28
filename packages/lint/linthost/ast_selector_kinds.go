@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -142,7 +141,7 @@ var astSelectorAliases = map[string]astSelectorAlias{
   },
   "updateexpression": {
     kinds:   []shimast.Kind{shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression},
-    accepts: astSelectorIsUpdate,
+    accepts: func(node *shimast.Node) bool { return updateOperand(node) != nil },
   },
   "unaryexpression": {
     kinds: []shimast.Kind{
@@ -151,9 +150,9 @@ var astSelectorAliases = map[string]astSelectorAlias{
       shimast.KindTypeOfExpression,
       shimast.KindVoidExpression,
     },
-    accepts: func(node *shimast.Node) bool { return !astSelectorIsUpdate(node) },
+    accepts: func(node *shimast.Node) bool { return updateOperand(node) == nil },
   },
-  "literal":         {kinds: astSelectorLiteralKinds},
+  "literal":         {kinds: estreeLiteralKinds},
   "thisexpression":  {kinds: []shimast.Kind{shimast.KindThisKeyword}},
   "super":           {kinds: []shimast.Kind{shimast.KindSuperKeyword}},
   "templateliteral": {kinds: []shimast.Kind{shimast.KindTemplateExpression, shimast.KindNoSubstitutionTemplateLiteral}},
@@ -216,31 +215,6 @@ var astSelectorAliases = map[string]astSelectorAlias{
   "tsnonnullexpression":   {kinds: []shimast.Kind{shimast.KindNonNullExpression}},
 }
 
-var astSelectorLiteralKinds = []shimast.Kind{
-  shimast.KindNumericLiteral,
-  shimast.KindBigIntLiteral,
-  shimast.KindStringLiteral,
-  shimast.KindRegularExpressionLiteral,
-  shimast.KindTrueKeyword,
-  shimast.KindFalseKeyword,
-  shimast.KindNullKeyword,
-}
-
-func astSelectorIsLiteral(node *shimast.Node) bool {
-  return slices.Contains(astSelectorLiteralKinds, node.Kind)
-}
-
 func astSelectorIsRead(node *shimast.Node) bool {
   return !isDestructuringAssignmentTarget(node)
-}
-
-func astSelectorIsUpdate(node *shimast.Node) bool {
-  operator := shimast.KindUnknown
-  switch node.Kind {
-  case shimast.KindPrefixUnaryExpression:
-    operator = node.AsPrefixUnaryExpression().Operator
-  case shimast.KindPostfixUnaryExpression:
-    operator = node.AsPostfixUnaryExpression().Operator
-  }
-  return operator == shimast.KindPlusPlusToken || operator == shimast.KindMinusMinusToken
 }

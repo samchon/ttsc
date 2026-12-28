@@ -935,26 +935,8 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
           }
         }
       }
-    case shimast.KindPrefixUnaryExpression:
-      expr := child.AsPrefixUnaryExpression()
-      if expr != nil && (expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken) {
-        for _, target := range assignmentTargetIdentifiers(expr.Operand) {
-          preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
-        }
-      }
-    case shimast.KindPostfixUnaryExpression:
-      expr := child.AsPostfixUnaryExpression()
-      if expr != nil && (expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken) {
-        for _, target := range assignmentTargetIdentifiers(expr.Operand) {
-          preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
-        }
-      }
-    case shimast.KindForOfStatement, shimast.KindForInStatement:
-      stmt := child.AsForInOrOfStatement()
-      if stmt == nil || stmt.Initializer == nil || stmt.Initializer.Kind == shimast.KindVariableDeclarationList {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(stmt.Initializer) {
+    default:
+      for _, target := range writeTargetIdentifiers(child) {
         preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
       }
     }

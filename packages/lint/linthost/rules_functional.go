@@ -402,21 +402,12 @@ func (functionalImmutableData) Check(ctx *Context, node *shimast.Node) {
       }
       ctx.Report(expr.Left, "Modifying an existing object/array is not allowed.")
     }
-  case shimast.KindPrefixUnaryExpression:
-    expr := node.AsPrefixUnaryExpression()
-    if expr != nil && isUpdateOperator(expr.Operator) && isMemberMutationTarget(expr.Operand) {
-      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, expr.Operand, functionalIdentifierTexts(expr.Operand)...) {
+  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+    if operand := updateOperand(node); operand != nil && isMemberMutationTarget(operand) {
+      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, operand, functionalIdentifierTexts(operand)...) {
         return
       }
-      ctx.Report(expr.Operand, "Modifying an existing object/array is not allowed.")
-    }
-  case shimast.KindPostfixUnaryExpression:
-    expr := node.AsPostfixUnaryExpression()
-    if expr != nil && isUpdateOperator(expr.Operator) && isMemberMutationTarget(expr.Operand) {
-      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, expr.Operand, functionalIdentifierTexts(expr.Operand)...) {
-        return
-      }
-      ctx.Report(expr.Operand, "Modifying an existing object/array is not allowed.")
+      ctx.Report(operand, "Modifying an existing object/array is not allowed.")
     }
   case shimast.KindDeleteExpression:
     expr := node.AsDeleteExpression()
@@ -804,10 +795,6 @@ func functionalShouldIgnore(ctx *Context, opts functionalPatternOptions, node *s
   return false
 }
 
-func isUpdateOperator(kind shimast.Kind) bool {
-  return kind == shimast.KindPlusPlusToken || kind == shimast.KindMinusMinusToken
-}
-
 func isMutableArrayMethod(name string) bool {
   switch name {
   case "copyWithin", "fill", "pop", "push", "reverse", "shift", "sort", "splice", "unshift":
@@ -905,10 +892,7 @@ func functionalMemberIsFunction(member *shimast.Node) bool {
   case shimast.KindMethodSignature, shimast.KindCallSignature, shimast.KindConstructSignature:
     return true
   }
-  typeNode := declarationTypeNode(member)
-  for typeNode != nil && typeNode.Kind == shimast.KindParenthesizedType {
-    typeNode = typeNode.AsParenthesizedTypeNode().Type
-  }
+  typeNode := withoutTypeParens(declarationTypeNode(member))
   return typeNode != nil && typeNode.Kind == shimast.KindFunctionType
 }
 

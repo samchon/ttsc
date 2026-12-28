@@ -267,7 +267,7 @@ func (unicornFilenameCase) Check(ctx *Context, _ *shimast.Node) {
         "Directory name `%s` is not in %s. Rename it to %s.",
         directory,
         unicornFilenameCaseCaseNames(options.chosenCases),
-        unicornFilenameCaseJoinBackticked(renamed),
+        backtickedDisjunctionOf(renamed),
       ))
       return
     }
@@ -296,7 +296,7 @@ func (unicornFilenameCase) Check(ctx *Context, _ *shimast.Node) {
   unicornFilenameCaseReport(ctx, fmt.Sprintf(
     "Filename is not in %s. Rename it to %s.",
     unicornFilenameCaseCaseNames(options.chosenCases),
-    unicornFilenameCaseJoinBackticked(renamed),
+    backtickedDisjunctionOf(renamed),
   ))
 }
 
@@ -528,30 +528,7 @@ func unicornFilenameCaseCaseNames(chosenCases []string) string {
   for _, chosen := range chosenCases {
     names = append(names, unicornFilenameCaseNames[chosen])
   }
-  return unicornFilenameCaseJoinDisjunction(names)
-}
-
-func unicornFilenameCaseJoinBackticked(names []string) string {
-  wrapped := make([]string, 0, len(names))
-  for _, name := range names {
-    wrapped = append(wrapped, "`"+name+"`")
-  }
-  return unicornFilenameCaseJoinDisjunction(wrapped)
-}
-
-// unicornFilenameCaseJoinDisjunction reproduces `Intl.ListFormat("en-US",
-// {type: "disjunction"})`: "a", "a or b", "a, b, or c".
-func unicornFilenameCaseJoinDisjunction(items []string) string {
-  switch len(items) {
-  case 0:
-    return ""
-  case 1:
-    return items[0]
-  case 2:
-    return items[0] + " or " + items[1]
-  default:
-    return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
-  }
+  return disjunctionOf(names)
 }
 
 func unicornFilenameCaseFunction(name string) func(string) string {

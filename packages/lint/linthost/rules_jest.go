@@ -78,51 +78,10 @@ func isJestExpectCallNode(ctx *Context, node *shimast.Node) bool {
   return len(chain) == 1 && chain[0] == "expect"
 }
 
-func jestCallArgument(call *shimast.CallExpression, index int) *shimast.Node {
-  if call == nil || call.Arguments == nil || index < 0 || index >= len(call.Arguments.Nodes) {
-    return nil
-  }
-  return stripParens(call.Arguments.Nodes[index])
-}
-
-func jestCallbackArg(call *shimast.CallExpression) *shimast.Node {
-  if call == nil || call.Arguments == nil {
-    return nil
-  }
-  for _, arg := range call.Arguments.Nodes {
-    arg = stripParens(arg)
-    if arg != nil && isFunctionLikeKind(arg) {
-      return arg
-    }
-  }
-  return nil
-}
-
 // jestTitleText returns the title of a test or suite, or "" when the source does
 // not tell it.
 func jestTitleText(call *shimast.CallExpression) string {
-  return stringLiteralText(jestCallArgument(call, 0))
-}
-
-func walkJestBody(root *shimast.Node, visit func(*shimast.Node)) {
-  if root == nil {
-    return
-  }
-  var walk func(*shimast.Node)
-  walk = func(node *shimast.Node) {
-    if node == nil {
-      return
-    }
-    if node != root && isFunctionLikeKind(node) {
-      return
-    }
-    visit(node)
-    node.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
-  }
-  walk(root)
+  return stringLiteralText(callArgument(call, 0))
 }
 
 // forEachJestCall visits the calls whose chain matches. A call that only makes
@@ -199,7 +158,7 @@ func runJestNoTestPrefixes(ctx *Context, root *shimast.Node) {
 
 func runJestExpectExpect(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, isJestTestCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    callback := jestCallbackArg(call)
+    callback := callbackArgument(call)
     if callback == nil {
       return
     }
@@ -258,7 +217,7 @@ func runJestNoDoneCallback(ctx *Context, root *shimast.Node) {
       }
       row = 1
     }
-    callback := jestCallArgument(call, argument)
+    callback := callArgument(call, argument)
     if callback == nil || !isFunctionLikeKind(callback) {
       return
     }
@@ -392,7 +351,7 @@ func runJestPreferToHaveLength(ctx *Context, root *shimast.Node) {
     return false
   }, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
     expectCall := matchedExpectCall(ctx, call.Expression, isJestExpectCallNode)
-    if expectCall == nil || !readsLength(jestCallArgument(expectCall, 0)) {
+    if expectCall == nil || !readsLength(callArgument(expectCall, 0)) {
       return
     }
     ctx.Report(node, "Prefer toHaveLength() for length assertions.")
@@ -401,7 +360,7 @@ func runJestPreferToHaveLength(ctx *Context, root *shimast.Node) {
 
 func runJestValidDescribeCallback(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, isJestDescribeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    callback := jestCallbackArg(call)
+    callback := callbackArgument(call)
     if callback == nil {
       ctx.Report(node, "Jest describe must have a callback.")
       return
@@ -412,7 +371,7 @@ func runJestValidDescribeCallback(ctx *Context, root *shimast.Node) {
 
 func runJestValidTitle(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    title := jestCallArgument(call, 0)
+    title := callArgument(call, 0)
     if title == nil {
       return
     }
@@ -452,11 +411,11 @@ func runJestNoHooks(ctx *Context, root *shimast.Node) {
 
 func runJestNoTestReturnStatement(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, isJestTestCall, func(_ *shimast.Node, call *shimast.CallExpression, _ []string) {
-    callback := jestCallbackArg(call)
+    callback := callbackArgument(call)
     if callback == nil || callback.Body() == nil {
       return
     }
-    walkJestBody(callback.Body(), func(child *shimast.Node) {
+    walkFunctionBody(callback.Body(), func(child *shimast.Node) {
       if child.Kind == shimast.KindReturnStatement && child.AsReturnStatement().Expression != nil {
         ctx.Report(child, "Unexpected return statement in Jest test.")
       }
@@ -483,7 +442,7 @@ func runJestRequireToThrowMessage(ctx *Context, root *shimast.Node) {
 
 func runJestMaxExpects(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, isJestTestCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    callback := jestCallbackArg(call)
+    callback := callbackArgument(call)
     if callback == nil || callback.Body() == nil {
       return
     }

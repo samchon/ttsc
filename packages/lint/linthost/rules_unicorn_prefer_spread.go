@@ -264,11 +264,10 @@ func unicornMayHaveEffect(node *shimast.Node) bool {
   walkDescendants(node, func(inner *shimast.Node) {
     switch inner.Kind {
     case shimast.KindCallExpression, shimast.KindNewExpression, shimast.KindTaggedTemplateExpression, shimast.KindAwaitExpression,
-      shimast.KindYieldExpression, shimast.KindDeleteExpression, shimast.KindPostfixUnaryExpression:
+      shimast.KindYieldExpression, shimast.KindDeleteExpression:
       found = true
-    case shimast.KindPrefixUnaryExpression:
-      operator := inner.AsPrefixUnaryExpression().Operator
-      found = found || operator == shimast.KindPlusPlusToken || operator == shimast.KindMinusMinusToken
+    case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+      found = found || updateOperand(inner) != nil
     case shimast.KindBinaryExpression:
       found = found || isAssignmentExpression(inner)
     }

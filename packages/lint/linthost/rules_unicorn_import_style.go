@@ -25,6 +25,7 @@ import (
   "encoding/json"
   "errors"
   "fmt"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -750,44 +751,19 @@ func reportUnicornImportStyle(
   }
   effective := module.allowed
   if isRequire &&
-    unicornImportStyleContains(effective, unicornImportStyleDefault) &&
-    !unicornImportStyleContains(effective, unicornImportStyleNamespace) {
+    slices.Contains(effective, unicornImportStyleDefault) &&
+    !slices.Contains(effective, unicornImportStyleNamespace) {
     effective = append(append([]string(nil), module.allowed...), unicornImportStyleNamespace)
   }
   for _, style := range actualStyles {
-    if !unicornImportStyleContains(effective, style) {
+    if !slices.Contains(effective, style) {
       ctx.Report(node, fmt.Sprintf(
         "Use %s import for module `%s`.",
-        unicornImportStyleDisjunction(module.allowed),
+        disjunctionOf(module.allowed),
         moduleName,
       ))
       return
     }
-  }
-}
-
-func unicornImportStyleContains(styles []string, style string) bool {
-  for _, candidate := range styles {
-    if candidate == style {
-      return true
-    }
-  }
-  return false
-}
-
-// unicornImportStyleDisjunction renders the allowed styles the way
-// upstream's `Intl.ListFormat("en-US", {type: "disjunction"})` does:
-// "a", "a or b", "a, b, or c".
-func unicornImportStyleDisjunction(items []string) string {
-  switch len(items) {
-  case 0:
-    return ""
-  case 1:
-    return items[0]
-  case 2:
-    return items[0] + " or " + items[1]
-  default:
-    return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
   }
 }
 

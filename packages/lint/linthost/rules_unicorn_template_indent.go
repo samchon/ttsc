@@ -347,7 +347,7 @@ func unicornTemplateIndentShouldCheck(
     return false
   }
   call := parent.AsCallExpression()
-  if call == nil || call.Arguments == nil || !unicornTemplateIndentContainsNode(call.Arguments.Nodes, argument) {
+  if call == nil || call.Arguments == nil || !slices.Contains(call.Arguments.Nodes, argument) {
     return false
   }
   return unicornTemplateIndentMatchesName(file, call.Expression, options.functions)
@@ -395,15 +395,6 @@ func unicornTemplateIndentNamePath(file *shimast.SourceFile, node *shimast.Node)
     return object + "." + identifierText(access.Name())
   }
   return ""
-}
-
-func unicornTemplateIndentContainsNode(nodes []*shimast.Node, target *shimast.Node) bool {
-  for _, node := range nodes {
-    if node == target {
-      return true
-    }
-  }
-  return false
 }
 
 func unicornTemplateIndentIsJestInlineSnapshot(template *shimast.Node) bool {
@@ -484,12 +475,7 @@ func unicornTemplateIndentCommentMatches(
     return false
   }
   value := strings.ToLower(unicornTemplateIndentTrim(source[previous.Pos()+2 : previous.End()-2]))
-  for _, comment := range comments {
-    if value == comment {
-      return true
-    }
-  }
-  return false
+  return slices.Contains(comments, value)
 }
 
 func unicornTemplateIndentEdits(

@@ -420,12 +420,7 @@ func (securityDetectUnsafeRegex) Visits() []shimast.Kind {
 func (securityDetectUnsafeRegex) Check(ctx *Context, node *shimast.Node) {
   pattern, flags := "", ""
   if node.Kind == shimast.KindRegularExpressionLiteral {
-    text := nodeText(ctx.File, node)
-    end := strings.LastIndex(text, "/")
-    if end <= 0 {
-      return
-    }
-    pattern, flags = text[1:end], text[end+1:]
+    pattern, flags, _ = cutRegexpLiteral(nodeText(ctx.File, node))
   } else {
     args := node.Arguments()
     if len(args) == 0 || readsGlobal(ctx, node.Expression(), "RegExp") == "" {

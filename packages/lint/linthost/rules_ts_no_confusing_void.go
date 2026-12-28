@@ -79,7 +79,7 @@ func (noConfusingVoidExpression) Check(ctx *Context, node *shimast.Node) {
   }
   function := place
   if !isArrow {
-    function = nearestFunctionLike(place)
+    function = nearestFunction(place)
   }
   if options.ignoreVoidReturningFunctions && function != nil && promisesVoid(ctx.Checker, function) {
     return

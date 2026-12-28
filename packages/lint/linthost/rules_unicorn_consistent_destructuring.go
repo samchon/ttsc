@@ -150,18 +150,9 @@ func (s *unicornConsistentDestructuringState) collect(node *shimast.Node) {
       forEachAssignmentTarget(expression.Left, s.addDirectMemberWrite)
       s.collectRootWrites(node)
     }
-  case shimast.KindPrefixUnaryExpression:
-    expression := node.AsPrefixUnaryExpression()
-    if expression != nil &&
-      (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken) {
-      s.addDirectMemberWrite(unwrapReferenceExpression(expression.Operand))
-      s.collectRootWrites(node)
-    }
-  case shimast.KindPostfixUnaryExpression:
-    expression := node.AsPostfixUnaryExpression()
-    if expression != nil &&
-      (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken) {
-      s.addDirectMemberWrite(unwrapReferenceExpression(expression.Operand))
+  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+    if operand := updateOperand(node); operand != nil {
+      s.addDirectMemberWrite(unwrapReferenceExpression(operand))
       s.collectRootWrites(node)
     }
   case shimast.KindDeleteExpression:
