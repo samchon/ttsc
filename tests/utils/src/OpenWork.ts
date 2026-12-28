@@ -46,10 +46,36 @@ export namespace OpenWork {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The end of a wait removes its record.
    */
   export interface ILog {
-    /** Record a wait, or end it by a message without a label. */
+    /**
+     * Record a wait, or end it by a message without a label.
+     *
+     * The time is in milliseconds, on the clock that `lines` is asked with.
+     *
+     * @evidence contracts/common.md#principled-implementation The numbers of the waits are distinct in one process, so an end meets the record of its own wait alone.
+     * @evidence contracts/common.md#clear-and-simple-design The message is the one the thread receives, so nothing translates it.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts The caller supplies the time, which no unit has to replace in the runtime.
+     * @evidence contracts/common.md#meaningful-documentation States what a missing label means and the unit and clock of the time.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation A message holds a number and a text; no path or process is touched.
+     * @evidence contracts/performance.md#efficient-algorithms One keyed insertion or removal per message, whatever the number of open waits.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every message is an effect of its own wait.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources A record lives from its wait to its end, so the open waits bound them.
+     */
     accept(message: { id: number; label?: string }, now: number): void;
 
-    /** The lines that are due at a time in milliseconds. */
+    /**
+     * The lines that are due at a time in milliseconds, the oldest wait first.
+     *
+     * Answering moves a named wait to twice its age, so it is not idempotent.
+     *
+     * @evidence contracts/common.md#principled-implementation A wait is due after two minutes and then whenever its age has doubled since its last line.
+     * @evidence contracts/common.md#clear-and-simple-design The answer is the text to write; the thread adds no decision.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A line reports a wait and neither ends nor extends it.
+     * @evidence contracts/common.md#meaningful-documentation States the unit, the order and the effect of an answer.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The answer is text; the thread that writes it owns the descriptor.
+     * @evidence contracts/performance.md#efficient-algorithms One pass over the open waits. The doubling bounds the lines of a wait by the logarithm of its age.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every answer depends on the time of its call.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources An answer keeps nothing; `accept` owns the records.
+     */
     lines(now: number): string[];
   }
 }
