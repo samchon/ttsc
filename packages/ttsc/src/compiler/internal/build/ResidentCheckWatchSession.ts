@@ -71,7 +71,9 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * starts no process and costs the files it affects (samchon/ttsc#2601).
  * Otherwise the compiler starts once per cycle with upstream incremental state.
  * Each cycle proves the installed compiler first, and another one resets the
- * session (samchon/ttsc#2729).
+ * session (samchon/ttsc#2729). A new change time alone is no other compiler:
+ * the content decides then, and the first cycle has read it while the hosts
+ * worked (samchon/ttsc#4051).
  *
  * No host ends because the watch rests: an edit after a long pause then costs
  * what every other one does, and the Programs stay in memory meanwhile
@@ -117,6 +119,9 @@ export class ResidentCheckWatchSession {
 
   /** What decided the selected execution's compiler. */
   private compilerInputs = new CompilerInputs();
+
+  /** Settles once the content of that compiler was read. It never rejects. */
+  private compilerRead: Promise<void> = Promise.resolve();
 
   /** Latest normalized dependency population, plus declared watch aliases. */
   private projectInputs: ITtscProjectInputSnapshot | undefined;
@@ -265,7 +270,7 @@ export class ResidentCheckWatchSession {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed resident transport retires that process and uses the established real check command; the fallback neither drops forwarded compiler options nor converts a nonzero check into success.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs document serialization, stable startup inputs, reload and failed-sidecar behavior instead of claiming arbitrary option changes are handled automatically.
    * @evidence contracts/portability.md#os-neutral-implementation Native binary existence and cache freshness use filesystem helpers; all commands preserve selected cwd and use native process/environment abstractions without shell interpolation.
-   * @evidence contracts/performance.md#efficient-algorithms Warm cycles stat compiler inputs. A replaced compiler, missing binary or changed topology resets selection. Running hosts need no launch environment. Only eligible fallback commands request incremental paths. A failed list comparison or missing report can require scanning changed sources and indexing the previous members. Planning processes each entry and its pending paths. Publication, native work and merging scale with inputs and output bytes.
+   * @evidence contracts/performance.md#efficient-algorithms The first cycle reads the compiler once while it waits for its hosts. Warm cycles stat compiler inputs and read the compiler only behind a moved stamp. A replaced compiler, missing binary or changed topology resets selection. Running hosts need no launch environment. Only eligible fallback commands request incremental paths. A failed list comparison or missing report can require scanning changed sources and indexing the previous members. Planning processes each entry and its pending paths. Publication, native work and merging scale with inputs and output bytes.
    * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capable check hosts survive stable cycles. Shared analysis runs both stages on one Program; a change request updates it or a standalone resident according to the actual watch delta. Direct `tsgo` checks and emits carry private incremental state. An emitting transform host is asked through `build-serve` or loads a fresh Program. Reload and topology transitions reset selection. A delegated-only change reuses the root's own result and current outputs within the same generation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The session joins a failed or displaced host before replacement or fallback. Reset clears active state but retains unconfirmed ownership and its rejection. Only the active generation can start a fallback or publish lookup hosts. Unconsumed path sets collapse into an invalidation past a fixed count while an earlier entry repeatedly fails. Child close does not certify descendants.
    */
@@ -297,6 +302,8 @@ export class ResidentCheckWatchSession {
       this.readers = undefined;
       throw error;
     } finally {
+      // The next cycle may have to compare with it.
+      await this.compilerRead;
       ended();
     }
   }
@@ -402,10 +409,11 @@ export class ResidentCheckWatchSession {
     let buildOptions: RunBuildOptions;
     if (execution === undefined) {
       const setupStartedAt = process.hrtime.bigint();
-      this.compilerInputs = new CompilerInputs(this.edges?.stamp);
+      const inputs = new CompilerInputs(this.edges?.stamp, this.edges?.digest);
+      this.compilerInputs = inputs;
       execution = await BuildExecution.resolveExecutionContextAsync({
         ...options,
-        onCompilerInput: this.compilerInputs.record,
+        onCompilerInput: inputs.record,
       });
       this.assertOpen(generation);
       const prepared = await BuildExecution.prepareBuildExecutionAsync(
@@ -425,6 +433,15 @@ export class ResidentCheckWatchSession {
       this.redirected = SourceImports.redirects(execution.compilerSelection);
       for (const plugin of execution.nativePlugins)
         this.binaries.add(plugin.binary);
+      // Later than this turn, so that this process reads the compiler while it
+      // waits for the first answer. The compiler can start before that.
+      const { binary } = execution.tsgo;
+      this.compilerRead = new Promise((resolve) =>
+        setImmediate(() => {
+          inputs.readContent(binary);
+          resolve();
+        }),
+      );
     } else {
       // A package manager may have installed another compiler, which neither
       // the hosts nor the plugins built for this one can stand for.
@@ -952,9 +969,11 @@ export class ResidentCheckWatchSession {
   /**
    * Whether a new selection would find the compiler `execution` holds: the same
    * package and the same executable. Only a moved input makes it select again,
-   * and one that moved without changing the compiler, such as an edited
-   * manifest of the project, keeps every host. A compiler that cannot be
-   * selected any more is not that one, and the next selection says why.
+   * and one that moved without changing the compiler keeps every host. An
+   * edited manifest of the project is one, and an executable that a package
+   * manager linked into another project is another. The new record is held, so
+   * the next cycle finds nothing moved. A compiler that cannot be selected any
+   * more is not that one, and the next selection says why.
    */
   private compilerStands(
     options: RunBuildOptions,
@@ -962,7 +981,7 @@ export class ResidentCheckWatchSession {
   ): boolean {
     const held = this.compilerInputs;
     if (held.unchanged()) return true;
-    const inputs = new CompilerInputs(this.edges?.stamp);
+    const inputs = new CompilerInputs(this.edges?.stamp, this.edges?.digest);
     try {
       const tsgo = BuildExecution.selectCompiler(
         { ...options, onCompilerInput: inputs.record },
@@ -971,7 +990,7 @@ export class ResidentCheckWatchSession {
       this.compilerInputs = inputs;
       return (
         JSON.stringify(tsgo) === JSON.stringify(execution.tsgo) &&
-        inputs.recorded(tsgo.binary) === held.recorded(tsgo.binary)
+        inputs.holdsSame(held, tsgo.binary)
       );
     } catch {
       return false;

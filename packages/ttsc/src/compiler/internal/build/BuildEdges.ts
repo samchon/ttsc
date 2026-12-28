@@ -1,3 +1,4 @@
+import type { digestFile } from "../../../internal/digestFile";
 import type { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import type { processPluginBuildEnvironment } from "../../../plugin/internal/source/processPluginBuildEnvironment";
@@ -48,6 +49,12 @@ export interface BuildEdges {
    * ones are all that a warm cycle asks the filesystem about its compiler.
    */
   readonly stamp?: typeof CompilerInputs.stamp;
+
+  /**
+   * Read the content of the compiler a watch selected. A warm cycle asks for it
+   * only behind a moved stamp.
+   */
+  readonly digest?: typeof digestFile;
 
   /**
    * Remove the private output directory of an in-memory compile or of a

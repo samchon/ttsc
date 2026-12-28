@@ -215,5 +215,14 @@
       "a new file below a folder of src/*.ts",
       "a new folder of src/*.ts"
     ]
+  },
+  {
+    "issue": 4051,
+    "os": ["linux", "darwin", "win32"],
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_a_watch_keeps_its_host_while_the_compiler_is_the_same.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/authorResidentCompiler.ts"],
+    "failures": ["a save behind the first new change time"]
   }
 ]

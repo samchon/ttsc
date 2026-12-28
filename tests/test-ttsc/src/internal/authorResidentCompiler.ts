@@ -9,6 +9,7 @@ import { CompilerInputs } from "../../../../packages/ttsc/src/compiler/internal/
 import type { ResidentCheckWatchChange } from "../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
 import { ResidentCheckWatchSession } from "../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession";
 import type { RunBuildOptions } from "../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import { digestFile } from "../../../../packages/ttsc/src/internal/digestFile";
 import type { loadProjectPlugins } from "../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../utils/src/TestProject";
@@ -23,6 +24,8 @@ interface AuthoredResidentCompiler {
   at: (...parts: string[]) => string;
   close: () => ReturnType<ResidentCheckWatchSession["close"]>;
   compiler: string;
+  /** The files whose content one cycle read to prove its compiler. */
+  contents: string[];
   dispose: () => ReturnType<ResidentCheckWatchSession["dispose"]>;
   index: string;
   /** The files of the installed package that hold the compiler. */
@@ -150,6 +153,7 @@ export function authorResidentCompiler(
 
   const log: string[] = [];
   const replies = new Map<string, Reply[]>();
+  const contents: string[] = [];
   const stamped: string[] = [];
   const stamps = new Map<string, string>();
   let still = false;
@@ -233,6 +237,10 @@ export function authorResidentCompiler(
         },
       };
     },
+    digest: (file) => {
+      contents.push(file);
+      return digestFile(file);
+    },
     stamp: (file) => {
       stamped.push(file);
       if (!still) stamps.set(file, CompilerInputs.stamp(file));
@@ -260,7 +268,7 @@ export function authorResidentCompiler(
     change: ResidentCheckWatchChange,
     options: RunBuildOptions = {},
   ) => {
-    log.length = stamped.length = 0;
+    log.length = stamped.length = contents.length = 0;
     return session.run(
       {
         binary: compiler,
@@ -282,6 +290,7 @@ export function authorResidentCompiler(
     at,
     close: () => session.close(),
     compiler,
+    contents,
     dispose: () => session.dispose(),
     index,
     installation,
