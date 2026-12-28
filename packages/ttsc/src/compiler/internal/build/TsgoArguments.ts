@@ -244,7 +244,7 @@ export namespace TsgoArguments {
    * The sidecar builds its Program in-process, so relative `.ts` extension
    * rewriting for emitting builds, runtime source-map defaults and the pinned
    * `rootDir` travel the same channel as other tsgo options — the host flag set
-   * does not declare `--rootDir`, and `filterHostArgs` would strip it.
+   * does not declare `--rootDir`, and its argument filter would drop it.
    *
    * @evidence contracts/common.md#principled-implementation The same relative extension rewriting, private layout root and forced runtime source-map default used by direct builds precede user arguments in the sidecar compiler-option channel, preserving explicit overrides and declared/composite containment without a new host flag.
    * @evidence contracts/common.md#clear-and-simple-design Root pinning stays in one helper and general payload ordering/serialization stays in createNativeTsgoArgs.
