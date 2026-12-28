@@ -19,11 +19,11 @@ func runBoundaryRule(t *testing.T, ruleName, sourcePath, source, optsJSON string
     writeFile(t, filepath.Join(root, filepath.FromSlash(rel)), text)
   }
   file := parseTSFile(t, fullSourcePath, source)
-  resolver := InlineRuleResolver{
-    Rules:   RuleConfig{ruleName: SeverityError},
-    Options: RuleOptionsMap{ruleName: json.RawMessage(optsJSON)},
+  engine, err := newRuleSnapshotEngine(ruleName, json.RawMessage(optsJSON))
+  if err != nil {
+    t.Fatalf("%s: %v", ruleName, err)
   }
-  findings := NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  findings := engine.Run([]*shimast.SourceFile{file}, nil)
   recordFindingBehavioralWitnesses(t, findings, behavioralWitnessProject)
   return findings
 }
