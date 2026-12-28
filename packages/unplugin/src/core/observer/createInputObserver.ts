@@ -287,7 +287,14 @@ export function createInputObserver(
       caseSensitive(directory) {
         const known = directoryFacts.get(directory);
         if (known !== undefined) return known.sensitive;
-        const sensitive = probe(directory);
+        // A wave has nobody to throw to. An unanswered policy is unknown,
+        // and an input of unknown policy is polled.
+        let sensitive: boolean | undefined;
+        try {
+          sensitive = probe(directory);
+        } catch {
+          sensitive = undefined;
+        }
         // A prefix above the scope root needs no admission key of its own.
         if (directoryOwners.has(directory))
           directoryFacts.set(directory, { sensitive });

@@ -3,7 +3,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 import { normalizeGraphInputObservation } from "../envelope/normalizeGraphInputObservation";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
+import { createWatchPathIdentityContext } from "../filesystem/createWatchPathIdentityContext";
 import { graphInputObservationFailures } from "./graphInputObservationFailures";
 
 /**
@@ -34,6 +34,6 @@ export function validateGraphInputObservation(
     file,
     normalized,
     filesystem,
-    createHostPathIdentityContext(filesystem),
+    createWatchPathIdentityContext(filesystem),
   );
 }

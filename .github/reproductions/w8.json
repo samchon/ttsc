@@ -115,5 +115,12 @@
       "tests/test-unplugin/src/features/test_watch_helpers_start_once_and_report_every_way_they_end.ts"
     ],
     "failures": ["a missing binding is named"]
+  },
+  {
+    "issue": 3781,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_watch_callbacks_take_an_unanswered_case_policy_as_unknown.ts"
+    ],
+    "failures": ["the command did not answer in time"]
   }
 ]

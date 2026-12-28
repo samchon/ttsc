@@ -3,7 +3,7 @@ import { pluginSourceCovers } from "ttsc/plugin-source";
 
 import type { TtscProjectSpellings } from "../filesystem/TtscProjectSpellings";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
+import { createWatchPathIdentityContext } from "../filesystem/createWatchPathIdentityContext";
 import { normalizeHostInputName } from "../filesystem/normalizeHostInputName";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { relativeToProject } from "../filesystem/relativeToProject";
@@ -130,10 +130,7 @@ export async function createHostInputMutationTracker(
     (filesystem.platform ?? process.platform) === "win32"
       ? path.win32
       : path.posix;
-  const identities = createHostPathIdentityContext(
-    filesystem,
-    caseSensitive ?? filesystem.caseSensitive,
-  );
+  const identities = createWatchPathIdentityContext(filesystem, caseSensitive);
   // The project root in both of its spellings: an input the compiler reported
   // physically is the project's as much as one spelled as the project was
   // named, and the root's observer is opened once, under the name.
@@ -475,7 +472,7 @@ export async function createHostInputMutationTracker(
     const rename = eventType === "rename";
     if (events === "rename" && !rename) return undefined;
     const changed = paths.resolve(directory, filename);
-    const current = createHostPathIdentityContext(filesystem);
+    const current = createWatchPathIdentityContext(filesystem);
     const key = pathIdentityKey(changed, identities);
     if (
       key !== pathIdentityKey(changed, current) ||

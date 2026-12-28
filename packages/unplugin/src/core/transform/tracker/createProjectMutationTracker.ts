@@ -5,7 +5,7 @@ import { PERMISSIVE_PROJECT_MEMBERSHIP_POLICY } from "../../tsconfig/PERMISSIVE_
 import { isClockProbePath } from "../clock/isClockProbePath";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
+import { createWatchPathIdentityContext } from "../filesystem/createWatchPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { pathIsWithin } from "../filesystem/pathIsWithin";
 import type { TtscProjectDirectorySnapshot } from "../project/TtscProjectDirectorySnapshot";
@@ -109,7 +109,7 @@ export async function createProjectMutationTracker(
     (filesystem.platform ?? process.platform) === "win32"
       ? path.win32
       : path.posix;
-  const identities = createHostPathIdentityContext(filesystem);
+  const identities = createWatchPathIdentityContext(filesystem);
   const root = commonDirectoryRoot(
     directories.map((directory) => directory.path),
     filesystem.platform,
@@ -224,7 +224,7 @@ export async function createProjectMutationTracker(
   };
   const reportsMembership = (location: string, filename: string): boolean => {
     const changed = paths.join(location, filename);
-    const current = createHostPathIdentityContext(filesystem);
+    const current = createWatchPathIdentityContext(filesystem);
     if (
       pathIdentityKey(changed, identities) !==
         pathIdentityKey(changed, current) ||
@@ -265,19 +265,14 @@ export async function createProjectMutationTracker(
   // Content belongs to the walk too. A recursive native backend can report
   // activity below directories the directory-level backend never opens.
   // Preserve native aliases of captured inputs before excluding any subtree.
-  let inputIdentityKeys: Set<string> | undefined;
-  try {
-    inputIdentityKeys = new Set(
-      [...covered].map((file) => pathIdentityKey(file, identities)),
-    );
-  } catch {
-    tracker.unverified = true;
-  }
+  const inputIdentityKeys = new Set(
+    [...covered].map((file) => pathIdentityKey(file, identities)),
+  );
   // Whether an event path can be another name of a captured input or of a
   // directory the walk entered.
   const namesKnown = createPathAliasMatcher(
     () => [
-      ...(inputIdentityKeys ?? []),
+      ...inputIdentityKeys,
       ...[...knownDirectories].map((directory) =>
         pathIdentityKey(directory, identities),
       ),
@@ -290,18 +285,12 @@ export async function createProjectMutationTracker(
       return false;
     const changed = paths.resolve(location, filename);
     if (covered.has(changed)) return true;
-    if (inputIdentityKeys === undefined) return true;
-    try {
-      const current = createHostPathIdentityContext(filesystem);
-      if (
-        inputIdentityKeys.has(pathIdentityKey(changed, identities)) ||
-        inputIdentityKeys.has(pathIdentityKey(changed, current))
-      )
-        return true;
-    } catch {
-      tracker.unverified = true;
+    const current = createWatchPathIdentityContext(filesystem);
+    if (
+      inputIdentityKeys.has(pathIdentityKey(changed, identities)) ||
+      inputIdentityKeys.has(pathIdentityKey(changed, current))
+    )
       return true;
-    }
     return namesKnown(changed, root) || !excludedFromWalk(changed, false);
   };
   const reportsNewMembership = (

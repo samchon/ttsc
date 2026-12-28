@@ -1,6 +1,6 @@
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
-import { createHostPathIdentityContext } from "../transform/filesystem/createHostPathIdentityContext";
+import { createWatchPathIdentityContext } from "../transform/filesystem/createWatchPathIdentityContext";
 import type { ViteDevServerLike } from "./ViteDevServerLike";
 import type { ViteModuleGraphLike } from "./ViteModuleGraphLike";
 import type { ViteModuleNodeLike } from "./ViteModuleNodeLike";
@@ -98,7 +98,7 @@ export function reloadImporters(
   const reloads: Promise<void>[] = [];
   let identities: FilesystemPathIdentityContext | undefined;
   const getIdentities = (): FilesystemPathIdentityContext =>
-    (identities ??= createHostPathIdentityContext());
+    (identities ??= createWatchPathIdentityContext());
   for (const { graph, reload } of targets) {
     const lookup: {
       identities(): FilesystemPathIdentityContext;

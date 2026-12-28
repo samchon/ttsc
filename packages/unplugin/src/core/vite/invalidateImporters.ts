@@ -1,6 +1,6 @@
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
-import { createHostPathIdentityContext } from "../transform/filesystem/createHostPathIdentityContext";
+import { createWatchPathIdentityContext } from "../transform/filesystem/createWatchPathIdentityContext";
 import type { ViteDevServerLike } from "./ViteDevServerLike";
 import type { ViteModuleNodeLike } from "./ViteModuleNodeLike";
 import { selectModuleGraphs } from "./selectModuleGraphs";
@@ -49,7 +49,7 @@ export function invalidateImporters(
 ): void {
   let identities: FilesystemPathIdentityContext | undefined;
   const getIdentities = (): FilesystemPathIdentityContext =>
-    (identities ??= createHostPathIdentityContext());
+    (identities ??= createWatchPathIdentityContext());
   for (const graph of selectModuleGraphs(server)) {
     const lookup: {
       identities(): FilesystemPathIdentityContext;
