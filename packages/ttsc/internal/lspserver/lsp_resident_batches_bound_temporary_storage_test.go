@@ -35,9 +35,9 @@ func TestResidentBatchesBoundTemporaryStorage(t *testing.T) {
       runtime.ReadMemStats(&before)
       switch route {
       case "ordinary":
-        source.InvalidateResidentProgramsForWatchedChanges(uris, nil)
+        source.InvalidateResidentProgramsForOwnedWatchedChanges(uris, nil, nil)
       case "external":
-        source.InvalidateResidentProgramsForWatchedChanges(uris, uris)
+        source.InvalidateResidentProgramsForOwnedWatchedChanges(uris, uris, nil)
       case "direct":
         source.InvalidateResidentPrograms(uris...)
       }
@@ -61,8 +61,8 @@ func TestResidentBatchesBoundTemporaryStorage(t *testing.T) {
 
   sc := newResidentSidecar()
   source := &NativePluginSource{residents: map[string]*residentSidecar{"a": sc}}
-  source.InvalidateResidentProgramsForWatchedChanges(uris[:512], uris[:512])
-  source.InvalidateResidentProgramsForWatchedChanges(uris[:1], uris[:1])
+  source.InvalidateResidentProgramsForOwnedWatchedChanges(uris[:512], uris[:512], nil)
+  source.InvalidateResidentProgramsForOwnedWatchedChanges(uris[:1], uris[:1], nil)
   if sc.invalidate || len(sc.changed) != 512 || len(sc.external) != 512 {
     t.Fatal("a duplicate at capacity dropped pending changes")
   }
@@ -78,7 +78,7 @@ func TestResidentBatchesBoundTemporaryStorage(t *testing.T) {
     plugins:   []NativeLSPPluginEntry{owner},
     residents: map[string]*residentSidecar{key: first, "sibling": sibling},
   }
-  source.InvalidateResidentProgramsForWatchedChanges(nil, nil)
+  source.InvalidateResidentProgramsForOwnedWatchedChanges(nil, nil, nil)
   owners := map[string][]string{}
   external := []string{"file:///shared.md"}
   for i := range 512 {

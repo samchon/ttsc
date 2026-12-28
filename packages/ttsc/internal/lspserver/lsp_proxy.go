@@ -410,9 +410,6 @@ type documentOverlaySource interface {
 // documentOverlays lists buffers the editor has not saved. The daemon lints
 // those texts from an overlay and does not write them to disk.
 func (p *Proxy) documentOverlays() []DocumentOverlay {
-  if p == nil {
-    return nil
-  }
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
   if len(p.dirtyDocuments) == 0 || len(p.documentText) == 0 {
@@ -930,17 +927,7 @@ func (p *Proxy) handleCodeActionRequest(env Envelope) (bool, error) {
     p.pendingMu.Unlock()
     go func() {
       defer p.releaseEdit(pending.generation)
-      if !p.isDocumentCleanAt(pending.generation) {
-        if !finish() {
-          return
-        }
-        p.reportAsyncError(p.writeResult(env.ID, []LSPCodeAction{}))
-        return
-      }
       actions := p.sourceCodeActions(request, pending)
-      if !p.isDocumentCleanAt(pending.generation) {
-        actions = []LSPCodeAction{}
-      }
       if !finish() {
         return
       }
@@ -1117,8 +1104,10 @@ type requestSource interface {
   executeCommandFor(request context.Context, command string, args []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error)
 }
 
+// sourceCodeActions asks the plugins for the actions of a request, unless the
+// editor has cancelled it or changed its document since.
 func (p *Proxy) sourceCodeActions(request context.Context, pending pendingCodeActionRequest) []LSPCodeAction {
-  if request.Err() != nil {
+  if request.Err() != nil || !p.isDocumentCleanAt(pending.generation) {
     return nil
   }
   if source, ok := p.source.(requestSource); ok {
@@ -1529,14 +1518,12 @@ func (p *Proxy) augmentUpstream(env Envelope, body []byte) []byte {
 
 func (p *Proxy) completeCodeActionResponse(request context.Context, finish func() bool, env Envelope, body []byte, pending pendingCodeActionRequest) {
   defer p.releaseEdit(pending.generation)
-  if augmented, ok := p.appendCodeActions(request, env, pending); ok {
-    if !finish() {
-      return
-    }
-    p.reportAsyncError(p.writeAugmentedCodeActionFrameIfCurrent(pending, augmented, body))
+  augmented, ok := p.appendCodeActions(request, env, pending)
+  if !finish() {
     return
   }
-  if !finish() {
+  if ok {
+    p.reportAsyncError(p.writeAugmentedCodeActionFrameIfCurrent(pending, augmented, body))
     return
   }
   p.reportAsyncError(p.writeEditorFrame(body))
@@ -1708,9 +1695,6 @@ func (p *Proxy) writePluginDiagnosticsIfCurrent(
   generation uint64,
   diagnostics []LSPDiagnostic,
 ) error {
-  if uri == "" {
-    return nil
-  }
   rawDiagnostics := marshalLSPDiagnostics(diagnostics)
   p.writeMu.Lock()
   defer p.writeMu.Unlock()
@@ -1946,9 +1930,6 @@ func (p *Proxy) cacheDidOpenText(params documentNotification) {
 // proxy cannot patch reliably, so it drops the entry and the formatting handler
 // falls back to reading disk.
 func (p *Proxy) cacheDidChangeText(params documentNotification) {
-  if len(params.ContentChanges) == 0 {
-    return
-  }
   uri := params.TextDocument.URI
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
@@ -2241,9 +2222,6 @@ func (p *Proxy) nextDiagnosticsGenerationsLocked(uri string) (uint64, uint64) {
 // its first request number, even across the two issuers (#3346).
 func (p *Proxy) nextDocumentDiagnosticLocked(uri string) uint64 {
   p.diagnosticSequence++
-  if p.diagnosticSequence == 0 {
-    p.diagnosticSequence++
-  }
   p.diagnosticGeneration[uri] = p.diagnosticSequence
   return p.diagnosticSequence
 }
@@ -2497,9 +2475,6 @@ func (p *Proxy) completionHintsRefreshed() {
 // initialize response, because until then every trigger is still in time.
 func (p *Proxy) takeUnadvertisedCompletionTriggers() []string {
   triggers := p.pluginCompletionTriggerCharacters()
-  if len(triggers) == 0 {
-    return nil
-  }
   p.capabilityMu.Lock()
   defer p.capabilityMu.Unlock()
   if !p.initializeAnswered {
@@ -2600,13 +2575,6 @@ func (p *Proxy) invalidateResidentPluginsForURIs(uris ...string) {
   }
 }
 
-type watchedResidentInvalidator interface {
-  InvalidateResidentProgramsForWatchedChanges(
-    changedURIs []string,
-    externalURIs []string,
-  )
-}
-
 type ownedWatchedResidentInvalidator interface {
   InvalidateResidentProgramsForOwnedWatchedChanges(
     changedURIs []string,
@@ -2625,13 +2593,6 @@ func (p *Proxy) invalidateResidentPluginsForWatchedChanges(
       changedURIs,
       externalURIs,
       externalOwners,
-    )
-    return
-  }
-  if source, ok := p.source.(watchedResidentInvalidator); ok {
-    source.InvalidateResidentProgramsForWatchedChanges(
-      changedURIs,
-      externalURIs,
     )
     return
   }
@@ -2878,21 +2839,12 @@ func (p *Proxy) withdrawPluginDiagnosticsForDeletedDocument(uris ...string) erro
 // delivered to the resident daemon as a changed URI, rather than forcing it to
 // drop the warm Program and reload.
 func watchedFileChangeIsLocalizable(uri string, changeType *int) bool {
-  if uri == "" || changeType == nil {
-    return false
-  }
-  switch *changeType {
-  case fileChangeTypeChanged:
-    // A configuration edit can change the compiler options and the selected root
-    // files at once, which is not a single-file update however it is spelled.
-    return !isProjectConfigURI(uri)
-  case fileChangeTypeCreated, fileChangeTypeDeleted:
-    // The root set moved, which tsgo's per-file UpdateProgram cannot express.
-    return false
-  default:
-    // A FileChangeType outside the enum LSP defines.
-    return false
-  }
+  // A created or deleted file moves the root set, which tsgo's per-file
+  // UpdateProgram cannot express. A configuration edit can change the compiler
+  // options and the selected root files at once, which is not a single-file
+  // update however it is spelled.
+  return uri != "" && changeType != nil &&
+    *changeType == fileChangeTypeChanged && !isProjectConfigURI(uri)
 }
 
 type projectInputMatcher interface {
@@ -3106,13 +3058,12 @@ func (p *Proxy) refreshProjectDiagnostics(uint64) {
       owners = nil
     }
     refresh = source.ProjectDiagnosticsForOwners(owners)
-  } else if source, ok := p.source.(projectDiagnosticsSource); ok {
-    refresh.publication = source.ProjectDiagnostics()
+  } else {
+    // A refresh is pending only for a source that has one of the two shapes.
+    refresh.publication = p.source.(projectDiagnosticsSource).ProjectDiagnostics()
     refresh.complete =
       refresh.publication != nil && refresh.publication.URI != ""
     refresh.selected = 1
-  } else {
-    return
   }
   if refresh.selected == 0 {
     if refresh.complete {
@@ -3299,32 +3250,19 @@ func (p *Proxy) shutdownResidentPlugins() {
     }
     if source, ok := p.source.(io.Closer); ok {
       _ = source.Close()
-      return
-    }
-    type residentShutdown interface{ shutdownResidents() }
-    if source, ok := p.source.(residentShutdown); ok {
-      source.shutdownResidents()
     }
   })
 }
 
+// mergeCommandIDs adds identifiers to a list of a decoded capability.
 func mergeCommandIDs(existing any, additions []string) []string {
   seen := map[string]struct{}{}
   out := make([]string, 0, len(additions))
-  switch list := existing.(type) {
-  case []any:
-    for _, value := range list {
-      if id, ok := value.(string); ok && id != "" {
-        seen[id] = struct{}{}
-        out = append(out, id)
-      }
-    }
-  case []string:
-    for _, id := range list {
-      if id != "" {
-        seen[id] = struct{}{}
-        out = append(out, id)
-      }
+  list, _ := existing.([]any)
+  for _, value := range list {
+    if id, ok := value.(string); ok && id != "" {
+      seen[id] = struct{}{}
+      out = append(out, id)
     }
   }
   for _, id := range additions {
@@ -3379,9 +3317,6 @@ func copyRawDiagnostics(diagnostics []json.RawMessage) []json.RawMessage {
 // rather than corrupting it).
 func (p *Proxy) appendCodeActions(request context.Context, env Envelope, pending pendingCodeActionRequest) ([]byte, bool) {
   if env.IsErrorResponse() {
-    return nil, false
-  }
-  if !p.isDocumentCleanAt(pending.generation) {
     return nil, false
   }
   trimmed := bytes.TrimSpace(env.Result)

@@ -67,7 +67,7 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
       t.Fatal(err)
     }
     source.InvalidateResidentPrograms("file:///b.ts", "file:///c.ts")
-    source.InvalidateResidentProgramsForWatchedChanges([]string{"file:///b.ts", "file:///data.txt"}, []string{"file:///data.txt"})
+    source.InvalidateResidentProgramsForOwnedWatchedChanges([]string{"file:///b.ts", "file:///data.txt"}, []string{"file:///data.txt"}, nil)
     diagnose()
     diagnose()
     source.InvalidateResidentPrograms("file:///b.ts")
@@ -82,7 +82,7 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
     source.InvalidateResidentPrograms(many...)
     source.InvalidateResidentPrograms("file:///last.ts")
     diagnose()
-    source.InvalidateResidentProgramsForWatchedChanges(append(many, "file:///data.txt"), []string{"file:///data.txt"})
+    source.InvalidateResidentProgramsForOwnedWatchedChanges(append(many, "file:///data.txt"), []string{"file:///data.txt"}, nil)
     diagnose()
     want := []string{
       `{"verb":"lsp-diagnostics","uri":"file:///a.ts"}`,
