@@ -153,7 +153,10 @@ export interface ITtscLintTypeScriptNoRestrictedTypesRuleOptions {
  * @evidence contracts/common.md#meaningful-documentation Members explain structural-thenable opt-in and safe-discard categories, including IIFE/void defaults with separate paragraphs.
  */
 export interface ITtscLintTypeScriptNoFloatingPromisesRuleOptions {
-  /** Functions whose returned Promises may be discarded safely. */
+  /**
+   * Functions whose returned Promises may be discarded safely. A function goes by
+   * the name it is called by, also as a member, and by that of its declaration.
+   */
   allowForKnownSafeCalls?: readonly TtscLintTypeOrValueSpecifier[];
 
   /** Promise types whose values may be discarded safely. */

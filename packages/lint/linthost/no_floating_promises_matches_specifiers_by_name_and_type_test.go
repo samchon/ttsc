@@ -18,7 +18,7 @@ import (
 //  3. Read the advice of the message when `void` is no escape.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the rule on a checked Program with authored options and returns its findings.
-// @evidence contracts/testing.md#independent-expectations The option documentation of typescript-eslint decides which declaration each specifier names. A specifier of a file also finds a called member, as in version 0.41.2.
+// @evidence contracts/testing.md#independent-expectations The option documentation of typescript-eslint decides which declaration each specifier names. A called member is found by its key, as in version 0.41.2.
 // @evidence contracts/testing.md#distinguishing-cases Each listed declaration stands beside one of another name, place or type.
 // @evidence contracts/testing.md#execution-ownership Every row checks one text held in memory by the lint Go process.
 func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
@@ -29,7 +29,7 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
     {
       `{"allowForKnownSafeCalls":["run"]}`,
       "declare const api: { run(): Promise<void> }; declare const table: Record<string, () => Promise<void>>; declare const key: string; declare function load(): () => Promise<void>; api['run'](); api[`run`](); table['run'](); table[key](); load()(); (async () => {})();",
-      []string{"table['run']();", "table[key]();", "load()();", "(async () => {})();"},
+      []string{"table[key]();", "load()();", "(async () => {})();"},
     },
     {
       `{"allowForKnownSafeCalls":["load"]}`,

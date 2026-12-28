@@ -147,57 +147,54 @@ func wholeTypeMatchesSpecifier(ctx *Context, t *shimchecker.Type, specifier type
   return specifier.anywhere || symbolMatchesSource(ctx, place, specifier)
 }
 
-// valueMatchesSomeSpecifier reports whether the text of callee, a name without
-// an object before it, meets one of specifiers. The package is that of its type.
+// valueMatchesSomeSpecifier reports whether callee, whose type is t, meets one of
+// specifiers. A called value goes by the name that callee writes, also as a
+// member, and by that of its declaration, which an import can rename.
 //
-// A file or a library is that of the declaration. Upstream compares the name
-// alone there, although its documentation asks for the place as well. A
-// specifier of a file also names the member that callee reads, and the
-// declaration behind an import of another name.
+// Its place is that of the declaration, and a package can be that of its type
+// too. Upstream compares the name alone for a file or a library, although its
+// documentation asks for the place as well.
 func valueMatchesSomeSpecifier(ctx *Context, callee *shimast.Node, t *shimchecker.Type, specifiers []typeOrValueSpecifier) bool {
-  name := identifierText(callee)
+  name, symbol := calledValue(ctx, callee)
   return slices.ContainsFunc(specifiers, func(specifier typeOrValueSpecifier) bool {
-    if specifier.From == "file" && !specifier.anywhere {
-      symbol := calledSymbol(ctx, callee)
-      return symbol != nil && (specifier.names(name) || specifier.names(shimast.SymbolNameOf(symbol))) &&
-        symbolMatchesSource(ctx, symbol, specifier)
-    }
-    if name == "" || !specifier.names(name) {
+    if !(name != "" && specifier.names(name) || symbol != nil && specifier.names(shimast.SymbolNameOf(symbol))) {
       return false
     }
-    if specifier.anywhere {
+    if specifier.anywhere || symbol != nil && symbolMatchesSource(ctx, symbol, specifier) {
       return true
     }
-    if specifier.From == "package" {
-      place := t.Symbol()
-      if place == nil {
-        place = t.Alias().Symbol()
-      }
-      return symbolMatchesSource(ctx, place, specifier)
+    if specifier.From != "package" {
+      return false
     }
-    symbol := calledSymbol(ctx, callee)
-    return symbol != nil && symbolMatchesSource(ctx, symbol, specifier)
+    place := t.Symbol()
+    if place == nil {
+      place = t.Alias().Symbol()
+    }
+    return symbolMatchesSource(ctx, place, specifier)
   })
 }
 
-// calledSymbol returns the declaration that callee names, behind its imports, or
-// nil. callee is a name, or a member with a key that its text tells.
-func calledSymbol(ctx *Context, callee *shimast.Node) *shimast.Symbol {
+// calledValue returns the name that callee writes and the declaration behind it
+// and its imports, each empty when there is none. callee is a name, or a member
+// with a key that its text tells.
+func calledValue(ctx *Context, callee *shimast.Node) (string, *shimast.Symbol) {
+  var name string
   var symbol *shimast.Symbol
   switch callee.Kind {
   case shimast.KindIdentifier:
-    symbol = ctx.Checker.GetSymbolAtLocation(callee)
+    name, symbol = identifierText(callee), ctx.Checker.GetSymbolAtLocation(callee)
   case shimast.KindPropertyAccessExpression:
-    symbol = ctx.Checker.GetSymbolAtLocation(callee.Name())
+    name, symbol = identifierText(callee.Name()), ctx.Checker.GetSymbolAtLocation(callee.Name())
   case shimast.KindElementAccessExpression:
     if member, _ := referenceMemberParts(callee); member.staticKey != nil {
-      symbol = ctx.Checker.GetPropertyOfType(ctx.Checker.GetTypeAtLocation(member.object), *member.staticKey)
+      name = *member.staticKey
+      symbol = ctx.Checker.GetPropertyOfType(ctx.Checker.GetTypeAtLocation(member.object), name)
     }
   }
   if symbol != nil && shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
     symbol = ctx.Checker.GetAliasedSymbol(symbol)
   }
-  return symbol
+  return name, symbol
 }
 
 func (s typeOrValueSpecifier) names(name string) bool {

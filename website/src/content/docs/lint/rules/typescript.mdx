@@ -693,7 +693,8 @@ Acceptable sinks are `await`, a callable rejection handler, assignment, the conf
 - A name or a package between slashes, such as `"/^safe/i"`, is a regular expression in the RE2 syntax of Go. RE2 has no lookahead, lookbehind or backreference. An expression with one of them counts as a plain name, as an invalid one does.
 - A package has the `name` of the nearest `package.json` that holds one, not that of its folder. The name of a `declare module` block counts as well, and so does `semver` for `@types/semver`.
 - A specifier meets a union when it names each member. Write the names of the members into one `name` list.
-- `"from": "file"` without a `path` means every file below the project directory, also one of an installed package. It also names a called member, such as `run` in `api.run()`.
+- `"from": "file"` without a `path` means every file below the project directory, also one of an installed package.
+- Every specifier also names a called member, such as `run` in `api.run()` and `api["run"]()`. A function that is imported under another name goes by both names.
 
 Upstream compares only the name of a called function with a specifier from a file or a library. This rule compares the place too, as the upstream documentation describes. For a file without a `path`, upstream asks whether its path starts with the text of the current directory, so `/work/app-old` passes as a part of `/work/app`. This rule compares whole folder names.
 
