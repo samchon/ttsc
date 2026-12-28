@@ -23,10 +23,12 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * 4. Put a file, a link and a directory of another kind in the place of the lock.
  *    Each is named and left alone. A kind that a machine crash emptied counts.
  * 5. Let another contender publish the directory first, and hold the lock in it.
+ * 6. Take the lock from a holder that ended, and from one that releases it right
+ *    after the first attempt. One call does it, and the history empties.
  *
  * @evidence contracts/testing.md#behavioral-verification The production lock runs over real directories. Another process acts inside the file operation that the case names.
  * @evidence contracts/testing.md#independent-expectations Nobody holds a lock whose folder is gone, and a holder that did nothing keeps its lock.
- * @evidence contracts/testing.md#distinguishing-cases The same folder disappears at two steps, a refused file fails with another code, and four things stand in the place of a lock.
+ * @evidence contracts/testing.md#distinguishing-cases The same folder disappears at two steps, a refused file fails with another code, and four things stand in the place of a lock. A live holder of step 5 keeps the lock that the two of step 6 lose, so a call that recovers nobody fails the one and a call that recovers anybody the other.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary folder and starts no process.
  */
 export function test_directory_lock_is_taken_whole_or_not_at_all(): void {
@@ -43,6 +45,8 @@ export function test_directory_lock_is_taken_whole_or_not_at_all(): void {
   failures.row("a folder around the lock", () => surrounds(open()));
   failures.row("something else in the place", () => meets(root));
   failures.row("another contender was first", () => loses(open()));
+  for (const end of ["killed", "released"] as const)
+    failures.row(`a holder that ended: ${end}`, () => succeeds(open(), end));
   failures.throwIfFailed("a lock was taken in part");
 }
 
@@ -195,4 +199,33 @@ function loses(directory: string): void {
   assert.equal(holder(second), lease.generation);
   assert.deepEqual(fs.readdirSync(path.dirname(directory)), ["entry.lock"]);
   assert.equal(first.release(lease), true);
+}
+
+function succeeds(directory: string, end: "killed" | "released"): void {
+  fs.mkdirSync(path.dirname(directory));
+  const former = new DirectoryLock(directory, { label: LABEL });
+  let held: DirectoryLock.Lease | undefined;
+  if (end === "killed") AuthoredLock.abandon(former);
+  else held = acquire(former);
+  const lock = new DirectoryLock(directory, {
+    label: LABEL,
+    system: {
+      files: AuthoredLock.files({
+        renameSync: (from, to) => {
+          try {
+            fs.renameSync(from, to);
+          } catch (error) {
+            if (held !== undefined) assert.equal(former.release(held), true);
+            held = undefined;
+            throw error;
+          }
+        },
+      }),
+    },
+  });
+  const lease = lock.take();
+  assert.ok(lease, "the lock was left to an ended holder");
+  assert.equal(holder(former), lease.generation);
+  assert.equal(lock.release(lease), true);
+  assert.deepEqual(fs.readdirSync(path.join(directory, "retired")), []);
 }

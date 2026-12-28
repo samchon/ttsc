@@ -20,17 +20,21 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * 1. Remove a free lock and one of a killed holder: nothing of them is left.
  * 2. Keep a lock that is held, whose history somebody can use, whose key is in
  *    use, or that is not there. A holder that stood still for forty days keeps
- *    its signs of life.
+ *    its signs of life. An unpublished generation of that age goes, and a recent
+ *    one stays.
  * 3. Let a user come and go between the two checks, and let another process take
  *    the lock over from the removal. Both locks stay, and the second one stays
  *    held.
  * 4. Let a contender arrive right after the directory moved aside: it gets a lock
  *    of its own, which the removal does not touch.
  * 5. Refuse the move: the lock stays and is free.
+ * 6. Follow the file that proves the holder alive. On POSIX it is open until the
+ *    directory has moved (samchon/ttsc#2909). Windows would refuse to move an
+ *    open file, so it is closed and removed before.
  *
  * @evidence contracts/testing.md#behavioral-verification The production removal runs over real directories. The other process acts in the check or the operation that the case names.
  * @evidence contracts/testing.md#independent-expectations The case holds or frees each lock itself, so it knows who needs the directory.
- * @evidence contracts/testing.md#distinguishing-cases Four reasons to stay stand beside two locks that go. Another process acts before the second check, after it and after the move.
+ * @evidence contracts/testing.md#distinguishing-cases Four reasons to stay stand beside two locks that go. Another process acts before the second check, after it and after the move. Each system of step 6 fails with the order of the other one.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary folder and starts no process.
  */
 export function test_directory_lock_goes_only_while_nobody_needs_it(): void {
@@ -66,11 +70,19 @@ export function test_directory_lock_goes_only_while_nobody_needs_it(): void {
   row("a held lock", (directory, lock) => {
     const held = acquire(lock);
     const sign = path.join(directory, `holder-${held.generation}`);
+    const recent = path.join(directory, `candidate-${"a".repeat(32)}`);
+    const forgotten = path.join(directory, `candidate-${"b".repeat(32)}`);
+    fs.mkdirSync(recent);
+    fs.mkdirSync(forgotten);
     const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
-    fs.utimesSync(sign, old, old);
+    for (const place of [sign, forgotten]) fs.utimesSync(place, old, old);
     assert.equal(lock.remove(), false);
     assert.equal(holder(lock), held.generation);
-    assert.equal(fs.existsSync(sign), true);
+    assert.deepEqual([sign, recent, forgotten].map(fs.existsSync), [
+      true,
+      true,
+      false,
+    ]);
     assert.equal(lock.release(held), true);
   });
   row("a history in use", (directory, lock) => {
@@ -155,6 +167,22 @@ export function test_directory_lock_goes_only_while_nobody_needs_it(): void {
     assert.deepEqual(lock.inspect(), { state: "released" });
     assert.equal(lock.remove(), true);
   });
+  for (const platform of ["darwin", "linux", "win32"] as const)
+    row(`the file of the holder on ${platform}`, (directory, lock) => {
+      lock.release(acquire(lock));
+      const { files, steps } = followSign(directory);
+      const removal = new DirectoryLock(directory, {
+        label: "unit lock",
+        system: { files, platform },
+      });
+      assert.equal(removal.remove(), true);
+      assert.deepEqual(
+        steps,
+        platform === "win32"
+          ? ["close", "remove", "move"]
+          : ["move", "close", "remove"],
+      );
+    });
   failures.throwIfFailed("a lock went or stayed against its use");
 }
 
@@ -168,4 +196,40 @@ function lockOf(
     label: "unit lock",
     system: { files: AuthoredLock.files(changes) },
   });
+}
+
+/**
+ * Record what happens to the file of a holder and to the directory of its lock.
+ * The descriptor belongs to a file beside the lock, so the system of this host
+ * moves the directory in either order. Another opening is refused, as Windows
+ * and macOS do while the holder lives.
+ */
+function followSign(directory: string): { files: LockFiles; steps: string[] } {
+  const steps: string[] = [];
+  const isSign = (file: unknown): boolean =>
+    path.basename(String(file)).startsWith("holder-");
+  let descriptor: number | undefined;
+  return {
+    files: AuthoredLock.files({
+      closeSync: (closed) => {
+        if (closed === descriptor) steps.push("close");
+        fs.closeSync(closed);
+      },
+      openSync: (file, flags, mode) => {
+        if (!isSign(file)) return fs.openSync(file, flags, mode);
+        if (descriptor !== undefined) throw AuthoredLock.refusal("EBUSY");
+        fs.writeFileSync(file, "signs\n");
+        return (descriptor = fs.openSync(`${directory}.sign`, "w"));
+      },
+      renameSync: (from, to) => {
+        if (from === directory) steps.push("move");
+        fs.renameSync(from, to);
+      },
+      rmSync: (place, options) => {
+        if (isSign(place)) steps.push("remove");
+        fs.rmSync(place, options);
+      },
+    }),
+    steps,
+  };
 }

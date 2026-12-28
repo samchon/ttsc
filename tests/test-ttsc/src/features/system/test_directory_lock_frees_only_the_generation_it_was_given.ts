@@ -25,11 +25,12 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *    of a recovery, and right before that of a release. The rename finds its
  *    place taken. Afterwards the history is empty.
  * 4. Let another process take the lock right before a recovery is recorded in it.
- *    The record goes into a successor at most, and leaves it again.
+ *    The record goes into a successor at most, and leaves it again. It also leaves
+ *    one that gave the lock back meanwhile, whose history then empties.
  *
  * @evidence contracts/testing.md#behavioral-verification The production lock works on real directories. The other process acts inside the file operation that the case names, through a second instance of the lock.
  * @evidence contracts/testing.md#independent-expectations The authored order fixes the only holder at each moment, and ESRCH establishes that the first owner ended.
- * @evidence contracts/testing.md#distinguishing-cases A record of another generation, one without any and one of the held generation separate the proof from the pid. A recovery and a release are late at each of the two places where they can be.
+ * @evidence contracts/testing.md#distinguishing-cases A record of another generation, one without any and one of the held generation separate the proof from the pid. A recovery and a release are late at each of the two places where they can be. A record that is looked for only in the held generation keeps the history of step 4 until this process ends.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary folder and starts no process.
  */
 export function test_directory_lock_frees_only_the_generation_it_was_given(): void {
@@ -44,6 +45,9 @@ export function test_directory_lock_frees_only_the_generation_it_was_given(): vo
     failures.row(`a late record, followed: ${followed}`, () =>
       recordsLate(open(), followed),
     );
+  failures.row("a late record in a successor that released", () =>
+    recordsInHistory(open()),
+  );
   failures.throwIfFailed("a late step reached a successor");
 }
 
@@ -164,4 +168,34 @@ function recordsLate(directory: string, followed: boolean): void {
     [],
   );
   assert.equal(peer.release(successor!), true);
+}
+
+function recordsInHistory(directory: string): void {
+  const peer = lockOf(directory);
+  const observers = path.join(directory, "current", "observers");
+  const retired = path.join(directory, "retired");
+  const generation = AuthoredLock.abandon(peer);
+  let successor: DirectoryLock.Lease | undefined;
+  const late = lockOf(
+    directory,
+    AuthoredLock.files({
+      renameSync: (from, to) => {
+        if (path.dirname(String(to)) !== observers)
+          return fs.renameSync(from, to);
+        assert.equal(peer.reclaim(generation), "retired");
+        successor = acquire(peer);
+        fs.mkdirSync(observers);
+        fs.renameSync(from, to);
+        assert.equal(peer.release(successor), true);
+      },
+    }),
+  );
+  assert.equal(late.reclaim(generation), "changed");
+
+  assert.deepEqual(fs.readdirSync(retired), [successor!.generation]);
+  assert.equal(peer.collect(), "empty", "nobody is left to act");
+  assert.deepEqual(fs.readdirSync(directory).sort(), [
+    "protocol-v3",
+    "retired",
+  ]);
 }
