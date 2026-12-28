@@ -80,14 +80,13 @@ func (c command) prepare(args []string) (*preparedCommand, int) {
   }
   root = shimtspath.ResolvePath(root)
 
-  prog, diagnostics, err := driver.LoadProgram(root, *tsconfig, driver.LoadProgramOptions{})
+  prog, _, err := driver.LoadProgram(root, *tsconfig, driver.LoadProgramOptions{})
   if err != nil {
     fmt.Fprintf(c.stderr, "graphdump: could not load %s/%s: %v\n", root, *tsconfig, err)
     return nil, 1
   }
   if prog == nil {
     fmt.Fprintf(c.stderr, "graphdump: could not load %s/%s\n", root, *tsconfig)
-    driver.WritePrettyDiagnostics(c.stderr, diagnostics, root)
     return nil, 1
   }
 
