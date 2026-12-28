@@ -133,7 +133,7 @@ func readsNodeGlobal(ctx *Context, node *shimast.Node, name, module string, path
   if readsGlobal(ctx, node, name) != "" {
     return true
   }
-  source := securityModulePathOf(ctx, node)
+  source := modulePathOf(ctx, node)
   return source != nil && strings.TrimPrefix(source.module, "node:") == module && slices.Equal(source.path, path)
 }
 

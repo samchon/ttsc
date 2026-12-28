@@ -81,7 +81,7 @@ func checkObjectSpread(ctx *Context, node, value *shimast.Node, t *shimchecker.T
   case holdsLibraryInstance(checker, t, "Map", "ReadonlyMap", "WeakMap"):
     const message = "Using the spread operator on a Map in an object will result in an empty object. Did you mean to use `Object.fromEntries(map)` instead?"
     // The entries of a WeakMap cannot be read, and `fromEntries` takes a map only.
-    if slices.ContainsFunc(promiseUnionParts(t), func(part *shimchecker.Type) bool {
+    if slices.ContainsFunc(unionParts(t), func(part *shimchecker.Type) bool {
       return !holdsLibraryInstance(checker, part, "Map", "ReadonlyMap")
     }) {
       ctx.Report(node, message)

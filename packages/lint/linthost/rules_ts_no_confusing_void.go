@@ -176,7 +176,7 @@ func isVoidLike(t *shimchecker.Type) bool {
 
 // holdsVoid reports whether t is `void` or a union with it.
 func holdsVoid(t *shimchecker.Type) bool {
-  return slices.ContainsFunc(promiseUnionParts(t), func(part *shimchecker.Type) bool {
+  return slices.ContainsFunc(unionParts(t), func(part *shimchecker.Type) bool {
     return part.Flags()&shimchecker.TypeFlagsVoid != 0
   })
 }
@@ -190,7 +190,7 @@ func promisesVoid(checker *shimchecker.Checker, function *shimast.Node) bool {
   if !isFunctionExpression(function) {
     return false
   }
-  return slices.ContainsFunc(promiseUnionParts(checker.GetContextualType(function, 0)), func(part *shimchecker.Type) bool {
+  return slices.ContainsFunc(unionParts(checker.GetContextualType(function, 0)), func(part *shimchecker.Type) bool {
     return slices.ContainsFunc(checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall), func(signature *shimchecker.Signature) bool {
       return holdsVoid(checker.GetReturnTypeOfSignature(signature))
     })
@@ -207,7 +207,7 @@ func allowsEmptyReturn(checker *shimchecker.Checker, function *shimast.Node) boo
   if hasAsyncModifier(function) {
     declared = noUnsafeReturnAwaitedType(checker, declared)
   }
-  return slices.ContainsFunc(promiseUnionParts(declared), func(part *shimchecker.Type) bool {
+  return slices.ContainsFunc(unionParts(declared), func(part *shimchecker.Type) bool {
     return isVoidLike(part) || part.Flags()&shimchecker.TypeFlagsAny != 0
   })
 }

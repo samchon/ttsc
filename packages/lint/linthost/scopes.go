@@ -14,67 +14,67 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// shadowScope is one lexical scope. hoists marks the ones that take in the
+// lexicalScope is one lexical scope. hoists marks the ones that take in the
 // `var` declarations of the blocks below them. names holds the values, and types
 // the names that no value has: of a type alias, an interface, a type parameter
 // (also one of `infer`) and a type-only import. Most scopes declare nothing, and
 // both maps are nil in them. The scope of a function has the body of that function.
-type shadowScope struct {
-  parent *shadowScope
-  names  map[string]*shadowBinding
-  types  map[string]*shadowBinding
+type lexicalScope struct {
+  parent *lexicalScope
+  names  map[string]*lexicalBinding
+  types  map[string]*lexicalBinding
   body   *shimast.Node
   hoists bool
 }
 
 // declared returns the declaration of name in the scope. A value comes before a
 // type of that name.
-func (scope *shadowScope) declared(name string) *shadowBinding {
+func (scope *lexicalScope) declared(name string) *lexicalBinding {
   if value := scope.names[name]; value != nil {
     return value
   }
   return scope.types[name]
 }
 
-// shadowBinding is the first declaration of a name in its scope, as a value or as
+// lexicalBinding is the first declaration of a name in its scope, as a value or as
 // a type.
-type shadowBinding struct {
+type lexicalBinding struct {
   name        *shimast.Node
   declaration *shimast.Node
-  scope       *shadowScope
+  scope       *lexicalScope
   isType      bool
 }
 
-type shadowCollector struct {
-  scope *shadowScope
+type lexicalScopes struct {
+  scope *lexicalScope
   // bindings holds the values and the types of the file.
-  bindings   []*shadowBinding
+  bindings   []*lexicalBinding
   visitChild func(*shimast.Node) bool
   // opened holds the innermost scope each node opens. A part that does not see
   // the names of the node it belongs to has the scope around that node: a
   // decorator, a computed name, and all of a conditional type but the true branch.
-  opened map[*shimast.Node]*shadowScope
+  opened map[*shimast.Node]*lexicalScope
 }
 
 type lexicalScopesKey struct{}
 
 type sharedFileScopes struct {
   once   sync.Once
-  scopes *shadowCollector
+  scopes *lexicalScopes
 }
 
-func (s *sharedFileScopes) get(file *shimast.SourceFile) *shadowCollector {
+func (s *sharedFileScopes) get(file *shimast.SourceFile) *lexicalScopes {
   s.once.Do(func() { s.scopes = collectLexicalScopes(file.AsNode()) })
   return s.scopes
 }
 
 // lexicalScopesOf returns the scopes of the file that holds node. The rules of a
 // file share one collection, so none may change it.
-func lexicalScopesOf(ctx *Context, node *shimast.Node) *shadowCollector {
+func lexicalScopesOf(ctx *Context, node *shimast.Node) *lexicalScopes {
   if cached, ok := ctx.fileValue(lexicalScopesKey{}); ok {
-    return cached.(*shadowCollector)
+    return cached.(*lexicalScopes)
   }
-  var collector *shadowCollector
+  var collector *lexicalScopes
   if ctx.shared != nil {
     collector = ctx.shared.scopes.get(ctx.File)
   } else {
@@ -87,8 +87,8 @@ func lexicalScopesOf(ctx *Context, node *shimast.Node) *shadowCollector {
   return collector
 }
 
-func collectLexicalScopes(file *shimast.Node) *shadowCollector {
-  collector := &shadowCollector{opened: map[*shimast.Node]*shadowScope{}}
+func collectLexicalScopes(file *shimast.Node) *lexicalScopes {
+  collector := &lexicalScopes{opened: map[*shimast.Node]*lexicalScope{}}
   collector.visitChild = func(child *shimast.Node) bool {
     collector.walk(child)
     return false
@@ -100,12 +100,12 @@ func collectLexicalScopes(file *shimast.Node) *shadowCollector {
 
 // bindingOf returns the declaration whose value the identifier reads, or nil
 // when no code of the file declares one.
-func (collector *shadowCollector) bindingOf(identifier *shimast.Node) *shadowBinding {
+func (collector *lexicalScopes) bindingOf(identifier *shimast.Node) *lexicalBinding {
   return collector.bindingNamed(identifier, identifierText(identifier))
 }
 
 // bindingNamed returns the declaration that name would read where node stands.
-func (collector *shadowCollector) bindingNamed(node *shimast.Node, name string) *shadowBinding {
+func (collector *lexicalScopes) bindingNamed(node *shimast.Node, name string) *lexicalBinding {
   for scope := collector.scopeAround(node); scope != nil; scope = scope.parent {
     if binding := scope.names[name]; binding != nil && binding.reaches(node) {
       return binding
@@ -119,10 +119,10 @@ func (collector *shadowCollector) bindingNamed(node *shimast.Node, name string) 
 // a declaration of the name that lacks the meaning. It also passes over
 // `import a = b.c`, whose meaning lies in b: a use of that name is taken for one
 // of the declaration around it.
-func (collector *shadowCollector) bindingMeantBy(identifier *shimast.Node) *shadowBinding {
+func (collector *lexicalScopes) bindingMeantBy(identifier *shimast.Node) *lexicalBinding {
   name, asked := identifierText(identifier), meaningAskedBy(identifier)
   for scope := collector.scopeAround(identifier); scope != nil; scope = scope.parent {
-    for _, binding := range [...]*shadowBinding{scope.names[name], scope.types[name]} {
+    for _, binding := range [...]*lexicalBinding{scope.names[name], scope.types[name]} {
       if binding != nil && binding.declaration.Kind != shimast.KindImportEqualsDeclaration &&
         binding.meaning()&asked != 0 && binding.reaches(identifier) {
         return binding
@@ -135,7 +135,7 @@ func (collector *shadowCollector) bindingMeantBy(identifier *shimast.Node) *shad
 // reaches reports whether node, which stands in the scope of the binding, can
 // read it. The parameters and the return type of a function know no name that
 // its body declares.
-func (binding *shadowBinding) reaches(node *shimast.Node) bool {
+func (binding *lexicalBinding) reaches(node *shimast.Node) bool {
   body := binding.scope.body
   return body == nil || node.End() > body.Pos() || binding.name.Pos() < body.Pos()
 }
@@ -152,7 +152,7 @@ const (
 
 // meaning returns what the name of the binding stands for. An import has every
 // meaning, since only its module could tell.
-func (binding *shadowBinding) meaning() nameMeaning {
+func (binding *lexicalBinding) meaning() nameMeaning {
   switch binding.declaration.Kind {
   case shimast.KindImportClause, shimast.KindNamespaceImport, shimast.KindImportSpecifier,
     shimast.KindImportEqualsDeclaration, shimast.KindEnumDeclaration:
@@ -196,7 +196,7 @@ func meaningAskedBy(identifier *shimast.Node) nameMeaning {
 }
 
 // scopeAround returns the innermost scope that holds node.
-func (collector *shadowCollector) scopeAround(node *shimast.Node) *shadowScope {
+func (collector *lexicalScopes) scopeAround(node *shimast.Node) *lexicalScope {
   for node = node.Parent; node != nil; node = node.Parent {
     if scope := collector.opened[node]; scope != nil {
       return scope
@@ -217,7 +217,7 @@ func ownerOfHead(node *shimast.Node) *shimast.Node {
 
 // scopeOfHead returns the scope that the code of a decorator or a computed name
 // reads, when the node that it belongs to opens one of its own, and nil else.
-func (collector *shadowCollector) scopeOfHead(node *shimast.Node) *shadowScope {
+func (collector *lexicalScopes) scopeOfHead(node *shimast.Node) *lexicalScope {
   owner := ownerOfHead(node)
   if collector.opened[owner] == nil {
     return nil
@@ -229,12 +229,12 @@ type bindingWritesKey struct{}
 
 // writesTo returns the identifiers by which the file writes to binding after its
 // declaration. The first question collects the writes to every binding.
-func writesTo(ctx *Context, binding *shadowBinding) []*shimast.Node {
+func writesTo(ctx *Context, binding *lexicalBinding) []*shimast.Node {
   if cached, ok := ctx.fileValue(bindingWritesKey{}); ok {
-    return cached.(map[*shadowBinding][]*shimast.Node)[binding]
+    return cached.(map[*lexicalBinding][]*shimast.Node)[binding]
   }
   scopes := lexicalScopesOf(ctx, binding.name)
-  writes := map[*shadowBinding][]*shimast.Node{}
+  writes := map[*lexicalBinding][]*shimast.Node{}
   forEachFileNodeOf(ctx, writeKinds, func(node *shimast.Node) {
     for _, target := range writeTargetIdentifiers(node) {
       if written := scopes.bindingOf(target); written != nil {
@@ -250,7 +250,7 @@ func writesTo(ctx *Context, binding *shadowBinding) []*shimast.Node {
 // declares.
 type capturedRead struct {
   reference *shimast.Node
-  binding   *shadowBinding
+  binding   *lexicalBinding
 }
 
 // capturedReads returns what fn, with the functions inside it, takes from the
@@ -258,7 +258,7 @@ type capturedRead struct {
 // imports and other bindings of the module are not captured: no call gives them
 // a new value.
 func capturedReads(ctx *Context, fn *shimast.Node) []capturedRead {
-  seen := map[*shadowBinding]bool{}
+  seen := map[*lexicalBinding]bool{}
   return slices.DeleteFunc(allCapturedReads(ctx, fn), func(read capturedRead) bool {
     repeated := seen[read.binding]
     seen[read.binding] = true
@@ -290,12 +290,12 @@ var variableReadsCollectCount atomic.Int64
 
 // variableReadsOf returns the places that read or write each variable of the
 // file by its name.
-func variableReadsOf(ctx *Context) map[*shadowBinding][]*shimast.Node {
+func variableReadsOf(ctx *Context) map[*lexicalBinding][]*shimast.Node {
   if cached, ok := ctx.fileValue(variableReadsKey{}); ok {
-    return cached.(map[*shadowBinding][]*shimast.Node)
+    return cached.(map[*lexicalBinding][]*shimast.Node)
   }
   variableReadsCollectCount.Add(1)
-  reads := map[*shadowBinding][]*shimast.Node{}
+  reads := map[*lexicalBinding][]*shimast.Node{}
   forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
     if !isValueReference(node) {
       return
@@ -311,22 +311,22 @@ func variableReadsOf(ctx *Context) map[*shadowBinding][]*shimast.Node {
 
 // open makes a new scope of node the current one and returns the one around it,
 // which the caller restores.
-func (collector *shadowCollector) open(node *shimast.Node, hoists bool) *shadowScope {
+func (collector *lexicalScopes) open(node *shimast.Node, hoists bool) *lexicalScope {
   outer := collector.scope
-  collector.scope = &shadowScope{parent: outer, hoists: hoists}
+  collector.scope = &lexicalScope{parent: outer, hoists: hoists}
   collector.opened[node] = collector.scope
   return outer
 }
 
 // inside collects the children of node in a new scope of node.
-func (collector *shadowCollector) inside(node *shimast.Node, hoists bool) {
+func (collector *lexicalScopes) inside(node *shimast.Node, hoists bool) {
   outer := collector.open(node, hoists)
   node.ForEachChild(collector.visitChild)
   collector.scope = outer
 }
 
 // declarePattern declares every name of a binding name in the current scope.
-func (collector *shadowCollector) declarePattern(pattern, declaration *shimast.Node) {
+func (collector *lexicalScopes) declarePattern(pattern, declaration *shimast.Node) {
   for _, name := range bindingIdentifierNodes(pattern) {
     collector.declare(collector.scope, name, declaration)
   }
@@ -334,7 +334,7 @@ func (collector *shadowCollector) declarePattern(pattern, declaration *shimast.N
 
 // declare records the first declaration of a name in scope. A namespace merges
 // into a class, function or enum of its name, so it gives way to them.
-func (collector *shadowCollector) declare(scope *shadowScope, name, declaration *shimast.Node) {
+func (collector *lexicalScopes) declare(scope *lexicalScope, name, declaration *shimast.Node) {
   text := identifierText(name)
   if text == "" || text == "this" {
     return
@@ -342,30 +342,30 @@ func (collector *shadowCollector) declare(scope *shadowScope, name, declaration 
   if first := scope.names[text]; first != nil && first.declaration.Kind != shimast.KindModuleDeclaration {
     return
   }
-  binding := &shadowBinding{name: name, declaration: declaration, scope: scope}
+  binding := &lexicalBinding{name: name, declaration: declaration, scope: scope}
   if scope.names == nil {
-    scope.names = map[string]*shadowBinding{}
+    scope.names = map[string]*lexicalBinding{}
   }
   scope.names[text] = binding
   collector.bindings = append(collector.bindings, binding)
 }
 
 // declareType records the first declaration in scope of a name that is no value.
-func (collector *shadowCollector) declareType(scope *shadowScope, name, declaration *shimast.Node) {
+func (collector *lexicalScopes) declareType(scope *lexicalScope, name, declaration *shimast.Node) {
   text := identifierText(name)
   if text == "" || scope.types[text] != nil {
     return
   }
-  binding := &shadowBinding{name: name, declaration: declaration, scope: scope, isType: true}
+  binding := &lexicalBinding{name: name, declaration: declaration, scope: scope, isType: true}
   if scope.types == nil {
-    scope.types = map[string]*shadowBinding{}
+    scope.types = map[string]*lexicalBinding{}
   }
   scope.types[text] = binding
   collector.bindings = append(collector.bindings, binding)
 }
 
 // declareTypes records type parameters in the current scope.
-func (collector *shadowCollector) declareTypes(parameters []*shimast.Node) {
+func (collector *lexicalScopes) declareTypes(parameters []*shimast.Node) {
   for _, parameter := range parameters {
     collector.declareType(collector.scope, parameter.Name(), parameter)
   }
@@ -373,7 +373,7 @@ func (collector *shadowCollector) declareTypes(parameters []*shimast.Node) {
 
 // walkConditionalType gives the names that `infer` declares a scope of their own.
 // Only the true branch reads them.
-func (collector *shadowCollector) walkConditionalType(node *shimast.Node) {
+func (collector *lexicalScopes) walkConditionalType(node *shimast.Node) {
   conditional := node.AsConditionalTypeNode()
   outer := collector.open(node, false)
   inferred := collector.scope
@@ -389,7 +389,7 @@ func (collector *shadowCollector) walkConditionalType(node *shimast.Node) {
 
 // scopeOfInfer returns the scope of the conditional type for which an `infer`
 // declares its name, or nil when it stands outside of an `extends` type.
-func (collector *shadowCollector) scopeOfInfer(node *shimast.Node) *shadowScope {
+func (collector *lexicalScopes) scopeOfInfer(node *shimast.Node) *lexicalScope {
   for ; node.Parent != nil; node = node.Parent {
     if node.Parent.Kind == shimast.KindConditionalType && node.Parent.AsConditionalTypeNode().ExtendsType == node {
       return collector.opened[node.Parent]
@@ -412,7 +412,7 @@ func ownTypeParameters(node *shimast.Node) []*shimast.Node {
   return nil
 }
 
-func (collector *shadowCollector) declareList(node *shimast.Node) {
+func (collector *lexicalScopes) declareList(node *shimast.Node) {
   list := node.AsVariableDeclarationList()
   if list == nil || list.Declarations == nil {
     return
@@ -430,7 +430,7 @@ func (collector *shadowCollector) declareList(node *shimast.Node) {
   }
 }
 
-func (collector *shadowCollector) walk(node *shimast.Node) {
+func (collector *lexicalScopes) walk(node *shimast.Node) {
   if node == nil || isJSDocGraft(node) {
     return
   }
@@ -554,7 +554,7 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
 }
 
 // declareImports binds the names an import clause brings in.
-func (collector *shadowCollector) declareImports(node *shimast.Node) {
+func (collector *lexicalScopes) declareImports(node *shimast.Node) {
   if node == nil {
     return
   }
@@ -576,7 +576,7 @@ func (collector *shadowCollector) declareImports(node *shimast.Node) {
 }
 
 // declareImport binds an imported name in the current scope.
-func (collector *shadowCollector) declareImport(name, declaration *shimast.Node, isType bool) {
+func (collector *lexicalScopes) declareImport(name, declaration *shimast.Node, isType bool) {
   if isType {
     collector.declareType(collector.scope, name, declaration)
   } else {
@@ -584,10 +584,9 @@ func (collector *shadowCollector) declareImport(name, declaration *shimast.Node,
   }
 }
 
-// preferConstLexicalScope returns the node whose scope holds node, by its
-// ancestors alone: a function for its body and its parameters. A property of a
-// class counts as one.
-func preferConstLexicalScope(node *shimast.Node) *shimast.Node {
+// scopeHolder returns the node whose scope holds node, by its ancestors alone: a
+// function for its body and its parameters. A property of a class counts as one.
+func scopeHolder(node *shimast.Node) *shimast.Node {
   if node == nil {
     return nil
   }

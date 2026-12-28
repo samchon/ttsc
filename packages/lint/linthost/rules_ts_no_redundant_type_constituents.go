@@ -86,7 +86,7 @@ func typeNodeParts(checker *shimchecker.Checker, node *shimast.Node) []constitue
     return []constituentPart{{t, t.Flags()}}
   }
   var parts []constituentPart
-  for _, part := range promiseUnionParts(t) {
+  for _, part := range unionParts(t) {
     parts = append(parts, constituentPart{part, part.Flags()})
   }
   return parts

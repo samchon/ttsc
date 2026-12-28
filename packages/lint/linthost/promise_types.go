@@ -24,13 +24,13 @@ func hasThenTaking(
   t *shimchecker.Type,
   callbacks int,
 ) bool {
-  for _, part := range promiseUnionParts(checker.GetApparentType(t)) {
+  for _, part := range unionParts(checker.GetApparentType(t)) {
     thenProperty := checker.GetPropertyOfType(part, "then")
     if thenProperty == nil {
       continue
     }
     thenType := checker.GetTypeOfSymbolAtLocation(thenProperty, location)
-    for _, thenPart := range promiseUnionParts(thenType) {
+    for _, thenPart := range unionParts(thenType) {
       for _, signature := range checker.GetSignaturesOfType(thenPart, shimchecker.SignatureKindCall) {
         parameters := signature.Parameters()
         if len(parameters) >= callbacks && !slices.ContainsFunc(parameters[:callbacks], func(parameter *shimast.Symbol) bool {
@@ -58,7 +58,7 @@ func isCallableCallbackParameter(
       }
     }
   }
-  for _, part := range promiseUnionParts(callbackType) {
+  for _, part := range unionParts(callbackType) {
     if len(checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall)) > 0 {
       return true
     }

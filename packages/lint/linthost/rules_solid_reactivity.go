@@ -237,7 +237,7 @@ func (n *solidReactiveNames) addAccessor(name *shimast.Node) {
 
 // bindingOf returns the declaration behind a name, or nil for another node and
 // for a name that the file does not declare.
-func (n *solidReactiveNames) bindingOf(node *shimast.Node) *shadowBinding {
+func (n *solidReactiveNames) bindingOf(node *shimast.Node) *lexicalBinding {
   if identifierText(node) == "" {
     return nil
   }
@@ -335,7 +335,7 @@ func (n *solidReactiveNames) destructuresUntracked(target, source *shimast.Node)
 // isProps reports whether a binding is the props of a component: the only
 // parameter of a function, with props in its name, or with any name where the
 // function renders JSX and has the name of a component.
-func (n *solidReactiveNames) isProps(binding *shadowBinding) bool {
+func (n *solidReactiveNames) isProps(binding *lexicalBinding) bool {
   if binding.declaration.Kind != shimast.KindParameter {
     return false
   }

@@ -958,7 +958,7 @@ func unicornPreventAbbreviationsBindingScope(declaration *shimast.Node) *shimast
     }
     return nil
   }
-  scope := preferConstLexicalScope(declaration)
+  scope := scopeHolder(declaration)
   if scope != nil && scope.Kind == shimast.KindBlock && scope.Parent != nil &&
     scope.Parent.Kind == shimast.KindCatchClause {
     return scope.Parent

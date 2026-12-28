@@ -121,11 +121,11 @@ func noUnsafeEnumComparisonMismatch(enumSide, otherSide *shimchecker.Type) bool 
 // member type that is neither null nor undefined. `value: Fruit | 0` says that
 // `value === 0` is meant.
 func noUnsafeEnumComparisonSharesValue(a, b *shimchecker.Type) bool {
-  for _, left := range promiseUnionParts(a) {
+  for _, left := range unionParts(a) {
     if left.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
       continue
     }
-    for _, right := range promiseUnionParts(b) {
+    for _, right := range unionParts(b) {
       if left == right {
         return true
       }

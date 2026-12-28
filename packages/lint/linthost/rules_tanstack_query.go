@@ -29,7 +29,7 @@ func (r tanstackQueryRule) Check(ctx *Context, node *shimast.Node) {
 // module that accepts holds for, or "". It follows the declaration of each name,
 // so a parameter called like an import is not the import.
 func moduleMemberOf(ctx *Context, expression *shimast.Node, accepts func(module string) bool) string {
-  source := securityModulePathOf(ctx, expression)
+  source := modulePathOf(ctx, expression)
   if source == nil || len(source.path) != 1 || !accepts(source.module) {
     return ""
   }
@@ -117,7 +117,7 @@ func runNoRestDestructuring(ctx *Context, root *shimast.Node) {
   givesResult := func(call *shimast.CallExpression) bool {
     return isQueryHook(tanstackName(ctx, call.Expression)) || returnsQueryResult(ctx, call)
   }
-  calls := map[*shadowBinding][]*shimast.CallExpression{}
+  calls := map[*lexicalBinding][]*shimast.CallExpression{}
   forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
     init, name := unwrapReferenceExpression(node.Initializer()), node.Name()
     if init == nil || init.Kind != shimast.KindCallExpression {
@@ -241,7 +241,7 @@ func isReactComponentOrHookName(name string) bool {
 
 func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
   // bindingOf returns the declaration behind an expression that is a name, or nil.
-  bindingOf := func(node *shimast.Node) *shadowBinding {
+  bindingOf := func(node *shimast.Node) *lexicalBinding {
     node = unwrapReferenceExpression(node)
     if identifierText(node) == "" {
       return nil
@@ -260,7 +260,7 @@ func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
   }
 
   // A hook of the file that returns such a call hands its result on.
-  wrappers := map[*shadowBinding]bool{}
+  wrappers := map[*lexicalBinding]bool{}
   forEachFileNodeOf(ctx, []shimast.Kind{
     shimast.KindFunctionDeclaration,
     shimast.KindVariableDeclaration,
@@ -278,7 +278,7 @@ func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
     return callee != nil && wrappers[callee]
   }
 
-  tracked := map[*shadowBinding]bool{}
+  tracked := map[*lexicalBinding]bool{}
   forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
     init, name := unwrapReferenceExpression(node.Initializer()), node.Name()
     if init == nil || init.Kind != shimast.KindCallExpression || !callsHook(init) && !callsWrapper(init) {
@@ -439,7 +439,7 @@ func importsTanstackQuery(ctx *Context) bool {
 // mayResolveToNothing reports whether awaiting a value of t can give `void` or
 // `undefined`. A type may promise itself, so seen holds those already opened.
 func mayResolveToNothing(checker *shimchecker.Checker, t *shimchecker.Type, seen map[*shimchecker.Type]bool) bool {
-  return slices.ContainsFunc(promiseUnionParts(t), func(part *shimchecker.Type) bool {
+  return slices.ContainsFunc(unionParts(t), func(part *shimchecker.Type) bool {
     if seen[part] {
       return false
     }
@@ -579,11 +579,11 @@ func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
     if queryKey == nil || queryKey.Kind != shimast.KindArrayLiteralExpression {
       return
     }
-    listed := map[*shadowBinding][][]string{}
+    listed := map[*lexicalBinding][][]string{}
     walkDescendants(queryKey, func(child *shimast.Node) {
       if isValueReference(child) {
         binding := lexicalScopesOf(ctx, child).bindingOf(child)
-        for _, path := range reactReadPaths(child, "") {
+        for _, path := range readPaths(child, "") {
           listed[binding] = append(listed[binding], path.parts[:path.named])
         }
       }
@@ -593,14 +593,14 @@ func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
       path []string
     }
     var missing []dependency
-    named := map[*shadowBinding][][]string{}
+    named := map[*lexicalBinding][][]string{}
     for _, function := range functions {
       for _, read := range allCapturedReads(ctx, function) {
         if isCodeOfQueryFunction(read.reference) {
           continue
         }
-        for _, path := range reactReadPaths(read.reference, "") {
-          if !reactPathCovered(listed[read.binding], path.parts) && !reactPathCovered(named[read.binding], path.parts) {
+        for _, path := range readPaths(read.reference, "") {
+          if !pathCovered(listed[read.binding], path.parts) && !pathCovered(named[read.binding], path.parts) {
             named[read.binding] = append(named[read.binding], path.parts)
             missing = append(missing, dependency{read, path.parts})
           }
@@ -610,7 +610,7 @@ func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
     for _, dependency := range missing {
       // A later read may have named an object of this path.
       above := dependency.path[:len(dependency.path)-1]
-      if !reactPathCovered(named[dependency.binding], above) {
+      if !pathCovered(named[dependency.binding], above) {
         ctx.Report(dependency.reference, fmt.Sprintf("TanStack Query queryKey is missing dependency `%s` used by queryFn.", strings.Join(dependency.path, ".")))
       }
     }

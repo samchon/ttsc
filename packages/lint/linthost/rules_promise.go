@@ -122,11 +122,11 @@ func checkAwaitThenablePromiseAggregator(ctx *Context, node *shimast.Node) {
     return
   }
 
-  argumentType := constrainedPromiseType(ctx.Checker, ctx.Checker.GetTypeAtLocation(argument))
+  argumentType := constraintOrType(ctx.Checker, ctx.Checker.GetTypeAtLocation(argument))
   if !isIterablePromiseAggregatorInput(ctx.Checker, argument, argumentType) {
     return
   }
-  for _, part := range promiseUnionParts(argumentType) {
+  for _, part := range unionParts(argumentType) {
     for _, elementType := range promiseIterableElementTypes(ctx.Checker, part) {
       if promiseTypePartsHaveAwaitability(ctx.Checker, argument, elementType, promiseAwaitabilityNever) {
         reportInvalidPromiseAggregatorInput(ctx, argument)
@@ -251,7 +251,7 @@ func promiseTypePartsAllHaveAwaitability(
   t *shimchecker.Type,
   want promiseAwaitability,
 ) bool {
-  for _, part := range promiseUnionParts(t) {
+  for _, part := range unionParts(t) {
     if classifyPromiseAwaitability(checker, location, part) != want {
       return false
     }
@@ -265,7 +265,7 @@ func promiseTypePartsHaveAwaitability(
   t *shimchecker.Type,
   want promiseAwaitability,
 ) bool {
-  for _, part := range promiseUnionParts(t) {
+  for _, part := range unionParts(t) {
     if classifyPromiseAwaitability(checker, location, part) == want {
       return true
     }
@@ -278,7 +278,7 @@ func isIterablePromiseAggregatorInput(
   location *shimast.Node,
   t *shimchecker.Type,
 ) bool {
-  for _, part := range promiseUnionParts(t) {
+  for _, part := range unionParts(t) {
     if !hasCallableWellKnownSymbolProperty(checker, location, part, "iterator") {
       return false
     }
@@ -488,7 +488,7 @@ func analyzeFloatingPromiseCall(
   // inversion of the option this borrows its name from.
   sawOutOfScopeThenable := false
   receiverIsOptional := floatingPromisePropertyAccessIsOptional(call.Expression)
-  for _, part := range promiseUnionParts(apparent) {
+  for _, part := range unionParts(apparent) {
     if receiverIsOptional && part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
       continue
     }
@@ -617,7 +617,7 @@ func floatingPromiseMethodReturnIsUnhandled(
   }
   propertyType := ctx.Checker.GetTypeOfSymbolAtLocation(property, call.Expression)
 
-  for _, part := range promiseUnionParts(propertyType) {
+  for _, part := range unionParts(propertyType) {
     if call.QuestionDotToken != nil && part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
       continue
     }
@@ -1059,13 +1059,13 @@ func floatingPromiseCallableArgumentApplicability(
     return floatingPromiseCallUncertain
   }
   for index := range min(len(actualParameters), len(expectedParameters)) {
-    expectedParameter := floatingPromiseSignatureParameterType(
+    expectedParameter := parameterTypeAt(
       checker,
       expected,
       index,
       call.Expression,
     )
-    actualParameter := floatingPromiseSignatureParameterType(checker, actual, index, argument)
+    actualParameter := parameterTypeAt(checker, actual, index, argument)
     if floatingPromiseTypeContainsAnyTypeParameter(checker, expectedParameter, typeParameters, call.Expression, nil) {
       return floatingPromiseCallUncertain
     }
@@ -1271,7 +1271,7 @@ func floatingPromiseTypeContainsAnyTypeParameter(
         return true
       }
       for index := range signature.Parameters() {
-        parameterType := floatingPromiseSignatureParameterType(checker, signature, index, location)
+        parameterType := parameterTypeAt(checker, signature, index, location)
         if floatingPromiseTypeContainsAnyTypeParameter(checker, parameterType, typeParameters, location, visited) {
           return true
         }
@@ -1366,7 +1366,7 @@ func floatingPromiseCallNeedsCandidateContext(
     signatureKind = shimchecker.SignatureKindConstruct
   }
   sawSignature := false
-  for _, part := range promiseUnionParts(checker.GetTypeAtLocation(callee)) {
+  for _, part := range unionParts(checker.GetTypeAtLocation(callee)) {
     for _, signature := range checker.GetSignaturesOfType(checker.GetApparentType(part), signatureKind) {
       sawSignature = true
       target := signature.Target()
@@ -1409,7 +1409,7 @@ func floatingPromiseFunctionReturnNeedsCandidateContext(
 }
 
 func floatingPromiseTypeAcceptsCall(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  for _, part := range promiseUnionParts(t) {
+  for _, part := range unionParts(t) {
     if len(checker.GetSignaturesOfType(checker.GetApparentType(part), shimchecker.SignatureKindCall)) != 0 {
       return true
     }
@@ -1423,7 +1423,7 @@ func floatingPromiseParameterType(
   signature *shimchecker.Signature,
   index int,
 ) *shimchecker.Type {
-  return floatingPromiseSignatureParameterType(checker, signature, index, call.Expression)
+  return parameterTypeAt(checker, signature, index, call.Expression)
 }
 
 func floatingPromiseSignatureIsJavaScript(signature *shimchecker.Signature) bool {
@@ -1517,12 +1517,12 @@ func floatingPromiseNakedReturnInferences(
       inferred = append(inferred, argumentType)
       continue
     }
-    for _, parameterPart := range promiseUnionParts(parameterType) {
+    for _, parameterPart := range unionParts(parameterType) {
       for _, parameterSignature := range checker.GetSignaturesOfType(parameterPart, shimchecker.SignatureKindCall) {
         if checker.GetReturnTypeOfSignature(parameterSignature) != typeParameter {
           continue
         }
-        for _, argumentPart := range promiseUnionParts(argumentType) {
+        for _, argumentPart := range unionParts(argumentType) {
           for _, argumentSignature := range checker.GetSignaturesOfType(argumentPart, shimchecker.SignatureKindCall) {
             inferred = append(inferred, checker.GetReturnTypeOfSignature(argumentSignature))
           }
@@ -1544,7 +1544,7 @@ func isFloatingPromiseType(
   t *shimchecker.Type,
   options noFloatingPromisesOptions,
 ) bool {
-  for _, part := range promiseUnionParts(ctx.Checker.GetApparentType(t)) {
+  for _, part := range unionParts(ctx.Checker.GetApparentType(t)) {
     if typeMatchesSomeSpecifier(ctx, part, options.AllowForKnownSafePromises) {
       continue
     }
@@ -1572,7 +1572,7 @@ func isFloatingPromiseArray(
   t *shimchecker.Type,
   options noFloatingPromisesOptions,
 ) bool {
-  for _, part := range promiseUnionParts(t) {
+  for _, part := range unionParts(t) {
     apparent := ctx.Checker.GetApparentType(part)
     if shimchecker.Checker_isArrayType(ctx.Checker, apparent) {
       arguments := ctx.Checker.GetTypeArguments(apparent)

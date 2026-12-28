@@ -29,7 +29,7 @@ func tracedValue(ctx *Context, node *shimast.Node) *shimast.Node {
       return binding.declaration
     case shimast.KindVariableDeclaration:
       initializer := binding.declaration.Initializer()
-      if initializer == nil || binding.declaration.Name() != binding.name || securityFactsOf(ctx).writes(ctx, binding) {
+      if initializer == nil || binding.declaration.Name() != binding.name || bindingFactsOf(ctx).writes(ctx, binding) {
         return node
       }
       node = initializer

@@ -142,7 +142,7 @@ func reactMemberName(ctx *Context, node *shimast.Node) string {
   if member := reactMemberOfGlobal(node); member != "" {
     return member
   }
-  if source := securityModulePathOf(ctx, node); source != nil {
+  if source := modulePathOf(ctx, node); source != nil {
     if source.module == "react" && len(source.path) == 1 {
       return source.path[0]
     }

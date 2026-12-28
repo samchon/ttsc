@@ -279,7 +279,7 @@ func noMisusedPromisesCheckConditional(ctx *Context, expression *shimast.Node, t
 }
 
 func noMisusedPromisesIsAlwaysThenable(checker *shimchecker.Checker, node *shimast.Node) bool {
-  for _, part := range promiseUnionParts(checker.GetApparentType(checker.GetTypeAtLocation(node))) {
+  for _, part := range unionParts(checker.GetApparentType(checker.GetTypeAtLocation(node))) {
     if !isThenableAtLocation(checker, node, part) {
       return false
     }
@@ -327,7 +327,7 @@ func noMisusedPromisesStaticMemberParts(node *shimast.Node) (*shimast.Node, stri
 }
 
 func noMisusedPromisesTypeHasNativeArray(checker *shimchecker.Checker, valueType *shimchecker.Type) bool {
-  valueType = constrainedPromiseType(checker, valueType)
+  valueType = constraintOrType(checker, valueType)
   if valueType.Flags()&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
     return slices.ContainsFunc(valueType.Types(), func(part *shimchecker.Type) bool {
       return noMisusedPromisesTypeHasNativeArray(checker, part)
@@ -350,7 +350,7 @@ func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shim
       continue
     }
     if calleeParts == nil {
-      calleeParts = promiseUnionParts(ctx.Checker.GetApparentType(ctx.Checker.GetTypeAtLocation(expression)))
+      calleeParts = unionParts(ctx.Checker.GetApparentType(ctx.Checker.GetTypeAtLocation(expression)))
     }
     acceptsThenable := false
     acceptsVoid := false
@@ -391,7 +391,7 @@ func noMisusedPromisesParameterTypeAt(
   parameters := shimchecker.Signature_parameters(signature)
   last := len(parameters) - 1
   if shimchecker.Signature_hasRestParameter(signature) && index >= last {
-    restType := constrainedPromiseType(
+    restType := constraintOrType(
       checker,
       shimchecker.Checker_getTypeOfSymbolAtLocation(checker, parameters[last], location),
     )
@@ -426,7 +426,7 @@ func noMisusedPromisesCheckSpread(ctx *Context, node *shimast.Node) {
 }
 
 func noMisusedPromisesIsSometimesThenable(checker *shimchecker.Checker, node *shimast.Node) bool {
-  parts := promiseUnionParts(checker.GetApparentType(checker.GetTypeAtLocation(node)))
+  parts := unionParts(checker.GetApparentType(checker.GetTypeAtLocation(node)))
   return slices.ContainsFunc(parts, func(part *shimchecker.Type) bool {
     return isThenableAtLocation(checker, node, part)
   })
@@ -472,7 +472,7 @@ func noMisusedPromisesDisposeIs(
   accepts func(*shimchecker.Checker, *shimast.Node, *shimchecker.Type) bool,
 ) bool {
   propertyName := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, "dispose")
-  parts := promiseUnionParts(checker.GetApparentType(checker.GetTypeAtLocation(node)))
+  parts := unionParts(checker.GetApparentType(checker.GetTypeAtLocation(node)))
   return slices.ContainsFunc(parts, func(part *shimchecker.Type) bool {
     property := checker.GetPropertyOfType(part, propertyName)
     return property != nil &&
@@ -589,9 +589,9 @@ func noMisusedPromisesIsThenableReturningFunctionType(
   location *shimast.Node,
   valueType *shimchecker.Type,
 ) bool {
-  for _, part := range promiseUnionParts(constrainedPromiseType(checker, valueType)) {
+  for _, part := range unionParts(constraintOrType(checker, valueType)) {
     for _, signature := range checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall) {
-      if isThenableAtLocation(checker, location, constrainedPromiseType(checker, checker.GetReturnTypeOfSignature(signature))) {
+      if isThenableAtLocation(checker, location, constraintOrType(checker, checker.GetReturnTypeOfSignature(signature))) {
         return true
       }
     }
@@ -607,9 +607,9 @@ func noMisusedPromisesIsVoidReturningFunctionType(
   valueType *shimchecker.Type,
 ) bool {
   hadVoid := false
-  for _, part := range promiseUnionParts(constrainedPromiseType(checker, valueType)) {
+  for _, part := range unionParts(constraintOrType(checker, valueType)) {
     for _, signature := range checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall) {
-      returnType := constrainedPromiseType(checker, checker.GetReturnTypeOfSignature(signature))
+      returnType := constraintOrType(checker, checker.GetReturnTypeOfSignature(signature))
       if isThenableAtLocation(checker, location, returnType) {
         return false
       }

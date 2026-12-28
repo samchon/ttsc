@@ -93,7 +93,7 @@ func promiseFunctionAsyncApplies(ctx *Context, t *shimchecker.Type, declared boo
   if declared {
     return isPromise(t)
   }
-  return slices.ContainsFunc(promiseUnionParts(t), isPromise)
+  return slices.ContainsFunc(unionParts(t), isPromise)
 }
 
 func init() {

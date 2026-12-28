@@ -32,7 +32,7 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
   }
   // Both walks of the file read the collection, so the order is made in a copy.
   bindings := slices.Clone(lexicalScopesOf(ctx, node).bindings)
-  slices.SortStableFunc(bindings, func(left, right *shadowBinding) int {
+  slices.SortStableFunc(bindings, func(left, right *lexicalBinding) int {
     return cmp.Compare(left.name.Pos(), right.name.Pos())
   })
   for _, binding := range bindings {
@@ -71,7 +71,7 @@ func isClassTypeParameter(declaration *shimast.Node) bool {
 // or class expression that outer starts with: `const a = function a() {}`. The
 // expression may stand in a branch of `||`, `&&`, `??` or `?:`, but not inside a
 // call.
-func namesInitializerOf(binding, outer *shadowBinding) bool {
+func namesInitializerOf(binding, outer *lexicalBinding) bool {
   expression := binding.declaration
   if expression.Kind != shimast.KindFunctionExpression && expression.Kind != shimast.KindClassExpression {
     return false
@@ -101,7 +101,7 @@ func namesInitializerOf(binding, outer *shadowBinding) bool {
 
 // precedesDeclaration reports whether outer is declared later and does not exist
 // yet where the binding stands.
-func precedesDeclaration(binding, outer *shadowBinding) bool {
+func precedesDeclaration(binding, outer *lexicalBinding) bool {
   switch outer.declaration.Kind {
   case shimast.KindFunctionDeclaration, shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration:
     return false

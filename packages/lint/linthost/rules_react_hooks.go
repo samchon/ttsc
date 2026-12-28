@@ -698,10 +698,10 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps [][
     return nil
   }
   // A function that reaches itself is as stable as the rest of what it reads.
-  stable := map[*shadowBinding]bool{}
+  stable := map[*lexicalBinding]bool{}
   depth := 0
   var reactive func(fn *shimast.Node) bool
-  isStable := func(binding *shadowBinding) bool {
+  isStable := func(binding *lexicalBinding) bool {
     known, visited := stable[binding]
     if visited {
       return known
@@ -728,7 +728,7 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps [][
     stable[binding] = result
     if depth--; depth == 0 && !result {
       // What was found stable on the way may have counted on this binding.
-      maps.DeleteFunc(stable, func(_ *shadowBinding, kept bool) bool { return kept })
+      maps.DeleteFunc(stable, func(_ *lexicalBinding, kept bool) bool { return kept })
     }
     return result
   }
@@ -742,8 +742,8 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps [][
   }
   var missing [][]string
   for _, read := range allCapturedReads(ctx, callback) {
-    for _, path := range reactReadPaths(read.reference, "current") {
-      if !reactPathCovered(deps, path.parts) && !reactPathCovered(missing, path.parts[:path.named]) && changes(read, callback) {
+    for _, path := range readPaths(read.reference, "current") {
+      if !pathCovered(deps, path.parts) && !pathCovered(missing, path.parts[:path.named]) && changes(read, callback) {
         missing = append(missing, path.parts[:path.named])
       }
     }
@@ -751,7 +751,7 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps [][
   var names []string
   for i, path := range missing {
     // A later read may have named an object of this path.
-    if !reactPathCovered(missing[i+1:], path) {
+    if !pathCovered(missing[i+1:], path) {
       names = append(names, strings.Join(path, "."))
     }
   }
@@ -761,7 +761,7 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps [][
 
 // isStableReactHookResult reports whether binding holds the part of a hook's
 // result that React keeps between renders.
-func isStableReactHookResult(call *shimast.Node, binding *shadowBinding) bool {
+func isStableReactHookResult(call *shimast.Node, binding *lexicalBinding) bool {
   switch reactCalleeName(call.AsCallExpression().Expression) {
   case "useRef", "useEffectEvent":
     return binding.declaration.Name() == binding.name

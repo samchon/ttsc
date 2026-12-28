@@ -817,7 +817,7 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
         nameNode:    nameNode,
         declaration: child,
         listNode:    listNode,
-        scope:       preferConstLexicalScope(nameNode),
+        scope:       scopeHolder(nameNode),
         initialized: initialized,
       }
       if destructuring {
@@ -1016,7 +1016,7 @@ func preferConstAssignmentCanInitialize(
 ) bool {
   assignment := write.assignment
   if assignment == nil || assignment.Kind != shimast.KindBinaryExpression ||
-    candidate.scope == nil || candidate.scope != preferConstLexicalScope(write.target) {
+    candidate.scope == nil || candidate.scope != scopeHolder(write.target) {
     return false
   }
   expr := assignment.AsBinaryExpression()
@@ -1106,7 +1106,7 @@ func preferConstDeclarationScope(declaration *shimast.Node) *shimast.Node {
     }
     return nil
   }
-  return preferConstLexicalScope(declaration)
+  return scopeHolder(declaration)
 }
 
 func preferConstAssignmentTargetHasMember(node *shimast.Node) bool {

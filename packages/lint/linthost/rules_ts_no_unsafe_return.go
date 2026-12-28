@@ -52,7 +52,7 @@ func (noUnsafeReturn) Check(ctx *Context, node *shimast.Node) {
       if t == nil {
         awaited = append(awaited, nil)
       }
-      for _, part := range promiseUnionParts(t) {
+      for _, part := range unionParts(t) {
         awaited = append(awaited, noUnsafeReturnAwaitedType(ctx.Checker, part))
       }
     }
@@ -92,7 +92,7 @@ func noUnsafeReturnPromisedTypes(checker *shimchecker.Checker, fn *shimast.Node)
   if fn.Type() != nil {
     signatures = append(signatures, checker.GetSignatureFromDeclaration(fn))
   } else if isFunctionExpression(fn) {
-    for _, part := range promiseUnionParts(checker.GetContextualType(fn, 0)) {
+    for _, part := range unionParts(checker.GetContextualType(fn, 0)) {
       signatures = append(signatures, checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall)...)
     }
   }
@@ -149,7 +149,7 @@ func noUnsafeReturnIsLoose(t *shimchecker.Type) bool {
 // noUnsafeReturnIsLooseList reports whether t takes a list without a claim about
 // its elements.
 func noUnsafeReturnIsLooseList(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  return noUnsafeReturnIsLoose(t) || slices.ContainsFunc(promiseUnionParts(t), func(part *shimchecker.Type) bool {
+  return noUnsafeReturnIsLoose(t) || slices.ContainsFunc(unionParts(t), func(part *shimchecker.Type) bool {
     element := checker.GetElementTypeOfArrayType(part)
     return element != nil && noUnsafeReturnIsLoose(element)
   })

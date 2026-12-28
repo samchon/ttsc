@@ -80,7 +80,7 @@ func mayBeNullish(ctx *Context, node *shimast.Node) bool {
   }
   const nullish = shimchecker.TypeFlagsAny | shimchecker.TypeFlagsUnknown | shimchecker.TypeFlagsInstantiableNonPrimitive |
     shimchecker.TypeFlagsNull | shimchecker.TypeFlagsUndefined | shimchecker.TypeFlagsVoid
-  for _, part := range promiseUnionParts(typeBehindParameter(ctx.Checker, t)) {
+  for _, part := range unionParts(typeBehindParameter(ctx.Checker, t)) {
     if typeBehindParameter(ctx.Checker, part).Flags()&nullish != 0 {
       return true
     }

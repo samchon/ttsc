@@ -81,7 +81,7 @@ func unicornSoleSourceOf(ctx *Context, node *shimast.Node) *shimast.Node {
 
 // unicornIsNamedOnce reports whether read is the one place that names binding
 // beside its declaration.
-func unicornIsNamedOnce(ctx *Context, binding *shadowBinding, read *shimast.Node) bool {
+func unicornIsNamedOnce(ctx *Context, binding *lexicalBinding, read *shimast.Node) bool {
   scopes, name, once := lexicalScopesOf(ctx, read), identifierText(read), true
   forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
     if !once || node == read || node == binding.name || identifierText(node) != name || scopes.bindingOf(node) != binding {

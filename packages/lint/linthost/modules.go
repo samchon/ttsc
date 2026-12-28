@@ -10,50 +10,50 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-// securityModulePath names a member of a module: `promises.readFile` of `fs`.
+// modulePath names a member of a module: `promises.readFile` of `fs`.
 // An empty path is the module itself.
-type securityModulePath struct {
+type modulePath struct {
   module string
   path   []string
 }
 
-// securityFactsKey keeps the securityFacts of a file in its memo.
-type securityFactsKey struct{}
+// bindingFactsKey keeps the bindingFacts of a file in its memo.
+type bindingFactsKey struct{}
 
-// securityFacts is what the rules learned about the bindings of a file. Each
+// bindingFacts is what the rules learned about the bindings of a file. Each
 // binding is judged once, however many calls read it.
-type securityFacts struct {
-  modules map[*shadowBinding]*securityModulePath
-  written map[*shadowBinding]bool
+type bindingFacts struct {
+  modules map[*lexicalBinding]*modulePath
+  written map[*lexicalBinding]bool
 }
 
-// securityWrittenCollectCount counts the searches for the written bindings of a
+// writtenCollectCount counts the searches for the written bindings of a
 // file. A test requires one for each file.
-var securityWrittenCollectCount atomic.Int64
+var writtenCollectCount atomic.Int64
 
-func securityFactsOf(ctx *Context) *securityFacts {
-  if cached, ok := ctx.fileValue(securityFactsKey{}); ok {
-    return cached.(*securityFacts)
+func bindingFactsOf(ctx *Context) *bindingFacts {
+  if cached, ok := ctx.fileValue(bindingFactsKey{}); ok {
+    return cached.(*bindingFacts)
   }
-  facts := &securityFacts{modules: map[*shadowBinding]*securityModulePath{}}
-  ctx.setFileValue(securityFactsKey{}, facts)
+  facts := &bindingFacts{modules: map[*lexicalBinding]*modulePath{}}
+  ctx.setFileValue(bindingFactsKey{}, facts)
   return facts
 }
 
 // writes reports whether the file gives binding another value after its
 // declaration.
-func (facts *securityFacts) writes(ctx *Context, binding *shadowBinding) bool {
+func (facts *bindingFacts) writes(ctx *Context, binding *lexicalBinding) bool {
   if facts.written == nil {
-    facts.written = securityWrittenBindings(ctx)
+    facts.written = writtenBindings(ctx)
   }
   return facts.written[binding]
 }
 
-// securityWrittenBindings returns the bindings the file writes to after their
+// writtenBindings returns the bindings the file writes to after their
 // declaration, with those that a second `var` declares again.
-func securityWrittenBindings(ctx *Context) map[*shadowBinding]bool {
-  securityWrittenCollectCount.Add(1)
-  written := map[*shadowBinding]bool{}
+func writtenBindings(ctx *Context) map[*lexicalBinding]bool {
+  writtenCollectCount.Add(1)
+  written := map[*lexicalBinding]bool{}
   forEachFileNodeOf(ctx, writeKinds, func(node *shimast.Node) {
     for _, target := range writeTargetIdentifiers(node) {
       if binding := lexicalScopesOf(ctx, target).bindingOf(target); binding != nil {
@@ -71,25 +71,25 @@ func securityWrittenBindings(ctx *Context) map[*shadowBinding]bool {
   return written
 }
 
-// securityModulePathOf returns the member of a module that node reads through
+// modulePathOf returns the member of a module that node reads through
 // an import, a require, `process.getBuiltinModule`, the variables that hold them
 // and their members, or nil.
 // It follows the declaration of each name, as eslint-plugin-security does.
-func securityModulePathOf(ctx *Context, node *shimast.Node) *securityModulePath {
+func modulePathOf(ctx *Context, node *shimast.Node) *modulePath {
   node = unwrapReferenceExpression(node)
   if node == nil {
     return nil
   }
   if node.Kind == shimast.KindIdentifier {
-    return securityModulePathOfBinding(ctx, lexicalScopesOf(ctx, node).bindingOf(node))
+    return modulePathOfBinding(ctx, lexicalScopesOf(ctx, node).bindingOf(node))
   }
   if module, ok := requireExpressionModule(node); ok {
-    return &securityModulePath{module: module}
+    return &modulePath{module: module}
   }
   if node.Kind == shimast.KindCallExpression {
     if arguments := node.Arguments(); len(arguments) == 1 && readsGetBuiltinModule(ctx, node) {
       if module := stringLiteralText(arguments[0]); module != "" {
-        return &securityModulePath{module: module}
+        return &modulePath{module: module}
       }
     }
     return nil
@@ -98,16 +98,16 @@ func securityModulePathOf(ctx *Context, node *shimast.Node) *securityModulePath 
   if !ok || member.staticKey == nil || member.private {
     return nil
   }
-  return securityModulePathOf(ctx, member.object).member(*member.staticKey)
+  return modulePathOf(ctx, member.object).member(*member.staticKey)
 }
 
 // member returns the path of a member of path. The default export of a CommonJS
 // module is the module.
-func (path *securityModulePath) member(names ...string) *securityModulePath {
+func (path *modulePath) member(names ...string) *modulePath {
   if path == nil {
     return nil
   }
-  next := &securityModulePath{module: path.module, path: slices.Clone(path.path)}
+  next := &modulePath{module: path.module, path: slices.Clone(path.path)}
   for _, name := range names {
     if name != "default" {
       next.path = append(next.path, name)
@@ -116,21 +116,21 @@ func (path *securityModulePath) member(names ...string) *securityModulePath {
   return next
 }
 
-func securityModulePathOfBinding(ctx *Context, binding *shadowBinding) *securityModulePath {
+func modulePathOfBinding(ctx *Context, binding *lexicalBinding) *modulePath {
   if binding == nil {
     return nil
   }
-  facts := securityFactsOf(ctx)
+  facts := bindingFactsOf(ctx)
   if known, ok := facts.modules[binding]; ok {
     return known
   }
   // A declaration that reads itself finds no module.
   facts.modules[binding] = nil
-  var found *securityModulePath
+  var found *modulePath
   switch declaration := binding.declaration; declaration.Kind {
   case shimast.KindVariableDeclaration:
     if names, ok := destructuredNames(binding.name, declaration); ok {
-      found = securityModulePathOf(ctx, declaration.AsVariableDeclaration().Initializer).member(names...)
+      found = modulePathOf(ctx, declaration.AsVariableDeclaration().Initializer).member(names...)
     }
   case shimast.KindImportClause, shimast.KindNamespaceImport:
     found = importedModulePath(declaration)
@@ -143,7 +143,7 @@ func securityModulePathOfBinding(ctx *Context, binding *shadowBinding) *security
   case shimast.KindImportEqualsDeclaration:
     if reference := declaration.AsImportEqualsDeclaration().ModuleReference; reference != nil &&
       reference.Kind == shimast.KindExternalModuleReference {
-      found = &securityModulePath{module: stringLiteralText(reference.AsExternalModuleReference().Expression)}
+      found = &modulePath{module: stringLiteralText(reference.AsExternalModuleReference().Expression)}
     }
   }
   facts.modules[binding] = found
@@ -151,11 +151,11 @@ func securityModulePathOfBinding(ctx *Context, binding *shadowBinding) *security
 }
 
 // importedModulePath returns the module of the import declaration around node.
-func importedModulePath(node *shimast.Node) *securityModulePath {
+func importedModulePath(node *shimast.Node) *modulePath {
   for node.Kind != shimast.KindImportDeclaration {
     node = node.Parent
   }
-  return &securityModulePath{module: stringLiteralText(node.AsImportDeclaration().ModuleSpecifier)}
+  return &modulePath{module: stringLiteralText(node.AsImportDeclaration().ModuleSpecifier)}
 }
 
 // destructuredNames returns the property names from the initializer of

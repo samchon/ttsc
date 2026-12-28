@@ -64,7 +64,7 @@ var otherTestPackages = []string{
 type testNames struct {
   tool *testTool
   // paths holds for each declaration what pathOfName answers.
-  paths map[*shadowBinding][]string
+  paths map[*lexicalBinding][]string
   // chains holds the chain of each call that starts at a function of the tool.
   chains map[*shimast.Node][]string
 }
@@ -82,7 +82,7 @@ func testNamesOf(ctx *Context, tool *testTool) *testNames {
   testNamesCollectCount.Add(1)
   names := &testNames{
     tool:   tool,
-    paths:  map[*shadowBinding][]string{},
+    paths:  map[*lexicalBinding][]string{},
     chains: map[*shimast.Node][]string{},
   }
   forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
@@ -170,8 +170,8 @@ func (n *testNames) pathOfName(ctx *Context, identifier *shimast.Node) []string 
   return path
 }
 
-func (n *testNames) pathOfBinding(ctx *Context, binding *shadowBinding) []string {
-  if source := securityModulePathOfBinding(ctx, binding); source != nil {
+func (n *testNames) pathOfBinding(ctx *Context, binding *lexicalBinding) []string {
+  if source := modulePathOfBinding(ctx, binding); source != nil {
     return n.pathOfImport(source, binding)
   }
   members, known := []string(nil), false
@@ -204,7 +204,7 @@ func (n *testNames) pathOfBinding(ctx *Context, binding *shadowBinding) []string
 }
 
 // pathOfImport answers pathOfName for a name that a module gives.
-func (n *testNames) pathOfImport(source *securityModulePath, binding *shadowBinding) []string {
+func (n *testNames) pathOfImport(source *modulePath, binding *lexicalBinding) []string {
   kind := binding.declaration.Kind
   switch {
   case n.tool.owns(source.module):
@@ -309,7 +309,7 @@ func calledFromProject(ctx *Context, node *shimast.Node) bool {
   if identifierText(root) == "" {
     return false
   }
-  source := securityModulePathOf(ctx, root)
+  source := modulePathOf(ctx, root)
   return source != nil && isProjectModule(source.module)
 }
 

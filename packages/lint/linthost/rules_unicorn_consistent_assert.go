@@ -35,7 +35,7 @@ func (unicornConsistentAssert) Check(ctx *Context, node *shimast.Node) {
 
 // isAssertFunctionImport reports whether binding is an import of the function
 // that `node:assert` exports.
-func isAssertFunctionImport(binding *shadowBinding) bool {
+func isAssertFunctionImport(binding *lexicalBinding) bool {
   if binding == nil {
     return false
   }

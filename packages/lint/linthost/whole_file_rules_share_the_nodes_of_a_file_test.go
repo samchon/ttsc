@@ -31,7 +31,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Interleaved kinds expose a merge by kind, the second walk a list of its own, and the emptied tables a rule that still walks.
 // @evidence contracts/testing.md#execution-ownership Virtual files and direct calls need no Program or process.
 func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
-  seen, scopes := map[string]*fileNodes{}, map[string]*shadowCollector{}
+  seen, scopes := map[string]*fileNodes{}, map[string]*lexicalScopes{}
   var order []shimast.Kind
   record := func(name string, typed bool) *passRule {
     return &passRule{name: name, typed: typed, check: func(ctx *Context, node *shimast.Node) {
@@ -124,7 +124,7 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
     if len(nodes.nodes) == 0 {
       writes = len(preferReadonlyWrittenFields(ctx))
     }
-    return [4]int{len(securityWrittenBindings(ctx)), len(ctx.reactDeclaredNames()), len(collectSolidState(&Context{File: file, fileMemo: ctx.fileMemo}).jsxAttrs), writes}
+    return [4]int{len(writtenBindings(ctx)), len(ctx.reactDeclaredNames()), len(collectSolidState(&Context{File: file, fileMemo: ctx.fileMemo}).jsxAttrs), writes}
   }
   if got, want := tables(newFileNodes(file)), [4]int{1, 3, 1, 0}; got != want {
     t.Errorf("the tables of the file hold %v, want %v", got, want)

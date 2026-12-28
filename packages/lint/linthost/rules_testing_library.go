@@ -142,7 +142,7 @@ type testingLibraryState struct {
   // imported holds the path of each name that an import declares.
   imported map[string][]string
   // declared holds the path of each name that a variable declares.
-  declared map[*shadowBinding][]string
+  declared map[*lexicalBinding][]string
   // callees holds the path of the callee of each call.
   callees map[*shimast.Node][]string
   // calls are the calls with such a path.
@@ -168,7 +168,7 @@ func testingLibraryStateOf(ctx *Context) *testingLibraryState {
 func collectTestingLibraryState(ctx *Context) *testingLibraryState {
   state := &testingLibraryState{
     imported:  map[string][]string{},
-    declared:  map[*shadowBinding][]string{},
+    declared:  map[*lexicalBinding][]string{},
     callees:   map[*shimast.Node][]string{},
     presences: map[*shimast.Node]int{},
   }
@@ -371,7 +371,7 @@ func (s *testingLibraryState) pathOfName(ctx *Context, identifier *shimast.Node)
   return path
 }
 
-func (s *testingLibraryState) pathOfVariable(ctx *Context, binding *shadowBinding) []string {
+func (s *testingLibraryState) pathOfVariable(ctx *Context, binding *lexicalBinding) []string {
   if binding.declaration.Kind != shimast.KindVariableDeclaration {
     return nil
   }
@@ -383,7 +383,7 @@ func (s *testingLibraryState) pathOfVariable(ctx *Context, binding *shadowBindin
   for _, member := range members {
     path = testingLibraryMember(path, member, true)
   }
-  if isElementPath(path) && securityFactsOf(ctx).writes(ctx, binding) {
+  if isElementPath(path) && bindingFactsOf(ctx).writes(ctx, binding) {
     // A later value may be an element the test made itself.
     return nil
   }

@@ -48,9 +48,9 @@ func typeBehindParameter(checker *shimchecker.Checker, t *shimchecker.Type) *shi
   return t
 }
 
-// constrainedPromiseType returns the constraint of a type parameter, and any
+// constraintOrType returns the constraint of a type parameter, and any
 // other type itself. A place without a contextual type gives nil, which stays.
-func constrainedPromiseType(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
+func constraintOrType(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
   if t == nil || t.Flags()&shimchecker.TypeFlagsTypeParameter == 0 {
     return t
   }
@@ -60,9 +60,9 @@ func constrainedPromiseType(checker *shimchecker.Checker, t *shimchecker.Type) *
   return t
 }
 
-// promiseUnionParts returns the members of a union, any other type alone, and
+// unionParts returns the members of a union, any other type alone, and
 // nothing for no type.
-func promiseUnionParts(t *shimchecker.Type) []*shimchecker.Type {
+func unionParts(t *shimchecker.Type) []*shimchecker.Type {
   if t == nil {
     return nil
   }
@@ -121,10 +121,10 @@ func hasCallableWellKnownSymbolProperty(
   return len(checker.GetSignaturesOfType(propertyType, shimchecker.SignatureKindCall)) > 0
 }
 
-// floatingPromiseSignatureParameterType returns the type that signature gives to
+// parameterTypeAt returns the type that signature gives to
 // the argument at index, also through a rest parameter, or nil when it takes no
 // such argument.
-func floatingPromiseSignatureParameterType(
+func parameterTypeAt(
   checker *shimchecker.Checker,
   signature *shimchecker.Signature,
   index int,

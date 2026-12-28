@@ -100,7 +100,7 @@ func unicornDirnameArgument(ctx *Context, node *shimast.Node) *shimast.Node {
   if node.Kind != shimast.KindCallExpression || hasQuestionDot(node) || len(node.Arguments()) != 1 {
     return nil
   }
-  source := securityModulePathOf(ctx, node.Expression())
+  source := modulePathOf(ctx, node.Expression())
   if source == nil || strings.TrimPrefix(source.module, "node:") != "path" || !slices.Equal(source.path, []string{"dirname"}) {
     return nil
   }

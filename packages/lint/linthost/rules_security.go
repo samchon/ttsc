@@ -13,11 +13,11 @@ const securityRulePrefix = "security/"
 // a file. Each binding is judged once, however many calls read it.
 type securityStaticKey struct{}
 
-func securityStaticBindings(ctx *Context) map[*shadowBinding]bool {
+func securityStaticBindings(ctx *Context) map[*lexicalBinding]bool {
   if cached, ok := ctx.fileValue(securityStaticKey{}); ok {
-    return cached.(map[*shadowBinding]bool)
+    return cached.(map[*lexicalBinding]bool)
   }
-  static := map[*shadowBinding]bool{}
+  static := map[*lexicalBinding]bool{}
   ctx.setFileValue(securityStaticKey{}, static)
   return static
 }
@@ -76,7 +76,7 @@ func (securityDetectChildProcess) Check(ctx *Context, node *shimast.Node) {
   if len(call.Arguments.Nodes) == 0 {
     return
   }
-  member := securityModulePathOf(ctx, call.Expression)
+  member := modulePathOf(ctx, call.Expression)
   if member != nil && isChildProcessModule(member.module) && len(member.path) == 1 && member.path[0] == "exec" &&
     !isSecurityStaticExpression(ctx, call.Arguments.Nodes[0]) {
     ctx.Report(node, "Found child_process.exec() with non-literal first argument.")
@@ -236,7 +236,7 @@ func readsExpress(ctx *Context, node *shimast.Node) bool {
   if readsBareGlobal(ctx, unwrapReferenceExpression(node), "express") {
     return true
   }
-  member := securityModulePathOf(ctx, node)
+  member := modulePathOf(ctx, node)
   return member != nil && member.module == "express" && len(member.path) == 0
 }
 
@@ -253,7 +253,7 @@ func (securityDetectNonLiteralFSFilename) Check(ctx *Context, node *shimast.Node
   if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return
   }
-  member := securityModulePathOf(ctx, call.Expression)
+  member := modulePathOf(ctx, call.Expression)
   if member == nil || !isFSModule(member.module) {
     return
   }
@@ -367,8 +367,8 @@ func (securityDetectPseudoRandomBytes) Check(ctx *Context, node *shimast.Node) {
   // import or a require of the `crypto` module of Node that no later write
   // replaces. An undeclared `crypto` can come from another script or runtime, so
   // it receives the same edit as an opt-in suggestion instead.
-  if member := securityModulePathOf(ctx, obj); member != nil && isNodeCryptoModule(member.module) && len(member.path) == 0 &&
-    !securityFactsOf(ctx).writes(ctx, lexicalScopesOf(ctx, obj).bindingOf(obj)) {
+  if member := modulePathOf(ctx, obj); member != nil && isNodeCryptoModule(member.module) && len(member.path) == 0 &&
+    !bindingFactsOf(ctx).writes(ctx, lexicalScopesOf(ctx, obj).bindingOf(obj)) {
     ctx.ReportFix(node, message, edit)
     return
   }
@@ -454,7 +454,7 @@ func isSecurityStaticExpression(ctx *Context, node *shimast.Node) bool {
 
 // isSecurityStaticBinding reports whether binding is a variable that keeps a
 // static initial value.
-func isSecurityStaticBinding(ctx *Context, binding *shadowBinding) bool {
+func isSecurityStaticBinding(ctx *Context, binding *lexicalBinding) bool {
   if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
     return false
   }
@@ -466,7 +466,7 @@ func isSecurityStaticBinding(ctx *Context, binding *shadowBinding) bool {
   // A variable that reads itself has no static value.
   judged[binding] = false
   initializer := binding.declaration.AsVariableDeclaration().Initializer
-  static = initializer != nil && isSecurityStaticExpression(ctx, initializer) && !securityFactsOf(ctx).writes(ctx, binding)
+  static = initializer != nil && isSecurityStaticExpression(ctx, initializer) && !bindingFactsOf(ctx).writes(ctx, binding)
   judged[binding] = static
   return static
 }
@@ -479,7 +479,7 @@ func isSecurityStaticCall(ctx *Context, call *shimast.CallExpression) bool {
     return true
   }
   if !(isMatchingPropertyAccess(callee, "require", "resolve") && namesGlobal(ctx, stripParens(callee.Expression()))) {
-    member := securityModulePathOf(ctx, callee)
+    member := modulePathOf(ctx, callee)
     if member == nil {
       return false
     }
@@ -503,13 +503,13 @@ func isSecurityStaticCall(ctx *Context, call *shimast.CallExpression) bool {
 // isPathConstant reports whether node reads the separator or the delimiter of
 // the `path` module.
 func isPathConstant(ctx *Context, node *shimast.Node) bool {
-  name := pathMemberName(securityModulePathOf(ctx, node))
+  name := pathMemberName(modulePathOf(ctx, node))
   return name == "sep" || name == "delimiter"
 }
 
 // pathMemberName returns the member of the `path` module that member names,
 // also through `posix`, or "".
-func pathMemberName(member *securityModulePath) string {
+func pathMemberName(member *modulePath) string {
   if member == nil {
     return ""
   }

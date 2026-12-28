@@ -127,7 +127,7 @@ func unicornOnlyReadsElements(ctx *Context, body, array, index, length *shimast.
   readsIndex := func(node *shimast.Node) bool {
     return identifierText(node) == identifierText(index) && scopes.bindingOf(node) == indexBinding
   }
-  var lengthBinding *shadowBinding
+  var lengthBinding *lexicalBinding
   if length != nil {
     lengthBinding = scopes.bindingOf(length)
   }
