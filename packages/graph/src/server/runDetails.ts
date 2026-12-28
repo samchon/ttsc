@@ -239,8 +239,7 @@ function members(
   const out: ITtscGraphDetails.IMember[] = [];
   for (const edge of graph.outgoing(node.id)) {
     if (edge.kind !== "contains") continue;
-    const member = graph.node(edge.to);
-    if (member === undefined) continue;
+    const member = graph.node(edge.to)!;
     const m: ITtscGraphDetails.IMember = {
       name: member.qualifiedName ?? member.name,
       kind: member.kind,
@@ -301,8 +300,7 @@ function refs(
   const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of edges) {
     if (STRUCTURAL_KINDS.has(edge.kind)) continue;
-    const other = graph.node(end === "to" ? edge.to : edge.from);
-    if (other === undefined) continue;
+    const other = graph.node(end === "to" ? edge.to : edge.from)!;
     if (!includeExternal && isExternalNode(other)) continue;
     const ref: ITtscGraphDetails.IReference = {
       id: other.id,
@@ -338,8 +336,8 @@ function dependencyRefs(
   const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of graph.outgoing(node.id)) {
     if (!kinds.has(edge.kind)) continue;
-    const other = graph.node(edge.to);
-    if (other === undefined || other.kind === "file") continue;
+    // No relation but `contains` leads to a file.
+    const other = graph.node(edge.to)!;
     if (!includeExternal && isExternalNode(other)) continue;
     const name = other.qualifiedName ?? other.name;
     const ref: ITtscGraphDetails.IReference = {
@@ -367,8 +365,8 @@ function incomingDependencyRefs(
   const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of graph.incoming(node.id)) {
     if (!kinds.has(edge.kind)) continue;
-    const other = graph.node(edge.from);
-    if (other === undefined || other.kind === "file") continue;
+    const other = graph.node(edge.from)!;
+    if (other.kind === "file") continue;
     if (!includeExternal && isExternalNode(other)) continue;
     const ref: ITtscGraphDetails.IReference = {
       id: other.id,

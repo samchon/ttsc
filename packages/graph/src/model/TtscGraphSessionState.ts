@@ -42,7 +42,6 @@ export class TtscGraphSessionState {
         controller: AbortController;
         started: boolean;
         consumers: Set<{
-          settled: boolean;
           resolve: (graph: TtscGraphMemory) => void;
           reject: (error: Error) => void;
         }>;
@@ -62,22 +61,6 @@ export class TtscGraphSessionState {
   private readonly retirements = new Set<Promise<void>>();
 
   public constructor(private readonly host: TtscGraphSessionState.Host) {}
-
-  /**
-   * Whether artifact refresh currently has a peer to update.
-   *
-   * @evidence contracts/common.md#principled-implementation The presence of owned peer state distinguishes an active publication target from a yet-unopened or retired session.
-   * @evidence contracts/common.md#clear-and-simple-design One read-only query lets the artifact facade retain its original live-peer refresh precondition.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Ownership is observed directly rather than guessed from previous artifact values or a clock.
-   * @evidence contracts/common.md#meaningful-documentation The headline states why the facade asks this ownership question.
-   * @evidence contracts/performance.md#efficient-algorithms This constant-time reference check scans no pending or shard population.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The query returns current ownership and coordinates no completed computation.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It acquires or releases nothing; graph and close own the queried peer.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation reads one field.
-   */
-  public hasPeer(): boolean {
-    return this.child !== undefined;
-  }
 
   /**
    * Refresh one graph for callers admitted before its freshness check starts.
@@ -100,8 +83,7 @@ export class TtscGraphSessionState {
     if (this.closed) {
       return Promise.reject(new Error("@ttsc/graph: native session is closed"));
     }
-    let resolve!: (graph: TtscGraphMemory) => void;
-    let reject!: (error: Error) => void;
+    const { signal } = options;
     let group = this.waiting;
     const created = group === undefined;
     if (group === undefined) {
@@ -112,54 +94,44 @@ export class TtscGraphSessionState {
       };
       this.waiting = group;
     }
-    const consumer = {
-      settled: false,
-      resolve: undefined! as (graph: TtscGraphMemory) => void,
-      reject: undefined! as (error: Error) => void,
-    };
-    const result = new Promise<TtscGraphMemory>((res, rej) => {
-      resolve = (graph) => {
-        if (consumer.settled) return;
-        consumer.settled = true;
+    const result = new Promise<TtscGraphMemory>((resolve, reject) => {
+      // Its answer or its cancellation settles a consumer, whichever is first:
+      // each withdraws the other.
+      const leave = () => {
         group.consumers.delete(consumer);
-        options.signal?.removeEventListener("abort", cancelQueued);
-        res(graph);
+        signal?.removeEventListener("abort", cancel);
       };
-      reject = (error) => {
-        if (consumer.settled) return;
-        consumer.settled = true;
-        group.consumers.delete(consumer);
-        options.signal?.removeEventListener("abort", cancelQueued);
-        rej(error);
+      const consumer = {
+        resolve: (graph: TtscGraphMemory) => {
+          leave();
+          resolve(graph);
+        },
+        reject: (error: Error) => {
+          leave();
+          reject(error);
+        },
       };
+      const cancel = () => {
+        consumer.reject(cancelledError(signal!));
+        if (group.started && group.consumers.size === 0)
+          group.controller.abort(signal!.reason);
+      };
+      group.consumers.add(consumer);
+      if (signal?.aborted) consumer.reject(cancelledError(signal));
+      else signal?.addEventListener("abort", cancel, { once: true });
     });
-    const cancelQueued = () => {
-      reject(cancelledError(options.signal));
-      if (group.started && group.consumers.size === 0)
-        group.controller.abort(options.signal?.reason);
-    };
-    consumer.resolve = resolve;
-    consumer.reject = reject;
-    group.consumers.add(consumer);
-    if (options.signal?.aborted) {
-      reject(cancelledError(options.signal));
-    } else {
-      options.signal?.addEventListener("abort", cancelQueued, { once: true });
-    }
     if (!created) return result;
-    this.queue = this.queue
-      .catch(() => undefined)
-      .then(async () => {
-        group.started = true;
-        if (this.waiting === group) this.waiting = undefined;
-        if (group.consumers.size === 0) return;
-        try {
-          const graph = await this.refresh(group.controller.signal);
-          for (const item of group.consumers) item.resolve(graph);
-        } catch (error) {
-          for (const item of group.consumers) item.reject(asError(error));
-        }
-      });
+    this.queue = this.queue.then(async () => {
+      group.started = true;
+      if (this.waiting === group) this.waiting = undefined;
+      if (group.consumers.size === 0) return;
+      try {
+        const graph = await this.refresh(group.controller.signal);
+        for (const item of group.consumers) item.resolve(graph);
+      } catch (error) {
+        for (const item of group.consumers) item.reject(asError(error));
+      }
+    });
     return result;
   }
 
@@ -399,7 +371,6 @@ export class TtscGraphSessionState {
     if (this.child !== undefined) return this.child;
     const child = this.host.open({
       line: (line) => {
-        if (this.child !== child) return;
         try {
           this.receive(child, this.host.decode(line));
         } catch (error) {
@@ -510,7 +481,6 @@ export class TtscGraphSessionState {
     pending: Pending,
     result: ITtscGraphSnapshot | Error,
   ): void {
-    if (this.pending.get(id) !== pending) return;
     this.pending.delete(id);
     if (pending.signal !== undefined && pending.abort !== undefined) {
       pending.signal.removeEventListener("abort", pending.abort);
@@ -660,17 +630,15 @@ interface SourceList {
 /** The peer ended or can no longer be written to; nothing it said is wrong. */
 class LostPeerError extends Error {}
 
-function cancelledError(signal?: AbortSignal): Error {
+function cancelledError(signal: AbortSignal): Error {
   const error = new Error(
-    `@ttsc/graph: native snapshot request cancelled${abortDetail(signal)}`,
+    `@ttsc/graph: native snapshot request cancelled${abortDetail(signal.reason)}`,
   );
   error.name = "AbortError";
   return error;
 }
 
-function abortDetail(signal?: AbortSignal): string {
-  const reason = signal?.reason;
-  if (reason === undefined) return "";
+function abortDetail(reason: unknown): string {
   try {
     return `: ${reason instanceof Error ? reason.message : String(reason)}`;
   } catch {

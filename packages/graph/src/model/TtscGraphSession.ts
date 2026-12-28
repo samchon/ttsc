@@ -367,15 +367,13 @@ export class TtscGraphSession {
 
   private open(events: TtscGraphLinePeer.Events): TtscGraphLinePeer.Connection {
     this.shutdown.signal.throwIfAborted();
-    const artifacts = this.artifacts;
-    if (artifacts === undefined)
-      throw new Error("@ttsc/graph: artifact publication was not admitted");
     return TtscGraphLinePeer.open(
       this.binary,
       TtscGraphNativeArguments.serve(
         this.cwd,
         this.tsconfig,
-        artifacts.file,
+        // Every request publishes before it opens a peer.
+        this.artifacts!.file,
         this.runExternalCode,
       ),
       events,

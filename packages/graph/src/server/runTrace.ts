@@ -143,7 +143,7 @@ export function runTrace(
       : bound(props.maxDepth, DEFAULT_PATH_DEPTH);
     const search = findPath(
       graph,
-      start.node.id,
+      start.node,
       target.node.id,
       pathDepth,
       focus,
@@ -386,8 +386,8 @@ function eligibleTraceEndpoint(
 ): ITraceEndpoint | undefined {
   if (!traversable(edge.kind, focus)) return undefined;
   const otherId = reverse ? edge.from : edge.to;
-  const other = graph.node(otherId);
-  if (other === undefined || other.kind === "file") return undefined;
+  const other = graph.node(otherId)!;
+  if (other.kind === "file") return undefined;
   if (!includeExternal && isExternalNode(other)) return undefined;
   return { otherId, other };
 }
@@ -437,9 +437,8 @@ function junctionsBetween(
   for (const [id, fromStart] of startTouches) {
     const fromTarget = targetTouches.get(id);
     if (fromTarget === undefined) continue;
-    const node = graph.node(id);
-    if (node === undefined || node.kind === "file" || isExternalNode(node))
-      continue;
+    const node = graph.node(id)!;
+    if (node.kind === "file" || isExternalNode(node)) continue;
     out.push({
       id: node.id,
       name: node.qualifiedName ?? node.name,
@@ -553,7 +552,7 @@ interface IPathSearch {
 }
 
 /**
- * The shortest dependency path from `startId` to `targetId` over real (non-
+ * The shortest dependency path from `start` to `targetId` over real (non-
  * structural) forward edges, breadth-first, within `maxDepth` hops.
  *
  * When no path is found, the walk reports whether the bound stopped it. A
@@ -565,7 +564,7 @@ interface IPathSearch {
  */
 function findPath(
   graph: TtscGraphMemory,
-  startId: string,
+  start: ITtscGraphNode,
   targetId: string,
   maxDepth: number,
   focus: ITtscGraphTrace.IRequest["focus"],
@@ -573,11 +572,10 @@ function findPath(
   complete: boolean,
   dispatch: Map<string, IDispatchSelection>,
 ): IPathSearch {
-  const startNode = graph.node(startId);
-  if (startNode === undefined) return { bounded: false, withheld: false };
+  const startId = start.id;
   if (startId === targetId)
     return {
-      found: { path: [startNode], hops: [] },
+      found: { path: [start], hops: [] },
       bounded: false,
       withheld: false,
     };
@@ -652,28 +650,21 @@ function findPath(
           const ids: string[] = [otherId];
           let cur = otherId;
           while (cur !== startId) {
-            const p = parent.get(cur);
-            if (p === undefined) break;
-            ids.push(p.via);
-            cur = p.via;
+            cur = parent.get(cur)!.via;
+            ids.push(cur);
           }
-          ids.reverse();
-          const path: ITtscGraphNode[] = [];
-          for (const nid of ids) {
-            const n = graph.node(nid);
-            if (n !== undefined) path.push(n);
-          }
+          const path = ids.reverse().map((nid) => graph.node(nid)!);
           const hops: ITtscGraphTrace.IHop[] = [];
           for (let i = 1; i < path.length; i++) {
             const node = path[i]!;
-            const parentEdge = parent.get(node.id);
+            const parentEdge = parent.get(node.id)!;
             const hop: ITtscGraphTrace.IHop = {
               from: path[i - 1]!.id,
               to: node.id,
-              kind: parentEdge?.kind ?? "calls",
+              kind: parentEdge.kind,
               depth: i,
             };
-            if (parentEdge?.evidence !== undefined)
+            if (parentEdge.evidence !== undefined)
               hop.evidence = { ...parentEdge.evidence };
             hops.push(hop);
           }
@@ -739,8 +730,7 @@ function orderedEdges(
 }
 
 function impactEndpointRank(graph: TtscGraphMemory, id: string): number {
-  const node = graph.node(id);
-  if (node === undefined) return 9;
+  const node = graph.node(id)!;
   if (isTestPath(node.file)) return 0;
   if (node.exported) return 1;
   if (node.external || node.ignored) return 4;
@@ -748,8 +738,7 @@ function impactEndpointRank(graph: TtscGraphMemory, id: string): number {
 }
 
 function traceEndpointRank(graph: TtscGraphMemory, id: string): number {
-  const node = graph.node(id);
-  if (node === undefined) return 9;
+  const node = graph.node(id)!;
   if (isTestPath(node.file)) return 6;
   switch (node.kind) {
     case "function":
@@ -850,8 +839,7 @@ function dispatchEdges(
     dispatch.set(id, NO_DISPATCH);
     return NO_DISPATCH;
   }
-  const declaration = graph.node(id);
-  if (declaration === undefined || hasDeclarationBody(graph, declaration)) {
+  if (hasDeclarationBody(graph, graph.node(id)!)) {
     dispatch.set(id, NO_DISPATCH);
     return NO_DISPATCH;
   }
@@ -865,12 +853,7 @@ function dispatchEdges(
   const dispatched = new Set<string>();
   for (const edge of relations) {
     if (dispatched.has(edge.from)) continue;
-    const implementation = graph.node(edge.from);
-    if (
-      implementation === undefined ||
-      !hasDeclarationBody(graph, implementation)
-    )
-      continue;
+    if (!hasDeclarationBody(graph, graph.node(edge.from)!)) continue;
     dispatched.add(edge.from);
     out.push({
       from: id,
@@ -989,20 +972,14 @@ function inBodylessContainer(
   graph: TtscGraphMemory,
   node: ITtscGraphNode,
 ): boolean {
-  const seen = new Set<string>([node.id]);
-  let current: ITtscGraphNode | undefined = node;
-  while (current !== undefined) {
-    const container: ITtscGraphNode | undefined = containerOf(graph, current);
-    if (container === undefined || container.kind === "file") return false;
-    if (seen.has(container.id)) return false;
-    seen.add(container.id);
-    if (
-      BODYLESS_KINDS.has(container.kind) ||
-      container.modifiers?.includes("declare")
-    )
+  // An owner's name is shorter than the name of what it holds, so this ends.
+  for (
+    let owner = containerOf(graph, node);
+    owner !== undefined && owner.kind !== "file";
+    owner = containerOf(graph, owner)
+  )
+    if (BODYLESS_KINDS.has(owner.kind) || owner.modifiers?.includes("declare"))
       return true;
-    current = container;
-  }
   return false;
 }
 
@@ -1011,9 +988,8 @@ function containerOf(
   graph: TtscGraphMemory,
   node: ITtscGraphNode,
 ): ITtscGraphNode | undefined {
-  for (const edge of graph.incoming(node.id))
-    if (edge.kind === "contains") return graph.node(edge.from);
-  return undefined;
+  const edge = graph.incoming(node.id).find(({ kind }) => kind === "contains");
+  return edge && graph.node(edge.from);
 }
 
 /** An edge the trace should follow: a real dependency, not a structural edge. */

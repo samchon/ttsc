@@ -23,13 +23,11 @@ function isAbsolute(p: string): boolean {
 function directoryOf(file: string): string {
   const normalized = posix(file).replace(/\/+$/, "");
   const slash = normalized.lastIndexOf("/");
-  if (slash < 0) return "";
   return slash === 0 ? "/" : normalized.slice(0, slash);
 }
 
 /** Longest shared prefix of POSIX-normalized directories. */
 function commonRoot(directories: string[]): string {
-  if (directories.length === 0) return "";
   let parts = posix(directories[0]!).split("/");
   for (const directory of directories.slice(1)) {
     const other = posix(directory).split("/");
@@ -41,7 +39,6 @@ function commonRoot(directories: string[]): string {
     )
       i++;
     parts = parts.slice(0, i);
-    if (parts.length === 0) break;
   }
   return parts.join("/");
 }

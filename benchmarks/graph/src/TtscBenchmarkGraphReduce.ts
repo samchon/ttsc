@@ -82,7 +82,6 @@ export namespace TtscBenchmarkGraphReduce {
 
   /** Longest shared prefix of POSIX-normalized directories. */
   function commonRoot(directories: readonly string[]): string {
-    if (directories.length === 0) return "";
     let parts = posix(directories[0]!).split("/");
     for (const directory of directories.slice(1)) {
       const other = posix(directory).split("/");
@@ -94,7 +93,6 @@ export namespace TtscBenchmarkGraphReduce {
       )
         i++;
       parts = parts.slice(0, i);
-      if (parts.length === 0) break;
     }
     return parts.join("/");
   }
@@ -146,7 +144,6 @@ export namespace TtscBenchmarkGraphReduce {
   function directoryOf(file: string): string {
     const normalized = posix(file).replace(/\/+$/, "");
     const slash = normalized.lastIndexOf("/");
-    if (slash < 0) return "";
     return slash === 0 ? "/" : normalized.slice(0, slash);
   }
 

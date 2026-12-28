@@ -175,8 +175,7 @@ export function runTour(
       maxDepth: TOUR_TRACE_MAX_DEPTH,
       maxNodes: TOUR_TRACE_MAX_NODES,
     }).result;
-    const start = trace.start;
-    if (start === undefined) continue;
+    const start = trace.start!;
     const { kept: hops, demotable } = tourHops(graph, trace.hops);
     if (hops.length === 0) {
       // Held back under the same rule the published path uses: a candidate that
@@ -683,8 +682,8 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
       for (const current of frontier) {
         for (const to of invoked(current)) {
           if (seen.has(to)) continue;
-          const target = graph.node(to);
-          if (target === undefined || !production(target)) continue;
+          const target = graph.node(to)!;
+          if (!production(target)) continue;
           seen.add(to);
           files.add(target.file);
           next.push(to);
@@ -787,17 +786,11 @@ function flowSeedIdsOf(seeds: ITtscGraphNode[]): string[] {
  * contained in a longer one counts as told, which is what a sibling entry
  * (`parse` beside `safeParse`) actually is.
  *
- * Neither side matches when it is empty, and the two are empty for different
- * reasons. An empty CANDIDATE reached nothing, so it is not a flow at all and
- * the caller settles it before asking here. An empty TOLD would mean the tour
- * had published a flow that reached nothing; it cannot now, and while it could,
- * this function reported every later candidate as a synonym of that emptiness.
- * One directly self-recursive function — a retry loop, a tree walk, a parser's
- * descent — produced exactly that set, and the tour lost every real flow ranked
- * after it.
+ * Neither side may be empty. A candidate that reached nothing, as of one
+ * directly self-recursive function, is no flow, and the caller settles that
+ * before asking here. Told, it would make every later flow its synonym.
  */
 function overlaps(candidate: Set<string>, told: Set<string>): boolean {
-  if (candidate.size === 0 || told.size === 0) return false;
   const smaller = candidate.size <= told.size ? candidate : told;
   const larger = smaller === candidate ? told : candidate;
   let shared = 0;
@@ -1347,9 +1340,8 @@ function uniqueIds(ids: string[]): string[] {
 
 function anchorFromNode(
   reason: string,
-  node: ITtscGraphTour.INode | ITtscGraphTrace.INode | undefined,
+  node: ITtscGraphTour.INode | ITtscGraphTrace.INode,
 ): ITtscGraphTour.IAnchor[] {
-  if (node === undefined) return [];
   const span =
     "sourceSpan" in node && node.sourceSpan !== undefined
       ? node.sourceSpan

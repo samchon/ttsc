@@ -64,11 +64,7 @@ export namespace GraphProcessTrace {
  */
 function begin(root: string | undefined) {
   if (!root || !path.isAbsolute(root)) return undefined;
-  try {
-    instance ??= randomUUID();
-  } catch {
-    return undefined;
-  }
+  instance ??= randomUUID();
   const writerInstance = instance;
   const invocation = `${writerInstance}:${++ordinal}`;
   const file = path.join(root, `${process.pid}-${writerInstance}.jsonl`);

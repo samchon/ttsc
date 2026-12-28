@@ -48,10 +48,8 @@ export function runView(
   ensureExecutable(binary, host.platform);
 
   let prepared: Exclude<ReturnType<typeof prepareView>, number> | undefined;
-  let state: "binding" | "preparing" | "ready" | "closing" | "closed" =
-    "binding";
+  let stopped = false;
   let pending: NodeJS.Immediate | undefined;
-  let closeRequested = false;
   let endpoint = `127.0.0.1:${opts.port}`;
   const connections = new Set<Socket>();
   const server = http.createServer((req, res) => {
@@ -66,8 +64,7 @@ export function runView(
   // The one way out of preparation: a scheduled step runs only while nothing
   // stopped the viewer, so no step has to ask.
   const stop = (): void => {
-    if (state === "closed") return;
-    state = "closing";
+    stopped = true;
     if (pending !== undefined) {
       clearImmediate(pending);
       pending = undefined;
@@ -76,19 +73,13 @@ export function runView(
     for (const connection of connections) connection.destroy();
     // If cancellation preceded the listening event, that event owns closure.
     // Closing fails only for a server that is not listening.
-    if (!server.listening) return;
-    closeRequested = true;
-    server.close();
+    if (server.listening) server.close();
   };
   server.on("connection", (connection) => {
     connections.add(connection);
     connection.once("close", () => connections.delete(connection));
-    if (state === "closing" || state === "closed") connection.destroy();
   });
-  server.once("close", () => {
-    state = "closed";
-    releaseSignals();
-  });
+  server.once("close", releaseSignals);
   server.on("error", (error: NodeJS.ErrnoException) => {
     const detail =
       typeof error.code === "string"
@@ -99,10 +90,9 @@ export function runView(
       `@ttsc/graph: could not serve the 3D viewer at ${endpoint} (${detail}).\n`,
     );
     host.complete(1);
-    if (!server.listening && !closeRequested) {
-      state = "closed";
-      releaseSignals();
-    } else stop();
+    stop();
+    // A server that never listened closes without an event of its own.
+    releaseSignals();
   });
   // Held, so a synchronous wait for another process during preparation, such
   // as a plugin build lock, sets them aside and a signal then ends the viewer
@@ -121,61 +111,53 @@ export function runView(
         stop();
       }),
     );
-  try {
-    server.listen(opts.port, "127.0.0.1", () => {
-      if (state === "closing") {
-        stop();
-        return;
-      }
-      const address = server.address();
-      const port =
-        typeof address === "object" && address ? address.port : opts.port;
-      endpoint = `127.0.0.1:${port}`;
-      state = "preparing";
-      pending = setImmediate(() => {
-        pending = undefined;
-        try {
-          const result = prepareView(opts, binary, host);
-          if (typeof result === "number") {
-            host.complete(result);
-            stop();
-            return;
-          }
-          // Yield after synchronous native preparation so queued cancellation
-          // and transport events are handled before publishing readiness.
-          pending = setImmediate(() => {
-            pending = undefined;
-            prepared = result;
-            state = "ready";
-            const counts = result.payload.counts;
-            const url = `http://${endpoint}/`;
-            host.write(
-              "stderr",
-              `@ttsc/graph: ${counts.nodes.toLocaleString()} nodes / ${counts.links.toLocaleString()} edges` +
-                ` (from ${counts.rawNodes.toLocaleString()} / ${counts.rawEdges.toLocaleString()})\n`,
-            );
-            host.write(
-              "stderr",
-              `@ttsc/graph: serving the 3D viewer at ${url}\n`,
-            );
-            host.write("stderr", "@ttsc/graph: press Ctrl+C to stop.\n");
-            if (opts.open) openBrowser(url, host);
-          });
-        } catch (error) {
+  server.listen(opts.port, "127.0.0.1", () => {
+    if (stopped) {
+      stop();
+      return;
+    }
+    const address = server.address();
+    const port =
+      typeof address === "object" && address ? address.port : opts.port;
+    endpoint = `127.0.0.1:${port}`;
+    pending = setImmediate(() => {
+      pending = undefined;
+      try {
+        const result = prepareView(opts, binary, host);
+        if (typeof result === "number") {
+          host.complete(result);
+          stop();
+          return;
+        }
+        // Yield after synchronous native preparation so queued cancellation
+        // and transport events are handled before publishing readiness.
+        pending = setImmediate(() => {
+          pending = undefined;
+          prepared = result;
+          const counts = result.payload.counts;
+          const url = `http://${endpoint}/`;
           host.write(
             "stderr",
-            `@ttsc/graph: could not prepare the 3D viewer (${String(error)}).\n`,
+            `@ttsc/graph: ${counts.nodes.toLocaleString()} nodes / ${counts.links.toLocaleString()} edges` +
+              ` (from ${counts.rawNodes.toLocaleString()} / ${counts.rawEdges.toLocaleString()})\n`,
           );
-          host.complete(1);
-          stop();
-        }
-      });
+          host.write(
+            "stderr",
+            `@ttsc/graph: serving the 3D viewer at ${url}\n`,
+          );
+          host.write("stderr", "@ttsc/graph: press Ctrl+C to stop.\n");
+          if (opts.open) openBrowser(url, host);
+        });
+      } catch (error) {
+        host.write(
+          "stderr",
+          `@ttsc/graph: could not prepare the 3D viewer (${String(error)}).\n`,
+        );
+        host.complete(1);
+        stop();
+      }
     });
-  } catch (error) {
-    state = "closed";
-    releaseSignals();
-    throw error;
-  }
+  });
 }
 
 /** Prepare one validated native snapshot and its bundled viewer assets. */

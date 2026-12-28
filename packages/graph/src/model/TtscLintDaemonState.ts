@@ -21,6 +21,7 @@ import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
 export class TtscLintDaemonState {
   private child: TtscGraphLinePeer.Connection | undefined;
   private readonly pending: ((reply: IReply | null) => void)[] = [];
+  /** Settles once every earlier request is answered. It never rejects. */
   private queue: Promise<unknown> = Promise.resolve();
   /** No sidecar is started any more. */
   private failed = false;
@@ -63,7 +64,7 @@ export class TtscLintDaemonState {
     invalidate: boolean,
   ): Promise<ITtscLintDaemonAnswer | null> {
     const run = this.queue.then(() => this.send(verb, invalidate));
-    this.queue = run.catch(() => undefined);
+    this.queue = run;
     return run;
   }
 
@@ -91,8 +92,8 @@ export class TtscLintDaemonState {
       if (child === undefined) return;
       if ((await this.exchange(child, "", true)) === null) this.decline(child);
     });
-    this.queue = run.catch(() => undefined);
-    return this.queue.then(() => undefined);
+    this.queue = run;
+    return run;
   }
 
   /**

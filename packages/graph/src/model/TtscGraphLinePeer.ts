@@ -173,7 +173,6 @@ export namespace TtscGraphLinePeer {
     let terminated = false;
     let joined = false;
     let forced = false;
-    let joinFailed = false;
     let failure: Error | undefined;
     let force: (() => void) | undefined;
     let flushDeadline: (() => void) | undefined;
@@ -202,7 +201,6 @@ export namespace TtscGraphLinePeer {
       force?.();
       flushDeadline?.();
       deadline?.();
-      if (joinFailed) return;
       const error = retirementError(code, signal, forced, failure);
       if (error !== undefined) reject(error);
       else resolve();
@@ -225,7 +223,6 @@ export namespace TtscGraphLinePeer {
       child.exitCode === null &&
       child.signalCode === null;
     const forceTerminationAndJoin = () => {
-      if (joined || deadline !== undefined) return;
       // A refused child has no process id, and a signal to the unset one of its
       // handle reaches the process group of the caller.
       if (alive()) {
@@ -237,15 +234,10 @@ export namespace TtscGraphLinePeer {
         }
       }
       deadline = host.schedule(() => {
-        if (joined) return;
         // Failure is final before destroying our streams can induce Node close.
         // Foreign descendants may retain inherited pipe endpoints; release our
         // endpoints without claiming their lifetime was joined or killing them.
-        joinFailed = true;
         reject(new Error("@ttsc/graph: peer shutdown could not be joined"));
-        force?.();
-        flushDeadline?.();
-        deadline?.();
         lines.removeListener("line", events.line);
         lines.close();
         child.removeListener("error", events.error);

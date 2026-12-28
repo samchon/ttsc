@@ -311,28 +311,16 @@ async function askVerb(
     void closing?.catch(() => undefined);
   };
   options.signal?.addEventListener("abort", abort, { once: true });
-  if (options.signal?.aborted) abort();
-  let served: ITtscLintDaemonAnswer | null | undefined;
-  let failure: unknown;
+  // A daemon that is lost or closed answers null; its questions never reject.
+  const served = await daemon?.ask(verb, invalidate);
+  options.signal?.removeEventListener("abort", abort);
   try {
-    served = await daemon?.ask(verb, invalidate);
-  } catch (error) {
-    failure = error;
-    throw error;
-  } finally {
-    options.signal?.removeEventListener("abort", abort);
-    try {
-      await closing;
-    } catch (cleanup) {
-      throw new AggregateError(
-        [
-          ...(failure === undefined ? [] : [failure]),
-          ...(options.signal?.aborted ? [options.signal.reason] : []),
-          cleanup,
-        ],
-        "@ttsc/graph: cancelled daemon cleanup failed",
-      );
-    }
+    await closing;
+  } catch (cleanup) {
+    throw new AggregateError(
+      [options.signal!.reason, cleanup],
+      "@ttsc/graph: cancelled daemon cleanup failed",
+    );
   }
   options.signal?.throwIfAborted();
   if (served !== undefined && served !== null) return served;
