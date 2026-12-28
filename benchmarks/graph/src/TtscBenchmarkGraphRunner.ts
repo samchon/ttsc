@@ -20,6 +20,7 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentCommand } from "./TtscBenchmarkGraphAgentCommand.ts";
 import { TtscBenchmarkGraphAgentModel } from "./TtscBenchmarkGraphAgentModel.ts";
 import { TtscBenchmarkGraphAgentReport } from "./TtscBenchmarkGraphAgentReport.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
@@ -147,8 +148,6 @@ export namespace TtscBenchmarkGraphRunner {
     const workDir = TtscBenchmarkGraph.resolveWorkDir(repoRoot);
     const websiteJson = TtscBenchmarkGraphWebsiteReport.FILE;
     const graphHarnessDir = here;
-    const claudeHarness = path.join(graphHarnessDir, "agent-ab.ts");
-    const codexHarness = path.join(graphHarnessDir, "agent-ab-codex.ts");
     const DEFAULT_PROMPT_FAMILIES = ["dedicated", "common"] as const;
     const TOOL_TTSC = "ttsc-graph";
     const TOOL_CODEGRAPH = "codegraph";
@@ -253,13 +252,22 @@ export namespace TtscBenchmarkGraphRunner {
       process.exit(0);
     }
 
-    // Every index that shall be reused must exist before the first paid run.
-    for (const project of selected)
+    // Everything that shall be reused must exist before the first paid run.
+    for (const project of selected) {
+      if (
+        arm !== "baseline" &&
+        parsed.flags.has("--no-setup") &&
+        !parsed.flags.has("--no-install")
+      )
+        TtscBenchmarkGraphFixture.requireInstalled(
+          TtscBenchmarkGraph.projectDir(workDir, projectSpec(project)),
+        );
       for (const tool of tools) {
         const request = indexRequest(project, tool);
         if (request !== undefined)
           TtscBenchmarkGraphToolIndex.reusable(request, parsed.flags);
       }
+    }
 
     const report: IGraphReport = {
       date: new Date().toISOString(),
@@ -413,48 +421,46 @@ export namespace TtscBenchmarkGraphRunner {
       // kept in modelVersion of the cell.
       const label = TtscBenchmarkGraphAgentModel.label(harness, resolvedModel);
       const logStem = `${project}-${branch}-${promptFamily}-${filenamePart(`${tool}-${label}`)}`;
-      const args = [
-        `--repo=${project}`,
-        `--repo-dir=${repoDir}`,
-        `--tsconfig=${spec.tsconfig}`,
-        `--runs=${runs}`,
-        `--model=${resolvedModel}`,
-        `--prompt-family=${promptFamily}`,
-        // The fixture this runner clones is the branch it names, so say so. Left
-        // unsaid, the harness falls back to its own per-repo default and stamps the
-        // report with a branch the measurement never ran on.
-        `--fixture-branch=${branch}`,
-        `--arm=${arm}`,
-        `--max-run-retries=${maxRunRetries}`,
-      ];
-      const question = promptFamilyQuestion(promptFamily);
-      if (question) args.push(`--question=${question}`);
       const sourceReport = path.join(outDir, `${logStem}.raw.json`);
-      args.push(`--report=${sourceReport}`);
-      if (tool === TOOL_CODEGRAPH) args.push("--cg=1");
-      if (tool === TOOL_CODEBASE_MEMORY) {
-        args.push("--cbm=1");
-        args.push(
-          `--cbm-binary=${TtscBenchmarkGraphToolCommand.codebaseMemoryBinary(parsed.values)}`,
-        );
-        if (codebaseMemoryCacheDir)
-          args.push(`--cbm-cache-dir=${codebaseMemoryCacheDir}`);
-      }
-      if (tool === TOOL_SERENA) {
-        args.push("--serena=1");
-        if (parsed.values["serena-command"])
-          args.push(`--serena-command=${parsed.values["serena-command"]}`);
-        if (parsed.values["serena-args"])
-          args.push(`--serena-args=${parsed.values["serena-args"]}`);
-      }
+      const { codebaseMemoryBinary, serenaLauncher, serenaSource } =
+        TtscBenchmarkGraphToolCommand;
 
       try {
         step.run(
           process.execPath,
-          TtscBenchmarkConstant.nodeTypeScriptArguments(
-            codex ? codexHarness : claudeHarness,
-            args,
-          ),
+          TtscBenchmarkGraphAgentCommand.of(here, harness, {
+            repo: project,
+            "repo-dir": repoDir,
+            tsconfig: spec.tsconfig,
+            runs,
+            model: resolvedModel,
+            "prompt-family": promptFamily,
+            // The fixture this runner clones is the branch it names, so say so.
+            // Left unsaid, the harness falls back to its own per-repo default
+            // and stamps the report with a branch it never ran on.
+            "fixture-branch": branch,
+            arm,
+            "max-run-retries": maxRunRetries,
+            question: parsed.values.question || undefined,
+            report: sourceReport,
+            ...(tool === TOOL_CODEGRAPH ? { cg: 1 } : {}),
+            ...(tool === TOOL_CODEBASE_MEMORY
+              ? {
+                  cbm: 1,
+                  "cbm-binary": codebaseMemoryBinary(parsed.values),
+                  "cbm-cache-dir": codebaseMemoryCacheDir,
+                }
+              : {}),
+            // The server must be the Serena that built the index.
+            ...(tool === TOOL_SERENA
+              ? {
+                  serena: 1,
+                  "serena-command": serenaLauncher(parsed.values),
+                  "serena-source": serenaSource(parsed.values),
+                  "serena-args": parsed.values["serena-args"],
+                }
+              : {}),
+          }),
           {
             label: `${project} ${branch} ${tool} ${resolvedModel}`,
             logBase: path.join(outDir, logStem),
@@ -607,12 +613,6 @@ export namespace TtscBenchmarkGraphRunner {
 
     function isPromptFamily(value: string): value is PromptFamily {
       return value === "dedicated" || value === "common";
-    }
-
-    function promptFamilyQuestion(promptFamily: PromptFamily): string | null {
-      void promptFamily;
-      if (parsed.values.question) return parsed.values.question;
-      return null;
     }
 
     function filenamePart(value: string): string {

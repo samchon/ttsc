@@ -5,18 +5,19 @@ import { TtscBenchmarkGraphToolCommand } from "../../../../../benchmarks/graph/s
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies the command lines of the compared tools (#3853).
+ * Verifies the command lines of the compared tools (#3918).
  *
  * The runner builds an index, the index benchmark times the same build, and the
  * agents ask the tool. All three must start the program that the operator chose.
  *
  * 1. Name each program by nothing, by a variable, and by an option beside it.
- * 2. Name a program by a relative path.
- * 3. Make each command line for Windows too.
+ * 2. Make the command lines of the build and of the server, for Windows too.
+ * 3. Name each program by a relative path.
+ * 4. Write the whole argument list of the Serena server.
  *
  * @evidence contracts/testing.md#behavioral-verification Every program of the graph benchmark takes these command lines from these functions.
  * @evidence contracts/testing.md#independent-expectations The benchmark's manual documents the options, the variables, their order and the default programs.
- * @evidence contracts/testing.md#distinguishing-cases An option and a variable name different programs at once, so a reader of one alone fails. A name without a slash must stay for PATH.
+ * @evidence contracts/testing.md#distinguishing-cases An option and a variable name different programs at once, so a reader of one alone fails. The build and the server of Serena start from one source. A name without a slash must stay for PATH.
  * @evidence contracts/testing.md#execution-ownership The case passes its own variables and platform, and starts nothing.
  */
 export function test_benchmark_tool_commands_follow_the_operator(): void {
@@ -67,6 +68,7 @@ export function test_benchmark_tool_commands_follow_the_operator(): void {
             command.codegraph(["init", "/a b"], host),
             command.codebaseMemory(options, ["cli"], host),
             command.serena(options, ["project", "index"], host),
+            command.serenaServer(options, "codex", "/a b", host),
           ].map(([program, args]) => [program, ...args]),
           [
             [...shell, "codegraph", "init", "/a b"],
@@ -80,14 +82,56 @@ export function test_benchmark_tool_commands_follow_the_operator(): void {
               "project",
               "index",
             ],
+            [
+              serena[0],
+              "--from",
+              serena[1],
+              "serena",
+              "start-mcp-server",
+              "--context",
+              "codex",
+              "--project",
+              "/a b",
+              "--enable-web-dashboard",
+              "False",
+              "--open-web-dashboard",
+              "False",
+              "--log-level",
+              "WARNING",
+            ],
           ],
         );
       });
-  failures.row("a program in a folder", () =>
-    assert.equal(
-      command.codebaseMemoryBinary({ "cbm-binary": "./bin/cbm" }),
-      path.resolve("bin", "cbm"),
-    ),
-  );
+  failures.row("a program in a folder", () => {
+    const host = { env: {}, platform: "linux" } as const;
+    const options = {
+      "cbm-binary": "./bin/cbm",
+      "serena-command": "./bin/uvx",
+    };
+    assert.deepEqual(
+      [
+        command.codebaseMemory(options, [], host),
+        command.serena(options, [], host),
+        command.serenaServer(options, "codex", "/a b", host),
+      ].map(([program]) => program),
+      [
+        path.resolve("bin", "cbm"),
+        path.resolve("bin", "uvx"),
+        path.resolve("bin", "uvx"),
+      ],
+    );
+  });
+  failures.row("a server with arguments of the operator", () => {
+    const server = (options: Record<string, string>) =>
+      command.serenaServer(options, "codex", "/a b", {
+        env: { ...environment, SERENA_MCP_ARGS: "variable {repo}" },
+        platform: "linux",
+      });
+    assert.deepEqual(server({}), ["variable-uvx", ["variable", "/a b"]]);
+    assert.deepEqual(server({ "serena-args": '["option", "{cwd}"]' }), [
+      "variable-uvx",
+      ["option", "/a b"],
+    ]);
+  });
   failures.throwIfFailed("a tool is started in another way");
 }

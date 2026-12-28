@@ -102,6 +102,20 @@ export namespace TtscBenchmarkGraphFixture {
   }
 
   /**
+   * Refuses a checkout whose dependencies were never installed.
+   *
+   * A paid run without a setup calls it, because its harness installs nothing.
+   */
+  export function requireInstalled(directory: string): void {
+    const has = (name: string): boolean =>
+      fs.existsSync(path.join(directory, name));
+    if (has("package.json") && !has("node_modules"))
+      throw new Error(
+        `${directory} has no node_modules; prepare it without --no-setup`,
+      );
+  }
+
+  /**
    * Hides an entry from the git of a checkout, without a change to its files.
    *
    * @param entry Name of a directory at the root, with a slash at its end.

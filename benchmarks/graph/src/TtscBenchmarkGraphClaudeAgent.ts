@@ -42,7 +42,6 @@ import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphClaudeStream } from "./TtscBenchmarkGraphClaudeStream.ts";
 import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
-import { TtscBenchmarkGraphSerenaArgument } from "./TtscBenchmarkGraphSerenaArgument.ts";
 import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
@@ -81,6 +80,7 @@ export namespace TtscBenchmarkGraphClaudeAgent {
     "serena",
     "serena-args",
     "serena-command",
+    "serena-source",
     "tool-setup-ms",
     "trace-dir",
     "tsconfig",
@@ -339,9 +339,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
     }
     const cbmCommand = TtscBenchmarkGraphToolCommand.codebaseMemoryBinary(args);
     const cbmCacheDir = args["cbm-cache-dir"];
-    const serenaCommand = TtscBenchmarkGraphToolCommand.resolve(
-      TtscBenchmarkGraphToolCommand.serenaLauncher(args),
-    );
     // --arm selects which arms to run: `baseline` and `graph` can be measured
     // separately so a fixed baseline is cached once and later graph iterations only
     // rerun the MCP arm. Baseline-only does not need graph binaries or dependencies.
@@ -840,35 +837,12 @@ export namespace TtscBenchmarkGraphClaudeAgent {
     function serenaServerConfig(
       targetRepoDir: string,
     ): TtscBenchmarkProcess.IMcpServer {
-      return {
-        command: serenaCommand,
-        args: serenaServerArgs(targetRepoDir),
-      };
-    }
-
-    function serenaServerArgs(targetRepoDir: string): string[] {
-      const configured = args["serena-args"] ?? process.env.SERENA_MCP_ARGS;
-      if (configured)
-        return TtscBenchmarkGraphSerenaArgument.parse(
-          configured,
-          targetRepoDir,
-        );
-      return [
-        "--from",
-        "git+https://github.com/oraios/serena",
-        "serena",
-        "start-mcp-server",
-        "--context",
+      const [command, serverArgs] = TtscBenchmarkGraphToolCommand.serenaServer(
+        args,
         "claude-code",
-        "--project",
         targetRepoDir,
-        "--enable-web-dashboard",
-        "False",
-        "--open-web-dashboard",
-        "False",
-        "--log-level",
-        "WARNING",
-      ];
+      );
+      return { command, args: serverArgs };
     }
 
     function graphToolName(): string {

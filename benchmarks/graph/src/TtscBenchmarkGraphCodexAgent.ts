@@ -46,7 +46,6 @@ import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphCodexStream } from "./TtscBenchmarkGraphCodexStream.ts";
 import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
-import { TtscBenchmarkGraphSerenaArgument } from "./TtscBenchmarkGraphSerenaArgument.ts";
 import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
@@ -86,6 +85,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
     "serena",
     "serena-args",
     "serena-command",
+    "serena-source",
     "tool-setup-ms",
     "trace-dir",
     "tsconfig",
@@ -341,9 +341,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
     }
     const cbmCommand = TtscBenchmarkGraphToolCommand.codebaseMemoryBinary(args);
     const cbmCacheDir = args["cbm-cache-dir"];
-    const serenaCommand = TtscBenchmarkGraphToolCommand.resolve(
-      TtscBenchmarkGraphToolCommand.serenaLauncher(args),
-    );
     const mcpStartupTimeoutSec = optionalNonNegativeInteger(
       args["mcp-startup-timeout-sec"] ??
         process.env.CODEX_MCP_STARTUP_TIMEOUT_SEC,
@@ -657,10 +654,12 @@ export namespace TtscBenchmarkGraphCodexAgent {
           if (cbmCacheDir) envParts.unshift(`CBM_CACHE_DIR = '${cbmCacheDir}'`);
           toml += `\n[mcp_servers.codebase_memory]\ncommand = '${cbmCommand}'\nargs = []\nenv = { ${envParts.join(", ")} }\nrequired = true\n${mcpTimeoutConfigToml()}`;
         } else if (serena) {
-          const argList = serenaServerArgs(repoDir)
+          const [command, commandArgs] =
+            TtscBenchmarkGraphToolCommand.serenaServer(args, "codex", repoDir);
+          const argList = commandArgs
             .map((value: string) => `'${value}'`)
             .join(", ");
-          toml += `\n[mcp_servers.serena]\ncommand = '${serenaCommand}'\nargs = [${argList}]\nrequired = true\n${mcpTimeoutConfigToml()}`;
+          toml += `\n[mcp_servers.serena]\ncommand = '${command}'\nargs = [${argList}]\nrequired = true\n${mcpTimeoutConfigToml()}`;
         } else {
           const argList = serverArgs
             .map((value: string) => `'${value}'`)
@@ -708,31 +707,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
       ]
         .filter(Boolean)
         .join("\n");
-    }
-
-    function serenaServerArgs(targetRepoDir: string): string[] {
-      const configured = args["serena-args"] ?? process.env.SERENA_MCP_ARGS;
-      if (configured)
-        return TtscBenchmarkGraphSerenaArgument.parse(
-          configured,
-          targetRepoDir,
-        );
-      return [
-        "--from",
-        "git+https://github.com/oraios/serena",
-        "serena",
-        "start-mcp-server",
-        "--context",
-        "codex",
-        "--project",
-        targetRepoDir,
-        "--enable-web-dashboard",
-        "False",
-        "--open-web-dashboard",
-        "False",
-        "--log-level",
-        "WARNING",
-      ];
     }
 
     function promptForArm(

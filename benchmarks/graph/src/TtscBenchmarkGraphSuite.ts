@@ -5,10 +5,12 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentCommand } from "./TtscBenchmarkGraphAgentCommand.ts";
 import { TtscBenchmarkGraphAgentReport } from "./TtscBenchmarkGraphAgentReport.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphChild } from "./TtscBenchmarkGraphChild.ts";
+import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkGraphWebsiteReport } from "./TtscBenchmarkGraphWebsiteReport.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
@@ -138,10 +140,6 @@ export namespace TtscBenchmarkGraphSuite {
     const outPath = arg("out");
     const setup = !parsed.flags.has("--no-setup");
 
-    const harnessScript = path.resolve(
-      entrypointDirectory,
-      harness === "codex" ? "agent-ab-codex.ts" : "agent-ab.ts",
-    );
     const manifest = parsePromptManifest(
       parseJsonFile(
         path.join(TtscBenchmarkConstant.QUESTIONS_ROOT, "manifest.json"),
@@ -191,6 +189,9 @@ export namespace TtscBenchmarkGraphSuite {
               .map(([id, dir]) => `${id} at ${dir}`)
               .join(", ")}`,
           );
+        if (arm === "graph")
+          for (const prompt of selectedPrompts)
+            TtscBenchmarkGraphFixture.requireInstalled(fixtureOf(prompt));
       }
       const stillMissing = selectedPrompts
         .map((prompt) => [prompt.id, fixtureOf(prompt)] as const)
@@ -267,17 +268,18 @@ export namespace TtscBenchmarkGraphSuite {
           throw new Error(
             `missing prepared graph fixture for ${prompt.id}: ${dir}`,
           );
-        const childArgs = TtscBenchmarkConstant.nodeTypeScriptArguments(
-          harnessScript,
-          [
-            `--prompt-id=${prompt.id}`,
-            `--arm=${arm}`,
-            `--runs=${runs}`,
-            `--model=${model}`,
-            `--max-run-retries=${maxRunRetries}`,
-            `--repo-dir=${dir}`,
-            `--report=${report}`,
-          ],
+        const childArgs = TtscBenchmarkGraphAgentCommand.of(
+          entrypointDirectory,
+          harness,
+          {
+            "prompt-id": prompt.id,
+            arm,
+            runs,
+            model,
+            "max-run-retries": maxRunRetries,
+            "repo-dir": dir,
+            report,
+          },
         );
         const child = cp.spawn(process.execPath, childArgs, {
           cwd: repoRoot,

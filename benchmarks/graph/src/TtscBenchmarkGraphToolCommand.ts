@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import { TtscBenchmarkGraphSerenaArgument } from "./TtscBenchmarkGraphSerenaArgument.ts";
+
 /** Command lines of the programs that the graph benchmark starts by name. */
 export namespace TtscBenchmarkGraphToolCommand {
   /** A program and its arguments, as `spawn` takes them. */
@@ -79,12 +81,54 @@ export namespace TtscBenchmarkGraphToolCommand {
     );
   }
 
+  /**
+   * Makes the command line of Serena's MCP server.
+   *
+   * It is the Serena that built the index, unless the operator wrote the whole
+   * argument list.
+   *
+   * @param context Name of the agent in Serena, which fits its tools to it.
+   * @param directory Absolute path of the measured checkout.
+   */
+  export function serenaServer(
+    options: Options,
+    context: string,
+    directory: string,
+    host: Host = process,
+  ): Command {
+    const written: string | undefined =
+      options["serena-args"] ?? host.env.SERENA_MCP_ARGS;
+    return [
+      serenaLauncher(options, host),
+      written
+        ? TtscBenchmarkGraphSerenaArgument.parse(written, directory)
+        : [
+            "--from",
+            serenaSource(options, host),
+            "serena",
+            "start-mcp-server",
+            "--context",
+            context,
+            "--project",
+            directory,
+            "--enable-web-dashboard",
+            "False",
+            "--open-web-dashboard",
+            "False",
+            "--log-level",
+            "WARNING",
+          ],
+    ];
+  }
+
   /** Names the program that starts Serena. */
   export function serenaLauncher(
     options: Options,
     host: Host = process,
   ): string {
-    return options["serena-command"] ?? host.env.SERENA_MCP_COMMAND ?? "uvx";
+    return resolve(
+      options["serena-command"] ?? host.env.SERENA_MCP_COMMAND ?? "uvx",
+    );
   }
 
   /** Names the package source from which Serena is started. */
@@ -96,8 +140,13 @@ export namespace TtscBenchmarkGraphToolCommand {
     );
   }
 
-  /** Makes an absolute path of a program that a path names, and keeps a name. */
-  export function resolve(command: string): string {
+  /**
+   * Makes an absolute path of a program that a path names, and keeps a name.
+   *
+   * The steps of one cell run in several directories, and the operator wrote the
+   * path for one of them.
+   */
+  function resolve(command: string): string {
     return path.isAbsolute(command) || /[\\/]/.test(command)
       ? path.resolve(command)
       : command;
