@@ -35,8 +35,9 @@ export async function test_the_end_of_a_worker_keeps_the_probes_of_its_process()
     const ended = once(worker, "exit");
     const [directory] = (await once(worker, "message")) as [string];
     assert.deepEqual(await ended, [0]);
-    assert.ok(
-      fs.existsSync(path.join(directory, "probe")),
+    assert.deepEqual(
+      fs.existsSync(directory) ? fs.readdirSync(directory) : [],
+      ["probe"],
       "the probes of the process stay when a thread ends",
     );
     assert.equal(probeDirectoryOf(root), directory);
