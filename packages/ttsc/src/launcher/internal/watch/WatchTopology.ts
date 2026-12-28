@@ -1004,6 +1004,26 @@ export class WatchTopology {
   }
 
   /**
+   * Decide something that a timer, a later turn or an event of the system asks
+   * for. Nothing above catches what fails there, and a drive that is gone can
+   * fail any lookup, so the failure is told as a loss instead of ending the
+   * watch (samchon/ttsc#3803).
+   *
+   * @returns What it decided, or undefined after a failure.
+   */
+  private attempt<T>(
+    decide: () => T,
+    location: string = this.options.tsconfig ?? this.options.cwd,
+  ): T | undefined {
+    try {
+      return decide();
+    } catch (error) {
+      if (!this.closed) this.lose(location, error);
+      return undefined;
+    }
+  }
+
+  /**
    * Watch the root project's directories while nothing names its members.
    *
    * A backend that hears one directory at a time watches only those that hold a
@@ -1812,7 +1832,7 @@ export class WatchTopology {
     if (!this.pluginDirectoriesSettled) this.syncExtraWatchers();
     // Opened after the report was applied, which does not wait for them.
     if (this.openEarlyWatch !== undefined && !rootPending)
-      setImmediate(() => this.syncEarlyWatchers());
+      setImmediate(() => this.attempt(() => this.syncEarlyWatchers()));
     // The members a first report has yet to name lead to no link.
     if (!rootPending) {
       const startedAt = built ? (report.startedAt ?? reportSince) : undefined;
@@ -3037,12 +3057,15 @@ export class WatchTopology {
       () => {
         if (!current()) return;
         this.endedWatches.file.delete(location);
-        this.beginLexicalTransaction();
-        // A per-file watcher fires on any filesystem attention its target
-        // receives, and it carries no filename to distinguish an edit from
-        // a touch. It answers the same question the unnamed directory event
-        // answers, so it answers it the same way: from the bytes.
-        if (!this.decideFile(location, true) && network) lookAgain();
+        const moved = this.attempt(() => {
+          this.beginLexicalTransaction();
+          // A per-file watcher fires on any filesystem attention its target
+          // receives, and it carries no filename to distinguish an edit from
+          // a touch. It answers the same question the unnamed directory event
+          // answers, so it answers it the same way: from the bytes.
+          return this.decideFile(location, true);
+        }, location);
+        if (moved !== true && network) lookAgain();
       },
     );
     network = this.backend.network?.(path.dirname(location)) === true;
@@ -3072,13 +3095,14 @@ export class WatchTopology {
     } else {
       const gone = this.endedWithDirectory(watcher);
       this.reopenLater();
-      if (this.reopensEnded("file", location) || gone) {
-        this.beginLexicalTransaction();
-        // It opens the watch again where the file has another owner now.
-        if (gone) this.decideFile(location, true);
-        if (!this.fileWatchers.has(this.pathKey(location)))
-          this.rearmFileWatchers([location], true);
-      }
+      if (this.reopensEnded("file", location) || gone)
+        this.attempt(() => {
+          this.beginLexicalTransaction();
+          // It opens the watch again where the file has another owner now.
+          if (gone) this.decideFile(location, true);
+          if (!this.fileWatchers.has(this.pathKey(location)))
+            this.rearmFileWatchers([location], true);
+        }, location);
       if (gone) return;
     }
     if (missing !== undefined) {
@@ -3145,7 +3169,10 @@ export class WatchTopology {
           { persistent: true, recursive: true },
           (_event, filename) => {
             if (filename !== null && current())
-              this.hearEarly(path.resolve(location, filename));
+              this.attempt(
+                () => this.hearEarly(path.resolve(location, filename)),
+                location,
+              );
           },
         ),
       () => {
@@ -3391,28 +3418,29 @@ export class WatchTopology {
     if (reopening.trying) return;
     reopening.cancel ??= this.later(() => {
       reopening.cancel = undefined;
+      reopening.tried = true;
       reopening.trying = true;
-      let closed = true;
-      try {
-        closed = this.reopenClosed(reopening);
-      } finally {
-        if (!closed) this.reopening = undefined;
-        // What it asked for is opened in the next check phase. A timer started
-        // there would still count from before it (`uv_now`).
-        else
-          setImmediate(() =>
-            setImmediate(() => {
-              reopening.trying = false;
-              if (this.reopening === reopening) this.reopenLater();
-            }),
-          );
+      // A look that failed says nothing about what is open.
+      if (this.attempt(() => this.reopenClosed(reopening)) === false) {
+        this.reopening = undefined;
+        return;
       }
+      reopening.delay = Math.min(reopening.delay * 2, LONGEST_REOPENING_MS);
+      // What it asked for is opened in the next check phase. A timer started
+      // there would still count from before it (`uv_now`).
+      setImmediate(() =>
+        setImmediate(() => {
+          reopening.trying = false;
+          if (this.reopening === reopening) this.reopenLater();
+        }),
+      );
     }, reopening.delay);
   }
 
   /**
    * Open every watch that is still closed. A directory or file that is missing
-   * is only waited for: its absence was decided when its watch ended.
+   * is only waited for: its absence was decided when its watch ended. One that
+   * fails keeps none of the others closed.
    *
    * @returns Whether anything was closed.
    */
@@ -3448,8 +3476,6 @@ export class WatchTopology {
       places.length === 0
     )
       return false;
-    reopening.tried = true;
-    reopening.delay = Math.min(reopening.delay * 2, LONGEST_REOPENING_MS);
     for (const location of directories)
       if (WatchPaths.isDirectory(location))
         this.deferNotification({
@@ -3460,14 +3486,19 @@ export class WatchTopology {
           rename: true,
         });
     for (const location of files)
-      if (fs.existsSync(location)) {
-        this.rearmFileWatchers([location], true);
-        if (this.fileWatchers.has(this.pathKey(location)))
-          this.decideFile(location, true);
-      }
+      if (fs.existsSync(location))
+        this.attempt(() => {
+          this.rearmFileWatchers([location], true);
+          if (this.fileWatchers.has(this.pathKey(location)))
+            this.decideFile(location, true);
+        }, location);
     for (const location of plugins) this.notePluginNotification(location);
     // What it registers is compared after this turn.
-    if (projectInputs) this.syncProjectInputWatchers();
+    if (projectInputs)
+      this.attempt(
+        () => this.syncProjectInputWatchers(),
+        this.projectInputs.root,
+      );
     return true;
   }
 
@@ -3483,14 +3514,17 @@ export class WatchTopology {
    * A watch tells whether its folder lies on a network when it opens, so no
    * event asks for that. One look serves everything that asked within the spare
    * second of the timer, and what asks later waits for the next one. A place
-   * that keeps asking therefore cannot put its look off.
+   * that keeps asking therefore cannot put its look off, and one whose look
+   * fails keeps no other from its own.
    */
   private lookAgain(lane: string, location: string, look: () => void): void {
     if (this.closed) return;
     const joins =
       this.looksTimer === undefined ||
       Date.now() - this.looksTimer.startedAt < NETWORK_SPARE_MS;
-    (joins ? this.looks : this.laterLooks).set(`${lane}\0${location}`, look);
+    (joins ? this.looks : this.laterLooks).set(`${lane}\0${location}`, () =>
+      this.attempt(look, location),
+    );
     if (this.looksTimer === undefined) this.waitToLook();
   }
 
@@ -3791,13 +3825,19 @@ export class WatchTopology {
     const key =
       lane === "compiler"
         ? this.pathKey(location)
-        : this.projectInputIdentities().resolve(location).key;
+        : this.attempt(
+            () => this.projectInputIdentities().resolve(location).key,
+            location,
+          );
     onError(
       location,
       error,
-      recursive
-        ? (candidate) => isProjectInputPathIdentityWithin(key, candidate)
-        : (candidate) => candidate === key,
+      // One that cannot be told apart counts for every declaration.
+      key === undefined
+        ? () => true
+        : recursive
+          ? (candidate) => isProjectInputPathIdentityWithin(key, candidate)
+          : (candidate) => candidate === key,
       key,
     );
   }
@@ -3854,7 +3894,7 @@ export class WatchTopology {
     }
     this.pendingNotifications.set(key, { ...notification });
     if (this.pendingNotifications.size === 1)
-      setImmediate(() => this.decideNotifications());
+      setImmediate(() => this.attempt(() => this.decideNotifications()));
   }
 
   /**
@@ -3973,24 +4013,24 @@ export class WatchTopology {
     const batch: ProjectInputBatch = { admission: {} };
     const finish = this.callbacks.beginNotificationBatch?.();
     try {
-      for (const notification of pending) {
-        if (notification.lane === "project-input") {
-          this.refreshProjectInputs(
-            notification.location,
-            notification.changed,
-            false,
-            batch,
-            !notification.rename && !notification.gap,
-            notification,
-          );
-          continue;
-        }
-        this.decideCompilerDirectoryNotification(
-          notification,
-          refreshes,
-          batch,
-        );
-      }
+      for (const notification of pending)
+        this.attempt(() => {
+          if (notification.lane === "project-input")
+            this.refreshProjectInputs(
+              notification.location,
+              notification.changed,
+              false,
+              batch,
+              !notification.rename && !notification.gap,
+              notification,
+            );
+          else
+            this.decideCompilerDirectoryNotification(
+              notification,
+              refreshes,
+              batch,
+            );
+        }, notification.location);
     } finally {
       // Finish before membership questions or a delivery barrier (#3304).
       finish?.();
@@ -5198,94 +5238,96 @@ export class WatchTopology {
     }
     if (this.compilerPostRegistrationReconciliationScheduled) return;
     this.compilerPostRegistrationReconciliationScheduled = true;
-    queueMicrotask(() => {
-      this.compilerPostRegistrationReconciliationScheduled = false;
-      if (this.closed) return;
-      this.beginLexicalTransaction();
-      const directories = this.compilerPostRegistrationDirectories;
-      const heardBefore = this.compilerPostRegistrationHeard;
-      const skipUnobservedProjectInputWatchRoots =
-        this.compilerPostRegistrationSkipUnobservedProjectInputWatchRoots;
-      const reuseListings = this.compilerPostRegistrationReuseListings;
-      const registered = this.registeredMembers(
-        this.compilerPostRegistrationFiles,
-        directories,
-      );
-      this.compilerPostRegistrationFiles = new Set();
-      this.compilerPostRegistrationDirectories = new Map();
-      this.compilerPostRegistrationHeard = undefined;
-      this.compilerPostRegistrationSkipUnobservedProjectInputWatchRoots = true;
-      this.compilerPostRegistrationReuseListings = true;
+    queueMicrotask(() =>
+      this.attempt(() => this.reconcileCompilerRegistration()),
+    );
+  }
 
-      const changed: string[] = [];
-      const rearm: string[] = [];
-      for (const file of registered) {
-        const movement = this.compilerFileMovement(file);
-        if (this.compilerMovementReports(file, movement)) changed.push(file);
-        if (movement.owner) rearm.push(file);
+  /** Look at what `scheduleCompilerPostRegistrationReconciliation` gathered. */
+  private reconcileCompilerRegistration(): void {
+    this.compilerPostRegistrationReconciliationScheduled = false;
+    if (this.closed) return;
+    this.beginLexicalTransaction();
+    const directories = this.compilerPostRegistrationDirectories;
+    const heardBefore = this.compilerPostRegistrationHeard;
+    const skipUnobservedProjectInputWatchRoots =
+      this.compilerPostRegistrationSkipUnobservedProjectInputWatchRoots;
+    const reuseListings = this.compilerPostRegistrationReuseListings;
+    const registered = this.registeredMembers(
+      this.compilerPostRegistrationFiles,
+      directories,
+    );
+    this.compilerPostRegistrationFiles = new Set();
+    this.compilerPostRegistrationDirectories = new Map();
+    this.compilerPostRegistrationHeard = undefined;
+    this.compilerPostRegistrationSkipUnobservedProjectInputWatchRoots = true;
+    this.compilerPostRegistrationReuseListings = true;
+
+    const changed: string[] = [];
+    const rearm: string[] = [];
+    for (const file of registered) {
+      const movement = this.compilerFileMovement(file);
+      if (this.compilerMovementReports(file, movement)) changed.push(file);
+      if (movement.owner) rearm.push(file);
+    }
+    // A replacement can move the path to a new inode without changing its
+    // bytes. Rebind an ordinary source without inventing a content change;
+    // report a config owner transition because it can change resolution.
+    // Missing entries remain covered by their parent directory.
+    this.rearmFileWatchers(rearm, true);
+    for (const file of changed) {
+      this.reportCompilerFileChange(file);
+    }
+    if (directories.size === 0) return;
+    if (this.membershipAwaitsReport) {
+      // The report inspects these once it names the root project's members.
+      const awaited = this.awaitedRegistration;
+      if (awaited === undefined)
+        this.awaitedRegistration = { directories, heard: heardBefore };
+      else {
+        for (const [key, directory] of directories)
+          awaited.directories.set(key, directory);
+        if (heardBefore === undefined) awaited.heard = undefined;
       }
-      // A replacement can move the path to a new inode without changing its
-      // bytes. Rebind an ordinary source without inventing a content change;
-      // report a config owner transition because it can change resolution.
-      // Missing entries remain covered by their parent directory.
-      this.rearmFileWatchers(rearm, true);
-      for (const file of changed) {
-        this.reportCompilerFileChange(file);
+      return;
+    }
+    if (!this.registrationMayHideInputs(directories, heardBefore)) return;
+    if (!reuseListings && this.callbacks.onMembershipCandidates !== undefined) {
+      this.requestMembership([
+        {
+          changed: undefined,
+          location: directories.values().next().value!,
+          skipUnobserved: skipUnobservedProjectInputWatchRoots,
+        },
+      ]);
+      return;
+    }
+    try {
+      // An entry no watcher announced may be a newly included source, so
+      // re-resolve even when every tracked stamp is unchanged.
+      this.refreshCompilerInputs(
+        true,
+        skipUnobservedProjectInputWatchRoots,
+        reuseListings,
+      );
+    } catch (error) {
+      const reported = new Set(changed.map((file) => this.pathKey(file)));
+      const reconciledChange = changed.length === 1 ? changed[0]! : undefined;
+      for (const reload of reloadInputsForFailedTopologyRefresh(
+        this.reloadFiles.values(),
+        reconciledChange,
+        this.lexicalIdentities,
+      )) {
+        if (reported.has(this.pathKey(reload))) continue;
+        this.callbacks.onInputChange({ kind: "config", path: reload });
       }
-      if (directories.size === 0) return;
-      if (this.membershipAwaitsReport) {
-        // The report inspects these once it names the root project's members.
-        const awaited = this.awaitedRegistration;
-        if (awaited === undefined)
-          this.awaitedRegistration = { directories, heard: heardBefore };
-        else {
-          for (const [key, directory] of directories)
-            awaited.directories.set(key, directory);
-          if (heardBefore === undefined) awaited.heard = undefined;
-        }
-        return;
-      }
-      if (!this.registrationMayHideInputs(directories, heardBefore)) return;
-      if (
-        !reuseListings &&
-        this.callbacks.onMembershipCandidates !== undefined
-      ) {
-        this.requestMembership([
-          {
-            changed: undefined,
-            location: directories.values().next().value!,
-            skipUnobserved: skipUnobservedProjectInputWatchRoots,
-          },
-        ]);
-        return;
-      }
-      try {
-        // An entry no watcher announced may be a newly included source, so
-        // re-resolve even when every tracked stamp is unchanged.
-        this.refreshCompilerInputs(
-          true,
-          skipUnobservedProjectInputWatchRoots,
-          reuseListings,
-        );
-      } catch (error) {
-        const reported = new Set(changed.map((file) => this.pathKey(file)));
-        const reconciledChange = changed.length === 1 ? changed[0]! : undefined;
-        for (const reload of reloadInputsForFailedTopologyRefresh(
-          this.reloadFiles.values(),
-          reconciledChange,
-          this.lexicalIdentities,
-        )) {
-          if (reported.has(this.pathKey(reload))) continue;
-          this.callbacks.onInputChange({ kind: "config", path: reload });
-        }
-        this.lose(
-          reconciledChange === undefined
-            ? (this.options.projectRoot ?? this.options.cwd)
-            : path.dirname(reconciledChange),
-          error,
-        );
-      }
-    });
+      this.lose(
+        reconciledChange === undefined
+          ? (this.options.projectRoot ?? this.options.cwd)
+          : path.dirname(reconciledChange),
+        error,
+      );
+    }
   }
 
   /**
@@ -5512,6 +5554,16 @@ export class WatchTopology {
    * plugin decision.
    */
   private syncExtraWatchers(retryRacedAlias = true): void {
+    try {
+      this.watchExtraInputs(retryRacedAlias);
+    } catch (error) {
+      // What stayed unread is listed again by the next sync.
+      this.pluginDirectoriesSettled = false;
+      throw error;
+    }
+  }
+
+  private watchExtraInputs(retryRacedAlias: boolean): void {
     const directories = new Map<string, string>();
     const registrations = new Map<string, PluginRegistration>();
     const networks = new Map<string, boolean>();
@@ -5804,6 +5856,16 @@ export class WatchTopology {
     lane: "root" | "entry" | "link",
     lost: (key: string) => boolean,
   ): void {
+    const reload =
+      this.attempt(() => this.losesReloadInput(lane, lost), location) ?? true;
+    this.lose(location, error, reload || undefined);
+  }
+
+  /** Whether a failed registration hears a declared reload input. */
+  private losesReloadInput(
+    lane: "root" | "entry" | "link",
+    lost: (key: string) => boolean,
+  ): boolean {
     for (const kind of ["reload", "reload-directory"] as const)
       for (const file of this.projectInputDeclarations(kind)) {
         const plan = this.projectInputWatchPlans.get(
@@ -5818,9 +5880,9 @@ export class WatchTopology {
           key = this.projectInputIdentities().resolve(plan.target).key;
         } else if (lane !== (plan.root === undefined ? "entry" : "root"))
           continue;
-        if (lost(key)) return this.lose(location, error, true);
+        if (lost(key)) return true;
       }
-    this.lose(location, error);
+    return false;
   }
 
   /** Resolve a rejection in the current transaction, even for an old watch. */
@@ -6107,8 +6169,8 @@ export class WatchTopology {
     if (this.projectInputRecoveryScheduled) return;
     this.projectInputRecoveryScheduled = true;
     queueMicrotask(() => {
-      this.beginLexicalTransaction();
-      try {
+      this.attempt(() => {
+        this.beginLexicalTransaction();
         let previousRejectionCount = -1;
         while (
           this.closed === false &&
@@ -6117,15 +6179,13 @@ export class WatchTopology {
           previousRejectionCount = this.projectInputRejectedWatchRoots.size;
           this.syncProjectInputWatchers();
         }
-      } finally {
-        this.projectInputRejectedWatchRoots.clear();
-        this.projectInputRecoveryScheduled = false;
-        if (!this.closed) {
-          this.reportUnobservedProjectInputWatchRoots(
-            this.projectInputRequiredWatchRoots,
-          );
-        }
-      }
+      }, this.projectInputs.root);
+      this.projectInputRejectedWatchRoots.clear();
+      this.projectInputRecoveryScheduled = false;
+      if (!this.closed)
+        this.reportUnobservedProjectInputWatchRoots(
+          this.projectInputRequiredWatchRoots,
+        );
     });
   }
 
@@ -6151,9 +6211,11 @@ export class WatchTopology {
     queueMicrotask(() => {
       this.projectInputPostRegistrationReconciliationScheduled = false;
       if (this.closed) return;
-      this.beginLexicalTransaction();
-      const moved = this.refreshPublishedProjectInputIdentities();
-      this.refreshProjectInputs(this.projectInputs.root, undefined, !moved);
+      this.attempt(() => {
+        this.beginLexicalTransaction();
+        const moved = this.refreshPublishedProjectInputIdentities();
+        this.refreshProjectInputs(this.projectInputs.root, undefined, !moved);
+      }, this.projectInputs.root);
     });
   }
 
@@ -6961,7 +7023,11 @@ export class WatchTopology {
       // replacement is readable. Rebind ancestor ownership even when the
       // population scan races that transient gap, so a later create cannot be
       // stranded without a watcher.
-      this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots);
+      this.attempt(
+        () =>
+          this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots),
+        location,
+      );
       this.lose(location, error);
       return false;
     }
@@ -7309,20 +7375,22 @@ export class WatchTopology {
       this.pluginNotificationsScheduled = false;
       return;
     }
-    this.beginLexicalTransaction();
-    this.retireReplacedWatchers(
-      this.extraWatchers,
-      [
-        ...new Set(
-          [...this.pendingPluginNotifications.values()].flatMap((locations) => [
-            ...locations,
-          ]),
-        ),
-      ].filter(WatchPaths.isDirectory),
-    );
-    // Still scheduled while syncing, so what the sync notes joins this decision
-    // instead of scheduling another.
-    this.syncExtraWatchers(retryRacedAlias);
+    this.attempt(() => {
+      this.beginLexicalTransaction();
+      this.retireReplacedWatchers(
+        this.extraWatchers,
+        [
+          ...new Set(
+            [...this.pendingPluginNotifications.values()].flatMap(
+              (locations) => [...locations],
+            ),
+          ),
+        ].filter(WatchPaths.isDirectory),
+      );
+      // Still scheduled while syncing, so what the sync notes joins this
+      // decision instead of scheduling another.
+      this.syncExtraWatchers(retryRacedAlias);
+    });
     this.pluginNotificationsScheduled = false;
     const pending = this.pendingPluginNotifications;
     this.pendingPluginNotifications = new Map();
@@ -7493,7 +7561,7 @@ type Reopening = {
   lanes: Set<"plugin" | PendingNotification["lane"]>;
   /** The locations and errors that were told since the last build. */
   told: Set<string>;
-  /** Whether a look already found a closed watch. */
+  /** Whether an attempt was made, so a failure can be a repeated one. */
   tried: boolean;
   /** Whether one is under way, or what it asked for is. */
   trying: boolean;

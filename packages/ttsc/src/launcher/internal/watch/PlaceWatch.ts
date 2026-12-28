@@ -420,10 +420,16 @@ export class PlaceWatch<
     if (this.closed) return;
     this.scheduled ??= setImmediate(() => {
       this.scheduled = undefined;
-      this.owner.onDue?.();
       const doubted = [...this.doubted];
       this.doubted.clear();
-      const moved = this.decide();
+      let moved: readonly Place[] = [];
+      try {
+        this.owner.onDue?.();
+        moved = this.decide();
+      } catch (error) {
+        // Nothing above this turn catches it, and the watch has to go on.
+        if (!this.closed) this.owner.onError(error);
+      }
       // One that left can be a replacement the system does not show yet.
       if (doubted.length !== 0 && !moved.some((place) => stands(place.path)))
         for (const directory of doubted) this.askAgain(directory);
