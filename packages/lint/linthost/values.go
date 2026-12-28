@@ -81,7 +81,7 @@ climb:
   case shimast.KindBinaryExpression:
     return isAssignmentExpression(parent) && parent.AsBinaryExpression().Right == value &&
       identifierText(stripParens(parent.AsBinaryExpression().Left)) == "" &&
-      !isDestructuringDefaultAssignment(parent)
+      !isDestructuringAssignmentTarget(parent)
   case shimast.KindElementAccessExpression:
     return parent.AsElementAccessExpression().ArgumentExpression == value && isArrayIndex(number)
   case shimast.KindCallExpression:

@@ -43,11 +43,10 @@ func (unicornNoThenable) Visits() []shimast.Kind {
 func (unicornNoThenable) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindBinaryExpression:
-    assignment := node.AsBinaryExpression()
-    if !isAssignmentOperator(assignment.OperatorToken.Kind) {
+    target := stripParens(writtenTarget(node))
+    if target == nil {
       return
     }
-    target := stripParens(assignment.Left)
     member, ok := referenceMemberParts(target)
     if ok && !member.private && (member.staticKey != nil && *member.staticKey == "then" || spellsThen(ctx, member.dynamicKey)) {
       reportThenable(ctx, target)

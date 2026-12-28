@@ -842,35 +842,23 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
 
   writeTargets := make(map[*shimast.Node]struct{})
   forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
-    switch child.Kind {
-    case shimast.KindBinaryExpression:
-      expr := child.AsBinaryExpression()
-      if expr == nil || expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) ||
-        isDestructuringDefaultAssignment(child) {
-        return
-      }
-      kind := preferConstReassignment
-      if expr.OperatorToken.Kind == shimast.KindEqualsToken {
-        kind = preferConstSimpleAssignment
-      }
-      targets := assignmentTargetIdentifiers(expr.Left)
+    kind := preferConstReassignment
+    if child.Kind == shimast.KindBinaryExpression && child.AsBinaryExpression().OperatorToken.Kind == shimast.KindEqualsToken {
+      kind = preferConstSimpleAssignment
+    }
+    targets := writeTargetIdentifiers(child)
+    for _, target := range targets {
+      preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, child, kind)
+    }
+    if kind == preferConstSimpleAssignment && len(targets) > 1 {
       for _, target := range targets {
-        preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, child, kind)
-      }
-      if kind == preferConstSimpleAssignment && len(targets) > 1 {
-        for _, target := range targets {
-          if _, possible := candidateNames[identifierText(target)]; !possible {
-            continue
-          }
-          symbol := valueSymbolAtIdentifier(ctx, target)
-          if candidate := bySymbol[symbol]; candidate != nil {
-            groups[child] = appendPreferConstCandidate(groups[child], candidate)
-          }
+        if _, possible := candidateNames[identifierText(target)]; !possible {
+          continue
         }
-      }
-    default:
-      for _, target := range writeTargetIdentifiers(child) {
-        preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
+        symbol := valueSymbolAtIdentifier(ctx, target)
+        if candidate := bySymbol[symbol]; candidate != nil {
+          groups[child] = appendPreferConstCandidate(groups[child], candidate)
+        }
       }
     }
   })

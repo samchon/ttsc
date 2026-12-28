@@ -299,26 +299,13 @@ func (a *reactHooksAnalyzer) checkSetStateInRender(root *shimast.Node) {
 // rule follows. That one gives up at a logical assignment and at `for await`.
 func (a *reactHooksAnalyzer) checkImmutability() {
   forEachFileNodeOf(a.ctx, writeKinds, func(node *shimast.Node) {
-    target := updateOperand(node)
-    switch node.Kind {
-    case shimast.KindBinaryExpression:
-      expr := node.AsBinaryExpression()
-      switch operator := expr.OperatorToken.Kind; operator {
-      case shimast.KindAmpersandAmpersandEqualsToken, shimast.KindBarBarEqualsToken, shimast.KindQuestionQuestionEqualsToken:
-      default:
-        // A default value in a pattern belongs to the write of that pattern.
-        if isAssignmentOperator(operator) && !isDestructuringAssignmentTarget(node) {
-          target = expr.Left
-        }
-      }
-    case shimast.KindForInStatement, shimast.KindForOfStatement:
-      if loop := node.AsForInOrOfStatement(); loop.AwaitModifier == nil && loop.Initializer.Kind != shimast.KindVariableDeclarationList {
-        target = loop.Initializer
-      }
+    target := writtenTarget(node)
+    if target == nil ||
+      node.Kind == shimast.KindBinaryExpression && isShortCircuitOperator(node.AsBinaryExpression().OperatorToken.Kind) ||
+      node.Kind == shimast.KindForOfStatement && node.AsForInOrOfStatement().AwaitModifier != nil {
+      return
     }
-    if target != nil {
-      forEachAssignmentTarget(target, func(written *shimast.Node) { a.reportImmutableWrite(written, node) })
-    }
+    forEachAssignmentTarget(target, func(written *shimast.Node) { a.reportImmutableWrite(written, node) })
   })
 }
 

@@ -173,9 +173,6 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
   }
 
   forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
-    if child.Kind == shimast.KindBinaryExpression && isDestructuringDefaultAssignment(child) {
-      return
-    }
     for _, target := range writeTargetIdentifiers(child) {
       reportDirectTarget(target)
     }

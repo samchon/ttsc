@@ -22,4 +22,6 @@ func TestFunctionalImmutableDataRejectsPropertyAssignment(t *testing.T) {
   findings := runFunctionalRule(t, ruleName, `const state = { count: 0 }; state.count = 1;`)
   assertFunctionalFinding(t, ruleName, findings, "Modifying")
   assertNoFunctionalFinding(t, ruleName, runFunctionalRule(t, ruleName, "const state = { count: 0 }; const current = state.count;"))
+  // As upstream, no target in a pattern counts, with a default or without one.
+  assertNoFunctionalFinding(t, ruleName, runFunctionalRule(t, ruleName, "const state = { count: 0 }; [state.count] = [1]; [state.count = 1] = [];"))
 }

@@ -38,20 +38,6 @@ func (noImportAssign) Check(ctx *Context, node *shimast.Node) {
 
   forEachFileNodeOf(ctx, noImportAssignMutationKinds, func(candidate *shimast.Node) {
     switch candidate.Kind {
-    case shimast.KindBinaryExpression:
-      expression := candidate.AsBinaryExpression()
-      if expression == nil || expression.OperatorToken == nil ||
-        !isAssignmentOperator(expression.OperatorToken.Kind) ||
-        isDestructuringAssignmentTarget(candidate) {
-        return
-      }
-      reportNoImportAssignTarget(ctx, candidate, expression.Left, imported, namespaces, true)
-
-    case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
-      if operand := updateOperand(candidate); operand != nil {
-        reportNoImportAssignTarget(ctx, candidate, operand, imported, namespaces, true)
-      }
-
     case shimast.KindDeleteExpression:
       expression := candidate.AsDeleteExpression()
       if expression != nil {
@@ -60,16 +46,13 @@ func (noImportAssign) Check(ctx *Context, node *shimast.Node) {
         reportNoImportAssignTarget(ctx, candidate, expression.Expression, imported, namespaces, false)
       }
 
-    case shimast.KindForInStatement, shimast.KindForOfStatement:
-      statement := candidate.AsForInOrOfStatement()
-      if statement == nil || statement.Initializer == nil ||
-        statement.Initializer.Kind == shimast.KindVariableDeclarationList {
-        return
-      }
-      reportNoImportAssignTarget(ctx, candidate, statement.Initializer, imported, namespaces, true)
-
     case shimast.KindCallExpression:
       reportNoImportAssignMutationCall(ctx, candidate, namespaces)
+
+    default:
+      if target := writtenTarget(candidate); target != nil {
+        reportNoImportAssignTarget(ctx, candidate, target, imported, namespaces, true)
+      }
     }
   })
 }

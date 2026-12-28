@@ -523,38 +523,38 @@ func canonicalValueSymbol(ctx *Context, identifier *shimast.Node) *shimast.Symbo
   return ctx.Checker.GetMergedSymbol(symbol)
 }
 
-// writeTargetIdentifiers returns every identifier written by one reference-
-// modifying syntax node. It recognizes assignment operators, update
-// expressions, and expression initializers of for-in/of statements; nested
-// destructuring and TypeScript assertion wrappers are delegated to the shared
-// assignment-target walker.
-//
-// Walking all nodes can encounter a destructuring default both through its
-// outer pattern and as a nested binary expression. Callers that report a full
-// tree must therefore deduplicate the returned identifier nodes.
-func writeTargetIdentifiers(node *shimast.Node) []*shimast.Node {
+// writtenTarget returns the expression that node writes to: the left side of an
+// assignment, the operand of an update, or the head of a `for...in` or `for...of`
+// that declares nothing. It is nil for any other node and for the `a = 1` in
+// `[a = 1] = b`: that is a default, and the pattern around it writes to `a`. So
+// each target of a file belongs to one node.
+func writtenTarget(node *shimast.Node) *shimast.Node {
   switch node.Kind {
   case shimast.KindBinaryExpression:
-    expression := node.AsBinaryExpression()
-    if isAssignmentOperator(expression.OperatorToken.Kind) {
-      return assignmentTargetIdentifiers(expression.Left)
-    }
-  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
-    if operand := updateOperand(node); operand != nil {
-      return assignmentTargetIdentifiers(operand)
+    if isAssignmentExpression(node) && !isDestructuringAssignmentTarget(node) {
+      return node.AsBinaryExpression().Left
     }
   case shimast.KindForInStatement, shimast.KindForOfStatement:
-    statement := node.AsForInOrOfStatement()
-    if statement.Initializer.Kind != shimast.KindVariableDeclarationList {
-      return assignmentTargetIdentifiers(statement.Initializer)
+    if head := node.AsForInOrOfStatement().Initializer; head.Kind != shimast.KindVariableDeclarationList {
+      return head
     }
+  }
+  return updateOperand(node)
+}
+
+// writeTargetIdentifiers returns every identifier that node writes to, also those
+// inside a pattern or a type assertion.
+func writeTargetIdentifiers(node *shimast.Node) []*shimast.Node {
+  if target := writtenTarget(node); target != nil {
+    return assignmentTargetIdentifiers(target)
   }
   return nil
 }
 
 // isDestructuringAssignmentTarget reports whether node belongs to the left
 // side of a destructuring assignment. TypeScript-Go represents those targets
-// as array/object literal expressions rather than binding-pattern nodes.
+// as array/object literal expressions rather than binding-pattern nodes, and a
+// default in one as an assignment.
 // Property keys, computed names, and default-value expressions are reads and
 // therefore stop the target walk.
 func isDestructuringAssignmentTarget(node *shimast.Node) bool {
@@ -631,29 +631,6 @@ func forEachAssignmentTarget(node *shimast.Node, visit func(*shimast.Node)) {
     // `=` BinaryExpression; only its left side is the write target.
     if expression := node.AsBinaryExpression(); expression.OperatorToken.Kind == shimast.KindEqualsToken {
       forEachAssignmentTarget(expression.Left, visit)
-    }
-  }
-}
-
-// isDestructuringDefaultAssignment distinguishes the `a = 1` syntax inside
-// `[a = 1]` or `{a = 1}` from a second assignment. A real assignment nested
-// in the default expression's right side leaves the outer target path and is
-// therefore not classified as a default.
-func isDestructuringDefaultAssignment(node *shimast.Node) bool {
-  for current, parent := node, node.Parent; ; current, parent = parent, parent.Parent {
-    switch parent.Kind {
-    case shimast.KindParenthesizedExpression,
-      shimast.KindArrayLiteralExpression,
-      shimast.KindObjectLiteralExpression,
-      shimast.KindPropertyAssignment,
-      shimast.KindSpreadElement,
-      shimast.KindSpreadAssignment:
-      // Transparent: an outer assignment decides.
-    case shimast.KindBinaryExpression:
-      expression := parent.AsBinaryExpression()
-      return isAssignmentOperator(expression.OperatorToken.Kind) && expression.Left == current
-    default:
-      return false
     }
   }
 }

@@ -109,7 +109,7 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
     {"unicorn/require-module-specifiers", "import {} from 'a'; import b, {} from 'b'; import type {} from 'c'; export {} from 'd';", []string{"import {} from 'a';", "import b, {} from 'b';", "import type {} from 'c';", "export {} from 'd';"}},
     {"unicorn/require-module-specifiers", "import 'a'; import b from 'b'; import * as c from 'c'; import { d } from 'd'; export {}; export * from 'e'; export { f } from 'f';", nil},
     {"unicorn/no-thenable", "const a = { then: 1, b: { ['then']() {} } }; class C { then = 1; static get then() { return 1; } } f({ then });", []string{"then: 1", "['then']() {}", "then = 1;", "static get then() { return 1; }", "then"}},
-    {"unicorn/no-thenable", "({ then: a } = b); [{ then: c }] = d; a.then(b); const { then } = e; const f = { [then]: 1 };", nil},
+    {"unicorn/no-thenable", "({ then: a } = b); [{ then: c }] = d; [a.then] = b; [a.then = 1] = b; a.then(b); const { then } = e; const f = { [then]: 1 };", nil},
     {"unicorn/no-thenable", "a.then += b; a.then ??= b;", []string{"a.then", "a.then"}},
     {"unicorn/no-thenable", "a.then = b; a['then'] = c; Object.defineProperty(a, 'then', d); Reflect.defineProperty(a, `then`, d); Object.fromEntries([e, ['f', 1], ['then', 2]]);", []string{"a.then", "a['then']", "'then'", "`then`", "'then'"}},
     {"unicorn/no-thenable", "const then = 'then'; f({ [then]: 1, [`th${'en'}`]: 2 }); a[then] = b; Object.defineProperty(a, then, b); Object.fromEntries([[then, 1], ['then', 2]]);", []string{"[then]: 1", "[`th${'en'}`]: 2", "a[then]", "then", "then", "'then'"}},

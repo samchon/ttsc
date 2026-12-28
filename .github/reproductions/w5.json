@@ -484,5 +484,16 @@
       "unicorn/template-indent accepted {\"tags\":[null]}",
       "typescript/no-misused-promises with {\"checksVoidReturn\":null} reports 0 times, want 1"
     ]
+  },
+  {
+    "issue": 4028,
+    "tests": [
+      "packages/lint/linthost/core_rules_follow_paths_scopes_and_sizes_test.go"
+    ],
+    "failures": [
+      "no-magic-numbers on \"for ([a.b = 5] of c);",
+      "prefer-destructuring on \"for ([a = b.a] of c);",
+      "complexity on \"function f() { for ([a = 1] of b) {}"
+    ]
   }
 ]

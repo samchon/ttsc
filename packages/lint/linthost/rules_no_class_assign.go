@@ -53,12 +53,8 @@ func checkImmutableBindingAssign(
     return
   }
 
-  reported := make(map[*shimast.Node]struct{})
   forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
     for _, target := range writeTargetIdentifiers(child) {
-      if _, duplicate := reported[target]; duplicate {
-        continue
-      }
       text := identifierText(target)
       if _, possible := names[text]; !possible {
         continue
@@ -67,7 +63,6 @@ func checkImmutableBindingAssign(
       if _, match := symbols[symbol]; !match {
         continue
       }
-      reported[target] = struct{}{}
       ctx.Report(target, "'"+text+"' is a "+kindLabel+".")
     }
   })

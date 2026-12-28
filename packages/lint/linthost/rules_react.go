@@ -352,21 +352,7 @@ func reactPropsHold(ctx *Context, node *shimast.Node, key string, depth int) boo
 }
 
 func checkReactNoDirectMutationState(ctx *Context, node *shimast.Node) {
-  var target *shimast.Node
-  switch node.Kind {
-  case shimast.KindBinaryExpression:
-    expr := node.AsBinaryExpression()
-    // A `=` inside a pattern gives a default and is no assignment.
-    if !isAssignmentOperator(expr.OperatorToken.Kind) || isDestructuringAssignmentTarget(node) {
-      return
-    }
-    target = expr.Left
-  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
-    if target = updateOperand(node); target == nil {
-      return
-    }
-  }
-  if reactIsThisStateAccess(target) && reactOwnsMountedState(node) {
+  if target := writtenTarget(node); target != nil && reactIsThisStateAccess(target) && reactOwnsMountedState(node) {
     ctx.Report(target, "Do not mutate this.state directly.")
   }
 }

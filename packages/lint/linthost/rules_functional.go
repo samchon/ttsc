@@ -391,24 +391,13 @@ func (functionalParameters) Check(ctx *Context, node *shimast.Node) {
 func (functionalImmutableData) Check(ctx *Context, node *shimast.Node) {
   opts, _ := functionalImmutableDataOptionsCache.getForContext(ctx)
   switch node.Kind {
-  case shimast.KindBinaryExpression:
-    expr := node.AsBinaryExpression()
-    if expr == nil || expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) {
+  case shimast.KindBinaryExpression, shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+    target := writtenTarget(node)
+    if target == nil || !isMemberMutationTarget(target) || node.Kind == shimast.KindBinaryExpression && functionalBuildsInstance(node) ||
+      functionalShouldIgnore(ctx, opts.functionalPatternOptions, target, functionalIdentifierTexts(target)...) {
       return
     }
-    if isMemberMutationTarget(expr.Left) && !functionalBuildsInstance(node) {
-      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, expr.Left, functionalIdentifierTexts(expr.Left)...) {
-        return
-      }
-      ctx.Report(expr.Left, "Modifying an existing object/array is not allowed.")
-    }
-  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
-    if operand := updateOperand(node); operand != nil && isMemberMutationTarget(operand) {
-      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, operand, functionalIdentifierTexts(operand)...) {
-        return
-      }
-      ctx.Report(operand, "Modifying an existing object/array is not allowed.")
-    }
+    ctx.Report(target, "Modifying an existing object/array is not allowed.")
   case shimast.KindDeleteExpression:
     expr := node.AsDeleteExpression()
     if expr != nil && isMemberMutationTarget(expr.Expression) {

@@ -38,7 +38,7 @@ func (preferDestructuring) Check(ctx *Context, node *shimast.Node) {
   objectForm, arrayForm := "({ %s } = obj)", "[%s] = arr"
   if node.Kind == shimast.KindBinaryExpression {
     assignment := node.AsBinaryExpression()
-    if assignment.OperatorToken.Kind != shimast.KindEqualsToken || isDestructuringDefaultAssignment(node) {
+    if assignment.OperatorToken.Kind != shimast.KindEqualsToken || isDestructuringAssignmentTarget(node) {
       return
     }
     target, value = stripParens(assignment.Left), assignment.Right

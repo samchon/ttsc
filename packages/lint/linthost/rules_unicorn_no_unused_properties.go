@@ -322,26 +322,12 @@ func unusedPropertiesIsExportSpecifierAlias(
 func unusedPropertiesCollectPureWriteTargets(ctx *Context) map[*shimast.Node]struct{} {
   targets := make(map[*shimast.Node]struct{})
   forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
-    switch child.Kind {
-    case shimast.KindBinaryExpression:
-      expression := child.AsBinaryExpression()
-      if expression == nil || expression.OperatorToken == nil ||
-        expression.OperatorToken.Kind != shimast.KindEqualsToken ||
-        isDestructuringDefaultAssignment(child) {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(expression.Left) {
-        targets[target] = struct{}{}
-      }
-    case shimast.KindForInStatement, shimast.KindForOfStatement:
-      statement := child.AsForInOrOfStatement()
-      if statement == nil || statement.Initializer == nil ||
-        statement.Initializer.Kind == shimast.KindVariableDeclarationList {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(statement.Initializer) {
-        targets[target] = struct{}{}
-      }
+    if updateOperand(child) != nil ||
+      child.Kind == shimast.KindBinaryExpression && child.AsBinaryExpression().OperatorToken.Kind != shimast.KindEqualsToken {
+      return
+    }
+    for _, target := range writeTargetIdentifiers(child) {
+      targets[target] = struct{}{}
     }
   })
   return targets
@@ -559,7 +545,7 @@ func unusedPropertiesUsesOf(references []unusedPropertiesReference) *unusedPrope
         isAssignmentOperator(expression.OperatorToken.Kind) &&
         expression.Left != nil &&
         expression.Left.Kind == shimast.KindObjectLiteralExpression &&
-        !isDestructuringDefaultAssignment(parent) {
+        !isDestructuringAssignmentTarget(parent) {
         keys, every := unusedPropertiesAssignmentPatternKeys(expression.Left)
         uses.add(parent, keys, every)
         continue
@@ -597,7 +583,7 @@ func unusedPropertiesMemberKey(member *shimast.Node) (key unusedPropertiesKey, e
       expression := grand.AsBinaryExpression()
       if expression != nil && expression.OperatorToken != nil &&
         isAssignmentOperator(expression.OperatorToken.Kind) &&
-        !isDestructuringDefaultAssignment(grand) {
+        !isDestructuringAssignmentTarget(grand) {
         return key, true
       }
     }

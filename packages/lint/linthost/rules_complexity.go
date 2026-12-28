@@ -132,7 +132,7 @@ func addsPath(node *shimast.Node) bool {
   case shimast.KindBinaryExpression:
     operator := node.AsBinaryExpression().OperatorToken.Kind
     return isShortCircuitOperator(operator) ||
-      operator == shimast.KindEqualsToken && isDestructuringDefaultAssignment(node)
+      operator == shimast.KindEqualsToken && isDestructuringAssignmentTarget(node)
   }
   return false
 }

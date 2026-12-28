@@ -232,13 +232,8 @@ func (noExAssign) Check(ctx *Context, node *shimast.Node) {
   binding := clause.VariableDeclaration.AsVariableDeclaration()
   names := map[string]bool{}
   noExAssignPatternNames(binding.Name(), names)
-  // A default inside a pattern is met through the pattern and by itself.
-  reported := map[*shimast.Node]bool{}
   noExAssignWrites(clause.Block, names, func(target *shimast.Node) {
-    if !reported[target] {
-      reported[target] = true
-      ctx.Report(target, "Do not assign to the exception parameter.")
-    }
+    ctx.Report(target, "Do not assign to the exception parameter.")
   })
 }
 
