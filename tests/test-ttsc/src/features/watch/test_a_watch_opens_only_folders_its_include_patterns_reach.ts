@@ -4,7 +4,10 @@ import path from "node:path";
 
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
+import {
+  deliverWatchEvent,
+  recordWatchers,
+} from "../../../../utils/src/RecordedWatchers";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -32,6 +35,8 @@ const FOLDERS = [
  *    Outside it, only the folders of the patterns are open.
  * 2. Report the members of each project. The folders of its patterns and of its
  *    members are open, and no other.
+ * 3. Leave an import of a missing file in a folder that no pattern reaches. That
+ *    folder is open as well then. Create the file: one build starts.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology reads a real config and opens recorded watches over real folders.
  * @evidence contracts/testing.md#independent-expectations Each row names the opened folders by hand, from what its patterns can select.
@@ -87,6 +92,10 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
       await ledger.rowAsync(`${platform}: ${name}`, async () => {
         const opened = await open(platform, include, members ?? [main]);
         assert.deepEqual(opened, {
+          arrived: ["compiler"],
+          awaiting: FOLDERS.filter(
+            (folder) => folder === "app/sub" || listed.includes(folder),
+          ),
           failed: [...project, ...(waiting ?? [])],
           listed,
         });
@@ -95,14 +104,17 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
 }
 
 /**
- * The folders one project's watch holds after its first build failed, and after
- * the next one reported its members.
+ * The folders one project's watch holds after its first build failed, after the
+ * next one reported its members, and while an import waits for a file. `arrived`
+ * holds what was told of that file once it came.
  */
 async function open(
   platform: "darwin" | "linux",
   include: string[],
   members: string[],
-): Promise<{ failed: string[]; listed: string[] }> {
+): Promise<
+  Record<"arrived" | "awaiting" | "failed" | "listed", readonly string[]>
+> {
   const base = TestProject.physicalPath(TestProject.tmpdir("ttsc-reach-"));
   const at = (location: string): string =>
     path.join(base, ...location.split("/"));
@@ -110,7 +122,9 @@ async function open(
   for (const member of members) fs.writeFileSync(at(member), "export {};\n");
   const tsconfig = at("app/tsconfig.json");
   fs.writeFileSync(tsconfig, JSON.stringify({ include }));
+  const missing = at("app/sub/missing.ts");
 
+  const arrived: string[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
     { cwd: at("app"), files: [], projectRoot: at("app"), tsconfig },
@@ -118,7 +132,9 @@ async function open(
       onError: (location, error) => {
         throw new Error(`watch error on ${location}`, { cause: error });
       },
-      onInputChange: () => undefined,
+      onInputChange: (change) => {
+        if (change.path === missing) arrived.push(change.kind);
+      },
       onMembershipCandidates: async () => "same",
       onTopologyChange: () => undefined,
     },
@@ -131,7 +147,7 @@ async function open(
     undefined,
     undefined,
     undefined,
-    undefined,
+    async () => ({ files: [], places: [{ kind: "file", path: missing }] }),
     { platform, streams: () => true },
   );
   const held = (): string[] =>
@@ -152,7 +168,15 @@ async function open(
 
     topology.refresh(true, members.map(at), undefined, Date.now() + 5_000);
     await topology.whenIdle();
-    return { failed, listed: held() };
+    const listed = held();
+
+    topology.followUnresolvedImports("./sub/missing");
+    await topology.whenIdle();
+    const awaiting = held();
+    fs.writeFileSync(missing, "export {};\n");
+    deliverWatchEvent(recorder.watchers, missing, "rename");
+    await topology.whenIdle();
+    return { arrived, awaiting, failed, listed };
   } finally {
     topology.close();
   }
