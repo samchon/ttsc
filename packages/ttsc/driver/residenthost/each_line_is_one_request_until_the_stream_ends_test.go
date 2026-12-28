@@ -69,19 +69,19 @@ func TestEachLineIsOneRequestUntilTheStreamEnds(t *testing.T) {
       in:    losing("one\n"),
       calls: []string{"before", "one", "after", "before"},
       cause: lost,
-      text:  "read error: lost",
+      text:  "no more input: lost",
     },
     {
       name:  "a stream lost within a line",
       in:    losing("one\ntw"),
       calls: []string{"before", "one", "after", "before", "tw", "after", "before"},
       cause: lost,
-      text:  "read error: lost",
+      text:  "no more input: lost",
     },
   } {
     t.Run(c.name, func(t *testing.T) {
       var calls journal
-      err := Serve(c.in, &calls, func(line string) error {
+      err := Serve(c.in, "no more input", &calls,func(line string) error {
         calls = append(calls, line)
         if line == "refuse" {
           return refused

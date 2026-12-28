@@ -87,10 +87,12 @@ type diskWitness struct {
   // load.
   loaded map[string]loadedFile
 
-  // metadata, linkMetadata, read and readlink are the native operations,
-  // replaceable by tests. Workers call them concurrently.
+  // metadata, linkMetadata, inspect, read and readlink are the native
+  // operations, replaceable by tests. Workers call them concurrently. inspect
+  // is asked where metadata is unknown.
   metadata     func(string) diskMetadata
   linkMetadata func(string) diskMetadata
+  inspect      func(string) (os.FileInfo, error)
   read         func(string) ([]byte, error)
   readlink     func(string) (string, error)
 }
@@ -134,6 +136,7 @@ func newDiskWitness(root string) *diskWitness {
     texts:        map[string]diskText{},
     metadata:     readDiskMetadata,
     linkMetadata: readLinkMetadata,
+    inspect:      os.Stat,
     read:         os.ReadFile,
     readlink:     os.Readlink,
   }

@@ -200,7 +200,7 @@ func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []str
 // serveLines answers the requests of in and returns the exit status of command,
 // whose failed stream it reports.
 func serveLines(command string, in io.Reader, errOut io.Writer, memory *residentmemory.Releaser, answer func(line string) error) int {
-  if err := residenthost.Serve(in, memory, answer); err != nil {
+  if err := residenthost.Serve(in, "read error", memory, answer); err != nil {
     fmt.Fprintf(errOut, "ttsc utility %s: %v\n", command, err)
     return 2
   }

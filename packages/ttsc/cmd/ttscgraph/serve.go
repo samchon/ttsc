@@ -750,6 +750,13 @@ func (s *graphSession) captureState() error {
   for _, path := range missingRootInputs(configs, sourceHashes) {
     inputs = append(inputs, auxiliaryInput{path: path})
   }
+  for _, source := range program.TSProgram.SourceFiles() {
+    // A source without a hash shows as an input when its state can be told.
+    path := string(source.FileName())
+    if _, told := sourceHashes[path]; !told && filepath.IsAbs(path) {
+      inputs = append(inputs, auxiliaryInput{path: path})
+    }
+  }
   s.configs = configs
   s.configHashes = configHashes
   s.auxStates = captureDiskStates(s.disk, compactAuxiliaryInputs(inputs))
@@ -969,6 +976,9 @@ func invalidProjectError(diags []driver.Diagnostic) error {
 // A source whose metadata still stands for the bytes compared before, and whose
 // resident object is the one compared, keeps that comparison. One the compiler
 // has just read is compared with that reading unless its metadata moved since.
+//
+// A source whose state the system does not tell is in neither map. The graph
+// describes it without disk evidence.
 func hashProgramSources(disk *diskWitness, program *driver.Program) (map[string][sha256.Size]byte, map[string]string, error) {
   return hashSources(disk, program, program.TSProgram.SourceFiles())
 }
@@ -993,7 +1003,9 @@ func hashSources(disk *diskWitness, program *driver.Program, sources []*shimast.
   hashes := make(map[string][sha256.Size]byte, len(paths))
   digests := make(map[string]string, len(paths))
   for index, path := range paths {
-    if err := failures[index]; errors.Is(err, os.ErrNotExist) {
+    if err := failures[index]; err == errUntoldSource {
+      continue
+    } else if errors.Is(err, os.ErrNotExist) {
       // The file vanished while the compiler session was loading. Hash the
       // resident text so the next snapshot revisits the path, observes the
       // deletion, and reloads instead of serving the vanished file forever.
@@ -1012,6 +1024,10 @@ func hashSources(disk *diskWitness, program *driver.Program, sources []*shimast.
   return hashes, digests, nil
 }
 
+// errUntoldSource is the answer for a source of which the system tells neither
+// that it is there nor that it is missing.
+var errUntoldSource = errors.New("the state of the source is unknown")
+
 // compareSource compares source with the bytes at path.
 func compareSource(disk *diskWitness, program *driver.Program, path string, source *shimast.SourceFile) (diskText, error) {
   metadata := disk.stat(path)
@@ -1025,6 +1041,15 @@ func compareSource(disk *diskWitness, program *driver.Program, path string, sour
     // Reading a directory is not the error of a missing file.
     if metadata.status == diskMissing || metadata.status == diskDirectory {
       return diskText{}, os.ErrNotExist
+    }
+    if metadata.status == diskUnknown {
+      info, err := disk.inspect(path)
+      if err != nil && !errors.Is(err, os.ErrNotExist) {
+        return diskText{}, errUntoldSource
+      }
+      if err != nil || info.IsDir() {
+        return diskText{}, os.ErrNotExist
+      }
     }
     content, hash, err := disk.content(path, metadata)
     if err != nil {
@@ -1352,7 +1377,7 @@ func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.A
     }
   }()
 
-  if err := residenthost.Serve(c.stdin, memory, func(line string) error {
+  if err := residenthost.Serve(c.stdin, "read serve request", memory, func(line string) error {
     var request serveRequest
     if err := json.Unmarshal([]byte(line), &request); err != nil {
       // A response is addressed by id, and an unparseable line has no id to

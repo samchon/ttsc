@@ -354,7 +354,7 @@ func (p *lintProcess) serveCheckRequests(in io.Reader, out, errOut io.Writer, ar
   defer projects.close()
 
   encoder := json.NewEncoder(out)
-  err = residenthost.Serve(in, memory, func(line string) error {
+  err = residenthost.Serve(in, "read error", memory, func(line string) error {
     if err := projects.handle(line, encoder); err != nil {
       return fmt.Errorf("write error: %w", err)
     }

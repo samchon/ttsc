@@ -178,7 +178,7 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
     memory.spent.collect(debug.FreeOSMemory)
   }, residentmemory.IdlePeriod)
   encoder := json.NewEncoder(out)
-  if err := residenthost.Serve(in, memory, func(line string) error {
+  if err := residenthost.Serve(in, "read error", memory, func(line string) error {
     memory.loads, memory.updates = held.loads, held.updates
     if err := encoder.Encode(held.handle(line, stderr)); err != nil {
       return fmt.Errorf("write error: %w", err)

@@ -53,8 +53,8 @@ type Memory interface {
 // and leaves memory alone. A last line without a break is a request.
 //
 // An error of answer ends the loop at once and is returned as it is. An error of
-// in is returned as `read error: <cause>`, after the requests read before it
-// were answered.
+// in is returned as `<lost>: <cause>`, after the requests read before it were
+// answered.
 //
 // Memory hears of each request before answer runs and again after it succeeded.
 // The end of the loop cancels a release that waits. It joins none that runs,
@@ -68,7 +68,7 @@ type Memory interface {
 // @evidence contracts/performance.md#efficient-algorithms Each byte is read once and copied into one line.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work What two requests share belongs to the host.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One line is held at a time. The caller owns the stream.
-func Serve(in io.Reader, memory Memory, answer func(line string) error) error {
+func Serve(in io.Reader, lost string, memory Memory, answer func(line string) error) error {
   defer memory.BeforeRequest()
   reader := bufio.NewReader(in)
   for {
@@ -84,7 +84,7 @@ func Serve(in io.Reader, memory Memory, answer func(line string) error) error {
       return nil
     }
     if readErr != nil {
-      return fmt.Errorf("read error: %w", readErr)
+      return fmt.Errorf("%s: %w", lost, readErr)
     }
   }
 }

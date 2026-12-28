@@ -352,7 +352,7 @@ func (p *lintProcess) serveLSPRequests(in io.Reader, out, errOut io.Writer, args
   base.resident = newLSPResidency()
   defer base.resident.programs.invalidate()
   encoder := json.NewEncoder(out)
-  err := residenthost.Serve(in, memory, func(line string) error {
+  err := residenthost.Serve(in, "read error", memory, func(line string) error {
     if err := handleServeLSPLine(line, base, encoder); err != nil {
       return fmt.Errorf("write error: %w", err)
     }

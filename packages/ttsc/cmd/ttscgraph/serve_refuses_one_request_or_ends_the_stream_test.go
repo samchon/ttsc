@@ -87,7 +87,7 @@ func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
     message string
   }{
     {"a line that is not JSON", strings.NewReader("not-json\n" + `{"id":1}` + "\n"), "ttscgraph: unaddressable serve request: "},
-    {"a lost stream", iotest.ErrReader(errors.New("lost")), "ttscgraph: read error: lost"},
+    {"a lost stream", iotest.ErrReader(errors.New("lost")), "ttscgraph: read serve request: lost"},
   } {
     output.Reset()
     diagnostics.Reset()
