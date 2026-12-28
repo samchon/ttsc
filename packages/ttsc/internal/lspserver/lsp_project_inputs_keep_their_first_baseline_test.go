@@ -83,7 +83,7 @@ func TestLSPProjectInputsKeepTheirFirstBaseline(t *testing.T) {
   point(route, first)
   before := declare(selected)
   point(route, second)
-  after := declare(selected)
+  after, opposed := declare(selected), declare(selected)
   refreshed := &NativePluginSource{plugins: []NativeLSPPluginEntry{left}}
   refreshed.storeProjectInputs(left, 1, before)
   refreshed.storeProjectInputs(left, 2, after)
@@ -94,7 +94,8 @@ func TestLSPProjectInputsKeepTheirFirstBaseline(t *testing.T) {
   point(route, first)
   merged = &NativePluginSource{plugins: []NativeLSPPluginEntry{left, right}}
   merged.storeProjectInputs(left, 1, declare(selected))
-  merged.storeProjectInputs(right, 1, after)
+  // The source owns what it stores and gave after the first baseline.
+  merged.storeProjectInputs(right, 1, opposed)
   current("the link points back", refreshed, true)
   current("disagreeing producers", merged, false)
   point(route, second)
