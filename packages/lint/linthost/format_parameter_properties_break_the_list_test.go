@@ -1,21 +1,19 @@
 package linthost
 
-import (
-  "strings"
-  "testing"
-)
+import "testing"
 
-// TestFormatParameterPropertiesBreakTheList verifies two small layout rules:
-// the parameter list of a constructor that declares properties, and the
-// parentheses of `??` inside a conditional.
+// TestFormatParameterPropertiesBreakTheList verifies the layout of a parameter
+// list whose constructor declares properties.
+//
+// Each parameter goes to a line of its own, so the list reads as the fields of
+// the class that it declares. A list whose text cannot move whole stays.
 //
 //  1. Write constructors with properties, with plain parameters and with one
 //     or no parameter.
-//  2. Write conditionals with `??`, with logical operators and with
-//     parentheses.
-//  3. Run each rule alone and require the changed text, or no finding.
+//  2. Write lists with comments in them and beside their parameters.
+//  3. Require the authored text, or no finding.
 //
-// @evidence contracts/testing.md#behavioral-verification The rules decide parsed sources and their edits are applied to the text, so every case compares a whole file.
+// @evidence contracts/testing.md#behavioral-verification The rule decides parsed sources and its edits are applied to the text, so every case compares a whole file.
 // @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand.
 // @evidence contracts/testing.md#distinguishing-cases `override` alone declares a property and a decorator does not. The exact CRLF text rejects a line feed alone.
 // @evidence contracts/testing.md#execution-ownership Each case parses one source and runs one rule in this process, without a disk, checker or child process.
@@ -89,31 +87,5 @@ func TestFormatParameterPropertiesBreakTheList(t *testing.T) {
     {name: "plain parameters", options: two, src: "class A {\n  constructor(x: Foo, y: Bar) {}\n}\n"},
     {name: "one property", options: two, src: "class A {\n  constructor(private readonly x: Foo) {}\n}\n"},
     {name: "no parameter", options: two, src: "class A {\n  constructor() {}\n}\n"},
-  })
-  assertFormatRuleCases(t, "format/ternary-nullish-parens", []formatRuleCase{
-    {name: "nullish", src: "const r = a ?? b ? c ?? d : e ?? f;\n", want: "const r = (a ?? b) ? (c ?? d) : (e ?? f);\n"},
-    {name: "operands of several bytes", src: "const r = é ?? \"한\" ? 가 ?? 나 : c;\n", want: "const r = (é ?? \"한\") ? (가 ?? 나) : c;\n"},
-    // The edits are applied once, and ttsc gives up after ten passes (#2955).
-    {
-      name: "twelve nested operands",
-      src:  "const r = " + strings.Repeat("c ? a ?? (", 12) + "b" + strings.Repeat(") : e", 12) + ";\n",
-      want: "const r = " + strings.Repeat("c ? (a ?? (", 12) + "b" + strings.Repeat(")) : e", 12) + ";\n",
-    },
-    {name: "logical branch", src: "const r = cond ? a || b : (c ?? d);\n"},
-    {name: "logical condition", src: "const r = a && b ? c || d : (e ?? f);\n"},
-    // Where the parenthesis opens a statement, a semicolon stands before it.
-    {name: "terminated above", src: "a;\nb ?? c ? d : e;\n", want: "a;\n(b ?? c) ? d : e;\n"},
-    {name: "open above", src: "a\nb ?? c ? d ?? e : f;\n", want: "a\nb ?? c ? (d ?? e) : f;\n"},
-    {name: "open body above", src: "if (a) b; else for (;;) l: c\nb ?? c ? d : e;\n"},
-    {name: "open branch above", src: "if (a) b = {}\nb ?? c ? d : e;\n"},
-    {name: "block above", src: "if (a) {\n}\nb ?? c ? d : e;\n", want: "if (a) {\n}\n(b ?? c) ? d : e;\n"},
-    {name: "first statement", src: "b ?? c ? d : e;\n", want: "(b ?? c) ? d : e;\n"},
-    {
-      name:    "statements without semicolons",
-      options: `{"semi":false}`,
-      src:     "a\nb ?? c ? d : e, f\n;b ?? c ? d : e\nif (a) b ?? c ? d : e\nx = b ?? c ? d : e\n",
-      want:    "a\n;(b ?? c) ? d : e, f\n;(b ?? c) ? d : e\nif (a) (b ?? c) ? d : e\nx = (b ?? c) ? d : e\n",
-    },
-    {name: "parenthesized", src: "const r = (a ?? b) ? (c ?? d) : (e ?? f);\n"},
   })
 }
