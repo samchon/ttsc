@@ -28,7 +28,7 @@ func (noEmptyStaticBlock) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindClassStaticBlockDeclaration}
 }
 func (noEmptyStaticBlock) Check(ctx *Context, node *shimast.Node) {
-  body := node.Body()
+  body := node.AsClassStaticBlockDeclaration().Body
   if len(body.Statements()) == 0 && !emptyBracedBodyHasComment(ctx.File, body) {
     ctx.Report(body, "Unexpected empty static block.")
   }
