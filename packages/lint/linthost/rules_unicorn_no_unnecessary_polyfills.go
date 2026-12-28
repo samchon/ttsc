@@ -263,8 +263,7 @@ func unicornNoUnnecessaryPolyfillsFiles(ctx *Context, inputs ruleInputs) *browse
 func unicornNoUnnecessaryPolyfillsResolveSet(opts browserslistOpts, options unicornNoUnnecessaryPolyfillsOptions) (map[string]struct{}, bool) {
   var targets interface{}
   rawTargets := strings.TrimSpace(string(options.Targets))
-  switch {
-  case rawTargets == "" || rawTargets == "null" || rawTargets == `""`:
+  if rawTargets == "" || rawTargets == "null" || rawTargets == `""` {
     // Upstream asks whether the option is truthy, so an empty text is none.
     config, found, err := browserslistLoadConfig(opts)
     if err != nil {
@@ -284,28 +283,22 @@ func unicornNoUnnecessaryPolyfillsResolveSet(opts browserslistOpts, options unic
       }
       targets = engines
     }
-  case rawTargets[0] == '{':
-    parsed, err := browserslistParseOrderedJSON(options.Targets)
-    if err != nil {
-      return nil, false
-    }
+  } else {
+    // Decoding the options already refused what is not JSON.
+    parsed, _ := browserslistParseOrderedJSON(options.Targets)
     targets = parsed
-  default:
-    var queries []string
-    if rawTargets[0] == '"' {
-      var query string
-      if err := json.Unmarshal(options.Targets, &query); err != nil {
+    if _, isObject := parsed.(*browserslistOrderedObject); !isObject {
+      // Browserslist throws on a list that holds anything but texts.
+      queries, valid := browserslistQueryList(parsed)
+      if !valid {
         return nil, false
       }
-      queries = []string{query}
-    } else if err := json.Unmarshal(options.Targets, &queries); err != nil {
-      return nil, false
+      resolved, err := browserslistResolve(queries, true, opts)
+      if err != nil {
+        return nil, false
+      }
+      targets = unicornNoUnnecessaryPolyfillsBrowserList(resolved)
     }
-    resolved, err := browserslistResolve(queries, true, opts)
-    if err != nil {
-      return nil, false
-    }
-    targets = unicornNoUnnecessaryPolyfillsBrowserList(resolved)
   }
 
   // core-js-compat resolves a `browsers` query itself, from the current

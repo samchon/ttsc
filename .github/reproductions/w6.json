@@ -272,5 +272,14 @@
       "tests/test-wasm/src/features/memfs/test_memfs_open_descriptors_never_look_absent.ts"
     ],
     "failures": ["Bug on answers: found different values"]
+  },
+  {
+    "issue": 3768,
+    "tests": [
+      "packages/lint/linthost/unicorn_no_unnecessary_polyfills_takes_texts_alone_for_queries_test.go"
+    ],
+    "failures": [
+      "(options {\"targets\":[\"node 22\",null]}), got [Use built-in instead.]"
+    ]
   }
 ]
