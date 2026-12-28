@@ -17,9 +17,6 @@
 package linthost
 
 import (
-  "unicode"
-  "unicode/utf8"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -65,11 +62,8 @@ func (consistentReturn) Check(ctx *Context, node *shimast.Node) {
 // isConstructorFunction reports whether a function is meant for `new`, which
 // supplies the result where its body ends: its own name starts with a capital.
 func isConstructorFunction(node *shimast.Node) bool {
-  if node.Kind != shimast.KindFunctionDeclaration && node.Kind != shimast.KindFunctionExpression {
-    return false
-  }
-  first, _ := utf8.DecodeRuneInString(identifierText(node.Name()))
-  return unicode.ToLower(first) != first
+  return (node.Kind == shimast.KindFunctionDeclaration || node.Kind == shimast.KindFunctionExpression) &&
+    isConstructorName(identifierText(node.Name()))
 }
 
 // walkConsistentReturnBody visits every `return` statement inside
