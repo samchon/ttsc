@@ -21,7 +21,7 @@ export namespace TtscBenchmarkGraphQuestion {
     /** Family of the prompt; the first one of the repository is taken. */
     "prompt-family"?: string;
 
-    /** Repository of the prompt, which only narrows a family. */
+    /** Repository of the prompt; it narrows a family, and an id must fit it. */
     repo?: string;
   }
 
@@ -69,6 +69,10 @@ export namespace TtscBenchmarkGraphQuestion {
         id
           ? `unknown --prompt-id ${id}; manifest has ${prompts.map((prompt) => prompt.id).join(", ")}`
           : `no manifest prompt for --prompt-family ${family}${repo ? ` repo ${repo}` : ""}`,
+      );
+    if (repo && entry.repo !== repo)
+      throw new Error(
+        `--prompt-id ${id} asks about ${entry.repo}, and --repo names ${repo}`,
       );
     return { entry, ...read(entry, directory) };
   }

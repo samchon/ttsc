@@ -105,6 +105,7 @@ A command refuses an option or argument that it does not know, before it does an
 | `--tools ttsc-graph,codegraph,codebase-memory,serena` | Select graph tools. Use `all` for every graph tool, or `baseline` with `--arm=baseline` to record only the empty-MCP baseline. |
 | `--arm baseline` / `--arm graph` / `--arm both` | Select which harness arms to run. Baseline-only cells can be published first, then graph arms can be added later against the same website baseline. |
 | `--prompt-family dedicated,common` | Select manifest prompt families. `all` expands to both. |
+| `--question TEXT` | Ask a question of your own. Only the harness of one agent has it (`agent:claude`, `agent:codex`), without `--prompt-id` and `--prompt-family`. Its report has the family `custom` and is not published. |
 | `--runs N` | Measured samples per cell. |
 | `--max-run-retries 4` | Retry failed agent samples this many extra times. Keep the default for publication; use `0` for N=1 smoke probes when a failure signal is more useful than spending tokens on repeated attempts. |
 | `--fixture-branch graph` | Direct harness override for the graph fixture branch. The suite runner always uses the canonical `graph` branch. |

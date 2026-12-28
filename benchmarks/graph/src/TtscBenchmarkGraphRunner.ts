@@ -441,7 +441,6 @@ export namespace TtscBenchmarkGraphRunner {
             "fixture-branch": branch,
             arm,
             "max-run-retries": maxRunRetries,
-            question: parsed.values.question || undefined,
             report: sourceReport,
             ...(tool === TOOL_CODEGRAPH ? { cg: 1 } : {}),
             ...(tool === TOOL_CODEBASE_MEMORY
@@ -725,7 +724,6 @@ export namespace TtscBenchmarkGraphRunner {
         repeatable: ["project"],
         values: [
           "project",
-          "question",
           "arm",
           "models",
           "model",

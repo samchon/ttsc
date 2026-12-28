@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Both harnesses take their question from here, and the suite takes its list of prompts.
  * @evidence contracts/testing.md#independent-expectations ITtscBenchmarkGraphPrompt defines the digest over the exact bytes of the file. The case computes it itself.
- * @evidence contracts/testing.md#distinguishing-cases The id wins over a family, and the repository narrows only a family. A digest of decoded text would accept the file that is no UTF-8 with a digest of other bytes.
+ * @evidence contracts/testing.md#distinguishing-cases The id wins over a family. The repository narrows a family, and an id of another one is an error (#3955). A digest of decoded text would accept the file that is no UTF-8 with a digest of other bytes.
  * @evidence contracts/testing.md#execution-ownership The case writes its own manifest and questions and starts no process.
  */
 export function test_benchmark_questions_are_read_by_one_rule(): void {
@@ -95,7 +95,11 @@ export function test_benchmark_questions_are_read_by_one_rule(): void {
       "How does it start?",
     ],
     [
-      { "prompt-id": "zod-common-v1", "prompt-family": "dedicated", repo: "vue" },
+      {
+        "prompt-id": "zod-common-v1",
+        "prompt-family": "dedicated",
+        repo: "zod",
+      },
       "zod-common-v1",
       "How does it start?",
     ],
@@ -116,6 +120,10 @@ export function test_benchmark_questions_are_read_by_one_rule(): void {
     [
       { "prompt-family": "dedicated", repo: "zod" },
       /^no manifest prompt for --prompt-family dedicated repo zod$/,
+    ],
+    [
+      { "prompt-id": "zod-common-v1", repo: "vue" },
+      /^--prompt-id zod-common-v1 asks about zod, and --repo names vue$/,
     ],
     [{ "prompt-id": "changed" }, /hash mismatch for vue\.md/],
     [{ "prompt-id": "decoded" }, /hash mismatch for broken\.md/],
@@ -143,7 +151,10 @@ export function test_benchmark_questions_are_read_by_one_rule(): void {
       ([key, value]) =>
         [
           key,
-          { schemaVersion: 1, prompts: [...prompts, { ...entry, [key]: value }] },
+          {
+            schemaVersion: 1,
+            prompts: [...prompts, { ...entry, [key]: value }],
+          },
         ] as const,
     ),
   ] as const)

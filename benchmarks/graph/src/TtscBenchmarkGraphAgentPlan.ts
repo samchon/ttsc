@@ -53,10 +53,16 @@ export namespace TtscBenchmarkGraphAgentPlan {
     options: Readonly<Record<string, string | undefined>>,
     environment: NodeJS.ProcessEnv,
   ): ITtscBenchmarkGraphAgentPlan {
+    // The report would name the prompt of the manifest for another question.
+    if (options.question && (options["prompt-id"] || options["prompt-family"]))
+      throw new Error(
+        "--question cannot be combined with --prompt-id or --prompt-family",
+      );
+    const asked: TtscBenchmarkGraph.ProjectName | undefined =
+      options.repo === undefined ? undefined : repoOf(options.repo);
     const prompt = TtscBenchmarkGraphQuestion.select(options);
-    const repo: TtscBenchmarkGraph.ProjectName = repoOf(
-      options.repo ?? prompt?.entry.repo ?? "excalidraw",
-    );
+    const repo: TtscBenchmarkGraph.ProjectName =
+      asked ?? repoOf(prompt?.entry.repo ?? "excalidraw");
     const project = TtscBenchmarkGraph.PROJECTS[repo];
     const question: string | undefined = options.question ?? prompt?.text;
     if (!question)

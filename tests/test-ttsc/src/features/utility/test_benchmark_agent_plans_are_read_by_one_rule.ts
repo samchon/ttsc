@@ -18,7 +18,7 @@ import { TtscBenchmarkGraphAgentPlan } from "../../../../../benchmarks/graph/src
  *
  * @evidence contracts/testing.md#behavioral-verification Both harnesses take everything they share from this plan, before they start or remove anything.
  * @evidence contracts/testing.md#independent-expectations The benchmark's manual names the defaults. The digest is computed here from the bytes of the question.
- * @evidence contracts/testing.md#distinguishing-cases An option beats the prompt, and the prompt beats the project. A concurrency of zero is no limit. A mistyped number was taken for no limit, and two tools at once for the first one.
+ * @evidence contracts/testing.md#distinguishing-cases An option beats the prompt, and the prompt beats the project. A concurrency of zero is no limit. A mistyped number was taken for no limit, two tools at once for the first one, and a question of the operator for the prompt beside it (#3955).
  * @evidence contracts/testing.md#execution-ownership The case passes its own options and variables, reads the questions of this repository and starts nothing.
  */
 export function test_benchmark_agent_plans_are_read_by_one_rule(): void {
@@ -143,6 +143,16 @@ export function test_benchmark_agent_plans_are_read_by_one_rule(): void {
       { ...prompt, repo: "toString" },
       {},
       /^unknown --repo toString; choose excalidraw \| vscode/,
+    ],
+    [
+      { ...prompt, question: "Why?" },
+      {},
+      /^--question cannot be combined with --prompt-id or --prompt-family$/,
+    ],
+    [
+      { "prompt-family": "common", question: "Why?" },
+      {},
+      /^--question cannot be combined with .* or --prompt-family$/,
     ],
     [
       { ...prompt, "fixture-branch": "main" },
