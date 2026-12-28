@@ -66,7 +66,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-iterator`](#rule-no-iterator): Reject the legacy `__iterator__` property, a SpiderMonkey-only extension predating ES2015 iterators.
 - [`no-labels`](#rule-no-labels): Reject labeled statements.
 - [`no-lone-blocks`](#rule-no-lone-blocks): Reject standalone `{ ... }` blocks that introduce no lexical scope distinct from the surrounding block.
-- [`no-lonely-if`](#rule-no-lonely-if): Reject `if (cond) { if (...) { ... } }`.
+- [`no-lonely-if`](#rule-no-lonely-if): Reject `if (cond) { ... } else { if (...) { ... } }`.
 - [`no-loop-func`](#rule-no-loop-func): Reject loop-created closures that capture bindings which can change between iterations.
 - [`no-loss-of-precision`](#rule-no-loss-of-precision): Reject numeric literals whose source text cannot round-trip through `Number`.
 - [`no-magic-numbers`](#rule-no-magic-numbers): Reject inline numeric literals that no `const`, property, or enum member names.
@@ -112,7 +112,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-unsafe-finally`](#rule-no-unsafe-finally): Reject `return`, `throw`, `break` and `continue` that leave a `finally` block.
 - [`no-unsafe-negation`](#rule-no-unsafe-negation): Reject `!key in obj` and `!a instanceof B`.
 - [`no-unsafe-optional-chaining`](#rule-no-unsafe-optional-chaining): Reject member access or call expressions that chain off an optional chain.
-- [`no-unused-expressions`](#rule-no-unused-expressions): Reject expression statements with no observable effect, like a bare `x;`, `a === b;`, or a tagged template literal statement.
+- [`no-unused-expressions`](#rule-no-unused-expressions): Reject expression statements whose value nothing uses, like `x;`, `a === b;` or a tagged template.
 - [`no-unused-labels`](#rule-no-unused-labels): Reject labels that no `break` or `continue` statement references.
 - [`no-useless-assignment`](#rule-no-useless-assignment): Reject an assignment whose value is immediately overwritten by the very next statement.
 - [`no-useless-call`](#rule-no-useless-call): Reject unnecessary `.call()` / `.apply()` calls.
@@ -1335,7 +1335,7 @@ Reject loose null comparisons (`x == null`).
 
 Use `x === null` or the explicit `x === null || x === undefined`.
 
-Pairs with `eqeqeq` but kept separate so the loose null shortcut can be allowed under `"smart"`-style `eqeqeq` exceptions.
+The rule is separate from `eqeqeq`, which has no counterpart to ESLint's `"smart"` option and also reports `x == null`.
 
 Example:
 
@@ -1662,7 +1662,7 @@ Example:
 
 ### `no-lonely-if`
 
-Reject `if (cond) { if (...) { ... } }` where the inner `if` is the only statement in an `else`, prefer `else if`.
+Reject `if (cond) { ... } else { if (...) { ... } }` where the inner `if` is the only statement in the `else` block. Prefer `else if`.
 
 Example:
 
@@ -2497,7 +2497,7 @@ const name = (obj?.profile).name;
 
 ### `no-unused-expressions`
 
-Reject expression statements with no observable effect, like a bare `x;`, `a === b;`, or a tagged template literal statement.
+Reject expression statements whose value nothing uses, like `x;` or `a === b;`. A tagged template statement is rejected too by default, although its tag is a function call.
 
 Directive prologues are determined by AST position, not by recognized text: the leading run of string-literal statements at the top of a script, module, namespace body, or function body is accepted whatever it says (`"use strict"`, `"use client"`, and any future directive), and the same strings anywhere else are rejected. Productive expressions (calls, `new`, assignments, updates, `delete`, `void`, `await`, `yield`) are accepted, so the `void promise()` opt-out idiom keeps working, and JSX statements are accepted by default. TypeScript wrappers (`as`, angle assertions, non-null `!`, instantiation expressions) inherit the classification of the expression they wrap.
 
@@ -2895,7 +2895,7 @@ const a = Math.pow(2, 3);
 
 ### `prefer-for-of`
 
-Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)` loop when the index is never used inside the body.
+Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)` loop when the body uses the index only to read elements of that array.
 
 Example:
 
