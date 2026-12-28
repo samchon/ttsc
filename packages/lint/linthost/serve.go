@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "bufio"
   "encoding/json"
   "fmt"
   "io"
@@ -13,6 +12,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/vfs/cachedvfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -339,11 +339,10 @@ func (p *lintProcess) runLSPServeWithIO(in io.Reader, out, errOut io.Writer, arg
   return p.serveLSPRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
-// serveLSPRequests answers the requests of in until it ends. An editor leaves
-// the daemon idle between edits, and a graph session leaves it with no Program
-// at all, so the loop tells memory when a request arrives and once its answer
-// is written. The end of in cancels a release that has not started and joins no
-// running one, since exit returns all memory.
+// serveLSPRequests answers the requests of in until it ends, as
+// residenthost.Serve reads them. An editor leaves the daemon idle between edits,
+// and a graph session leaves it with no Program at all, so memory hears of each
+// request and of each answer.
 func (p *lintProcess) serveLSPRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
   base, ok := parseLSPCommandOptionsWithIO("lsp-serve", args, errOut)
   if !ok {
@@ -352,30 +351,18 @@ func (p *lintProcess) serveLSPRequests(in io.Reader, out, errOut io.Writer, args
   base.process = p
   base.resident = newLSPResidency()
   defer base.resident.programs.invalidate()
-  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
-  // ReadString imposes no line-length limit: a request is small, but keeping the
-  // same reader shape as utility/serve.go avoids an arbitrary ceiling if a
-  // future field carries buffer text.
-  reader := bufio.NewReader(in)
-  for {
-    raw, err := reader.ReadString('\n')
-    if line := strings.TrimSpace(raw); line != "" {
-      memory.BeforeRequest()
-      if err := handleServeLSPLine(line, base, encoder); err != nil {
-        fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: write error: %v\n", err)
-        return 2
-      }
-      memory.AfterAnswer()
+  err := residenthost.Serve(in, memory, func(line string) error {
+    if err := handleServeLSPLine(line, base, encoder); err != nil {
+      return fmt.Errorf("write error: %w", err)
     }
-    if err != nil {
-      if err != io.EOF {
-        fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: read error: %v\n", err)
-        return 2
-      }
-      return 0
-    }
+    return nil
+  })
+  if err != nil {
+    fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: %v\n", err)
+    return 2
   }
+  return 0
 }
 
 // handleServeLSPLine answers one request line. A panic inside a rule cycle is

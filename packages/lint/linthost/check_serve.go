@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "bufio"
   "bytes"
   "encoding/binary"
   "encoding/json"
@@ -17,6 +16,7 @@ import (
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -328,12 +328,9 @@ func (p *lintProcess) runCheckServeWithIO(in io.Reader, out, errOut io.Writer, a
   return p.serveCheckRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
-// serveCheckRequests answers the cycles of in until it ends. The loop tells
-// memory when a request arrives and once its answer is written (#2017).
-//
-// The end of in cancels a release that has not started. A running one is not
-// joined: exit returns the memory anyway, and the launcher allows a host one
-// second to exit after EOF.
+// serveCheckRequests answers the cycles of in until it ends, as
+// residenthost.Serve reads them. The loop joins no release of memory that runs:
+// the launcher allows a host one second to exit after EOF (#2017).
 func (p *lintProcess) serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
   var startup bytes.Buffer
   base, err := parseSubcommandFlagsWithIO(
@@ -355,28 +352,19 @@ func (p *lintProcess) serveCheckRequests(in io.Reader, out, errOut io.Writer, ar
   }
   projects := newCheckServeProjects(base, directory)
   defer projects.close()
-  defer memory.BeforeRequest()
 
   encoder := json.NewEncoder(out)
-  reader := bufio.NewReader(in)
-  for {
-    raw, readErr := reader.ReadString('\n')
-    if line := strings.TrimSpace(raw); line != "" {
-      memory.BeforeRequest()
-      if err := projects.handle(line, encoder); err != nil {
-        fmt.Fprintf(errOut, "@ttsc/lint check-serve: write error: %v\n", err)
-        return 2
-      }
-      memory.AfterAnswer()
+  err = residenthost.Serve(in, memory, func(line string) error {
+    if err := projects.handle(line, encoder); err != nil {
+      return fmt.Errorf("write error: %w", err)
     }
-    if readErr != nil {
-      if readErr != io.EOF {
-        fmt.Fprintf(errOut, "@ttsc/lint check-serve: read error: %v\n", readErr)
-        return 2
-      }
-      return 0
-    }
+    return nil
+  })
+  if err != nil {
+    fmt.Fprintf(errOut, "@ttsc/lint check-serve: %v\n", err)
+    return 2
   }
+  return 0
 }
 
 // checkServeProjects is the resident state of every project one check-serve
