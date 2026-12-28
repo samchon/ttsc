@@ -406,7 +406,7 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
     switch n.Kind {
     case shimast.KindImportDeclaration:
       imp := n.AsImportDeclaration()
-      names, typeOnly := noRestrictedImportsImportNames(imp)
+      names, typeOnly := importedNamesOf(imp)
       appendDependency(
         imp.ModuleSpecifier,
         stringLiteralText(imp.ModuleSpecifier),
@@ -417,7 +417,7 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
     case shimast.KindExportDeclaration:
       if exp := n.AsExportDeclaration(); exp.ModuleSpecifier != nil {
         specifier := stringLiteralText(exp.ModuleSpecifier)
-        names, typeOnly := noRestrictedImportsExportNames(nil, n, exp)
+        names, typeOnly := reexportedNamesOf(nil, n, exp)
         appendDependency(
           exp.ModuleSpecifier,
           specifier,
@@ -497,7 +497,7 @@ func boundaryDependencyKind(typeOnly, typeOf bool) string {
   return "value"
 }
 
-func boundaryImportedNames(names []noRestrictedImportsImportedName) []string {
+func boundaryImportedNames(names []importedName) []string {
   out := make([]string, 0, len(names))
   for _, name := range names {
     if name.name != "" {
@@ -565,19 +565,6 @@ func evaluateBoundaryPolicy(opts boundariesOptions, fromType, targetType string)
     }
   }
   return defaultPolicy, nil
-}
-
-var boundaryImportExtensions = [...]string{
-  ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
-}
-
-// boundarySourceExtensions lists what an import with a JavaScript extension
-// names before the JavaScript file itself.
-var boundarySourceExtensions = map[string][]string{
-  ".js":  {".ts", ".tsx", ".d.ts"},
-  ".jsx": {".tsx", ".ts", ".d.ts"},
-  ".mjs": {".mts", ".d.mts"},
-  ".cjs": {".cts", ".d.cts"},
 }
 
 // describeBoundaryAllowed renders a set of allowed patterns as a clause a

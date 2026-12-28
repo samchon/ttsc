@@ -481,7 +481,7 @@ func boundaryDependenciesOrigin(specifier string) string {
   if strings.HasPrefix(specifier, "node:") {
     return "core"
   }
-  if _, ok := unicornPreferNodeProtocolBuiltins[specifier]; ok {
+  if _, ok := publicNodeModules[specifier]; ok {
     return "core"
   }
   return "external"

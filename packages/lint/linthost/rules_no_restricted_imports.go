@@ -20,7 +20,6 @@ import (
   "unicode"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 type noRestrictedImports struct{ optionsRule }
@@ -65,16 +64,8 @@ type noRestrictedImportsGlob struct {
 type noRestrictedImportsReference struct {
   source        string
   sourceNode    *shimast.Node
-  names         []noRestrictedImportsImportedName
+  names         []importedName
   wholeTypeOnly bool
-}
-
-type noRestrictedImportsImportedName struct {
-  name     string
-  node     *shimast.Node
-  pos      int
-  end      int
-  typeOnly bool
 }
 
 func (noRestrictedImports) Name() string { return "no-restricted-imports" }
@@ -690,14 +681,14 @@ func noRestrictedImportsReferenceOf(file *shimast.SourceFile, node *shimast.Node
   case shimast.KindImportDeclaration:
     declaration := node.AsImportDeclaration()
     reference.sourceNode = declaration.ModuleSpecifier
-    reference.names, reference.wholeTypeOnly = noRestrictedImportsImportNames(declaration)
+    reference.names, reference.wholeTypeOnly = importedNamesOf(declaration)
   case shimast.KindExportDeclaration:
     declaration := node.AsExportDeclaration()
     if declaration.ModuleSpecifier == nil {
       return reference, false
     }
     reference.sourceNode = declaration.ModuleSpecifier
-    reference.names, reference.wholeTypeOnly = noRestrictedImportsExportNames(file, node, declaration)
+    reference.names, reference.wholeTypeOnly = reexportedNamesOf(file, node, declaration)
   case shimast.KindImportEqualsDeclaration:
     declaration := node.AsImportEqualsDeclaration()
     if declaration.ModuleReference.Kind != shimast.KindExternalModuleReference {
@@ -708,107 +699,6 @@ func noRestrictedImportsReferenceOf(file *shimast.SourceFile, node *shimast.Node
   }
   reference.source = stringLiteralText(reference.sourceNode)
   return reference, true
-}
-
-func noRestrictedImportsImportNames(declaration *shimast.ImportDeclaration) ([]noRestrictedImportsImportedName, bool) {
-  if declaration.ImportClause == nil {
-    return nil, false
-  }
-  clauseNode := declaration.ImportClause
-  clause := clauseNode.AsImportClause()
-  clauseTypeOnly := clauseNode.IsTypeOnly()
-  names := make([]noRestrictedImportsImportedName, 0)
-  if name := clause.Name(); name != nil {
-    names = append(names, noRestrictedImportsImportedName{name: "default", node: name, typeOnly: clauseTypeOnly})
-  }
-  if bindings := clause.NamedBindings; bindings != nil {
-    switch bindings.Kind {
-    case shimast.KindNamespaceImport:
-      names = append(names, noRestrictedImportsImportedName{name: "*", node: bindings, typeOnly: clauseTypeOnly})
-    case shimast.KindNamedImports:
-      for _, element := range bindings.AsNamedImports().Elements.Nodes {
-        specifier := element.AsImportSpecifier()
-        imported := specifier.PropertyName
-        if imported == nil {
-          imported = specifier.Name()
-        }
-        names = append(names, noRestrictedImportsImportedName{
-          name:     noRestrictedImportsModuleExportName(imported),
-          node:     element,
-          typeOnly: clauseTypeOnly || specifier.IsTypeOnly,
-        })
-      }
-    }
-  }
-  return names, clauseTypeOnly || noRestrictedImportsAllNamesTypeOnly(names)
-}
-
-func noRestrictedImportsExportNames(
-  file *shimast.SourceFile,
-  node *shimast.Node,
-  declaration *shimast.ExportDeclaration,
-) ([]noRestrictedImportsImportedName, bool) {
-  declarationTypeOnly := declaration.IsTypeOnly
-  clause := declaration.ExportClause
-  // `export *` has no clause, and `export * as name` has one of its own.
-  if clause == nil || clause.Kind == shimast.KindNamespaceExport {
-    pos, end := noRestrictedImportsExportStarRange(file, node, declaration.ModuleSpecifier)
-    return []noRestrictedImportsImportedName{{name: "*", pos: pos, end: end, typeOnly: declarationTypeOnly}}, declarationTypeOnly
-  }
-  named := clause.AsNamedExports()
-  names := make([]noRestrictedImportsImportedName, 0, len(named.Elements.Nodes))
-  for _, element := range named.Elements.Nodes {
-    specifier := element.AsExportSpecifier()
-    imported := specifier.PropertyName
-    if imported == nil {
-      imported = specifier.Name()
-    }
-    names = append(names, noRestrictedImportsImportedName{
-      name:     noRestrictedImportsModuleExportName(imported),
-      node:     element,
-      typeOnly: declarationTypeOnly || specifier.IsTypeOnly,
-    })
-  }
-  return names, declarationTypeOnly || noRestrictedImportsAllNamesTypeOnly(names)
-}
-
-func noRestrictedImportsModuleExportName(node *shimast.Node) string {
-  if name := identifierText(node); name != "" {
-    return name
-  }
-  return stringLiteralText(node)
-}
-
-func noRestrictedImportsAllNamesTypeOnly(names []noRestrictedImportsImportedName) bool {
-  if len(names) == 0 {
-    return false
-  }
-  for _, name := range names {
-    if !name.typeOnly {
-      return false
-    }
-  }
-  return true
-}
-
-func noRestrictedImportsExportStarRange(
-  file *shimast.SourceFile,
-  declaration *shimast.Node,
-  moduleSpecifier *shimast.Node,
-) (int, int) {
-  if file == nil {
-    // The boundaries rules ask for the names alone.
-    return -1, -1
-  }
-  start, _ := tokenRange(file, declaration)
-  limit, _ := tokenRange(file, moduleSpecifier)
-  scanner := shimscanner.NewScanner()
-  scanner.SetText(file.Text()[start:limit])
-  scanner.SetSkipTrivia(true)
-  for token := scanner.Scan(); token != shimast.KindAsteriskToken && token != shimast.KindEndOfFile; {
-    token = scanner.Scan()
-  }
-  return start + scanner.TokenStart(), start + scanner.TokenEnd()
 }
 
 func reportNoRestrictedImportsPath(ctx *Context, reference noRestrictedImportsReference, restricted noRestrictedImportsPath) {
@@ -922,14 +812,6 @@ func noRestrictedImportsNamespaceMessage(source string, control noRestrictedImpo
     control.importNamePatternText,
     source,
   )
-}
-
-func (imported noRestrictedImportsImportedName) report(ctx *Context, message string) {
-  if imported.node != nil {
-    ctx.Report(imported.node, message)
-    return
-  }
-  ctx.ReportRange(imported.pos, imported.end, message)
 }
 
 func noRestrictedImportsFormatNames(names []string) string {

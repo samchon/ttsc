@@ -49,6 +49,21 @@ type importTargets struct {
   work            importTargetWork
 }
 
+// importExtensions lists the endings that an import may leave out, in the order
+// in which they are tried.
+var importExtensions = [...]string{
+  ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
+}
+
+// sourceExtensions lists what an import with a JavaScript extension names before
+// the JavaScript file itself.
+var sourceExtensions = map[string][]string{
+  ".js":  {".ts", ".tsx", ".d.ts"},
+  ".jsx": {".tsx", ".ts", ".d.ts"},
+  ".mjs": {".mts", ".d.mts"},
+  ".cjs": {".cts", ".d.cts"},
+}
+
 // importTargetWork counts the filesystem work of an importTargets. A proof costs
 // several questions beside its listing.
 type importTargetWork struct{ listings, proofs, stats, resolutions int }
@@ -368,7 +383,7 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   read := []string{parent}
   entries, base := t.listing(parent), filepath.Base(target)
   written := filepath.Ext(base)
-  for _, extension := range boundarySourceExtensions[written] {
+  for _, extension := range sourceExtensions[written] {
     path, name := strings.TrimSuffix(target, written)+extension, strings.TrimSuffix(base, written)+extension
     if kindOf(entries, path, name) == entryFile {
       return found(path), read
@@ -378,7 +393,7 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   if itself == entryFile {
     return found(target), read
   }
-  for _, extension := range boundaryImportExtensions {
+  for _, extension := range importExtensions {
     if kindOf(entries, target+extension, base+extension) == entryFile {
       return found(target + extension), read
     }
@@ -387,7 +402,7 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
     return answer, read
   }
   read, entries = append(read, target), t.listing(target)
-  for _, extension := range boundaryImportExtensions {
+  for _, extension := range importExtensions {
     name := "index" + extension
     if path := filepath.Join(target, name); kindOf(entries, path, name) == entryFile {
       return found(path), read

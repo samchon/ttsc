@@ -16,65 +16,6 @@ package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"
 
-// unicornPreferNodeProtocolBuiltins enumerates the bare Node built-in
-// module specifiers that must be rewritten to use the `node:` prefix.
-var unicornPreferNodeProtocolBuiltins = map[string]struct{}{
-  "assert":              {},
-  "assert/strict":       {},
-  "async_hooks":         {},
-  "buffer":              {},
-  "child_process":       {},
-  "cluster":             {},
-  "console":             {},
-  "constants":           {},
-  "crypto":              {},
-  "dgram":               {},
-  "diagnostics_channel": {},
-  "dns":                 {},
-  "dns/promises":        {},
-  "domain":              {},
-  "events":              {},
-  "fs":                  {},
-  "fs/promises":         {},
-  "http":                {},
-  "http2":               {},
-  "https":               {},
-  "inspector":           {},
-  "inspector/promises":  {},
-  "module":              {},
-  "net":                 {},
-  "os":                  {},
-  "path":                {},
-  "path/posix":          {},
-  "path/win32":          {},
-  "perf_hooks":          {},
-  "process":             {},
-  "punycode":            {},
-  "querystring":         {},
-  "readline":            {},
-  "readline/promises":   {},
-  "repl":                {},
-  "stream":              {},
-  "stream/consumers":    {},
-  "stream/promises":     {},
-  "stream/web":          {},
-  "string_decoder":      {},
-  "sys":                 {},
-  "timers":              {},
-  "timers/promises":     {},
-  "tls":                 {},
-  "trace_events":        {},
-  "tty":                 {},
-  "url":                 {},
-  "util":                {},
-  "util/types":          {},
-  "v8":                  {},
-  "vm":                  {},
-  "wasi":                {},
-  "worker_threads":      {},
-  "zlib":                {},
-}
-
 type unicornPreferNodeProtocol struct{}
 
 func (unicornPreferNodeProtocol) Name() string { return "unicorn/prefer-node-protocol" }
@@ -104,23 +45,15 @@ func (unicornPreferNodeProtocol) Check(ctx *Context, node *shimast.Node) {
     arguments := node.Arguments()
     callee := node.Expression()
     if len(arguments) == 0 || callee.Kind != shimast.KindImportKeyword &&
-      (len(arguments) != 1 || !readsRequire(callee) && !unicornReadsGetBuiltinModule(ctx, node)) {
+      (len(arguments) != 1 || !readsRequire(callee) && !readsGetBuiltinModule(ctx, node)) {
       return
     }
     specifier = arguments[0]
   }
-  if _, ok := unicornPreferNodeProtocolBuiltins[stringLiteralText(specifier)]; !ok {
+  if _, ok := publicNodeModules[stringLiteralText(specifier)]; !ok {
     return
   }
   ctx.Report(specifier, "Prefer `node:` protocol when importing Node built-ins.")
-}
-
-// unicornReadsGetBuiltinModule reports whether call is
-// `process.getBuiltinModule(…)`.
-func unicornReadsGetBuiltinModule(ctx *Context, call *shimast.Node) bool {
-  callee := stripParens(call.Expression())
-  receiver, method, ok := propertyAccessParts(callee)
-  return ok && method == "getBuiltinModule" && !hasQuestionDot(call) && !hasQuestionDot(callee) && readsProcess(ctx, receiver)
 }
 
 func init() {
