@@ -684,7 +684,7 @@ export namespace EvidenceBenchmarkChart {
         : `${providers.join(", ")} rates${dates.length === 0 ? "" : ` from ${dates.sort().join(", ")}`}`;
     return [
       `API cost uses ${source}, emitted only after every measured request reconciles with retained counters.`,
-      "Review inspection runs on the cell's own model and effort, so its tokens, time and price all sit inside these totals.",
+      "Token and time totals include Review inspection. The API cost does not: an inspection reports one sum for all its requests.",
     ];
   };
 

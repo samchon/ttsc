@@ -92,7 +92,7 @@ The charts redraw from the tracked aggregate alone, with no run records present:
 pnpm --filter @ttsc/benchmark-evidence charts
 ```
 
-The report reconstructs OpenRouter API-equivalent USD cost from each native request's token categories and context tier, then publishes it only when those requests exactly match the retained total.
+The report reconstructs OpenRouter API-equivalent USD cost from each native request's token categories and context tier, then publishes it only when those requests exactly match the retained total. The cost leaves out the inspections of a Plain review, while the token and time totals include them. An inspection reports one sum for all its requests, and the rates need each request.
 
 Pass repeated `--run-id <run-id>` arguments to both commands to audit and publish an explicit historical cohort instead of the latest launched cell for each subject and arm.
 
@@ -137,6 +137,8 @@ The runner retains facts in delivery order:
 - the durable `backend-start` workspace and native-turn checkpoint, plus source lineage and inherited timing for a derived run;
 - every applied decision under `supervision/`, as the exact submitted bytes of each warning and verdict;
 - every inspecting-thread attempt under `inspection/`, including its prompt, response schema, event stream, standard error, and final message.
+
+The run directory also keeps `codex-home/` with the thread stores that a resume needs. The copy of the operator's `auth.json` in it is removed when the run ends, fails or is interrupted. Each inspection runs in a temporary home that holds only the login.
 
 Setup time remains separate from model-process time. The retained record does not add build, lint, requirement, graph, quality, publication, or completion verdicts.
 

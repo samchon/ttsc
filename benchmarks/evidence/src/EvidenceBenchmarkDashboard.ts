@@ -698,44 +698,38 @@ const collectRunApiCost = (
       strict,
     });
   if (inherited === null || continuation === null) return null;
-  return {
-    ...continuation,
-    amountUsd:
-      Math.round((inherited.amountUsd + continuation.amountUsd) * 100_000_000) /
-      100_000_000,
-    requests: inherited.requests + continuation.requests,
-    shortContextRequests:
-      inherited.shortContextRequests + continuation.shortContextRequests,
-    longContextRequests:
-      inherited.longContextRequests + continuation.longContextRequests,
-  };
+  return combineEvidenceBenchmarkApiCost(inherited, continuation);
 };
 
-/** Lists one run's retained stage logs in the order the runner wrote them. */
 /**
- * Names every native stream one run produced, for pricing.
+ * Adds the price of a checkpoint source to that of the run derived from it.
  *
- * A Review inspection is a model run on the cell's own model and effort, so its
- * requests cost what the cell's cost. Its tokens and time already join the
- * cell's totals; leaving its stream out of this list priced everything the cell
- * spent except what judging it spent, which understated exactly the arm that
- * pays for a judge.
+ * Every counter is a sum, so a reader sees what both parts replayed (#3674).
  */
-const runStageLogs = (file: IDashboardStateFile): string[] => [
-  ...EvidenceBenchmarkStageLog.order(file.records.root, file.state.goals),
-  ...inspectionStreams(file.records.root),
-];
+export const combineEvidenceBenchmarkApiCost = (
+  inherited: ITtscEvidenceBenchmarkApiCost,
+  continuation: ITtscEvidenceBenchmarkApiCost,
+): ITtscEvidenceBenchmarkApiCost => ({
+  ...continuation,
+  amountUsd:
+    Math.round((inherited.amountUsd + continuation.amountUsd) * 100_000_000) /
+    100_000_000,
+  requests: inherited.requests + continuation.requests,
+  shortContextRequests:
+    inherited.shortContextRequests + continuation.shortContextRequests,
+  longContextRequests:
+    inherited.longContextRequests + continuation.longContextRequests,
+  replayedUpdates: inherited.replayedUpdates + continuation.replayedUpdates,
+});
 
-/** Retained inspection event streams, in attempt order. */
-const inspectionStreams = (root: string): string[] => {
-  const directory: string = path.join(root, "inspection");
-  if (!fs.existsSync(directory)) return [];
-  return fs
-    .readdirSync(directory)
-    .filter((entry) => entry.endsWith(".jsonl"))
-    .sort()
-    .map((entry) => path.join(directory, entry));
-};
+/**
+ * Lists one run's retained stage logs in the order the runner wrote them.
+ *
+ * The inspection streams are not among them. They report one usage per turn,
+ * which cannot be split into the requests that the rate table prices (#3675).
+ */
+const runStageLogs = (file: IDashboardStateFile): string[] =>
+  EvidenceBenchmarkStageLog.order(file.records.root, file.state.goals);
 
 const findCheckpointOrigin = (
   run: IDashboardRun,
