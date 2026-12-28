@@ -22,6 +22,7 @@ import (
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
@@ -1219,10 +1220,11 @@ func semanticConfigFile(semanticConfigPath string) (tspath.RootedFilePath, error
   if configured == "" {
     return "", nil
   }
-  if !filepath.IsAbs(configured) {
-    return "", fmt.Errorf("driver: semantic config path must be absolute: %s", configured)
+  path, err := pathidentity.Rooted(configured)
+  if err != nil {
+    return "", fmt.Errorf("driver: semantic config path must be absolute: %w", err)
   }
-  return tspath.RootedFilePathFromAbsolute(configured), nil
+  return tspath.RootedFilePathFromPath(path), nil
 }
 
 // forceEmit clears noEmit and emitDeclarationOnly so the program always
@@ -1248,9 +1250,9 @@ func overrideOutDir(cwd tspath.RootedDirectoryPath, parsed *tsoptions.ParsedComm
 // rooted directory the compiler's command-line and tsconfig parsers resolve
 // against. A relative or empty directory has no such anchor and is an error.
 func rootedWorkingDirectory(cwd string) (tspath.RootedDirectoryPath, error) {
-  path, ok := tspath.TryRootedPathFromAbsolute(cwd)
-  if !ok {
-    return "", fmt.Errorf("driver: working directory must be absolute: %q", cwd)
+  path, err := pathidentity.Rooted(cwd)
+  if err != nil {
+    return "", fmt.Errorf("driver: working directory must be absolute: %w", err)
   }
   return tspath.RootedDirectoryPathFromPath(path), nil
 }

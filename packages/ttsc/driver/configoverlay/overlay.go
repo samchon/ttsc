@@ -9,6 +9,8 @@ import (
 
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 const overlayEnv = "TTSC_PRIVATE_CONFIG_OVERLAY"
@@ -39,16 +41,19 @@ func Open(fs vfs.FS, cwd, request string) (vfs.FS, string, error) {
     return nil, "", fmt.Errorf("private config overlay: %w", err)
   }
   physical, owner := paths[0], paths[1]
-  if !filepath.IsAbs(physical) || !filepath.IsAbs(owner) {
-    return nil, "", fmt.Errorf("private config overlay paths must be absolute")
+  var rooted [3]tspath.RootedPath
+  for index, path := range [...]string{physical, filepath.Join(filepath.Dir(owner), filepath.Base(physical)), cwd} {
+    root, err := pathidentity.Rooted(path)
+    if err != nil {
+      return nil, "", fmt.Errorf("private config overlay paths must be absolute: %w", err)
+    }
+    rooted[index] = root
   }
-  caseSensitivity := vfs.CaseSensitivityOf(fs)
-  config := tspath.RootedFilePathFromAbsolute(physical)
-  requested := tspath.ToRootedFilePath(request, tspath.RootedDirectoryPathFromAbsolute(cwd))
-  if tspath.CompareFilePaths(caseSensitivity, requested, config) != 0 {
+  config, virtual := tspath.RootedFilePathFromPath(rooted[0]), tspath.RootedFilePathFromPath(rooted[1])
+  requested := tspath.ToRootedFilePath(request, tspath.RootedDirectoryPathFromPath(rooted[2]))
+  if tspath.CompareFilePaths(vfs.CaseSensitivityOf(fs), requested, config) != 0 {
     return fs, request, nil
   }
-  virtual := tspath.RootedFilePathFromAbsolute(filepath.Join(filepath.Dir(owner), filepath.Base(physical)))
   if fs.FileExists(virtual) || fs.DirectoryExists(tspath.RootedDirectoryPath(virtual)) {
     return nil, "", fmt.Errorf("private config overlay path is occupied: %s", virtual)
   }

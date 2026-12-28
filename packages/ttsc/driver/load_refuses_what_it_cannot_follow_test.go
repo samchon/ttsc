@@ -19,7 +19,7 @@ import (
 //     and with unreadable private documents: each names its cause and returns no
 //     Program.
 //  2. Load with the config itself as the semantic one: the project is the same.
-//  3. Parse a config against a relative directory: refused.
+//  3. Parse a config against a directory without a root: refused.
 //  4. Read a missing source through the preamble: it stays missing.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadProgram and ParseTSConfig run over a project in memory and answer for each input.
@@ -41,6 +41,9 @@ func TestLoadRefusesWhatItCannotFollow(t *testing.T) {
     {name: "the config itself", config: "tsconfig.json", semantic: config},
     {name: "no config", reason: "tsconfig not found: " + root},
     {name: "a missing semantic config", config: "tsconfig.json", semantic: missing, reason: "tsconfig not found: "},
+    {name: "a relative semantic config", config: "tsconfig.json", semantic: "wrong.json", reason: "driver: semantic config path must be absolute: "},
+    // Windows calls it absolute, and the compiler finds no root in it (#3823).
+    {name: "a semantic config on a drive that is no letter", config: "tsconfig.json", semantic: `1:\wrong.json`, reason: "driver: semantic config path must be absolute: "},
     {name: "a wrong semantic config", config: "tsconfig.json", semantic: wrong, code: 6046},
     {name: "a broken overlay", config: "tsconfig.json", overlay: "{", reason: "private config overlay: "},
     {name: "a missing snapshot", config: "tsconfig.json", snapshot: missing, reason: "compilation snapshot: "},
@@ -68,8 +71,10 @@ func TestLoadRefusesWhatItCannotFollow(t *testing.T) {
   }
 
   disk := residentDisk(root)
-  if parsed, _, err := ParseTSConfig(disk, "relative", "tsconfig.json", DefaultHost(root, disk), nil); err == nil || parsed != nil {
-    t.Errorf("a relative directory gave %v, %v", parsed, err)
+  for _, directory := range []string{"relative", `1:\relative`} {
+    if parsed, _, err := ParseTSConfig(disk, directory, "tsconfig.json", DefaultHost(root, disk), nil); err == nil || parsed != nil {
+      t.Errorf("the directory %s gave %v, %v", directory, parsed, err)
+    }
   }
   injected := sourcePreambleFS{FS: disk, preamble: "// banner\n"}
   if text, ok := injected.ReadFile(shimtspath.RootedFilePathFromAbsolute(filepath.Join(root, "src", "missing.ts"))); ok || text != "" {
