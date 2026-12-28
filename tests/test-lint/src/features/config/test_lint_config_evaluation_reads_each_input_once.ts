@@ -16,13 +16,13 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *
  * 1. Resolve a package and two of its modules, and repeat both kinds of request.
  *    Require each new module to add one read and a repeated one none.
- * 2. Create a file in the package's directory and take it away again. Resolve a
- *    module once more, then end the evaluation.
- * 3. Require the directory to prove nothing, and the files in it to stand.
- * 4. Repeat requests that searched past their answer, from two modules of one
+ * 2. Create a file in the package's directory and take it away again, then end the
+ *    evaluation. Require the directory to prove nothing, and the files in it to
+ *    stand.
+ * 3. Repeat requests that searched past their answer, from two modules of one
  *    directory. Require the whole evaluation to read as often as with one of
  *    each.
- * 5. Probe a directory in place of a manifest, then replace it during a load.
+ * 4. Probe a directory in place of a manifest, then replace it during a load.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the resolve hook an evaluation registers with authored answers, and reads the records it hands to its caller.
  * @evidence contracts/testing.md#independent-expectations The authored tree says which file is new in a request. An optional non-file has the missing digest and retains its real path.

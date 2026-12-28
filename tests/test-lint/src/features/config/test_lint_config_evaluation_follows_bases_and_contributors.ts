@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
 /**
@@ -112,48 +113,57 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
   // Naming the file makes it an input, wherever it is.
   watched(packaged, [at("packaged/node_modules/base-package", "base.json")]);
 
-  for (const base of typedBases) {
-    const typed = at("typed", `${base}.cjs`);
-    const typedBase = at("typed-base", base);
-    const asking = await LintConfigCase.evaluate(typed, ["outer.json", typed]);
-    assert.deepEqual(
-      asking.entries,
-      [
+  const failures = new TestFailureLedger();
+  for (const base of typedBases)
+    await failures.rowAsync(base, async () => {
+      const typed = at("typed", `${base}.cjs`);
+      const typedBase = at("typed-base", base);
+      const asking = await LintConfigCase.evaluate(typed, [
+        "outer.json",
+        typed,
+      ]);
+      assert.deepEqual(asking.entries, [
         { configFile: typedBase, chain: ["outer.json", typed, typedBase] },
         { namespace: "own", source: "/authored/source" },
-      ],
-      base,
-    );
-    watched(asking, [typed, typedBase]);
-  }
+      ]);
+      watched(asking, [typed, typedBase]);
+    });
 
   // Node names a module by its physical path, so what a base below a linked
   // directory imports hangs from another URL than the one it was asked by.
-  fs.symlinkSync(at("target"), at("alias", "linked"), "junction");
-  watched(await LintConfigCase.evaluate(at("alias", "lint.config.json")), [
-    at("alias", "linked", "base.cjs"),
-    at("target", "base.cjs"),
-    at("target", "part.cjs"),
-  ]);
-
-  const alone = await LintConfigCase.evaluate(
-    at("alone", "lint.config.cjs"),
-    null,
-  );
-  assert.equal(alone.entries, undefined);
-  assert.deepEqual(alone.value, {
-    extends: "./missing.json",
-    plugins: { demo: "missing" },
-    rules: {},
+  await failures.rowAsync("a linked base", async () => {
+    fs.symlinkSync(at("target"), at("alias", "linked"), "junction");
+    watched(await LintConfigCase.evaluate(at("alias", "lint.config.json")), [
+      at("alias", "linked", "base.cjs"),
+      at("target", "base.cjs"),
+      at("target", "part.cjs"),
+    ]);
   });
 
-  assert.deepEqual(
-    (await LintConfigCase.evaluate(at("allowed", "lint.config.json"))).entries,
-    [],
-  );
-  await assert.rejects(
-    LintConfigCase.evaluate(at("refused", "lint.config.json")),
-    /extends chain exceeds the depth limit of 32/,
+  await failures.rowAsync("a caller that reads bases itself", async () => {
+    const alone = await LintConfigCase.evaluate(
+      at("alone", "lint.config.cjs"),
+      null,
+    );
+    assert.equal(alone.entries, undefined);
+    assert.deepEqual(alone.value, {
+      extends: "./missing.json",
+      plugins: { demo: "missing" },
+      rules: {},
+    });
+  });
+
+  await failures.rowAsync("32 configs", async () => {
+    const { entries } = await LintConfigCase.evaluate(
+      at("allowed", "lint.config.json"),
+    );
+    assert.deepEqual(entries, []);
+  });
+  await failures.rowAsync("33 configs", () =>
+    assert.rejects(
+      LintConfigCase.evaluate(at("refused", "lint.config.json")),
+      /extends chain exceeds the depth limit of 32/,
+    ),
   );
 
   // Every form a config module may export, and what is no config at all.
@@ -189,14 +199,15 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
     ],
     ["array.cjs", "module.exports = [{ rules: {} }];", undefined],
     ["scalar.cjs", "module.exports = 42;", undefined],
-  ] as const) {
-    const config = at("forms", name);
-    fs.mkdirSync(path.dirname(config), { recursive: true });
-    fs.writeFileSync(config, `${text}\n`);
-    const result = await LintConfigCase.evaluate(config);
-    assert.deepEqual(result.value, value, name);
-    assert.deepEqual(result.entries, [], name);
-  }
+  ] as const)
+    await failures.rowAsync(name, async () => {
+      const config = at("forms", name);
+      fs.mkdirSync(path.dirname(config), { recursive: true });
+      fs.writeFileSync(config, `${text}\n`);
+      const result = await LintConfigCase.evaluate(config);
+      assert.deepEqual(result.value, value);
+      assert.deepEqual(result.entries, []);
+    });
 
   const contributor =
     /contributor "demo" must resolve to an object with a non-empty source string/;
@@ -233,13 +244,15 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
       '{"plugins":{"demo":"./absent.cjs"}}',
       /Cannot find module '\.\/absent\.cjs'/,
     ],
-  ] as const) {
-    const config = at("refusals", name);
-    fs.mkdirSync(path.dirname(config), { recursive: true });
-    fs.writeFileSync(at("refusals", "empty.cjs"), "module.exports = {};\n");
-    fs.writeFileSync(config, `${text}\n`);
-    await assert.rejects(LintConfigCase.evaluate(config), reason, name);
-  }
+  ] as const)
+    await failures.rowAsync(name, async () => {
+      const config = at("refusals", name);
+      fs.mkdirSync(path.dirname(config), { recursive: true });
+      fs.writeFileSync(at("refusals", "empty.cjs"), "module.exports = {};\n");
+      fs.writeFileSync(config, `${text}\n`);
+      await assert.rejects(LintConfigCase.evaluate(config), reason);
+    });
+  failures.throwIfFailed("Configs were evaluated wrongly.");
 }
 
 /** Requires a stable, watched content record of each file. */

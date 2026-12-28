@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { readConfigEvaluatorFailure } from "../../../../../packages/lint/src/internal/configEvaluatorFailure";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -31,10 +32,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
 export function test_config_evaluator_reason_honours_only_a_well_formed_envelope(): void {
   const root = TestProject.tmpdir("ttsc-lint-reason-");
   try {
-    assert.deepEqual(
-      readConfigEvaluatorFailure(path.join(root, "absent.json")),
-      { dependencies: undefined, reason: "" },
-      "an evaluation that never wrote a result file names no reason",
+    const failures = new TestFailureLedger();
+    failures.row("absent", () =>
+      assert.deepEqual(
+        readConfigEvaluatorFailure(path.join(root, "absent.json")),
+        { dependencies: undefined, reason: "" },
+      ),
     );
 
     for (const [name, content, reason, dependencies] of [
@@ -63,15 +66,16 @@ export function test_config_evaluator_reason_honours_only_a_well_formed_envelope
       ["null", "null", "", undefined],
       ["half-written", '{"__ttscLoaderError":"cut off', "", undefined],
       ["empty", "", "", undefined],
-    ] as const) {
-      const location = path.join(root, `${name}.json`);
-      fs.writeFileSync(location, content, "utf8");
-      assert.deepEqual(
-        readConfigEvaluatorFailure(location),
-        { dependencies, reason },
-        name,
-      );
-    }
+    ] as const)
+      failures.row(name, () => {
+        const location = path.join(root, `${name}.json`);
+        fs.writeFileSync(location, content, "utf8");
+        assert.deepEqual(readConfigEvaluatorFailure(location), {
+          dependencies,
+          reason,
+        });
+      });
+    failures.throwIfFailed("Result files were read wrongly.");
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
   }

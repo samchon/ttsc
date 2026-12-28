@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestLint } from "../../../../utils/src/lint/TestLint";
 
 /**
@@ -235,20 +236,23 @@ export function test_lint_fixture_source_paths_are_preflighted_portably(): void 
   ];
 
   try {
-    for (const [name, overrides, pattern] of invalidPlans) {
-      assert.throws(
-        () =>
-          TestLint.createProject({
-            name,
-            source: "export {};",
-            projectRoot: invalidRoot,
-            ...overrides,
-          }),
-        pattern,
-      );
-      assert.equal(fs.readFileSync(sentinel, "utf8"), "untouched");
-      assert.deepEqual(fs.readdirSync(invalidRoot), ["sentinel.txt"]);
-    }
+    const failures = new TestFailureLedger();
+    for (const [name, overrides, pattern] of invalidPlans)
+      failures.row(name, () => {
+        assert.throws(
+          () =>
+            TestLint.createProject({
+              name,
+              source: "export {};",
+              projectRoot: invalidRoot,
+              ...overrides,
+            }),
+          pattern,
+        );
+        assert.equal(fs.readFileSync(sentinel, "utf8"), "untouched");
+        assert.deepEqual(fs.readdirSync(invalidRoot), ["sentinel.txt"]);
+      });
+    failures.throwIfFailed("Invalid fixture plans were accepted.");
 
     const fileRoot = path.join(invalidRoot, "project-root.txt");
     fs.writeFileSync(fileRoot, "untouched", "utf8");

@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { describeLintPlugin } from "../../../../../packages/lint/src/createTtscPlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
 /**
@@ -31,12 +32,26 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * @evidence contracts/testing.md#execution-ownership Runs in the test process over trees of its own and starts nothing.
  */
 export async function test_lint_config_evaluation_records_what_a_resolution_reads(): Promise<void> {
-  const exported = (value: string) =>
-    `module.exports = { source: ${JSON.stringify(value)} };\n`;
-  const requested = (request: string) =>
-    `module.exports = { plugins: { demo: require(${JSON.stringify(request)}) } };\n`;
+  const failures = new TestFailureLedger();
+  for (const [name, tree] of [
+    ["a package scope", judgeScope],
+    ["a main outside its package", judgeOuterMains],
+    ["a legacy main", judgeLegacyMains],
+    ["exports", judgeExports],
+    ["a linked package", judgeLink],
+    ["a caught request", judgeCaughtRequests],
+    ["an input that moves", judgeMovingInput],
+    ["the encoding", judgeEncoding],
+  ] as const)
+    await failures.rowAsync(name, () => tree(failures));
+  failures.throwIfFailed("Resolutions were recorded wrongly.");
+}
 
-  // A package scope settles `#` imports and the package's own name.
+const exported = (value: string): string =>
+  `module.exports = { source: ${JSON.stringify(value)} };\n`;
+
+/** A package scope settles `#` imports and the package's own name. */
+async function judgeScope(failures: TestFailureLedger): Promise<void> {
   const manifest = (directory: string) =>
     JSON.stringify({
       name: "shared",
@@ -71,6 +86,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     exported(path.join(scope, "first")),
   );
   const scoped = await judge(
+    failures,
     path.join(scope, "workspace/project/lint.config.cjs"),
     [{ namespace: "demo", source: path.join(scope, "first") }],
     {
@@ -125,10 +141,14 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
         ),
         `a directory above the package scope was recorded: ${dependency.path}`,
       );
+}
 
-  // A marked manifest names a `main` outside its package that does not exist
-  // yet, so Node falls back to `index.js`. An absolute one leads to the root of
-  // the volume, whose listing no evaluation may read.
+/**
+ * A marked manifest names a `main` outside its package that does not exist yet,
+ * so Node falls back to `index.js`. An absolute one leads to the root of the
+ * volume, whose listing no evaluation may read.
+ */
+async function judgeOuterMains(failures: TestFailureLedger): Promise<void> {
   const marked = LintConfigCase.tree({
     "first/entry.txt": "",
     "project/package.json": "{}\n",
@@ -149,6 +169,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       exported(path.join(marked, "first")),
     );
   const fallen = await judge(
+    failures,
     path.join(marked, "project/lint.config.cjs"),
     ["root", "sub", "rooted"].map((namespace) => ({
       namespace,
@@ -182,12 +203,16 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       },
     ],
   );
+}
 
-  // A nearer package without an entry is passed over until it gets one. A
-  // relative request names a directory, whose `main` does not exist yet. An
-  // absolute request, which starts with a drive on Windows, probes its own path.
-  // A `main` may leave out its extension or name a directory; the package's own
-  // index has no say while that `main` leads somewhere.
+/**
+ * A nearer package without an entry is passed over until it gets one. A
+ * relative request names a directory, whose `main` does not exist yet. An
+ * absolute request, which starts with a drive on Windows, probes its own path.
+ * A `main` may leave out its extension or name a directory; the package's own
+ * index has no say while that `main` leads somewhere.
+ */
+async function judgeLegacyMains(failures: TestFailureLedger): Promise<void> {
   const mains = {
     script: ["./lib/entry", "lib/entry.js"],
     data: ["./data", "data.json"],
@@ -236,6 +261,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     recursive: true,
   });
   await judge(
+    failures,
     path.join(legacy, "project/nested/lint.config.cjs"),
     ["near", "local", "bare", "absolute", ...Object.keys(mains)].map(
       (namespace) => ({
@@ -283,11 +309,15 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       ],
     },
   );
+}
 
-  // Conditions, the longest wildcard and the first valid item of a list select
-  // the target of a scoped package's exports. Each target passes a link of its
-  // own inside the package, so a target the evaluation misjudges goes unseen
-  // when that link moves.
+/**
+ * Conditions, the longest wildcard and the first valid item of a list select
+ * the target of a scoped package's exports. Each target passes a link of its
+ * own inside the package, so a target the evaluation misjudges goes unseen when
+ * that link moves.
+ */
+async function judgeExports(failures: TestFailureLedger): Promise<void> {
   const selected = {
     listed: "@scope/pack/feature/one",
     later: "@scope/pack/feature/deep/one",
@@ -390,6 +420,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     ),
   );
   await judge(
+    failures,
     path.join(exports, "project/nested/lint.config.cjs"),
     Object.keys(selected).map((namespace) => ({
       namespace,
@@ -418,12 +449,15 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       ],
     },
   );
+}
 
-  // A linked package is its target, whatever the bytes of another one are.
+/** A linked package is its target, whatever the bytes of another one are. */
+async function judgeLink(failures: TestFailureLedger): Promise<void> {
   const linked = LintConfigCase.tree({
     "first/entry.txt": "",
     "project/package.json": "{}\n",
-    "project/lint.config.cjs": requested("linked"),
+    "project/lint.config.cjs":
+      'module.exports = { plugins: { demo: require("linked") } };\n',
     "store/one/package.json": '{"name":"linked"}\n',
     "store/two/package.json": '{"name":"linked"}\n',
   });
@@ -440,6 +474,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     path.join(linked, "store/two"),
   );
   const workspace = await judge(
+    failures,
     path.join(linked, "project/lint.config.cjs"),
     [{ namespace: "demo", source: path.join(linked, "first") }],
     {
@@ -456,10 +491,14 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     "watch",
     "a linked workspace package is a watched input",
   );
+}
 
-  // A config may go on without a module it asked for. What the search passed is
-  // read as well: a missing file, a folder without an index, a package with a
-  // `main` that does not exist, and one that no level up to the root holds.
+/**
+ * A config may go on without a module it asked for. What the search passed is
+ * read as well: a missing file, a folder without an index, a package with a
+ * `main` that does not exist, and one that no level up to the root holds.
+ */
+async function judgeCaughtRequests(failures: TestFailureLedger): Promise<void> {
   const optional = LintConfigCase.tree({
     "first/entry.txt": "",
     "project/package.json": JSON.stringify({
@@ -482,6 +521,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     exported(path.join(optional, "first")),
   );
   await judge(
+    failures,
     path.join(optional, "project/nested/lint.config.cjs"),
     [{ namespace: "demo", source: path.join(optional, "first") }],
     {
@@ -509,8 +549,10 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       ],
     },
   );
+}
 
-  // What moves while the config runs is recorded, and proves nothing.
+/** What moves while the config runs is recorded, and proves nothing. */
+async function judgeMovingInput(): Promise<void> {
   const moving = LintConfigCase.tree({
     "package.json": "{}\n",
     "helper.cjs": "module.exports = {};\n",
@@ -536,10 +578,14 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       identityStable: false,
     },
   );
+}
 
-  // The native host compares each record with a digest of its own, so their
-  // encoding is a protocol, which TestConfigCachePortableDependencyPolicies
-  // holds as well. A directory is its entries, and a probed name its kind.
+/**
+ * The native host compares each record with a digest of its own, so their
+ * encoding is a protocol, which TestConfigCachePortableDependencyPolicies holds
+ * as well. A directory is its entries, and a probed name its kind.
+ */
+async function judgeEncoding(): Promise<void> {
   const encoded = LintConfigCase.tree({
     "project/lint.config.cjs": "",
     "project/node_modules/dep/index.js": "",
@@ -606,9 +652,10 @@ interface IChange {
 /**
  * Evaluates a config once, then asks after each change whether it stands. One
  * change is enough to refuse a result, so those nobody reads are judged
- * together.
+ * together. Every other change is a row, which is undone when it fails too.
  */
 async function judge(
+  failures: TestFailureLedger,
   config: string,
   entries: LintConfigCase.Result["entries"],
   changes: { read: IChange[]; unread: IChange[] },
@@ -642,19 +689,28 @@ async function judge(
   describe(() => (++evaluations, result));
   assert.equal(evaluations, 1, `${config} does not stand by its own records`);
   assert.ok(stands(), `${config} was evaluated again unchanged`);
-  for (const change of changes.unread) change.apply();
-  assert.ok(
-    stands(),
-    `an input nobody reads: ${changes.unread.map((change) => change.name).join(", ")}`,
-  );
-  for (const change of changes.unread.reverse()) change.undo();
-  assert.ok(stands(), "undoing what nobody reads left a change");
-  for (const change of changes.read) {
-    change.apply();
-    assert.ok(!stands(), `no input: ${change.name}`);
-    change.undo();
-    assert.ok(stands(), `undoing ${change.name} left a change`);
-  }
+  failures.row(`${config}: what nobody reads`, () => {
+    for (const change of changes.unread) change.apply();
+    try {
+      assert.ok(
+        stands(),
+        `an input nobody reads: ${changes.unread.map((change) => change.name).join(", ")}`,
+      );
+    } finally {
+      for (const change of changes.unread.reverse()) change.undo();
+    }
+    assert.ok(stands(), "undoing what nobody reads left a change");
+  });
+  for (const change of changes.read)
+    failures.row(`${config}: ${change.name}`, () => {
+      change.apply();
+      try {
+        assert.ok(!stands(), `no input: ${change.name}`);
+      } finally {
+        change.undo();
+      }
+      assert.ok(stands(), `undoing ${change.name} left a change`);
+    });
   return result;
 }
 

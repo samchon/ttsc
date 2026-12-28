@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
 /**
@@ -31,36 +32,46 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * @evidence contracts/testing.md#execution-ownership Runs in the test process over trees of its own. The authored resolver replaces every wait, and nothing is imported or started.
  */
 export function test_lint_config_evaluation_reads_before_it_resolves(): void {
+  const failures = new TestFailureLedger();
   const standing: string[] = [];
   for (const race of RACES) {
-    assert.deepEqual(
-      unproven(race, false),
-      [],
-      `${race.name}: a request that nothing disturbed lost its proof`,
+    failures.row(`${race.name}, undisturbed`, () =>
+      assert.deepEqual(
+        unproven(race, false),
+        [],
+        "a request that nothing disturbed lost its proof",
+      ),
     );
-    if (unproven(race, true).length === 0) standing.push(race.name);
+    failures.row(`${race.name}, moved`, () => {
+      if (unproven(race, true).length === 0) standing.push(race.name);
+    });
   }
-  assert.deepEqual(
-    standing,
-    [],
-    `an answer stands although its request moved: ${standing.join(", ")}`,
+  failures.row("the moved requests", () =>
+    assert.deepEqual(
+      standing,
+      [],
+      `an answer stands although its request moved: ${standing.join(", ")}`,
+    ),
   );
 
-  const root = LintConfigCase.tree({
-    "lint.config.cjs": "",
-    "node_modules/data/index.json": "{}\n",
+  failures.row("an index.json", () => {
+    const root = LintConfigCase.tree({
+      "lint.config.cjs": "",
+      "node_modules/data/index.json": "{}\n",
+    });
+    const missing = path.join(root, "node_modules/data/index.js");
+    assert.equal(
+      record(
+        root,
+        "lint.config.cjs",
+        "data",
+        "node_modules/data/index.json",
+      ).find((dependency) => dependency.path === missing)?.digest,
+      LintConfigCase.sha256("missing\0"),
+      "the index that Node asks for first is no input",
+    );
   });
-  const missing = path.join(root, "node_modules/data/index.js");
-  assert.equal(
-    record(
-      root,
-      "lint.config.cjs",
-      "data",
-      "node_modules/data/index.json",
-    ).find((dependency) => dependency.path === missing)?.digest,
-    LintConfigCase.sha256("missing\0"),
-    "the index that Node asks for first is no input",
-  );
+  failures.throwIfFailed("Records of one request were judged wrongly.");
 }
 
 interface IRace {
