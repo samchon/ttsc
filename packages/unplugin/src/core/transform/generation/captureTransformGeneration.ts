@@ -405,10 +405,11 @@ export async function captureTransformGeneration(props: {
     // proven below like one compiled here, against this worker's own
     // filesystem and inside the window its tracker already watches. No state
     // names the files of a compiler the user builds (samchon/ttsc#2746).
+    const compilerSource = environmentOfCompiler.source(compilerEnvironment);
     const state =
       props.session !== undefined &&
       before.complete &&
-      !environmentOfCompiler.declaresCompiler(compilerEnvironment)
+      compilerSource === undefined
         ? sharedCompileState({
             directories: before.projectDirectories,
             hashes: before.hashes,
@@ -474,15 +475,7 @@ export async function captureTransformGeneration(props: {
           tsconfig: configured.path,
         },
       });
-      const name =
-        process.platform === "win32"
-          ? Object.keys(compilerEnvironment)
-              .filter((key) => key.toUpperCase() === "TTSC_TSGO_SOURCE")
-              .sort()[0]
-          : "TTSC_TSGO_SOURCE";
-      const compilerSource =
-        name === undefined ? undefined : compilerEnvironment[name];
-      if (compilerSource && path.isAbsolute(compilerSource)) {
+      if (compilerSource !== undefined && path.isAbsolute(compilerSource)) {
         const file = path.resolve(compilerSource);
         // A repair may land after the failed read and before the exception
         // reaches this worker. Watch from the state before invoking it.

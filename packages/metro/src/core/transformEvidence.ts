@@ -109,6 +109,9 @@ export interface TransformEvidenceRound {
   /** Current baseline of an input with the facts its evidence needs. */
   observe: ReturnType<WatchInputWitnesses["round"]>;
 
+  /** The system whose rule for variable names applies; the running one. */
+  platform?: NodeJS.Platform;
+
   /** The environment the digests are read from. */
   variables: NodeJS.ProcessEnv;
 
@@ -128,8 +131,11 @@ type CaptureOptions = NonNullable<
 
 const slots = new AsyncLocalStorage<EvidenceSlot>();
 
-function nativeEnvironmentName(name: string): string {
-  return process.platform === "win32" ? name.toUpperCase() : name;
+function nativeEnvironmentName(
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === "win32" ? name.toUpperCase() : name;
 }
 
 function environmentValueDigest(value: string | null): string {
@@ -138,11 +144,12 @@ function environmentValueDigest(value: string | null): string {
 
 function environmentDigests(
   environmentInputs: Readonly<Record<string, string | null>> | undefined,
+  platform: NodeJS.Platform | undefined,
 ): Record<string, string> {
   if (environmentInputs === undefined) return {};
   return Object.fromEntries(
     Object.entries(environmentInputs).map(([name, value]) => [
-      nativeEnvironmentName(name),
+      nativeEnvironmentName(name, platform),
       environmentValueDigest(value),
     ]),
   );
@@ -159,7 +166,7 @@ function currentEnvironmentDigest(
     // Only this channel changes under an explicit invocation permission.
     // Resolve it lazily without copying unrelated process variables (#2185).
     const key =
-      process.platform === "win32"
+      (round.platform ?? process.platform) === "win32"
         ? (round.windowsNames ??= windowsEnvironmentNames(round.variables)).get(
             name,
           )
@@ -253,6 +260,8 @@ export function buildTransformEvidence(
   environmentInputs: Readonly<Record<string, string | null>> | undefined,
   volatile = false,
   wholeEnvironment?: string,
+  /** The system whose rule for variable names applies; the running one. */
+  platform?: NodeJS.Platform,
 ): TransformEvidence {
   return {
     version: 1,
@@ -263,7 +272,7 @@ export function buildTransformEvidence(
         ? {}
         : { evidence: storedEvidence(input.evidence) }),
     })),
-    environment: environmentDigests(environmentInputs),
+    environment: environmentDigests(environmentInputs, platform),
     ...(wholeEnvironment === undefined ? {} : { wholeEnvironment }),
   };
 }
@@ -292,10 +301,11 @@ export function validateTransformEvidence(
         evidence.wholeEnvironment ===
           (round.wholeEnvironment ??= compilerEnvironment.whole(
             resolveCompilerEnvironment(runExternalCode, round.variables),
+            round.platform,
           ))) &&
       Object.entries(evidence.environment).every(
         ([name, digest]) =>
-          nativeEnvironmentName(name) === name &&
+          nativeEnvironmentName(name, round.platform) === name &&
           currentEnvironmentDigest(name, round, runExternalCode) === digest,
       ) &&
       evidence.inputs.every((input) => {
