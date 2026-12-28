@@ -136,8 +136,11 @@ func decodeNoRestrictedSyntaxOptions(raw json.RawMessage) ([]noRestrictedSyntaxO
         "message":  ruleOptionValue(&message, "a string"),
       }); err != nil {
         refused := err.(*ruleOptionError)
-        if refused.unknown {
+        switch {
+        case refused.unknown:
           return nil, fmt.Errorf("no-restricted-syntax option %d must contain only selector and message: json: unknown field %q", index+1, refused.name)
+        case refused.name == "":
+          return nil, fmt.Errorf("no-restricted-syntax option %d must contain only selector and message: %w", index+1, refused.cause)
         }
         return nil, fmt.Errorf("no-restricted-syntax option %d %s must be a string: expected JSON string", index+1, refused.name)
       }
