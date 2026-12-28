@@ -32,10 +32,14 @@ import { windowsEnvironmentNames } from "../input/windowsEnvironmentNames";
  * `PluginContext.Env`; the build records it and admission replays it against
  * the current environment. A project whose plugin has not declared that it
  * reads variables only that way (`capabilities.environmentInputs`) is not given
- * this projection: its caller keys it by the complete environment. A descriptor
- * or an executable configuration file that reads an undeclared variable is
- * outside every proof here, as it is for the plugin configuration caches; `ttsx
- * --no-cache` is its opt-out.
+ * this projection: its caller keys it by the complete environment. The
+ * variables that an executable lint config asks for by name are declared in the
+ * same way (samchon/ttsc#3906).
+ *
+ * Nothing here proves a variable that is read by a descriptor, by the
+ * configuration file of another plugin, or by a lint config that copies the
+ * whole environment or reads it in native code. `ttsx --no-cache` is the
+ * opt-out.
  *
  * @param env Complete merged environment the build spawns its processes under.
  * @param platform The system whose rule for variable names applies.
