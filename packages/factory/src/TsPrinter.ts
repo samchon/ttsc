@@ -2230,7 +2230,9 @@ export class TsPrinter {
    * Whether the printed expression ends with an `as` or `satisfies` type.
    *
    * The walk follows the operand slots the printer writes last and without a
-   * delimiter, and skips an operand it parenthesizes.
+   * delimiter, and skips an operand it parenthesizes. A unary operator
+   * parenthesizes an assertion, and a conditional or a `yield` stands in
+   * parentheses of its own wherever this is asked.
    */
   private endsWithTypeAssertion(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
@@ -2251,33 +2253,6 @@ export class TsPrinter {
             false,
             expression.left,
           ) && this.endsWithTypeAssertion(expression.right);
-        break;
-      case "PrefixUnaryExpression":
-        result =
-          this.isUnaryExpression(expression.operand) &&
-          this.endsWithTypeAssertion(expression.operand);
-        break;
-      case "AwaitExpression":
-      case "TypeOfExpression":
-      case "VoidExpression":
-      case "DeleteExpression":
-      case "TypeAssertion":
-        result =
-          this.isUnaryExpression(expression.expression) &&
-          this.endsWithTypeAssertion(expression.expression);
-        break;
-      case "ConditionalExpression":
-        result =
-          this.expressionPrecedence(expression.whenFalse) >
-            ExpressionPrecedence.Comma &&
-          this.endsWithTypeAssertion(expression.whenFalse);
-        break;
-      case "YieldExpression":
-        result =
-          expression.expression !== undefined &&
-          this.expressionPrecedence(expression.expression) >
-            ExpressionPrecedence.Comma &&
-          this.endsWithTypeAssertion(expression.expression);
         break;
       default:
         result = false;
@@ -2489,27 +2464,17 @@ export class TsPrinter {
     }
   }
 
+  /**
+   * Associativity of a right operand whose precedence equals its operator's.
+   * Only a binary expression, an arrow, a comma list or an assertion can share
+   * a precedence with a binary operator.
+   */
   private expressionAssociativity(expression: Expression): Associativity {
-    expression = this.skipPartiallyEmittedExpressions(expression);
-    switch (expression.kind) {
-      case "NewExpression":
-        return expression.arguments === undefined
-          ? Associativity.Right
-          : Associativity.Left;
-      case "PrefixUnaryExpression":
-      case "TypeOfExpression":
-      case "VoidExpression":
-      case "DeleteExpression":
-      case "AwaitExpression":
-      case "ConditionalExpression":
-      case "YieldExpression":
-      case "ArrowFunction":
-        return Associativity.Right;
-      case "BinaryExpression":
-        return this.binaryOperatorAssociativity(expression.operator);
-      default:
-        return Associativity.Left;
-    }
+    return expression.kind === "BinaryExpression"
+      ? this.binaryOperatorAssociativity(expression.operator)
+      : expression.kind === "ArrowFunction"
+        ? Associativity.Right
+        : Associativity.Left;
   }
 
   private binaryOperatorPrecedence(operator: SyntaxKind): ExpressionPrecedence {
@@ -2896,15 +2861,6 @@ export class TsPrinter {
   }
 
   /**
-   * Whether the printed expression holds an `in` operator that no bracket,
-   * parenthesis or other delimiter encloses, so a `for` header would read it as
-   * the start of `for...in`.
-   */
-  private exposesIn(expression: Expression): boolean {
-    return this.exposes(expression, (op) => op === SyntaxKind.InKeyword, true);
-  }
-
-  /**
    * Whether anywhere in the printed subtree a `>`, `>>` or `>>>` operator is
    * followed by `(` or a template.
    *
@@ -2963,7 +2919,13 @@ export class TsPrinter {
     );
   }
 
-  /** Whether the printed text of the expression opens with `(` or a template. */
+  /**
+   * Whether the printed text of the expression opens with `(` or a template.
+   *
+   * It is asked of a right operand of `>` that keeps no parentheses, and of the
+   * leftmost nodes of that operand, so an arrow, a conditional, a comma list
+   * and an assertion never arrive here.
+   */
   private startsWithOpener(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
     const cache = this.memo_?.startsWithOpener;
@@ -2976,16 +2938,6 @@ export class TsPrinter {
       case "NoSubstitutionTemplateLiteral":
         result = true;
         break;
-      case "ArrowFunction":
-        result =
-          (expression.modifiers?.length ?? 0) === 0 &&
-          (expression.typeParameters?.length ?? 0) === 0;
-        break;
-      case "CommaListExpression":
-        result =
-          expression.elements.length !== 0 &&
-          this.startsWithOpener(expression.elements[0]!);
-        break;
       case "BinaryExpression":
         result =
           this.binaryOperandNeedsParentheses(
@@ -2995,20 +2947,6 @@ export class TsPrinter {
             undefined,
             expression.right,
           ) || this.startsWithOpener(expression.left);
-        break;
-      case "ConditionalExpression":
-        result =
-          this.expressionPrecedence(expression.condition) <=
-            ExpressionPrecedence.Conditional ||
-          this.endsWithTypeAssertion(expression.condition) ||
-          this.startsWithOpener(expression.condition);
-        break;
-      case "AsExpression":
-      case "SatisfiesExpression":
-        result =
-          this.expressionPrecedence(expression.expression) <
-            ExpressionPrecedence.Relational ||
-          this.startsWithOpener(expression.expression);
         break;
       case "PostfixUnaryExpression":
         result =
@@ -3283,26 +3221,23 @@ export class TsPrinter {
   }
 
   /**
-   * The walk behind {@link exposesIn}: whether an operator selected by `hit`
-   * sits in the printed expression with no delimiter around it.
+   * Whether the printed expression holds an `in` operator that no parenthesis
+   * or other delimiter encloses, so a `for` header would read it as the start
+   * of `for...in`.
    *
    * The walk follows the operand positions the printer writes without a
    * delimiter and skips an operand it parenthesizes. The consequent of a
    * conditional is not followed, because that slot admits `in`. Array literal
-   * elements are followed only when `crossArrays` is set.
+   * elements are followed, because the TypeScript parser keeps the no-`in`
+   * context inside their brackets, although ECMAScript lifts it there.
    */
-  private exposes(
-    expression: Expression,
-    hit: (operator: SyntaxKind) => boolean,
-    crossArrays: boolean,
-  ): boolean {
-    const next = (child: Expression): boolean =>
-      this.exposes(child, hit, crossArrays);
+  private exposesIn(expression: Expression): boolean {
+    const next = (child: Expression): boolean => this.exposesIn(child);
     expression = this.skipPartiallyEmittedExpressions(expression);
     switch (expression.kind) {
       case "BinaryExpression":
         return (
-          hit(expression.operator) ||
+          expression.operator === SyntaxKind.InKeyword ||
           (!this.binaryOperandNeedsParentheses(
             expression.operator,
             expression.left,
@@ -3327,13 +3262,8 @@ export class TsPrinter {
             next(expression.whenFalse))
         );
       case "CommaListExpression":
-        return expression.elements.some((element) => next(element));
       case "ArrayLiteralExpression":
-        // The TypeScript parser keeps the no-`in` context inside brackets of
-        // an array literal, although ECMAScript lifts it there.
-        return (
-          crossArrays && expression.elements.some((element) => next(element))
-        );
+        return expression.elements.some((element) => next(element));
       case "SpreadElement":
         return next(expression.expression);
       case "PropertyAccessExpression":
@@ -3423,35 +3353,26 @@ export class TsPrinter {
       : this.emit(expression);
   }
 
+  /** The caller parenthesizes a chain, so no optional form arrives here. */
   private decoratorExposesElementAccess(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
     let receiver: Expression;
-    let optionalChain: boolean;
     switch (expression.kind) {
       case "ElementAccessExpression":
-      case "ElementAccessChain":
         return true;
       case "PropertyAccessExpression":
       case "NonNullExpression":
       case "CallExpression":
         receiver = expression.expression;
-        optionalChain = false;
-        break;
-      case "PropertyAccessChain":
-      case "NonNullChain":
-      case "CallChain":
-        receiver = expression.expression;
-        optionalChain = true;
         break;
       case "TaggedTemplateExpression":
         receiver = expression.tag;
-        optionalChain = false;
         break;
       default:
         return false;
     }
     return (
-      !this.leftSideNeedsParentheses(receiver, optionalChain) &&
+      !this.leftSideNeedsParentheses(receiver, false) &&
       this.decoratorExposesElementAccess(receiver)
     );
   }
