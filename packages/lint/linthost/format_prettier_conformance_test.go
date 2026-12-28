@@ -2,6 +2,7 @@ package linthost
 
 import (
   "bytes"
+  "cmp"
   "encoding/json"
   "fmt"
   "os"
@@ -64,15 +65,18 @@ func TestFormatPrettierConformance(t *testing.T) {
     }
     expanded, err := expandFormatBlock(format)
     if err != nil {
-      t.Fatalf("%s/%s: %v", c.Rule, c.Name, err)
+      t.Errorf("%s/%s: %v", c.Rule, c.Name, err)
+      continue
     }
     entry, ok := expanded[c.Rule].([]any)
     if !ok || len(entry) != 2 {
-      t.Fatalf("%s/%s: the format block does not enable the rule: %#v", c.Rule, c.Name, expanded[c.Rule])
+      t.Errorf("%s/%s: the format block does not enable the rule: %#v", c.Rule, c.Name, expanded[c.Rule])
+      continue
     }
     options, err := json.Marshal(entry[1])
     if err != nil {
-      t.Fatal(err)
+      t.Errorf("%s/%s: %v", c.Rule, c.Name, err)
+      continue
     }
     assertFormatRuleCases(t, c.Rule, []formatRuleCase{{
       name:    c.Rule + "/" + c.Name,
@@ -125,7 +129,7 @@ func assertPrettierConformanceCorpusCoversFormatRules(t *testing.T, cases []pret
       kinds = make(map[shimast.Kind]struct{})
       visitCoverage[testCase.Rule] = kinds
     }
-    for kind := range sourceNodeKinds(t, testCase.Source) {
+    for kind := range sourceNodeKinds(t, testCase) {
       kinds[kind] = struct{}{}
     }
   }
@@ -172,10 +176,10 @@ func formatRuleHasNoPrettierOracle(name string) bool {
   }
 }
 
-// sourceNodeKinds walks a parsed corpus source and returns every node kind it
-// actually contains. The registry check above makes a new `Visits()` kind a
-// test failure until a real case contains that syntax.
-func sourceNodeKinds(t *testing.T, source string) map[shimast.Kind]struct{} {
+// sourceNodeKinds walks the source of a case, parsed as its extension says, and
+// returns every node kind it actually contains. The registry check above makes a
+// new `Visits()` kind a test failure until a real case contains that syntax.
+func sourceNodeKinds(t *testing.T, c prettierConformanceCase) map[shimast.Kind]struct{} {
   t.Helper()
   kinds := make(map[shimast.Kind]struct{})
   var walk func(*shimast.Node)
@@ -189,6 +193,6 @@ func sourceNodeKinds(t *testing.T, source string) map[shimast.Kind]struct{} {
       return false
     })
   }
-  walk(parseTS(t, source).AsNode())
+  walk(parseSourceText(t, "/src/main"+cmp.Or(c.Ext, ".ts"), c.Source).AsNode())
   return kinds
 }

@@ -45,9 +45,7 @@ func TestSettledFormatStoreOwnership(t *testing.T) {
         linkDirectory(t, root, link)
       case "file":
         store.path = link
-        if err := os.Symlink(target, link); err != nil {
-          t.Skipf("cannot create a link to a file: %v", err)
-        }
+        linkFile(t, target, link)
       }
       store.load()
       if hit := store.holds(key); hit != (mode == "ordinary") {

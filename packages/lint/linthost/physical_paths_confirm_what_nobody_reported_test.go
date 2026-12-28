@@ -27,7 +27,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The state's own index answers the files of a temporary tree after each change.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses each physical path. The counts follow from its two directories, of which an unchanged one is listed and a moved one resolved.
 // @evidence contracts/testing.md#distinguishing-cases A link that appears, moves and vanishes at every level, a replaced directory, a changed letter case, an edited note, a missing file, and a file that became a link.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the cases that need a file link are left out where the system does not permit one.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls over a temporary tree. A system that refuses a file link fails the case.
 func TestPhysicalPathsConfirmWhatNobodyReported(t *testing.T) {
   runBesideOthers(t)
   root := realProjectPath(t.TempDir())
@@ -149,10 +149,7 @@ func TestPhysicalPathsConfirmWhatNobodyReported(t *testing.T) {
   }
 
   must(os.Remove(file))
-  if err := os.Symlink(other, file); err != nil {
-    t.Logf("file links are not permitted here: %v", err)
-    return
-  }
+  linkFile(t, other, file)
   unknown("a linked file", moved(file, other), 0, 2)
   must(os.Remove(file))
   fill(outer)
@@ -161,7 +158,7 @@ func TestPhysicalPathsConfirmWhatNobodyReported(t *testing.T) {
   linkWorkspaceDirectory(t, alias, leaf)
   t.Cleanup(func() { _ = os.Remove(alias) })
   must(os.Remove(file))
-  must(os.Symlink(other, file))
+  linkFile(t, other, file)
   aliased := filepath.Join(alias, "a.ts")
   check("a linked file by another path", true, []string{aliased}, moved(file, other), 0, 2)
 
@@ -170,7 +167,7 @@ func TestPhysicalPathsConfirmWhatNobodyReported(t *testing.T) {
   files = append(files, aliased)
   unknown("both paths of a directory", moved(alias, leaf), 1, 2)
   must(os.Remove(file))
-  must(os.Symlink(other, file))
+  linkFile(t, other, file)
   check("a linked file named by one of its paths", true, []string{aliased}, func(file string) string {
     if filepath.Base(file) == filepath.Base(other) {
       return other

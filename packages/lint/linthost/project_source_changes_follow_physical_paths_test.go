@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "testing"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
@@ -58,20 +59,8 @@ func TestProjectSourceChangesFollowPhysicalPaths(t *testing.T) {
     if comparable == row.incomparable {
       t.Errorf("%s: comparable = %t", row.name, comparable)
     }
-    if comparable && !(equalProjectSources(changes.Replaced, row.want.Replaced) && equalProjectSources(changes.Entered, row.want.Entered) && equalProjectSources(changes.Left, row.want.Left)) {
+    if comparable && !(slices.Equal(changes.Replaced, row.want.Replaced) && slices.Equal(changes.Entered, row.want.Entered) && slices.Equal(changes.Left, row.want.Left)) {
       t.Errorf("%s: changes = %+v, want %+v", row.name, changes, row.want)
     }
   }
-}
-
-func equalProjectSources(left, right []publicrule.ProjectSource) bool {
-  if len(left) != len(right) {
-    return false
-  }
-  for i := range left {
-    if left[i] != right[i] {
-      return false
-    }
-  }
-  return true
 }

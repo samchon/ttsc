@@ -20,8 +20,8 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Fix-all returns the authored edit for an included file symlink URI without changing either target or visible-link source content.
 // @evidence contracts/testing.md#independent-expectations The literal source rewrite and original fixture bytes establish expectations independently of link-copy decisions or WorkspaceEdit generation.
-// @evidence contracts/testing.md#distinguishing-cases The included src/main.ts is a file symlink to real/main.ts, so a staging copy that preserved the link would write through to the target; the literal let rewrite must be returned and both the link path and the target must still read the original var text. The test skips where symlinks cannot be created.
-// @evidence contracts/testing.md#execution-ownership Creates a real file symlink and calls run lsp-execute-command with fix-all in process, once on the overlay and once on the temporary copy; the test is skipped where symlinks cannot be created, and no editor or built host is started.
+// @evidence contracts/testing.md#distinguishing-cases The included src/main.ts is a file symlink to real/main.ts, so a staging copy that preserved the link would write through to the target; the literal let rewrite must be returned and both the link path and the target must still read the original var text.
+// @evidence contracts/testing.md#execution-ownership Creates a real file symlink and calls run lsp-execute-command with fix-all in process, once on the overlay and once on the temporary copy; a system that refuses the symlink fails the test, and no editor or built host is started.
 func TestLSPExecuteCommandMaterializesSymlinkTargetWithoutMutatingOriginal(t *testing.T) {
   root := t.TempDir()
   source := "var legacy = 1;\nJSON.stringify(legacy);\nexport {};\n"
@@ -40,14 +40,12 @@ func TestLSPExecuteCommandMaterializesSymlinkTargetWithoutMutatingOriginal(t *te
   if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
     t.Fatal(err)
   }
-  linkFile := filepath.Join(root, "src", "main.ts")
-  if err := os.Symlink(realFile, linkFile); err != nil {
-    t.Skipf("symlink unavailable: %v", err)
-  }
+  link := filepath.Join(root, "src", "main.ts")
+  linkFile(t, realFile, link)
 
-  uri := lintTestFileURI(t, linkFile)
+  uri := lintTestFileURI(t, link)
   want := "let legacy = 1;\nJSON.stringify(legacy);\nexport {};\n"
   assertLSPFixAllOnBothPathsForTest(t, root, uri, source, want)
   assertFileText(t, realFile, source)
-  assertFileText(t, linkFile, source)
+  assertFileText(t, link, source)
 }

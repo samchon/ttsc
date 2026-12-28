@@ -158,17 +158,14 @@ func TestFormatPolicySelectsRulesAndFiles(t *testing.T) {
         if got := formatInMemory(t, formatter, path, source).text; got != f.format {
           t.Errorf("%s: format gave %q, want %q", f.name, got, f.format)
         }
-        fixed := source
-        for range maxFixPasses {
+        fixed, settled := source, false
+        for pass := 0; pass < maxFixPasses && !settled; pass++ {
           findings := fixer.Run([]*shimast.SourceFile{parseSourceText(t, path, fixed)}, nil)
           next, applied := applyFindingFixesToText(fixed, findings)
-          if applied == 0 {
-            break
-          }
-          fixed = next
+          fixed, settled = next, applied == 0
         }
-        if fixed != f.fix {
-          t.Errorf("%s: fix gave %q, want %q", f.name, fixed, f.fix)
+        if fixed != f.fix || !settled {
+          t.Errorf("%s: fix gave %q (settled=%t), want %q", f.name, fixed, settled, f.fix)
         }
       }
     })

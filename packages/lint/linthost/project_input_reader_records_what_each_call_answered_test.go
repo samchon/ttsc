@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Each call runs on real paths, and its record is what the check publishes.
 // @evidence contracts/testing.md#independent-expectations The authored tree fixes every kind and physical path. The entry digests are computed here from the published encoding.
 // @evidence contracts/testing.md#distinguishing-cases A link differs from its target, a missing path from a failed answer, and an entry that changed from one that stayed.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls. The directory link is a junction on Windows. The rows with a file link are left out where the system does not permit one.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls. The directory link is a junction on Windows. A system that refuses a file link fails the case.
 func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
   // The physical spelling of a temporary directory can differ from its name.
   named := t.TempDir()
@@ -39,11 +39,7 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
   }
   writeFile(t, at("directory/inner"), "text")
   linkWorkspaceDirectory(t, at("alias"), at("directory"))
-  linked := true
-  if err := os.Symlink(at("file"), at("link")); err != nil {
-    t.Logf("file links are not permitted here: %v", err)
-    linked = false
-  }
+  linkFile(t, at("file"), at("link"))
   calls := map[string]func(*projectInputReader, string) error{
     "Stat":         func(r *projectInputReader, name string) error { _, err := r.Stat(name); return err },
     "Lstat":        func(r *projectInputReader, name string) error { _, err := r.Lstat(name); return err },
@@ -82,9 +78,6 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
     {call: "Readlink", name: "directory", physical: "directory", entry: "directory\x00"},
     {call: "Readlink", name: "link", physical: "file", entry: "symlink\x00" + at("file")},
   } {
-    if row.name == "link" && !linked {
-      continue
-    }
     label := row.call + " of a " + row.name
     reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
     resolve, resolved := reader.physicalPath, 0

@@ -25,7 +25,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification A resident state answers real requests over a native link that moves between two directories.
 // @evidence contracts/testing.md#independent-expectations pnpm's package rules decide who owns each target, and only the consumer's config enables the rule.
 // @evidence contracts/testing.md#distinguishing-cases A named directory link, an unnamed one and a named file link each move the source without a new Program.
-// @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace with a supplied package list; the file link is left out where the system does not permit one.
+// @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace with a supplied package list. A system that refuses a file link fails the case.
 func TestCheckServeFollowsAMovedSourceLink(t *testing.T) {
   runBesideOthers(t)
   root := realProjectPath(t.TempDir())
@@ -81,9 +81,6 @@ func TestCheckServeFollowsAMovedSourceLink(t *testing.T) {
   if err := os.Remove(source); err != nil {
     t.Fatal(err)
   }
-  if err := os.Symlink(filepath.Join(plain, "src", "index.ts"), source); err != nil {
-    t.Logf("file links are not permitted here: %v", err)
-    return
-  }
+  linkFile(t, filepath.Join(plain, "src", "index.ts"), source)
   check("a source that became a link", serveCheckRequest{Changed: []string{filepath.Join(link, "src", "index.ts")}, Complete: true}, 1)
 }

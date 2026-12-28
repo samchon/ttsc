@@ -27,3 +27,13 @@ func linkDirectory(t *testing.T, target, link string) {
     t.Fatalf("link %s to %s: %v", link, target, err)
   }
 }
+
+// linkFile makes link name the file target. Nothing stands in for a symbolic
+// link to a file, so an account that may not create one fails the case instead
+// of leaving it out.
+func linkFile(t *testing.T, target, link string) {
+  t.Helper()
+  if err := os.Symlink(target, link); err != nil {
+    t.Fatal(err)
+  }
+}

@@ -20,7 +20,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The borrowed path index answers a temporary file before and after it becomes a link.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses the link target; the expected path is that target.
 // @evidence contracts/testing.md#distinguishing-cases An incomplete report, a non-source name and a source in an unknown directory each hide the file in a different way.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the case is left out where the system does not permit a file link.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls over a temporary tree. A system that refuses a file link fails the case.
 func TestCheckLoadedProgramFollowsALinkedSource(t *testing.T) {
   runBesideOthers(t)
   root := realProjectPath(t.TempDir())
@@ -49,10 +49,7 @@ func TestCheckLoadedProgramFollowsALinkedSource(t *testing.T) {
   if err := os.Remove(file); err != nil {
     t.Fatal(err)
   }
-  if err := os.Symlink(target, file); err != nil {
-    t.Logf("file links are not permitted here: %v", err)
-    return
-  }
+  linkFile(t, target, file)
   // The incomplete report names nothing, so no file can be forgotten by name.
   state.physicalPaths = index
   state.followPhysicalPaths(false, nil)
@@ -68,9 +65,7 @@ func TestCheckLoadedProgramFollowsALinkedSource(t *testing.T) {
   if err := os.Remove(file); err != nil {
     t.Fatal(err)
   }
-  if err := os.Symlink(target, file); err != nil {
-    t.Fatal(err)
-  }
+  linkFile(t, target, file)
   state.physicalPaths = index
   if got := state.followPhysicalPaths(true, []string{filepath.Join(root, "notes.md"), file}); got != index {
     t.Fatal("a non-source name dropped the directory answers")
