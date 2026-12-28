@@ -26,18 +26,7 @@ func TestUnicornNumberLiteralCaseFixIsIdempotent(t *testing.T) {
     {"const n = 0B1010;\n", "const n = 0b1010;\n"},
     {"const n = 0xffn;\n", "const n = 0xFFn;\n"},
   } {
-    fixed, applied := runFixSnapshot(t, unicornNumberLiteralCaseRuleName, pair.source)
-    if applied == 0 || fixed != pair.expected {
-      t.Fatalf("fix of %q applied %d edits and gave %q, want %q", pair.source, applied, fixed, pair.expected)
-    }
-    _, _, findings := runRuleFindingsSnapshot(
-      t,
-      unicornNumberLiteralCaseRuleName,
-      fixed,
-      nil,
-    )
-    if len(findings) != 0 {
-      t.Fatalf("fixed source %q still reports %d findings: %+v", fixed, len(findings), findings)
-    }
+    assertFixSnapshot(t, unicornNumberLiteralCaseRuleName, pair.source, pair.expected)
+    assertRuleSkipsSource(t, unicornNumberLiteralCaseRuleName, pair.expected)
   }
 }

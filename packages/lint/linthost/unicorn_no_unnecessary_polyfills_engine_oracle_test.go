@@ -4,6 +4,7 @@ import (
   "encoding/json"
   "os"
   "path/filepath"
+  "slices"
   "testing"
   "time"
 )
@@ -29,13 +30,8 @@ func readPolyfillOracle(t *testing.T, name string, out interface{}) {
 
 func assertPolyfillStringSlice(t *testing.T, label string, got, want []string) {
   t.Helper()
-  if len(got) != len(want) {
-    t.Fatalf("%s: length mismatch: want %d, got %d\nwant %v\ngot  %v", label, len(want), len(got), want, got)
-  }
-  for i := range want {
-    if got[i] != want[i] {
-      t.Fatalf("%s[%d]: want %q, got %q\nwant %v\ngot  %v", label, i, want[i], got[i], want, got)
-    }
+  if !slices.Equal(got, want) {
+    t.Errorf("%s:\nwant %v\ngot  %v", label, want, got)
   }
 }
 
@@ -79,12 +75,13 @@ func TestUnicornNoUnnecessaryPolyfillsBrowserslistQueryOracle(t *testing.T) {
     got, err := browserslistResolve(queries, true, opts)
     if testCase.Error {
       if err == nil {
-        t.Fatalf("case %d query=%s: want resolve error, got %v", index, testCase.Query, got)
+        t.Errorf("case %d query=%s: want resolve error, got %v", index, testCase.Query, got)
       }
       continue
     }
     if err != nil {
-      t.Fatalf("case %d query=%s: resolve error: %v", index, testCase.Query, err)
+      t.Errorf("case %d query=%s: resolve error: %v", index, testCase.Query, err)
+      continue
     }
     assertPolyfillStringSlice(t, "query "+string(testCase.Query), got, testCase.Expected)
   }

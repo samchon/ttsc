@@ -59,10 +59,7 @@ func TestUnicornExplicitLengthCheckAgreesWithUpstream(t *testing.T) {
   }
   assertSuggestionSnapshot(t, rule, "f(a.length && b());", "Replace `.length` with `.length > 0`.", "f(a.length > 0 && b());")
   assertSuggestionSnapshot(t, rule, "f(!/* c */a.length);", "Replace `.length` with `.length === 0`.", "f(a.length === 0);")
-  assertNoFixSnapshot(t, rule, "if (!a.length > 0) {}")
-  if _, _, findings := runRuleFindingsSnapshot(t, rule, "if (!a.length > 0) {}", nil); len(findings[0].Suggestions) != 0 {
-    t.Errorf("a compared negation gets the suggestions %+v, want none", findings[0].Suggestions)
-  }
+  assertReportOnlySnapshot(t, rule, "if (!a.length > 0) {}")
 
   for _, options := range []string{`"not-equal"`, `{"non-zero":"equal"}`, `{"non-zero":null}`, `{"nonZero":"not-equal"}`} {
     if _, err := newRuleSnapshotEngine(rule, json.RawMessage(options)); err == nil {
