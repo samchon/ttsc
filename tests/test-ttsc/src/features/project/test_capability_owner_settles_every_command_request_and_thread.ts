@@ -23,7 +23,46 @@ const ANSWERING = `
         : kind === "current"
           ? true
           : undefined;
+    parentPort.postMessage({ id: -id, kind: "reply", value: "of another" });
     parentPort.postMessage({ id, kind: "reply", value });
+  });
+`;
+
+/**
+ * A thread that asks for a command once its request is withdrawn, tells what it
+ * received for it and then fails its own cleanup.
+ */
+const LATE = `
+  const v8 = require("node:v8");
+  const {
+    MessageChannel,
+    parentPort,
+    receiveMessageOnPort,
+  } = require("node:worker_threads");
+  parentPort.on("message", ({ kind, id, cancel, options }) => {
+    if (kind === "close") return parentPort.close();
+    Atomics.wait(new Int32Array(cancel), 0, 0);
+    const done = new SharedArrayBuffer(4);
+    const { port1, port2 } = new MessageChannel();
+    const command = { args: [], boundary: "", command: "tool", done, id };
+    parentPort.postMessage(
+      options.capability === "portless"
+        ? { ...command, kind: "command", options: {} }
+        : { ...command, kind: "command", options: {}, port: port2 },
+      options.capability === "portless" ? [] : [port2],
+    );
+    Atomics.wait(new Int32Array(done), 0, 0);
+    const received = receiveMessageOnPort(port1);
+    port1.close();
+    parentPort.postMessage({
+      id: -id,
+      told: received === undefined ? null : v8.deserialize(received.message),
+    });
+    parentPort.postMessage({
+      id,
+      kind: "reply",
+      thrown: { message: "cleanup", name: "Error" },
+    });
   });
 `;
 
@@ -47,10 +86,11 @@ const failing = (statement: string): string =>
  * 3. Cancel a request whose answer is already on its way, and send one that cannot
  *    be sent.
  * 4. Lose the thread to an error and to an exit.
+ * 5. Refuse the thread its discard, its close and a command that comes too late.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner runs with its real queue, signals and thread events; the case reads its promises and what reached the command and the thread.
  * @evidence contracts/testing.md#independent-expectations Every reason, failure and exit code is authored here and has to come back as the same object or text.
- * @evidence contracts/testing.md#distinguishing-cases A result, a failure, both times of a cancellation and an unknown end; an open, a closing and a closed owner; an answered, a withdrawn and an unsendable request; a thrown error against an exit.
+ * @evidence contracts/testing.md#distinguishing-cases A result, a failure, both times of a cancellation and an unknown end; an open, a closing and a closed owner; an answered, a withdrawn, a never sent and an unsendable request; a thrown error against an exit; a late command of a closed owner against one of an owner that lost a command.
  * @evidence contracts/testing.md#execution-ownership A unit whose commands are functions and whose thread is a few lines; the real thread belongs to `test_capability_worker_keeps_each_request_with_its_own_environment`.
  */
 export async function test_capability_owner_settles_every_command_request_and_thread(): Promise<void> {
@@ -173,6 +213,11 @@ export async function test_capability_owner_settles_every_command_request_and_th
   });
   const first = await asked.resolve(options);
   assert.equal(await first.isCurrent(), true);
+  await assert.rejects(
+    asked.resolve(options, { signal: AbortSignal.abort(reason) }),
+    (e) => e === reason,
+    "the thread never hears of it",
+  );
   const racing = new AbortController();
   // The microtask runs once the request is sent, before any answer arrives.
   withdraw = () => queueMicrotask(() => racing.abort(reason));
@@ -238,4 +283,97 @@ export async function test_capability_owner_settles_every_command_request_and_th
       });
     });
   ledger.throwIfFailed("a lost thread left a request or its cause behind");
+
+  // 5. A thread the owner cannot tell, and a command nobody may start.
+  const refusing = (kind: string, env: Edge["env"] = () => ({})) =>
+    create({
+      env,
+      start: () => {
+        const thread = answering();
+        const post = thread.postMessage.bind(thread);
+        thread.postMessage = (message: { kind: string }) => {
+          if (message.kind === kind) throw unsent;
+          post(message);
+        };
+        return thread;
+      },
+    });
+  const failures = async (
+    operation: Promise<unknown>,
+  ): Promise<readonly unknown[]> => {
+    const [settled] = await Promise.allSettled([operation]);
+    return settled.status === "fulfilled"
+      ? []
+      : (settled.reason as AggregateError).errors;
+  };
+  const undiscarded = new AbortController();
+  const keeping = refusing("discard", () => {
+    queueMicrotask(() => undiscarded.abort(reason));
+    return {};
+  });
+  assert.deepEqual(
+    await failures(keeping.resolve(options, { signal: undiscarded.signal })),
+    [reason, unsent],
+  );
+  assert.deepEqual(await failures(keeping.close()), [unsent]);
+  const unclosed = refusing("close");
+  await unclosed.resolve(options);
+  const [untold] = await failures(unclosed.close());
+  assert.equal(untold, unsent, "the thread is ended all the same");
+
+  for (const [capability, explicit, told, kept] of [
+    ["closed", true, /closed before command admission/, []],
+    ["lost", false, /capability resolver is closed/, []],
+    ["portless", true, undefined, ["TypeError"]],
+  ] as const) {
+    let sent = (): void => undefined;
+    const active = new Promise<void>((resolve) => (sent = resolve));
+    const answers: { retirement: string; thrown: Error }[] = [];
+    const owner = create({
+      env: () => {
+        sent();
+        return {};
+      },
+      execute: async (_command, _args, _options, _signal, observe) => {
+        observe!("unknown");
+        return output;
+      },
+      start: () => {
+        const thread = new Worker(LATE, { eval: true });
+        thread.on("message", ({ told }) => {
+          if (told) answers.push(told);
+        });
+        return thread;
+      },
+    });
+    const caller = new AbortController();
+    const request = failures(
+      owner.resolve({ capability }, { signal: caller.signal }),
+    );
+    await active;
+    let closing: Promise<readonly unknown[]> | undefined;
+    if (explicit) closing = failures(owner.close());
+    else {
+      await run(owner);
+      caller.abort(reason);
+    }
+    const [withdrawn, cleanup] = await request;
+    if (explicit) assert.equal((withdrawn as Error).name, "AbortError");
+    else assert.equal(withdrawn, reason);
+    assert.equal((cleanup as Error).message, "cleanup");
+    assert.deepEqual(
+      (await (closing ?? failures(owner.close()))).map(
+        (failure) => (failure as Error).name,
+      ),
+      kept,
+    );
+    if (told === undefined) assert.deepEqual(answers, []);
+    else {
+      assert.deepEqual(
+        answers.map(({ retirement }) => retirement),
+        ["not-started"],
+      );
+      assert.match(answers[0]!.thrown.message, told);
+    }
+  }
 }

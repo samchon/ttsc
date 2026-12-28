@@ -25,14 +25,13 @@ import { receiveCapabilityFailure } from "./internal/receiveCapabilityFailure";
  * @evidence contracts/common.md#meaningful-documentation Native prose explains proof lifetime, cancellation cleanup and the independent native process owner.
  * @evidence contracts/portability.md#os-neutral-implementation The worker requires the SDK's CommonJS source or emitted entry through a supported module URL while Node retains inherited execution options and preload hooks; cloned environments and platform helper resolution remain native inputs.
  * @evidence contracts/performance.md#efficient-algorithms One worker serves serialized requests and retains original proof closures; command output serialization scales with returned bytes and request admission grows with submitted demand.
- * @evidence contracts/performance.md#reuse-equivalent-work Worker reuse retains validated SDK caches but every resolve and currentness request still calls its original authority; proof handles never transfer freshness between generations.
+ * @evidence contracts/performance.md#reuse-equivalent-work Worker reuse retains validated SDK caches but every resolve and currentness request still calls its original authority; a proof handle names one answer of the only worker.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Explicit release drops proof handles. Close aborts admitted work, joins command supervisors and waits for worker exit. Each reply port closes after publication.
  */
 export class CapabilityPluginResolver {
   private worker: Worker | undefined;
   private queue: Promise<void> = Promise.resolve();
   private nextId = 0;
-  private generation = 0;
   private closed = false;
   private closing: Promise<void> | undefined;
   private readonly controllers = new Set<AbortController>();
@@ -54,13 +53,13 @@ export class CapabilityPluginResolver {
   /**
    * Resolve through the SDK owner, retaining this exact answer's opaque proof.
    *
-   * @evidence contracts/common.md#principled-implementation The original resolver creates the answer and closure; worker-generation-qualified handles prevent a restarted worker from reinterpreting an earlier proof number.
+   * @evidence contracts/common.md#principled-implementation The original resolver creates the answer and closure; an owner that loses its worker closes, so no other worker can reinterpret a proof number.
    * @evidence contracts/common.md#clear-and-simple-design Returned currentness and release callbacks retain one answer while the owner serializes all worker operations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Discovery and currentness execute the existing authority instead of substituting an inventory or inferring freshness from a cache path.
    * @evidence contracts/common.md#meaningful-documentation The method describes retained opaque ownership; member types distinguish asynchronous proof queries and release.
    * @evidence contracts/portability.md#os-neutral-implementation Cloned options and environment reach the packaged Node worker; native commands use the separate platform supervisor.
    * @evidence contracts/performance.md#efficient-algorithms Resolution cost remains with the original resolver; the RPC copies returned plugin metadata and retains one closure per unreleased answer.
-   * @evidence contracts/performance.md#reuse-equivalent-work Every currentness query calls the original closure in its original worker generation; release or worker loss makes that proof unusable.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every currentness query calls the original closure in its original worker; release or worker loss makes that proof unusable.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Explicit release removes the worker proof, while close clears all remaining proofs after cancelling and joining admitted work.
    */
   public async resolve(
@@ -72,7 +71,6 @@ export class CapabilityPluginResolver {
       request.signal,
     )) as {
       handle: number;
-      generation: number;
       status: "resolved" | "unavailable";
       plugins: ITtscCapabilityPlugin[];
     };
@@ -87,22 +85,14 @@ export class CapabilityPluginResolver {
         released || this.closed
           ? false
           : ((await this.request(
-              {
-                kind: "current",
-                handle: value.handle,
-                generation: value.generation,
-              },
+              { kind: "current", handle: value.handle },
               signal,
             )) as boolean),
       release: async () => {
         if (released) return;
         released = true;
         if (!this.closed)
-          await this.request({
-            kind: "release",
-            handle: value.handle,
-            generation: value.generation,
-          });
+          await this.request({ kind: "release", handle: value.handle });
       },
     };
   }
@@ -209,9 +199,7 @@ export class CapabilityPluginResolver {
     const abort = () => controller.abort(signal?.reason);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
-    const operation = this.queue
-      .catch(() => undefined)
-      .then(() => this.call(body, controller.signal));
+    const operation = this.queue.then(() => this.call(body, controller.signal));
     this.queue = operation.then(
       () => undefined,
       () => undefined,
@@ -228,13 +216,7 @@ export class CapabilityPluginResolver {
   ): Promise<unknown> {
     signal.throwIfAborted();
     if (this.closed) throw new Error("ttsc: capability resolver is closed");
-    if (
-      body.generation !== undefined &&
-      (this.worker === undefined || body.generation !== this.generation)
-    )
-      return body.kind === "current" ? false : undefined;
     const worker = this.worker ?? this.createWorker();
-    const generation = this.generation;
     const id = ++this.nextId;
     const cancel = new SharedArrayBuffer(4);
     const taskToken = randomUUID();
@@ -246,7 +228,6 @@ export class CapabilityPluginResolver {
       Atomics.notify(new Int32Array(cancel), 0);
     };
     signal.addEventListener("abort", stop, { once: true });
-    if (signal.aborted) stop();
     worker.ref();
     try {
       return await new Promise<unknown>((resolve, reject) => {
@@ -258,7 +239,6 @@ export class CapabilityPluginResolver {
         const failed = (error: Error) => {
           nativeController.abort(error);
           clear();
-          if (this.worker === worker) this.worker = undefined;
           reject(error);
         };
         const exited = (code: number) =>
@@ -393,12 +373,7 @@ export class CapabilityPluginResolver {
               }
             }
             reject(signal.reason);
-          } else
-            resolve(
-              body.kind === "resolve"
-                ? { ...(reply.value as object), generation }
-                : reply.value,
-            );
+          } else resolve(reply.value);
         };
         worker.on("message", message);
         worker.once("error", failed);
@@ -451,7 +426,6 @@ export class CapabilityPluginResolver {
     );
     this.exits.set(worker, exited);
     worker.unref();
-    ++this.generation;
     this.worker = worker;
     return worker;
   }
@@ -481,7 +455,7 @@ export namespace CapabilityPluginResolver {
   /**
    * The original lookup's data and asynchronous proof lifetime.
    *
-   * @evidence contracts/common.md#principled-implementation The proof callbacks refer to this exact lookup and its worker generation rather than a reconstructed cache witness.
+   * @evidence contracts/common.md#principled-implementation The proof callbacks refer to this exact lookup and its worker rather than a reconstructed cache witness.
    * @evidence contracts/common.md#clear-and-simple-design Status and plugin data are separate from asynchronous currentness and terminal release.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The type promises an opaque query, not an inferred freshness flag or bypass of resolver authority.
    * @evidence contracts/common.md#meaningful-documentation Member prose identifies answer data, optional cancellation and explicit proof retirement.
@@ -498,7 +472,7 @@ export namespace CapabilityPluginResolver {
     /**
      * Query the retained proof, optionally withdrawing payload admission.
      *
-     * @evidence contracts/common.md#principled-implementation This callback refers to the original lookup and worker generation, so only its original authority can establish currentness.
+     * @evidence contracts/common.md#principled-implementation This callback refers to the original lookup and its worker, so only its original authority can establish currentness.
      * @evidence contracts/common.md#clear-and-simple-design An optional signal controls one asynchronous proof query and the boolean conveys only its acceptance.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts The contract does not allow rebuilding a partial inventory or treating an unavailable answer as a reusable result.
      * @evidence contracts/common.md#meaningful-documentation Native prose explains retained proof identity and cancellation without claiming that the type performs the query.
@@ -511,12 +485,12 @@ export namespace CapabilityPluginResolver {
       signal?: AbortSignal;
     }) => Promise<boolean>;
     /**
-     * Retire this proof without affecting a later worker generation.
+     * Retire this proof without affecting another one.
      *
-     * @evidence contracts/common.md#principled-implementation Release is bound to this answer's generation-qualified handle and cannot retire a later answer with a repeated numeric handle.
+     * @evidence contracts/common.md#principled-implementation Release is bound to this answer's handle, which its worker gives out once.
      * @evidence contracts/common.md#clear-and-simple-design One asynchronous terminal callback withdraws this answer's reusable proof.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts The callback describes real proof retirement rather than changing its currentness flag while retaining its closure indefinitely.
-     * @evidence contracts/common.md#meaningful-documentation Native prose identifies which proof is retired and excludes later generations.
+     * @evidence contracts/common.md#meaningful-documentation Native prose identifies which proof is retired.
      * @evidenceExclude contracts/portability.md#os-neutral-implementation This callable type selects no platform primitive; the owner implements its worker communication.
      * @evidenceExclude contracts/performance.md#efficient-algorithms The field declares a callback and performs no processing.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work Release is terminal proof ownership, not a computation-sharing operation.
