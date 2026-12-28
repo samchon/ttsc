@@ -70,10 +70,13 @@ func TestUnicornNoUnnecessaryPolyfillsBrowserslistQueryOracle(t *testing.T) {
   if len(fixture.Cases) == 0 {
     t.Fatal("browserslist-cases.json has no cases")
   }
-  now := func() time.Time { return time.UnixMilli(fixture.FrozenNowMs) }
+  opts := browserslistOpts{
+    now:   func() time.Time { return time.UnixMilli(fixture.FrozenNowMs) },
+    files: newBrowserslistFiles(ruleInputs{}, t.TempDir()),
+  }
   for index, testCase := range fixture.Cases {
     queries := decodePolyfillQueries(t, testCase.Query)
-    got, err := browserslistResolve(queries, true, browserslistOpts{now: now})
+    got, err := browserslistResolve(queries, true, opts)
     if testCase.Error {
       if err == nil {
         t.Fatalf("case %d query=%s: want resolve error, got %v", index, testCase.Query, got)
@@ -94,7 +97,7 @@ func TestUnicornNoUnnecessaryPolyfillsBrowserslistQueryOracle(t *testing.T) {
   }
   assertPolyfillStringSlice(t, "the last major", browserslistGetMajorVersions([]string{"1", "2", "2.5"}, 1), []string{"2", "2.5"})
   for _, query := range []string{"last 0 major versions", "last 0 chrome major versions", "last 0 node major versions", "last 0 electron major versions"} {
-    if got, err := browserslistResolve([]string{query}, true, browserslistOpts{now: now}); err != nil || len(got) == 0 {
+    if got, err := browserslistResolve([]string{query}, true, opts); err != nil || len(got) == 0 {
       t.Errorf("%s resolves to %v, %v", query, got, err)
     }
   }

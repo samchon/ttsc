@@ -210,5 +210,22 @@
       "/\\u+041/ becomes /A/, <nil>, want /u+041/",
       "/a{99999999999999999999}[0-9]/ becomes /a{9{20}}\\d/, want a refusal"
     ]
+  },
+  {
+    "issue": 3768,
+    "tests": [
+      "packages/lint/linthost/browserslist_queries_answer_like_upstream_test.go",
+      "packages/lint/linthost/browserslist_configurations_keep_the_shape_of_upstream_test.go",
+      "packages/lint/linthost/browserslist_statistics_keep_the_shape_of_upstream_test.go",
+      "packages/lint/linthost/core_js_targets_read_every_value_like_upstream_test.go"
+    ],
+    "failures": [
+      "\"last 99999999999999999999 android versions\" resolves to",
+      "\"last 2\\u00a0ie\\u3000versions\" resolves to",
+      "a list with null gives",
+      "a manifest that goes on gives",
+      "beside null a query resolves to",
+      "{\"node\":\"99999999999999999999\"} lacks Array#toSorted"
+    ]
   }
 ]
