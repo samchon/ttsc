@@ -27,6 +27,7 @@ func TestBoundariesRulesTellTheElementsOfOnePatternApart(t *testing.T) {
     "src/features/cart/index.ts", "src/features/cart/internal/own.ts",
     "src/features/user/index.ts", "src/features/user/view.ts", "src/features/user/internal/secret.ts", "src/features/user/parts/index.ts",
     "packages/one/src/domain/model.ts", "packages/two/src/domain/index.ts", "packages/two/src/domain/model.ts",
+    "packages/two/main.ts", "src/x/b.gen.ts", "src/y/c.gen.ts",
   } {
     files[path] = "export {};"
   }
@@ -37,6 +38,8 @@ func TestBoundariesRulesTellTheElementsOfOnePatternApart(t *testing.T) {
     domain  = `"elements":[{"type":"domain","pattern":"src/domain/**","entry":"index.ts","private":"model.ts"}]`
     twins   = `"elements":[{"type":"a","pattern":"src/a.ts"},{"type":"b","pattern":"src/b.ts"}]`
     whole   = `"elements":[{"type":"app","pattern":"src/**/*.ts"}]`
+    root    = `"elements":[{"type":"main","pattern":"main.ts"}]`
+    made    = `"elements":[{"type":"made","pattern":"**/*.gen.ts"}]`
     shallow = `"elements":[{"type":"app","pattern":"src/*.ts"}]`
 
     toFeatures = `import "./internal/own"; import "../user"; import "../user/view"; import "../user/internal/secret";`
@@ -73,12 +76,26 @@ func TestBoundariesRulesTellTheElementsOfOnePatternApart(t *testing.T) {
     {"no-unknown", "src/a.ts", `import "./b"; import "./deep/er/c";`, `{` + whole + `}`, nil},
     {"no-unknown", "src/a.ts", `import "./b"; import "./deep/er/c";`, `{` + shallow + `}`, []string{`"./deep/er/c"`}},
 
+    // A pattern without a folder declares one element per folder of its files.
+    {"element-types", "packages/one/main.ts", `import "./main"; import "../two/main";`, `{` + root + `,"default":"disallow"}`, []string{`"../two/main"`}},
+    {"element-types", "src/x/a.gen.ts", `import "./b.gen"; import "../y/c.gen";`, `{` + made + `,"default":"disallow"}`, []string{`"../y/c.gen"`}},
+
+    // A relative import that names no file is the compiler's to report.
+    {"element-types", inFeature, `import "../lost";`, `{` + feature + `,"default":"disallow"}`, nil},
+    {"entry-point", inFeature, `import "../lost";`, `{` + feature + `}`, nil},
+    {"no-private", inFeature, `import "../lost";`, `{` + feature + `}`, nil},
+    {"no-unknown", inFeature, `import "../../lost";`, `{` + feature + `}`, nil},
+    {"dependencies", inFeature, `import "../user"; import "../../b"; import "../../lost";`, `{` + feature + `,"default":"allow","checkUnknownLocals":true,"policies":[{"disallow":{"to":{"unknown":true}}}]}`, []string{`"../../b"`, `"../../lost"`}},
+
     {"external", "src/a.ts", outside, `{"allow":["react","@a/b"]}`, []string{`"left"`}},
     {"external", "src/a.ts", outside, `{"disallow":["~/*","#a"]}`, []string{`"#a"`, `"~/a"`}},
 
     {"dependencies", inFeature, `import "../user";`, `{` + feature + `,"default":"allow","policies":[{"from":{"source":"src/features/cart/*.ts"},"disallow":"feature"}]}`, []string{`"../user"`}},
     {"dependencies", inFeature, `import "../user";`, `{` + feature + `,"default":"allow","policies":[{"from":{"source":"src/features/user/*.ts"},"disallow":"feature"}]}`, nil},
     {"dependencies", inFeature, `import "../user";`, `{` + feature + `,"default":"allow","policies":[{"from":"feature","disallow":{"source":"user"}}]}`, nil},
+    {"dependencies", inFeature, `import "../user"; import "../user/view";`, `{` + feature + `,"default":"allow","policies":[{"from":["app",{"type":"feature"}],"dependency":[{"source":"../user"}],"disallow":["app",{"type":"feature"}]}]}`, []string{`"../user"`}},
+    {"dependencies", inFeature, `import type {} from "../user"; import "../user/view";`, `{` + feature + `,"default":"allow","policies":[{"disallow":{"from":"feature","dependency":{"kind":"value"}}}]}`, []string{`"../user/view"`}},
+    {"dependencies", inFeature, `type A = import(string); import N = A.B; import("../user");`, `{` + feature + `}`, []string{`"../user"`}},
   } {
     var got []string
     for _, finding := range runBoundaryRule(t, "boundaries/"+row.rule, row.path, row.source, row.options, files) {

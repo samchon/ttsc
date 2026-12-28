@@ -13,9 +13,10 @@ import type {
  * visibility between configured source-path _elements_ (layers, features, apps
  * in a monorepo).
  *
- * Local-element rules classify resolved relative source paths. The unified
- * dependencies rule also uses checker resolution for aliases; external-package
- * restrictions match package/specifier text without local-file classification.
+ * Every rule judges the file that an import names, whether the specifier is
+ * relative or a path alias. An alias is followed to a file that has an import
+ * or an export. An import that resolves outside `node_modules` is local, and
+ * `boundaries/external` checks the others by their specifier.
  *
  * @reference https://github.com/javierbrea/eslint-plugin-boundaries
  *
@@ -34,8 +35,8 @@ export interface ITtscLintBoundariesRules {
    * that fall outside the allow-list are reported.
    *
    * An import within one element is not a dependency between elements and is
-   * never checked, and neither is a file of no element. Only relative
-   * specifiers of `import` and `export ... from` declarations are checked.
+   * never checked, and neither is a file of no element. Only `import` and
+   * `export ... from` declarations are checked.
    *
    * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/element-types.md
    */
@@ -46,8 +47,7 @@ export interface ITtscLintBoundariesRules {
    * element's configured public entry files (typically `index.ts`), so the
    * public surface of each element is explicit.
    *
-   * Only relative specifiers of `import` and `export ... from` declarations are
-   * checked.
+   * Only `import` and `export ... from` declarations are checked.
    *
    * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/entry-point.md
    */
@@ -57,7 +57,7 @@ export interface ITtscLintBoundariesRules {
    * Restrict external package imports by package or specifier pattern.
    *
    * Useful for forbidding direct imports of an underlying library when a
-   * project-local facade exists.
+   * project-local facade exists. A path alias of a project file is no package.
    *
    * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/external.md
    */
@@ -68,16 +68,14 @@ export interface ITtscLintBoundariesRules {
    * element.
    *
    * Combines with `element-types` to keep implementation details hidden. Only
-   * relative specifiers of `import` and `export ... from` declarations are
-   * checked.
+   * `import` and `export ... from` declarations are checked.
    *
    * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/no-private.md
    */
   "boundaries/no-private"?: TtscLintRuleOptionsSetting<ITtscLintBoundariesNoPrivateRuleOptions>;
 
   /**
-   * Reject relative imports whose resolved source file falls under no
-   * configured element.
+   * Reject imports of a project file that falls under no configured element.
    *
    * Catches stray files that escape the project's boundary map.
    *

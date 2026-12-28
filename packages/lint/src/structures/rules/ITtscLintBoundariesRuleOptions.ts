@@ -123,7 +123,7 @@ export interface ITtscLintBoundariesExternalRuleOptions {
    * Allowed package/specifier patterns. Empty imposes no allowlist restriction.
    *
    * Specifiers that can name no package, such as `#a`, `/a`, `~/a` and `@/a`,
-   * need no entry. Any other path alias does.
+   * need no entry, and neither does a path alias of a project file.
    */
   allow?: string | readonly string[];
 

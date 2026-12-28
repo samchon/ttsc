@@ -233,5 +233,15 @@
       "catch of { then(): void; catch(h: Handler): void }: reported true, want false",
       "catch of { then(done: string): void; catch(h: Handler): void }: reported true, want false"
     ]
+  },
+  {
+    "issue": 3794,
+    "tests": [
+      "packages/lint/linthost/boundaries_rules_follow_a_path_alias_test.go"
+    ],
+    "failures": [
+      "element-types {\"elements\":",
+      "external {\"allow\":\"react\"} reports"
+    ]
   }
 ]
