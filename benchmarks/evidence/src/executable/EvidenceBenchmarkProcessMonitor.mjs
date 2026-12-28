@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 
-const [ownerText, targetText] = process.argv.slice(2);
+import { EvidenceBenchmarkProcessWatch } from "../EvidenceBenchmarkProcessWatch.mjs";
+
+const [ownerText, targetText, ...copies] = process.argv.slice(2);
 const ownerPid = Number(ownerText);
 const targetPid = Number(targetText);
 
@@ -40,14 +43,14 @@ const terminate = () => {
   }
 };
 
+const watch = new EvidenceBenchmarkProcessWatch(copies, {
+  ownerRuns: () => alive(ownerPid),
+  targetRuns: () => alive(targetPid),
+  endTarget: terminate,
+  exists: fs.existsSync,
+  remove: (copy) =>
+    fs.rmSync(copy, { force: true, maxRetries: 10, recursive: true }),
+});
 const interval = setInterval(() => {
-  if (!alive(targetPid)) {
-    clearInterval(interval);
-    process.exit(0);
-  }
-  if (!alive(ownerPid)) {
-    terminate();
-    clearInterval(interval);
-    process.exit(0);
-  }
+  if (watch.check()) clearInterval(interval);
 }, 1_000);

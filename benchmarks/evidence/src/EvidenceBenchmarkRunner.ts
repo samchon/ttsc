@@ -8,6 +8,7 @@ import { EvidenceBenchmarkReviewLedger } from "./EvidenceBenchmarkReviewLedger";
 import { EvidenceBenchmarkRuntime } from "./EvidenceBenchmarkRuntime";
 import { EvidenceBenchmarkSupervision } from "./EvidenceBenchmarkSupervision";
 import type { ITtscEvidenceBenchmarkCheckpointStorage } from "./structures/ITtscEvidenceBenchmarkCheckpointStorage";
+import type { ITtscEvidenceBenchmarkCodexHome } from "./structures/ITtscEvidenceBenchmarkCodexHome";
 import type { ITtscEvidenceBenchmarkExecutable } from "./structures/ITtscEvidenceBenchmarkExecutable";
 import type { ITtscEvidenceBenchmarkGoalRecord } from "./structures/ITtscEvidenceBenchmarkGoalRecord";
 import type { ITtscEvidenceBenchmarkInspection } from "./structures/ITtscEvidenceBenchmarkInspection";
@@ -52,8 +53,38 @@ export namespace EvidenceBenchmarkRunner {
     };
   }
 
+  /**
+   * Runs or resumes one cell until its next terminal boundary.
+   *
+   * Every Codex home that the run prepared is released before the state is
+   * returned or an error is thrown, so no login copy outlives the run.
+   */
   export async function run(
     props: ITtscEvidenceBenchmarkRunProps,
+  ): Promise<ITtscEvidenceBenchmarkRunState> {
+    const homes: ITtscEvidenceBenchmarkCodexHome[] = [];
+    try {
+      return await execute(props, homes);
+    } finally {
+      releaseHomes(homes);
+    }
+  }
+
+  /** Releases every home, then reports the first refusal. */
+  function releaseHomes(homes: ITtscEvidenceBenchmarkCodexHome[]): void {
+    const refusals: unknown[] = [];
+    for (const home of homes)
+      try {
+        home.release();
+      } catch (error) {
+        refusals.push(error);
+      }
+    if (refusals.length !== 0) throw refusals[0];
+  }
+
+  async function execute(
+    props: ITtscEvidenceBenchmarkRunProps,
+    homes: ITtscEvidenceBenchmarkCodexHome[],
   ): Promise<ITtscEvidenceBenchmarkRunState> {
     const state: ITtscEvidenceBenchmarkRunState =
       typia.assert<ITtscEvidenceBenchmarkRunState>(
@@ -314,13 +345,12 @@ export namespace EvidenceBenchmarkRunner {
     // run that already owns a thread keeps the home that thread lives in, since
     // its rollout and Goal state are there and a fresh directory would sever the
     // resume rather than isolate it.
-    const codexHome: string = EvidenceBenchmarkRuntime.prepareCodexHome(
-      props.runRoot,
-      state.sessionId,
-    );
+    const codexHome: ITtscEvidenceBenchmarkCodexHome =
+      EvidenceBenchmarkRuntime.prepareCodexHome(props.runRoot, state.sessionId);
+    homes.push(codexHome);
     const environment: NodeJS.ProcessEnv = {
       ...(props.environment ?? process.env),
-      CODEX_HOME: codexHome,
+      CODEX_HOME: codexHome.path,
     };
     const processIndex: number = state.processes.length;
     const processRecord: ITtscEvidenceBenchmarkProcessRecord = {
@@ -387,7 +417,7 @@ export namespace EvidenceBenchmarkRunner {
     if (child.pid === undefined)
       throw new Error("Codex app-server omitted its process ID.");
     processRecord.processId = child.pid;
-    monitorProcess(process.pid, child.pid, (error) =>
+    monitorProcess(process.pid, child.pid, codexHome.copies, (error) =>
       finish("interrupted", error),
     );
     child.stdout.setEncoding("utf8");
@@ -1551,6 +1581,12 @@ export namespace EvidenceBenchmarkRunner {
       }
     }
     processRecord.elapsedMs = elapsed(started);
+    // The judge below reads the run root, so the login leaves it first.
+    try {
+      codexHome.release();
+    } catch (error) {
+      finish("interrupted", error);
+    }
     if (!(await waitFor(closed, shutdownGraceMs))) {
       child.stdout.destroy();
       child.stderr.destroy();
@@ -1658,16 +1694,22 @@ export namespace EvidenceBenchmarkRunner {
           command: props.command,
           commandPrefixArguments: props.commandPrefixArguments,
         });
-        const streams = await runInspection(executable, request);
+        const home: ITtscEvidenceBenchmarkCodexHome =
+          EvidenceBenchmarkRuntime.prepareJudgeHome();
+        homes.push(home);
+        const finished = await runInspection(executable, request, home);
         record.elapsedMs = elapsed(inspectionStarted);
         const result: EvidenceBenchmarkInspection.IResult =
           EvidenceBenchmarkInspection.complete({
             runRoot,
             request,
-            ...streams,
+            ...finished,
           });
+        // An attempt that decided nothing still spent its tokens.
         record.tokenUsage = result.tokenUsage;
         if (result.threadId !== undefined) record.threadId = result.threadId;
+        home.release();
+        if (result.submitted === undefined) throw new Error(result.failure);
         EvidenceBenchmarkSupervision.apply({
           runRoot,
           workspace: props.cwd,
@@ -1685,19 +1727,23 @@ export namespace EvidenceBenchmarkRunner {
     async function runInspection(
       executable: ITtscEvidenceBenchmarkExecutable,
       request: EvidenceBenchmarkInspection.IRequest,
-    ): Promise<{
-      stdout: string;
-      stderr: string;
-      exitCode: number | null;
-      signal: NodeJS.Signals | null;
-    }> {
+      home: ITtscEvidenceBenchmarkCodexHome,
+    ): Promise<EvidenceBenchmarkInspection.IProcess> {
+      const timeoutMs: number = props.inspectionTimeoutMs ?? 3_600_000;
+      if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
+        throw new Error(
+          "Review inspection timeout must be a positive integer.",
+        );
       const inspector = spawn(
         executable.command,
         executable.composeArguments(request.arguments),
         {
           cwd: request.cwd,
           detached: process.platform !== "win32",
-          env: props.environment ?? process.env,
+          env: {
+            ...(props.environment ?? process.env),
+            CODEX_HOME: home.path,
+          },
           shell: false,
           windowsVerbatimArguments: executable.windowsVerbatimArguments,
           windowsHide: true,
@@ -1708,7 +1754,11 @@ export namespace EvidenceBenchmarkRunner {
       let stderr = "";
       let exitCode: number | null = null;
       let signal: NodeJS.Signals | null = null;
-      let failure: unknown;
+      let failure: string | undefined;
+      if (inspector.pid !== undefined)
+        monitorProcess(process.pid, inspector.pid, home.copies, (error) => {
+          failure ??= error.message;
+        });
       inspector.stdout.setEncoding("utf8");
       inspector.stderr.setEncoding("utf8");
       inspector.stdout.on("data", (text: string) => {
@@ -1722,7 +1772,7 @@ export namespace EvidenceBenchmarkRunner {
         resolveClosed = resolve;
       });
       inspector.once("error", (error) => {
-        failure ??= error;
+        failure ??= error.message;
         resolveClosed();
       });
       inspector.once("close", (code, terminated) => {
@@ -1731,25 +1781,25 @@ export namespace EvidenceBenchmarkRunner {
         resolveClosed();
       });
       inspector.stdin.on("error", (error) => {
-        failure ??= error;
+        failure ??= error.message;
       });
       // The objective travels on standard input rather than as an argument.
       // It quotes a full instruction, and a Windows command shim would have to
       // survive escaping every byte of it on the way through `cmd.exe`.
       inspector.stdin.end(request.prompt, "utf8");
-      const timeoutMs: number = props.inspectionTimeoutMs ?? 3_600_000;
-      if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
-        throw new Error(
-          "Review inspection timeout must be a positive integer.",
-        );
       if (!(await waitFor(closed, timeoutMs))) {
+        failure = `Review inspection exceeded ${timeoutMs} ms.`;
         if (inspector.pid !== undefined)
           await terminateProcessTree(inspector.pid);
         await waitFor(closed, 5_000);
-        throw new Error(`Review inspection exceeded ${timeoutMs} ms.`);
       }
-      if (failure !== undefined) throw failure;
-      return { stdout, stderr, exitCode, signal };
+      return {
+        stdout,
+        stderr,
+        exitCode,
+        signal,
+        ...(failure === undefined ? {} : { failure }),
+      };
     }
 
     return state;
@@ -2422,6 +2472,7 @@ export namespace EvidenceBenchmarkRunner {
   function monitorProcess(
     ownerPid: number,
     targetPid: number,
+    copies: readonly string[],
     onError: (error: Error) => void,
   ): void {
     const monitor = spawn(
@@ -2434,6 +2485,7 @@ export namespace EvidenceBenchmarkRunner {
         ),
         String(ownerPid),
         String(targetPid),
+        ...copies,
       ],
       {
         detached: true,

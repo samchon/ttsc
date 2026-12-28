@@ -56,12 +56,41 @@ export namespace EvidenceBenchmarkInspection {
     stageLogRelativePath: string;
   }
 
-  /** Decision bytes and measured cost of one completed inspection. */
-  export interface IResult {
-    /** Canonical verdict bytes retained and digested by supervision. */
-    submitted: Buffer;
+  /** How the inspecting process ended and what it wrote. */
+  export interface IProcess {
+    /** Complete event stream up to the end of the process. */
+    stdout: string;
 
-    /** Native token counters the inspecting thread reported. */
+    /** Complete diagnostics up to the end of the process. */
+    stderr: string;
+
+    /** Exit code, or null after a signal or a failed start. */
+    exitCode: number | null;
+
+    /** Signal that ended the process, or null. */
+    signal: NodeJS.Signals | null;
+
+    /** Why the runner gave the process up, such as an exceeded time limit. */
+    failure?: string;
+  }
+
+  /** Measured cost of one inspection, with its decision or its failure. */
+  export interface IResult {
+    /**
+     * Canonical verdict bytes retained and digested by supervision.
+     *
+     * Absent when the inspection decided nothing; {@link failure} says why.
+     */
+    submitted?: Buffer;
+
+    /** Why the inspection decided nothing. */
+    failure?: string;
+
+    /**
+     * Native token counters the inspecting thread reported.
+     *
+     * Zero when it reported none, which is always a failure.
+     */
     tokenUsage: ITtscEvidenceBenchmarkTokenUsage;
 
     /** Native thread identifier, when the inspection reported one. */
@@ -143,19 +172,16 @@ export namespace EvidenceBenchmarkInspection {
   }
 
   /**
-   * Retains the inspecting thread's streams and reads its decision and cost.
+   * Retains the inspecting thread's streams and reads its cost and decision.
    *
-   * Both are required. A decision the runner cannot price would put the cost of
-   * judging back where it was before this existed: nowhere.
+   * Both are required for a verdict. A decision the runner cannot price would
+   * put the cost of judging back where it was before this existed: nowhere. The
+   * cost of an attempt that decided nothing is returned with its failure,
+   * because the account paid for it (#3677).
    */
-  export function complete(props: {
-    runRoot: string;
-    request: IRequest;
-    stdout: string;
-    stderr: string;
-    exitCode: number | null;
-    signal: NodeJS.Signals | null;
-  }): IResult {
+  export function complete(
+    props: { runRoot: string; request: IRequest } & IProcess,
+  ): IResult {
     const directory: string = path.join(path.resolve(props.runRoot), DIRECTORY);
     fs.writeFileSync(
       path.join(directory, `${props.request.prefix}.jsonl`),
@@ -167,13 +193,40 @@ export namespace EvidenceBenchmarkInspection {
       props.stderr,
       "utf8",
     );
+    const events: IInspectionEvents = readEvents(props.stdout);
+    const cost: Pick<IResult, "threadId" | "tokenUsage"> = {
+      tokenUsage: events.tokenUsage ?? {
+        totalTokens: 0,
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        cacheWriteInputTokens: 0,
+        outputTokens: 0,
+        reasoningOutputTokens: 0,
+      },
+      ...(events.threadId === undefined ? {} : { threadId: events.threadId }),
+    };
+    try {
+      return { ...cost, submitted: readVerdict(props, events) };
+    } catch (error) {
+      return {
+        ...cost,
+        failure: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  function readVerdict(
+    props: { request: IRequest } & IProcess,
+    events: IInspectionEvents,
+  ): Buffer {
+    if (props.failure !== undefined) throw new Error(props.failure);
     if (props.exitCode !== 0 || props.signal !== null)
       throw new Error(
         `Review inspection exited with code ${String(props.exitCode)} and signal ${String(props.signal)}.`,
       );
-    const events: IInspectionEvents = readEvents(props.stdout);
     if (events.failure !== undefined)
       throw new Error(`Review inspection turn failed: ${events.failure}`);
+    if (events.invalidUsage !== undefined) throw new Error(events.invalidUsage);
     if (events.tokenUsage === undefined)
       throw new Error(
         `Review inspection reported no native token usage: expected a "turn.completed" event carrying "usage"; ${describe(events)}`,
@@ -185,18 +238,14 @@ export namespace EvidenceBenchmarkInspection {
     const decision: IDecision = parseDecision(
       fs.readFileSync(props.request.messageFile, "utf8"),
     );
-    return {
-      submitted: Buffer.from(
-        `${JSON.stringify(
-          { decision: decision.decision, rationale: decision.rationale },
-          null,
-          2,
-        )}\n`,
-        "utf8",
-      ),
-      tokenUsage: events.tokenUsage,
-      ...(events.threadId === undefined ? {} : { threadId: events.threadId }),
-    };
+    return Buffer.from(
+      `${JSON.stringify(
+        { decision: decision.decision, rationale: decision.rationale },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
   }
 
   interface IDecision {
@@ -208,6 +257,8 @@ export namespace EvidenceBenchmarkInspection {
     tokenUsage?: ITtscEvidenceBenchmarkTokenUsage;
     threadId?: string;
     failure?: string;
+    /** Why a usage report could not be read. The others still count. */
+    invalidUsage?: string;
     /** Distinct `type` values observed, in first-seen order. */
     types: string[];
     /** Non-empty lines read. */
@@ -264,14 +315,19 @@ export namespace EvidenceBenchmarkInspection {
       else if (value.type === "turn.failed")
         result.failure = excerpt(JSON.stringify(value.error ?? value));
       else if (value.type === "turn.completed") {
-        const usage: ITtscEvidenceBenchmarkTokenUsage = readUsage(
-          value.usage,
-          text,
-        );
-        result.tokenUsage =
-          result.tokenUsage === undefined
-            ? usage
-            : addUsage(result.tokenUsage, usage);
+        try {
+          const usage: ITtscEvidenceBenchmarkTokenUsage = readUsage(
+            value.usage,
+            text,
+          );
+          result.tokenUsage =
+            result.tokenUsage === undefined
+              ? usage
+              : addUsage(result.tokenUsage, usage);
+        } catch (error) {
+          result.invalidUsage ??=
+            error instanceof Error ? error.message : String(error);
+        }
       } else if (
         value.type !== "turn.started" &&
         value.type !== "item.started" &&
