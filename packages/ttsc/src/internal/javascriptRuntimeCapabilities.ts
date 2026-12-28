@@ -193,7 +193,8 @@ export function javascriptRuntimeCapabilities(
 
 /**
  * Run the probe and read what it printed. A POSIX system that refuses the pipes
- * for want of a low descriptor is asked again with files.
+ * for want of a low descriptor is asked once more, with files that another
+ * process opens.
  */
 function askRuntime(
   runtime: string,
@@ -227,6 +228,7 @@ function askRuntime(
     const { status } = runSynchronously(runtime, args, {
       ...options,
       output: capture,
+      refused: true,
     });
     return { status, stdout: capture.read("stdout", "utf8") as string };
   } finally {

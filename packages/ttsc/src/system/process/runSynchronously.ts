@@ -27,7 +27,8 @@ import { HostProcessStart } from "./HostProcessStart";
  * Darwin refuses a start whose descriptors are numbered at or above its limit,
  * as in a process with many watchers. A command that writes to files is then
  * started once more through a Node process that opens them itself. Pipes have
- * no such way, and their caller can repeat the command with files.
+ * no such way, and their caller can repeat the command with files. A caller that
+ * met the refusal already says so, and the first start is left out.
  *
  * An interrupt ends the command, and then the termination listeners of this
  * process clean up. Inside a task with an owner (`OwnedSynchronousProcess`) the
@@ -45,7 +46,7 @@ import { HostProcessStart } from "./HostProcessStart";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A deadline is an error with its command and limit, because callers read a failed command as an answer. The second start answers only the refusal that it can cure.
  * @evidence contracts/common.md#meaningful-documentation The prose states each kind of output with its use, the second start, the interrupt and the owner.
  * @evidence contracts/portability.md#os-neutral-implementation Arguments reach the program without a shell. The signal of the deadline cannot be ignored, and Windows has no descriptor limit to work around.
- * @evidence contracts/performance.md#efficient-algorithms One start, or three after a refused one. A question adds one atomic exchange, and a host start of another thread waits until it ends.
+ * @evidence contracts/performance.md#efficient-algorithms One start, two more after a refused one, and only those two when the caller knows the refusal. A question adds one atomic exchange, and a host start of another thread waits until it ends.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A command can have effects, so equal arguments share no result.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The lock and the pipes are released when the command ends, fails to start or reaches its deadline. Files belong to the caller. The output of a question is held without a limit.
  */
@@ -73,8 +74,10 @@ export function runSynchronously(
   options: runSynchronously.Options,
   system: runSynchronously.System = {},
 ): SpawnSyncReturns<string | Buffer> {
-  const { deadlineMs, origin, output, ...given } = options;
+  const { deadlineMs, origin, output, refused, ...given } = options;
   const { platform = process.platform, start = spawnSync } = system;
+  const files =
+    typeof output === "object" && platform !== "win32" ? output : undefined;
   const request: OwnedSynchronousProcess.CommandOptions = {
     ...given,
     shell: false,
@@ -90,22 +93,25 @@ export function runSynchronously(
   const run = (): SpawnSyncReturns<string | Buffer> =>
     OwnedSynchronousProcess.launch<string | Buffer>(command, args, request) ??
     start(command, args, request);
-  const trace = E2ETrace.begin(command, args, request, origin);
-  let result = HeldTerminationSignals.whileChildRuns(() =>
-    output === "pipes"
-      ? HostProcessStart.exclusively(HostProcessStart.lock, run)
-      : run(),
-  );
-  E2ETrace.result(trace, result);
-  if (
-    typeof output === "object" &&
-    platform !== "win32" &&
-    isSpawnSyncFdExhaustion(result.error)
-  )
-    result = spawnSyncWithLowDescriptors(command, args, request, {
-      stderr: output.stderrPath,
-      stdout: output.stdoutPath,
-    });
+  const launch = (): SpawnSyncReturns<string | Buffer> => {
+    const trace = E2ETrace.begin(command, args, request, origin);
+    const launched = HeldTerminationSignals.whileChildRuns(() =>
+      output === "pipes"
+        ? HostProcessStart.exclusively(HostProcessStart.lock, run)
+        : run(),
+    );
+    E2ETrace.result(trace, launched);
+    return launched;
+  };
+  const first = files !== undefined && refused === true ? undefined : launch();
+  const result =
+    files !== undefined &&
+    (first === undefined || isSpawnSyncFdExhaustion(first.error))
+      ? spawnSyncWithLowDescriptors(command, args, request, {
+          stderr: files.stderrPath,
+          stdout: files.stdoutPath,
+        })
+      : first!;
   if (deadlineMs !== "none")
     CommandDeadlineError.check(command, deadlineMs, result.error);
   return result;
@@ -146,6 +152,12 @@ export namespace runSynchronously {
 
     /** How a trace names the kind of command. */
     origin: string;
+
+    /**
+     * Whether the system refused this command a moment ago for want of a low
+     * descriptor. It counts only for files, and not on Windows.
+     */
+    refused?: boolean;
 
     /** Text instead of bytes, for `pipes`. */
     encoding?: "utf8";
