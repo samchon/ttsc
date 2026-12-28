@@ -1,7 +1,10 @@
 package linthost
 
 import (
+  "bytes"
   "encoding/json"
+  "fmt"
+  "io"
   "sync"
 )
 
@@ -136,6 +139,23 @@ func (c *ruleOptionsCache[T]) get(raw json.RawMessage) (T, error) {
   c.entries[string(raw)] = ruleOptionsCacheEntry[T]{value: value, err: err}
   c.mu.Unlock()
   return value, err
+}
+
+// decodeStrictJSON decodes the one JSON value of raw into out. It refuses a field
+// that out does not have and a second value.
+func decodeStrictJSON(raw json.RawMessage, out any) error {
+  decoder := json.NewDecoder(bytes.NewReader(raw))
+  decoder.DisallowUnknownFields()
+  if err := decoder.Decode(out); err != nil {
+    return err
+  }
+  if err := decoder.Decode(&struct{}{}); err != io.EOF {
+    if err == nil {
+      return fmt.Errorf("multiple JSON values")
+    }
+    return err
+  }
+  return nil
 }
 
 // decodedRuleOptions is what a Context keeps of its decoded payload. The owner

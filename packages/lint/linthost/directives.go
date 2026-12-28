@@ -14,6 +14,10 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
+// ruleOfBareDirectives is the rule that a directive without a rule list does not
+// suppress, or each such directive would hide the finding about itself.
+const ruleOfBareDirectives = "unicorn/no-abusive-eslint-disable"
+
 // lintDirectiveKind classifies the four comment forms the parser recognizes.
 type lintDirectiveKind int
 
@@ -231,7 +235,7 @@ func (s lintDisableState) matches(rule string) bool {
   if _, ok := s.rules[normalized]; ok {
     return true
   }
-  if !s.all || rule == unicornNoAbusiveEslintDisableRule {
+  if !s.all || rule == ruleOfBareDirectives {
     return false
   }
   _, enabled := s.enabledInAll[normalized]
@@ -240,11 +244,10 @@ func (s lintDisableState) matches(rule string) bool {
 
 // matches reports whether this rule-set covers `rule`. Returns true when the
 // directive targeted all rules or when `rule` (normalized) appears in the
-// named set. The rule against directives that name no rule is suppressed only
-// by its name, or each such directive would hide the finding about itself.
+// named set. Only its name suppresses ruleOfBareDirectives.
 func (r lintDirectiveRules) matches(rule string) bool {
   if r.all {
-    return rule != unicornNoAbusiveEslintDisableRule
+    return rule != ruleOfBareDirectives
   }
   _, ok := r.rules[normalizeBuiltinRuleName(rule)]
   return ok

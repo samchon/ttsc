@@ -14,7 +14,6 @@ import (
   "bytes"
   "encoding/json"
   "fmt"
-  "io"
   "sort"
   "strings"
 
@@ -193,21 +192,6 @@ func decodeNoRestrictedSyntaxString(raw json.RawMessage, out *string) error {
     return fmt.Errorf("expected JSON string")
   }
   return decodeStrictJSON(trimmed, out)
-}
-
-func decodeStrictJSON(raw json.RawMessage, out any) error {
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  decoder.DisallowUnknownFields()
-  if err := decoder.Decode(out); err != nil {
-    return err
-  }
-  if err := decoder.Decode(&struct{}{}); err != io.EOF {
-    if err == nil {
-      return fmt.Errorf("multiple JSON values")
-    }
-    return err
-  }
-  return nil
 }
 
 func init() {
