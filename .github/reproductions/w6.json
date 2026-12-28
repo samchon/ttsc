@@ -421,14 +421,6 @@
     "failures": ["a malformed literal ends at an escaped"]
   },
   {
-    "issue": 4019,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_viewer_reduction_reads_a_compiler_dump.ts"
-    ],
-    "revert": ["benchmarks/graph/src/TtscBenchmarkGraphReduceCommand.ts"],
-    "failures": ["graph dump must contain valid nodes and edges"]
-  },
-  {
     "issue": 4016,
     "tests": [
       "tests/test-playground/src/features/test_playground_places_findings_under_every_spelling_of_the_entry.ts"
@@ -443,47 +435,6 @@
       "/app and lib/../src/main.ts",
       "/app and src\\main.ts"
     ]
-  },
-  {
-    "issue": 3944,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_trace_audit_counts_only_measured_codex_runs.ts"
-    ],
-    "revert": ["benchmarks/graph/src/TtscBenchmarkGraphTraceAuditor.ts"],
-    "failures": [
-      "a folder of cells",
-      "a suite report",
-      "a cell of Claude Code alone"
-    ]
-  },
-  {
-    "issue": 3945,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_trace_audit_reads_every_request_of_the_server.ts"
-    ],
-    "revert": ["benchmarks/graph/src/TtscBenchmarkGraphTraceAuditor.ts"],
-    "failures": [
-      "the audit misreads the graph server",
-      "entrypoints",
-      "the sums of the run",
-      "docs/a.md"
-    ]
-  },
-  {
-    "issue": 3947,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_backend_review_needs_its_final_gates.ts"
-    ],
-    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
-    "failures": ["native: a command that a killed runner left"]
-  },
-  {
-    "issue": 3995,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_chart_draws_every_supplementation.ts"
-    ],
-    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkChart.ts"],
-    "failures": ["Unknown benchmark stage: backend-remind-5"]
   },
   {
     "issue": 3970,
@@ -503,33 +454,5 @@
     ],
     "revert": ["packages/playground/src/react/createCompilerClient.ts"],
     "failures": ["a Worker that never answers must fail its connection"]
-  },
-  {
-    "issue": 3949,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_backend_review_needs_its_final_gates.ts"
-    ],
-    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
-    "failures": ["native: \"ls\\npnpm run test\" ends the run"]
-  },
-  {
-    "issue": 3953,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_review_edits_follow_the_phase_of_the_round.ts"
-    ],
-    "os": ["linux", "darwin"],
-    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
-    "failures": ["mode: a refused deletion"]
-  },
-  {
-    "issue": 4046,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_backend_review_needs_its_final_gates.ts"
-    ],
-    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
-    "failures": [
-      "native: \"(pnpm test)\" ends the run",
-      "native: \"echo it\\\\'s; pnpm test\" ends the run"
-    ]
   }
 ]

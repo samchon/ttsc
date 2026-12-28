@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { EvidenceBenchmarkArgument } from "../EvidenceBenchmarkArgument";
 import { EvidenceBenchmarkCoverage } from "../EvidenceBenchmarkCoverage";
 import { EvidenceBenchmarkLayout } from "../EvidenceBenchmarkLayout";
 import type {
@@ -56,11 +55,7 @@ completed Plain workspace read-only:
   }
 `;
 
-const args: string[] = EvidenceBenchmarkArgument.paths(
-  "coverage",
-  process.argv.slice(2),
-  2,
-);
+const args: string[] = process.argv.slice(2);
 const input: string | undefined = args[0];
 if (input === undefined) {
   process.stderr.write(USAGE);
@@ -77,6 +72,8 @@ const output: string = path.resolve(
       "aggregate",
     ),
 );
+if (args.length > 2)
+  throw new Error(`Unexpected benchmark coverage argument: ${args[2]}.`);
 
 const parsed: { cells?: IInputCell[] } = JSON.parse(
   fs.readFileSync(path.resolve(process.cwd(), input), "utf8"),

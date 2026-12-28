@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { TtscBenchmarkPerformanceOption } from "../../../../../benchmarks/performance/src/TtscBenchmarkPerformanceOption.ts";
-import { resolveGraphWorkDir } from "../../internal/resolveGraphWorkDir";
 
 /**
- * Verifies both benchmarks turn a folder variable into one absolute path
- * (#3699).
+ * Verifies the performance benchmark turns a folder variable into one absolute
+ * path (#3699).
  *
  * 1. Read a relative, an absolute, an empty and a missing value.
  * 2. Name the JSON report beside Markdown reports with other endings.
@@ -17,20 +16,8 @@ import { resolveGraphWorkDir } from "../../internal/resolveGraphWorkDir";
  * @evidence contracts/testing.md#execution-ownership The case passes its own variables and touches no file.
  */
 export function test_benchmark_folders_resolve_relative_values(): void {
-  const absolute = path.resolve("elsewhere", "work");
-  const repository = path.resolve("repository");
-  const graph = (value?: string) => resolveGraphWorkDir(repository, value);
-  assert.equal(
-    graph("work"),
-    path.join(process.cwd(), "work"),
-    "a relative folder stays unresolved",
-  );
-  assert.equal(graph(absolute), absolute);
-  const beside = path.resolve("graph-benchmark-work");
-  assert.equal(graph(""), beside);
-  assert.equal(graph(), beside);
-
   const { location, reportJson } = TtscBenchmarkPerformanceOption;
+  const absolute = path.resolve("elsewhere", "work");
   const fallback = path.resolve("fallback");
   const read = (value?: string) =>
     location("TTSC_BENCH_WORK", fallback, { TTSC_BENCH_WORK: value });

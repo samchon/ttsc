@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
 
@@ -35,7 +34,6 @@ export namespace TtscBenchmarkGraphManifest {
    * generated against a missing corpus still writes a file.
    */
   export function main(): void {
-    TtscBenchmarkCommandLine.parse(process.argv.slice(2));
     const questionDirectory: string = TtscBenchmarkConstant.QUESTIONS_ROOT;
     const has = (relativePath: string): boolean =>
       fs.existsSync(path.join(questionDirectory, relativePath));
@@ -60,10 +58,12 @@ export namespace TtscBenchmarkGraphManifest {
     });
 
     const prompts: IQuestion[] = [];
-    for (const [repo, project] of Object.entries(TtscBenchmarkGraph.PROJECTS)) {
+    for (const [repo, repository] of Object.entries(
+      TtscBenchmarkGraph.REPOSITORIES,
+    )) {
       const meta: IRepository = {
-        fixtureBranch: project.sourceBranch,
-        tsconfig: project.tsconfig,
+        fixtureBranch: "graph",
+        tsconfig: repository.tsconfig,
       };
       const dedicated: string = `${repo}.md`;
       if (has(dedicated)) {

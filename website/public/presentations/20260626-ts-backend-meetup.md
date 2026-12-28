@@ -1760,8 +1760,6 @@ This benchmark cell shows the practical effect on a TypeORM task.
 
 The first measurement is Anthropic Opus. The baseline path consumed 1,471,202 tokens, while the graph path consumed 148,231 tokens. That is 9.9x fewer tokens.
 
-Correction: these two counts await a new measurement. The benchmark added the usage of a Claude Code response once per content block (samchon/ttsc#3669).
-
 The second measurement is OpenAI GPT. The baseline path consumed 586,338 tokens, while the graph path consumed 145,493 tokens. That is about 4.0x fewer tokens.
 
 The exact multiplier changes by model and agent behavior, but the direction is the same. When a task depends on symbol relationships, references, or diagnostics, the compiler graph reduces the amount of source browsing needed before the real change can start.

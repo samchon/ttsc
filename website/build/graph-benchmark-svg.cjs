@@ -55,6 +55,13 @@ const TOOLS = [
   { key: "serena", sample: "graph", label: "serena", color: "#7e22ce" },
 ];
 
+const INDEX_TOOLS = [
+  { key: "ttsc-graph", label: "@ttsc/graph", color: "#3178c6" },
+  { key: "codegraph", label: "codegraph", color: "#d97706" },
+  { key: "codebase-memory", label: "codebase-memory", color: "#15803d" },
+  { key: "serena", label: "serena", color: "#7e22ce" },
+];
+
 const REPO_LABELS = {
   excalidraw: "Excalidraw",
   nestjs: "NestJS",
@@ -72,7 +79,6 @@ const MODEL_LABELS = {
   "gpt-5.6-sol": "GPT-5.6 sol",
   "claude-opus-4-8": "Opus 4.8",
   "claude-sonnet-4-6": "Sonnet 4.6",
-  "claude-sonnet-5": "Sonnet 5",
 };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -84,127 +90,108 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 // --png (`pnpm build`); `pnpm prepare` emits SVGs only. File names:
 //   grouped: graph-<family>-<harness>-<modelVersion>.<ext>
 //   single:  graph-<repo>-<family>-<harness>-<modelVersion>.<ext>
-function main() {
-  const exportPng = process.argv.includes("--png");
-  const charts = drawCharts(JSON.parse(fs.readFileSync(INPUT, "utf8")));
-  const pngs = publishCharts(
-    charts,
-    { svg: SVG_DIR, png: PNG_DIR },
-    exportPng ? renderPng : undefined,
-  );
-  console.log(
-    `[build:graph-svg] wrote ${charts.size} chart(s)${exportPng ? ` and ${pngs} png(s)` : ""} to ${path.relative(ROOT, OUT_DIR)}`,
-  );
+const EXPORT_PNG = process.argv.includes("--png");
+const report = JSON.parse(fs.readFileSync(INPUT, "utf8"));
+const allCells = report.agent?.cells ?? [];
+
+const combos = new Map();
+for (const cell of allCells) {
+  const key = `${cell.harness}|${cell.model}|${cell.modelVersion}|${cell.promptFamily}`;
+  if (!combos.has(key)) {
+    combos.set(key, {
+      harness: cell.harness,
+      model: cell.model,
+      modelVersion: cell.modelVersion,
+      promptFamily: cell.promptFamily,
+    });
+  }
 }
 
-/** Draws every chart of a report, by the name of its file. */
-function drawCharts(report) {
-  const charts = new Map();
-  const allCells = report.agent?.cells ?? [];
-  const combos = groupBy(
-    allCells,
+fs.mkdirSync(SVG_DIR, { recursive: true });
+fs.mkdirSync(PNG_DIR, { recursive: true });
+let written = 0;
+// --png only re-renders charts whose SVG content changed (or whose PNG is
+// missing).
+const pngQueue = [];
+for (const combo of combos.values()) {
+  const cells = allCells.filter(
     (cell) =>
-      `${cell.harness}|${cell.model}|${cell.modelVersion}|${cell.promptFamily}`,
+      cell.harness === combo.harness &&
+      cell.model === combo.model &&
+      cell.modelVersion === combo.modelVersion &&
+      cell.promptFamily === combo.promptFamily,
   );
-  for (const cells of combos.values()) {
-    const rows = buildRows(cells);
-    if (rows.length === 0) continue;
+  const rows = buildRows(cells);
+  if (rows.length === 0) continue;
 
-    const { harness, modelVersion, promptFamily: family } = cells[0];
-    const slug = `${harness}-${modelVersion}`;
-    const harnessLabel = HARNESS_LABELS[harness] ?? harness;
-    const modelLabel = MODEL_LABELS[modelVersion] ?? modelVersion;
-    // Other sites embed these files, so a chart carries its own mark.
-    const recountIssue = cells.find((cell) => cell.recountIssue)?.recountIssue;
-    const note = recountIssue
-      ? `Awaiting a new measurement: token counts are wrong (samchon/ttsc#${recountIssue})`
-      : undefined;
+  const slug = `${combo.harness}-${combo.modelVersion}`;
+  const family = combo.promptFamily;
+  const harnessLabel = HARNESS_LABELS[combo.harness] ?? combo.harness;
+  const modelLabel = MODEL_LABELS[combo.modelVersion] ?? combo.modelVersion;
 
-    charts.set(
-      `graph-${family}-${slug}.svg`,
-      render(
-        rows,
-        `${cap(family)} prompt median token use, ${harnessLabel} ${modelLabel}`,
-        note,
-      ),
+  writeSvg(
+    `graph-${family}-${slug}.svg`,
+    render(
+      rows,
+      `${cap(family)} prompt median token use, ${harnessLabel} ${modelLabel}`,
+    ),
+  );
+
+  for (const row of rows) {
+    writeSvg(
+      `graph-${row.repo}-${family}-${slug}.svg`,
+      renderSingle(row, {
+        title: `${row.label} — median tokens (${family} prompt)`,
+        subtitle: `${harnessLabel} ${modelLabel}. Lower is better; percentage is versus the no-MCP baseline.`,
+      }),
     );
-
-    for (const row of rows)
-      charts.set(
-        `graph-${row.repo}-${family}-${slug}.svg`,
-        renderSingle(row, {
-          title: `${row.label} — median tokens (${family} prompt)`,
-          subtitle: note
-            ? `${harnessLabel} ${modelLabel}. ${note}`
-            : `${harnessLabel} ${modelLabel}. Lower is better; percentage is versus the no-MCP baseline.`,
-        }),
-      );
   }
-  // The index axis: what readiness costs before a tool can answer anything. It
-  // is not a token chart, so it renders on its own scale (wall clock). Alongside
-  // the grid across every repo, each indexed project gets a single-repo variant
-  // (graph-time-to-answer-<repo>) — the same two-tone bar, its own scale — for
-  // embeds that want one repository rather than the whole grid.
-  if (report.index && (report.index.cells ?? []).length > 0) {
-    charts.set("graph-time-to-answer.svg", renderTime(report.index, allCells));
-    for (const project of new Set(
-      report.index.cells.map((cell) => cell.project),
-    )) {
-      if (
-        !TOOLS.some((tool) => medianAnswerMs(allCells, project, tool.key) > 0)
-      )
-        continue;
-      const scoped = {
-        ...report.index,
-        cells: report.index.cells.filter((cell) => cell.project === project),
-      };
-      charts.set(
-        `graph-time-to-answer-${project}.svg`,
-        renderTime(scoped, allCells, {
-          title: `${REPO_LABELS[project] ?? project} — cold time to a first answer (lower is better)`,
-        }),
-      );
-    }
+}
+// The index axis: what readiness costs before a tool can answer anything. It
+// is not a token chart, so it renders on its own scale (wall clock). Alongside
+// the grid across every repo, each indexed project gets a single-repo variant
+// (graph-time-to-answer-<repo>) — the same two-tone bar, its own scale — for
+// embeds that want one repository rather than the whole grid.
+if (report.index && (report.index.cells ?? []).length > 0) {
+  writeSvg("graph-time-to-answer.svg", renderTime(report.index, allCells));
+  for (const project of new Set(
+    report.index.cells.map((cell) => cell.project),
+  )) {
+    if (!TOOLS.some((tool) => medianAnswerMs(allCells, project, tool.key) > 0))
+      continue;
+    const scoped = {
+      ...report.index,
+      cells: report.index.cells.filter((cell) => cell.project === project),
+    };
+    writeSvg(
+      `graph-time-to-answer-${project}.svg`,
+      renderTime(scoped, allCells, {
+        title: `${REPO_LABELS[project] ?? project} — cold time to a first answer (lower is better)`,
+      }),
+    );
   }
-  return charts;
 }
 
-/**
- * Writes the charts, and removes those that the data no longer names. A chart
- * left behind would go on showing a measurement that was withdrawn.
- *
- * A PNG goes away with the SVG it was drawn from, also when this run draws no
- * PNG, so the next run that does finds it missing.
- *
- * @param rasterize Draws the PNG of an SVG. Without it, none is drawn.
- * @returns How many PNG files were drawn.
- */
-function publishCharts(charts, directories, rasterize) {
-  const pngOf = (name) => name.replace(/\.svg$/, ".png");
-  removeOthers(directories.svg, new Set(charts.keys()));
-  removeOthers(directories.png, new Set([...charts.keys()].map(pngOf)));
-  let pngs = 0;
-  for (const [name, svg] of charts) {
-    const file = path.join(directories.svg, name);
-    const pngFile = path.join(directories.png, pngOf(name));
-    const content = `${svg}\n`;
-    if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== content) {
-      fs.rmSync(pngFile, { force: true });
-      fs.writeFileSync(file, content);
-    }
-    if (rasterize === undefined || fs.existsSync(pngFile)) continue;
-    rasterize(file, { outDir: directories.png });
-    pngs += 1;
-  }
-  return pngs;
+const pngs = writePngs();
+console.log(
+  `[build:graph-svg] wrote ${written} chart(s)${EXPORT_PNG ? ` and ${pngs} png(s)` : ""} to ${path.relative(ROOT, OUT_DIR)}`,
+);
+
+function writeSvg(name, svg) {
+  const file = path.join(SVG_DIR, name);
+  const content = `${svg}\n`;
+  const changed =
+    !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== content;
+  if (changed) fs.writeFileSync(file, content);
+  const pngFile = path.join(PNG_DIR, name.replace(/\.svg$/, ".png"));
+  if (changed || !fs.existsSync(pngFile)) pngQueue.push(file);
+  written += 1;
 }
 
-/** Other charts share the folders, and every name here starts with `graph-`. */
-function removeOthers(directory, expected) {
-  fs.mkdirSync(directory, { recursive: true });
-  for (const name of fs.readdirSync(directory))
-    if (name.startsWith("graph-") && !expected.has(name))
-      fs.rmSync(path.join(directory, name));
+function writePngs() {
+  if (!EXPORT_PNG || pngQueue.length === 0) return 0;
+  for (const svgFile of pngQueue) renderPng(svgFile, { outDir: PNG_DIR });
+  return pngQueue.length;
 }
 
 function buildRows(input) {
@@ -233,7 +220,7 @@ function buildRows(input) {
 // repo name as a header, then one row per series — tool name on the left, a
 // full-width track with the coloured bar inside, and the value on the right
 // (baseline in tokens, the rest as % vs baseline). Larger type throughout.
-function render(rows, title, note = "Lower is better") {
+function render(rows, title) {
   const width = 1240;
   const margin = 36;
   const nameX = 60; // tool-name column start (crown sits just left of it)
@@ -279,14 +266,11 @@ function render(rows, title, note = "Lower is better") {
             ? Math.max(3, (value.value / max) * barFull)
             : 0;
           const rx = (barHeight / 2).toFixed(1);
-          // Without a baseline there is nothing to save, so the tokens stand.
-          const compared = !isBaseline && row.baseline > 0;
-          const saved =
-            hasData && compared ? pctSaved(row.baseline, value.value) : 0;
-          const label = !hasData
-            ? "no data"
-            : !compared
-              ? `${formatTick(value.value)} tokens`
+          const saved = hasData ? pctSaved(row.baseline, value.value) : 0;
+          const label = isBaseline
+            ? `${formatTick(value.value)} tokens`
+            : !hasData
+              ? "no data"
               : saved >= 0
                 ? `${saved}% saved`
                 : `${-saved}% over`;
@@ -329,7 +313,7 @@ function render(rows, title, note = "Lower is better") {
  <defs><style type="text/css">text{font-family:DejaVu Sans, Arial, sans-serif}</style></defs>
  <rect width="${width}" height="${height}" style="fill:${COLORS.background}"/>
  <text x="${margin}" y="48" style="fill:${COLORS.title};font-size:27px;font-weight:700">${escapeXml(title)}</text>
- <text x="${margin}" y="78" style="fill:${COLORS.muted};font-size:15px">${escapeXml(note)}</text>
+ <text x="${margin}" y="78" style="fill:${COLORS.muted};font-size:15px">Lower is better</text>
  ${groupsSvg}
 </svg>`;
 }
@@ -429,6 +413,20 @@ function minTokens(row) {
   );
 }
 
+function renderLegend(x, y) {
+  let offset = 0;
+  return `<g id="legend_1">
+   ${TOOLS.map((tool) => {
+     const item = `<g>
+    <rect x="${x + offset}" y="${y - 9}" width="14" height="9" style="fill:${tool.color}"/>
+    <text x="${x + offset + 20}" y="${y}" style="fill:${COLORS.label};font-size:12px">${escapeXml(tool.label)}</text>
+   </g>`;
+     offset += estimateTextWidth(tool.label, 12, 400) + 42;
+     return item;
+   }).join("\n   ")}
+  </g>`;
+}
+
 function valueLabel(row, value) {
   if (value.key === "baseline" || row.baseline <= 0)
     return formatTick(value.value);
@@ -498,6 +496,98 @@ function escapeXml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
+}
+
+// Cold index build time, one bar per tool, repositories ordered by the size of
+// the program each index was built from — forty seconds on VS Code and one
+// second on a small backend are the same tool, not two. `serena` has no bar
+// because it has no build step: it starts a language server and resolves on
+// demand, and pays at query time instead.
+
+function renderIndex(index) {
+  const rows = [...new Set(index.cells.map((cell) => cell.project))]
+    .map((project) => ({
+      project,
+      label: REPO_LABELS[project] ?? project,
+      scale: index.scale?.[project] ?? { files: 0, lines: 0 },
+      values: INDEX_TOOLS.map((tool) => {
+        const cell = index.cells.find(
+          (item) => item.project === project && item.tool === tool.key,
+        );
+        return { ...tool, ms: cell?.buildMs ?? 0 };
+      }),
+    }))
+    .sort((a, b) => a.scale.lines - b.scale.lines);
+
+  const width = 1040;
+  const height = 760;
+  const chart = { left: 160, right: 990, top: 120, bottom: 690 };
+  const plotWidth = chart.right - chart.left;
+  const plotHeight = chart.bottom - chart.top;
+  const max = niceMax(
+    Math.max(1, ...rows.flatMap((row) => row.values.map((value) => value.ms))),
+  );
+  const ticks = [0, max * 0.25, max * 0.5, max * 0.75, max];
+  const rowHeight = plotHeight / rows.length;
+  const barHeight = 11;
+  const barStep = 15;
+  const title = "Cold index build time (lower is better)";
+  const host = index.host
+    ? `${index.host.cpu}, ${index.host.cores} cores, ${index.host.ramGB} GB — ${index.host.os}`
+    : "";
+
+  const grid = ticks
+    .map((tick) => {
+      const x = chart.left + (tick / max) * plotWidth;
+      return [
+        `  <line x1="${x.toFixed(1)}" y1="${chart.top}" x2="${x.toFixed(1)}" y2="${chart.bottom}" stroke="#d8e7f4" stroke-width="1"/>`,
+        `  <text x="${x.toFixed(1)}" y="${chart.bottom + 22}" fill="#94a3b8" font-size="12" text-anchor="middle">${escapeXml(fmtBuildMs(tick))}</text>`,
+      ].join("\n");
+    })
+    .join("\n");
+
+  const bars = rows
+    .map((row, rowIndex) => {
+      const center = chart.top + rowIndex * rowHeight + rowHeight / 2;
+      const groupTop = center - (INDEX_TOOLS.length * barStep) / 2;
+      const lines = [
+        `  <text x="${chart.left - 12}" y="${(center - 4).toFixed(1)}" fill="#102a43" font-size="13" text-anchor="end">${escapeXml(row.label)}</text>`,
+        `  <text x="${chart.left - 12}" y="${(center + 12).toFixed(1)}" fill="#64748b" font-size="10" text-anchor="end">${row.scale.lines.toLocaleString()} lines</text>`,
+      ];
+      row.values.forEach((value, i) => {
+        const y = groupTop + i * barStep;
+        const barWidth = value.ms > 0 ? (value.ms / max) * plotWidth : 0;
+        lines.push(
+          `  <rect x="${chart.left}" y="${y.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${barHeight}" fill="${value.color}" rx="2"/>`,
+        );
+        if (value.ms > 0)
+          lines.push(
+            `  <text x="${(chart.left + barWidth + 8).toFixed(1)}" y="${(y + barHeight - 1).toFixed(1)}" fill="${value.color}" font-size="11">${escapeXml(fmtBuildMs(value.ms))}</text>`,
+          );
+      });
+      return lines.join("\n");
+    })
+    .join("\n");
+
+  const legend = INDEX_TOOLS.map((tool, i) =>
+    [
+      `  <rect x="${160 + i * 200}" y="80" width="12" height="12" fill="${tool.color}" rx="2"/>`,
+      `  <text x="${178 + i * 200}" y="90" fill="#526b82" font-size="12">${escapeXml(tool.label)}</text>`,
+    ].join("\n"),
+  ).join("\n");
+
+  return [
+    `<?xml version="1.0" encoding="utf-8" standalone="no"?>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" version="1.1" role="img" aria-label="${escapeXml(title)}">`,
+    ` <rect width="${width}" height="${height}" fill="#ffffff"/>`,
+    ` <text x="40" y="46" fill="#102a43" font-size="22" font-weight="bold" font-family="DejaVu Sans, Arial, sans-serif">${escapeXml(title)}</text>`,
+    ` <text x="40" y="68" fill="#64748b" font-size="13" font-family="DejaVu Sans, Arial, sans-serif">${escapeXml(host)}</text>`,
+    ` <text x="40" y="${height - 22}" fill="#64748b" font-size="11" font-family="DejaVu Sans, Arial, sans-serif">Every tool builds the index its own documentation prescribes; repositories are ordered by the size of the program each was built from.</text>`,
+    legend,
+    grid,
+    bars,
+    `</svg>`,
+  ].join("\n");
 }
 
 // The wall clock a first answer costs from a cold checkout: build the tool's
@@ -666,6 +756,23 @@ function medianAnswerMs(cells, project, tool) {
     : durations[mid];
 }
 
-module.exports = { drawCharts, publishCharts };
+function fmtBuildMs(ms) {
+  if (ms >= 60_000) return `${(ms / 60_000).toFixed(1)} min`;
+  if (ms >= 1000) return `${(ms / 1000).toFixed(0)} s`;
+  return `${Math.round(ms)} ms`;
+}
 
-if (require.main === module) main();
+/**
+ * Seconds, always, on a chart whose whole subject is how long a person waits.
+ *
+ * Minutes read as a different quantity from seconds — a reader comparing "29 s"
+ * against "12.2 min" has to do the arithmetic before they can see the shape,
+ * and the shape is the finding. One unit, one glance.
+ */
+function fmtSeconds(ms) {
+  const seconds = ms / 1000;
+  if (seconds === 0) return "0 s";
+  if (seconds >= 100) return `${Math.round(seconds).toLocaleString("en-US")} s`;
+  if (seconds >= 10) return `${seconds.toFixed(0)} s`;
+  return `${seconds.toFixed(1)} s`;
+}

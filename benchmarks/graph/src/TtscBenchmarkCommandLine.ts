@@ -2,9 +2,6 @@
 export namespace TtscBenchmarkCommandLine {
   /** Parsed named values, boolean flags, and positional arguments. */
   export interface IArguments {
-    /** Every value of each named option, in the given order. */
-    lists: Record<string, string[]>;
-
     /** Named options that carry string values. */
     values: Record<string, string>;
 
@@ -15,72 +12,72 @@ export namespace TtscBenchmarkCommandLine {
     positional: string[];
   }
 
-  /** Declares every argument that a command accepts. */
+  /** Declares how the parser interprets named options. */
   export interface IOptions {
-    /** Option names that take no value. */
-    flags?: readonly string[];
-
-    /** Whether the command takes positional arguments. False by default. */
-    positional?: boolean;
-
     /** Option names whose repeated values are joined with commas. */
     repeatable?: readonly string[];
 
-    /** Option names that take a value, as `--name=value` or `--name value`. */
+    /** Option names that consume the following argument as their value. */
     values?: readonly string[];
   }
 
-  /**
-   * Parses the arguments of a command.
-   *
-   * An argument that the command does not declare is an error. A mistyped
-   * `--no-website` would otherwise publish (#3670).
-   */
+  /** Parses GNU-style flags, named values, and positional input. */
   export function parse(
     arguments_: readonly string[],
     options: IOptions = {},
   ): IArguments {
-    const flags: Set<string> = new Set(options.flags ?? []);
     const repeatable: Set<string> = new Set(options.repeatable ?? []);
     const valueOptions: Set<string> = new Set(options.values ?? []);
     const output: IArguments = {
-      lists: {},
       values: {},
       flags: new Set<string>(),
       positional: [],
     };
     for (let index: number = 0; index < arguments_.length; ++index) {
       const argument: string = arguments_[index]!;
-      // pnpm forwards the separator of `pnpm run start -- --all`.
-      if (argument === "--") continue;
       if (argument.startsWith("--") === false) {
-        if (options.positional !== true)
-          throw new Error(`unexpected argument ${argument}`);
         output.positional.push(argument);
         continue;
       }
       const equals: number = argument.indexOf("=");
-      const name: string = argument.slice(
-        2,
-        equals === -1 ? undefined : equals,
-      );
-      if (flags.has(name)) {
-        if (equals !== -1) throw new Error(`--${name} takes no value`);
-        output.flags.add(argument);
+      if (equals !== -1) {
+        const name: string = argument.slice(2, equals);
+        const value: string = argument.slice(equals + 1);
+        if (valueOptions.has(name) === true && value.length === 0)
+          throw new Error(`--${name} requires a value`);
+        assignValue(output.values, name, value, repeatable);
         continue;
       }
-      if (valueOptions.has(name) === false)
-        throw new Error(
-          `unknown option --${name}; choose ${[...flags, ...valueOptions]
-            .map((known: string): string => `--${known}`)
-            .join(", ")}`,
-        );
-      const value: string | undefined =
-        equals === -1 ? arguments_[++index] : argument.slice(equals + 1);
-      if (!value || (equals === -1 && value.startsWith("--")))
-        throw new Error(`--${name} requires a value`);
-      (output.lists[name] ??= []).push(value);
-      assignValue(output.values, name, value, repeatable);
+      const name: string = argument.slice(2);
+      if (valueOptions.has(name) === true) {
+        const value: string | undefined = arguments_[++index];
+        if (value === undefined || value.startsWith("--"))
+          throw new Error(`${argument} requires a value`);
+        assignValue(output.values, name, value, repeatable);
+      } else {
+        output.flags.add(argument);
+      }
+    }
+    return output;
+  }
+
+  /** Parses `--name=value` and `--name value` arguments into a string record. */
+  export function parseKeyValue(
+    arguments_: readonly string[],
+  ): Record<string, string> {
+    const output: Record<string, string> = {};
+    for (let index: number = 0; index < arguments_.length; ++index) {
+      const argument: string = arguments_[index]!;
+      const match: RegExpExecArray | null = /^--([^=]+)=(.*)$/.exec(argument);
+      if (match !== null) {
+        output[match[1]!] = match[2]!;
+        continue;
+      }
+      if (argument.startsWith("--") === false) continue;
+      const value: string | undefined = arguments_[index + 1];
+      if (value === undefined || value.startsWith("--")) continue;
+      output[argument.slice(2)] = value;
+      ++index;
     }
     return output;
   }

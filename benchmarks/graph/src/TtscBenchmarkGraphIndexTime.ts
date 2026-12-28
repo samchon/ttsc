@@ -31,14 +31,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
-import { TtscBenchmarkGraphBinary } from "./TtscBenchmarkGraphBinary.ts";
-import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
-import { TtscBenchmarkGraphStep } from "./TtscBenchmarkGraphStep.ts";
-import { TtscBenchmarkGraphToolIndex } from "./TtscBenchmarkGraphToolIndex.ts";
-import { TtscBenchmarkGraphWebsiteReport } from "./TtscBenchmarkGraphWebsiteReport.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
 
 /** Runs and publishes cold graph index build-time benchmarks. */
@@ -51,6 +45,13 @@ export namespace TtscBenchmarkGraphIndexTime {
   export function main(entrypointDirectory: string): void {
     type JsonRecord = Record<string, unknown>;
     type Tool = "ttsc-graph" | "codegraph" | "codebase-memory" | "serena";
+    type Command = [command: string, args: string[]];
+
+    interface IParsedArgs {
+      values: Record<string, string>;
+      flags: Set<string>;
+      positional: string[];
+    }
 
     interface IProjectScale {
       files: number;
@@ -100,13 +101,29 @@ export namespace TtscBenchmarkGraphIndexTime {
       tool: Tool;
     }
 
+    interface IRunCheckedOptions {
+      label: string;
+      logBase: string;
+      cwd?: string;
+      env?: NodeJS.ProcessEnv;
+      discardStdout?: boolean;
+      input?: string;
+    }
+
     // Resolved from the package rather than counted up from the bootstrap.
     // Counting was correct only while the executables sat one directory deeper,
     // and it failed silently when they moved: every path below stayed a valid
     // string and pointed one level outside the repository.
     const repoRoot = TtscBenchmarkConstant.REPOSITORY_ROOT;
+    const ttscDir = path.join(repoRoot, "packages", "ttsc");
     const workDir = TtscBenchmarkGraph.resolveWorkDir(repoRoot);
-    const websiteJson = TtscBenchmarkGraphWebsiteReport.FILE;
+    const websiteJson = path.join(
+      repoRoot,
+      "website",
+      "public",
+      "benchmark",
+      "graph.json",
+    );
 
     const TOOL_TTSC = "ttsc-graph";
     const TOOL_CODEGRAPH = "codegraph";
@@ -119,7 +136,12 @@ export namespace TtscBenchmarkGraphIndexTime {
       TOOL_SERENA,
     ];
 
-    const step = new TtscBenchmarkGraphStep("index-time");
+    // `serena project create` interviews the operator about every language it
+    // detects, one prompt each, and VS Code detects twenty-two of them. Decline them
+    // all: the fixture is TypeScript, and an unanswered prompt aborts the command on
+    // EOF.
+    const SERENA_DECLINE_ALL = "n\n".repeat(80);
+
     const parsed = parseArgs(process.argv.slice(2));
     const selected = selectProjects(parsed);
     const tools = selectTools(
@@ -136,6 +158,8 @@ export namespace TtscBenchmarkGraphIndexTime {
     );
     const reportPath = path.join(outDir, "report.json");
     const runRoot = path.join(outDir, `.run-${process.pid}`);
+    const goCache = path.join(runRoot, "go-cache");
+    const goTmp = path.join(runRoot, "go-tmp");
 
     function cleanupRunRoot(): void {
       fs.rmSync(runRoot, { recursive: true, force: true });
@@ -199,31 +223,17 @@ export namespace TtscBenchmarkGraphIndexTime {
     }
 
     fs.mkdirSync(outDir, { recursive: true });
+    fs.mkdirSync(goCache, { recursive: true });
+    fs.mkdirSync(goTmp, { recursive: true });
 
     if (!parsed.flags.has("--no-setup")) {
-      for (const name of selected) {
-        const project = TtscBenchmarkGraph.PROJECTS[name];
-        TtscBenchmarkGraphFixture.prepare({
-          name,
-          project,
-          directory: TtscBenchmarkGraph.projectDir(workDir, project),
-          logDirectory: outDir,
-          install: !parsed.flags.has("--no-install"),
-          step,
-        });
-      }
+      ensureFixtures(selected);
     }
 
     // The dump binary is built once, untimed: compiling the Go tool is packaging
     // cost paid when @ttsc/graph is installed, not readiness cost a project pays.
     // What IS timed per fixture is the dump run the launcher performs at startup.
-    const dumpBinary = tools.includes(TOOL_TTSC)
-      ? TtscBenchmarkGraphBinary.build({
-          directory: runRoot,
-          logDirectory: outDir,
-          step,
-        })
-      : null;
+    const dumpBinary = tools.includes(TOOL_TTSC) ? buildDumpBinary() : null;
 
     const report: IIndexReport = {
       date: new Date().toISOString(),
@@ -280,11 +290,42 @@ export namespace TtscBenchmarkGraphIndexTime {
       repoDir,
       tool,
     }: IRunIndexCellOptions): IIndexCell {
+      if (tool === TOOL_SERENA) {
+        // serena does ship a build step -- `serena project index`, which its own
+        // docs recommend for larger projects -- and the harness had never run it.
+        // A benchmark that withholds a tool's prescribed setup measures the
+        // withholding, so it is timed here like every other tool.
+        //
+        // `project create` comes first because `index` needs a project config, and
+        // it interviews the operator about every language it detects (VS Code
+        // detects twenty-two). Headless, that interview is an EOF and the command
+        // aborts, so every optional language is declined on stdin. Only the index
+        // itself is timed; the interview is setup, not work.
+        ensureLocalIgnored(repoDir, ".serena/");
+        cleanupInsideFixture(repoDir, ".serena");
+        try {
+          runChecked(...serenaCommand(["project", "create", repoDir]), {
+            label: `serena project create ${project}`,
+            logBase: path.join(outDir, `serena-create-${project}`),
+            cwd: repoDir,
+            input: SERENA_DECLINE_ALL,
+          });
+          const ms = timeChecked(...serenaCommand(["project", "index"]), {
+            label: `serena project index ${project}`,
+            logBase: path.join(outDir, `serena-index-${project}`),
+            cwd: repoDir,
+            input: SERENA_DECLINE_ALL,
+          });
+          return { project, tool, buildMs: ms };
+        } finally {
+          cleanupInsideFixture(repoDir, ".serena");
+        }
+      }
       if (tool === TOOL_TTSC) {
         if (dumpBinary === null)
           throw new Error("ttsc-graph dump binary was not built");
         const logStem = path.join(outDir, `ttsc-graph-index-${project}`);
-        const ms = step.time(
+        const ms = timeChecked(
           dumpBinary,
           ["dump", "--cwd", repoDir, "--tsconfig", spec.tsconfig],
           {
@@ -297,25 +338,89 @@ export namespace TtscBenchmarkGraphIndexTime {
         );
         return { project, tool, buildMs: ms };
       }
-      const request: TtscBenchmarkGraphToolIndex.IRequest = {
-        tool,
-        project,
-        directory: repoDir,
-        outDirectory: outDir,
-        options: parsed.values,
-        step,
-      };
-      const mode = process.env.TTSC_BENCH_CBM_MODE;
-      try {
-        return {
-          project,
-          tool,
-          buildMs: TtscBenchmarkGraphToolIndex.build(request),
-          ...(tool === TOOL_CODEBASE_MEMORY && mode ? { mode } : {}),
-        };
-      } finally {
-        TtscBenchmarkGraphToolIndex.remove(request);
+      if (tool === TOOL_CODEGRAPH) {
+        ensureLocalIgnored(repoDir, ".codegraph/");
+        cleanupInsideFixture(repoDir, ".codegraph");
+        try {
+          const ms = timeChecked(...codegraphCommand(["init", repoDir]), {
+            label: `codegraph init ${project}`,
+            logBase: path.join(outDir, `codegraph-index-${project}`),
+          });
+          return { project, tool, buildMs: ms };
+        } finally {
+          cleanupInsideFixture(repoDir, ".codegraph");
+        }
       }
+      if (tool === TOOL_CODEBASE_MEMORY) {
+        ensureLocalIgnored(repoDir, ".codebase-memory/");
+        cleanupInsideFixture(repoDir, ".codebase-memory");
+        const cacheDir = path.join(
+          outDir,
+          "codebase-memory-cache",
+          filenamePart(project),
+        );
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+        fs.mkdirSync(cacheDir, { recursive: true });
+        try {
+          const ms = timeChecked(
+            ...codebaseMemoryCommand([
+              "cli",
+              "index_repository",
+              JSON.stringify({
+                repo_path: repoDir,
+                // codebase-memory-mcp index mode: full (default) | moderate |
+                // fast. `fast` is the only mode that can index large repos
+                // (vscode) on a 64 GB host without the full mode's blowup.
+                ...(process.env.TTSC_BENCH_CBM_MODE
+                  ? { mode: process.env.TTSC_BENCH_CBM_MODE }
+                  : {}),
+              }),
+            ]),
+            {
+              label: `codebase-memory index ${project}`,
+              logBase: path.join(outDir, `codebase-memory-index-${project}`),
+              env: {
+                CBM_CACHE_DIR: cacheDir,
+                CBM_LOG_LEVEL: process.env.CBM_LOG_LEVEL ?? "warn",
+              },
+            },
+          );
+          return {
+            project,
+            tool,
+            buildMs: ms,
+            ...(process.env.TTSC_BENCH_CBM_MODE
+              ? { mode: process.env.TTSC_BENCH_CBM_MODE }
+              : {}),
+          };
+        } finally {
+          cleanupInsideFixture(repoDir, ".codebase-memory");
+          fs.rmSync(cacheDir, { recursive: true, force: true });
+        }
+      }
+      throw new Error(`unknown tool ${tool}`);
+    }
+
+    function buildDumpBinary(): string {
+      const binary = path.join(
+        runRoot,
+        `ttscgraph-index${process.platform === "win32" ? ".exe" : ""}`,
+      );
+      const goRoot = path.join(os.homedir(), "go-sdk", "go", "bin");
+      process.stdout.write("[index-time] building ttscgraph dump binary\n");
+      timeChecked("go", ["build", "-o", binary, "./cmd/ttscgraph"], {
+        label: "go build ttscgraph",
+        logBase: path.join(outDir, "go-build-ttscgraph"),
+        cwd: ttscDir,
+        env: {
+          GOCACHE: goCache,
+          GOTMPDIR: goTmp,
+          ...(fs.existsSync(goRoot)
+            ? { PATH: `${goRoot}${path.delimiter}${process.env.PATH ?? ""}` }
+            : {}),
+        },
+      });
+      return binary;
     }
 
     function measureScale(
@@ -384,7 +489,12 @@ export namespace TtscBenchmarkGraphIndexTime {
 
     function publishWebsiteIndex(currentReport: IPublishableIndexReport): void {
       if (parsed.flags.has("--no-website")) return;
-      const prior = TtscBenchmarkGraphWebsiteReport.read(websiteJson);
+      const priorInput = fs.existsSync(websiteJson)
+        ? loadJson(websiteJson)
+        : null;
+      if (priorInput !== null && !isJsonRecord(priorInput))
+        throw new TypeError(`invalid graph website report: ${websiteJson}`);
+      const prior = asJsonRecord(priorInput);
       const keepPrior = !parsed.flags.has("--reset-index");
       const priorIndexInput = keepPrior ? prior?.index : undefined;
       if (
@@ -417,7 +527,7 @@ export namespace TtscBenchmarkGraphIndexTime {
         if (at >= 0) cells[at] = cell;
         else cells.push(cell);
       }
-      TtscBenchmarkGraphWebsiteReport.write(websiteJson, {
+      const out = {
         ...(prior ?? {}),
         schemaVersion: prior?.schemaVersion ?? 1,
         generatedAt: new Date().toISOString(),
@@ -427,20 +537,257 @@ export namespace TtscBenchmarkGraphIndexTime {
         // only comparable when a full sweep re-measures them on one machine, so
         // the panel always names the machine of the latest write.
         index: { host: currentReport.host, scale, cells },
-      });
+      };
+      fs.mkdirSync(path.dirname(websiteJson), { recursive: true });
+      fs.writeFileSync(websiteJson, `${JSON.stringify(out)}\n`);
     }
 
     function printCellSummary(
       project: TtscBenchmarkGraph.ProjectName,
       cell: IIndexCell,
     ): void {
-      step.say(
-        `${project} ${cell.tool}: ${
-          cell.hasBuildStep === false
-            ? "no build step"
-            : `${(cell.buildMs / 1000).toFixed(1)} s`
-        }`,
+      if (cell.hasBuildStep === false) {
+        process.stdout.write(
+          `[index-time] ${project} ${cell.tool}: no build step\n`,
+        );
+        return;
+      }
+      process.stdout.write(
+        `[index-time] ${project} ${cell.tool}: ${(cell.buildMs / 1000).toFixed(1)} s\n`,
       );
+    }
+
+    function timeChecked(
+      command: string,
+      args: string[],
+      options: IRunCheckedOptions,
+    ): number {
+      const start = process.hrtime.bigint();
+      runChecked(command, args, options);
+      return Number(process.hrtime.bigint() - start) / 1e6;
+    }
+
+    function runChecked(
+      command: string,
+      args: string[],
+      {
+        label,
+        logBase,
+        cwd = repoRoot,
+        env = {},
+        discardStdout = false,
+        input,
+      }: IRunCheckedOptions,
+    ): void {
+      process.stdout.write(`[index-time] ${label}\n`);
+      const devNull = discardStdout ? fs.openSync(os.devNull, "w") : null;
+      let result;
+      try {
+        result = cp.spawnSync(command, args, {
+          cwd,
+          encoding: "utf8",
+          // A tool that interviews the operator (serena, on every language it
+          // detects) would otherwise hit EOF and abort in a headless run.
+          ...(input === undefined ? {} : { input }),
+          env: { ...process.env, ...env },
+          windowsHide: true,
+          maxBuffer: 512 * 1024 * 1024,
+          timeout: Number(process.env.TTSC_GRAPH_BENCH_TIMEOUT_MS ?? 1_800_000),
+          ...(devNull !== null ? { stdio: ["ignore", devNull, "pipe"] } : {}),
+        });
+      } finally {
+        if (devNull !== null) fs.closeSync(devNull);
+      }
+      fs.writeFileSync(`${logBase}.out.log`, result.stdout ?? "");
+      fs.writeFileSync(`${logBase}.err.log`, result.stderr ?? "");
+      if (result.error) throw result.error;
+      if (result.status !== 0) {
+        throw new Error(
+          `${label} failed (${result.status}); see ${path.relative(repoRoot, `${logBase}.err.log`)}`,
+        );
+      }
+    }
+
+    function codegraphCommand(args: string[]): Command {
+      if (process.platform !== "win32") return ["codegraph", args];
+      return ["cmd.exe", ["/d", "/s", "/c", "codegraph", ...args]];
+    }
+
+    // serena is launched the way the agent harness launches it: through uvx, from
+    // its git source, so the measured tool is the one the agent cells talked to.
+    function serenaCommand(args: string[]): Command {
+      const binary =
+        parsed.values["serena-command"] ??
+        process.env.SERENA_MCP_COMMAND ??
+        "uvx";
+      const full = [
+        "--from",
+        parsed.values["serena-source"] ??
+          process.env.SERENA_SOURCE ??
+          "git+https://github.com/oraios/serena",
+        "serena",
+        ...args,
+      ];
+      if (process.platform !== "win32") return [binary, full];
+      return ["cmd.exe", ["/d", "/s", "/c", binary, ...full]];
+    }
+
+    function codebaseMemoryCommand(args: string[]): Command {
+      const binary =
+        parsed.values["codebase-memory-binary"] ??
+        parsed.values["cbm-binary"] ??
+        process.env.CODEBASE_MEMORY_MCP_BINARY ??
+        "codebase-memory-mcp";
+      const resolved =
+        path.isAbsolute(binary) || /[\\/]/.test(binary)
+          ? path.resolve(binary)
+          : binary;
+      if (process.platform !== "win32") return [resolved, args];
+      return ["cmd.exe", ["/d", "/s", "/c", resolved, ...args]];
+    }
+
+    function ensureLocalIgnored(repoDir: string, entry: string): void {
+      const exclude = path.join(repoDir, ".git", "info", "exclude");
+      if (!fs.existsSync(exclude)) return;
+      const text = fs.readFileSync(exclude, "utf8");
+      if (new RegExp(`^${entry.replace(/[.\\/]/g, "\\$&")}$`, "m").test(text))
+        return;
+      fs.appendFileSync(
+        exclude,
+        `${text.endsWith("\n") ? "" : "\n"}# generated by graph benchmark\n${entry}\n`,
+      );
+    }
+
+    function cleanupInsideFixture(repoDir: string, name: string): void {
+      const root = path.resolve(repoDir);
+      const target = path.resolve(repoDir, name);
+      const relative = path.relative(root, target);
+      if (
+        relative === "" ||
+        relative.startsWith("..") ||
+        path.isAbsolute(relative)
+      ) {
+        throw new Error(`refusing to remove path outside fixture: ${target}`);
+      }
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+
+    function ensureFixtures(projects: TtscBenchmarkGraph.ProjectName[]): void {
+      for (const project of projects) {
+        const spec = TtscBenchmarkGraph.PROJECTS[project];
+        const repoDir = TtscBenchmarkGraph.projectDir(workDir, spec);
+        if (!fs.existsSync(repoDir)) {
+          fs.mkdirSync(path.dirname(repoDir), { recursive: true });
+          runChecked(
+            "git",
+            [
+              "clone",
+              "--depth",
+              "1",
+              "--branch",
+              spec.sourceBranch,
+              spec.sourceRepo,
+              repoDir,
+            ],
+            {
+              label: `clone graph fixture ${project}`,
+              logBase: path.join(outDir, `setup-${project}-source`),
+            },
+          );
+        } else {
+          if (!fs.existsSync(path.join(repoDir, ".git")))
+            throw new Error(`${repoDir} exists but is not a git checkout`);
+          process.stdout.write(`[index-time] reusing fixture ${project}\n`);
+          refreshFixture(project, spec, repoDir);
+        }
+        // ttsc-graph resolves modules through node_modules; an uninstalled
+        // fixture loads a different (smaller) program and times a different job.
+        ensureInstalled(repoDir);
+      }
+    }
+
+    function refreshFixture(
+      project: TtscBenchmarkGraph.ProjectName,
+      spec: ITtscBenchmarkGraphProject,
+      repoDir: string,
+    ): void {
+      runChecked("git", ["fetch", "--depth=1", "origin", spec.sourceBranch], {
+        label: `refresh graph fixture ${project}`,
+        logBase: path.join(outDir, `setup-${project}-fetch`),
+        cwd: repoDir,
+      });
+      runChecked("git", ["reset", "--hard", "FETCH_HEAD"], {
+        label: `reset graph fixture ${project}`,
+        logBase: path.join(outDir, `setup-${project}-reset`),
+        cwd: repoDir,
+      });
+      runChecked(
+        "git",
+        ["clean", "-fdx", "-e", "node_modules", "-e", "**/node_modules"],
+        {
+          label: `clean graph fixture ${project}`,
+          logBase: path.join(outDir, `setup-${project}-clean`),
+          cwd: repoDir,
+        },
+      );
+    }
+
+    function ensureInstalled(repoDir: string): void {
+      if (parsed.flags.has("--no-install")) return;
+      const plan = installPlan(repoDir);
+      if (!plan) return;
+      runChecked(plan.command, plan.args, {
+        label: `install fixture dependencies (${plan.label})`,
+        logBase: path.join(outDir, `setup-${path.basename(repoDir)}-install`),
+        cwd: repoDir,
+      });
+    }
+
+    function installPlan(repoDir: string): {
+      label: string;
+      command: string;
+      args: string[];
+    } | null {
+      if (fs.existsSync(path.join(repoDir, "pnpm-lock.yaml"))) {
+        return packageCommand("pnpm", [
+          "install",
+          "--frozen-lockfile",
+          "--ignore-scripts",
+        ]);
+      }
+      if (fs.existsSync(path.join(repoDir, "package-lock.json"))) {
+        return packageCommand("npm", ["ci", "--ignore-scripts"]);
+      }
+      if (fs.existsSync(path.join(repoDir, "yarn.lock"))) {
+        return packageCommand("yarn", [
+          "install",
+          "--frozen-lockfile",
+          "--ignore-scripts",
+        ]);
+      }
+      if (fs.existsSync(path.join(repoDir, "package.json"))) {
+        return packageCommand("npm", ["install", "--ignore-scripts"]);
+      }
+      return null;
+    }
+
+    function packageCommand(
+      command: string,
+      args: string[],
+    ): { label: string; command: string; args: string[] } {
+      return process.platform === "win32"
+        ? {
+            label: command,
+            command: "cmd.exe",
+            args: [
+              "/d",
+              "/s",
+              "/c",
+              ...(command === "yarn" ? ["corepack", "yarn"] : [command]),
+              ...args,
+            ],
+          }
+        : { label: command, command, args };
     }
 
     function selectTools(value: string): Tool[] {
@@ -467,7 +814,7 @@ export namespace TtscBenchmarkGraphIndexTime {
       flags,
       values,
       positional,
-    }: TtscBenchmarkCommandLine.IArguments): TtscBenchmarkGraph.ProjectName[] {
+    }: IParsedArgs): TtscBenchmarkGraph.ProjectName[] {
       const explicit = [...splitList(values.project ?? ""), ...positional];
       const names = flags.has("--all") ? projectNames() : explicit;
       const selectedNames: TtscBenchmarkGraph.ProjectName[] = [];
@@ -481,32 +828,57 @@ export namespace TtscBenchmarkGraphIndexTime {
       return [...new Set(selectedNames)];
     }
 
-    function parseArgs(
-      argv: readonly string[],
-    ): TtscBenchmarkCommandLine.IArguments {
-      return TtscBenchmarkCommandLine.parse(argv, {
-        flags: [
-          "all",
-          "list",
-          "no-install",
-          "no-setup",
-          "no-website",
-          "reset-index",
-        ],
-        positional: true,
-        repeatable: ["project"],
-        values: [
-          "project",
-          "tools",
-          "tool",
-          "out",
-          "publish",
-          "serena-command",
-          "serena-source",
-          "codebase-memory-binary",
-          "cbm-binary",
-        ],
-      });
+    function parseArgs(argv: string[]): IParsedArgs {
+      const values: Record<string, string> = {};
+      const flags = new Set<string>();
+      const positional: string[] = [];
+      const valueOptions = new Set([
+        "project",
+        "tools",
+        "tool",
+        "out",
+        "publish",
+        "serena-command",
+        "serena-source",
+        "codebase-memory-binary",
+        "cbm-binary",
+      ]);
+      for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === undefined) continue;
+        if (arg.startsWith("--")) {
+          const match = /^--([^=]+)=(.*)$/.exec(arg);
+          const key = match?.[1];
+          const value = match?.[2];
+          if (key !== undefined && value !== undefined) {
+            if (value.length === 0)
+              throw new Error(`option --${key} requires a value`);
+            values[key] =
+              key === "project" ? appendCsv(values.project, value) : value;
+            continue;
+          }
+          const option = arg.slice(2);
+          if (!valueOptions.has(option)) {
+            flags.add(arg);
+            continue;
+          }
+          const next = argv[++i];
+          if (next === undefined || next.startsWith("--"))
+            throw new Error(`option ${arg} requires a value`);
+          values[option] =
+            option === "project" ? appendCsv(values.project, next) : next;
+        } else {
+          positional.push(arg);
+        }
+      }
+      return { values, flags, positional };
+    }
+
+    function appendCsv(
+      left: string | undefined,
+      right: string | undefined,
+    ): string {
+      return [left, right].filter(Boolean).join(",");
     }
 
     function splitList(value: string): string[] {
@@ -514,6 +886,10 @@ export namespace TtscBenchmarkGraphIndexTime {
         .split(",")
         .map((entry) => entry.trim())
         .filter(Boolean);
+    }
+
+    function filenamePart(value: string): string {
+      return String(value).replace(/[^a-zA-Z0-9._-]+/g, "_");
     }
 
     function isJsonRecord(value: unknown): value is JsonRecord {

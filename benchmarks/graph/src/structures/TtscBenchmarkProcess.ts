@@ -12,9 +12,6 @@ export namespace TtscBenchmarkProcess {
 
     /** Human-readable label recorded in benchmark logs. */
     label: string;
-
-    /** Whether Node must not quote the arguments again; absent for no. */
-    windowsVerbatimArguments?: true;
   }
 
   /** MCP stdio server mounted for one benchmark tool arm. */

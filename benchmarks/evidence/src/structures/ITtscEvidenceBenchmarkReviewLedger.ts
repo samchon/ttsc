@@ -80,18 +80,7 @@ export interface ITtscEvidenceBenchmarkReviewCommand {
   finishedAt?: string;
   manifestSha256: string;
   processId?: number;
-
-  /**
-   * How the command ended. An interrupted one was ended together with the run,
-   * so it proves nothing, and a resumed run may ask for it again.
-   */
-  status:
-    | "running"
-    | "succeeded"
-    | "expected-failure"
-    | "failed"
-    | "timed-out"
-    | "interrupted";
+  status: "running" | "succeeded" | "expected-failure" | "failed" | "timed-out";
   exitCode?: number | null;
   signal?: NodeJS.Signals | null;
   outputBytes?: number;

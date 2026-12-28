@@ -1,20 +1,28 @@
 import path from "node:path";
 
-import { EvidenceBenchmarkArgument } from "../EvidenceBenchmarkArgument";
 import { EvidenceBenchmarkLayout } from "../EvidenceBenchmarkLayout";
 import { writeEvidenceBenchmarkReport } from "../EvidenceBenchmarkReport";
 import type { ITtscEvidenceBenchmarkReport } from "../structures/ITtscEvidenceBenchmarkReport";
 
 const repository: string = EvidenceBenchmarkLayout.repositoryRoot;
-const { runIds, paths } = EvidenceBenchmarkArgument.selection(
-  "report",
-  process.argv.slice(2),
-  1,
+const args: string[] = process.argv.slice(2);
+let output: string = path.join(
+  EvidenceBenchmarkLayout.assetsRoot(repository),
+  "aggregate",
 );
-const output: string =
-  paths[0] === undefined
-    ? path.join(EvidenceBenchmarkLayout.assetsRoot(repository), "aggregate")
-    : path.resolve(process.cwd(), paths[0]);
+const runIds: string[] = [];
+let outputAssigned: boolean = false;
+for (let i: number = 0; i < args.length; ++i) {
+  const argument: string = args[i]!;
+  if (argument === "--run-id") {
+    const runId: string | undefined = args[++i];
+    if (runId === undefined) throw new Error("Missing value after --run-id.");
+    runIds.push(runId);
+  } else if (outputAssigned === false) {
+    output = path.resolve(process.cwd(), argument);
+    outputAssigned = true;
+  } else throw new Error(`Unexpected benchmark report argument: ${argument}.`);
+}
 
 const report: ITtscEvidenceBenchmarkReport = writeEvidenceBenchmarkReport({
   repository,

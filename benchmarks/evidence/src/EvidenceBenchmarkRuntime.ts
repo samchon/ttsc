@@ -2,9 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { attemptEach } from "ttsc/internal/process";
 
-import type { ITtscEvidenceBenchmarkCodexHome } from "./structures/ITtscEvidenceBenchmarkCodexHome";
 import type { EvidenceBenchmarkArm } from "./typings/EvidenceBenchmarkArm";
 
 /** Assigns and validates process-level resources owned by one benchmark cell. */
@@ -62,26 +60,28 @@ export namespace EvidenceBenchmarkRuntime {
    *
    * The optional operator home identifies the credential source and the home
    * adopted by a pre-isolation thread. Normal launches use the actual user's
-   * `.codex` directory. The caller releases the returned home once the thread
-   * ended. That removes the copied login and keeps the thread stores a resume
-   * needs. A home without a run root is removed whole, and an adopted home is
-   * the operator's own and stays as it is (#3667).
+   * `.codex` directory. The returned isolated directory belongs to the caller;
+   * a copy or configuration-write failure may leave a partial directory there.
    *
    * @evidence contracts/common.md#principled-implementation Requires the supplied home's actual auth file before choosing a destination, adopts that same home for retained sessions without an isolated home, and otherwise copies only auth bytes plus the pinned browser configuration. This preserves existing thread-store identity without importing unrelated operator configuration.
    * @evidence contracts/common.md#clear-and-simple-design One existing preparation operation accepts its credential/home dependency explicitly while retaining the default user-home resolution; no CLI flag, new exported abstraction or test-specific branch is added.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Reads and copies actual files through native APIs; tests can supply an owned credential home without replacing os.homedir, filesystem methods, environment globals or an authenticated Codex process.
-   * @evidence contracts/common.md#meaningful-documentation Documents credential-source identity, pre-isolation adoption and what a release removes alongside the required browser-server reason.
+   * @evidence contracts/common.md#meaningful-documentation Documents credential-source identity, pre-isolation adoption, caller cleanup ownership and partial-directory failure effects alongside the required browser-server reason.
    * @evidence contracts/portability.md#os-neutral-implementation os.homedir supplies the production default; path.join and native Node filesystem operations consume the explicit home without shell commands or OS-based path case folding.
    * @evidence contracts/performance.md#efficient-algorithms Performs fixed existence checks, one auth copy and one small configuration write; time and transient copy cost follow the credential size rather than scanning historical session stores.
    * @evidence contracts/performance.md#reuse-equivalent-work Retained sessions reuse their existing home identity, but each isolated preparation refreshes auth and pinned configuration because those inputs may change. Session databases are never copied to manufacture reuse.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The returned release removes the copied login, or the whole temporary home, and never touches an adopted operator home. A failed preparation removes its own copy.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Returns the original operator home without acquiring it for adopted sessions; new or existing isolated directories transfer to the caller. A failure after mkdir can leave a partial directory, and successful runRoot-undefined homes have no automatic reclamation here; callers must remove their exact owned roots.
    */
   export function prepareCodexHome(
     runRoot: string | undefined,
     retainedSessionId?: string,
     operatorHome: string = path.join(os.homedir(), ".codex"),
-  ): ITtscEvidenceBenchmarkCodexHome {
-    const real: string = requireLogin(operatorHome);
+  ): string {
+    const real: string = path.join(operatorHome, "auth.json");
+    if (!fs.existsSync(real))
+      throw new Error(
+        `Codex is not logged in: ${real} does not exist. Run \`codex login\` before launching a cell.`,
+      );
 
     // A run that already owns a thread keeps whatever home that thread lives in.
     //
@@ -109,108 +109,32 @@ export namespace EvidenceBenchmarkRuntime {
     // Only a run with no isolated home of its own takes this path, so every run
     // launched under isolation keeps it, including one forked from a
     // checkpoint — a fork holds no session and starts its thread here.
-    if (runRoot === undefined) return createTemporaryHome(real, BROWSER_CONFIG);
-    const home: string = path.join(runRoot, "codex-home");
-    if (retainedSessionId !== undefined && !fs.existsSync(home))
-      return { path: operatorHome, copies: [], release: () => {} };
+    const home: string =
+      runRoot === undefined
+        ? fs.mkdtempSync(path.join(os.tmpdir(), "evidence-codex-home-"))
+        : path.join(runRoot, "codex-home");
+    if (
+      runRoot !== undefined &&
+      retainedSessionId !== undefined &&
+      !fs.existsSync(home)
+    )
+      return operatorHome;
+
     fs.mkdirSync(home, { recursive: true });
-    return fillHome(real, BROWSER_CONFIG, home, [path.join(home, "auth.json")]);
-  }
-
-  /**
-   * Builds the Codex home of the process that judges a Plain review.
-   *
-   * The verdict decides how many supplementation Goals a cell runs, so the
-   * operator's `AGENTS.md`, hooks and MCP servers must not reach the judge
-   * either (#3676). It drives no browser, so its configuration is empty. The
-   * caller releases the home after the inspection, which removes it whole.
-   *
-   * @param operatorHome Codex home that holds the login.
-   */
-  export function prepareJudgeHome(
-    operatorHome: string = path.join(os.homedir(), ".codex"),
-  ): ITtscEvidenceBenchmarkCodexHome {
-    return createTemporaryHome(requireLogin(operatorHome), "");
-  }
-
-  /**
-   * Does work, then releases every home that is in the list by that time.
-   *
-   * Each home has its turn, whatever failed. The error of the work comes first,
-   * and what could not be released is told beside it.
-   *
-   * @param homes Homes of the work, which can add to them.
-   * @param work Uses the homes.
-   */
-  export async function releaseAfter<T>(
-    homes: readonly Pick<ITtscEvidenceBenchmarkCodexHome, "release">[],
-    work: () => Promise<T>,
-  ): Promise<T> {
-    let outcome: () => T;
-    try {
-      const value: T = await work();
-      outcome = () => value;
-    } catch (error) {
-      outcome = () => {
-        throw error;
-      };
-    }
-    attemptEach(homes, (home) => home.release(), outcome);
-    return outcome();
-  }
-
-  const BROWSER_CONFIG: string = [
-    "[mcp_servers.playwright]",
-    `command = "npx"`,
-    `args = ["-y", "${BROWSER_MCP_SPECIFIER}"]`,
-    "required = true",
-    `startup_timeout_sec = ${BROWSER_MCP_STARTUP_TIMEOUT_SECONDS}`,
-    "",
-  ].join("\n");
-
-  function requireLogin(operatorHome: string): string {
-    const login: string = path.join(operatorHome, "auth.json");
-    if (!fs.existsSync(login))
-      throw new Error(
-        `Codex is not logged in: ${login} does not exist. Run \`codex login\` before launching a cell.`,
-      );
-    return login;
-  }
-
-  function createTemporaryHome(
-    login: string,
-    config: string,
-  ): ITtscEvidenceBenchmarkCodexHome {
-    const home: string = fs.mkdtempSync(
-      path.join(os.tmpdir(), "evidence-codex-home-"),
+    fs.copyFileSync(real, path.join(home, "auth.json"));
+    fs.writeFileSync(
+      path.join(home, "config.toml"),
+      [
+        "[mcp_servers.playwright]",
+        `command = "npx"`,
+        `args = ["-y", "${BROWSER_MCP_SPECIFIER}"]`,
+        "required = true",
+        `startup_timeout_sec = ${BROWSER_MCP_STARTUP_TIMEOUT_SECONDS}`,
+        "",
+      ].join("\n"),
+      "utf8",
     );
-    return fillHome(login, config, home, [path.join(home, "auth.json"), home]);
-  }
-
-  /** Copies the login into a home whose release removes `copies` in order. */
-  function fillHome(
-    login: string,
-    config: string,
-    home: string,
-    copies: string[],
-  ): ITtscEvidenceBenchmarkCodexHome {
-    // A file that is still open must not keep the copies after it.
-    const release = (first?: () => void): void =>
-      attemptEach(
-        copies,
-        (copy) =>
-          fs.rmSync(copy, { force: true, maxRetries: 10, recursive: true }),
-        first,
-      );
-    try {
-      fs.writeFileSync(path.join(home, "config.toml"), config, "utf8");
-      fs.copyFileSync(login, path.join(home, "auth.json"));
-    } catch (error) {
-      release(() => {
-        throw error;
-      });
-    }
-    return { path: home, copies, release: () => release() };
+    return home;
   }
 
   /** Network endpoints reserved for one subject and arm. */

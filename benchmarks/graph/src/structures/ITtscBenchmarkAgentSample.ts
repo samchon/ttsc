@@ -6,8 +6,11 @@ export interface ITtscBenchmarkAgentSample {
   /** Cached input tokens reported across completed turns. */
   cached?: number;
 
-  /** Hidden reasoning tokens, which {@link tokens} already contains (#3691). */
+  /** Hidden reasoning tokens reported across completed turns. */
   reasoning?: number;
+
+  /** Total tokens after adding separately reported reasoning tokens. */
+  tokensWithReasoning?: number;
 
   /** Number of completed agent turns. */
   turns?: number;
@@ -89,16 +92,16 @@ export namespace ITtscBenchmarkAgentSample {
 
   /** Token usage reported for one completed agent turn. */
   export interface IUsage {
-    /** All input tokens of the turn, cached ones included. */
+    /** Non-cached input tokens charged to the turn. */
     input: number;
 
-    /** Part of the input that the provider's cache served. */
+    /** Input tokens served from the provider cache. */
     cachedInput: number;
 
-    /** All output tokens of the turn, reasoning included. */
+    /** Visible assistant output tokens. */
     output: number;
 
-    /** Part of the output that the provider reports as hidden reasoning. */
+    /** Hidden reasoning tokens reported by the provider. */
     reasoning: number;
   }
 }

@@ -1,9 +1,8 @@
 /**
- * Resolved paths returned after workspace preparation.
+ * Resolved paths returned after atomic workspace preparation.
  *
- * The stage directory is renamed to `root` before the installation, because
- * pnpm writes junctions with absolute targets on Windows. A failure afterwards
- * removes `root`, so callers never receive a partial workspace (#3679).
+ * The stage directory is renamed to `root` only after installation and the
+ * baseline commit succeed, so callers never observe a partial workspace.
  */
 export interface ITtscEvidenceBenchmarkWorkspaceResult {
   /** Final run directory containing records and workspace. */

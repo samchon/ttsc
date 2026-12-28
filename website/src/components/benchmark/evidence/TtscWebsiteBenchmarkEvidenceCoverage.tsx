@@ -38,8 +38,7 @@ export default function TtscWebsiteBenchmarkEvidenceCoverage({
   className?: string;
   expandable?: boolean;
 }) {
-  const { report, coverage, error, coverageError } =
-    useTtscWebsiteBenchmarkEvidenceData();
+  const { report, coverage, error } = useTtscWebsiteBenchmarkEvidenceData();
   const rows: CoverageRow[] = useMemo(
     () => TtscWebsiteBenchmarkEvidenceData.buildCoverage(report, coverage),
     [report, coverage],
@@ -47,12 +46,6 @@ export default function TtscWebsiteBenchmarkEvidenceCoverage({
   const [open, setOpen] = useState<string | null>(null);
   const tooltip = useTtscWebsiteBenchmarkEvidenceTooltip();
 
-  if (coverageError)
-    return (
-      <TtscWebsiteBenchmarkGraphUi.Notice>
-        Could not load the requirement coverage ({coverageError}).
-      </TtscWebsiteBenchmarkGraphUi.Notice>
-    );
   if (error || rows.length === 0) return null;
 
   return (

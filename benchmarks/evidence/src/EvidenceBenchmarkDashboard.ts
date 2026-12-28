@@ -7,7 +7,6 @@ import typia from "typia";
 import { collectEvidenceBenchmarkApiCost } from "./EvidenceBenchmarkApiCost";
 import { EvidenceBenchmarkLayout } from "./EvidenceBenchmarkLayout";
 import { EvidenceBenchmarkStageLog } from "./EvidenceBenchmarkStageLog";
-import { TokenUsage } from "./run/TokenUsage";
 import type { ITtscEvidenceBenchmarkApiCost } from "./structures/ITtscEvidenceBenchmarkApiCost";
 import type {
   ITtscEvidenceBenchmarkReport,
@@ -474,7 +473,7 @@ const summarizeRun = (
     file.state,
   );
   const workElapsedMs: number = threadElapsedMs + inspection.elapsedMs;
-  const totalUsage: ITtscEvidenceBenchmarkTokenUsage = TokenUsage.add(
+  const totalUsage: ITtscEvidenceBenchmarkTokenUsage = addTokenUsage(
     totalTokenUsage(file.state, detached),
     inspection.tokenUsage,
   );
@@ -694,43 +693,49 @@ const collectRunApiCost = (
       stageLogs: runStageLogs(file),
       model: file.cell.model,
       initial:
-        file.cell.reviewLedger === "backend" ? TokenUsage.zero() : initial,
+        file.cell.reviewLedger === "backend" ? emptyTokenUsage() : initial,
       expected: file.state.threadTokenUsage,
       strict,
     });
   if (inherited === null || continuation === null) return null;
-  return combineEvidenceBenchmarkApiCost(inherited, continuation);
+  return {
+    ...continuation,
+    amountUsd:
+      Math.round((inherited.amountUsd + continuation.amountUsd) * 100_000_000) /
+      100_000_000,
+    requests: inherited.requests + continuation.requests,
+    shortContextRequests:
+      inherited.shortContextRequests + continuation.shortContextRequests,
+    longContextRequests:
+      inherited.longContextRequests + continuation.longContextRequests,
+  };
 };
 
+/** Lists one run's retained stage logs in the order the runner wrote them. */
 /**
- * Adds the price of a checkpoint source to that of the run derived from it.
+ * Names every native stream one run produced, for pricing.
  *
- * Every counter is a sum, so a reader sees what both parts replayed (#3674).
+ * A Review inspection is a model run on the cell's own model and effort, so its
+ * requests cost what the cell's cost. Its tokens and time already join the
+ * cell's totals; leaving its stream out of this list priced everything the cell
+ * spent except what judging it spent, which understated exactly the arm that
+ * pays for a judge.
  */
-export const combineEvidenceBenchmarkApiCost = (
-  inherited: ITtscEvidenceBenchmarkApiCost,
-  continuation: ITtscEvidenceBenchmarkApiCost,
-): ITtscEvidenceBenchmarkApiCost => ({
-  ...continuation,
-  amountUsd:
-    Math.round((inherited.amountUsd + continuation.amountUsd) * 100_000_000) /
-    100_000_000,
-  requests: inherited.requests + continuation.requests,
-  shortContextRequests:
-    inherited.shortContextRequests + continuation.shortContextRequests,
-  longContextRequests:
-    inherited.longContextRequests + continuation.longContextRequests,
-  replayedUpdates: inherited.replayedUpdates + continuation.replayedUpdates,
-});
+const runStageLogs = (file: IDashboardStateFile): string[] => [
+  ...EvidenceBenchmarkStageLog.order(file.records.root, file.state.goals),
+  ...inspectionStreams(file.records.root),
+];
 
-/**
- * Lists one run's retained stage logs in the order the runner wrote them.
- *
- * The inspection streams are not among them. They report one usage per turn,
- * which cannot be split into the requests that the rate table prices (#3675).
- */
-const runStageLogs = (file: IDashboardStateFile): string[] =>
-  EvidenceBenchmarkStageLog.order(file.records.root, file.state.goals);
+/** Retained inspection event streams, in attempt order. */
+const inspectionStreams = (root: string): string[] => {
+  const directory: string = path.join(root, "inspection");
+  if (!fs.existsSync(directory)) return [];
+  return fs
+    .readdirSync(directory)
+    .filter((entry) => entry.endsWith(".jsonl"))
+    .sort()
+    .map((entry) => path.join(directory, entry));
+};
 
 const findCheckpointOrigin = (
   run: IDashboardRun,
@@ -799,7 +804,7 @@ const totalTokenUsage = (
   return state.goals
     .filter((goal) => goal.index < nativeStart)
     .reduce(
-      (total, goal) => TokenUsage.add(total, completeGoalUsage(goal)),
+      (total, goal) => addTokenUsage(total, completeGoalUsage(goal)),
       structuredClone(state.threadTokenUsage),
     );
 };
@@ -827,6 +832,29 @@ const completeGoalUsage = (
     reasoningOutputTokens: usage.reasoningOutputTokens,
   };
 };
+
+const addTokenUsage = (
+  left: ITtscEvidenceBenchmarkTokenUsage,
+  right: ITtscEvidenceBenchmarkTokenUsage,
+): ITtscEvidenceBenchmarkTokenUsage => ({
+  totalTokens: left.totalTokens + right.totalTokens,
+  inputTokens: left.inputTokens + right.inputTokens,
+  cachedInputTokens: left.cachedInputTokens + right.cachedInputTokens,
+  cacheWriteInputTokens:
+    left.cacheWriteInputTokens + right.cacheWriteInputTokens,
+  outputTokens: left.outputTokens + right.outputTokens,
+  reasoningOutputTokens:
+    left.reasoningOutputTokens + right.reasoningOutputTokens,
+});
+
+const emptyTokenUsage = (): ITtscEvidenceBenchmarkTokenUsage => ({
+  totalTokens: 0,
+  inputTokens: 0,
+  cachedInputTokens: 0,
+  cacheWriteInputTokens: 0,
+  outputTokens: 0,
+  reasoningOutputTokens: 0,
+});
 
 const stageMeasurements = (
   state: IDashboardState,
@@ -949,10 +977,10 @@ const inspectionCost = (
       (total, inspection) => ({
         attempts: total.attempts + 1,
         failures: total.failures + (inspection.failure === undefined ? 0 : 1),
-        tokenUsage: TokenUsage.add(total.tokenUsage, inspection.tokenUsage),
+        tokenUsage: addTokenUsage(total.tokenUsage, inspection.tokenUsage),
         elapsedMs: total.elapsedMs + inspection.elapsedMs,
       }),
-      { attempts: 0, failures: 0, tokenUsage: TokenUsage.zero(), elapsedMs: 0 },
+      { attempts: 0, failures: 0, tokenUsage: emptyTokenUsage(), elapsedMs: 0 },
     );
 
 const correctedInstructionElapsed = (

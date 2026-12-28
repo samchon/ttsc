@@ -1,6 +1,6 @@
 ---
-title: "I Made TS Compiler Graph MCP: 10x Fewer Tokens in Codex"
-description: "Built on the TypeScript compiler's own APIs, it reads the graph the compiler already resolved instead of guessing at it, so it stays exact and cuts Codex tokens about 10x even on open-ended 'how does this work?' questions. A compiler-exact index handed to your coding agent over MCP, every claim anchored to a file:line span you can open. Also why the other graph and language-server MCP tools (codegraph, codebase-memory, serena), for all their strengths, don't move the token bill on a real question."
+title: "I Made TS Compiler Graph MCP: 10x Fewer Tokens in Claude Code"
+description: "Built on the TypeScript compiler's own APIs, it reads the graph the compiler already resolved instead of guessing at it, so it stays exact and cuts tokens about 10x even on open-ended 'how does this work?' questions. A compiler-exact index handed to your coding agent over MCP, every claim anchored to a file:line span you can open. Also why the other graph and language-server MCP tools (codegraph, codebase-memory, serena), for all their strengths, don't move the token bill on a real question."
 date: "2026-06-30"
 author: "Jeongho Nam"
 ogImage: "/og-graph.png"
@@ -22,9 +22,8 @@ tags:
 >   - Index, never source bodies → tokens stay flat.
 >   - One tool + forced chain-of-thought → the agent uses it, no symbol names.
 >   - Rides the TypeScript compiler → results trusted, so it stops.
-> - **~10x fewer tokens in Codex, answers no worse.**
->   - Median 14x over 8 repos × 2 Codex models × 2 questions, from 4.5x to 69x.
->   - The Claude Code token counts await a new measurement.
+> - **~10x fewer tokens, answers no worse.**
+>   - Conservative median, 8 repos × 4 models.
 >   - TypeScript-only, MIT.
 >   - Four lines to install.
 >
@@ -47,8 +46,6 @@ You're new to a TypeScript repo, so you ask the agent for a tour: _"What's the m
 ![Median token use across every repo, common prompt, Codex GPT-5.6 sol](/benchmark/svg/graph-common-codex-gpt-5.6-sol.svg)
 
 Here's the part that surprised me. This is supposed to be a solved problem: `codegraph`, `codebase-memory-mcp`, and `serena` all hand the agent a code graph over MCP for exactly this. But on the same question with the same agent, their token use swings all over the place, and on some repos they spend more than running with no tool at all. Only `@ttsc/graph` stays flat, however big the repo gets. That gap is why I built it. Every model and the full method are on the [interactive benchmark page](https://ttsc.dev/docs/benchmark/graph).
-
-> **Correction.** This post first claimed 10x for Claude Code too. The token counts of all 156 published Claude Code cells await a new measurement: the benchmark added the usage of a response once per content block, so input counts too high and output too low ([#3669](https://github.com/samchon/ttsc/issues/3669)). Every token number below now comes from the 156 Codex cells.
 
 ### 1.2. What a Code Graph Is
 
@@ -143,22 +140,22 @@ One thing up front. Cutting an agent's tool-call count is the easy part; cutting
 
 What actually happened was a lot less exciting than the pitch.
 
-![zod median tokens on the shared question, Codex GPT-5.6 terra](/benchmark/svg/graph-zod-common-codex-gpt-5.6-terra.svg)
+![zod median tokens on the shared question, Claude Code Opus 4.8](/benchmark/svg/graph-zod-common-claude-code-claude-opus-4-8.svg)
 
-> zod on GPT-5.6 terra. `@ttsc/graph` answers for **7% of the no-MCP baseline**; the three code-graph MCPs land at 71%, 134%, and 181% of it. They cost ten to twenty-six times what the same answer costs through the graph.
+> zod on Opus 4.8. `@ttsc/graph` answers for **5% of the no-MCP baseline**; the three code-graph MCPs land at 41%, 56%, and 70% of it. They do save — and they still cost eight to fourteen times what the same answer costs through the graph.
 
-- The tokens didn't actually drop, or didn't drop where it mattered. The tool-call count fell, but the thing you pay for barely moved, and on a fair number of cells it moved the wrong way. On zod with GPT-5.6 terra, `codegraph` spent **34% more** than running with no MCP at all and `serena` **81% more**. Across the GPT-5.6 matrix the worst cells run to +67% (`codegraph`), +118% (`codebase-memory-mcp`), and +160% (`serena`), while the worst `@ttsc/graph` cell still saves 78%.
+- The tokens didn't actually drop, or didn't drop where it mattered. The tool-call count fell, but the thing you pay for barely moved, and on a fair number of cells it moved the wrong way. On the GPT-5.6 grid, zod is the starkest: `codegraph` spent **4% more** than running with no MCP at all, `codebase-memory-mcp` **66% more**, and `serena` **130% more** — while `@ttsc/graph` answered the same question for 11% of the baseline. Across the GPT-5.6 matrix the worst cells run to +34% (`codegraph`), +82% (`codebase-memory-mcp`), and +207% (`serena`).
 - Claude Code and Codex answered less accurately, not more. They kept missing what I was actually asking for.
 - Extra MCP calls fired on their own and delayed the work I wanted done.
 - I couldn't just ask in plain language either. Every query had to be shaped by hand. `codebase-memory-mcp`'s sharpest tools want a Cypher query or an exact `qualified_name`, `codegraph` wants you to name the symbols in a flow, and `serena` wants you to activate the project and then hand it an exact `name_path` you don't have yet. The hand-shaping alone cost more time than the tools gave back.
 
-zod wasn't a lucky pick, so here is the whole corpus on one question. This is the same onboarding prompt on all eight repositories — the one I actually paste when I enter a codebase I don't know — and the shape to look at is not any single bar but the _variance_. The `@ttsc/graph` bars sit between 54k and 115k tokens whether the repository is a 51k-line backend or three-million-line VS Code, because an index answer is the size of the answer, not the size of the code. Every other bar swings with the repository, because bodies and searches grow with what they crawl:
+zod wasn't a lucky pick, so here is the whole corpus on one question. This is the same onboarding prompt on all eight repositories — the one I actually paste when I enter a codebase I don't know — and the shape to look at is not any single bar but the _variance_. The cyan bars sit flat at roughly a quarter-million tokens whether the repository is a 51k-line backend or three-million-line VS Code, because an index answer is the size of the answer, not the size of the code. Every other bar swings with the repository, because bodies and searches grow with what they crawl:
 
-![Median token use across every repository, shared onboarding question, Codex GPT-5.6 sol](/benchmark/svg/graph-common-codex-gpt-5.6-sol.svg)
+![Median token use across every repository, shared onboarding question, Claude Code Sonnet 5](/benchmark/svg/graph-common-claude-code-claude-sonnet-5.svg)
 
-And because a benchmark that only runs the author's own prompt proves nothing, the second lane borrows the competition's: `codegraph` ships its own per-repository architecture questions, and this chart runs them verbatim, one per project. `@ttsc/graph` is still the cheapest on every one of someone else's questions:
+And because a benchmark that only runs the author's own prompt proves nothing, the second lane borrows the competition's: `codegraph` ships its own per-repository architecture questions, and this chart runs them verbatim, one per project. Same ordering on someone else's questions:
 
-![Median token use, codegraph's own per-repository questions, Codex GPT-5.6 sol](/benchmark/svg/graph-dedicated-codex-gpt-5.6-sol.svg)
+![Median token use, codegraph's own per-repository questions, Claude Code Sonnet 5](/benchmark/svg/graph-dedicated-claude-code-claude-sonnet-5.svg)
 
 And none of that counts the wait before the first question. A code-graph MCP has to index the repository before it can answer anything, and you sit through that build on a cold checkout whether the answer that follows is cheap or not.
 
@@ -168,7 +165,7 @@ And none of that counts the wait before the first question. A code-graph MCP has
 
 The trade bites hardest on VS Code, a three-million-line repository. Its index builds diverge by a factor of twenty-five: `@ttsc/graph` is ready in 29 seconds because the graph falls out of the type-check the compiler was going to run anyway, while `codegraph` crawls for twelve minutes and serena for four and a half before either can say a word.
 
-So for my kind of question, all three left me worse off than before I installed them. Two things are true at once: they're the strongest tools of their kind, built by people who saw the problem before I did; and on the open question, every one made the agent spend more than nothing would have on at least five Codex cells. That's when I went digging.
+So for my kind of question, all three left me worse off than before I installed them. Two things are true at once: they're the strongest tools of their kind, built by people who saw the problem before I did; and on an open question, every one made the agent spend more than nothing would have. That's when I went digging.
 
 ### 2.3. Bodies, and a Buried Graph
 
@@ -176,9 +173,9 @@ The first cause is what each tool does with what it already has.
 
 `codegraph` returns whole source bodies. In its own words, the output is "byte-for-byte identical to what the Read tool returns," and it tells the agent to "treat each block as a Read you have already performed." It's the Read, done for you, which is fine when you're editing. But for a broad "how does this work?" question, the body is the token bomb. Once you're past a handful of files it hits its cap, and the overflow collapses into an "additional relevant files (not shown)" list that tells you not to Read them yourself, so you call `codegraph_explore` again and get more bodies back.
 
-`codebase-memory-mcp` is the more interesting case, because underneath it has the right idea. It builds a real relation graph, a lot like the one I ended up with, that tracks not just where things are but how they call and depend on each other. The trouble is the surface in front of it. That capability is spread across fourteen MCP tools, and the ones that actually reach the relation data want precise input, either a Cypher query or an exact `qualified_name`. (There's a plain-language search too, but it doesn't touch the graph the way the query tools do.) Faced with fourteen tools and a query language, the agent spends its calls finding its way. In the published Codex runs it made a median of 34 MCP calls and four shell calls, where `@ttsc/graph` needed one. The graph was right there; the surface buried it.
+`codebase-memory-mcp` is the more interesting case, because underneath it has the right idea. It builds a real relation graph, a lot like the one I ended up with, that tracks not just where things are but how they call and depend on each other. The trouble is the surface in front of it. That capability is spread across fourteen MCP tools, and the ones that actually reach the relation data want precise input, either a Cypher query or an exact `qualified_name`. (There's a plain-language search too, but it doesn't touch the graph the way the query tools do.) Faced with fourteen tools and a query language, the agent mostly never reached the relation data at all. In the runs I measured it called the MCP zero times and fell back to the shell every time. It gave up and grepped. The graph was right there; the surface buried it.
 
-`serena` manages to do both at once. Because it's backed by a language server its symbols come out properly resolved, but it still serves source bodies on demand, and it puts them behind around fifty tools that the agent only reaches after activating the project and waiting out a language-server cold-start. Given all that, Claude Code grepped too, with a median of zero MCP calls, and Codex made about fifty.
+`serena` manages to do both at once. Because it's backed by a language server its symbols come out properly resolved, but it still serves source bodies on demand, and it puts them behind around fifty tools that the agent only reaches after activating the project and waiting out a language-server cold-start. Given all that, it grepped too, with a median of zero to one MCP calls before falling back to the shell.
 
 So one hands back too much, another keeps the right thing behind a door the agent can't find, and the third manages to do both. None of them moves the token bill.
 
@@ -190,9 +187,9 @@ The second cause is the instructions, and here the three tools scatter in every 
 
 `codegraph` forces its tool, and it forces it hard. The MCP instructions tell the agent to "use it instead of reading files," to "call it before you Read," to "don't grep or Read first," and to reach for it on "almost any question." So it fires even when the graph isn't the answer, on a config file, a small edit, or a question it can't answer at all, and those wasted calls get in the way of the real work. The README is candid about why: the tool only helps when you query it directly and is pure overhead otherwise, so the instructions lean hard on the agent to keep it from becoming overhead.
 
-`codebase-memory-mcp` does the opposite. Its MCP `initialize` sends no instructions at all. What guidance it does have lives in an install-time skill file that the agent never sees if you just wire up the server, and its auto-indexing is off by default. So you get fourteen tools over the wire with almost nothing telling the agent which one to reach for or when, and, as we just saw, it takes dozens of calls to find out.
+`codebase-memory-mcp` does the opposite. Its MCP `initialize` sends no instructions at all. What guidance it does have lives in an install-time skill file that the agent never sees if you just wire up the server, and its auto-indexing is off by default. So you get fourteen tools over the wire with almost nothing telling the agent which one to reach for or when, and, as we just saw, it mostly didn't and fell back to the shell.
 
-`serena` over-directs too, and more literally than the others. In the Claude Code setup its instructions forbid the agent from using its own `Read` and `Edit` on code files, swap in a wholesale replacement system prompt, and warn that the built-in editor "will deny such edits." It gives the agent its own read, grep, and edit tools to use in their place, swapping out the agent's hands for its own. And even after all that, Claude Code still reached for its own grep.
+`serena` over-directs too, and more literally than the others. In the Claude Code setup its instructions forbid the agent from using its own `Read` and `Edit` on code files, swap in a wholesale replacement system prompt, and warn that the built-in editor "will deny such edits." It gives the agent its own read, grep, and edit tools to use in their place, swapping out the agent's hands for its own. And even after all that, the agent still reached for its own grep.
 
 ![A hand holding a hammer next to a hammer prosthesis, showing a tool versus a replacement](/blog/images/hammer-tool-vs-prosthesis.png)
 
@@ -353,7 +350,7 @@ I built this because I kept getting frustrated with `codegraph` in daily use, so
 
 But I owe you the same skepticism I aimed at everyone else. In §2.4 I noted that all three tools reported their best numbers on the scenarios that suited them, and my 10x is no exception.
 
-The 10x stands for a median I measured myself with Codex, on my own repos, over the same two kinds of question the benchmark runs: a shared onboarding tour and `codegraph`'s own per-repo questions. The median is 8x on GPT-5.6 terra and 18x on GPT-5.6 sol. It's still one person's benchmark on a bounded set of scenarios, and on your codebase it could come out lower, maybe a lot lower.
+The 10x is a median I measured myself, on my own repos, over the same two kinds of question the benchmark runs: a shared onboarding tour and `codegraph`'s own per-repo questions. It's conservative, but it's still one person's benchmark on a bounded set of scenarios, and on your codebase it could come out lower, maybe a lot lower.
 
 And if it does, I don't want you to just accept it and move on. I want to know.
 
@@ -380,7 +377,7 @@ npm install -D ttsc @ttsc/graph typescript
 }
 ```
 
-The agent queries the graph on its own, so you never call it by hand. The title says Codex, but any MCP-capable agent works, including Claude Code, Cursor, and the rest.
+The agent queries the graph on its own, so you never call it by hand. The title says Claude Code, but any MCP-capable agent works just as well, including Codex, Cursor, and the rest.
 
 ### 4.4. See It in 3D
 

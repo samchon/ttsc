@@ -1,9 +1,6 @@
-import fs from "node:fs";
-import { ProcessTree, probeLocalProcess } from "ttsc/internal/process";
+import { spawnSync } from "node:child_process";
 
-import { EvidenceBenchmarkProcessWatch } from "../EvidenceBenchmarkProcessWatch.mjs";
-
-const [ownerText, targetText, ...copies] = process.argv.slice(2);
+const [ownerText, targetText] = process.argv.slice(2);
 const ownerPid = Number(ownerText);
 const targetPid = Number(targetText);
 
@@ -15,29 +12,42 @@ if (
 )
   process.exit(2);
 
-const runs = (pid) =>
-  EvidenceBenchmarkProcessWatch.runs(probeLocalProcess(pid));
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-const watch = new EvidenceBenchmarkProcessWatch(copies, {
-  ownerRuns: () => runs(ownerPid),
-  targetRuns: () => runs(targetPid),
-  // The runner started the target as the leader of a group of its own.
-  endTarget: () =>
-    void ProcessTree.end({
-      pid: targetPid,
-      running: true,
-      signal: (signal) => {
-        try {
-          process.kill(targetPid, signal);
-        } catch {
-          // The next look tells whether the target still runs.
-        }
-      },
-    }),
-  exists: fs.existsSync,
-  remove: (copy) =>
-    fs.rmSync(copy, { force: true, maxRetries: 10, recursive: true }),
-});
+const terminate = () => {
+  if (process.platform === "win32")
+    spawnSync("taskkill.exe", ["/pid", String(targetPid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+  else {
+    try {
+      process.kill(-targetPid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(targetPid, "SIGKILL");
+      } catch {
+        // The target exited while its owner was being checked.
+      }
+    }
+  }
+};
+
 const interval = setInterval(() => {
-  if (watch.check()) clearInterval(interval);
+  if (!alive(targetPid)) {
+    clearInterval(interval);
+    process.exit(0);
+  }
+  if (!alive(ownerPid)) {
+    terminate();
+    clearInterval(interval);
+    process.exit(0);
+  }
 }, 1_000);

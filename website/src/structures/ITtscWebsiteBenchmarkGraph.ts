@@ -12,7 +12,7 @@ export namespace ITtscWebsiteBenchmarkGraph {
      * them.
      */
     cached?: number;
-    /** Reasoning output tokens, which `tokens` already contains. */
+    /** Reasoning output tokens, counted separately from `tokens`. */
     reasoning?: number;
     [key: string]: unknown;
   }
@@ -31,8 +31,6 @@ export namespace ITtscWebsiteBenchmarkGraph {
     runs?: number;
     tool?: string;
     question?: string;
-    /** Issue that voids the token counts until the cell is measured again. */
-    recountIssue?: number;
     samples: {
       baseline: AgentSample[];
       graph: AgentSample[];
@@ -129,13 +127,6 @@ export namespace ITtscWebsiteBenchmarkGraph {
     costEstimated?: boolean;
   }
 
-  /** API list price in USD per 1M tokens for one model. */
-  export interface PriceRates {
-    input: number;
-    cachedInput: number;
-    output: number;
-  }
-
   export interface ModelGroup {
     id: string;
     model: string;
@@ -146,8 +137,6 @@ export namespace ITtscWebsiteBenchmarkGraph {
     daemon: boolean;
     runs?: number;
     question?: string;
-    /** Issue that voids the token counts of a cell in this group. */
-    recountIssue?: number;
     codegraphSetupMs?: number;
     codebaseMemorySetupMs?: number;
     serenaSetupMs?: number;
@@ -189,7 +178,6 @@ export namespace ITtscWebsiteBenchmarkGraph {
     id: string;
     label: string;
     meta?: string;
-    recountIssue?: number;
     baseline: Metrics;
     tools: ReductionTool[];
   }

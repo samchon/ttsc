@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
+import type { ITtscBenchmarkGraphRepository } from "./structures/ITtscBenchmarkGraphRepository.ts";
 
 /** Shared prompt, fixture, and path conventions for graph benchmarks. */
 export namespace TtscBenchmarkGraph {
@@ -25,42 +26,51 @@ export namespace TtscBenchmarkGraph {
    * Graph fixture corpus shared by agent and cold-index runners.
    *
    * Each tsconfig matches the program held by an editor, including tests where
-   * the fixture supplies `tsconfig.graph.json`. The prompt manifest lists its
-   * questions in this order.
+   * the fixture supplies `tsconfig.graph.json`.
    */
   export const PROJECTS = {
     excalidraw: fixture("excalidraw", "ttsc-benchmark-excalidraw", {
       tsconfig: "tsconfig.json",
     }),
-    vscode: fixture("vscode", "ttsc-benchmark-vscode", {
-      tsconfig: "src/tsconfig.json",
-    }),
-    nestjs: fixture("nestjs", "ttsc-benchmark-nestjs"),
     vue: fixture("vue", "ttsc-benchmark-vue"),
-    zod: fixture("zod", "ttsc-benchmark-zod"),
+    rxjs: fixture("rxjs", "ttsc-benchmark-rxjs"),
     typeorm: fixture("typeorm", "ttsc-benchmark-typeorm", {
       tsconfig: "tsconfig.json",
     }),
-    rxjs: fixture("rxjs", "ttsc-benchmark-rxjs"),
+    zod: fixture("zod", "ttsc-benchmark-zod"),
+    nestjs: fixture("nestjs", "ttsc-benchmark-nestjs"),
+    vscode: fixture("vscode", "ttsc-benchmark-vscode", {
+      tsconfig: "src/tsconfig.json",
+    }),
     "shopping-backend": fixture("shopping-backend", "shopping-backend"),
   } satisfies Record<string, ITtscBenchmarkGraphProject>;
 
   /** Name of a project registered in the graph fixture corpus. */
   export type ProjectName = keyof typeof PROJECTS;
 
-  /**
-   * Resolves the graph fixture root outside the measured repository.
-   *
-   * Git and the agents use it from other working directories, so a relative
-   * value resolves here, once (#3699). An empty value counts as unset.
-   */
-  export function resolveWorkDir(
-    repositoryRoot: string,
-    environment: NodeJS.ProcessEnv = process.env,
-  ): string {
-    return path.resolve(
-      environment.TTSC_GRAPH_BENCH_WORK ||
-        path.join(repositoryRoot, "..", "graph-benchmark-work"),
+  /** Upstream and fixture repository metadata shared by graph harnesses. */
+  export const REPOSITORIES = {
+    excalidraw: repository(
+      "https://github.com/excalidraw/excalidraw",
+      PROJECTS.excalidraw,
+    ),
+    vscode: repository("https://github.com/microsoft/vscode", PROJECTS.vscode),
+    nestjs: repository("https://github.com/nestjs/nest", PROJECTS.nestjs),
+    vue: repository("https://github.com/vuejs/core", PROJECTS.vue),
+    zod: repository("https://github.com/colinhacks/zod", PROJECTS.zod),
+    typeorm: repository("https://github.com/typeorm/typeorm", PROJECTS.typeorm),
+    rxjs: repository("https://github.com/ReactiveX/rxjs", PROJECTS.rxjs),
+    "shopping-backend": repository(
+      "https://github.com/samchon/shopping-backend",
+      PROJECTS["shopping-backend"],
+    ),
+  } satisfies Record<ProjectName, ITtscBenchmarkGraphRepository>;
+
+  /** Resolves the graph fixture root outside the measured repository. */
+  export function resolveWorkDir(repositoryRoot: string): string {
+    return (
+      process.env.TTSC_GRAPH_BENCH_WORK ??
+      path.resolve(repositoryRoot, "..", "graph-benchmark-work")
     );
   }
 
@@ -82,6 +92,18 @@ export namespace TtscBenchmarkGraph {
       sourceRepo: `https://github.com/samchon/${repository}.git`,
       sourceBranch: "graph",
       tsconfig,
+    };
+  }
+
+  function repository(
+    url: string,
+    project: ITtscBenchmarkGraphProject,
+  ): ITtscBenchmarkGraphRepository {
+    return {
+      url,
+      fixtureUrl: project.sourceRepo,
+      fixtureBranch: project.sourceBranch,
+      tsconfig: project.tsconfig,
     };
   }
 }

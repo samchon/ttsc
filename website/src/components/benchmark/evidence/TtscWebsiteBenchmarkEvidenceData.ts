@@ -310,6 +310,13 @@ export interface CoverageEdgeRow {
 }
 
 /**
+ * What each edge means, in the direction it is measured.
+ *
+ * The stored names are the graph's own vocabulary, and `columnToProperty` says
+ * nothing to a reader who has not read the rule set. The label says which
+ * population is being asked about and what it has to reach.
+ */
+/**
  * The fold's intermediates, leaves first, in the order the composition needs
  * them. A reader checking the score by hand works down this list.
  */
@@ -324,13 +331,6 @@ const WHOLENESS_ORDER: readonly {
   { key: "model", label: "Q(model)" },
 ];
 
-/**
- * What each edge means, in the direction it is measured.
- *
- * The stored names are the graph's own vocabulary, and `columnToProperty` says
- * nothing to a reader who has not read the rule set. The label says which
- * population is being asked about and what it has to reach.
- */
 const EDGE_LABELS: Record<string, string> = {
   requirementToModel: "Requirement reaches a schema model",
   requirementToOperation: "Requirement reaches a published operation",

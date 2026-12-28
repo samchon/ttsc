@@ -1,53 +1,5 @@
 [
   {
-    "issue": 3668,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_trace_analysis_leaves_out_failed_runs.ts"
-    ],
-    "with": [
-      "tests/test-ttsc/src/internal/analyzeBenchmarkTraces.ts",
-      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
-    ],
-    "failures": ["a failed run moves the analyzed median"]
-  },
-  {
-    "issue": 3669,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_trace_analysis_counts_a_response_once.ts"
-    ],
-    "with": [
-      "tests/test-ttsc/src/internal/analyzeBenchmarkTraces.ts",
-      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
-    ],
-    "failures": ["a response counts once for each of its blocks"]
-  },
-  {
-    "issue": 3680,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_trace_analysis_sees_every_comparator.ts"
-    ],
-    "with": [
-      "tests/test-ttsc/src/internal/analyzeBenchmarkTraces.ts",
-      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
-    ],
-    "failures": ["a comparator's calls are missing from the graph lane"]
-  },
-  {
-    "issue": 3670,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_command_lines_refuse_unknown_options.ts"
-    ],
-    "failures": ["a mistyped option was accepted"]
-  },
-  {
-    "issue": 3670,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_command_lines_stop_every_graph_command.ts"
-    ],
-    "with": ["tests/test-ttsc/src/internal/runBenchmarkCommand.ts"],
-    "failures": ["ran with a mistyped option"]
-  },
-  {
     "issue": 3670,
     "tests": [
       "tests/test-ttsc/src/features/utility/test_benchmark_performance_options_refuse_mistakes.ts"
@@ -56,41 +8,11 @@
     "failures": ["a mistyped option starts the sweep"]
   },
   {
-    "issue": 3672,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_runner_options_name_no_daemon_mode.ts"
-    ],
-    "with": ["tests/test-ttsc/src/internal/runBenchmarkCommand.ts"],
-    "failures": ["the runner accepted a mode that no tool has"]
-  },
-  {
-    "issue": 3673,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_review_edits_keep_dollar_signs.ts"
-    ],
-    "with": ["tests/test-ttsc/src/internal/AuthoredBackendReview.ts"],
-    "failures": ["the edit expanded the agent's text"]
-  },
-  {
     "issue": 3673,
     "tests": [
       "tests/test-ttsc/src/features/utility/test_benchmark_tarball_paths_stay_literal.ts"
     ],
     "failures": ["a dollar sign of the path was expanded"]
-  },
-  {
-    "issue": 3675,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_chart_price_note_leaves_out_inspections.ts"
-    ],
-    "failures": ["the chart claims a price that it does not hold"]
-  },
-  {
-    "issue": 3677,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_failed_inspections_keep_their_tokens.ts"
-    ],
-    "failures": ["Review inspection exited with code 1 and signal null."]
   },
   {
     "issue": 3695,
@@ -129,48 +51,5 @@
       "tests/test-ttsc/src/features/utility/test_benchmark_verification_starts_each_cell_clean.ts"
     ],
     "failures": ["a cell sees what the one before it left"]
-  },
-  {
-    "issue": 3699,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_folders_resolve_relative_values.ts"
-    ],
-    "moved": {
-      "tests/test-ttsc/src/internal/resolveGraphWorkDir.ts": "import { TtscBenchmarkGraph } from \"../../../../benchmarks/graph/src/TtscBenchmarkGraph.ts\";\nconst name = \"TTSC_GRAPH_BENCH_WORK\";\nconst write = (value) => {\n  if (value === undefined) delete process.env[name];\n  else process.env[name] = value;\n};\nexport const resolveGraphWorkDir = (repository, value) => {\n  const before = process.env[name];\n  write(value);\n  try {\n    return TtscBenchmarkGraph.resolveWorkDir(repository);\n  } finally {\n    write(before);\n  }\n};"
-    },
-    "failures": ["a relative folder stays unresolved"]
-  },
-  {
-    "issue": 3691,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_reasoning_counts_once.ts"
-    ],
-    "with": [
-      "tests/test-ttsc/src/internal/auditBenchmarkTrace.ts",
-      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
-    ],
-    "failures": ["the audit adds the reasoning tokens again"]
-  },
-  {
-    "issue": 3692,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_trace_audit_saves_each_token_once.ts"
-    ],
-    "with": [
-      "tests/test-ttsc/src/internal/auditBenchmarkTrace.ts",
-      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
-    ],
-    "failures": ["the audit saves more output than the run received"]
-  },
-  {
-    "issue": 3693,
-    "tests": [
-      "tests/test-ttsc/src/features/utility/test_benchmark_trace_audit_needs_a_subject.ts"
-    ],
-    "with": [
-      "tests/test-ttsc/src/internal/auditBenchmarkTrace.ts",
-      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
-    ],
-    "failures": ["option(s) that select no single subject"]
   }
 ]

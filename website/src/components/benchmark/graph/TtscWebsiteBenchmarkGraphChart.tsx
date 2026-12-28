@@ -273,25 +273,6 @@ function ReductionTooltip({
   );
 }
 
-/** Names the rows whose token counts await a new measurement, and why. */
-function RecountNotice({ issue }: { issue: number }) {
-  return (
-    <p className="border-b border-[#c7dff4] bg-amber-50 px-5 py-2.5 text-[12px] text-amber-900">
-      Rows marked &quot;awaiting a new measurement&quot; have wrong token
-      counts. The benchmark added the usage of a Claude Code response once per
-      content block, so input counts too high and output too low. Calls, time
-      and cost are not affected. See{" "}
-      <a
-        className="underline"
-        href={`https://github.com/samchon/ttsc/issues/${issue}`}
-      >
-        #{issue}
-      </a>
-      .
-    </p>
-  );
-}
-
 export default function TtscWebsiteBenchmarkGraphChart({
   eyebrow,
   title,
@@ -306,9 +287,6 @@ export default function TtscWebsiteBenchmarkGraphChart({
   aside?: string;
 }) {
   const { domain } = useMemo(() => ({ domain: tokenDomain(rows) }), [rows]);
-  const recountIssue = rows.find(
-    (row) => row.recountIssue !== undefined,
-  )?.recountIssue;
 
   return (
     <section
@@ -320,9 +298,6 @@ export default function TtscWebsiteBenchmarkGraphChart({
         description={description}
         aside={aside}
       />
-      {recountIssue !== undefined ? (
-        <RecountNotice issue={recountIssue} />
-      ) : null}
       <p className="border-b border-[#c7dff4] px-5 py-2.5 font-mono text-[11px] text-slate-500">
         lower is better
       </p>
@@ -347,11 +322,7 @@ export default function TtscWebsiteBenchmarkGraphChart({
                 <span className="truncate text-[13px] font-semibold text-slate-800">
                   {row.label}
                 </span>
-                {row.recountIssue !== undefined ? (
-                  <span className="shrink-0 font-mono text-[11px] text-amber-700">
-                    awaiting a new measurement
-                  </span>
-                ) : row.meta ? (
+                {row.meta ? (
                   <span className="shrink-0 font-mono text-[11px] text-slate-500">
                     {row.meta}
                   </span>

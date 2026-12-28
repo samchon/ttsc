@@ -1,11 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
-import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
-import { TtscBenchmarkGraphClaudeUsage } from "./TtscBenchmarkGraphClaudeUsage.ts";
-import type { ITtscBenchmarkGraphClaudeUsage } from "./structures/ITtscBenchmarkGraphClaudeUsage.ts";
-
 /**
  * Analyzes graph-benchmark trace navigation without scoring answer prose.
  *
@@ -70,8 +65,6 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
 
     interface ITraceRun {
       run: number;
-      /** False if the report marks the sample of this trace as failed. */
-      measured: boolean;
       tokens: number;
       cached: number;
       reasoning: number;
@@ -89,8 +82,6 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
 
     interface IArmSummary {
       runs: number;
-      /** Traces whose failed samples the medians leave out. */
-      failedRuns: number;
       medianTokens: number;
       medianTools: number;
       medianOutputBytes: number;
@@ -99,9 +90,10 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
       cleanRuns: number;
     }
 
-    const { values } = TtscBenchmarkCommandLine.parse(process.argv.slice(2), {
-      values: ["out", "report", "token-headline", "trace-dir"],
-    });
+    function arg(name: string, fallback?: string): string | undefined {
+      const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
+      return hit ? hit.slice(name.length + 3) : fallback;
+    }
 
     function isJsonRecord(value: unknown): value is JsonRecord {
       return (
@@ -125,12 +117,14 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
       return typeof value === "number" || value === null ? value : undefined;
     }
 
-    const reportPath = values.report;
-    const report =
-      reportPath === undefined
-        ? undefined
-        : asJsonRecord(JSON.parse(fs.readFileSync(reportPath, "utf8")));
-    const traceDir = values["trace-dir"] ?? stringValue(report?.traceDir);
+    const reportPath = arg("report");
+    let traceDir = arg("trace-dir");
+    if (!traceDir && reportPath) {
+      const report: unknown = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+      if (isJsonRecord(report) && typeof report.traceDir === "string") {
+        traceDir = report.traceDir;
+      }
+    }
     if (!traceDir) {
       console.error(
         "analyze-traces.ts: --trace-dir=<dir> or --report=<path> required",
@@ -142,14 +136,14 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
       process.exit(1);
     }
 
-    const outPath = values.out;
+    const outPath = arg("out");
     const TS_SOURCE = /\.(ts|tsx|mts|cts)$/i;
     const SHELL_SEARCH = /\b(grep|rg|ag|find|sed|awk|Select-String)\b/i;
     const SHELL_READ_TS =
       /\b(cat|head|tail|type|Get-Content|gc)\b[^|]*\.[cm]?tsx?\b/i;
 
     function laneOf(name: string): Lane {
-      if (TtscBenchmarkGraphAgentSample.isGraphTool(name)) return "graph";
+      if (/graph|ttsc/i.test(name)) return "graph";
       if (name === "Read") return "read";
       if (name === "Grep" || name === "Glob") return "search";
       if (name === "Bash" || name === "PowerShell" || name === "Shell")
@@ -159,7 +153,6 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
 
     function parseTrace(text: string): ITraceResult {
       const calls: ITraceCall[] = [];
-      const claude = new TtscBenchmarkGraphClaudeUsage();
       let tokens = 0;
       let cached = 0;
       let reasoning = 0;
@@ -223,14 +216,16 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
           }
         }
 
-        const result = asJsonRecord(event.usage);
-        if (eventType === "result" && result)
-          claude.addResult(claudeUsage(result));
         if (eventType !== "assistant") continue;
         const message = asJsonRecord(event.message);
         const usage = asJsonRecord(message?.usage);
-        if (usage)
-          claude.addResponse(stringValue(message?.id), claudeUsage(usage));
+        if (usage) {
+          tokens +=
+            numberValue(usage.input_tokens) +
+            numberValue(usage.output_tokens) +
+            numberValue(usage.cache_read_input_tokens) +
+            numberValue(usage.cache_creation_input_tokens);
+        }
         const textBlocks: string[] = [];
         const content = Array.isArray(message?.content) ? message.content : [];
         for (const value of content) {
@@ -252,26 +247,7 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
         if (textBlocks.length) messages.push(textBlocks.join("\n"));
       }
 
-      return {
-        calls,
-        tokens: tokens + claude.tokens,
-        cached,
-        reasoning,
-        turns,
-        messages,
-        types,
-      };
-    }
-
-    function claudeUsage(usage: JsonRecord): ITtscBenchmarkGraphClaudeUsage {
-      return {
-        cache_creation_input_tokens: numberValue(
-          usage.cache_creation_input_tokens,
-        ),
-        cache_read_input_tokens: numberValue(usage.cache_read_input_tokens),
-        input_tokens: numberValue(usage.input_tokens),
-        output_tokens: numberValue(usage.output_tokens),
-      };
+      return { calls, tokens, cached, reasoning, turns, messages, types };
     }
 
     function mcpCallName(item: JsonRecord): string {
@@ -446,11 +422,6 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
           : { issues: [], fallbacks: [] };
       (byArm[arm] ??= []).push({
         run: Number(run),
-        measured: TtscBenchmarkGraphAgentSample.isMeasuredTrace(
-          report,
-          arm,
-          Number(run),
-        ),
         tokens: parsed.tokens,
         cached: parsed.cached,
         reasoning: parsed.reasoning,
@@ -479,13 +450,12 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
     console.log(`Trace analysis: ${traceDir}\n`);
     const summary: Record<string, IArmSummary> = {};
     for (const [arm, runs] of Object.entries(byArm)) {
-      const measured = runs.filter((run) => run.measured);
       const medLanes: ICallCounts = {
-        graph: median(measured.map((run) => run.counts.graph)),
-        read: median(measured.map((run) => run.counts.read)),
-        search: median(measured.map((run) => run.counts.search)),
-        shell: median(measured.map((run) => run.counts.shell)),
-        other: median(measured.map((run) => run.counts.other)),
+        graph: median(runs.map((run) => run.counts.graph)),
+        read: median(runs.map((run) => run.counts.read)),
+        search: median(runs.map((run) => run.counts.search)),
+        shell: median(runs.map((run) => run.counts.shell)),
+        other: median(runs.map((run) => run.counts.other)),
       };
       const issues = runs.flatMap((run) => run.issues);
       const issueTally: Record<string, number> = {};
@@ -495,22 +465,16 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
 
       const armSummary: IArmSummary = {
         runs: runs.length,
-        failedRuns: runs.length - measured.length,
-        medianTokens: median(measured.map((run) => run.tokens)),
-        medianTools: median(measured.map((run) => run.tools)),
-        medianOutputBytes: median(measured.map((run) => run.outputBytes)),
+        medianTokens: median(runs.map((run) => run.tokens)),
+        medianTools: median(runs.map((run) => run.tools)),
+        medianOutputBytes: median(runs.map((run) => run.outputBytes)),
         medianByLane: medLanes,
         misuseTally: issueTally,
         cleanRuns: runs.length - runsWithMisuse,
       };
       summary[arm] = armSummary;
 
-      console.log(
-        `[${arm}]  ${runs.length} run(s)` +
-          (armSummary.failedRuns > 0
-            ? `, medians without ${armSummary.failedRuns} failed`
-            : ""),
-      );
+      console.log(`[${arm}]  ${runs.length} run(s)`);
       console.log(
         `  median tokens ${armSummary.medianTokens}   tools ${armSummary.medianTools}` +
           `   output ${armSummary.medianOutputBytes} bytes` +
@@ -534,7 +498,7 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
       console.log("");
     }
 
-    if (reportPath || values["token-headline"]) {
+    if (reportPath || arg("token-headline")) {
       const baseline = summary.baseline?.medianTokens ?? 0;
       const graph = summary.graph?.medianTokens ?? 0;
       if (baseline && graph)

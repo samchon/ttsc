@@ -515,19 +515,6 @@ export namespace EvidenceBenchmarkCheckpoint {
     return hash.digest("hex");
   }
 
-  /**
-   * Orders the entries of a hashed folder alike on every machine.
-   *
-   * `localeCompare` follows the locale of the process, so a checkpoint could
-   * fail its verification elsewhere (#3704). English keeps the hashes of the
-   * checkpoints that are already retained.
-   */
-  export function compareNames(left: string, right: string): number {
-    return ORDER.compare(left, right) || (left < right ? -1 : +(left > right));
-  }
-
-  const ORDER: Intl.Collator = new Intl.Collator("en");
-
   function visit(
     root: string,
     closure: (file: string, relative: string) => void,
@@ -535,7 +522,7 @@ export namespace EvidenceBenchmarkCheckpoint {
     const recurse = (directory: string, relative: string): void => {
       for (const entry of fs
         .readdirSync(directory, { withFileTypes: true })
-        .sort((left, right) => compareNames(left.name, right.name))) {
+        .sort((left, right) => left.name.localeCompare(right.name))) {
         const child: string = path.posix.join(relative, entry.name);
         const location: string = path.join(directory, entry.name);
         if (entry.isDirectory()) recurse(location, child);

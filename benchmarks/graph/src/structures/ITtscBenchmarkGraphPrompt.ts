@@ -22,10 +22,19 @@ export interface ITtscBenchmarkGraphPrompt {
   questionSha256: string;
 }
 
-/** Companion family and resolved-text contracts for a graph prompt. */
+/** Companion manifest and resolved-text contracts for a graph prompt. */
 export namespace ITtscBenchmarkGraphPrompt {
   /** Tool-neutral graph prompt family rendered by the website. */
   export type Family = "common" | "dedicated";
+
+  /** Versioned manifest of graph benchmark prompt definitions. */
+  export interface IManifest {
+    /** Manifest schema version understood by the runner. */
+    schemaVersion: 1;
+
+    /** Prompt definitions integrity checked when loaded. */
+    prompts: ITtscBenchmarkGraphPrompt[];
+  }
 
   /** Prompt definition paired with its verified question text. */
   export interface IResolved {

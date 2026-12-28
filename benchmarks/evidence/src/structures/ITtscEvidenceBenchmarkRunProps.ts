@@ -35,6 +35,12 @@ export interface ITtscEvidenceBenchmarkRunProps {
   /** Sanitized child-process environment. */
   environment?: NodeJS.ProcessEnv;
 
+  /** Optional executable override used by deterministic fixtures. */
+  command?: string;
+
+  /** Arguments placed before the native Codex arguments. */
+  commandPrefixArguments?: readonly string[];
+
   /** Exact source boundary used to create a checkpoint-derived thread. */
   fork?: {
     sourceSessionId: string;
@@ -46,6 +52,18 @@ export interface ITtscEvidenceBenchmarkRunProps {
 
   /** Registers runner-owned backend review ledger tools on a fresh thread. */
   reviewLedger?: "backend";
+
+  /** Grace period for app-server to exit after its standard input closes. */
+  shutdownGraceMs?: number;
+
+  /**
+   * Hard bound on one runner-owned review inspection.
+   *
+   * An inspection that never returns would stall the cell behind a process
+   * nobody is watching, so it is stopped and recorded as a failed inspection,
+   * which leaves the run at the operator boundary instead of nowhere.
+   */
+  inspectionTimeoutMs?: number;
 
   /** Append-only observer for native stream chunks. */
   onOutput: (

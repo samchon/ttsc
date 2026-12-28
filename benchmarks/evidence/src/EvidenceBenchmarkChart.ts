@@ -1,3 +1,4 @@
+import { EvidenceBenchmarkInstruction } from "./EvidenceBenchmarkInstruction";
 import type {
   ITtscEvidenceBenchmarkReport,
   ITtscEvidenceBenchmarkReportCell,
@@ -296,12 +297,15 @@ export namespace EvidenceBenchmarkChart {
 
   const stagePhase = (stage: string): PhaseName => {
     // Supplementation reminders belong to the Review they supplement, however
-    // many of them a scope needed. The limit of the instruction module is for new
-    // runs, and a published run may have more (#3995).
-    const supplement = /^(backend|frontend|overall)-remind-[1-9][0-9]*$/u.exec(
-      stage,
-    );
-    if (supplement !== null)
+    // many of them a scope needed. The bound lives on the instruction module, so
+    // raising it there must not silently drop stages out of a chart here.
+    const supplement =
+      /^(backend|frontend|overall)-remind-([1-9][0-9]*)$/u.exec(stage);
+    if (
+      supplement !== null &&
+      Number(supplement[2]) <=
+        EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT
+    )
       return `${supplement[1] as "backend" | "frontend" | "overall"}-review`;
     switch (stage) {
       case "backend-start":
@@ -680,7 +684,7 @@ export namespace EvidenceBenchmarkChart {
         : `${providers.join(", ")} rates${dates.length === 0 ? "" : ` from ${dates.sort().join(", ")}`}`;
     return [
       `API cost uses ${source}, emitted only after every measured request reconciles with retained counters.`,
-      "Token and time totals include Review inspection. The API cost does not: an inspection reports one sum for all its requests.",
+      "Review inspection runs on the cell's own model and effort, so its tokens, time and price all sit inside these totals.",
     ];
   };
 

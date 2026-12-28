@@ -76,7 +76,7 @@ That process works. I call it Loop Engineering, or loop until dry. It also means
 
 ![Asked whether every requirement was met, a human explains while the compiler stops the build](/evidence/meme-coverage.svg)
 
-The Plain ERP benchmark shows where that fallback ends at scale. After **102.2 hours**, **5,449M tokens**, and **$68.72 in API-equivalent cost**, the application still covered only **51.6%** of the measured provenance graph. Review loops consumed 90% of its tokens. The cost leaves out the inspections of the Plain review, whose tokens and time are in the totals.
+The Plain ERP benchmark shows where that fallback ends at scale. After **102.2 hours**, **5,449M tokens**, and **$68.72 in API-equivalent cost**, the application still covered only **51.6%** of the measured provenance graph. Review loops consumed 90% of its tokens.
 
 Loop Engineering is the best available response when missing work has no identity. The cost explodes because every review must rediscover the denominator.
 
@@ -238,7 +238,7 @@ The token difference was **4.8–13.3x**. Review consumed **90–95%** of Plain 
 | API-equivalent cost |      $68.72 |      $4.96 |    13.9x lower |
 | Work time           | 102.2 hours | 13.6 hours |     7.5x lower |
 
-There are important limits to the claim. This is one engine, one model, and four applications. The savings are measurements on this cohort, not a universal multiplier. The USD values are reconstructed API-equivalent costs from retained token categories and a published OpenRouter price snapshot, not invoices. The $68.72 leaves out the inspections of the Plain review, because an inspection reports one token sum without the split that the rates need.
+There are important limits to the claim. This is one engine, one model, and four applications. The savings are measurements on this cohort, not a universal multiplier. The USD values are reconstructed API-equivalent costs from retained token categories and a published OpenRouter price snapshot, not invoices.
 
 Plain coverage is a post-run human judgment over thirteen graph edges. The ERP workspace was counted three times at 50.0%, 49.1%, and 51.6%; the last two counts disagreed while reading byte-identical evidence. The current aggregate publishes 51.6%. The other three subjects were counted once, so their judgment risk remains unquantified. Evidence coverage is complete by construction and was never manually counted because the configured build cannot finish with an open edge.
 

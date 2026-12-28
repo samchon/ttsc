@@ -1,9 +1,9 @@
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { EvidenceBenchmarkReviewProcess } from "./EvidenceBenchmarkReviewProcess";
-import { EvidenceBenchmarkShell } from "./EvidenceBenchmarkShell";
+import { EvidenceBenchmarkToolchain } from "./EvidenceBenchmarkToolchain";
 import type { ITtscEvidenceBenchmarkGoalRecord } from "./structures/ITtscEvidenceBenchmarkGoalRecord";
 import type {
   ITtscEvidenceBenchmarkReviewCalibration,
@@ -36,13 +36,17 @@ interface IReviewReplacement {
   newText: string;
 }
 
-/**
- * The backend commands that this process runs now.
- *
- * The saved state cannot tell, because a killed runner leaves a command there
- * that says it runs (#3947).
- */
-const ACTIVE: WeakSet<ITtscEvidenceBenchmarkReviewCommand> = new WeakSet();
+interface ICommandResult {
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: Buffer;
+  stderr: Buffer;
+  timedOut: boolean;
+  outputLimited: boolean;
+  cleanupForced: boolean;
+  watchClean: boolean;
+  watchErrors: boolean;
+}
 
 const CONFIGURATION_PATHS = [
   ".node-version",
@@ -203,8 +207,6 @@ export namespace EvidenceBenchmarkReviewLedger {
     call: IToolCall;
     onChange?: () => Promise<void>;
     signal?: AbortSignal;
-    /** Starts and ends the backend commands; the system by default. */
-    host?: EvidenceBenchmarkReviewProcess.IHost;
   }): Promise<IToolResult> {
     if (
       props.goal.name !== "backend-review" &&
@@ -222,17 +224,6 @@ export namespace EvidenceBenchmarkReviewLedger {
     if (props.call.tool === "review_run_backend_command")
       return runBackendCommand(props);
     return failure(`Unknown review ledger tool: ${props.call.tool}`);
-  }
-
-  /**
-   * Closes the commands that a killed runner left open in the saved state.
-   *
-   * They ended without a witness, so they prove nothing (#3947).
-   */
-  export function resume(state: ITtscEvidenceBenchmarkRunState): void {
-    for (const ledger of state.reviewLedgers ?? [])
-      for (const entry of ledger.commands ?? [])
-        if (entry.status === "running") entry.status = "interrupted";
   }
 
   /** Rejects native shell concurrency and lifecycle commands during review. */
@@ -260,7 +251,7 @@ export namespace EvidenceBenchmarkReviewLedger {
     const runnerCommand: ITtscEvidenceBenchmarkReviewCommand | undefined =
       props.state.reviewLedgers
         ?.find((ledger) => ledger.goalIndex === props.goal.index)
-        ?.commands?.findLast((entry) => ACTIVE.has(entry));
+        ?.commands?.findLast((entry) => entry.status === "running");
     if (runnerCommand !== undefined)
       throw new Error(
         `Codex started native command ${id} while runner-owned backend command ${runnerCommand.index} remained active.`,
@@ -281,35 +272,22 @@ export namespace EvidenceBenchmarkReviewLedger {
         throw new Error(
           "The resident backend dev server is allowed only after Backend Final proof.",
         );
-      assertDry(props);
+      assertDry({ cwd: props.cwd, state: props.state, goal: props.goal });
       return;
     }
     props.active.add(id);
   }
 
-  /**
-   * Refuses the end of a Goal that has not proven its review.
-   *
-   * The runner asks for every Goal, and this function knows which ones need the
-   * proof: a dry round of the unchanged workspace, the two gates after it, and no
-   * command of the agent that still runs.
-   */
   export function assertDry(props: {
     cwd: string;
     state: ITtscEvidenceBenchmarkRunState;
     goal: ITtscEvidenceBenchmarkGoalRecord;
-    /** Native commands of the agent that have not ended. */
-    active: ReadonlySet<string>;
   }): void {
     if (
       props.goal.name !== "backend-review" &&
       props.goal.name !== "backend-final"
     )
       return;
-    if (props.active.size !== 0)
-      throw new Error(
-        `Codex completed ${props.goal.name} while native commands ${[...props.active].join(", ")} remained active.`,
-      );
     const ledger: ITtscEvidenceBenchmarkReviewLedger | undefined =
       props.state.reviewLedgers?.find(
         (candidate) => candidate.goalIndex === props.goal.index,
@@ -327,10 +305,13 @@ export namespace EvidenceBenchmarkReviewLedger {
       );
     const ledgerCommands: ITtscEvidenceBenchmarkReviewCommand[] =
       ledger?.commands ?? [];
-    const finalCommands: ITtscEvidenceBenchmarkReviewCommand[] = gatesOf(
-      ledgerCommands,
-      round,
-    ).filter((command) => command.manifestSha256 === round.manifestSha256);
+    const finalCommands: ITtscEvidenceBenchmarkReviewCommand[] =
+      ledgerCommands.filter(
+        (command) =>
+          command.phase === "final" &&
+          command.startedAt >= (round.finishedAt ?? "") &&
+          command.manifestSha256 === round.manifestSha256,
+      );
     const watcher: ITtscEvidenceBenchmarkReviewCommand | undefined =
       finalCommands.at(-2);
     const test: ITtscEvidenceBenchmarkReviewCommand | undefined =
@@ -717,8 +698,7 @@ export namespace EvidenceBenchmarkReviewLedger {
           return failure(
             `Replacement oldText must occur exactly once; observed ${occurrences}.`,
           );
-        // A replacement string would expand a `$&` of the new text (#3673).
-        output = output.replace(replacement.oldText, () => replacement.newText);
+        output = output.replace(replacement.oldText, replacement.newText);
       }
       after = Buffer.from(output, "utf8");
     } else if (operation === "create")
@@ -736,13 +716,7 @@ export namespace EvidenceBenchmarkReviewLedger {
       await props.onChange?.();
     }
     try {
-      writeEdit(
-        absolute,
-        after,
-        phase === "calibration-restore"
-          ? calibration!.breakSnapshot?.mode
-          : undefined,
-      );
+      writeEdit(absolute, after);
       const current = manifest(props.cwd);
       if (
         phase === "calibration-restore" &&
@@ -752,7 +726,7 @@ export namespace EvidenceBenchmarkReviewLedger {
           "Calibration restore did not reproduce the exact sealed manifest.",
         );
     } catch (error) {
-      writeEdit(absolute, before, beforeMode);
+      writeEdit(absolute, before);
       if (phase === "calibration-break") {
         delete calibration!.breakSnapshot;
         await props.onChange?.();
@@ -805,7 +779,6 @@ export namespace EvidenceBenchmarkReviewLedger {
     call: IToolCall;
     onChange?: () => Promise<void>;
     signal?: AbortSignal;
-    host?: EvidenceBenchmarkReviewProcess.IHost;
   }): Promise<IToolResult> => {
     const values: Record<string, unknown> | undefined = record(
       props.call.arguments,
@@ -856,26 +829,16 @@ export namespace EvidenceBenchmarkReviewLedger {
       status: "running",
     };
     ledger.commands!.push(entry);
-    let outcome: EvidenceBenchmarkReviewProcess.IResult;
-    ACTIVE.add(entry);
-    try {
-      await props.onChange?.();
-      outcome = await EvidenceBenchmarkReviewProcess.run({
-        cwd: props.cwd,
-        command,
-        onStarted: (processId) => {
-          entry.processId = processId;
-          return props.onChange?.();
-        },
-        signal: props.signal,
-        host: props.host,
-      });
-    } catch (error) {
-      entry.status = "interrupted";
-      throw error;
-    } finally {
-      ACTIVE.delete(entry);
-    }
+    await props.onChange?.();
+    const outcome: ICommandResult = await executeBackendCommand(
+      props.cwd,
+      command,
+      (processId) => {
+        entry.processId = processId;
+        return props.onChange?.();
+      },
+      props.signal,
+    );
     const combined: Buffer = Buffer.concat([
       Buffer.from("stdout\n", "utf8"),
       outcome.stdout,
@@ -887,14 +850,33 @@ export namespace EvidenceBenchmarkReviewLedger {
     entry.signal = outcome.signal;
     entry.outputBytes = combined.length;
     entry.outputSha256 = sha256(combined);
-    entry.outputLimited = outcome.stopped === "output";
-    entry.cleanupForced = outcome.stopped !== undefined;
-    entry.status = statusOf(command, phase, outcome);
-    const accepted: boolean =
-      entry.status === "succeeded" || entry.status === "expected-failure";
-    if (entry.status === "interrupted") {
-      // The calibration and the round stay as they were for a resumed run.
-    } else if (phase === "calibration-fail" && calibration !== undefined) {
+    entry.outputLimited = outcome.outputLimited;
+    entry.cleanupForced = outcome.cleanupForced;
+    const expectedFailure: boolean = phase === "calibration-fail";
+    const actualSuccess: boolean =
+      command === "check-watch"
+        ? outcome.watchClean &&
+          !outcome.watchErrors &&
+          !outcome.timedOut &&
+          !outcome.outputLimited
+        : outcome.exitCode === 0 && !outcome.timedOut && !outcome.outputLimited;
+    const normalExpectedFailure: boolean =
+      !outcome.timedOut &&
+      !outcome.outputLimited &&
+      outcome.signal === null &&
+      outcome.exitCode !== null &&
+      outcome.exitCode !== 0;
+    const accepted: boolean = expectedFailure
+      ? normalExpectedFailure
+      : actualSuccess;
+    entry.status = outcome.timedOut
+      ? "timed-out"
+      : accepted
+        ? expectedFailure
+          ? "expected-failure"
+          : "succeeded"
+        : "failed";
+    if (phase === "calibration-fail" && calibration !== undefined) {
       if (entry.status === "expected-failure") {
         calibration.status = "failure-proven";
         calibration.failureCommandIndex = entry.index;
@@ -939,7 +921,7 @@ export namespace EvidenceBenchmarkReviewLedger {
       `status: ${entry.status}`,
       `exit-code: ${String(entry.exitCode)}`,
       `signal: ${String(entry.signal)}`,
-      `output-limited: ${entry.outputLimited}`,
+      `output-limited: ${outcome.outputLimited}`,
       `output-bytes: ${entry.outputBytes}`,
       `output-sha256: ${entry.outputSha256}`,
       ...(phase === "calibration-fail" && calibration?.status === "invalid"
@@ -957,31 +939,6 @@ export namespace EvidenceBenchmarkReviewLedger {
       success: accepted,
       contentItems: [{ type: "inputText", text: transcript }],
     };
-  };
-
-  /**
-   * What the end of a command proves.
-   *
-   * A test that the runner ended did not fail by itself, whatever exit code the
-   * system gave it (#3946). The watcher is the exception. It is ended when it has
-   * told its result, and one that ends by itself told none.
-   */
-  const statusOf = (
-    command: ReviewCommand,
-    phase: ReviewCommandPhase,
-    outcome: EvidenceBenchmarkReviewProcess.IResult,
-  ): ITtscEvidenceBenchmarkReviewCommand["status"] => {
-    if (outcome.stopped === "aborted") return "interrupted";
-    if (outcome.stopped === "time") return "timed-out";
-    if (command === "check-watch")
-      return outcome.stopped === "watched" && outcome.watch === "clean"
-        ? "succeeded"
-        : "failed";
-    if (outcome.stopped !== undefined || outcome.exitCode === null)
-      return "failed";
-    if (phase === "calibration-fail")
-      return outcome.exitCode === 0 ? "failed" : "expected-failure";
-    return outcome.exitCode === 0 ? "succeeded" : "failed";
   };
 
   const getLedger = (
@@ -1214,18 +1171,6 @@ export namespace EvidenceBenchmarkReviewLedger {
     recordCalibrationRestore(calibration, restored.sha256, owner);
   };
 
-  /** The final gates that ran to their own end after a round. */
-  const gatesOf = (
-    commands: readonly ITtscEvidenceBenchmarkReviewCommand[],
-    round: ITtscEvidenceBenchmarkReviewRound,
-  ): ITtscEvidenceBenchmarkReviewCommand[] =>
-    commands.filter(
-      (entry) =>
-        entry.phase === "final" &&
-        entry.status !== "interrupted" &&
-        entry.startedAt >= (round.finishedAt ?? ""),
-    );
-
   const validateCommandPhase = (props: {
     command: ReviewCommand;
     phase: ReviewCommandPhase;
@@ -1265,10 +1210,12 @@ export namespace EvidenceBenchmarkReviewLedger {
       return "Final gates require a current runner-owned dry round.";
     if (props.round.manifestSha256 !== props.currentManifestSha256)
       return "The workspace changed after the dry round.";
-    const finalCommands: ITtscEvidenceBenchmarkReviewCommand[] = gatesOf(
-      props.commands,
-      props.round,
-    );
+    const finalCommands: ITtscEvidenceBenchmarkReviewCommand[] =
+      props.commands.filter(
+        (entry) =>
+          entry.phase === "final" &&
+          entry.startedAt >= (props.round?.finishedAt ?? ""),
+      );
     if (finalCommands.length === 0 && props.command !== "check-watch")
       return "The first final gate must be command=check-watch.";
     if (
@@ -1392,6 +1339,160 @@ export namespace EvidenceBenchmarkReviewLedger {
       : "Replacement payload exceeds the 1 MiB limit.";
   };
 
+  const executeBackendCommand = async (
+    cwd: string,
+    command: ReviewCommand,
+    onStarted: (processId: number) => void | Promise<void>,
+    signal?: AbortSignal,
+  ): Promise<ICommandResult> => {
+    const invocation = EvidenceBenchmarkToolchain.pnpmInvocation([
+      "run",
+      commandScript(command),
+    ]);
+    const backend: string = path.join(cwd, "packages", "backend");
+    const timeoutMs: number =
+      command === "build-sdk" ? 10 * 60_000 : 5 * 60_000;
+    const outputLimit: number = 4 * 1024 * 1024;
+    return new Promise<ICommandResult>((resolve, reject) => {
+      const child = spawn(invocation.binary, invocation.args, {
+        cwd: backend,
+        env: process.env,
+        detached: process.platform !== "win32",
+        shell: false,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+      if (child.pid === undefined) {
+        reject(new Error("Runner-owned backend command omitted its PID."));
+        return;
+      }
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
+      let outputBytes = 0;
+      let timedOut = false;
+      let outputLimited = false;
+      let cleanupForced = false;
+      let watchClean = false;
+      let watchErrors = false;
+      let watchOutput = "";
+      let cleanup: Promise<void> = Promise.resolve();
+      let stopping = false;
+      const stop = (): Promise<void> => {
+        if (stopping) return cleanup;
+        stopping = true;
+        cleanupForced = true;
+        cleanup = terminateProcessTree(child.pid!);
+        return cleanup;
+      };
+      const abort = (): void => {
+        void stop();
+      };
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted === true) abort();
+      const append = (target: Buffer[], chunk: Buffer | string): void => {
+        const value: Buffer = Buffer.isBuffer(chunk)
+          ? chunk
+          : Buffer.from(chunk, "utf8");
+        target.push(value);
+        outputBytes += value.length;
+        if (command === "check-watch") {
+          watchOutput = `${watchOutput}${value.toString("utf8")}`.slice(
+            -65_536,
+          );
+          if (
+            /(?:^|\r?\n)(?:\d{1,2}:\d{2}:\d{2}(?:\s+[AP]M)?\s+-\s+)?Found\s+0\s+errors?\.\s+Watching for file changes\.(?:\r?\n|$)/iu.test(
+              watchOutput,
+            )
+          ) {
+            watchClean = true;
+            void stop();
+          } else if (
+            /(?:^|\r?\n)(?:\d{1,2}:\d{2}:\d{2}(?:\s+[AP]M)?\s+-\s+)?Found\s+[1-9][0-9]*\s+errors?\.\s+Watching for file changes\.(?:\r?\n|$)/iu.test(
+              watchOutput,
+            )
+          ) {
+            watchErrors = true;
+            void stop();
+          }
+        }
+        if (outputBytes > outputLimit) {
+          outputLimited = true;
+          void stop();
+        }
+      };
+      child.stdout!.on("data", (chunk: Buffer) => append(stdout, chunk));
+      child.stderr!.on("data", (chunk: Buffer) => append(stderr, chunk));
+      child.once("error", reject);
+      void Promise.resolve(onStarted(child.pid)).catch(
+        async (error: unknown) => {
+          await stop();
+          reject(error);
+        },
+      );
+      const timer: NodeJS.Timeout = setTimeout(() => {
+        timedOut = true;
+        void stop();
+      }, timeoutMs);
+      child.once("close", async (exitCode, exitSignal) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        await cleanup;
+        resolve({
+          exitCode,
+          signal: exitSignal,
+          stdout: Buffer.concat(stdout),
+          stderr: Buffer.concat(stderr),
+          timedOut,
+          outputLimited,
+          cleanupForced,
+          watchClean,
+          watchErrors,
+        });
+      });
+    });
+  };
+
+  const terminateProcessTree = async (processId: number): Promise<void> => {
+    if (process.platform !== "win32") {
+      try {
+        process.kill(-processId, "SIGKILL");
+      } catch {
+        try {
+          process.kill(processId, "SIGKILL");
+        } catch {
+          // The bounded command exited between observation and cleanup.
+        }
+      }
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const cleanup = spawn(
+        "taskkill.exe",
+        ["/pid", String(processId), "/T", "/F"],
+        {
+          shell: false,
+          stdio: "ignore",
+          windowsHide: true,
+        },
+      );
+      cleanup.once("error", () => resolve());
+      cleanup.once("close", () => resolve());
+    });
+  };
+
+  const commandScript = (command: ReviewCommand): string =>
+    command === "build-prisma"
+      ? "build:prisma"
+      : command === "build-main"
+        ? "build:main"
+        : command === "build-sdk"
+          ? "build:sdk"
+          : command === "build-test"
+            ? "build:test"
+            : command === "check-watch"
+              ? "check:watch"
+              : command;
+
   const isReviewCommand = (value: unknown): value is ReviewCommand =>
     value === "build-prisma" ||
     value === "build-main" ||
@@ -1447,15 +1548,6 @@ export namespace EvidenceBenchmarkReviewLedger {
     return count;
   };
 
-  /**
-   * Writes or deletes the target of an edit.
-   *
-   * The mode is set after the write, because the umask of the process cuts a mode
-   * that a new file asks for (#3953).
-   *
-   * @param mode Mode of the file that comes back. A file that is still there
-   *   keeps its own, and a new one takes the default of the system.
-   */
   const writeEdit = (
     absolute: string,
     bytes: Buffer | undefined,
@@ -1466,8 +1558,10 @@ export namespace EvidenceBenchmarkReviewLedger {
       return;
     }
     if (!fs.existsSync(absolute)) {
-      fs.writeFileSync(absolute, bytes, { flag: "wx" });
-      if (mode !== undefined) fs.chmodSync(absolute, mode & 0o7777);
+      fs.writeFileSync(absolute, bytes, {
+        flag: "wx",
+        ...(mode === undefined ? {} : { mode }),
+      });
       return;
     }
     const temporary: string = path.join(
@@ -1475,8 +1569,10 @@ export namespace EvidenceBenchmarkReviewLedger {
       `.benchmark-edit-${crypto.randomUUID()}.tmp`,
     );
     try {
-      fs.writeFileSync(temporary, bytes, { flag: "wx" });
-      fs.chmodSync(temporary, fs.statSync(absolute).mode & 0o7777);
+      fs.writeFileSync(temporary, bytes, {
+        flag: "wx",
+        mode: fs.statSync(absolute).mode,
+      });
       fs.renameSync(temporary, absolute);
     } finally {
       fs.rmSync(temporary, { force: true });
@@ -1489,13 +1585,45 @@ export namespace EvidenceBenchmarkReviewLedger {
     value === "calibration-pass" ||
     value === "final";
 
-  const isBackendLifecycleCommand = (command: string): boolean =>
-    EvidenceBenchmarkShell.commands(command).some((tokens) => {
-      const executable: string = EvidenceBenchmarkShell.programName(tokens[0]!);
-      if (PACKAGE_MANAGERS.has(executable)) {
-        const actionIndex: number = packageActionIndex(tokens);
+  const isBackendLifecycleCommand = (command: string): boolean => {
+    return shellSegments(command).some((segment) => {
+      const tokens: string[] = shellTokens(segment);
+      if (tokens.length === 0) return false;
+      const executable: string = executableName(tokens[0]!);
+      if (executable === "powershell" || executable === "pwsh") {
+        const commandIndex: number = tokens.findIndex(
+          (token, index) =>
+            index > 0 && (token.toLowerCase() === "-command" || token === "-c"),
+        );
+        return (
+          commandIndex !== -1 &&
+          isBackendLifecycleCommand(tokens.slice(commandIndex + 1).join(" "))
+        );
+      }
+      if (executable === "cmd") {
+        const commandIndex: number = tokens.findIndex(
+          (token, index) => index > 0 && token.toLowerCase() === "/c",
+        );
+        return (
+          commandIndex !== -1 &&
+          isBackendLifecycleCommand(tokens.slice(commandIndex + 1).join(" "))
+        );
+      }
+      if (["bash", "sh", "zsh"].includes(executable)) {
+        const commandIndex: number = tokens.findIndex(
+          (token, index) => index > 0 && /^-[a-z]*c[a-z]*$/iu.test(token),
+        );
+        return (
+          commandIndex !== -1 &&
+          isBackendLifecycleCommand(tokens.slice(commandIndex + 1).join(" "))
+        );
+      }
+      if (["pnpm", "npm", "yarn", "bun"].includes(executable)) {
+        const actionIndex: number = skipCommandOptions(tokens, 1);
         const action: string | undefined = tokens[actionIndex]?.toLowerCase();
         if (action === undefined) return false;
+        if (action === "run" || action === "run-script")
+          return isBackendScript(tokens[actionIndex + 1]);
         if (isBackendScript(action)) return true;
         const toolIndex: number = ["exec", "dlx", "x"].includes(action)
           ? skipCommandOptions(tokens, actionIndex + 1)
@@ -1506,21 +1634,49 @@ export namespace EvidenceBenchmarkReviewLedger {
         return isBackendTool(tokens.slice(skipCommandOptions(tokens, 1)));
       return isBackendTool(tokens);
     });
+  };
 
   const isBackendResidentCommand = (command: string): boolean =>
-    EvidenceBenchmarkShell.commands(command).some(
-      (tokens) =>
-        PACKAGE_MANAGERS.has(EvidenceBenchmarkShell.programName(tokens[0]!)) &&
-        tokens[packageActionIndex(tokens)]?.toLowerCase() === "dev",
-    );
-
-  /** Finds the script or command that a package manager is told to run. */
-  const packageActionIndex = (tokens: string[]): number => {
-    const index: number = skipCommandOptions(tokens, 1);
-    return /^run(?:-script)?$/iu.test(tokens[index] ?? "")
-      ? skipCommandOptions(tokens, index + 1)
-      : index;
-  };
+    shellSegments(command).some((segment) => {
+      const tokens: string[] = shellTokens(segment);
+      if (tokens.length === 0) return false;
+      const executable: string = executableName(tokens[0]!);
+      if (executable === "powershell" || executable === "pwsh") {
+        const commandIndex: number = tokens.findIndex(
+          (token, index) =>
+            index > 0 && (token.toLowerCase() === "-command" || token === "-c"),
+        );
+        return (
+          commandIndex !== -1 &&
+          isBackendResidentCommand(tokens.slice(commandIndex + 1).join(" "))
+        );
+      }
+      if (executable === "cmd") {
+        const commandIndex: number = tokens.findIndex(
+          (token, index) => index > 0 && token.toLowerCase() === "/c",
+        );
+        return (
+          commandIndex !== -1 &&
+          isBackendResidentCommand(tokens.slice(commandIndex + 1).join(" "))
+        );
+      }
+      if (["bash", "sh", "zsh"].includes(executable)) {
+        const commandIndex: number = tokens.findIndex(
+          (token, index) => index > 0 && /^-[a-z]*c[a-z]*$/iu.test(token),
+        );
+        return (
+          commandIndex !== -1 &&
+          isBackendResidentCommand(tokens.slice(commandIndex + 1).join(" "))
+        );
+      }
+      if (!["pnpm", "npm", "yarn", "bun"].includes(executable)) return false;
+      const actionIndex: number = skipCommandOptions(tokens, 1);
+      const action: string | undefined = tokens[actionIndex]?.toLowerCase();
+      return action === "dev"
+        ? true
+        : (action === "run" || action === "run-script") &&
+            tokens[actionIndex + 1]?.toLowerCase() === "dev";
+    });
 
   const isBackendScript = (value: string | undefined): boolean =>
     value !== undefined &&
@@ -1531,7 +1687,7 @@ export namespace EvidenceBenchmarkReviewLedger {
   const isBackendTool = (tokens: string[]): boolean => {
     const executable: string | undefined = tokens[0];
     if (executable === undefined) return false;
-    const name: string = EvidenceBenchmarkShell.programName(executable);
+    const name: string = executableName(executable);
     if (name === "prisma") return tokens[1]?.toLowerCase() === "generate";
     if (name === "nestia") return tokens[1]?.toLowerCase() === "all";
     if (name === "ttsc") return true;
@@ -1558,12 +1714,59 @@ export namespace EvidenceBenchmarkReviewLedger {
     return index;
   };
 
-  const PACKAGE_MANAGERS: ReadonlySet<string> = new Set([
-    "pnpm",
-    "npm",
-    "yarn",
-    "bun",
-  ]);
+  const executableName = (value: string): string =>
+    value
+      .split(/[\\/]/u)
+      .at(-1)!
+      .toLowerCase()
+      .replace(/\.(?:cmd|exe)$/u, "");
+
+  const shellSegments = (command: string): string[] => {
+    const output: string[] = [];
+    let current = "";
+    let quote: "'" | '"' | undefined;
+    for (let index = 0; index < command.length; index++) {
+      const character: string = command[index]!;
+      if (character === "`" && index + 1 < command.length) {
+        current += `${character}${command[++index]!}`;
+      } else if (quote !== undefined) {
+        current += character;
+        if (character === quote) quote = undefined;
+      } else if (character === "'" || character === '"') {
+        quote = character;
+        current += character;
+      } else if (character === ";" || character === "|" || character === "&") {
+        if (current.trim().length !== 0) output.push(current);
+        current = "";
+      } else current += character;
+    }
+    if (current.trim().length !== 0) output.push(current);
+    return output;
+  };
+
+  const shellTokens = (command: string): string[] => {
+    const output: string[] = [];
+    let current = "";
+    let quote: "'" | '"' | undefined;
+    const push = (): void => {
+      if (current.length === 0) return;
+      output.push(current);
+      current = "";
+    };
+    for (let index = 0; index < command.length; index++) {
+      const character: string = command[index]!;
+      if (character === "`" && index + 1 < command.length)
+        current += command[++index]!;
+      else if (quote !== undefined) {
+        if (character === quote) quote = undefined;
+        else current += character;
+      } else if (character === "'" || character === '"') quote = character;
+      else if (/\s/u.test(character)) push();
+      else current += character;
+    }
+    push();
+    return output;
+  };
 
   const success = (text: string): IToolResult => ({
     contentItems: [{ type: "inputText", text }],

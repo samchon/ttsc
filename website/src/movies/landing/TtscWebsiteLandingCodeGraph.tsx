@@ -134,8 +134,8 @@ export default function TtscWebsiteLandingCodeGraph() {
                   @ttsc/graph
                 </code>{" "}
                 hands a coding agent a checker-resolved graph of your project,
-                over MCP. On the agent-cost benchmark, it cuts the tokens of
-                Codex agents by a median of roughly 90%.
+                over MCP. On the agent-cost benchmark, Claude agents answer
+                reading zero files, cutting tokens by roughly 90%.
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
                 <a

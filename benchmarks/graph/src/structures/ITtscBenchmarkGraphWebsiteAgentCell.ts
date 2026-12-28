@@ -1,6 +1,5 @@
 import { TtscBenchmarkGraph } from "../TtscBenchmarkGraph.ts";
 import type { ITtscBenchmarkGraphPrompt } from "./ITtscBenchmarkGraphPrompt.ts";
-import type { ITtscBenchmarkPublishedSample } from "./ITtscBenchmarkPublishedSample.ts";
 
 /** Visible axes that uniquely identify one published graph-agent cell. */
 export interface ITtscBenchmarkGraphWebsiteAgentCell {
@@ -24,9 +23,6 @@ export interface ITtscBenchmarkGraphWebsiteAgentCell {
 
   /** Whether the ttsc graph arm reused a resident daemon. */
   daemon?: boolean;
-
-  /** Issue that voids the token counts until the cell is measured again. */
-  recountIssue?: number;
 }
 
 /** Closed identity axes for published graph-agent cells. */
@@ -47,47 +43,6 @@ export namespace ITtscBenchmarkGraphWebsiteAgentCell {
     | ITtscBenchmarkGraphPrompt.Family
     | "project-specific"
     | "shared-onboarding";
-
-  /** Published cell with the metadata and the samples it carries. */
-  export interface IStored extends ITtscBenchmarkGraphWebsiteAgentCell {
-    [key: string]: unknown;
-
-    /** Samples by arm. An older cell may lack an arm. */
-    samples?: { baseline?: unknown[]; graph?: unknown[] };
-  }
-
-  /** Cell of a new measurement, before it joins the published ones. */
-  export interface IMeasured extends IStored {
-    /** Exact model that answered, when its name is one. */
-    modelVersion?: string;
-
-    /** Published counters of both arms. */
-    samples: ITtscBenchmarkPublishedSample.Arms;
-  }
-
-  /** What the program that started a harness knows about its run. */
-  export interface IRun {
-    /** Agent harness that ran. */
-    harness: Harness;
-
-    /** Comparator of the graph arm, when the program chose it. */
-    tool?: string;
-
-    /** Milliseconds that the comparator took to build its index. */
-    toolSetupMs?: number;
-
-    /** Fixture repository, for a report that names none. */
-    repo?: string;
-
-    /** Branch of the fixture, for a report that names none. */
-    fixtureBranch?: string;
-
-    /** Prompt family, for a report that names none. */
-    promptFamily?: string;
-
-    /** Requested model, for a report that names none. */
-    model?: string;
-  }
 
   /** Tests whether a string names a supported agent harness. */
   export function isHarness(input: string): input is Harness {

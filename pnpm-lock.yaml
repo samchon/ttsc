@@ -126,9 +126,6 @@ importers:
       '@types/node':
         specifier: catalog:utils
         version: 25.9.1
-      ttsc:
-        specifier: workspace:*
-        version: link:../../packages/ttsc
       typescript:
         specifier: catalog:typescript
         version: 7.1.2

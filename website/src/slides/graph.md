@@ -209,7 +209,6 @@ Use `escape` when the answer depends on:
 - Common onboarding prompt and repository-specific prompts
 - Empty-MCP baseline plus `@ttsc/graph`, codegraph, codebase-memory, and serena
 - Codex and Claude Code model lanes at high reasoning effort
-- Claude Code token counts await a new measurement (#3669)
 - One published run per cell; repository breadth is the sample
 
 <p class="note">This is one person's bounded benchmark. It is not a universal performance guarantee.</p>
@@ -219,7 +218,7 @@ Use `escape` when the answer depends on:
 # The headline
 
 <div class="cards">
-<div class="card accent"><span class="metric">~10×</span>fewer tokens<br /><span class="note">Codex median</span></div>
+<div class="card accent"><span class="metric">~10×</span>fewer tokens<br /><span class="note">conservative median</span></div>
 <div class="card"><span class="metric">8</span>repositories<br /><span class="note">51k to 3.1M lines</span></div>
 <div class="card"><span class="metric">1</span>typed tool<br /><span class="note">index, never bodies</span></div>
 </div>

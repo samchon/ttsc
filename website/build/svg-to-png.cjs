@@ -2,18 +2,24 @@ const fs = require("fs");
 const path = require("path");
 const { Resvg } = require("@resvg/resvg-js");
 
+const ROOT = path.resolve(__dirname, "..");
 const DEFAULT_OUT_DIR = path.join(__dirname, "png-out");
 const DEFAULT_SCALE = 2;
 
-// dev.to only accepts PNG uploads, so a chart of a post there is exported from
-// its published SVG: `pnpm charts:png public/benchmark/svg/<name>.svg`. The
-// names follow the measured models, so none is a default here.
+// The two charts embedded in the dev.to blog post. dev.to only accepts PNG
+// uploads, so these occasionally need re-exporting from the published SVGs.
+const DEFAULT_SVGS = [
+  "public/benchmark/svg/graph-common-codex-gpt-5.5.svg",
+  "public/benchmark/svg/graph-zod-common-codex-gpt-5.5.svg",
+].map((rel) => path.join(ROOT, rel));
+
 if (require.main === module) {
   const inputs = process.argv.slice(2);
-  if (inputs.length === 0)
-    throw new Error("Name the SVG files to export: pnpm charts:png <file>...");
-  for (const input of inputs) {
-    const out = renderPng(path.resolve(input));
+  const svgPaths = (inputs.length > 0 ? inputs : DEFAULT_SVGS).map((p) =>
+    path.resolve(p),
+  );
+  for (const svgPath of svgPaths) {
+    const out = renderPng(svgPath);
     console.log(`[svg-to-png] wrote ${out.file} (${out.width}x${out.height})`);
   }
 }

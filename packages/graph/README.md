@@ -35,21 +35,19 @@ Start the client from the project root. The server builds one resident graph, re
 
 Each repository is measured with one headless agent run per arm (`baseline` with no MCP, `@ttsc/graph`, `codegraph`, `codebase-memory`, `serena`) on two prompt families, across two agent CLIs (`codex` and Claude Code). The corpus pins eight real TypeScript repositories.
 
-The charts show Codex. The token counts of the Claude Code cells await a new measurement, because the benchmark counted a response once per content block ([#3669](https://github.com/samchon/ttsc/issues/3669)).
-
 Every arm that mounts a tool — this one and each comparator alike — is told the same single line, that code graph tools are provided, and nothing more; the baseline, which has no tool to be told about, is told to answer from this checkout rather than from what the model already remembers of a famous repository. A model that never opens its tool list cannot be judged on its tools, and a benchmark that names one tool and not another is measuring the naming.
 
 ### Common
 
 Every repository is asked the same onboarding question, a plain code tour. Across the corpus, `@ttsc/graph` holds a flat, low median token cost while the alternatives swing with repository size.
 
-![Agent token cost, shared onboarding question, Codex GPT-5.6 terra](https://ttsc.dev/benchmark/svg/graph-common-codex-gpt-5.6-terra.svg)
+![Agent token cost, shared onboarding question, Claude Code Sonnet](https://ttsc.dev/benchmark/svg/graph-common-claude-code-claude-sonnet-5.svg)
 
 ### Dedicated
 
 `codegraph`'s own per-repository questions, verbatim, one architecture question per project.
 
-![Agent token cost, project-specific questions, Codex GPT-5.6 terra](https://ttsc.dev/benchmark/svg/graph-dedicated-codex-gpt-5.6-terra.svg)
+![Agent token cost, project-specific questions, Claude Code Sonnet](https://ttsc.dev/benchmark/svg/graph-dedicated-claude-code-claude-sonnet-5.svg)
 
 ### Time to an answer
 

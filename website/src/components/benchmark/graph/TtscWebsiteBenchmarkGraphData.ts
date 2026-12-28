@@ -1,12 +1,10 @@
 import type { ITtscWebsiteBenchmarkGraph } from "../../../structures/ITtscWebsiteBenchmarkGraph";
-import TtscWebsiteBenchmarkGraphCost from "./TtscWebsiteBenchmarkGraphCost";
 import pricing from "./TtscWebsiteBenchmarkGraphPricing.json";
 
 type AgentCell = ITtscWebsiteBenchmarkGraph.AgentCell;
 type AgentSample = ITtscWebsiteBenchmarkGraph.AgentSample;
 type Metrics = ITtscWebsiteBenchmarkGraph.Metrics;
 type ModelGroup = ITtscWebsiteBenchmarkGraph.ModelGroup;
-type PriceRates = ITtscWebsiteBenchmarkGraph.PriceRates;
 type ProjectGroup = ITtscWebsiteBenchmarkGraph.ProjectGroup;
 type PromptModeGroup = ITtscWebsiteBenchmarkGraph.PromptModeGroup;
 
@@ -177,11 +175,37 @@ function parseKey(key: string): string[] {
   return key.split("|").map((part) => decodeURIComponent(part));
 }
 
+/** API list price in USD per 1M tokens for one model. */
+interface PriceRates {
+  input: number;
+  cachedInput: number;
+  output: number;
+}
+
 /** The list-price table for cost estimation, keyed by `modelVersion`. */
 function priceRates(modelVersion: string | undefined): PriceRates | undefined {
   if (!modelVersion) return undefined;
   const table: Record<string, PriceRates> = pricing.usdPerMillion;
   return table[modelVersion];
+}
+
+/**
+ * Estimate one run's USD cost from its token counts and the model's list
+ * prices, for harnesses that report usage but no cost (Codex). `tokens` is the
+ * summed input+output; `cached` (a subset of the input) moves to the
+ * cached-input rate and `reasoning` is billed as output. The non-reasoning
+ * output slice inside `tokens` cannot be split out, so it is priced at the
+ * input rate: a slight underestimate on agent runs, where input dominates.
+ */
+function estimateSampleCost(sample: AgentSample, rates: PriceRates): number {
+  const cached = sample.cached ?? 0;
+  const reasoning = sample.reasoning ?? 0;
+  return (
+    (Math.max(0, sample.tokens - cached) * rates.input +
+      cached * rates.cachedInput +
+      reasoning * rates.output) /
+    1_000_000
+  );
 }
 
 function medianMetricsFromValid(
@@ -196,11 +220,7 @@ function medianMetricsFromValid(
       ? { cost: median(measured) }
       : rates && valid.length > 0
         ? {
-            cost: median(
-              valid.map((s) =>
-                TtscWebsiteBenchmarkGraphCost.estimate(s, rates),
-              ),
-            ),
+            cost: median(valid.map((s) => estimateSampleCost(s, rates))),
             costEstimated: true,
           }
         : {};
@@ -377,8 +397,6 @@ function buildProjectGroups(cells: AgentCell[]): ProjectGroup[] {
             serenaCell?.runs ??
             baselineCell?.runs,
           question,
-          recountIssue: modelCells.find((c) => c.recountIssue !== undefined)
-            ?.recountIssue,
           codegraphSetupMs: codegraphCell?.toolSetupMs,
           codebaseMemorySetupMs: codebaseMemoryCell?.toolSetupMs,
           serenaSetupMs: serenaCell?.toolSetupMs,

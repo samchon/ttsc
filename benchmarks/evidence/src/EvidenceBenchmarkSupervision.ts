@@ -5,8 +5,6 @@ import typia from "typia";
 
 import { EvidenceBenchmarkCheckpoint } from "./EvidenceBenchmarkCheckpoint";
 import { EvidenceBenchmarkInstruction } from "./EvidenceBenchmarkInstruction";
-import { GoalRecord } from "./run/GoalRecord";
-import { ReviewTransition } from "./run/ReviewTransition";
 import type { ITtscEvidenceBenchmarkInputIdentity } from "./structures/ITtscEvidenceBenchmarkInputIdentity";
 import type { ITtscEvidenceBenchmarkRunState } from "./structures/ITtscEvidenceBenchmarkRunState";
 import type { ITtscEvidenceBenchmarkSupervisionVerdict } from "./structures/ITtscEvidenceBenchmarkSupervisionVerdict";
@@ -192,19 +190,15 @@ export namespace EvidenceBenchmarkSupervision {
    * whoever produced it: the same parse, the same refusal to carry text into
    * the cell, the same immutable retained bytes, and the same continuation.
    *
-   * The caller owns persistence of the mutated state. An error leaves the state
-   * as it was, so the same boundary can be decided again.
+   * The caller owns persistence of the mutated state.
    */
-  export function apply(
-    props: {
-      runRoot: string;
-      workspace: string;
-      instructionsRoot: string;
-      state: ITtscEvidenceBenchmarkRunState;
-      submitted: Buffer;
-    },
-    identify = EvidenceBenchmarkCheckpoint.identifyWorkspace,
-  ): ITtscEvidenceBenchmarkSupervisionVerdict {
+  export function apply(props: {
+    runRoot: string;
+    workspace: string;
+    instructionsRoot: string;
+    state: ITtscEvidenceBenchmarkRunState;
+    submitted: Buffer;
+  }): ITtscEvidenceBenchmarkSupervisionVerdict {
     const runRoot: string = path.resolve(props.runRoot);
     assertUndecidedBoundary(props.state);
     assertHistory(runRoot, props.state);
@@ -234,18 +228,36 @@ export namespace EvidenceBenchmarkSupervision {
     if (feedback !== undefined)
       throw new Error("A review verdict cannot inject text into the cell.");
 
-    const step = ReviewTransition.next(pause, submitted.decision);
-    // An objective that cannot be sent is refused before anything is retained.
-    if (step.action === "retry")
+    // A scope that exhausts its supplementations proceeds to its Final rather
+    // than ending the cell. Which attempt a scope stopped converging on is
+    // still the measurement, and the retained `decision` keeps it: a verdict
+    // reaching Final with `fail` says the review was never proven. What the
+    // cell then builds downstream stays measurable, and a campaign comparing
+    // two arms keeps both of them building the same application.
+    const action: ITtscEvidenceBenchmarkSupervisionVerdict["action"] =
+      submitted.decision === "pass" ||
+      pause.attempt >= EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT
+        ? "final"
+        : "retry";
+    if (action === "retry") {
+      const attempt: number = pause.attempt + 1;
+      const entry = {
+        name: `${pause.scope}-remind-${attempt}`,
+        relativePath: `plain/${pause.scope}/remind.md`,
+        kind: "review-supplement" as const,
+        reviewScope: pause.scope,
+        reviewAttempt: attempt,
+      };
       EvidenceBenchmarkInstruction.objective({
         arm: "plain",
         instructionsRoot: props.instructionsRoot,
-        entry: step.entry,
+        entry,
       });
+      plan.splice(retained.state.nextInstructionIndex, 0, entry);
+    }
 
-    const workspace: ITtscEvidenceBenchmarkWorkspaceIdentity = identify(
-      retained.records.workspace,
-    );
+    const workspace: ITtscEvidenceBenchmarkWorkspaceIdentity =
+      EvidenceBenchmarkCheckpoint.identifyWorkspace(retained.records.workspace);
     const directory: string = path.join(runRoot, "supervision");
     fs.mkdirSync(directory, { recursive: true });
     const verdictRelativePath: string = path.posix.join(
@@ -264,7 +276,7 @@ export namespace EvidenceBenchmarkSupervision {
       scope: pause.scope,
       attempt: pause.attempt,
       decision: submitted.decision,
-      action: step.action,
+      action,
       decidedAt: new Date().toISOString(),
       goalIndex: goal.index,
       terminalTurnId: goal.terminalTurnId!,
@@ -274,10 +286,6 @@ export namespace EvidenceBenchmarkSupervision {
       verdictSha256: sha256(submittedBytes),
       workspace,
     };
-    // The verdict and the step that it earned enter the state together, so an
-    // error above leaves the pause as it was.
-    if (step.action === "retry")
-      plan.splice(retained.state.nextInstructionIndex, 0, step.entry);
     pause.verdict = verdict;
     return verdict;
   }
@@ -296,23 +304,41 @@ export namespace EvidenceBenchmarkSupervision {
       pause === undefined ||
       pause.resumedAt !== undefined ||
       verdict === undefined ||
-      !GoalRecord.isSealed(goal) ||
+      goal === undefined ||
       goal.index !== pause.goalIndex ||
       goal.name !== pause.afterGoal ||
-      !ReviewTransition.judges(verdict, pause, goal.terminalTurnId)
+      goal.terminalTurnId === null ||
+      goal.terminalTurnCompleted !== true ||
+      goal.threadIdle !== true ||
+      verdict.scope !== pause.scope ||
+      verdict.attempt !== pause.attempt ||
+      verdict.goalIndex !== goal.index ||
+      verdict.terminalTurnId !== goal.terminalTurnId
     )
       throw new Error(
         "Review-verdict resume lacks an exact retained decision.",
       );
     assertHistory(props.runRoot, props.state);
+    const next =
+      props.state.instructionPlan?.[props.state.nextInstructionIndex];
     if (
-      !ReviewTransition.leadsTo(
-        pause,
-        verdict,
-        props.state.instructionPlan?.[props.state.nextInstructionIndex],
-      ) ||
-      // A supplement that carries text of the judge is refused before it runs.
-      (verdict.action === "retry" && verdict.feedback !== undefined)
+      // Final is reached either by passing or by exhausting the bound, so the
+      // decision is not constrained here; the continuation is.
+      // `quality-failed` is the same continuation under the earlier behaviour:
+      // a run retained with it resumes into that scope's Final.
+      ((verdict.action === "final" || verdict.action === "quality-failed") &&
+        (next?.kind !== "base" ||
+          next.name !== `${pause.scope}-final` ||
+          (verdict.decision !== "pass" &&
+            pause.attempt <
+              EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT))) ||
+      (verdict.action === "retry" &&
+        (verdict.decision !== "fail" ||
+          verdict.feedback !== undefined ||
+          next?.kind !== "review-supplement" ||
+          next.reviewScope !== pause.scope ||
+          next.reviewAttempt !== pause.attempt + 1 ||
+          next.reviewFeedback !== undefined))
     )
       throw new Error(
         "Review verdict does not match its retained continuation.",
@@ -401,13 +427,19 @@ export namespace EvidenceBenchmarkSupervision {
       boundary.attempt !== pause.attempt ||
       pause.resumedAt !== undefined ||
       pause.verdict !== undefined ||
-      !GoalRecord.isSealed(goal) ||
+      goal === undefined ||
       goal.index !== pause.goalIndex ||
       goal.index !== state.nextInstructionIndex - 1 ||
       goal.name !== pause.afterGoal ||
       goal.name !== planEntry?.name ||
       goal.relativePath !== planEntry.relativePath ||
-      goal.goal.threadId !== state.sessionId ||
+      goal.goal?.threadId !== state.sessionId ||
+      goal.goal.status !== "complete" ||
+      goal.terminalTurnId === null ||
+      goal.terminalTurnCompleted !== true ||
+      goal.threadIdle !== true ||
+      goal.tokenUsageTurnId !== goal.terminalTurnId ||
+      goal.tokenUsageEnd === null ||
       process === undefined ||
       ((process.exitCode !== 0 || process.signal !== null) &&
         process.shutdownForced !== true)

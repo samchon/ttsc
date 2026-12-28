@@ -3,6 +3,10 @@
   "name": "@ttsc/benchmark-evidence",
   "version": "0.41.2",
   "description": "Minimal Codex runner for the Evidence benchmark.",
+  "exports": {
+    "./runner": "./src/EvidenceBenchmarkRunner.ts",
+    "./workspace": "./src/EvidenceBenchmarkWorkspace.ts"
+  },
   "scripts": {
     "audit-suspensions": "node ../../packages/ttsc/lib/launcher/ttsx.js --project tsconfig.json src/executable/EvidenceBenchmarkSuspensionAudit.ts",
     "start": "node ../../packages/ttsc/lib/launcher/ttsx.js --project tsconfig.json src/executable/EvidenceBenchmarkCommandLine.ts",

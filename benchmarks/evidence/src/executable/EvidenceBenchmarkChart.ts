@@ -1,15 +1,12 @@
 import path from "node:path";
 
-import { EvidenceBenchmarkArgument } from "../EvidenceBenchmarkArgument";
 import { EvidenceBenchmarkLayout } from "../EvidenceBenchmarkLayout";
 import { writeEvidenceBenchmarkCharts } from "../EvidenceBenchmarkReport";
 import type { ITtscEvidenceBenchmarkReport } from "../structures/ITtscEvidenceBenchmarkReport";
 
-const args: string[] = EvidenceBenchmarkArgument.paths(
-  "chart",
-  process.argv.slice(2),
-  2,
-);
+const args: string[] = process.argv.slice(2);
+if (args.length > 2)
+  throw new Error(`Unexpected benchmark chart argument: ${args[2]}.`);
 
 const repository: string = EvidenceBenchmarkLayout.repositoryRoot;
 const aggregate: string =

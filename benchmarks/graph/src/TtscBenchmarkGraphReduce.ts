@@ -1,10 +1,8 @@
 // reduce.ts — turn a raw @ttsc/graph dump into the reduced JSON the 3D viewer
-// renders. `ttscgraph dump` emits every node and edge, and this script makes them
-// web-ready:
+// renders. graphdump (Go) emits every node and edge keyed by absolute realpath;
+// this script makes it web-ready:
 //
-//   1. make the paths in node ids and files relative to the project root, or to
-//      their last node_modules folder; any other path stays whole, because two
-//      files that share a base name must not become one node (#3678)
+//   1. relativize the absolute paths in node ids and files (no machine path ships)
 //   2. drop external boundary leaves (node_modules / lib .d.ts) by default
 //   3. keep the top-N nodes by degree and prune orphans, so a 50k-symbol project
 //      renders as a legible few-thousand-node ontology instead of a hairball
@@ -82,6 +80,7 @@ export namespace TtscBenchmarkGraphReduce {
 
   /** Longest shared prefix of POSIX-normalized directories. */
   function commonRoot(directories: readonly string[]): string {
+    if (directories.length === 0) return "";
     let parts = posix(directories[0]!).split("/");
     for (const directory of directories.slice(1)) {
       const other = posix(directory).split("/");
@@ -93,6 +92,7 @@ export namespace TtscBenchmarkGraphReduce {
       )
         i++;
       parts = parts.slice(0, i);
+      if (parts.length === 0) break;
     }
     return parts.join("/");
   }
@@ -144,15 +144,16 @@ export namespace TtscBenchmarkGraphReduce {
   function directoryOf(file: string): string {
     const normalized = posix(file).replace(/\/+$/, "");
     const slash = normalized.lastIndexOf("/");
+    if (slash < 0) return "";
     return slash === 0 ? "/" : normalized.slice(0, slash);
   }
 
   /**
-   * Make an absolute path project-relative. A path outside the project keeps
-   * the part from its last node_modules/ segment, and without one it stays
-   * whole. A null root means the dump's paths are already project-relative (the
-   * current `ttscgraph dump` contract), so they pass through with their
-   * directory structure intact.
+   * Make an absolute path project-relative; a path outside the project keeps
+   * the portion from its last node_modules/ segment, or its base name, so
+   * nothing leaks an absolute machine path. A null root means the dump's paths
+   * are already project-relative (the current `ttscgraph dump` contract), so
+   * they pass through with their directory structure intact.
    */
   function relativize(abs: string, root: string | null): string {
     const a = posix(abs);

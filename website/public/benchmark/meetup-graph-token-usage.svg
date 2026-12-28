@@ -13,7 +13,6 @@
   <text x="552" y="101" text-anchor="middle" fill="#64748b" font-family="Inter, Segoe UI, sans-serif" font-size="12">1.0M</text>
   <text x="704" y="101" text-anchor="middle" fill="#64748b" font-family="Inter, Segoe UI, sans-serif" font-size="12">1.47M</text>
   <text x="44" y="145" fill="#0f172a" font-family="Inter, Segoe UI, sans-serif" font-size="22" font-weight="900">Anthropic Opus</text>
-  <text x="232" y="154" fill="#b45309" font-family="Inter, Segoe UI, sans-serif" font-size="13">Awaiting a new measurement (samchon/ttsc#3669)</text>
   <text x="800" y="145" text-anchor="end" fill="#2563eb" font-family="Inter, Segoe UI, sans-serif" font-size="24" font-weight="900">9.9x fewer</text>
   <text x="62" y="185" fill="#334155" font-family="Inter, Segoe UI, sans-serif" font-size="19" font-weight="800">Baseline</text>
   <rect x="232" y="166" width="472" height="24" rx="12" fill="#e2e8f0" />

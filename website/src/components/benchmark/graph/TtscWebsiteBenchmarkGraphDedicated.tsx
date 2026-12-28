@@ -32,7 +32,6 @@ function TtscWebsiteBenchmarkGraphDedicatedChart({
         ...(TtscWebsiteBenchmarkGraphData.modelTabMeta(model)
           ? { meta: TtscWebsiteBenchmarkGraphData.modelTabMeta(model) }
           : {}),
-        recountIssue: model.recountIssue,
         baseline: model.baseline,
         tools: TtscWebsiteBenchmarkGraphReductionTools(model),
       })),

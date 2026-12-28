@@ -1,4 +1,4 @@
 #!/usr/bin/env node
 import { TtscBenchmarkGraphTraceAuditor } from "../TtscBenchmarkGraphTraceAuditor.ts";
 
-TtscBenchmarkGraphTraceAuditor.main();
+TtscBenchmarkGraphTraceAuditor.main(import.meta.dirname);

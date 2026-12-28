@@ -6,7 +6,6 @@
   "type": "module",
   "devDependencies": {
     "@types/node": "catalog:utils",
-    "ttsc": "workspace:*",
     "typescript": "catalog:typescript"
   },
   "scripts": {

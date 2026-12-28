@@ -12,7 +12,7 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * 2. Load a file that must exist and is missing.
  * 3. Load a file from two parts of the page at once, and once more later.
  *
- * @evidence contracts/testing.md#behavioral-verification Every hook of the benchmark pages loads its file by this function, and the case reads what two loads answer.
+ * @evidence contracts/testing.md#behavioral-verification The performance pages load their report by this function, and the case reads what two loads answer.
  * @evidence contracts/testing.md#independent-expectations HTTP gives status 404 to a resource that is not there. Every other failure says nothing about the file.
  * @evidence contracts/testing.md#distinguishing-cases The same status 404 is an answer for an optional file and a failure for a required one. A kept answer costs one request, and a failed one two.
  * @evidence contracts/testing.md#execution-ownership The case answers the requests itself and opens no connection.
