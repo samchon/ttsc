@@ -478,5 +478,19 @@
       "a watch of ttsc follows folders outside its Go module",
       "a watch of ttsc and its key read other folders"
     ]
+  },
+  {
+    "issue": 3988,
+    "tests": [
+      "tests/test-ttsc/src/features/compiler/test_the_option_table_names_the_commands_that_take_an_option.ts"
+    ],
+    "revert": ["packages/ttsc/src/flags/FLAG_SCHEMA.ts"],
+    "failures": [
+      "the table names other options for clean",
+      "the table names other options for prepare",
+      "clean answers otherwise about --tsgo-args",
+      "prepare answers otherwise about --tsgo-args",
+      "ttsc forwards --tsgo-args, which the compiler does not know"
+    ]
   }
 ]
