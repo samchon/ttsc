@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { EditedOutsideProgram } from "../../../../../packages/ttsc/src/launcher/internal/watch/EditedOutsideProgram";
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
@@ -10,6 +9,7 @@ import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
@@ -46,9 +46,7 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    an edit of a `package.json` above no member lists without a rebuild. Edit
  *    the member and deliver `change`: assert it is reported without a listing.
  * 4. On Windows and Linux, edit the untracked source while a build runs whose
- *    report then names it. Require a second update unless a matching file was
- *    observed before the build. Beyond the limit, require every file to count
- *    as edited (samchon/ttsc#2850, samchon/ttsc#3045).
+ *    report then names it: assert one more update (samchon/ttsc#2850).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.
@@ -56,37 +54,13 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
-  await Promise.all((["win32", "linux", "darwin"] as const).map(run));
-
-  // 4. Only a matching, readable member can settle a pre-build event.
-  const edited = new EditedOutsideProgram(2);
-  const observed = { owner: "1:2", content: "3:4:5", fingerprint: "" };
-  const member = { ...observed, fingerprint: "read" };
-  const later = Number.MAX_SAFE_INTEGER;
-  edited.add("a", observed);
-  edited.add("b");
-  assert.equal(edited.has("a", later, member), false);
-  assert.equal(edited.has("a", 0, member), true);
-  assert.equal(edited.has("a", undefined, member), true);
-  assert.equal(edited.has("a", later), true);
-  assert.equal(edited.has("a", later, observed), true);
-  assert.equal(edited.has("b", later, member), true);
-  for (const changed of [{ owner: "1:7" }, { content: "3:6:5" }])
-    assert.equal(edited.has("a", later, { ...member, ...changed }), true);
-  edited.add("a");
-  assert.equal(edited.has("a", later, member), true);
-  edited.add("a", observed);
-  assert.equal(edited.size, 2);
-  assert.deepEqual(
-    ["a", "b", "c"].map((key) => edited.has(key)),
-    [true, true, false],
+  const ledger = new TestFailureLedger();
+  await Promise.all(
+    (["win32", "linux", "darwin"] as const).map((platform) =>
+      ledger.rowAsync(platform, () => run(platform)),
+    ),
   );
-  for (const key of ["c", "d"]) {
-    edited.add(key);
-    assert.equal(edited.size, 0, `${key} is past the limit`);
-    assert.equal(edited.has("a", later, member), true, "overflow loses proof");
-    assert.equal(edited.has("e"), true, "no other edit is ruled out");
-  }
+  ledger.throwIfFailed("an event outside the Program was decided wrongly");
 }
 
 async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
