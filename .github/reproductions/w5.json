@@ -196,5 +196,16 @@
       "security/detect-non-literal-fs-filename on",
       "unicorn/prefer-import-meta-properties on"
     ]
+  },
+  {
+    "issue": 3769,
+    "tests": [
+      "packages/evidence/native/file_links_name_what_keeps_a_declaration_out_test.go"
+    ],
+    "failures": [
+      "Level of \"enum Level {}",
+      "default of \"enum Level {}",
+      "Outer.Space.Level of \"export namespace Outer.Space { export enum Level {} }"
+    ]
   }
 ]
