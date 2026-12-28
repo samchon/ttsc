@@ -10,7 +10,8 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
  *
  * 1. Link an external package and an installed package under a workspace glob.
  * 2. Query their physical sources and one external source without a link.
- * 3. Check the manifest and config observations shared by two source directories.
+ * 3. Check the manifest and config observations shared by two source directories,
+ *    and those of a listed directory without a manifest.
  * 4. Add a nearer config and retarget the link between builds.
  *
  * @evidence contracts/testing.md#behavioral-verification Native links and real files exercise runtime and emit ownership. The emit observer reports each consulted config and its file kind.
@@ -106,6 +107,14 @@ export function test_runtime_workspace_ownership_follows_listed_package_links():
       [selected(0), "file"],
       [path.join(path.dirname(right), "tsconfig.json"), "missing"],
     ]);
+    fs.mkdirSync(path.join(path.dirname(tsconfig), "packages", "empty"));
+    const absent: string[] = [];
+    RuntimeProjectOwnership.workspaceBuild(tsconfig, (paths, kind) => {
+      for (const file of paths)
+        if (kind === "missing" && path.basename(path.dirname(file)) === "empty")
+          absent.push(path.basename(file));
+    })!.candidates();
+    assert.deepEqual(absent, ["package.json", "package.json5", "package.yaml"]);
     fs.rmdirSync(nested);
     fs.writeFileSync(nested, "{}");
     const next = RuntimeProjectOwnership.workspaceBuild(tsconfig)!;

@@ -23,10 +23,13 @@ import { CommonJsRuntimeSource } from "../../../../packages/ttsc/src/launcher/in
  * 2. Repeat with a hashbang line and with an indexed section map.
  * 3. Feed malformed and unsupported map payloads and require the program to still
  *    execute and return its value.
+ * 4. Prepare texts whose own map is no inline one, has no mappings or has a broken
+ *    section, and expect a map of the text itself. A text that does not parse
+ *    stays as it is.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual inlineServedSourceMap and CommonJsRuntimeSource.prepare chain, decodes its emitted maps and executes valid code carrying malformed optional metadata.
  * @evidence contracts/testing.md#independent-expectations Literal original line two and adjacent columns zero and one, authored sourcesContent and independent source-file URLs establish location expectations rather than reading expected positions from a second implementation call.
- * @evidence contracts/testing.md#distinguishing-cases Base64, charset and percent-encoded maps, hashbang lines, indexed section offsets on and before the insertion line and nine malformed, foreign or unavailable map shapes distinguish accurate metadata adaptation from rejecting valid JavaScript.
+ * @evidence contracts/testing.md#distinguishing-cases Base64, charset and percent-encoded maps, hashbang lines, indexed section offsets on and before the insertion line nine malformed, foreign or unavailable map shapes behind the producer and seven before it, and a text without a parse distinguish accurate metadata adaptation from rejecting valid JavaScript.
  * @evidence contracts/testing.md#execution-ownership Executes source-map production and adaptation with Node SourceMap and VM in one source-unit process; compiler emission, Node CLI bootstrap and product hosts are not invoked.
  */
 export function test_commonjs_runtime_source_preserves_served_maps(): void {
@@ -96,6 +99,30 @@ export function test_commonjs_runtime_source_preserves_served_maps(): void {
     assert.equal(prepared.split("sourceMappingURL=").length, 2, directive);
     assert.deepEqual(payload(prepared).sources, original.sources, directive);
   }
+
+  for (const uri of [
+    "served-original.js.map",
+    ...[
+      { version: 3 },
+      ...[
+        null,
+        { map: original },
+        { offset: null, map: original },
+        { offset: { line: -1, column: 0 }, map: original },
+        { offset: { line: 0, column: 0.5 }, map: original },
+        { offset: { line: 0, column: 0 }, map: { version: 3 } },
+      ].map((section) => ({ version: 3, sections: [section] })),
+    ].map((map) => `data:application/json;base64,${encode(map)}`),
+  ]) {
+    const text = `module.exports=42;\n//# sourceMappingURL=${uri}`;
+    const { sources, sourcesContent } = payload(
+      CommonJsRuntimeSource.prepare(text, filename),
+    );
+    assert.deepEqual(sources, [pathToFileURL(filename).href], uri);
+    assert.deepEqual(sourcesContent, [text], uri);
+  }
+  const broken = '"unterminated;\n';
+  assert.equal(CommonJsRuntimeSource.prepare(broken, filename), broken);
 
   // The insertion behind a hashbang shifts the second line, also of a section
   // that starts before it.

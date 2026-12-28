@@ -14,6 +14,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Record an embedded line break in both hint files. Split a live request inside
  *    a character. Deliver repeated events and malformed input.
  * 3. Block the destination rename and check that no staging file survives.
+ * 4. Where the system opens a directory, offer one as the request file.
  *
  * @evidence contracts/testing.md#behavioral-verification The real note, request and remember operations write to isolated native directories. A cursor consumes the resulting requests using the launcher's reader.
  * @evidence contracts/testing.md#independent-expectations Only the two completed runs can replace the initial list. A native spelling with embedded line breaks still denotes one project.
@@ -95,6 +96,18 @@ export function test_dependency_prebuild_keeps_complete_observations(): void {
     fs.writeFileSync(notes, damaged);
     remember(true);
     assert.deepEqual(read(), [multiline]);
+  }
+
+  if (process.platform !== "win32") {
+    const directory = fs.openSync(run, "r");
+    try {
+      assert.throws(
+        () => readDependencyHints(directory),
+        /invalid dependency hint file/,
+      );
+    } finally {
+      fs.closeSync(directory);
+    }
   }
 
   fs.unlinkSync(record);
