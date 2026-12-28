@@ -1108,9 +1108,6 @@ func declarationSignature(ctx context.Context, program *Program, snapshot increm
 // lazily when a later edit arrives. JSON and declaration files keep the text
 // hash that upstream uses for them.
 func completeSerializedDeclarationSignatures(ctx context.Context, program *Program, wrapper *incremental.Program) {
-  if program == nil || wrapper == nil {
-    return
-  }
   snapshot := snapshotOf(wrapper)
   var pending []pendingSignature
   for _, file := range program.GetSourceFiles() {
@@ -1803,9 +1800,6 @@ type bytesBuildInfoReader struct {
 }
 
 func (r *bytesBuildInfoReader) ReadBuildInfo(_ *innertsoptions.ParsedCommandLine) *incremental.BuildInfo {
-  if len(r.data) == 0 {
-    return nil
-  }
   var document struct {
     incremental.BuildInfo
     Proofs []byte `json:"ttscFileProofs,omitzero"`
@@ -1824,13 +1818,7 @@ func (r *bytesBuildInfoReader) ReadBuildInfo(_ *innertsoptions.ParsedCommandLine
 }
 
 func readBuildInfoProgramFromBytes(parsed *innertsoptions.ParsedCommandLine, host innercompiler.CompilerHost, logicalBuildInfoPath tspath.RootedFilePath, reader *bytesBuildInfoReader) *incremental.Program {
-  if parsed == nil || host == nil || len(reader.data) == 0 || logicalBuildInfoPath == "" {
-    return nil
-  }
   opts := parsed.CompilerOptions()
-  if opts == nil {
-    return nil
-  }
   prevIncremental := opts.Incremental
   prevBuildInfoFile := opts.TsBuildInfoFile
   opts.Incremental = innercore.TSTrue

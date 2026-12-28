@@ -676,7 +676,6 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
   for _, path := range change.External {
     external[path] = struct{}{}
   }
-  mapped := false
   var members []tspath.PathKey
   respelled := c.missed.Respelled(c.program, c.options.FS)
   for _, path := range change.Paths {
@@ -719,8 +718,6 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     } else {
       if file.ContentMapper() == "" {
         reading.file = nil
-      } else {
-        mapped = true
       }
       if len(replaced) <= maxFileReplacements {
         replaced = append(replaced, file)
@@ -767,10 +764,6 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       continue
     }
     return loadOver(ctx, c.config, next, host, readings), true, nil
-  }
-  // A content mapper can replace supplemental files as well.
-  if mapped {
-    replaced = nil
   }
   return next, false, replaced
 }
