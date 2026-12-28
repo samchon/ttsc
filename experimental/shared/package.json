@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "name": "@ttsc/experimental-shared",
+  "version": "0.0.0",
+  "description": "Commands and tarballs shared by the packed-package experiments",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/samchon/ttsc"
+  },
+  "author": "Jeongho Nam",
+  "license": "MIT"
+}
