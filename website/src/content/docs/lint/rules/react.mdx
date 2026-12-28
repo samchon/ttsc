@@ -453,6 +453,8 @@ Keep React Fast Refresh component modules from exporting non-component values. M
 
 In a file that exports a component, every other exported value is reported unless an option allows it. So are `export *`, a default export without a name, and a component that the file declares but never exports, when it exports no component at all.
 
+A component has a name in PascalCase and a value that can be one: a function of at most two parameters, a class with a base class and a `render` method, a name or a member in PascalCase such as `Menu.Item`, or a call of `memo`, `forwardRef` or `lazy`. A name in an export list is judged by the class or the variable that it stands for. A declaration that leaves no code, such as a type or a namespace of types, is not reported.
+
 The rule reads `.tsx` and `.jsx` files, except those with `.test.`, `.spec.`, `.cy.` or `.stories.` in the name.
 
 Options:
@@ -467,7 +469,7 @@ Options:
 
 - `allowConstantExport?: boolean`
 
-  Permit literal / string / boolean / template / binary constant exports alongside component exports. Default: `false`.
+  Permit exports of a literal, a template or the result of an operator, such as `24 * 60`, alongside component exports. `&&`, `||` and `??` hand on another value and do not count. Default: `false`.
 
 - `checkJS?: boolean`
 
@@ -476,9 +478,9 @@ Options:
 Example:
 
 ```tsx
+// reports: react/only-export-components (error)
 export const helper = 1;
 
-// reports: react/only-export-components (error)
 export function Widget() {
   return <div>hi</div>;
 }

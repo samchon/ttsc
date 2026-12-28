@@ -272,5 +272,15 @@
       "packages/lint/linthost/react_rules_read_every_form_of_an_element_test.go"
     ],
     "failures": ["react/no-unescaped-entities on "]
+  },
+  {
+    "issue": 3817,
+    "tests": [
+      "packages/lint/linthost/react_refresh_reads_every_kind_of_export_test.go"
+    ],
+    "failures": [
+      "export { LIMIT };\" reports []",
+      "export default 1;\" reports [\"1\"], want []"
+    ]
   }
 ]
