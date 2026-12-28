@@ -125,7 +125,7 @@ export class WatchSession {
     stderr.on("error", (error) => this.observation.fail(error));
   }
 
-  /** Wait for actual complete or failed build markers, without an age ceiling. */
+  /** Wait for actual complete or failed build markers, or for a long silence. */
   public waitForBuilds(count: number): Promise<void> {
     return this.observation.waitForBuilds(count);
   }
@@ -171,7 +171,7 @@ export class WatchSession {
           return state === "idle";
         },
         `${this.label} did not acknowledge idle work`,
-        { check: () => this.observation.assertRunning() },
+        { check: this.observation.patience() },
       );
     } finally {
       this.child.removeListener("message", onMessage);
@@ -253,7 +253,9 @@ export class WatchSession {
       }
       // Only the original close event ends this join. Operator cancellation is
       // owned by the containing native E2E entry, not an elapsed kill deadline.
-      const ended = OpenWork.begin(`the end of ${this.label}`);
+      const ended = OpenWork.begin(
+        `the end of ${this.label}, which said last:\n${this.transcript().slice(-8_000)}`,
+      );
       await this.closure;
       ended();
       if (this.startupError !== undefined) failure ??= this.startupError;

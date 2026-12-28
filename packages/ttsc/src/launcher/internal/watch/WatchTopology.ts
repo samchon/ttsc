@@ -125,10 +125,10 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
  * directory found only then gets its watch before its entries are read
  * (#3449).
  *
- * `TTSC_WATCH_DEBUG_INPUTS` reports the named event, observed population
- * deltas, reload decision and every compiler listing it starts. These
- * diagnostics reuse the decision's existing inputs; they perform no extra
- * filesystem observations.
+ * `TTSC_WATCH_DEBUG_INPUTS` reports every directory watch it opens or loses,
+ * every event it decides, the observed population deltas, the reload decision
+ * and every compiler listing it starts. These diagnostics reuse the decision's
+ * existing inputs; they perform no extra filesystem observations.
  *
  * @evidence contracts/common.md#principled-implementation The compiler-input operation's membership, published rule inputs and actual content fingerprints qualify notifications; its native default obtains the real compiler list. Post-registration reconciliation compares baselines to recover observed handoff changes, not an atomic guarantee against every transient mutation. Explicit operations preserve native defaults without replacing global filesystem or compiler methods. Project-input attribution: Observed member deltas establish attribution; stale selected names cannot override them, while directory names retain supported population causality and unrelated multiple members remain unnamed.
  * @evidence contracts/common.md#clear-and-simple-design Compiler, plugin and project-input watch populations keep their own baselines and callbacks under one topology owner; small classifiers separate membership, selection and handle replacement. Distinct operations own directory subscriptions, file subscriptions, immediate reload-directory reads, compiler membership with its background form, each decision's case-policy observations and tracked-file snapshots; existing callers need no new argument. Project-input attribution: One private reconciliation separates member deltas from immediate resolution-directory digests before choosing a supported event name or an observed single member.
@@ -3427,6 +3427,8 @@ export class WatchTopology {
       },
     );
     this.watchedDirectories.set(watcher, { identity, location, registration });
+    if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+      this.reportWatch("opened", { identity, lane, location, registration });
     return watcher;
   }
 
@@ -3485,6 +3487,13 @@ export class WatchTopology {
       }
     } else {
       const gone = this.endedWithDirectory(watcher);
+      if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+        this.reportWatch("ended", {
+          error: String(error),
+          gone,
+          lane,
+          location,
+        });
       if (gone && lane === "project-input") {
         // The declarations are watched where they stand now, then compared.
         this.scheduleProjectInputWatcherRecovery();
@@ -3674,6 +3683,9 @@ export class WatchTopology {
       ({ changed }) =>
         changed === undefined || !this.passesOverOwnWrite(changed, ownWrites),
     );
+    if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+      for (const { changed, gap, lane, location, rename } of arrived)
+        this.reportWatch("heard", { changed, gap, lane, location, rename });
     if (pending.length === 0) return;
     const refreshes: DirectoryRefresh[] = [];
     this.doubtLinks(pending);
@@ -7002,6 +7014,14 @@ export class WatchTopology {
   private writeDebug(text: string): void {
     if (this.callbacks.onDebug !== undefined) this.callbacks.onDebug(text);
     else process.stdout.write(text);
+  }
+
+  /** Tell what a directory watch did, with the time, for a watch that is quiet. */
+  private reportWatch(what: string, detail: Record<string, unknown>): void {
+    const at = new Date().toISOString();
+    this.writeDebug(
+      `[ttsc:debug] watch ${what} ${JSON.stringify({ at, ...detail })}\n`,
+    );
   }
 
   private reportProjectInputDecision(decision: Record<string, unknown>): void {

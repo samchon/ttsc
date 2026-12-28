@@ -6,12 +6,17 @@ import { waitFor } from "./internal/waitFor";
  * Observe the original watch session's build markers and finite idle windows.
  *
  * The process owner forwards both output streams, actual errors and actual
- * close. Elapsed age never proves a missing build. The containing native E2E
- * owner supplies operator cancellation and joins the process tree separately.
+ * close. The containing native E2E owner supplies operator cancellation and
+ * joins the process tree separately.
+ *
+ * An idle watch never ends by itself, so an awaited build that no edit started
+ * would hold its whole run. Such a wait fails with the transcript after
+ * `silence` inspections in a row without output. Each follows a turn of this
+ * process, so a stalled runner uses none up. The default is about ten minutes.
  *
  * @evidence contracts/common.md#principled-implementation Complete and failed markers both retire a started cycle; starts remain separate. Actual error or close rejects unmet observations, while a finite quiet window asserts only absence during that interval.
  * @evidence contracts/common.md#clear-and-simple-design One concrete transcript owner serves the real WatchSession and direct units. The existing waitFor owns positive polling; listeners own finite quiet assertions.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Original stream chunks and terminal callbacks supply every result, without synthetic markers, elapsed progress failures or replaced process methods.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Original stream chunks and terminal callbacks supply every result, without synthetic markers or replaced process methods. Silence only ends a wait as failed; it never stands for a build.
  * @evidence contracts/common.md#meaningful-documentation Explains stream and terminal handoff, finite quiet meaning and the separate native cancellation/join owner; public members describe their observations.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation This class observes strings and callbacks; WatchSession owns native process arguments and stream connections.
  * @evidence contracts/performance.md#efficient-algorithms Each chunk rescans both accumulated output streams, with time proportional to their bytes and active quiet observers. Incremental transcript parsing is not claimed.
@@ -27,7 +32,10 @@ export class WatchBuildObservation {
   private failure: Error | undefined;
   private readonly listeners = new Set<() => void>();
 
-  public constructor(private readonly label: string) {}
+  public constructor(
+    private readonly label: string,
+    private readonly silence: number = 6_000,
+  ) {}
 
   /**
    * Append bytes decoded from either original output stream, in arrival order.
@@ -144,9 +152,9 @@ export class WatchBuildObservation {
   /**
    * Await a real completion marker or an actual terminal failure.
    *
-   * @evidence contracts/common.md#principled-implementation A qualified actual completion count wins; an unmet count remains pending until actual owner error or close.
+   * @evidence contracts/common.md#principled-implementation A qualified actual completion count wins; an unmet count remains pending until actual owner error, close or a long silence.
    * @evidence contracts/common.md#clear-and-simple-design The existing waitFor owns polling and terminal failure routing; this operation supplies only the concrete marker predicate and owner check.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No elapsed age manufactures a missing marker, and no synthetic cycle satisfies the predicate.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Silence rejects the wait and manufactures no marker; no synthetic cycle satisfies the predicate.
    * @evidence contracts/common.md#meaningful-documentation The headline names real markers and actual terminal failure as the observation authority.
    * @evidence contracts/performance.md#efficient-algorithms Each poll reads one counter; the shared waitFor retains one scheduled inspection per active caller.
    * @evidence contracts/performance.md#reuse-equivalent-work Every waiter reads the same session counters; different count goals retain independent observations.
@@ -157,8 +165,38 @@ export class WatchBuildObservation {
     return waitFor(
       () => this.builds >= count,
       `${this.label} did not reach ${count} builds`,
-      { check: () => this.assertRunning() },
+      { check: this.patience() },
     );
+  }
+
+  /**
+   * The check of one wait: the session runs, and it was heard lately.
+   *
+   * Each call counts one unmet inspection, and output of either stream starts
+   * the count again.
+   *
+   * @evidence contracts/common.md#principled-implementation Output proves that the session still works, so only consecutive inspections without any reject the wait.
+   * @evidence contracts/common.md#clear-and-simple-design Every wait on the session shares this one check instead of a limit of its own.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The rejection carries the original transcript and turns no missing build into a result.
+   * @evidence contracts/common.md#meaningful-documentation States what a call counts and what starts the count again.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It compares lengths of JavaScript strings; the containing session owns native streams and processes.
+   * @evidence contracts/performance.md#efficient-algorithms Each call compares one length in constant time.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every wait counts its own inspections, so two waits have nothing to share.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The closure holds two numbers and goes with its wait.
+   */
+  public patience(): () => void {
+    let heard = this.output.length;
+    let silent = 0;
+    return () => {
+      this.assertRunning();
+      if (this.output.length !== heard) {
+        heard = this.output.length;
+        silent = 0;
+      } else if (++silent >= this.silence)
+        throw new Error(
+          `${this.label} said nothing in ${silent} inspections:\n${this.output}`,
+        );
+    };
   }
 
   /**
