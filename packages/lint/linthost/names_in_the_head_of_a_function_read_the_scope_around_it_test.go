@@ -16,6 +16,8 @@ import "testing"
 //  2. Require none where the parameter or the variable is.
 //  3. Require of `no-shadow` that a function in a decorator hides no parameter of
 //     the method.
+//  4. Write to a name in a computed member name, and read one there in an effect,
+//     and require that the variable around the class is written and captured.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the registered rules on parsed TypeScript, and the reported texts are compared.
 // @evidence contracts/testing.md#independent-expectations ECMAScript evaluates decorators and computed names in the scope of the class, and default values outside the environment of the body. The scope manager of typescript-eslint and the name resolver of TypeScript-Go agree on every row.
@@ -23,9 +25,14 @@ import "testing"
 // @evidence contracts/testing.md#execution-ownership Every row parses one short text in the lint Go process without a Program.
 func TestNamesInTheHeadOfAFunctionReadTheScopeAroundIt(t *testing.T) {
   const rule = "unicorn/consistent-assert"
+  const written, captured = "typescript/no-unnecessary-parameter-property-assignment", "react/exhaustive-deps"
   rows := []unicornRuleRow{
     {"no-shadow", "class A { m(a, @((a) => a) b) {} }", nil},
     {"no-shadow", "class A { m(a, b = (a) => a) {} }", []string{"a"}},
+    {written, "class A { constructor(private a) { class B { [a = 1](a) {} } this.a = a; } }", nil},
+    {written, "class A { constructor(private a) { class B { m(a) { a = 1; } } this.a = a; } }", []string{"this.a = a;"}},
+    {captured, "function C(a) { useEffect(() => { class D { [a](a) {} } }, []); }", []string{"[]"}},
+    {captured, "function C(a) { useEffect(() => { class D { m(a) { a; } } }, []); }", nil},
   }
   for _, row := range []struct {
     code  string
