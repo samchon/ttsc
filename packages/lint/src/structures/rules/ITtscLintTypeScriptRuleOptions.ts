@@ -407,3 +407,16 @@ export interface ITtscLintTypeScriptNoMisusedSpreadRuleOptions {
    */
   allow?: readonly TtscLintTypeOrValueSpecifier[];
 }
+
+/**
+ * The side that `typescript/consistent-generic-constructors` wants the type
+ * arguments on. The default is `"constructor"`.
+ *
+ * @evidence contracts/common.md#principled-implementation The two literals name the two places where the syntax allows the type arguments of a new object.
+ * @evidence contracts/common.md#clear-and-simple-design The option is the literal itself, because the rule has one choice.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The choice holds for every class; no name of a class is exempted here.
+ * @evidence contracts/common.md#meaningful-documentation The native sentence names the rule, says what the value chooses, and gives the default.
+ */
+export type TtscLintTypeScriptConsistentGenericConstructorsSide =
+  | "constructor"
+  | "type-annotation";

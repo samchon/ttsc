@@ -381,5 +381,12 @@
       "packages/lint/linthost/no_redundant_type_constituents_agrees_with_upstream_test.go"
     ],
     "failures": ["want nothing", "reports nothing"]
+  },
+  {
+    "issue": 3800,
+    "tests": [
+      "packages/lint/linthost/consistent_generic_constructors_agrees_with_upstream_test.go"
+    ],
+    "failures": ["reports [], want"]
   }
 ]

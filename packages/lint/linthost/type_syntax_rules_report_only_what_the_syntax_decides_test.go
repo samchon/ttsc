@@ -174,9 +174,6 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-useless-empty-export", "declare module 'a' { export {}; export { b }; } declare module 'c' { export {}; export = d; }", []string{"export {};", "export {};"}},
     {"typescript/no-useless-empty-export", "declare module 'a' { export const b: 1; import c from 'c'; export {}; } declare namespace d { export const e: 1; export {}; }", nil},
 
-    {"typescript/consistent-generic-constructors", "const a: Map<B, C> = new Map<B, C>();", []string{"new Map<B, C>()"}},
-    {"typescript/consistent-generic-constructors", "const a: ReadonlyMap<B, C> = new Map<B, C>(); const d: Map<B, C> = new Map<B, E>(); const f: Map<B, C> = new Map(); const g = new Map<B, C>();", nil},
-
     {"prefer-numeric-literals", "parseInt('11', 2); Number.parseInt(`7`, 8); globalThis.parseInt('f', 16);", []string{"parseInt('11', 2)", "Number.parseInt(`7`, 8)", "globalThis.parseInt('f', 16)"}},
     {"prefer-numeric-literals", "parseInt('1', 10); parseInt(a, 2); parseInt('1'); Number('1'); a.parseInt('1', 2); function f(parseInt) { parseInt('1', 2); }", nil},
 

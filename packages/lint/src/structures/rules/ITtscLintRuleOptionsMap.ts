@@ -50,6 +50,7 @@ import type {
   ITtscLintTypeScriptNoMisusedSpreadRuleOptions,
   ITtscLintTypeScriptNoRestrictedTypesRuleOptions,
   ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions,
+  TtscLintTypeScriptConsistentGenericConstructorsSide,
 } from "./ITtscLintTypeScriptRuleOptions";
 import type {
   ITtscLintUnicornBetterRegexRuleOptions,
@@ -265,6 +266,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** `typescript/no-misused-spread` rule options. */
   "typescript/no-misused-spread": ITtscLintTypeScriptNoMisusedSpreadRuleOptions;
+
+  /** `typescript/consistent-generic-constructors` rule option. */
+  "typescript/consistent-generic-constructors": TtscLintTypeScriptConsistentGenericConstructorsSide;
 
   /** Arrow-function participation in function-hoisting suggestions. */
   "unicorn/consistent-function-scoping": ITtscLintUnicornConsistentFunctionScopingRuleOptions;

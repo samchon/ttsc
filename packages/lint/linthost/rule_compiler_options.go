@@ -35,3 +35,9 @@ func (o ruleCompilerOptions) strictNullChecks() bool {
 func (o ruleCompilerOptions) noPropertyAccessFromIndexSignature() bool {
   return o.source().NoPropertyAccessFromIndexSignature.IsTrue()
 }
+
+// isolatedDeclarations reports whether an exported declaration has to spell its
+// type.
+func (o ruleCompilerOptions) isolatedDeclarations() bool {
+  return o.source().IsolatedDeclarations.IsTrue()
+}

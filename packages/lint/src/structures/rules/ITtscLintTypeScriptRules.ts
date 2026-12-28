@@ -10,6 +10,7 @@ import type {
   ITtscLintTypeScriptNoMisusedSpreadRuleOptions,
   ITtscLintTypeScriptNoRestrictedTypesRuleOptions,
   ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions,
+  TtscLintTypeScriptConsistentGenericConstructorsSide,
 } from "./ITtscLintTypeScriptRuleOptions";
 
 /**
@@ -133,15 +134,21 @@ export interface ITtscLintTypeScriptRules {
   "typescript/consistent-type-assertions"?: TtscLintRuleSetting;
 
   /**
-   * Reject the redundant pattern where a variable is annotated with a generic
-   * type AND the same generic arguments are repeated on the constructor: `const
-   * m: Map<K, V> = new Map<K, V>()`. One of the two type-argument lists carries
-   * the binding; stating both is noise. An annotation with another name or
-   * other arguments, such as `ReadonlyMap<K, V>`, is accepted.
+   * Require the type arguments of a new object on one side: at the constructor,
+   * as in `const a = new Map<K, V>()`, or with the option `"type-annotation"`
+   * in the annotation, as in `const a: Map<K, V> = new Map()`.
+   *
+   * The rule reads variables, properties, and the parameters of functions other
+   * than arrow functions. Arguments on both sides pass, and so does an
+   * annotation with another name, such as `ReadonlyMap<K, V>`. The annotation
+   * of a typed array stays.
+   *
+   * The fix moves the arguments. With the compiler option
+   * `isolatedDeclarations`, nothing is reported in favor of the constructor.
    *
    * @reference https://typescript-eslint.io/rules/consistent-generic-constructors
    */
-  "typescript/consistent-generic-constructors"?: TtscLintRuleSetting;
+  "typescript/consistent-generic-constructors"?: TtscLintRuleOptionsSetting<TtscLintTypeScriptConsistentGenericConstructorsSide>;
 
   /**
    * Prefer an `interface` over a `type` alias whose whole type is an object

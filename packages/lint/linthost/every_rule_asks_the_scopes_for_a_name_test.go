@@ -56,8 +56,6 @@ func TestEveryRuleAsksTheScopesForAName(t *testing.T) {
     {"security/detect-possible-timing-attacks", "password"},
     {"unicorn/template-indent", "sql"},
     {"unicorn/throw-new-error", ""},
-    // It compares the names of a type and a constructor, whatever they are.
-    {"typescript/consistent-generic-constructors", ""},
   }
   entries, err := loadLintCorpus(lintCorpusRoot)
   if err != nil {
