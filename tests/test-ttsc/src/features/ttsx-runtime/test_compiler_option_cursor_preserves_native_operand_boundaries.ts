@@ -41,6 +41,8 @@ export const test_compiler_option_cursor_preserves_native_operand_boundaries =
       [["--types", ",,"], 1],
       [["--types", ", ,"], 2],
       [["--types", "\u0085"], 1],
+      [["--types", ",\u0085"], 1],
+      [["--types", "node\u0085"], 2],
       [["--types", "\uFEFF"], 2],
       [["--types", "\u200B,"], 2],
       [["--paths", "--diagnostics"], 1],

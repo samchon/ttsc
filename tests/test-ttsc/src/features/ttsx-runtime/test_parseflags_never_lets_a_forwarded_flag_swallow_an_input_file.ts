@@ -23,7 +23,9 @@ const isEntry = (token: string): boolean =>
  * 1. Parse a schema-known, launcher-unaccepted value flag followed by a TypeScript
  *    file.
  * 2. Assert the file stays positional and only the flag is forwarded.
- * 3. Assert the negative twin — the same flag followed by a non-file token — still
+ * 3. Forward the flag alone at the end and before another option, and refuse a
+ *    boolean flag with another value.
+ * 4. Assert the negative twin — the same flag followed by a non-file token — still
  *    forwards the pair adjacently, and a genuine launcher value flag still
  *    consumes its value.
  *
@@ -59,6 +61,33 @@ export const test_parseflags_never_lets_a_forwarded_flag_swallow_an_input_file =
     });
     assert.deepEqual(pair.passthrough, ["--out", "bundle.js"]);
     assert.deepEqual(pair.positional, ["entry.ts"]);
+
+    // Without a value, the flag travels alone and takes no option.
+    for (const [argv, passthrough] of [
+      [["entry.ts", "--out"], ["--out"]],
+      [
+        ["--out", "--strict", "entry.ts"],
+        ["--out", "--strict"],
+      ],
+    ] as const) {
+      const alone = parseFlags({
+        argv: [...argv],
+        errorPrefix: "ttsx:",
+        isPositional: isEntry,
+        subcommand: "ttsx",
+      });
+      assert.deepEqual(alone.passthrough, passthrough);
+      assert.deepEqual(alone.positional, ["entry.ts"]);
+    }
+    assert.throws(
+      () =>
+        parseFlags({
+          argv: ["--watch=maybe"],
+          errorPrefix: "ttsc:",
+          subcommand: "ttsc",
+        }),
+      /^Error: ttsc: --watch expects `true` or `false`, got "maybe"$/,
+    );
 
     // Negative twin: a flag this subcommand *does* accept still owns its next
     // token, whatever that token looks like — the predicate governs forwarding,
