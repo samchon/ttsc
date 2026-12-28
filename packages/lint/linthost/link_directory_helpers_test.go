@@ -2,6 +2,7 @@ package linthost
 
 import (
   "os"
+  "path/filepath"
   "runtime"
   "testing"
 
@@ -14,9 +15,28 @@ func createWindowsJunction(link, target string) error {
   return windowsjunction.Create(link, target)
 }
 
-// linkDirectory makes link name the directory target, both absolute. A Windows
-// account may lack the privilege for a symbolic link, and a junction needs none.
-// So no case has to be left out.
+// linkWorkspaceDirectory makes link name the directory target, both absolute, as
+// a package manager does: a junction on every Windows account, in a folder that
+// it creates. Its names stand in the other order than those of linkDirectory.
+func linkWorkspaceDirectory(t *testing.T, link string, target string) {
+  t.Helper()
+  if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+    t.Fatal(err)
+  }
+  if runtime.GOOS == "windows" {
+    if err := createWindowsJunction(link, target); err != nil {
+      t.Fatalf("create junction %s -> %s: %v", link, target, err)
+    }
+    return
+  }
+  if err := os.Symlink(target, link); err != nil {
+    t.Fatalf("create symlink %s -> %s: %v", link, target, err)
+  }
+}
+
+// linkDirectory makes link name the directory target, both absolute, by a
+// symbolic link where the account may create one. A Windows account may lack the
+// privilege, and a junction needs none. So no case has to be left out.
 func linkDirectory(t *testing.T, target, link string) {
   t.Helper()
   err := os.Symlink(target, link)

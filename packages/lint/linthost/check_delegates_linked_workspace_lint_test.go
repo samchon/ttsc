@@ -9,7 +9,6 @@ import (
   "encoding/json"
   "os"
   "path/filepath"
-  "runtime"
   "strings"
   "testing"
 )
@@ -326,21 +325,5 @@ func assertWorkspaceManifestObservation(t *testing.T, inputs map[string]string, 
   digest := sha256.Sum256([]byte(manifest))
   if observed := workspaceInputObservation(inputs, manifestPath); observed != "sha256:"+hex.EncodeToString(digest[:]) {
     t.Fatalf("manifest observation %q in %v", observed, inputs)
-  }
-}
-
-func linkWorkspaceDirectory(t *testing.T, link string, target string) {
-  t.Helper()
-  if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-    t.Fatal(err)
-  }
-  if runtime.GOOS == "windows" {
-    if err := createWindowsJunction(link, target); err != nil {
-      t.Fatalf("create junction %s -> %s: %v", link, target, err)
-    }
-    return
-  }
-  if err := os.Symlink(target, link); err != nil {
-    t.Fatalf("create symlink %s -> %s: %v", link, target, err)
   }
 }
