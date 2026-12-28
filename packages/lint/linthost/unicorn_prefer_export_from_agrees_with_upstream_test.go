@@ -2,7 +2,6 @@ package linthost
 
 import (
   "encoding/json"
-  "strings"
   "testing"
 )
 
@@ -61,14 +60,20 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     {"import { a } from 'e';\nexport type { a };\n", "import { a } from 'e';\nexport { type a } from 'e';\n"},
     {"import * as a from 'e';\nexport { type a };\n", "import * as a from 'e';\nexport type * as a from 'e';\n"},
   } {
-    got := row[0]
-    // Each run takes at least one export away.
-    for range strings.Count(row[0], "export") {
-      if _, _, findings := runRuleFindingsSnapshot(t, rule, got, nil); len(findings) != 0 {
-        got, _ = applySnapshotFixes(got, findings)
+    got, settled := row[0], false
+    // Fixes that meet wait for the next run, so only a run without a finding is
+    // the last.
+    for range maxFixPasses {
+      _, _, findings := runRuleFindingsSnapshot(t, rule, got, nil)
+      if len(findings) == 0 {
+        settled = true
+        break
       }
+      got, _ = applySnapshotFixes(got, findings)
     }
-    if got != row[1] {
+    if !settled {
+      t.Errorf("%q still has findings after %d runs: %q", row[0], maxFixPasses, got)
+    } else if got != row[1] {
       t.Errorf("%q settles as %q, want %q", row[0], got, row[1])
     }
   }
