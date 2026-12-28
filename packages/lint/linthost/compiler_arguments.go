@@ -12,6 +12,8 @@ import (
   "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // compilerArguments is one parsed invocation and the response-file observations
@@ -30,7 +32,7 @@ type compilerArguments struct {
 // even when the compiler's case policy merges ledger keys. Parsing is serial;
 // the shared ledger still withdraws reuse for conflicting observations.
 type argumentObservationFS struct {
-  *inputObservationFS
+  *inputledger.Ledger
   inputs []string
   seen   map[string]struct{}
 }
@@ -44,7 +46,7 @@ func (fs *argumentObservationFS) record(path string) {
 
 func (fs *argumentObservationFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
   fs.record(string(path))
-  return fs.inputObservationFS.ReadFile(path)
+  return fs.Ledger.ReadFile(path)
 }
 
 // prepareCompilerArguments preserves nil inheritance, explicit empty suppression
@@ -75,7 +77,7 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
   if !ok {
     return nil, fmt.Errorf("loadProgram: tsgo args cwd is not absolute: %s", directory)
   }
-  observer := &argumentObservationFS{inputObservationFS: newInputObservationFS(fs), seen: map[string]struct{}{}}
+  observer := &argumentObservationFS{Ledger: inputledger.New(fs), seen: map[string]struct{}{}}
   if len(args) != 0 {
     observer.record(string(rooted))
     observer.DirectoryExists(rooted)
@@ -97,7 +99,11 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
   write(strconv.Itoa(len(inputs)))
   reusable := true
   for _, input := range inputs {
-    digest, physical, failure := observer.proof(input)
+    var digest, physical *string
+    observation, failure := observer.Prove(input)
+    if failure == "" {
+      digest, physical, failure = observation.Legacy()
+    }
     reusable = reusable && failure == ""
     write(input)
     write(string(failure))

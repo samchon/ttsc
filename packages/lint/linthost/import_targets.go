@@ -9,6 +9,8 @@ import (
   "strings"
   "sync"
   "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // importTargets resolves relative imports to files on disk for the boundary
@@ -88,7 +90,7 @@ type probedDirectory struct {
   digest uint64
   // proof is the listing's proof for as long as digest stays, or nil when the
   // directory must be read through inputs again.
-  proof   *nativeInputPredicate
+  proof   *inputledger.NativePredicate
   targets map[string]struct{}
 }
 
@@ -111,7 +113,7 @@ type directoryListing struct {
   // linked marks an entry whose target digest does not hold.
   linked bool
   // proof is what inputs recorded, if digest covers all of it.
-  proof   *nativeInputPredicate
+  proof   *inputledger.NativePredicate
   entries map[string]entryKind
   // folded holds the names without case, which a filesystem may ignore.
   folded map[string]struct{}
@@ -299,7 +301,7 @@ func (t *importTargets) currentListing(directory string) *directoryListing {
 // A replaced parent link can leave the same names in another directory.
 // Selection already confirmed the Program's directories. Check any other
 // physical spelling before listing, without adding it to the source index.
-func (t *importTargets) proofStillNames(directory string, proof *nativeInputPredicate) bool {
+func (t *importTargets) proofStillNames(directory string, proof *inputledger.NativePredicate) bool {
   if !t.confirmPaths {
     return true
   }

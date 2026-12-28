@@ -8,6 +8,8 @@ import (
   "os"
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestCheckObservationsPublishCompilerPredicates Verifies a failed lint check
@@ -44,8 +46,8 @@ func TestCheckObservationsPublishCompilerPredicates(t *testing.T) {
     t.Fatalf("failed standalone check: status=%d stderr=%s", status, &stderr)
   }
   var envelope struct {
-    CompilerObservations         map[string]transformInputObservation `json:"compilerObservations"`
-    CompilerObservationsComplete bool                                 `json:"compilerObservationsComplete"`
+    CompilerObservations         map[string]inputledger.Observation `json:"compilerObservations"`
+    CompilerObservationsComplete bool                               `json:"compilerObservationsComplete"`
   }
   read := func(name string) {
     t.Helper()

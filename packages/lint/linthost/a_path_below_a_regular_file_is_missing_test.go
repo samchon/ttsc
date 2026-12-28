@@ -6,8 +6,6 @@ import (
   "os"
   "path/filepath"
   "testing"
-
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 )
 
 // TestAPathBelowARegularFileIsMissing verifies that an input whose parent is a
@@ -34,16 +32,13 @@ func TestAPathBelowARegularFileIsMissing(t *testing.T) {
   manifest := filepath.Join(dependency, "package.json")
   writeFile(t, dependency, "not a package\n")
 
-  newReader := func() *projectInputReader {
-    return newProjectInputReader(newInputObservationFS(osvfs.FS()))
-  }
   for name, ask := range map[string]func(*projectInputReader) error{
     "ReadFile": func(r *projectInputReader) error { _, err := r.ReadFile(manifest); return err },
     "Stat":     func(r *projectInputReader) error { _, err := r.Stat(manifest); return err },
     "Lstat":    func(r *projectInputReader) error { _, err := r.Lstat(manifest); return err },
     "Readlink": func(r *projectInputReader) error { _, err := r.Readlink(manifest); return err },
   } {
-    reader := newReader()
+    reader := newDiskInputReader()
     if err := ask(reader); err == nil {
       t.Errorf("%s found an entry below a regular file", name)
     }
@@ -52,7 +47,7 @@ func TestAPathBelowARegularFileIsMissing(t *testing.T) {
     }
   }
   targets := newImportTargets()
-  targets.inputs = newReader()
+  targets.inputs = newDiskInputReader()
   if listing := targets.read(filepath.Join(dependency, "lib")); !listing.missing || targets.inputs.incomplete {
     t.Errorf("an import target below a regular file is no missing directory: %+v", listing)
   }
@@ -77,7 +72,7 @@ func TestAPathBelowARegularFileIsMissing(t *testing.T) {
   }}
   acquire := func(want int) {
     t.Helper()
-    if _, err := discovery.acquire("", root, nil, newReader()); err != nil {
+    if _, err := discovery.acquire("", root, nil, newDiskInputReader()); err != nil {
       t.Fatal(err)
     }
     if listings != want {

@@ -5,7 +5,7 @@ import (
   "slices"
   "testing"
 
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestRulePredicatesNameWhatTheyCannotProve verifies the reason a check gives
@@ -30,7 +30,7 @@ func TestRulePredicatesNameWhatTheyCannotProve(t *testing.T) {
   for _, row := range []struct {
     name    string
     inputs  []configDependencyFingerprint
-    read    *nativeInputPredicate
+    read    *inputledger.NativePredicate
     failure string
     want    []string
   }{
@@ -43,13 +43,13 @@ func TestRulePredicatesNameWhatTheyCannotProve(t *testing.T) {
     {name: "no stable identity", inputs: []configDependencyFingerprint{unstable}, failure: "config-identity-unavailable", want: []string{"file:watch"}},
     {name: "a stable and an unstable identity", inputs: []configDependencyFingerprint{unstable, record("file", "cache", "1", &one)}, failure: "config-predicate-conflict", want: []string{"file:cache", "file:watch"}},
     {name: "a contributor that read another content", inputs: []configDependencyFingerprint{base},
-      read: &nativeInputPredicate{Kind: "file", Scope: "cache", Digest: "2", Realpath: &one, IdentityStable: true}, failure: "config-predicate-conflict", want: []string{"file:cache", "file:watch"}},
+      read: &inputledger.NativePredicate{Kind: "file", Scope: "cache", Digest: "2", Realpath: &one, IdentityStable: true}, failure: "config-predicate-conflict", want: []string{"file:cache", "file:watch"}},
   } {
-    reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    reader := newDiskInputReader()
     if row.read != nil {
       reader.nativeInputs["input"] = *row.read
     }
-    observations, failures := map[string]transformInputObservation{}, map[string]string{}
+    observations, failures := map[string]inputledger.Observation{}, map[string]string{}
     prog := &program{configInputs: row.inputs, inputReader: reader}
     paths := prog.attachRulePredicates(observations, failures, func(name string) string { return "key/" + name })
     if !slices.Equal(paths, []string{"key/input"}) || failures["key/input"] != row.failure {

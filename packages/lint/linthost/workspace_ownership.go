@@ -4,6 +4,7 @@ import (
   "os"
   "path/filepath"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
@@ -78,7 +79,7 @@ func (o *workspaceOwnership) acquire(config string, consulted *consultedWorkspac
     var reader *projectInputReader
     if consulted.next != nil {
       // The index outlives this check, so its proof is recorded apart.
-      reader = newProjectInputReader(newInputObservationFS(consulted.next.compiler.FS))
+      reader = newProjectInputReader(inputledger.New(consulted.next.compiler.FS))
     }
     inputs := newConsultedWorkspaceInputs(reader)
     consulted.ownership = inputs

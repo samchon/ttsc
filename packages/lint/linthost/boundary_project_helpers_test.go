@@ -4,6 +4,8 @@ import (
   "os"
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // seedBoundaryProject writes a project whose one file imports a module, a module
@@ -32,7 +34,7 @@ const boundaryRulesOfApp = `{"rules":{"boundaries/element-types":["error",{
 }]}}`
 
 // listingProof returns the recorded proof of a directory's entries, or nil.
-func listingProof(observed transformInputObservation) *nativeInputPredicate {
+func listingProof(observed inputledger.Observation) *inputledger.NativePredicate {
   for i := range observed.NativePredicates {
     if observed.NativePredicates[i].Kind == "directory" {
       return &observed.NativePredicates[i]

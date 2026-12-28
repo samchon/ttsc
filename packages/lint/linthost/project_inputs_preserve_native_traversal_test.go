@@ -7,7 +7,6 @@ import (
   "path/filepath"
   "testing"
 
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -37,7 +36,7 @@ func TestProjectInputsPreserveNativeTraversal(t *testing.T) {
   writeFile(t, actual, "original")
   for _, component := range []string{link, missing} {
     name := component + "/../note.ts"
-    proof := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    proof := newDiskInputReader()
     trace := publicrule.NewProjectInputTrace(proof)
     result := &projectResult{trace: trace, proof: proof}
     results := &projectResults{byName: map[string]*projectResult{"example": result}}

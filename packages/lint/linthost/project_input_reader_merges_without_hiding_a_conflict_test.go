@@ -4,7 +4,7 @@ import (
   "path/filepath"
   "testing"
 
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestProjectInputReaderMergesWithoutHidingAConflict verifies that a check
@@ -23,13 +23,12 @@ func TestProjectInputReaderMergesWithoutHidingAConflict(t *testing.T) {
   records := map[string]func(r *projectInputReader, digest, physical string){
     "file": func(r *projectInputReader, digest, physical string) { r.record(input, &digest, &physical) },
     "directory": func(r *projectInputReader, digest, physical string) {
-      r.directoryInputs[input] = nativeInputPredicate{Digest: digest, Realpath: &physical}
+      r.directoryInputs[input] = inputledger.NativePredicate{Digest: digest, Realpath: &physical}
     },
     "link": func(r *projectInputReader, digest, physical string) {
-      r.nativeInputs[input] = nativeInputPredicate{Digest: digest, Realpath: &physical}
+      r.nativeInputs[input] = inputledger.NativePredicate{Digest: digest, Realpath: &physical}
     },
   }
-  reader := func() *projectInputReader { return newProjectInputReader(newInputObservationFS(osvfs.FS())) }
   for kind, record := range records {
     for _, row := range []struct {
       name, digest, physical string
@@ -40,7 +39,7 @@ func TestProjectInputReaderMergesWithoutHidingAConflict(t *testing.T) {
       {name: "another physical path", digest: "one", physical: "/two", conflict: true},
       {name: "a withdrawn proof", digest: "one", physical: "/one", withdrawn: true, conflict: true},
     } {
-      into, from := reader(), reader()
+      into, from := newDiskInputReader(), newDiskInputReader()
       record(into, "one", "/one")
       record(from, row.digest, row.physical)
       if row.withdrawn {
@@ -51,7 +50,7 @@ func TestProjectInputReaderMergesWithoutHidingAConflict(t *testing.T) {
         t.Errorf("%s of a %s: withdrawn = %t, want %t", row.name, kind, into.incomplete, row.conflict)
       }
     }
-    into, from := reader(), reader()
+    into, from := newDiskInputReader(), newDiskInputReader()
     record(from, "one", "/one")
     into.mergeFrom(from)
     into.mergeFrom(nil)

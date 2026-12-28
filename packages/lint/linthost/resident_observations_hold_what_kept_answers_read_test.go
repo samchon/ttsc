@@ -6,6 +6,8 @@ import (
   "testing"
 
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestResidentObservationsHoldWhatKeptAnswersRead verifies that each cycle of a
@@ -60,7 +62,7 @@ func TestResidentObservationsHoldWhatKeptAnswersRead(t *testing.T) {
     }, changed: []string{linked}, reported: true, linked: true, proofs: 2},
     {name: "no change after it", reported: true, linked: true, proofs: 1},
   }
-  var first map[string]transformInputObservation
+  var first map[string]inputledger.Observation
   var runs int64
   proofs := 0
   for _, step := range steps {

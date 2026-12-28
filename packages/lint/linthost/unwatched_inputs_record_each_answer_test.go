@@ -6,8 +6,6 @@ import (
   "os"
   "path/filepath"
   "testing"
-
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 )
 
 // TestUnwatchedInputsRecordEachAnswer verifies the reader a built-in rule gets
@@ -25,7 +23,7 @@ func TestUnwatchedInputsRecordEachAnswer(t *testing.T) {
   root := t.TempDir()
   present, absent := filepath.Join(root, "package.json"), filepath.Join(root, "browserslist")
   writeFile(t, present, "{}")
-  reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+  reader := newDiskInputReader()
   for name, memo := range map[string]*cycleMemo{"recorded": {inputs: reader}, "not recorded": {}} {
     ctx := &Context{cycleMemo: memo, external: &externalReads{}}
     inputs := ctx.unwatchedInputs()
@@ -55,7 +53,7 @@ func TestUnwatchedInputsRecordEachAnswer(t *testing.T) {
     t.Errorf("the missing file is recorded = %t as %v", recorded, digest)
   }
   for path, want := range map[string]string{present: "file", absent: "missing"} {
-    if proof, failure := reader.compiler.predicateProof(path); failure != "" || proof.Stat == nil || *proof.Stat != want {
+    if proof, failure := reader.compiler.Prove(path); failure != "" || proof.Stat == nil || *proof.Stat != want {
       t.Errorf("%s has the record %+v (%s), want %s", path, proof, failure, want)
     }
   }
@@ -67,7 +65,7 @@ func TestUnwatchedInputsRecordEachAnswer(t *testing.T) {
   if _, _, complete := prog.rawRuleInputs(); complete || reader.incomplete {
     t.Errorf("after the clock the proof is complete = %t and its reads failed = %t", complete, reader.incomplete)
   }
-  merged := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+  merged := newDiskInputReader()
   merged.mergeFrom(reader)
   if !merged.clock || merged.incomplete {
     t.Errorf("a merged reader depends on the clock = %t and has failed reads = %t", merged.clock, merged.incomplete)

@@ -10,6 +10,7 @@ import (
   "sync"
   "syscall"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
@@ -118,9 +119,7 @@ func (c *consultedWorkspaceInputs) recordWithPhysical(name, observation string, 
 // a different target from the one that decided ownership.
 func (c *consultedWorkspaceInputs) recordAlias(name, physical string) {
   if c.next != nil {
-    c.next.observe(name, observedInput{proof: transformInputObservation{
-      Realpath: &transformInputRealpathObservation{OK: true, Path: physical},
-    }})
+    c.next.observe(name, inputledger.Observation{Realpath: &inputledger.Realpath{OK: true, Path: physical}})
   }
   c.record(name, "realpath:"+physical, false)
 }

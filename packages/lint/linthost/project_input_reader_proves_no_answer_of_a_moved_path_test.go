@@ -8,7 +8,7 @@ import (
   "path/filepath"
   "testing"
 
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestProjectInputReaderProvesNoAnswerOfAMovedPath verifies that a path whose
@@ -54,7 +54,7 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
       {"has no physical name", []*string{nil, nil}, false},
       {"loses its physical name", []*string{&one, nil}, call != "ReadFile" && call != "ReadDir"},
     } {
-      reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+      reader := newDiskInputReader()
       asked := 0
       reader.physicalPath = func(string) *string {
         asked++
@@ -72,7 +72,7 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
 
   for _, call := range []string{"Stat", "Lstat", "EvalSymlinks", "Readlink"} {
     writeFile(t, file, "text")
-    reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    reader := newDiskInputReader()
     reader.physicalPath = func(name string) *string {
       if err := os.Remove(name); err != nil {
         t.Fatal(err)
@@ -85,7 +85,7 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
     if call != "Stat" && call != "Lstat" {
       continue
     }
-    proof, failure := reader.compiler.predicateProof(file)
+    proof, failure := reader.compiler.Prove(file)
     if reader.incomplete || failure != "" || proof.Stat == nil || *proof.Stat != "missing" || proof.Realpath != nil {
       t.Errorf("%s of a file that vanished recorded %+v (%q, withdrawn: %t)", call, proof, failure, reader.incomplete)
     }
@@ -96,7 +96,7 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
     for _, known := range []bool{false, true} {
       entry := filepath.Join(folder, "entry")
       writeFile(t, entry, "text")
-      reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+      reader := newDiskInputReader()
       if known {
         if err := calls[call](reader, entry); err != nil {
           t.Fatal(err)
@@ -112,9 +112,9 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
       if err := calls[call](reader, entry); err == nil {
         t.Errorf("%s found an entry below a file", call)
       }
-      proof, failure := reader.compiler.predicateProof(entry)
+      proof, failure := reader.compiler.Prove(entry)
       if known {
-        if failure != inputProofStatChanged {
+        if failure != inputledger.FailureStatChanged {
           t.Errorf("%s below a file kept the record of the entry that stood there: %+v (%q)", call, proof, failure)
         }
       } else if reader.incomplete || failure != "" || proof.Stat == nil || *proof.Stat != "missing" || proof.Realpath != nil {
@@ -145,7 +145,7 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
   } {
     linkWorkspaceDirectory(t, link, before)
     name := filepath.Join(link, row.below)
-    reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    reader := newDiskInputReader()
     resolve := reader.physicalPath
     reader.physicalPath = func(name string) *string {
       physical := resolve(name)
@@ -167,7 +167,7 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
         physical = *predicate.Realpath
       }
     } else {
-      proof, _ := reader.compiler.predicateProof(name)
+      proof, _ := reader.compiler.Prove(name)
       // EvalSymlinks records no kind.
       ofNewTarget = row.call == "EvalSymlinks" && proof.Stat == nil || proof.Stat != nil && *proof.Stat == "directory"
       if proof.Realpath != nil {
@@ -180,7 +180,7 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
 
     reader.physicalPath = resolve
     _ = calls[row.call](reader, name)
-    if _, failure := reader.compiler.predicateProof(name); !reader.incomplete && failure != inputProofRealpathChanged {
+    if _, failure := reader.compiler.Prove(name); !reader.incomplete && failure != inputledger.FailureRealpathChanged {
       t.Errorf("%s after a move accepted the earlier record (%q)", row.call, failure)
     }
     if err := os.Remove(link); err != nil {

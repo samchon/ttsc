@@ -7,8 +7,6 @@ import (
   "os"
   "path/filepath"
   "testing"
-
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 )
 
 // TestProjectInputReaderRecordsWhatEachCallAnswered verifies the record each
@@ -79,7 +77,7 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
     {call: "Readlink", name: "link", physical: "file", entry: "symlink\x00" + at("file")},
   } {
     label := row.call + " of a " + row.name
-    reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    reader := newDiskInputReader()
     resolve, resolved := reader.physicalPath, 0
     reader.physicalPath = func(name string) *string {
       resolved++
@@ -110,7 +108,7 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
       }
     }
     if row.entry == "" || row.stat != "" {
-      proof, _ := reader.compiler.predicateProof(at(row.name))
+      proof, _ := reader.compiler.Prove(at(row.name))
       if proof.Stat != nil {
         stat = *proof.Stat
       }
@@ -129,7 +127,7 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
     }
   }
 
-  reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+  reader := newDiskInputReader()
   content, readErr := reader.ReadFile(at("alias/inner"))
   entries, listErr := reader.ReadDir(at("alias"))
   if readErr != nil || listErr != nil || string(content) != "text" || len(entries) != 1 || reader.incomplete {

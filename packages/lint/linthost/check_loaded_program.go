@@ -11,6 +11,8 @@ import (
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // LoadedProgramCheck holds the lint diagnostics and consulted workspace
@@ -52,7 +54,7 @@ type LoadedProgramCheckObservations struct {
   HostInputHashes    map[string]*string
   HostInputRealpaths map[string]*string
   EnvironmentInputs  map[string]*string
-  InputObservations  map[string]transformInputObservation
+  InputObservations  map[string]inputledger.Observation
   InputProofFailures map[string]string
 }
 
@@ -329,7 +331,7 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     checker:         checker,
     borrowedChecker: true,
     identity:        normalizeProjectIdentity(opts.projectIdentity, opts.cwd, opts.tsconfig),
-    inputReader:     newProjectInputReader(newInputObservationFS(fs)),
+    inputReader:     newProjectInputReader(inputledger.New(fs)),
     physicalPaths:   physicalPaths,
   }
   prog.recordRuleConfigInputs(rules)
@@ -372,12 +374,12 @@ func (p *program) loadedProgramCheckObservations() LoadedProgramCheckObservation
     HostInputHashes:    hashes,
     HostInputRealpaths: realpaths,
     EnvironmentInputs:  lintEnvironmentInputs(),
-    InputObservations:  map[string]transformInputObservation{},
+    InputObservations:  map[string]inputledger.Observation{},
     InputProofFailures: map[string]string{},
   }
   observer := p.inputReader.compiler
-  for _, name := range observer.observedPaths() {
-    observation, failure := observer.predicateProof(name)
+  for _, name := range observer.Paths() {
+    observation, failure := observer.Prove(name)
     if failure == "" {
       result.InputObservations[filepath.Clean(name)] = observation
     } else {

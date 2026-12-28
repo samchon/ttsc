@@ -6,6 +6,8 @@ import (
   "os"
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestCheckObservationsHoldWhatABoundaryRuleRead verifies that a check names the
@@ -24,7 +26,7 @@ func TestCheckObservationsHoldWhatABoundaryRuleRead(t *testing.T) {
   runBesideOthers(t)
   root := seedBoundaryProject(t, boundaryRulesOfApp)
   output := filepath.Join(t.TempDir(), "check.json")
-  check := func(step string) map[string]transformInputObservation {
+  check := func(step string) map[string]inputledger.Observation {
     t.Helper()
     var stdout, stderr bytes.Buffer
     if status := checkFixture([]string{"--cwd=" + root, "--tsconfig=tsconfig.json", "--plugins-json=" + lintManifest(t), "--check-observations-json=" + output}, &stdout, &stderr); status != 0 {
@@ -51,7 +53,7 @@ func TestCheckObservationsHoldWhatABoundaryRuleRead(t *testing.T) {
     }
     return envelope.Graph.InputObservations
   }
-  missing := func(observed transformInputObservation) bool {
+  missing := func(observed inputledger.Observation) bool {
     return observed.Stat != nil && *observed.Stat == "missing"
   }
 

@@ -13,21 +13,22 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // lintCheckGraph is the wire schema of the compiler's check result, filled from
 // the lint host's own Program. Its source and predicate proofs come from that
 // Program's host filesystem.
 type lintCheckGraph struct {
-  Edges                     map[string][]string                  `json:"edges"`
-  Globals                   []string                             `json:"globals"`
-  Configs                   []string                             `json:"configs"`
-  ResolutionInputs          []string                             `json:"resolutionInputs,omitempty"`
-  InputObservations         map[string]transformInputObservation `json:"inputObservations,omitempty"`
-  InputHashes               map[string]*string                   `json:"inputHashes,omitempty"`
-  InputRealpaths            map[string]*string                   `json:"inputRealpaths,omitempty"`
-  InputProofFailures        map[string]string                    `json:"inputProofFailures,omitempty"`
-  UseCaseSensitiveFileNames bool                                 `json:"useCaseSensitiveFileNames"`
+  Edges                     map[string][]string                `json:"edges"`
+  Globals                   []string                           `json:"globals"`
+  Configs                   []string                           `json:"configs"`
+  ResolutionInputs          []string                           `json:"resolutionInputs,omitempty"`
+  InputObservations         map[string]inputledger.Observation `json:"inputObservations,omitempty"`
+  InputHashes               map[string]*string                 `json:"inputHashes,omitempty"`
+  InputRealpaths            map[string]*string                 `json:"inputRealpaths,omitempty"`
+  InputProofFailures        map[string]string                  `json:"inputProofFailures,omitempty"`
+  UseCaseSensitiveFileNames bool                               `json:"useCaseSensitiveFileNames"`
 }
 
 // lintInputKey uses relative wire spelling only inside cwd; cross-volume and
@@ -74,7 +75,7 @@ func (p *program) rawRuleInputs() (hashes, realpaths map[string]*string, complet
   hashes = make(map[string]*string, len(reader.inputs))
   complete = !reader.incomplete && !reader.clock
   for name, digest := range reader.inputs {
-    if digest != nil && *digest == observedDirectoryDigest {
+    if digest != nil && *digest == configevaluations.DirectoryDigest {
       complete = false
       continue
     }
@@ -91,7 +92,7 @@ func (p *program) checkGraph() *lintCheckGraph {
   if p == nil || p.tsProgram == nil || p.inputObserver == nil {
     return nil
   }
-  graph := &lintCheckGraph{Edges: map[string][]string{}, Globals: []string{}, Configs: []string{}, ResolutionInputs: []string{}, InputObservations: map[string]transformInputObservation{}, InputHashes: map[string]*string{}, InputRealpaths: map[string]*string{}, InputProofFailures: map[string]string{}, UseCaseSensitiveFileNames: p.tsProgram.UseCaseSensitiveFileNames()}
+  graph := &lintCheckGraph{Edges: map[string][]string{}, Globals: []string{}, Configs: []string{}, ResolutionInputs: []string{}, InputObservations: map[string]inputledger.Observation{}, InputHashes: map[string]*string{}, InputRealpaths: map[string]*string{}, InputProofFailures: map[string]string{}, UseCaseSensitiveFileNames: p.tsProgram.UseCaseSensitiveFileNames()}
   realized := map[string]bool{}
   for _, file := range p.tsProgram.SourceFiles() {
     if file == nil || strings.HasPrefix(string(file.FileName()), "bundled:///") {
@@ -131,7 +132,7 @@ func (p *program) checkGraph() *lintCheckGraph {
   // Conservatively universalize actual compiler predicates. This needs no
   // second resolver or filesystem read and cannot drop an importing owner.
   paths := map[string]bool{}
-  for _, name := range p.inputObserver.observedPaths() {
+  for _, name := range p.inputObserver.Paths() {
     if !strings.HasPrefix(name, "bundled:///") {
       paths[name] = true
       graph.ResolutionInputs = append(graph.ResolutionInputs, lintInputKey(p.cwd, name))
@@ -143,13 +144,13 @@ func (p *program) checkGraph() *lintCheckGraph {
   sort.Strings(graph.ResolutionInputs)
   for name := range paths {
     key := lintInputKey(p.cwd, name)
-    observation, failure := p.inputObserver.predicateProof(name)
+    observation, failure := p.inputObserver.Prove(name)
     if failure != "" {
       graph.InputProofFailures[key] = string(failure)
       continue
     }
     graph.InputObservations[key] = observation
-    hash, physical, failure := p.inputObserver.proof(name)
+    hash, physical, failure := observation.Legacy()
     if failure == "" {
       graph.InputHashes[key] = hash
       graph.InputRealpaths[key] = physical
@@ -165,9 +166,9 @@ func (p *program) checkGraph() *lintCheckGraph {
 
 // attachRulePredicates joins config-loader and contributor facts without
 // asserting the compiler read them. Same-kind conflicts retain a failure.
-func (p *program) attachRulePredicates(observations map[string]transformInputObservation, failures map[string]string, projection func(string) string) []string {
+func (p *program) attachRulePredicates(observations map[string]inputledger.Observation, failures map[string]string, projection func(string) string) []string {
   touched := map[string]struct{}{}
-  attach := func(name string, predicate nativeInputPredicate) {
+  attach := func(name string, predicate inputledger.NativePredicate) {
     key := projection(name)
     observation := observations[key]
     observation.NativePredicates = append(observation.NativePredicates, predicate)
@@ -178,7 +179,7 @@ func (p *program) attachRulePredicates(observations map[string]transformInputObs
     }
   }
   for _, input := range p.configInputs {
-    attach(input.Path, nativeInputPredicate{Version: 1, Kind: input.Kind, Digest: input.Digest, IdentityStable: input.IdentityStable, Realpath: cloneConfigDependencyRealpath(input.Realpath), Scope: input.Scope})
+    attach(input.Path, inputledger.NativePredicate{Version: 1, Kind: input.Kind, Digest: input.Digest, IdentityStable: input.IdentityStable, Realpath: cloneConfigDependencyRealpath(input.Realpath), Scope: input.Scope})
   }
   if reader := p.inputReader; reader != nil {
     reader.mu.Lock()
@@ -194,8 +195,8 @@ func (p *program) attachRulePredicates(observations map[string]transformInputObs
   for key := range touched {
     paths = append(paths, key)
     observation := observations[key]
-    unique := map[string]nativeInputPredicate{}
-    byKind := map[string]nativeInputPredicate{}
+    unique := map[string]inputledger.NativePredicate{}
+    byKind := map[string]inputledger.NativePredicate{}
     for _, predicate := range observation.NativePredicates {
       if prior, seen := byKind[predicate.Kind]; seen && (prior.Digest != predicate.Digest || prior.IdentityStable != predicate.IdentityStable || !equalObservedString(prior.Realpath, predicate.Realpath)) {
         failures[key] = "config-predicate-conflict"
@@ -232,22 +233,12 @@ func (p *program) attachRulePredicates(observations map[string]transformInputObs
 // conflicted or failed, and when a content mapper declared dependencies or
 // failed to report them, because declarations are not observed reads. Rule
 // reads and lint configuration stay in their own host and graph witnesses.
-func (p *program) compilerObservations() (observations map[string]transformInputObservation, complete bool) {
+func (p *program) compilerObservations() (observations map[string]inputledger.Observation, complete bool) {
   if p == nil || p.tsProgram == nil || p.inputObserver == nil {
     return nil, false
   }
-  complete = declaresNoInputs(p.hosts)
-  paths := p.inputObserver.observedPaths()
-  observations = make(map[string]transformInputObservation, len(paths))
-  for _, name := range paths {
-    observation, failure := p.inputObserver.predicateProof(name)
-    if failure != "" {
-      complete = false
-      continue
-    }
-    observations[name] = observation
-  }
-  return observations, complete
+  observations, proven := inputledger.Observations(p.inputObserver, nil)
+  return observations, proven && declaresNoInputs(p.hosts)
 }
 
 // declaresNoInputs reports whether the content mappers of a Program are known to
@@ -315,10 +306,10 @@ func (p *program) writeCheckObservations(name string) error {
     EnvironmentInputs    map[string]*string `json:"environmentInputs,omitempty"`
     // CompilerObservations is every filesystem predicate the compiler asked
     // for this Program. It is proof only while CompilerObservationsComplete.
-    CompilerObservations         map[string]transformInputObservation `json:"compilerObservations,omitempty"`
-    CompilerObservationsComplete bool                                 `json:"compilerObservationsComplete,omitempty"`
-    CheckedFiles                 *int                                 `json:"checkedFiles,omitempty"`
-    LintedFiles                  *int                                 `json:"lintedFiles,omitempty"`
+    CompilerObservations         map[string]inputledger.Observation `json:"compilerObservations,omitempty"`
+    CompilerObservationsComplete bool                               `json:"compilerObservationsComplete,omitempty"`
+    CheckedFiles                 *int                               `json:"checkedFiles,omitempty"`
+    LintedFiles                  *int                               `json:"lintedFiles,omitempty"`
   }{graph, workspaceConfigs, workspaceOwner, workspaceInputs, inputs, hashes, physicals, unavailable, lintEnvironmentInputs(), compiler, compilerComplete, checkedFiles, lintedFiles})
   if err != nil {
     return err

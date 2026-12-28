@@ -9,7 +9,7 @@ import (
   "path/filepath"
   "testing"
 
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestProjectInputReaderDistinguishesAbsentEntries verifies that creating a
@@ -26,14 +26,14 @@ import (
 func TestProjectInputReaderDistinguishesAbsentEntries(t *testing.T) {
   root := t.TempDir()
   name, target := filepath.Join(root, "entry"), filepath.Join(root, "target")
-  reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+  reader := newDiskInputReader()
   if _, err := reader.Stat(name); !os.IsNotExist(err) {
     t.Fatalf("initial Stat: %v", err)
   }
   if _, err := reader.Lstat(name); !os.IsNotExist(err) {
     t.Fatalf("initial Lstat: %v", err)
   }
-  observations := map[string]transformInputObservation{}
+  observations := map[string]inputledger.Observation{}
   failures := map[string]string{}
   p := &program{inputReader: reader}
   p.attachRulePredicates(observations, failures, func(path string) string { return path })

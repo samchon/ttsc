@@ -31,6 +31,7 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
@@ -44,7 +45,7 @@ const semanticConfigPathEnv = driver.SemanticConfigPathEnv
 // standalone checker for project rules and contributor file rules.
 type program struct {
   cwd                   string
-  inputObserver         *inputObservationFS
+  inputObserver         *inputledger.Ledger
   inputReader           *projectInputReader
   configInputs          []configDependencyFingerprint
   workspaceConfigs      []string
@@ -245,10 +246,10 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     return nil, nil, fmt.Errorf("loadProgram: tsconfig path is not absolute: %s", resolved)
   }
 
-  var observer *inputObservationFS
+  var observer *inputledger.Ledger
   var reader *projectInputReader
   if options.observeInputs {
-    observer = newInputObservationFS(fs)
+    observer = inputledger.New(fs)
     reader = newProjectInputReader(observer)
     fs = observer
   }
