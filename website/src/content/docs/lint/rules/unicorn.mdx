@@ -163,7 +163,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/error-message`](#rule-unicorn-error-message): Require a non-empty `message` argument.
 - [`unicorn/escape-case`](#rule-unicorn-escape-case): Require uppercase values in escape sequences.
 - [`unicorn/expiring-todo-comments`](#rule-unicorn-expiring-todo-comments): Require a `[condition]` after every `TODO`/`FIXME`/`XXX` marker of a comment.
-- [`unicorn/explicit-length-check`](#rule-unicorn-explicit-length-check): Require explicit comparison of `.length` / `.size`.
+- [`unicorn/explicit-length-check`](#rule-unicorn-explicit-length-check): Require `xs.length === 0` or `xs.length > 0` to ask whether a value is empty.
 - [`unicorn/filename-case`](#rule-unicorn-filename-case): Enforce a single case style (kebab / camel / snake / pascal) for source filenames and directory names.
 - [`unicorn/import-style`](#rule-unicorn-import-style): Restrict each module's allowed import styles.
 - [`unicorn/isolated-functions`](#rule-unicorn-isolated-functions): Reject references to outer-scope variables inside functions marked as isolated.
@@ -419,9 +419,11 @@ export const legacyMode = true;
 
 ### `unicorn/explicit-length-check`
 
-Require explicit comparison of `.length` / `.size` instead of relying on truthy coercion.
+Require one spelling where code asks whether a `.length` or `.size` is zero: `xs.length === 0`, and `xs.length > 0`.
 
-The rule covers conditions, `!`, `Boolean(...)` and either side of `&&`. The number that `text.length || 80` gives is not reported, nor are `this.length` and a length beside its own check, as in `xs.length > 0 && xs.length`.
+The rule rewrites the bare number in a condition, a `!` or `Boolean()` around it, also through `&&` and `||`, and comparisons in another spelling, as `xs.length < 1`, `0 !== xs.length` and `!(xs.length > 0)`. In an `&&` outside a condition the number may be the result, so the comparison is a suggestion there. `!xs.length > 0` is reported without a rewrite.
+
+The number that `text.length || 80` gives is not reported, nor are `this.length` and a member of an optional chain, which may be `undefined`.
 
 Example:
 
@@ -433,6 +435,13 @@ if (
 ) {
   void 0;
 }
+```
+
+`non-zero` selects the spelling for a length above zero. `"not-equal"` asks for `xs.length !== 0`:
+
+```jsonc
+// lint.config.json rule entry
+"unicorn/explicit-length-check": ["error", { "non-zero": "not-equal" }]
 ```
 
 <a id="rule-unicorn-filename-case"></a>

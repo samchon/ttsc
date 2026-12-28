@@ -34,7 +34,7 @@ func TestUnicornRulesAdviseOnlyWhatThePlaceCanTake(t *testing.T) {
     {"unicorn/prefer-reflect-apply", "class A extends B { c() { super.c.apply(this, [1]); d.apply(this, [2]); } }", []string{"super.c.apply(this, [1])", "d.apply(this, [2])"}},
     {"unicorn/prefer-reflect-apply", "class A extends B { c() { super.apply(this, [1]); } }", nil},
     {"unicorn/explicit-length-check", "if (a.length) {} b = c.length && d; if (e.length && f.size > 0) {} if (g || h.length) {}", []string{"a.length", "c.length", "e.length", "h.length"}},
-    {"unicorn/explicit-length-check", "class A { b() { if (this.length) {} } } c = d.length > 0 && d.length; c = d.length && d.length !== 0; c = 1 <= d.length && e && (d.length); c = d.length || 80; if (e) { d.length; }", nil},
+    {"unicorn/explicit-length-check", "class A { b() { if (this.length) {} } } c = d.length || 80; if (e) { d.length; }", nil},
     {"unicorn/new-for-builtins", "Object(a); if (Object(b) == b) {} Map();", []string{"Object(a)", "Object(b)", "Map()"}},
     {"unicorn/new-for-builtins", "if (Object(a) === a || (Object(b)) !== b) {} Map?.(); Temporal?.Duration(1);", nil},
     {"unicorn/prefer-switch", "if (a.b === 1) {} else if (a.b === 2) {} else if ((a).b === 3) {}", []string{"if (a.b === 1) {} else if (a.b === 2) {} else if ((a).b === 3) {}"}},

@@ -309,5 +309,14 @@
     "failures": [
       "p.then(f => f, (g: Error) => g);\" reports [], want [\"a\" \"b\" \"c\" \"d\" \"e\" \"g\"]"
     ]
+  },
+  {
+    "issue": 3776,
+    "tests": [
+      "packages/lint/linthost/unicorn_explicit_length_check_agrees_with_upstream_test.go"
+    ],
+    "failures": [
+      "unicorn/explicit-length-check: expected at least one applied fix"
+    ]
   }
 ]

@@ -634,3 +634,22 @@ export interface ITtscLintUnicornCatchErrorNameRuleOptions {
    */
   ignore?: readonly string[];
 }
+
+/**
+ * Options for `unicorn/explicit-length-check`.
+ *
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/explicit-length-check.md
+ * @evidence contracts/common.md#principled-implementation The two literals are the comparisons that the native decoder recognizes for a length above zero.
+ * @evidence contracts/common.md#clear-and-simple-design One member chooses the one spelling that the rule leaves open.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The choice applies to every checked length, without an exception for a caller.
+ * @evidence contracts/common.md#meaningful-documentation The member shows the comparison that each value stands for, and its default.
+ */
+export interface ITtscLintUnicornExplicitLengthCheckRuleOptions {
+  /**
+   * How to compare a length that is not zero with `0`: by `>` for
+   * `"greater-than"`, and by `!==` for `"not-equal"`.
+   *
+   * @default "greater-than"
+   */
+  "non-zero"?: "greater-than" | "not-equal";
+}

@@ -53,6 +53,7 @@ import type {
   ITtscLintUnicornBetterRegexRuleOptions,
   ITtscLintUnicornCatchErrorNameRuleOptions,
   ITtscLintUnicornConsistentFunctionScopingRuleOptions,
+  ITtscLintUnicornExplicitLengthCheckRuleOptions,
   ITtscLintUnicornFilenameCaseRuleOptions,
   ITtscLintUnicornImportStyleRuleOptions,
   ITtscLintUnicornIsolatedFunctionsRuleOptions,
@@ -299,6 +300,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Expected name of a caught value and patterns of allowed names. */
   "unicorn/catch-error-name": ITtscLintUnicornCatchErrorNameRuleOptions;
+
+  /** Comparison that says a length is not zero. */
+  "unicorn/explicit-length-check": ITtscLintUnicornExplicitLengthCheckRuleOptions;
 }
 
 /**

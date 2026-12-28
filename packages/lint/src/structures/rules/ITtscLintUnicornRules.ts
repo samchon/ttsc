@@ -6,6 +6,7 @@ import type {
   ITtscLintUnicornBetterRegexRuleOptions,
   ITtscLintUnicornCatchErrorNameRuleOptions,
   ITtscLintUnicornConsistentFunctionScopingRuleOptions,
+  ITtscLintUnicornExplicitLengthCheckRuleOptions,
   ITtscLintUnicornFilenameCaseRuleOptions,
   ITtscLintUnicornImportStyleRuleOptions,
   ITtscLintUnicornIsolatedFunctionsRuleOptions,
@@ -166,15 +167,16 @@ export interface ITtscLintUnicornRules {
   "unicorn/expiring-todo-comments"?: TtscLintRuleSetting;
 
   /**
-   * Require explicit comparison of `.length` / `.size` instead of relying on
-   * truthy coercion.
+   * Require `xs.length === 0` and `xs.length > 0` where code asks whether a
+   * `.length` or `.size` is zero. A bare number as a condition, a `!` or
+   * `Boolean()` around it, and comparisons in another spelling are rewritten.
    *
-   * A side of `&&` counts anywhere. The number in `text.length || 80` is
-   * ignored, and so are `this.length` and a length beside its own check.
+   * The number in `text.length || 80` is ignored, and so are `this.length` and
+   * a member of an optional chain.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/explicit-length-check.md
    */
-  "unicorn/explicit-length-check"?: TtscLintRuleSetting;
+  "unicorn/explicit-length-check"?: TtscLintRuleOptionsSetting<ITtscLintUnicornExplicitLengthCheckRuleOptions>;
 
   /**
    * Enforce a single case style (kebab / camel / snake / pascal) for source
