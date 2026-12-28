@@ -116,10 +116,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
       },
       holder: () => AuthoredLock.holder(ttsxLock(locked()!)),
       take: () =>
-        assert.equal(
-          ttsxLock(locked()!).reclaim(context.holder()!),
-          "retired",
-        ),
+        assert.equal(ttsxLock(locked()!).reclaim(context.holder()!), "retired"),
       waiting: (count = 1) => {
         const waiters = locked("current", "waiters");
         if (waiters === undefined) return false;
