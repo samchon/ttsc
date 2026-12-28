@@ -11,8 +11,10 @@ package main
 
 import (
   "encoding/json"
+  "errors"
   "flag"
   "fmt"
+  "io"
   "os"
   "time"
 
@@ -42,23 +44,31 @@ type metrics struct {
 }
 
 func main() {
-  os.Exit(run())
+  os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run() int {
-  cwd := flag.String("cwd", ".", "project root")
-  tsconfig := flag.String("tsconfig", "tsconfig.json", "tsconfig path, relative to cwd")
-  flag.Parse()
+// run measures one project and returns the exit code: 0 also after a request
+// for help, 1 without a measurement and 2 for flags it refuses.
+func run(args []string, stdout, stderr io.Writer) int {
+  fs := flag.NewFlagSet("graphbench", flag.ContinueOnError)
+  fs.SetOutput(stderr)
+  cwd := fs.String("cwd", ".", "project root")
+  tsconfig := fs.String("tsconfig", "tsconfig.json", "tsconfig path, relative to cwd")
+  if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+    return 0
+  } else if err != nil {
+    return 2
+  }
 
   loadStart := time.Now()
   prog, _, err := driver.LoadProgram(*cwd, *tsconfig, driver.LoadProgramOptions{})
   loadMs := time.Since(loadStart).Seconds() * 1000
   if err != nil {
-    fmt.Fprintf(os.Stderr, "graphbench: could not load %s/%s: %v\n", *cwd, *tsconfig, err)
+    fmt.Fprintf(stderr, "graphbench: could not load %s/%s: %v\n", *cwd, *tsconfig, err)
     return 1
   }
   if prog == nil {
-    fmt.Fprintf(os.Stderr, "graphbench: could not load %s/%s\n", *cwd, *tsconfig)
+    fmt.Fprintf(stderr, "graphbench: could not load %s/%s\n", *cwd, *tsconfig)
     return 1
   }
   defer func() { _ = prog.Close() }()
@@ -75,12 +85,10 @@ func run() int {
     m.BuildShare = buildMs / loadMs
   }
 
-  out, err := json.Marshal(m)
-  if err != nil {
-    fmt.Fprintf(os.Stderr, "graphbench: %v\n", err)
+  if err := json.NewEncoder(stdout).Encode(m); err != nil {
+    fmt.Fprintf(stderr, "graphbench: %v\n", err)
     return 1
   }
-  fmt.Println(string(out))
   return 0
 }
 
