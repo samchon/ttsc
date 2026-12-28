@@ -39,11 +39,12 @@ export async function test_resident_transform_session_that_cannot_answer_yields_
     reply: { generation: "local", status: 0 },
   }));
   const key = crypto.randomBytes(32);
-  // A socket path below a temporary directory can be too long for macOS.
+  // A socket path below a temporary directory can be too long for macOS. The
+  // unit guard opens names of this beginning in `/tmp` for a transform pool.
   const folder =
     process.platform === "win32"
       ? undefined
-      : fs.mkdtempSync("/tmp/ttsc-peer-");
+      : fs.mkdtempSync("/tmp/ttsc-pool-");
   const address =
     folder === undefined
       ? `\\\\.\\pipe\\ttsc-peer-${crypto.randomBytes(9).toString("hex")}`
