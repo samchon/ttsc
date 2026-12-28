@@ -46,12 +46,6 @@ func RunFix(args []string) int {
 }
 
 func (p *lintProcess) runFixWithIO(args []string, stdout, stderr io.Writer) int {
-  if stdout == nil {
-    stdout = io.Discard
-  }
-  if stderr == nil {
-    stderr = io.Discard
-  }
   opts, err := parseSubcommandFlagsWithIO("fix", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -120,7 +114,7 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     // error is reported below beside its findings.
     var fixes []*Finding
     fixes, refused = fixesOfPass(parsedFormatFindings(prog.projectWritableFindings(findings)), workers)
-    fixed, moved, err := applyFindingFixesTracked(opts.cwd, fixes)
+    fixed, moved, err := applyFindingFixesTracked(fixes)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return 3
@@ -237,9 +231,7 @@ func loadFixProgram(opts *subcommandOpts, options loadProgramOptions, stderr io.
 // Used between cascade passes so the engine sees edits applied in the
 // previous pass rather than stale in-memory AST nodes.
 func reloadFixProgram(current *program, opts *subcommandOpts, options loadProgramOptions, stderr io.Writer) (*program, int) {
-  if current != nil {
-    current.close()
-  }
+  current.close()
   return loadFixProgram(opts, options, stderr)
 }
 
@@ -248,9 +240,6 @@ func reloadFixProgram(current *program, opts *subcommandOpts, options loadProgra
 // at its new text, which is the batch order Session.ApplyAll uses for an
 // overlay. False means a path is not a source file and the caller reloads.
 func refreshCascadeProgram(prog *program, written []string) bool {
-  if prog == nil || len(written) == 0 {
-    return true
-  }
   before := prog.tsProgram
   updates, loads, ok := prog.applyChangedSources(written, nil)
   if prog.process.observesCascades() {
@@ -271,12 +260,11 @@ type fileFixes struct {
   groups []*Finding
 }
 
-// applyFindingFixes groups all fixable findings by file, resolves each
-// file path to an absolute form, then applies the edit batches in
-// deterministic order (sorted by path). Returns the total number of edits
+// applyFindingFixes groups all fixable findings by file, then applies the edit
+// batches in deterministic order (sorted by path). Returns the total number of edits
 // written to disk.
-func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
-  fixed, _, err := applyFindingFixesTracked(cwd, findings)
+func applyFindingFixes(findings []*Finding) (int, error) {
+  fixed, _, err := applyFindingFixesTracked(findings)
   return fixed, err
 }
 
@@ -284,8 +272,8 @@ func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
 // longer is what the findings were made from: the files this pass wrote, and
 // the files with pending edits that something else saved first. A pass settles
 // a cascade only when it names no path.
-func applyFindingFixesTracked(cwd string, findings []*Finding) (int, []string, error) {
-  return applyFindingFixesWithTrace(cwd, findings, nil)
+func applyFindingFixesTracked(findings []*Finding) (int, []string, error) {
+  return applyFindingFixesWithTrace(findings, nil)
 }
 
 // A trace records only successful writes near the format pass limit (#2124).
@@ -295,22 +283,14 @@ type formatWrite struct {
   rules         []string
 }
 
-func applyFindingFixesWithTrace(cwd string, findings []*Finding, trace map[string]formatWrite) (int, []string, error) {
+func applyFindingFixesWithTrace(findings []*Finding, trace map[string]formatWrite) (int, []string, error) {
   byFile := map[string]*fileFixes{}
   for _, finding := range findings {
-    if finding == nil || finding.File == nil || len(finding.Fix) == 0 {
+    if len(finding.Fix) == 0 {
       continue
     }
-    path := string(finding.File.FileName())
-    if path == "" {
-      continue
-    }
-    if !filepath.IsAbs(path) {
-      path = filepath.Join(cwd, path)
-    }
-    if abs, err := filepath.Abs(path); err == nil {
-      path = abs
-    }
+    // The compiler's name is absolute. Clean gives it the native separators.
+    path := filepath.Clean(string(finding.File.FileName()))
     bucket := byFile[path]
     if bucket == nil {
       bucket = &fileFixes{path: path, text: finding.File.Text()}
@@ -381,9 +361,6 @@ func applyTextEditsToFile(path, source string, groups []*Finding, trace map[stri
 // and replacement is copied once rather than copying the whole file per edit.
 // Selection owns range validation, duplicate removal and overlap decisions.
 func applySelectedTextEdits(source string, selected []TextEdit) string {
-  if len(selected) == 0 {
-    return source
-  }
   var out strings.Builder
   cursor := 0
   for _, edit := range selected {

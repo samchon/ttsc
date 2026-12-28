@@ -61,7 +61,7 @@ func TestLoadRuleConfigPreservesJSONPatternPrecedence(t *testing.T) {
       if len(findings) != 1 || findings[0].Rule != "unicorn/string-content" || findings[0].Severity != SeverityError {
         t.Fatalf("want one string-content/error finding, got %+v", findings)
       }
-      fixed, err := applyFindingFixes(root, findings)
+      fixed, err := applyFindingFixes(findings)
       if err != nil {
         t.Fatalf("applyFindingFixes: %v", err)
       }

@@ -23,13 +23,7 @@ var errNoLintConfigFile = errors.New("@ttsc/lint: no lint.config.* or ttsc-lint.
 // or malformed config) is propagated unchanged.
 func loadFormatRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
   rules, err := loadRules(pluginsJSON, cwd, tsconfigPath)
-  if err != nil {
-    if errors.Is(err, errNoLintConfigFile) {
-      return RuleConfig{}, nil
-    }
-    return nil, err
-  }
-  return rules, nil
+  return orFormatDefaults(rules, err, true)
 }
 
 // editorFormatOverrides reads the nearest ancestor `.vscode/settings.json`

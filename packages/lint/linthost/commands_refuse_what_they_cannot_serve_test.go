@@ -7,9 +7,9 @@ import (
   "testing"
 )
 
-// TestCommandsRefuseWhatTheyCannotServe verifies that check, build and transform
-// end a request they cannot serve with the documented code and a message that
-// names the cause.
+// TestCommandsRefuseWhatTheyCannotServe verifies that every command which loads a
+// project ends a request it cannot serve with the documented code and a message
+// that names the cause.
 //
 // A host sees a failed command only through its code and its text. A refusal
 // without a message, or one that ends as a success, leaves a user with a build
@@ -46,7 +46,7 @@ func TestCommandsRefuseWhatTheyCannotServe(t *testing.T) {
   }
 
   manifest := lintManifest(t)
-  every := []string{"check", "build", "transform"}
+  every := []string{"check", "fix", "format", "build", "transform"}
   for _, refusal := range []struct {
     name     string
     commands []string

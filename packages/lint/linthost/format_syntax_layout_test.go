@@ -30,11 +30,7 @@ func TestFormatSyntaxLayout(t *testing.T) {
     if err != nil {
       t.Fatal(err)
     }
-    resolver, err := newFormatCommandResolver(store, root, "")
-    if err != nil {
-      t.Fatal(err)
-    }
-    engine := NewEngineWithResolver(resolver)
+    engine := NewEngineWithResolver(newFormatCommandResolver(store, root, ""))
     engine.SetCurrentDirectory(root)
     return func(src string) string {
       for pass := 0; pass < maxFormatPasses; pass++ {

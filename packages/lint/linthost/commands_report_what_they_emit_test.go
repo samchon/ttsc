@@ -70,6 +70,8 @@ func TestCommandsReportWhatTheyEmit(t *testing.T) {
   for name, code := range map[string]int{
     "check":     RunCheck(project),
     "build":     RunBuild(project),
+    "fix":       RunFix(project),
+    "format":    RunFormat(project),
     "transform": RunTransform(append([]string{"--file", "src/main.ts", "--out", out}, project...)),
   } {
     if code != 0 {

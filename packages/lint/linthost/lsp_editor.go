@@ -190,13 +190,10 @@ func (s *editorLintState) lintEngineFor(rules RuleResolver, generation uint64, c
 //
 // target is the editor's document even when cwd is a temporary copy, because
 // the defaults follow the settings beside the document.
-func (s *editorLintState) formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) (*Engine, error) {
-  resolver, err := newFormatCommandResolver(rules, filepath.Dir(target), vscodeLanguageID(target))
-  if err != nil {
-    return nil, err
-  }
+func (s *editorLintState) formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) *Engine {
+  resolver := newFormatCommandResolver(rules, filepath.Dir(target), vscodeLanguageID(target))
   if s == nil || generation == 0 {
-    return newDocumentEngine(resolver, true, cwd), nil
+    return newDocumentEngine(resolver, true, cwd)
   }
   if s.formatEngine == nil || s.formatGen != generation ||
     !equalRuleOptions(s.formatOptions, resolver.defaultOptions) {
@@ -204,7 +201,7 @@ func (s *editorLintState) formatEngineFor(rules RuleResolver, generation uint64,
     s.formatGen = generation
     s.formatOptions = resolver.defaultOptions
   }
-  return s.formatEngine, nil
+  return s.formatEngine
 }
 
 func equalRuleOptions(left, right RuleOptionsMap) bool {
@@ -227,13 +224,11 @@ func commandEngine(opts *lspCommandOptions, target string) (RuleResolver, *Engin
   if err != nil {
     return nil, nil, err
   }
-  if !format {
-    engine := opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
-    return rules, engine, engine.ConfigError()
-  }
-  engine, err := opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd)
-  if err != nil {
-    return nil, nil, err
+  var engine *Engine
+  if format {
+    engine = opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd)
+  } else {
+    engine = opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
   }
   return rules, engine, engine.ConfigError()
 }
