@@ -39,6 +39,32 @@ import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGrap
 /** Runs and publishes cold graph index build-time benchmarks. */
 export namespace TtscBenchmarkGraphIndexTime {
   /**
+   * Reads the published website report that an index publication extends.
+   *
+   * The report also holds every agent cell. A file that exists but cannot be
+   * read must therefore stop the publication, not count as missing (#3694).
+   *
+   * @param file Website report.
+   * @returns The report, or `undefined` if there is none yet.
+   */
+  export function readWebsiteReport(
+    file: string,
+  ): Record<string, unknown> | undefined {
+    if (!fs.existsSync(file)) return undefined;
+    let value: unknown;
+    try {
+      value = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      throw new TypeError(`invalid graph website report: ${file}`, {
+        cause: error,
+      });
+    }
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      throw new TypeError(`invalid graph website report: ${file}`);
+    return Object.fromEntries(Object.entries(value));
+  }
+
+  /**
    * Runs the cold graph index build-time benchmark command.
    *
    * @param entrypointDirectory Directory containing the executable bootstrap.
@@ -484,12 +510,7 @@ export namespace TtscBenchmarkGraphIndexTime {
 
     function publishWebsiteIndex(currentReport: IPublishableIndexReport): void {
       if (parsed.flags.has("--no-website")) return;
-      const priorInput = fs.existsSync(websiteJson)
-        ? loadJson(websiteJson)
-        : null;
-      if (priorInput !== null && !isJsonRecord(priorInput))
-        throw new TypeError(`invalid graph website report: ${websiteJson}`);
-      const prior = asJsonRecord(priorInput);
+      const prior = readWebsiteReport(websiteJson);
       const keepPrior = !parsed.flags.has("--reset-index");
       const priorIndexInput = keepPrior ? prior?.index : undefined;
       if (
