@@ -108,7 +108,7 @@ Enforce trailing semicolons on statements that need them, and own the separator 
 
 ### `singleQuote`
 
-One quote style throughout. Pick `"double"` (default) or `"single"`. Backticks always allowed for template literals. Driven by `format.singleQuote`.
+The quotes of string literals: `false` (default) prefers double quotes, `true` prefers single quotes. A string keeps or takes the other quote when that needs fewer escapes, as in `'"'`. Strings of JSX attributes and template literals are left alone. Driven by `format.singleQuote`.
 
 ### `arrowParens`
 
@@ -120,7 +120,7 @@ Inner spaces in single-line braces. `true` (default) keeps the space inside obje
 
 ### `quoteProps`
 
-Quoting of object keys, class method names, and interface or type-literal members. `"as-needed"` (default) unquotes keys that are valid identifiers. `"consistent"` quotes every identifier key in an object when a sibling needs quotes. `"preserve"` leaves quoting untouched. Unlike Prettier, ttsc keeps the quotes of non-ASCII identifier keys. A quoted type member also keeps them where the bare name would read as a construct signature or a modifier. Driven by `format.quoteProps`.
+Quoting of object keys, class method names, and interface or type-literal members. `"as-needed"` (default) unquotes keys that are valid identifiers. `"consistent"` quotes every identifier key in an object when a sibling needs quotes, and removes quotes as `"as-needed"` does when none does. `"preserve"` leaves quoting untouched. Unlike Prettier, ttsc keeps the quotes of non-ASCII identifier keys. A quoted type member also keeps them where the bare name would read as a construct signature or a modifier. Driven by `format.quoteProps`.
 
 ### `trailingComma`
 
