@@ -41,26 +41,31 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
     });
 
     // 1. One image per step another process could observe. Names no reader
-    // opens, temporary documents and unpublished or retired locks, are left out.
+    // opens, temporary documents and all of the lock but its held place, are
+    // left out.
     const cache = path.join(root, "node_modules/.cache/ttsc/metro");
     const directory = path.join(cache, "snapshot");
-    const lock = path.join(directory, "snapshot-compaction.lock");
+    const locks = path.join(directory, "snapshot-compaction.lock.v3");
+    const lock = path.join(locks, "current");
     const image = (): Map<string, string | null> =>
       new Map(
-        [cache, directory]
+        [cache, directory, locks]
           .flatMap((parent) =>
-            fs.readdirSync(parent, { withFileTypes: true }).map((entry) => {
-              const file = path.join(parent, entry.name);
-              return [
-                file,
-                entry.isDirectory() ? null : fs.readFileSync(file, "utf8"),
-              ] as const;
-            }),
+            fs
+              .readdirSync(parent, { withFileTypes: true })
+              .map((entry) => [path.join(parent, entry.name), entry] as const),
           )
           .filter(
             ([file]) =>
               !file.endsWith(".tmp") &&
-              !path.basename(file).startsWith(".snapshot-compaction-"),
+              (path.dirname(file) !== locks || file === lock),
+          )
+          .map(
+            ([file, entry]) =>
+              [
+                file,
+                entry.isDirectory() ? null : fs.readFileSync(file, "utf8"),
+              ] as const,
           )
           .sort(([left], [right]) => (left < right ? -1 : 1)),
       );

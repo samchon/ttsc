@@ -6,9 +6,9 @@ import type fs from "node:fs";
  * through `node:fs`.
  *
  * A reader in another process can see the directory between any two of these
- * changes. Their order is therefore part of the snapshot protocol: publish the
+ * changes. Their order is therefore part of the snapshot protocol: take the
  * lock, claim the worker files, publish the merged main, remove the claims,
- * retire the lock.
+ * release the lock. The lock makes its own changes through the same members.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The members are the Node functions themselves, so an injected operation

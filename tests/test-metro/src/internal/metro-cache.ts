@@ -1301,7 +1301,6 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
     process.platform === "win32" ? "junction" : "dir",
   );
   const linkedSource = path.join(linkedProject, "src", "index.ts");
-  const linkedDependency = path.join(linkedProject, "src", "dependency.ts");
   const linkedProjectView = fingerprint.resolveProjectView({
     filename: linkedSource,
     projectRoot: root,

@@ -6,7 +6,7 @@ import {
   prepareSnapshot,
   readSnapshotState,
 } from "../../../../../packages/metro/src/core/fingerprint";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createBareProject } from "../../internal/metro-cache";
 
@@ -20,7 +20,8 @@ import { createBareProject } from "../../internal/metro-cache";
  * while they are stale.
  *
  * 1. Record one project in a worker file.
- * 2. Take the lock while the compaction moves its own there, and refuse the move.
+ * 2. Take the lock while the compaction moves its own there, refuse the move as a
+ *    held lock does, and let it fail in another way.
  * 3. Refuse the move of the worker file, and let another process take the file.
  * 4. Put a link to nothing and a directory where recovery documents belong. Remove
  *    the snapshot directory below the lock, and leave links to nothing of two
@@ -30,7 +31,7 @@ import { createBareProject } from "../../internal/metro-cache";
  *
  * @evidence contracts/testing.md#behavioral-verification The real preparation runs on a real directory. The injected operations delegate to Node and act at one named move.
  * @evidence contracts/testing.md#independent-expectations The recorded path, the main epoch before each row and the names on disk are the expected state. A run that may reuse nothing starts with "nonce:".
- * @evidence contracts/testing.md#distinguishing-cases A lock lost to another process leaves no recovery document, and a refused lock leaves one. A worker file that vanished costs nothing, and one that stays costs the run its reuse. A recovery document that cannot be read is swept, and one that never settles stops the run.
+ * @evidence contracts/testing.md#distinguishing-cases A lock that another process has, or that is refused like a held one, leaves no recovery document, and one that fails leaves one. A worker file that vanished costs nothing, and one that stays costs the run its reuse. A recovery document that cannot be read is swept, and one that never settles stops the run.
  * @evidence contracts/testing.md#execution-ownership One in-process unit on temporary projects. No second process runs.
  */
 export function test_snapshot_compaction_yields_to_what_it_cannot_settle(): void {
@@ -53,17 +54,20 @@ export function test_snapshot_compaction_yields_to_what_it_cannot_settle(): void
         fs.readFileSync(path.join(directory, "graph-inputs.json"), "utf8"),
       );
     const { id } = main();
+    const lock = path.join(directory, "snapshot-compaction.lock.v3");
     return {
       cache,
+      /** The place that the lock of a holder has. */
+      current: path.join(lock, "current"),
       directory,
       id,
-      lock: path.join(directory, "snapshot-compaction.lock"),
+      lock,
       main,
-      /** Names a compaction leaves while it holds or awaits the lock. */
+      /** What a compaction leaves while it holds or awaits the lock. */
       pending: () =>
         fs
-          .readdirSync(directory)
-          .filter((name) => name.includes("snapshot-compaction")),
+          .readdirSync(lock)
+          .filter((name) => /^(?:candidate|current|holder)/.test(name)),
       /** Prepare with a move that `rename` decides. */
       prepare: (
         rename: typeof fs.renameSync,
@@ -91,43 +95,42 @@ export function test_snapshot_compaction_yields_to_what_it_cannot_settle(): void
       worker,
     };
   };
-  const refuse = (): never => {
-    throw Object.assign(new Error("refused"), { code: "EACCES" });
+  const refuse = (code = "EACCES"): never => {
+    throw Object.assign(new Error("refused"), { code });
   };
 
   ledger.row("another start takes the lock first", () => {
-    const { cache, id, lock, main, pending, prepare, settles, worker } =
+    const { cache, current, id, lock, main, prepare, settles, worker } =
       setup();
+    const holders: string[] = [];
     const run = prepare((from, to) => {
-      if (to === lock) {
-        fs.mkdirSync(lock);
-        fs.writeFileSync(
-          path.join(lock, "owner.json"),
-          JSON.stringify({
-            owner: ProcessOwner.name(),
-            token: "4".repeat(32),
-          }),
-        );
-      }
+      if (to === current) holders.push(TestDirectoryLock.succeed(lock));
       fs.renameSync(from, to);
     });
     assert.match(run, nonce);
-    assert.deepEqual(pending(), [path.basename(lock)], "its lock stays");
+    assert.deepEqual([TestDirectoryLock.holder(lock)], holders);
     assert.deepEqual(fs.readdirSync(cache), ["snapshot"]);
     assert.equal(fs.existsSync(worker), true);
     assert.equal(main().id, id);
-    fs.rmSync(lock, { recursive: true });
+    TestDirectoryLock.free(lock);
     settles("kept");
   });
-  ledger.row("the lock is refused", () => {
-    const { cache, id, main, pending, prepare, settles, worker } = setup();
-    assert.match(prepare(refuse), nonce);
-    assert.deepEqual(pending(), []);
-    assert.equal(fs.readdirSync(cache).length, 2, "a recovery document");
-    assert.equal(fs.existsSync(worker), true);
-    assert.equal(main().id, id);
-    settles("new");
-  });
+  for (const [code, entries, epoch] of [
+    ["EACCES", 1, "kept"],
+    ["EIO", 2, "new"],
+  ] as const)
+    ledger.row(`the lock is refused with ${code}`, () => {
+      const { cache, id, main, pending, prepare, settles, worker } = setup();
+      assert.match(
+        prepare(() => refuse(code)),
+        nonce,
+      );
+      assert.deepEqual(pending(), []);
+      assert.equal(fs.readdirSync(cache).length, entries);
+      assert.equal(fs.existsSync(worker), true);
+      assert.equal(main().id, id);
+      settles(epoch);
+    });
   ledger.row("the move of a worker file is refused", () => {
     const { id, main, pending, prepare, settles, worker } = setup();
     const run = prepare((from, to) =>
@@ -170,16 +173,18 @@ export function test_snapshot_compaction_yields_to_what_it_cannot_settle(): void
   });
   for (const moment of ["claims a worker", "publishes"])
     ledger.row(`the directory is removed before it ${moment}`, () => {
-      const { directory, lock, main, prepare, root } = setup();
+      const { current, directory, main, prepare, root } = setup();
       const target =
         moment === "publishes"
           ? path.join(directory, "graph-inputs.json")
-          : lock;
+          : current;
       let removed = 0;
       const run = prepare((from, to) => {
         fs.renameSync(from, to);
         if (to !== target) return;
         removed += 1;
+        // Windows stops at the file by which a holder shows that it lives, and
+        // that failure ends the compaction as well.
         fs.rmSync(directory, { recursive: true });
       });
       assert.equal(removed, 1);

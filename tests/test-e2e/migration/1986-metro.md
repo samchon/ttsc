@@ -62,7 +62,7 @@ An unchanged epoch reuses a stable key. An edit changes both the key and deliver
 
 ### `case_metro_prepare_snapshot_compacts_worker_files_into_the_main_snapshot`
 
-The live lock cannot replace main or delete its worker document. A completed native child PID and ESRCH permit retirement of its exact owner token. The discovering run keeps a nonce and the later run compacts under the original clean epoch. `test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_owner` and `test_cache_key_tracks_compacted_worker_projects` own these obligations.
+The live lock cannot replace main or delete its worker document. An owner whose pid the system reports absent loses the lock at once, and the run that finds it compacts under the original clean epoch. `test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_owner` and `test_cache_key_tracks_compacted_worker_projects` own these obligations.
 
 ### `case_metro_snapshot_reader_keeps_inputs_across_concurrent_compaction`
 
