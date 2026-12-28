@@ -12,6 +12,7 @@ import (
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
@@ -134,7 +135,7 @@ func (l *loadedInputs) contradicts(path string, state diskState) bool {
     return true
   }
   if answer.AccessibleEntries != nil && state.DirectoryEntries {
-    now := driver.ObserveListing(l.fs.GetAccessibleEntries(directory))
+    now := inputledger.ObserveListing(l.fs.GetAccessibleEntries(directory))
     if !slices.Equal(now.AccessibleEntries.Files, answer.AccessibleEntries.Files) ||
       !slices.Equal(now.AccessibleEntries.Directories, answer.AccessibleEntries.Directories) {
       return true

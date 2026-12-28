@@ -1,10 +1,6 @@
 package driver
 
-import (
-  "github.com/microsoft/typescript-go/shim/vfs"
-
-  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
-)
+import "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 
 // TransformInputReadObservation is inputledger.Read under its name in the
 // transform envelope.
@@ -70,20 +66,6 @@ type TransformInputObservation = inputledger.Observation
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The type performs no operation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type holds no resource.
 type NativeInputPredicate = inputledger.NativePredicate
-
-// ObserveListing is inputledger.ObserveListing.
-//
-// @evidence contracts/common.md#principled-implementation The one rule for a recorded listing answers.
-// @evidence contracts/common.md#clear-and-simple-design The call is passed on.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is decided here.
-// @evidence contracts/common.md#meaningful-documentation The sentence names the owner, which documents the answer.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation The call is passed on.
-// @evidenceExclude contracts/performance.md#efficient-algorithms The call is passed on.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The call is passed on.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The call is passed on.
-func ObserveListing(entries vfs.Entries) TransformInputObservation {
-  return inputledger.ObserveListing(entries)
-}
 
 // CompilerObservations reports every filesystem predicate the compiler asked
 // while this Program was loaded, checked and emitted, keyed by the native
