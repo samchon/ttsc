@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 
 import { runTrace } from "../../../../packages/graph/src/server/runTrace";
 import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/ITtscGraphDump";
