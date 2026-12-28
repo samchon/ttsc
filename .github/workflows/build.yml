@@ -43,10 +43,10 @@ jobs:
       - run: pnpm run build
         id: build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-      # go-cache.yml keeps this snapshot on master. A pull request saves its own
-      # only when it changes a module file or the week is new.
+      # go-cache.yml renews this snapshot on master. Go compiles what an older one
+      # lacks, so a pull request stores a copy only when it found none at all.
       - name: Save Built Go Modules and Objects
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.hit != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.matched == '' }}
         uses: actions/cache/save@v6
         with:
           path: |

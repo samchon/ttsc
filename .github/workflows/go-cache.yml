@@ -1,14 +1,15 @@
 name: go-cache
 
 # Keeps one Go snapshot per system on master, one of all platform packages, and
-# the compiled sources of the TypeScript units. A pull request can read master's caches and its
-# own, never another pull request's, so without these its first test run
+# the compiled sources of the TypeScript units. A pull request can read master's
+# caches and its own, never another pull request's. Without these its first run
 # compiles the whole compiler and every test source on every system.
 #
 # GitHub keeps 10 GB for the repository and evicts what was read longest ago. So
 # neither this workflow nor test.yml stores pnpm's packages for each system: they
 # took 3 GB, which evicted these snapshots, and pnpm downloads them as fast as
-# the cache restored them.
+# the cache restored them. For the same reason only this workflow renews the
+# snapshot of the platform packages, and a release stores none (#3718).
 on:
   push:
     branches: [master]

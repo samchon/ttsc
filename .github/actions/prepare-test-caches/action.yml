@@ -17,6 +17,9 @@ outputs:
   primary-key:
     description: Primary object cache key.
     value: ${{ steps.restore.outputs.cache-primary-key }}
+  matched:
+    description: Key of the snapshot that was restored, or nothing.
+    value: ${{ steps.restore.outputs.cache-matched-key }}
   hit:
     description: Whether the exact primary key was restored.
     value: ${{ steps.restore.outputs.cache-hit }}
