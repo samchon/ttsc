@@ -82,10 +82,11 @@ function legacyPathIsWithin(candidate: string, root: string): boolean {
 }
 
 /**
- * Make an absolute path project-relative; a path outside the project keeps the
- * portion from its last node_modules/ segment, or its base name. A null root
- * means the dump's paths are already project-relative (the current `ttscgraph
- * dump` contract), so they pass through with their structure intact.
+ * Make an absolute path project-relative. A path outside the project keeps the
+ * part from its last node_modules/ segment, and without one it stays whole. A
+ * null root means the dump's paths are already project-relative (the current
+ * `ttscgraph dump` contract), so they pass through with their structure
+ * intact.
  */
 function relativize(abs: string, root: string | null): string {
   const a = posix(abs);
