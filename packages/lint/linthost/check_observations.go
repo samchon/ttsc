@@ -32,6 +32,25 @@ type lintCheckGraph struct {
   UseCaseSensitiveFileNames bool                               `json:"useCaseSensitiveFileNames"`
 }
 
+// lintCheckRecord is the document that one check leaves for the launcher.
+type lintCheckRecord struct {
+  Graph                *lintCheckGraph    `json:"graph,omitempty"`
+  WorkspaceConfigs     []string           `json:"workspaceConfigs,omitempty"`
+  WorkspaceOwner       string             `json:"workspaceOwner,omitempty"`
+  WorkspaceInputs      map[string]string  `json:"workspaceInputs,omitempty"`
+  HostInputs           []string           `json:"hostInputs"`
+  HostInputHashes      map[string]*string `json:"hostInputHashes"`
+  HostInputRealpaths   map[string]*string `json:"hostInputRealpaths"`
+  ObservationsComplete *bool              `json:"observationsComplete,omitempty"`
+  EnvironmentInputs    map[string]*string `json:"environmentInputs,omitempty"`
+  // CompilerObservations is every filesystem predicate the compiler asked
+  // for this Program. It is proof only while CompilerObservationsComplete.
+  CompilerObservations         map[string]inputledger.Observation `json:"compilerObservations,omitempty"`
+  CompilerObservationsComplete bool                               `json:"compilerObservationsComplete,omitempty"`
+  CheckedFiles                 *int                               `json:"checkedFiles,omitempty"`
+  LintedFiles                  *int                               `json:"lintedFiles,omitempty"`
+}
+
 // recordRuleConfigInputs captures resolver-owned file and directory witnesses.
 // An observed path guard alone cannot supply the bytes of an executable config.
 func (p *program) recordRuleConfigInputs(rules RuleResolver) {
@@ -285,23 +304,7 @@ func (p *program) writeCheckObservations(name string) error {
     checkedFiles = &checked
     lintedFiles = &linted
   }
-  data, err := json.Marshal(struct {
-    Graph                *lintCheckGraph    `json:"graph,omitempty"`
-    WorkspaceConfigs     []string           `json:"workspaceConfigs,omitempty"`
-    WorkspaceOwner       string             `json:"workspaceOwner,omitempty"`
-    WorkspaceInputs      map[string]string  `json:"workspaceInputs,omitempty"`
-    HostInputs           []string           `json:"hostInputs"`
-    HostInputHashes      map[string]*string `json:"hostInputHashes"`
-    HostInputRealpaths   map[string]*string `json:"hostInputRealpaths"`
-    ObservationsComplete *bool              `json:"observationsComplete,omitempty"`
-    EnvironmentInputs    map[string]*string `json:"environmentInputs,omitempty"`
-    // CompilerObservations is every filesystem predicate the compiler asked
-    // for this Program. It is proof only while CompilerObservationsComplete.
-    CompilerObservations         map[string]inputledger.Observation `json:"compilerObservations,omitempty"`
-    CompilerObservationsComplete bool                               `json:"compilerObservationsComplete,omitempty"`
-    CheckedFiles                 *int                               `json:"checkedFiles,omitempty"`
-    LintedFiles                  *int                               `json:"lintedFiles,omitempty"`
-  }{graph, workspaceConfigs, workspaceOwner, workspaceInputs, inputs, hashes, physicals, unavailable, lintEnvironmentInputs(), compiler, compilerComplete, checkedFiles, lintedFiles})
+  data, err := json.Marshal(lintCheckRecord{graph, workspaceConfigs, workspaceOwner, workspaceInputs, inputs, hashes, physicals, unavailable, lintEnvironmentInputs(), compiler, compilerComplete, checkedFiles, lintedFiles})
   if err != nil {
     return err
   }
