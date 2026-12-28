@@ -19,14 +19,15 @@ import { PluginDescriptorInputObserver } from "../../../../../packages/ttsc/src/
  *    both records carry a signature.
  * 2. Observe an existing regular file; assert it is read once and `statSync` is
  *    not repeated for a non-symlink file, then mutate it during the read and
- *    expect `unstable: true`. Contradict it with a caller's earlier
- *    observation.
+ *    expect `unstable: true`, as for a file its caller knows to have moved.
  * 3. Create the missing file and retarget the symlink; assert the next observation
  *    reports both afresh.
+ * 4. Refuse the read, the physical path and then every inspection; assert that
+ *    each unread fact is null and that only the last leaves no proof.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises PluginDescriptorInputObserver with a counting filesystem operations adapter over a real temporary tree with a directory symlink, verifying exact syscall counts, emitted NDJSON records, instability detection and fresh re-observation.
  * @evidence contracts/testing.md#independent-expectations Authored tree depth and literal file contents fix exact upper bounds on lstatSync, statSync and realpathSync.native calls and expected record fields independently of implementation internals.
- * @evidence contracts/testing.md#distinguishing-cases A missing path below a symlink ancestor, an existing regular file, a mid-read mutation, a contradicting earlier observation, and a second observation after file creation and symlink retargeting cover each validity boundary.
+ * @evidence contracts/testing.md#distinguishing-cases A missing path below a symlink ancestor, an existing regular file, a mid-read mutation, a declared movement, three refused operations, and a second observation after file creation and symlink retargeting cover each validity boundary.
  * @evidence contracts/testing.md#execution-ownership Discovered unit calls PluginDescriptorInputObserver directly with injected counting filesystem operations over an owned temporary directory removed in finally; no fs global is replaced and no child process or host runs.
  */
 export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and_committed_inputs(): void {
@@ -93,14 +94,14 @@ export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and
       },
     };
     const observe = (
-      record: PluginDescriptorInputObserver.InputRecord,
+      input: Parameters<typeof PluginDescriptorInputObserver.observe>[0],
+      refused: Partial<PluginDescriptorInputObserver.FilesystemOperations> = {},
     ): PluginDescriptorInputObserver.InputRecord[] => {
       for (const list of Object.values(calls)) list.length = 0;
-      return PluginDescriptorInputObserver.observe(
-        record,
-        () => assert.fail("every authored path can be observed"),
-        operations,
-      ).map(
+      return PluginDescriptorInputObserver.observe(input, {
+        ...operations,
+        ...refused,
+      }).map(
         (line) => JSON.parse(line) as PluginDescriptorInputObserver.InputRecord,
       );
     };
@@ -134,9 +135,10 @@ export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and
       assert.deepEqual(calls.readFile, [existingFile]);
       assert.equal(calls.stat.includes(existingFile), false);
 
-      const [contradicted] = observe({ ...stable!, hash: null });
-      assert.equal(contradicted!.unstable, true);
-      assert.equal(contradicted!.hash, stable!.hash);
+      const [moved] = observe({ resolved: existingFile, unstable: true });
+      assert.equal(moved!.unstable, true);
+      assert.equal(moved!.signature, undefined);
+      assert.equal(moved!.hash, stable!.hash);
 
       mutateOnNextRead = () =>
         fs.writeFileSync(existingFile, "module.exports = 222;\n");
@@ -158,6 +160,38 @@ export function test_plugin_descriptor_input_observer_deduplicates_ancestors_and
       assert.equal(created!.realpath, fs.realpathSync.native(missingFile));
       assert.equal(retargeted!.resolved, linkDir);
       assert.equal(retargeted!.realpath, altTarget);
+    });
+
+    verify("a refused operation leaves its own fact unread", () => {
+      const plain = path.join(altTarget, "plain.js");
+      fs.writeFileSync(plain, "");
+      const refuse = (): never => {
+        throw Object.assign(new Error("refused"), { code: "EACCES" });
+      };
+      const [unread] = observe({ resolved: plain }, { readFileSync: refuse });
+      assert.equal(unread!.hash, null);
+      assert.equal(unread!.realpath, plain);
+      assert.equal(typeof unread!.signature, "string");
+      const [unplaced] = observe(
+        { resolved: plain },
+        { realpathSyncNative: refuse },
+      );
+      assert.equal(typeof unplaced!.hash, "string");
+      assert.equal(unplaced!.realpath, null);
+      assert.equal(typeof unplaced!.signature, "string");
+      for (const code of ["EACCES", "ENOENT"]) {
+        const records = observe(
+          { resolved: plain },
+          {
+            lstatSync: (() => {
+              throw Object.assign(new Error("refused"), { code });
+            }) as unknown as typeof fs.lstatSync,
+          },
+        );
+        assert.equal(records.length, 1, code);
+        assert.equal(records[0]!.hash, null, code);
+        assert.equal(records[0]!.unstable, true, code);
+      }
     });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

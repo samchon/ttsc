@@ -439,10 +439,7 @@ function recordPluginDescriptorProjectInputs(inputs: Iterable<string>): void {
   if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return;
   for (const input of inputs)
     PluginDescriptorInputReport.append(
-      PluginDescriptorInputObserver.observe(
-        { resolved: path.resolve(input) },
-        PluginDescriptorInputObservation.invalidate,
-      ),
+      PluginDescriptorInputObserver.observe({ resolved: path.resolve(input) }),
     );
 }
 

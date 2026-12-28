@@ -62,10 +62,7 @@ export namespace PluginDescriptorProjectInputs {
     const refuse = (): void =>
       props.report(
         [...observed].flatMap((resolved) =>
-          PluginDescriptorInputObserver.observe(
-            { resolved, unstable: true },
-            props.invalidate,
-          ),
+          PluginDescriptorInputObserver.observe({ resolved, unstable: true }),
         ),
       );
     const read = (): { inputs: string[]; project: T } => {
@@ -93,9 +90,9 @@ export namespace PluginDescriptorProjectInputs {
     };
     let last = read();
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const before = observe(last.inputs, props.invalidate);
+      const before = observe(last.inputs);
       last = read();
-      const after = observe(last.inputs, props.invalidate);
+      const after = observe(last.inputs);
       if (before.proof !== undefined && before.proof === after.proof) {
         props.report(after.lines);
         return last.project;
@@ -111,12 +108,12 @@ export namespace PluginDescriptorProjectInputs {
  * each input, its content and its place, with the metadata of the directories
  * that lack one. It is absent when a path cannot be inspected.
  */
-function observe(
-  inputs: readonly string[],
-  invalidate: () => void,
-): { lines: string[]; proof: string | undefined } {
+function observe(inputs: readonly string[]): {
+  lines: string[];
+  proof: string | undefined;
+} {
   const lines = inputs.flatMap((resolved) =>
-    PluginDescriptorInputObserver.observe({ resolved }, invalidate),
+    PluginDescriptorInputObserver.observe({ resolved }),
   );
   const signatures = HostInputMetadataSignatures.observeAll(inputs);
   return {
