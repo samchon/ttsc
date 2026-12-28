@@ -17,33 +17,47 @@ import (
 //
 //  1. Write a longer, a shorter and an empty text into a file with a second name.
 //     The same file holds the text under both names.
-//  2. Look at the folder while the text is half written. A copy of the former text
-//     is there, and it is gone afterwards.
+//  2. Look for the copy while the text is half written. It holds the former text
+//     beside the file, and it is gone afterwards.
 //  3. Fail after a part of a text that is longer or shorter than the former one.
 //     The error comes back, and the file holds the former text.
-//  4. Refuse a write-protected file and a missing one. Nothing is left beside them.
+//  4. Repeat a whole and a broken write for a file whose name leaves no room for a
+//     longer one. The copy lies in the temporary folder of the system.
+//  5. Refuse a write-protected file and a missing one. Nothing is left beside them.
 //
-// @evidence contracts/testing.md#behavioral-verification The production writer runs over real files, and the folder is read during and after each write.
-// @evidence contracts/testing.md#independent-expectations Each row states the text that must be in the file. That both names are one file is the answer of the system.
-// @evidence contracts/testing.md#distinguishing-cases The new text is longer, shorter or empty, whole or broken off. A write that empties first fails the second step, and a rename fails the first and the fourth.
-// @evidence contracts/testing.md#execution-ownership One in-process unit with small files in folders that the test removes.
+// @evidence contracts/testing.md#behavioral-verification The production writer runs over real files, and both places of the copy are read during and after each write.
+// @evidence contracts/testing.md#independent-expectations Each row states the text that must be in the file. That both names are one file is the answer of the system, and so is the limit of 255 for a name.
+// @evidence contracts/testing.md#distinguishing-cases The new text is longer, shorter or empty, whole or broken off. A write that empties first fails the second step, a rename fails the first and the fifth, and a writer that knows only the folder of the file fails the fourth.
+// @evidence contracts/testing.md#execution-ownership One in-process unit with small files in folders that the test removes. It points the temporary folder of the process to one of them.
 func TestASourceKeepsItsFileAndNeverLosesItsText(t *testing.T) {
   const old = "let former = 1;\n"
   broken := errors.New("the disk is full")
+  temporary := t.TempDir()
+  for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+    t.Setenv(name, temporary)
+  }
+  long := strings.Repeat("a", 247) + ".ts"
   for _, row := range []struct {
     name  string
+    file  string
     parts [2]string
     fails error
     want  string
   }{
-    {"a longer text", [2]string{"const former = 1;\n", "const further = 2;\n"}, nil, "const former = 1;\nconst further = 2;\n"},
-    {"a shorter text", [2]string{"let a", ";\n"}, nil, "let a;\n"},
-    {"an empty text", [2]string{}, nil, ""},
-    {"a longer text broken off", [2]string{"const former = 1;\n", "const fur"}, broken, old},
-    {"a shorter text broken off", [2]string{"let", " a"}, broken, old},
+    {"a longer text", "a.ts", [2]string{"const former = 1;\n", "const further = 2;\n"}, nil, "const former = 1;\nconst further = 2;\n"},
+    {"a shorter text", "a.ts", [2]string{"let a", ";\n"}, nil, "let a;\n"},
+    {"an empty text", "a.ts", [2]string{}, nil, ""},
+    {"a longer text broken off", "a.ts", [2]string{"const former = 1;\n", "const fur"}, broken, old},
+    {"a shorter text broken off", "a.ts", [2]string{"let", " a"}, broken, old},
+    {"a long name", long, [2]string{"let a", ";\n"}, nil, "let a;\n"},
+    {"a long name broken off", long, [2]string{"let", " a"}, broken, old},
   } {
     folder := t.TempDir()
-    path, second := filepath.Join(folder, "a.ts"), filepath.Join(folder, "b.ts")
+    path, second := filepath.Join(folder, row.file), filepath.Join(folder, "b.ts")
+    place, other := folder, temporary
+    if row.file == long {
+      place, other = temporary, folder
+    }
     if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
       t.Fatal(err)
     }
@@ -54,8 +68,11 @@ func TestASourceKeepsItsFileAndNeverLosesItsText(t *testing.T) {
       if _, err := file.WriteString(row.parts[0]); err != nil {
         return err
       }
-      if copies := sourceCopies(t, folder); len(copies) != 1 || copies[0] != old {
+      if copies := sourceCopies(t, place); len(copies) != 1 || copies[0] != old {
         t.Errorf("%s: the copies of a half written file are %q, want %q", row.name, copies, old)
+      }
+      if copies := sourceCopies(t, other); len(copies) != 0 {
+        t.Errorf("%s: %q lies in the other folder", row.name, copies)
       }
       if _, err := file.WriteString(row.parts[1]); err != nil {
         return err
@@ -70,8 +87,8 @@ func TestASourceKeepsItsFileAndNeverLosesItsText(t *testing.T) {
         t.Errorf("%s: %s holds %q, %v; want %q", row.name, filepath.Base(name), text, err, row.want)
       }
     }
-    if copies := sourceCopies(t, folder); len(copies) != 0 {
-      t.Errorf("%s: %q stays beside the file", row.name, copies)
+    if copies := append(sourceCopies(t, folder), sourceCopies(t, temporary)...); len(copies) != 0 {
+      t.Errorf("%s: %q stays", row.name, copies)
     }
   }
 

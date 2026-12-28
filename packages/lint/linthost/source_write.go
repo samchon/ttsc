@@ -54,8 +54,8 @@ func writeEditedSource(path, before, after string) (bool, error) {
 // It writes into the file as gofmt and Prettier do. A rename would give the file
 // another owner and other access rights, cut its hard links, replace a link by a
 // file and pass by a write protection. Until the file is whole, a copy of old
-// beside it survives the end of this process. The copy is kept, and the error
-// names it, only when old cannot be put back.
+// survives the end of this process. The copy is kept, and the error names it, only
+// when old cannot be put back.
 func overwriteSource(path string, old []byte, write func(*os.File) error) error {
   file, err := os.OpenFile(path, os.O_WRONLY, 0)
   if err != nil {
@@ -81,9 +81,28 @@ func overwriteSource(path string, old []byte, write func(*os.File) error) error 
   return failure
 }
 
-// backUpSource copies old to a new file beside path and returns its name.
+// backUpSource copies old, the bytes of the file at path, to a new file and
+// returns its name.
+//
+// The copy lies beside the file, where its name tells what it belongs to. A folder
+// can refuse another file, and the name of the source can leave no room for a
+// longer one. A fix needs neither, so the copy then lies in the temporary folder
+// of the system.
 func backUpSource(path string, old []byte) (string, error) {
-  file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".ttsc-backup-*")
+  name, refused := copySource(filepath.Dir(path), "."+filepath.Base(path)+".ttsc-backup-*", old)
+  if refused == nil {
+    return name, nil
+  }
+  name, err := copySource(os.TempDir(), "ttsc-backup-*", old)
+  if err != nil {
+    return "", errors.Join(refused, err)
+  }
+  return name, nil
+}
+
+// copySource writes old to a new file of folder and returns its name.
+func copySource(folder, pattern string, old []byte) (string, error) {
+  file, err := os.CreateTemp(folder, pattern)
   if err != nil {
     return "", err
   }
