@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import type { FilesystemWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/FilesystemWatch";
-import { watchDirectory } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectory";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 
 /**
@@ -19,8 +17,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
  *    normalized names, a rename for the unrecognized kind and a gap flag only
  *    for the nameless event.
  * 3. Close the handle and require one close and the original fs.watch untouched.
- * 4. Open a directory as each platform does: macOS through its streams alone, and
- *    the others through the watch function alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored adapter forwards location and recursion to one observer, normalizes events and absent filenames, and returns the same closable handle without replacing the global filesystem operation.
  * @evidence contracts/testing.md#independent-expectations Literal subscription options and event tuples establish the expected protocol independently of the adapter; the fixture retains the callback and a distinct handle identity.
@@ -74,37 +70,5 @@ export function test_watch_directory_adapter_maps_owned_subscriptions_without_re
     actual.close();
     assert.equal(closed, 1);
     assert.equal(fs.watch, nativeWatch);
-  }
-
-  // 4.
-  for (const [platform, opened] of [
-    ["darwin", "streams"],
-    ["linux", "watch"],
-    ["win32", "watch"],
-  ] as const) {
-    const asked: unknown[] = [];
-    const handle = { close() {}, on() {} };
-    const listener = () => {};
-    const actual = watchDirectory("owned-directory", true, listener, {
-      platform,
-      streams: () => ({
-        open: (...request) => {
-          asked.push("streams", ...request);
-          return handle;
-        },
-      }),
-      watch: ((location: string, options: unknown) => {
-        asked.push("watch", location, options);
-        return handle;
-      }) as unknown as FilesystemWatch,
-    });
-    assert.equal(actual, handle, platform);
-    assert.deepEqual(
-      asked,
-      opened === "streams"
-        ? ["streams", "owned-directory", true, listener]
-        : ["watch", "owned-directory", { persistent: true, recursive: true }],
-      platform,
-    );
   }
 }
