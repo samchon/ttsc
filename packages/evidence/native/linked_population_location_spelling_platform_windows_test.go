@@ -40,10 +40,10 @@ func TestALocationIsSpelledTheWayAReaderOpensIt(t *testing.T) {
   } {
     base := resolvePopulationBase(project, entry.declared)
     if got := base.display("requirements/pricing.md"); got != entry.expected {
-      t.Fatalf("root %q location = %q, want %q", entry.declared, got, entry.expected)
+      t.Errorf("root %q location = %q, want %q", entry.declared, got, entry.expected)
     }
     if base.Declared != entry.declared {
-      t.Fatalf("root %q declared = %q", entry.declared, base.Declared)
+      t.Errorf("root %q declared = %q", entry.declared, base.Declared)
     }
   }
 }

@@ -29,10 +29,10 @@ func TestTheDefaultBaseCarriesNoDeclaredSpelling(t *testing.T) {
   for _, declared := range []string{"", ".", "./"} {
     base := resolvePopulationBase(root, declared)
     if !base.Default || base.Declared != "" {
-      t.Fatalf("root %q must resolve to the default base, got %+v", declared, base)
+      t.Errorf("root %q must resolve to the default base, got %+v", declared, base)
     }
     if label := populationRootLabel(base); label != filepath.ToSlash(root) {
-      t.Fatalf("default label = %q, want the project root", label)
+      t.Errorf("default label of root %q = %q, want the project root", declared, label)
     }
   }
   files := map[string]string{

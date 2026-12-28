@@ -43,10 +43,11 @@ func assertPrismaLine(
   t.Helper()
   found, exists := locations[key]
   if !exists {
-    t.Fatalf("%q was not located; found %v", key, prismaLocationKeys(locations))
+    t.Errorf("%q was not located; found %v", key, prismaLocationKeys(locations))
+    return
   }
   if found.Line != line {
-    t.Fatalf("%q located at line %d, want %d", key, found.Line, line)
+    t.Errorf("%q located at line %d, want %d", key, found.Line, line)
   }
 }
 

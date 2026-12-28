@@ -30,7 +30,7 @@ func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
   const schemaPath = "prisma/schema/main.prisma"
   const model = "model target {\n  id String @id\n}\n"
   // remember stores what the schema of a project parses to.
-  remember := func(project memoryProject, schema string) {
+  remember := func(t *testing.T, project memoryProject, schema string) {
     t.Helper()
     models := []prismaModel{}
     if schema == model {
@@ -38,23 +38,32 @@ func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
     }
     rememberDecodedPrismaSchema(t, project, []string{schemaPath}, models...)
   }
-  for schema, claims := range map[string]int{emptyPrismaScaffold: 0, model: 1} {
-    project := newMemoryProject("", map[string]string{schemaPath: schema})
-    remember(project, schema)
-    config := project.config(t, `{"claims":[{
-      "type":"prisma",
-      "files":["prisma/schema/**/*.prisma"],
-      "symbol":"model",
-      "reference":{"type":"markdown","root":"missing-docs","files":["**/*.md"],"symbol":"h2"}
-    }]}`)
-    inventories, problems := loadPrismaInventories(project.root, config, newPrismaCapture(project.session()))
-    if len(problems) != 0 {
-      t.Fatalf("the schema must load cleanly: %v", problems)
-    }
-    active := activeGraphConfig(config, graphInventories{Prisma: inventories})
-    if len(active.Claims) != claims {
-      t.Fatalf("expected %d active claim(s), got %d", claims, len(active.Claims))
-    }
+  for _, scenario := range []struct {
+    name   string
+    schema string
+    claims int
+  }{
+    {"scaffold-selects-nothing", emptyPrismaScaffold, 0},
+    {"model-is-selected", model, 1},
+  } {
+    t.Run(scenario.name, func(t *testing.T) {
+      project := newMemoryProject("", map[string]string{schemaPath: scenario.schema})
+      remember(t, project, scenario.schema)
+      config := project.config(t, `{"claims":[{
+        "type":"prisma",
+        "files":["prisma/schema/**/*.prisma"],
+        "symbol":"model",
+        "reference":{"type":"markdown","root":"missing-docs","files":["**/*.md"],"symbol":"h2"}
+      }]}`)
+      inventories, problems := loadPrismaInventories(project.root, config, newPrismaCapture(project.session()))
+      if len(problems) != 0 {
+        t.Fatalf("the schema must load cleanly: %v", problems)
+      }
+      active := activeGraphConfig(config, graphInventories{Prisma: inventories})
+      if len(active.Claims) != scenario.claims {
+        t.Errorf("expected %d active claim(s), got %d", scenario.claims, len(active.Claims))
+      }
+    })
   }
   const wholeConfig = `{"claims":[
     {"type":"typescript","files":["src/**/*.ts"],"symbol":"function","reference":{"type":"markdown","root":"missing-typescript-docs","files":["**/*.md"],"symbol":"h2"}},
@@ -79,7 +88,7 @@ func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
         "docs/claim.md": scenario.document,
         schemaPath:      scenario.schema,
       })
-      remember(project, scenario.schema)
+      remember(t, project, scenario.schema)
       result := project.check(wholeConfig, rule.SeverityError)
       if result.failed != (scenario.missingRoot != "") {
         t.Errorf("unexpected failure state %v: %v", result.failed, result.messages)

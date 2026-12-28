@@ -57,7 +57,7 @@ func TestRequireReviewDecodesOnEveryReferenceKind(t *testing.T) {
   }
   for index, claim := range config.Claims {
     if !claim.References[0].Policy.RequireReview {
-      t.Fatalf("claim %d decoded requireReview as false", index+1)
+      t.Errorf("claim %d decoded requireReview as false", index+1)
     }
   }
 }

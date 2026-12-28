@@ -45,20 +45,21 @@ func TestRootGrammarAcceptsAscentAndRefusesAmbiguity(t *testing.T) {
   for value, want := range accepted {
     got, problem := normalizeRootPath(value)
     if problem != "" {
-      t.Fatalf("root %q was refused: %s", value, problem)
+      t.Errorf("root %q was refused: %s", value, problem)
+      continue
     }
     if got != want {
-      t.Fatalf("root %q normalized to %q, want %q", value, got, want)
+      t.Errorf("root %q normalized to %q, want %q", value, got, want)
     }
   }
   // `.` is the project root spelled out, so it is the default base rather than
   // a second base that addresses the same files identically.
   if got, problem := normalizeRootPath("."); got != "" || problem != "" {
-    t.Fatalf("root '.' normalized to %q with %q, want the default base", got, problem)
+    t.Errorf("root '.' normalized to %q with %q, want the default base", got, problem)
   }
   for _, value := range []string{"", " docs", "docs ", "docs/**", "spec?", "C:docs", "C:"} {
     if _, problem := normalizeRootPath(value); problem == "" {
-      t.Fatalf("root %q was accepted", value)
+      t.Errorf("root %q was accepted", value)
     }
   }
 }

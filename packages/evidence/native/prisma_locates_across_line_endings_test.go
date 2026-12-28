@@ -31,11 +31,11 @@ func TestPrismaLocatesAcrossLineEndings(t *testing.T) {
     assertPrismaLine(t, locations, "Sale.id", 2)
   }
   if len(unix) != len(windows) {
-    t.Fatalf("CRLF located %v, LF located %v", prismaLocationKeys(windows), prismaLocationKeys(unix))
+    t.Errorf("CRLF located %v, LF located %v", prismaLocationKeys(windows), prismaLocationKeys(unix))
   }
   for key, location := range unix {
     if windows[key] != location {
-      t.Fatalf("%q located at %+v under CRLF, %+v under LF", key, windows[key], location)
+      t.Errorf("%q located at %+v under CRLF, %+v under LF", key, windows[key], location)
     }
   }
 }

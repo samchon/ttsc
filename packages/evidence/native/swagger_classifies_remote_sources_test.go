@@ -29,7 +29,7 @@ func TestSwaggerClassifiesRemoteSources(t *testing.T) {
     "HTTPS://EXAMPLE.COM/swagger.json",
   } {
     if !isRemoteSwaggerSource(source) {
-      t.Fatalf("%q must be remote", source)
+      t.Errorf("%q must be remote", source)
     }
   }
   for _, source := range []string{
@@ -38,7 +38,7 @@ func TestSwaggerClassifiesRemoteSources(t *testing.T) {
     "packages/api/openapi.yaml",
   } {
     if isRemoteSwaggerSource(source) {
-      t.Fatalf("%q must be local", source)
+      t.Errorf("%q must be local", source)
     }
   }
 }

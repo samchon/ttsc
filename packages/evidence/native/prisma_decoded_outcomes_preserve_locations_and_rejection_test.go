@@ -5,6 +5,14 @@ import "testing"
 /**
  * Verifies decoded Prisma outcomes retain original locations or a set failure.
  *
+ * The parser runs in another process and returns names alone. A unit that lost
+ * its line could not be opened, and a rejected set that looked empty would leave
+ * its claim silent.
+ *
+ *  1. Turn the decoded models of a schema into units, and read their kinds, paths and lines.
+ *  2. Turn a rejected outcome of an unclosed schema into units.
+ *  3. Require its reason once, no unit, and a failure that reaches every selector.
+ *
  * @evidence contracts/testing.md#behavioral-verification prismaUnitsFromOutcome scans the unchanged prismaBridgeSchema around literal Sale/Seller decoded records and must preserve all native member kinds/paths and the original five line expectations. A separately injected rejected outcome over the original unclosed Sale schema must return one diagnostic with the authored reason while retaining an empty failed inventory with wildcard problems.
  * @evidence contracts/testing.md#independent-expectations The original bridge schema fixes literal line positions and authored decoded records fix model/column/relation identities. The unclosed schema's rejection is an input here, not a parser assertion; once rejected, no selectable kind may lose its set-wide failure. Literal line/kind tables and empty/failed/wildcard expectations do not derive from a loader output.
  * @evidence contracts/testing.md#distinguishing-cases Named located and rejected cases separate successful native location materialization from failed-set propagation. The complete eight-member table adds id-column controls to the original six-kind table; exactly the original five lines are certified. Every located unit must retain the original source path. Raw parser classification/rejection and JSON connection remain separate T/E responsibilities.

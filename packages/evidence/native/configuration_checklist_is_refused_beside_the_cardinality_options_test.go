@@ -51,19 +51,23 @@ func TestEvidenceSemanticChecklistIsRefusedBesideTheCardinalityOptions(t *testin
     return collected
   }
 
-  unique := decode(t, `"uniqueEvidence":true`)
-  assertProblemContains(t, unique, "checklist and uniqueEvidence cannot both hold")
-  if strings.Contains(strings.Join(unique, "\n"), "singleEvidencePerSymbol cannot") {
-    t.Fatalf("the unpaired option was reported:\n%s", strings.Join(unique, "\n"))
-  }
-
-  single := decode(t, `"singleEvidencePerSymbol":true`)
-  assertProblemContains(t, single, "checklist and singleEvidencePerSymbol cannot both hold")
-  if strings.Contains(strings.Join(single, "\n"), "uniqueEvidence cannot") {
-    t.Fatalf("the unpaired option was reported:\n%s", strings.Join(single, "\n"))
-  }
-
-  both := decode(t, `"uniqueEvidence":true,"singleEvidencePerSymbol":true`)
-  assertProblemContains(t, both, "checklist and uniqueEvidence cannot both hold")
-  assertProblemContains(t, both, "checklist and singleEvidencePerSymbol cannot both hold")
+  t.Run("uniqueEvidence", func(t *testing.T) {
+    problems := decode(t, `"uniqueEvidence":true`)
+    assertProblemContains(t, problems, "checklist and uniqueEvidence cannot both hold")
+    if strings.Contains(strings.Join(problems, "\n"), "singleEvidencePerSymbol cannot") {
+      t.Errorf("the unpaired option was reported:\n%s", strings.Join(problems, "\n"))
+    }
+  })
+  t.Run("singleEvidencePerSymbol", func(t *testing.T) {
+    problems := decode(t, `"singleEvidencePerSymbol":true`)
+    assertProblemContains(t, problems, "checklist and singleEvidencePerSymbol cannot both hold")
+    if strings.Contains(strings.Join(problems, "\n"), "uniqueEvidence cannot") {
+      t.Errorf("the unpaired option was reported:\n%s", strings.Join(problems, "\n"))
+    }
+  })
+  t.Run("both", func(t *testing.T) {
+    problems := decode(t, `"uniqueEvidence":true,"singleEvidencePerSymbol":true`)
+    assertProblemContains(t, problems, "checklist and uniqueEvidence cannot both hold")
+    assertProblemContains(t, problems, "checklist and singleEvidencePerSymbol cannot both hold")
+  })
 }

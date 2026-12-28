@@ -18,10 +18,9 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    text, for each spelling of the reference.
  * 2. Compare the digest over eight schemas that exceed the size with the text of
  *    their group.
- * 3. Load the forty schemas and the chain, and edit the schema farthest from the
- *    operation.
- * 4. Do the same with a ring of five thousand schemas.
- * 5. Require the edited digests to move and an unrelated operation to stay.
+ * 3. Load the forty schemas, the chain and a ring of five thousand schemas, and
+ *    edit the schema farthest from the operation.
+ * 4. Require the edited digests to move and an unrelated operation to stay.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations on real files. A resolver that writes out every route never answers for the forty schemas, and one that stops at the reference misses the edit behind it.
  * @evidence contracts/testing.md#independent-expectations The expected digests are SHA-256 values of canonical text written in this test. The other comparisons follow from which schemas an operation reaches.

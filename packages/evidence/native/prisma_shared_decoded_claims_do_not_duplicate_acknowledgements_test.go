@@ -10,6 +10,13 @@ import (
 /**
  * Verifies shared decoded Prisma citations and carrier exclusions count once.
  *
+ * Two hard links name one schema file. Its model and its tag would otherwise
+ * count once for each name, and a correct citation would be a duplicate.
+ *
+ *  1. Link a schema into a second folder and select both names with one claim.
+ *  2. Turn its decoded model into units, and require one host, one tag and one obligation.
+ *  3. Judge the graph for a citation and for an exclusion that only the second name may carry, and require silence.
+ *
  * @evidence contracts/testing.md#behavioral-verification Preserves the two original hard-linked one-population fixtures: a positive Discounts citation with its review and an exclusion whose mirror spelling is its configured carrier. Actual walk/dedup, decoded outcome materialization, comment scan and graph evaluation must expose one host/declaration and close silently in both named cases.
  * @evidence contracts/testing.md#independent-expectations Each schema has one model and one tag on one physical line, so alias enumeration cannot create another semantic host or acknowledgement. The mirror name is independently authored as a selected carrier. Literal counts plus no diagnostics reject silent population loss as well as duplicate/placement findings. Authored decoded output does not establish parser admission.
  * @evidence contracts/testing.md#distinguishing-cases Positive citation deduplication contrasts with an exclusion whose other name is outside the carrier pattern. Each uses the exact original schema/document/config semantics. The complete state checks require the obligation and tag to survive before silence is accepted. No-carrier refusal, contradictory tags and two distinct files remain complementary policy cases.

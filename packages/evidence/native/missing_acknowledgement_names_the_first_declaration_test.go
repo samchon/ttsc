@@ -40,13 +40,15 @@ export interface ISale {
 }
 `,
   } {
-    messages := runIndexRule(t, map[string]string{
-      "src/claim.ts":   "export interface IClaim {}\n",
-      "src/subject.ts": source,
-    }, mergedIdentityReferenceConfig)
-    if countProblemsContaining(messages, "Missing acknowledgement for 'ISale' (TypeScript type 'ISale' at src/subject.ts:2)") != 1 {
-      t.Fatalf("%s: the obligation must name the first declaration's line, got:\n%v", name, messages)
-    }
-    assertProblemContains(t, messages, "with @evidence on a selected typescript host, building that artifact first when none does, or write @evidenceExclude on an eligible carrier when nothing here owes it.")
+    t.Run(name, func(t *testing.T) {
+      messages := runIndexRule(t, map[string]string{
+        "src/claim.ts":   "export interface IClaim {}\n",
+        "src/subject.ts": source,
+      }, mergedIdentityReferenceConfig)
+      if countProblemsContaining(messages, "Missing acknowledgement for 'ISale' (TypeScript type 'ISale' at src/subject.ts:2)") != 1 {
+        t.Errorf("the obligation must name the first declaration's line, got:\n%v", messages)
+      }
+      assertProblemContains(t, messages, "with @evidence on a selected typescript host, building that artifact first when none does, or write @evidenceExclude on an eligible carrier when nothing here owes it.")
+    })
   }
 }

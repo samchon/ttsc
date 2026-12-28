@@ -35,7 +35,7 @@ func TestMarkdownCutsExactlyTheCommentSpansFromADigest(t *testing.T) {
     "<!--\n@evidenceReview docs/spec.md#pricing Checked the cap.\n-->",
   } {
     if bare != digestOf("## Pricing\n\nThe rate is capped. "+review+"\n") {
-      t.Fatalf("a comment opened after prose stays in the digest, so writing a review there invalidates it: %q", review)
+      t.Errorf("a comment opened after prose stays in the digest, so writing a review there invalidates it: %q", review)
     }
   }
   for name, pair := range map[string][2]string{
@@ -57,7 +57,7 @@ func TestMarkdownCutsExactlyTheCommentSpansFromADigest(t *testing.T) {
     },
   } {
     if digestOf(pair[0]) == digestOf(pair[1]) {
-      t.Fatalf("prose %s is missing from the digest, so a content change there expires nothing", name)
+      t.Errorf("prose %s is missing from the digest, so a content change there expires nothing", name)
     }
   }
 }

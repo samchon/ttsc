@@ -50,7 +50,7 @@ func TestEvidenceSemanticReferencePolicyDefaultsPreserveReferenceBehavior(t *tes
       policy.UniqueEvidence ||
       policy.SingleEvidencePerSymbol ||
       policy.Checklist {
-      t.Fatalf("reference %d did not preserve zero-value behavior: %+v", index, policy)
+      t.Errorf("reference %d did not preserve zero-value behavior: %+v", index, policy)
     }
   }
 }

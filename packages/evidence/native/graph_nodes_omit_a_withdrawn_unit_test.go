@@ -93,7 +93,7 @@ func TestGraphNodesOmitAWithdrawnUnit(t *testing.T) {
 
   for _, target := range []string{"prisma:Sale", "prisma:Sale.price"} {
     if !published[target] {
-      t.Fatalf(
+      t.Errorf(
         "the surviving unit %s was not published; got %v",
         target,
         sortedAddresses(nodes),
@@ -102,7 +102,7 @@ func TestGraphNodesOmitAWithdrawnUnit(t *testing.T) {
   }
   for _, target := range []string{"prisma:Ledger", "prisma:Ledger.amount", "prisma:Ledger.sale"} {
     if published[target] {
-      t.Fatalf("the literal withdrawn address %s was published", target)
+      t.Errorf("the literal withdrawn address %s was published", target)
     }
   }
 }

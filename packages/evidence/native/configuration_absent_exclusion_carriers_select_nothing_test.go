@@ -47,7 +47,7 @@ func TestEvidenceSemanticAbsentExclusionCarriersSelectNothing(t *testing.T) {
   }
   for index, claim := range config.Claims {
     if len(claim.ExclusionCarriers.Patterns) != 0 {
-      t.Fatalf(
+      t.Errorf(
         "claim %d (%s) invented a carrier selection: %q",
         index,
         claim.Type,
