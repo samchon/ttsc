@@ -37,13 +37,9 @@ if (counts !== undefined)
     fs.rmSync(counts, { force: true, recursive: true });
   }
 
-// Holds each package to its limit in unit-coverage.json. A failed case ran less
-// than it does, so its run says nothing about the units.
+// Holds each package to its limit in unit-coverage.json. A run that already
+// failed only shows its coverage, and its exit code stays.
 function judgeCoverage(folder) {
-  if (process.exitCode) {
-    console.error("The coverage of failed units is not judged.");
-    return;
-  }
   const root = path.dirname(tests);
   const { packages, foreign } = measureScriptCoverage(
     listSources(root),
@@ -52,7 +48,10 @@ function judgeCoverage(folder) {
   const limits = JSON.parse(
     fs.readFileSync(new URL("./unit-coverage.json", import.meta.url), "utf8"),
   );
-  const { report, failures } = judgeUnitCoverage(packages, limits.typescript);
+  const { report, failures } = judgeUnitCoverage(
+    packages,
+    process.exitCode ? undefined : limits.typescript,
+  );
   console.log(report.join("\n"));
   if (foreign)
     console.log(`  ${foreign} runs of a source in another compiled form`);

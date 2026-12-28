@@ -128,13 +128,10 @@ if (counts !== undefined)
   }
 process.exitCode = populations.find((status) => status !== 0) ?? 0;
 
-// Holds each package to its limit in unit-coverage.json. A failed test ran less
-// than it does, so its run says nothing about the units.
+// Holds each package to its limit in unit-coverage.json. A run that already
+// failed only shows its coverage, and its status stays.
 function judgeCoverage(folder) {
-  if (populations.some((status) => status !== 0)) {
-    console.error("The coverage of failed tests is not judged.");
-    return 0;
-  }
+  const failed = populations.some((status) => status !== 0);
   const profile = path.join(folder, "profile.txt");
   const { status, error } = spawnSync(
     "go",
@@ -150,7 +147,7 @@ function judgeCoverage(folder) {
   );
   const { report, failures } = judgeUnitCoverage(
     readGoCoverage(fs.readFileSync(profile, "utf8")),
-    mode === "programs" ? limits.programs : limits.go,
+    failed ? undefined : mode === "programs" ? limits.programs : limits.go,
   );
   console.log(report.join("\n"));
   for (const failure of failures) console.error(failure);

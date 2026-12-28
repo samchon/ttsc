@@ -8,26 +8,42 @@ import type { IUnitCoverage } from "./IUnitCoverage.ts";
  * that runs it, and removed tests are noticed. A package without a limit fails,
  * and so does a limit without a package, so neither list can silently shrink.
  *
+ * A failed test runs less than it does otherwise. Its run is therefore printed
+ * with every place and compared with no limit, and the caller fails by the
+ * test.
+ *
  * @param measured What the run measured, by package.
- * @param limits The most statements without a run, by package.
+ * @param limits The most statements without a run, by package. Undefined after
+ *   a run with a failed test.
  * @returns The lines to print, and one line per broken limit. The places
- *   without a run are printed for each package whose limit is broken or
- *   absent.
+ *   without a run are printed for each package whose limit is broken or absent,
+ *   and for all packages when nothing is judged.
  */
 export function judgeUnitCoverage(
   measured: Readonly<Record<string, IUnitCoverage>>,
-  limits: Readonly<Record<string, number>>,
+  limits: Readonly<Record<string, number>> | undefined,
 ): { report: string[]; failures: string[] } {
-  const report = ["Statements without a unit test: missed / all, limit"];
+  const report = [
+    limits === undefined
+      ? "Statements without a unit test in a failed run, not judged: missed / all"
+      : "Statements without a unit test: missed / all, limit",
+  ];
   const failures: string[] = [];
   let all = 0;
   let total = 0;
   for (const owner of Object.keys(measured).sort()) {
     const { statements, missed } = measured[owner]!;
     const count = missed.reduce((sum, place) => sum + place.statements, 0);
-    const limit = limits[owner];
     all += statements;
     total += count;
+    if (limits === undefined) {
+      report.push(
+        `  ${owner}: ${count} / ${statements}`,
+        ...listPlaces(missed),
+      );
+      continue;
+    }
+    const limit = limits[owner];
     report.push(`  ${owner}: ${count} / ${statements}, ${limit ?? "none"}`);
     if (limit !== undefined && count <= limit) {
       if (count < limit)
@@ -43,7 +59,7 @@ export function judgeUnitCoverage(
   }
   const share = all === 0 ? 0 : (100 * (all - total)) / all;
   report.push(`  Total: ${total} / ${all}, ${share.toFixed(2)} % ran`);
-  for (const owner of Object.keys(limits).sort())
+  for (const owner of Object.keys(limits ?? {}).sort())
     if (measured[owner] === undefined)
       failures.push(`${owner} has a limit, but nothing of it was measured`);
   return { report, failures };

@@ -11,10 +11,12 @@ import { judgeUnitCoverage } from "../../../../../config/judgeUnitCoverage";
  *    package.
  * 3. Require the places without a run for each package that failed, and for no
  *    other.
+ * 4. Pass no limits, as after a failed test: every place is shown and nothing is
+ *    judged.
  *
  * @evidence contracts/testing.md#behavioral-verification The judge that both unit runners fail by is called with a measurement, and its whole answer is compared.
  * @evidence contracts/testing.md#independent-expectations The report and the failures are literals, and the numbers are added by hand.
- * @evidence contracts/testing.md#distinguishing-cases One statement separates the package at its limit from the one above. A new package and a removed one differ from both. Two places share one line.
+ * @evidence contracts/testing.md#distinguishing-cases One statement separates the package at its limit from the one above. A new package and a removed one differ from both. Two places share one line. A failed run shows the places of a package that its limit would hide.
  * @evidence contracts/testing.md#execution-ownership An in-process unit over authored numbers.
  */
 export function test_unit_coverage_holds_every_package_to_its_limit(): void {
@@ -56,6 +58,25 @@ export function test_unit_coverage_holds_every_package_to_its_limit(): void {
         "fresh has no limit for its 2 statements without a unit test",
         "gone has a limit, but nothing of it was measured",
       ],
+    },
+  );
+  assert.deepEqual(
+    judgeUnitCoverage(
+      {
+        covered: { statements: 6, missed: [] },
+        at: { statements: 4, missed: missed(["c.ts", 1, 3]) },
+      },
+      undefined,
+    ),
+    {
+      report: [
+        "Statements without a unit test in a failed run, not judged: missed / all",
+        "  at: 3 / 4",
+        "    c.ts: 1",
+        "  covered: 0 / 6",
+        "  Total: 3 / 10, 70.00 % ran",
+      ],
+      failures: [],
     },
   );
 }
