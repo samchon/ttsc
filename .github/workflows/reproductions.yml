@@ -16,8 +16,9 @@
 #             commit does not have
 #   moved     optional: a map from the path of a module that this branch moved to
 #             the text of a module that hands on the old one of the base commit.
-#             Such a text only gives a name to what the base has. It never adds
-#             behavior. It does not go with `revert`.
+#             Such a text gives a new name to what the base has. It can also
+#             supply an argument of the test that the base reads from the system
+#             instead. It never adds a rule. It does not go with `revert`.
 #   os        optional: Node platform names, ["linux"] by default. Use "win32"
 #             or "darwin" for a defect of that system. The case must fail on
 #             every system it lists.

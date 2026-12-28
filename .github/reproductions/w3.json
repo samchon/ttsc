@@ -68,9 +68,9 @@
       "tests/test-graph/src/features/test_ttscgraph_artifacts_grow_by_sources_on_a_mapped_drive.ts"
     ],
     "moved": {
-      "packages/graph/src/model/ArtifactFreshness.ts": "import { artifactsMayGrow } from \"./publishedArtifacts\";\nexport const ArtifactFreshness = { mayGrow: artifactsMayGrow };"
+      "packages/graph/src/model/ArtifactFreshness.ts": "import fs from \"node:fs\";\nimport { artifactsMayGrow } from \"./publishedArtifacts\";\nexport const ArtifactFreshness = {\n  mayGrow: (published, changes, lookup) => {\n    const { native } = fs.realpathSync;\n    fs.realpathSync.native = lookup;\n    try {\n      return artifactsMayGrow(published, changes);\n    } finally {\n      fs.realpathSync.native = native;\n    }\n  },\n};"
     },
-    "failures": ["a source behind a link was not matched"]
+    "failures": ["a source on the drive was not matched"]
   },
   {
     "issue": 3767,
