@@ -45,7 +45,7 @@ func (unicornPreferJsonParseBuffer) Check(ctx *Context, node *shimast.Node) {
   if method.staticKey != nil {
     name = *method.staticKey
   } else {
-    name, _ = staticTextOf(ctx, method.dynamicKey)
+    name, _, _ = constantValue(ctx, method.dynamicKey)
   }
   if name != "readFile" && name != "readFileSync" || !unicornIsUTF8(ctx, arguments[1]) {
     return
@@ -99,7 +99,7 @@ func unicornIsUTF8(ctx *Context, node *shimast.Node) bool {
   if unicornIsUTF8Text(ctx, node) {
     return true
   }
-  options := constantValueOf(ctx, node)
+  options := tracedValue(ctx, node)
   if options == nil || options.Kind != shimast.KindObjectLiteralExpression {
     return false
   }
@@ -109,12 +109,12 @@ func unicornIsUTF8(ctx *Context, node *shimast.Node) bool {
   }
   member := members[0]
   if member.Kind == shimast.KindSpreadAssignment {
-    spread := stripParens(member.Expression())
+    spread := unwrapReferenceExpression(member.Expression())
     return spread.Kind == shimast.KindObjectLiteralExpression && unicornIsUTF8(ctx, spread)
   }
   key, known := staticPropertyName(member.Name())
   if !known && member.Name().Kind == shimast.KindComputedPropertyName {
-    key, _ = staticTextOf(ctx, member.Name().Expression())
+    key, _, _ = constantValue(ctx, member.Name().Expression())
   }
   if key != "encoding" {
     return false
@@ -129,9 +129,9 @@ func unicornIsUTF8(ctx *Context, node *shimast.Node) bool {
 }
 
 func unicornIsUTF8Text(ctx *Context, node *shimast.Node) bool {
-  text, ok := staticTextOf(ctx, node)
+  text, _, _ := constantValue(ctx, node)
   text = strings.ToLower(text)
-  return ok && (text == "utf8" || text == "utf-8")
+  return text == "utf8" || text == "utf-8"
 }
 
 func init() {

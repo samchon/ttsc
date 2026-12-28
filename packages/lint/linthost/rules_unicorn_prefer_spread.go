@@ -70,7 +70,7 @@ func (unicornPreferSpread) Check(ctx *Context, node *shimast.Node) {
       return
     }
     const message = "Prefer the spread operator over `String#split('')`."
-    if text, known := staticTextOf(ctx, object); known &&!strings.ContainsFunc(text, unicornMayBeTwoUnits) {
+    if text, kind, _ := constantValue(ctx, object); kind == "string" && !strings.ContainsFunc(text, unicornMayBeTwoUnits) {
       if fix := unicornSpreadOfReceiver(ctx, node, false); fix != nil {
         ctx.ReportFix(callee.Name(), message, fix...)
         return

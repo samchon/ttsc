@@ -65,6 +65,10 @@ func TestUnicornPreferSpreadAgreesWithUpstream(t *testing.T) {
     {"a = b.toSpliced();", "a = [...b];"},
     {"a = 'bc'.split('');", "a = [...'bc'];"},
     {"const c = `d`; a = c.split((\"\"));", "const c = `d`; a = [...c];"},
+    {"const c = 'd' as const; a = c.split('');", "const c = 'd' as const; a = [...c];"},
+    {"let c = 'd'; a = c.split('');", "let c = 'd'; a = [...c];"},
+    {"a = ('b' as B).split('');", "a = [...('b' as B)];"},
+    {"a = ('b' + 'c').split('');", "a = [...('b' + 'c')];"},
   } {
     assertFixSnapshot(t, rule, row[0], row[1])
   }
@@ -86,8 +90,7 @@ func TestUnicornPreferSpreadAgreesWithUpstream(t *testing.T) {
   }
   for source, want := range map[string]string{
     "a = b.split('');":            "a = [...b];",
-    "a = (b + c).split('');":      "a = [...(b + c)];",
-    "a = '\U0001f984'.split('');": "a = [...'\U0001f984'];",
+    "a = (b + c).split('');":      "a = [...(b + c)];",    "a = '\U0001f984'.split('');": "a = [...'\U0001f984'];",
     "a = '\\ud83d'.split('');":    "a = [...'\\ud83d'];",
     "a = 'b'.split(/* c */ '');":  "a = [...'b'];",
   } {

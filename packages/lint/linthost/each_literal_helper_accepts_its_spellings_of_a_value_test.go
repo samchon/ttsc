@@ -8,7 +8,7 @@ import (
 // TestEachLiteralHelperAcceptsItsSpellingsOfAValue verifies from which spellings
 // of a number or a text each helper reads the value, and that the value is right.
 //
-// Rules ask six helpers for the value of an expression. Some look through a
+// Rules ask five helpers for the value of an expression. Some look through a
 // type assertion or a constant, and some through parentheses only. A rule that
 // changes its helper reads other spellings afterwards.
 //
@@ -16,8 +16,8 @@ import (
 //  2. Ask every helper for its value and compare the ones that know it.
 //
 // Words name the helpers: key referenceStaticPropertyKey, value constantValue,
-// text staticTextOf, module unicornImportStyleStaticString, literal
-// isStaticPropertyKey and primitive spellsPrimitive.
+// module unicornImportStyleStaticString, literal isStaticPropertyKey and
+// primitive spellsPrimitive.
 //
 // @evidence contracts/testing.md#behavioral-verification The parser of TypeScript-Go makes the expression, and the helpers that the rules call answer for it.
 // @evidence contracts/testing.md#independent-expectations ECMAScript gives the value of each spelling: `-1.0` is the key "-1", a template with a number holds its digits, and `-0` as a key is "0". No specification tells which spellings a helper has to know. The words that a row leaves out record the answers of today, and a helper that learns one of them has no defect.
@@ -35,15 +35,15 @@ func TestEachLiteralHelperAcceptsItsSpellingsOfAValue(t *testing.T) {
     {"(-0);", "key=0 value=0:number literal"},
     {"(1n);", "key=1 value=1n:bigint primitive"},
 
-    {"('x');", "key=x value=x:string text=x module=x literal primitive"},
-    {"(`x`);", "key=x value=x:string text=x module=x literal primitive"},
-    {"(('x'));", "key=x value=x:string text=x module=x literal primitive"},
+    {"('x');", "key=x value=x:string module=x literal primitive"},
+    {"(`x`);", "key=x value=x:string module=x literal primitive"},
+    {"(('x'));", "key=x value=x:string module=x literal primitive"},
     {"('x' as const);", "key=x value=x:string primitive"},
     {"('x' + 'y');", "value=xy:string module=xy"},
-    {"(`a${'b'}`);", "value=ab:string text=ab module=ab"},
-    {"(`a${1}`);", "value=a1:string text=a1"},
+    {"(`a${'b'}`);", "value=ab:string module=ab"},
+    {"(`a${1}`);", "value=a1:string"},
 
-    {"const a = 'x'; (a);", "value=x:string text=x primitive"},
+    {"const a = 'x'; (a);", "value=x:string primitive"},
     {"const a = 'x' as const; (a);", "value=x:string primitive"},
     {"let a = 'x'; a = f(); (a);", ""},
   } {
@@ -59,9 +59,6 @@ func TestEachLiteralHelperAcceptsItsSpellingsOfAValue(t *testing.T) {
     }
     if value, kind, known := constantValue(ctx, node); known {
       got = append(got, "value="+value+":"+kind)
-    }
-    if text, known := staticTextOf(ctx, node); known {
-      got = append(got, "text="+text)
     }
     if module, known := unicornImportStyleStaticString(node); known {
       got = append(got, "module="+module)
