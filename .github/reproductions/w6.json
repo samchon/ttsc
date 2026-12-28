@@ -142,5 +142,21 @@
     ],
     "with": ["tests/test-playground/src/internal/npmFixture.ts"],
     "failures": ["progress events", "last progress event"]
+  },
+  {
+    "issue": 3687,
+    "tests": [
+      "packages/lint/linthost/testing_library_rules_agree_with_upstream_test.go"
+    ],
+    "failures": [
+      "testing-library/no-promise-in-fire-event on",
+      "testing-library/prefer-user-event on",
+      "testing-library/no-container on",
+      "testing-library/no-wait-for-multiple-assertions on",
+      "testing-library/no-unnecessary-act on",
+      "testing-library/no-manual-cleanup on",
+      "testing-library/no-debugging-utils on",
+      "testing-library/no-node-access on"
+    ]
   }
 ]

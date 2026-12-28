@@ -66,7 +66,7 @@ func (r testingLibraryRule) Check(ctx *Context, node *shimast.Node) {
   case "no-global-regexp-flag-in-query":
     state.reportGlobalRegexQueries(ctx)
   case "no-manual-cleanup":
-    state.reportCalls(ctx, isCalleeNamed("cleanup"), "Testing Library cleanup is automatic; remove manual cleanup().")
+    state.reportManualCleanup(ctx)
   case "no-node-access":
     state.reportNodeAccess(ctx)
   case "no-promise-in-fire-event":
@@ -100,7 +100,7 @@ func (r testingLibraryRule) Check(ctx *Context, node *shimast.Node) {
   case "prefer-screen-queries":
     state.reportPreferScreenQueries(ctx)
   case "prefer-user-event":
-    state.reportCalls(ctx, isFireEventCallee, "Use userEvent instead of fireEvent for user interactions.")
+    state.reportPreferUserEvent(ctx)
   case "prefer-user-event-setup":
     state.reportCalls(ctx, func(callee []string) bool {
       return isUserEventCallee(callee) && callee[0] == "userEvent"
@@ -281,7 +281,7 @@ func testingLibraryMember(path []string, key string, known bool) []string {
     return slices.Concat(path, []string{key})
   }
   switch key {
-  case "screen", "fireEvent", "userEvent", "render", "cleanup", "waitFor", "waitForElementToBeRemoved",
+  case "screen", "fireEvent", "createEvent", "userEvent", "render", "cleanup", "waitFor", "waitForElementToBeRemoved",
     "within", "getQueriesForElement", "act":
     return []string{key}
   }
@@ -406,19 +406,10 @@ func (s *testingLibraryState) collectAssertion(ctx *Context, node *shimast.Node,
   if last == 0 || chain[0] != "expect" {
     return
   }
-  // The first call of the chain is that of `expect`.
-  var expect *shimast.Node
-  for part := unwrapReferenceExpression(node.Expression()); part != nil; {
-    if part.Kind == shimast.KindCallExpression {
-      expect = part
-    }
-    before, _, _ := callChainStep(part)
-    part = unwrapReferenceExpression(before)
-  }
-  if expect == nil || len(expect.Arguments()) == 0 {
+  query := unwrapReferenceExpression(assertedValue(node))
+  if query == nil {
     return
   }
-  query := unwrapReferenceExpression(expect.Arguments()[0])
   if query.Kind == shimast.KindAwaitExpression {
     query = unwrapReferenceExpression(query.Expression())
   }
@@ -443,6 +434,24 @@ func (s *testingLibraryState) collectAssertion(ctx *Context, node *shimast.Node,
   s.assertions = append(s.assertions, testingLibraryAssertion{
     node: node, matcher: chain[last], presence: presence, query: query, kind: kind,
   })
+}
+
+// assertedValue returns what the `expect` of an assertion takes, or nil. The
+// assertion is the call of the matcher.
+func assertedValue(assertion *shimast.Node) *shimast.Node {
+  // The first call of the chain is that of `expect`.
+  var expect *shimast.Node
+  for part := unwrapReferenceExpression(assertion.Expression()); part != nil; {
+    if part.Kind == shimast.KindCallExpression {
+      expect = part
+    }
+    before, _, _ := callChainStep(part)
+    part = unwrapReferenceExpression(before)
+  }
+  if expect == nil || len(expect.Arguments()) == 0 {
+    return nil
+  }
+  return expect.Arguments()[0]
 }
 
 // calleeMatch tells whether a call belongs to a rule by the path of its callee,
@@ -483,22 +492,12 @@ func (s *testingLibraryState) containsCallOf(node *shimast.Node, match calleeMat
   })
 }
 
+// reportContainerAccess reports the calls of what the container holds. The
+// container itself may go to an assertion or to `within`.
 func (s *testingLibraryState) reportContainerAccess(ctx *Context) {
-  forEachFileNode(ctx, shimast.KindBindingElement, func(node *shimast.Node) {
-    key := node.AsBindingElement().PropertyName
-    if key == nil {
-      key = node.Name()
-    }
-    declaration := node.Parent.Parent
-    if moduleExportNameText(key) == "container" && node.AsBindingElement().DotDotDotToken == nil &&
-      declaration.Kind == shimast.KindVariableDeclaration &&
-      slices.Equal(s.pathOf(ctx, declaration.Initializer()), []string{testingLibraryRendered}) {
-      ctx.Report(node, "Avoid destructuring `container`; prefer Testing Library queries.")
-    }
-  })
   s.reportCalls(ctx, func(callee []string) bool {
-    return len(callee) == 3 && isContainerPath(callee[:2]) && isContainerMethod(callee[2])
-  }, "Avoid querying through `container`; use screen queries instead.")
+    return len(callee) > 2 && isContainerPath(callee[:2])
+  }, "Avoid the methods of `container`; use screen queries instead.")
 }
 
 func (s *testingLibraryState) reportDOMImports(ctx *Context) {
@@ -533,32 +532,125 @@ func (s *testingLibraryState) reportNodeAccess(ctx *Context) {
   kinds := []shimast.Kind{shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression}
   forEachFileNodeOf(ctx, kinds, func(node *shimast.Node) {
     member, ok := referenceMemberParts(node)
-    if !ok || member.staticKey == nil || member.private || !isNodeAccessName(*member.staticKey) {
+    if !ok || member.staticKey == nil || member.private {
       return
     }
-    if path := s.pathOf(ctx, member.object); isContainerPath(path) || slices.Equal(path, []string{testingLibraryElement}) {
+    acts := isNodeActionName(*member.staticKey) && isCalleeOfCall(node)
+    if !acts && !isNodeAccessName(*member.staticKey) {
+      return
+    }
+    // An action on the container belongs to no-container.
+    if path := s.pathOf(ctx, member.object); !acts && isContainerPath(path) || slices.Equal(path, []string{testingLibraryElement}) {
       ctx.Report(node, "Avoid direct DOM node access; use Testing Library queries and matchers.")
     }
   })
 }
 
-func (s *testingLibraryState) reportPromiseInFireEvent(ctx *Context) {
-  for _, node := range s.calls {
-    if !isFireEventCallee(s.callees[node]) {
-      continue
+// reportManualCleanup reports the calls of `cleanup` and the places that pass it
+// on, as `afterEach(cleanup)` does. A variable that keeps it is judged by its uses.
+func (s *testingLibraryState) reportManualCleanup(ctx *Context) {
+  if !strings.Contains(ctx.File.Text(), "cleanup") {
+    return
+  }
+  isCleanup := isCalleeNamed("cleanup")
+  kinds := []shimast.Kind{
+    shimast.KindCallExpression, shimast.KindIdentifier,
+    shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression,
+  }
+  forEachFileNodeOf(ctx, kinds, func(node *shimast.Node) {
+    switch node.Kind {
+    case shimast.KindCallExpression:
+      if isCleanup(s.callees[node]) {
+        ctx.Report(node, "Testing Library cleanup is automatic; remove manual cleanup().")
+      }
+      return
+    case shimast.KindIdentifier:
+      if !isValueReference(node) {
+        return
+      }
     }
-    if slices.ContainsFunc(node.Arguments(), func(argument *shimast.Node) bool {
-      return containsNode(argument, func(child *shimast.Node) bool {
-        if child.Kind == shimast.KindAwaitExpression {
-          return true
-        }
-        callee := s.callees[child]
-        return isQueryCallee(queryAsync)(callee) || isAsyncUtilCallee(callee) || isUserEventCallee(callee)
-      })
-    }) {
-      ctx.Report(node, "Do not pass Promises or async Testing Library calls to fireEvent.")
+    if _, parent := outsideWrappers(node); isCalleeOfCall(node) || parent != nil && parent.Kind == shimast.KindVariableDeclaration {
+      return
+    }
+    if isCleanup(s.pathOf(ctx, node)) {
+      ctx.Report(node, "Testing Library cleanup is automatic; remove manual cleanup().")
+    }
+  })
+}
+
+// reportPreferUserEvent reports the events that userEvent has a method for.
+func (s *testingLibraryState) reportPreferUserEvent(ctx *Context) {
+  for _, node := range s.calls {
+    if callee := s.callees[node]; isFireEventCallee(callee) && isUserEventEquivalent(s.firedEvent(ctx, node, callee)) {
+      ctx.Report(node, "Use userEvent instead of fireEvent for user interactions.")
     }
   }
+}
+
+// firedEvent returns the name of the event that a call of fireEvent sends:
+// `fireEvent.click(element)`, or `fireEvent(element, event)` with an event that
+// createEvent made. It is empty for another event.
+func (s *testingLibraryState) firedEvent(ctx *Context, node *shimast.Node, callee []string) string {
+  if len(callee) == 2 {
+    return callee[1]
+  }
+  arguments := node.Arguments()
+  if len(arguments) < 2 {
+    return ""
+  }
+  event := tracedValue(ctx, arguments[1])
+  if event == nil || event.Kind != shimast.KindCallExpression {
+    return ""
+  }
+  maker := s.callees[event]
+  if len(maker) == 0 || maker[0] != "createEvent" {
+    return ""
+  }
+  if len(maker) == 2 {
+    return maker[1]
+  }
+  if len(event.Arguments()) == 0 {
+    return ""
+  }
+  name, kind, _ := constantValue(ctx, event.Arguments()[0])
+  if kind != "string" {
+    return ""
+  }
+  return name
+}
+
+// reportPromiseInFireEvent reads the first argument, which is the element. An
+// `await` in front of a promise gives the element that fireEvent needs.
+func (s *testingLibraryState) reportPromiseInFireEvent(ctx *Context) {
+  for _, node := range s.calls {
+    arguments := node.Arguments()
+    if !isFireEventCallee(s.callees[node]) || len(arguments) == 0 {
+      continue
+    }
+    if s.isPromise(ctx, tracedValue(ctx, arguments[0])) {
+      ctx.Report(node, "Do not pass a Promise to fireEvent; await it first.")
+    }
+  }
+}
+
+// isPromise reports whether node makes a promise: a call of an async query,
+// utility or user event, of a static method of Promise, or `new Promise`.
+func (s *testingLibraryState) isPromise(ctx *Context, node *shimast.Node) bool {
+  if node == nil {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindNewExpression:
+    return isGlobalObject(ctx, node.Expression(), "Promise")
+  case shimast.KindCallExpression:
+    callee := s.callees[node]
+    if isQueryCallee(queryAsync)(callee) || isAsyncUtilCallee(callee) || isUserEventCallee(callee) {
+      return true
+    }
+    member, ok := referenceMemberParts(unwrapReferenceExpression(node.Expression()))
+    return ok && isGlobalObject(ctx, member.object, "Promise")
+  }
+  return false
 }
 
 func (s *testingLibraryState) reportRenderInLifecycle(ctx *Context) {
@@ -576,27 +668,70 @@ func (s *testingLibraryState) reportUnnecessaryAct(ctx *Context) {
       continue
     }
     // Other code beside such a call can stay in an act() of its own.
-    if s.containsCallOf(arguments[0], isUpdatingCallee) {
-      ctx.Report(node.Expression(), "Testing Library already wraps these updates in act().")
+    switch body := functionBody(arguments[0]); {
+    case s.containsCallOf(arguments[0], isUpdatingCallee), s.runsLibraryCall(body):
+      ctx.Report(node.Expression(), "Testing Library already wraps its calls in act().")
+    case body != nil && body.Kind == shimast.KindBlock && len(body.Statements()) == 0:
+      ctx.Report(node.Expression(), "Do not wrap an empty callback in act().")
     }
   }
 }
 
+// runsLibraryCall reports whether a statement of a function body, or its result,
+// is a call of Testing Library itself, behind an `await` or not.
+func (s *testingLibraryState) runsLibraryCall(body *shimast.Node) bool {
+  if body == nil {
+    return false
+  }
+  runs := func(node *shimast.Node) bool {
+    node = unwrapReferenceExpression(node)
+    if node != nil && node.Kind == shimast.KindAwaitExpression {
+      node = unwrapReferenceExpression(node.Expression())
+    }
+    callee := s.callees[node]
+    return isQueryCallee(queryAny)(callee) || isAsyncUtilCallee(callee) || isUpdatingCallee(callee)
+  }
+  if body.Kind != shimast.KindBlock {
+    return runs(body)
+  }
+  return slices.ContainsFunc(body.Statements(), func(statement *shimast.Node) bool {
+    switch statement.Kind {
+    case shimast.KindExpressionStatement, shimast.KindReturnStatement:
+      return runs(statement.Expression())
+    }
+    return false
+  })
+}
+
+// reportWaitForMultipleAssertions reports an assertion on a value that a
+// statement before it asserts already. Upstream lets assertions on different
+// values wait together.
 func (s *testingLibraryState) reportWaitForMultipleAssertions(ctx *Context) {
-  s.forEachWaitFor(func(name, body *shimast.Node) {
-    count := 0
-    walkDescendants(body, func(child *shimast.Node) {
-      if child.Kind != shimast.KindCallExpression {
-        return
+  s.forEachWaitFor(func(_, body *shimast.Node) {
+    if body.Kind != shimast.KindBlock {
+      return
+    }
+    asserted := map[string]bool{}
+    for _, statement := range body.Statements() {
+      if statement.Kind != shimast.KindExpressionStatement {
+        continue
       }
-      // The call that takes the value counts, not the one of its matcher.
-      chain := testChainOf(ctx, unitTestTool, child)
-      if len(chain) != 0 && chain[0] == "expect" && (len(chain) == 1 || len(chain) == 2 && chain[1] == "soft") {
-        count++
+      assertion := unwrapReferenceExpression(statement.Expression())
+      if assertion.Kind == shimast.KindAwaitExpression {
+        assertion = unwrapReferenceExpression(assertion.Expression())
       }
-    })
-    if count > 1 {
-      ctx.Report(name, "Keep only one assertion inside waitFor().")
+      if chain := testChainOf(ctx, unitTestTool, assertion); len(chain) == 0 || chain[0] != "expect" {
+        continue
+      }
+      value := assertedValue(assertion)
+      if value == nil {
+        continue
+      }
+      text := nodeText(ctx.File, value)
+      if asserted[text] {
+        ctx.Report(assertion, "Keep only one assertion on a value inside waitFor().")
+      }
+      asserted[text] = true
     }
   })
 }
@@ -948,17 +1083,10 @@ func isTestingLibraryQueryName(name string) bool {
   return testingLibraryQueryKindOf([]string{name}) != 0
 }
 
-func isContainerMethod(name string) bool {
-  switch name {
-  case "querySelector", "querySelectorAll", "getElementsByClassName", "getElementsByTagName", "getElementById":
-    return true
-  }
-  return false
-}
-
 func isNodeAccessName(name string) bool {
   switch name {
-  case "closest", "children", "childNodes", "firstChild", "firstElementChild", "lastChild", "lastElementChild",
+  case "closest", "children", "childElementCount", "childNodes", "firstChild", "firstElementChild",
+    "getElementsByClassName", "getElementsByTagName", "getElementsByTagNameNS", "lastChild", "lastElementChild",
     "nextSibling", "nextElementSibling", "parentElement", "parentNode", "previousSibling", "previousElementSibling",
     "querySelector", "querySelectorAll":
     return true
@@ -966,9 +1094,30 @@ func isNodeAccessName(name string) bool {
   return false
 }
 
+// isNodeActionName accepts the methods of an element that act as a user would.
+// `focus` and `blur` are the recommended way to move the focus.
+func isNodeActionName(name string) bool {
+  switch name {
+  case "click", "select", "submit":
+    return true
+  }
+  return false
+}
+
+// isUserEventEquivalent accepts the events that a method of userEvent sends.
+func isUserEventEquivalent(event string) bool {
+  switch event {
+  case "click", "change", "dblClick", "input", "keyDown", "keyPress", "keyUp",
+    "mouseDown", "mouseEnter", "mouseLeave", "mouseMove", "mouseOut", "mouseOver", "mouseUp", "paste",
+    "pointerDown", "pointerEnter", "pointerLeave", "pointerMove", "pointerOut", "pointerOver", "pointerUp":
+    return true
+  }
+  return false
+}
+
 func isDebugUtility(name string) bool {
   switch name {
-  case "debug", "prettyDOM", "logDOM", "logRoles", "logTestingPlaygroundURL":
+  case "debug", "prettyDOM", "prettyFormat", "logDOM", "logRoles", "logTestingPlaygroundURL":
     return true
   }
   return false

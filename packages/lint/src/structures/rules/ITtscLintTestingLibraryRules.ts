@@ -43,8 +43,8 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/await-async-queries"?: TtscLintRuleSetting;
 
   /**
-   * Require handling `waitFor`, `waitForElementToBeRemoved`, and the other
-   * async Testing Library utilities.
+   * Require handling the Promise of the async utilities `waitFor` and
+   * `waitForElementToBeRemoved`.
    *
    * Skipping the `await` means the test moves on before the predicate settles,
    * so subsequent assertions race against the wait.
@@ -87,8 +87,9 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/no-await-sync-queries"?: TtscLintRuleSetting;
 
   /**
-   * Reject `container` destructuring and DOM query methods on the render
-   * result.
+   * Reject calls of the methods of a render result's `container`, such as
+   * `container.querySelector(...)`. The container itself may be read and passed
+   * on.
    *
    * `screen` queries the same document but matches how the user sees the page,
    * keeping tests accessibility-first and resilient to layout refactors that
@@ -99,8 +100,8 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/no-container"?: TtscLintRuleSetting;
 
   /**
-   * Reject `debug`, `prettyDOM`, `logTestingPlaygroundURL`, and related
-   * debugging utilities in committed tests.
+   * Reject calls of `debug`, `prettyDOM`, `prettyFormat`, `logDOM`, `logRoles`,
+   * and `logTestingPlaygroundURL` in committed tests.
    *
    * They print large DOM dumps to CI logs and only exist to help during local
    * authoring.
@@ -133,7 +134,8 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/no-global-regexp-flag-in-query"?: TtscLintRuleSetting;
 
   /**
-   * Reject manual `cleanup()` calls.
+   * Reject manual `cleanup()` calls and hooks that take it, as in
+   * `afterEach(cleanup)`.
    *
    * Framework wrappers (`@testing-library/react`, ...) register automatic
    * cleanup, so explicit calls duplicate the unmount and can race against the
@@ -145,7 +147,8 @@ export interface ITtscLintTestingLibraryRules {
 
   /**
    * Reject direct DOM node traversal from query results (`.parentElement`,
-   * `.firstChild`, `.children`, ...).
+   * `.firstChild`, `.children`, ...) and calls of their `click()`, `select()`
+   * and `submit()`.
    *
    * Traversal couples the test to incidental markup; another semantic query
    * names what the assertion actually cares about.
@@ -155,15 +158,17 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/no-node-access"?: TtscLintRuleSetting;
 
   /**
-   * Reject arguments containing await or recognized async Testing Library calls
-   * passed to `fireEvent`; arbitrary Promise types are not resolved.
+   * Reject a Promise passed to `fireEvent` as the element: `new Promise(...)`,
+   * a call of `Promise.*`, or an async query, utility or user event without an
+   * `await`, also through a variable. Types are not resolved.
    *
    * @reference https://github.com/testing-library/eslint-plugin-testing-library/blob/main/docs/rules/no-promise-in-fire-event.md
    */
   "testing-library/no-promise-in-fire-event"?: TtscLintRuleSetting;
 
   /**
-   * Reject `render(...)` inside lifecycle hooks (`beforeEach`, etc.).
+   * Reject `render(...)` inside `beforeEach`, `beforeAll`, `afterEach`, and
+   * `afterAll`.
    *
    * Each test should render its component directly so the arrange step is
    * visible in-place and auto-cleanup runs between cases without sharing
@@ -185,18 +190,21 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/no-test-id-queries"?: TtscLintRuleSetting;
 
   /**
-   * Reject unnecessary `act(...)` wrappers around Testing Library helpers.
+   * Reject unnecessary `act(...)` wrappers around Testing Library helpers,
+   * queries and async utilities, and around an empty callback.
    *
-   * `render`, `fireEvent`, and `userEvent` already wrap their work in `act`, so
-   * the extra wrapper is dead code that obscures the real state change.
+   * The library already wraps its work in `act`, so the extra wrapper is dead
+   * code that obscures the real state change. A callback that also runs other
+   * code is reported too.
    *
    * @reference https://github.com/testing-library/eslint-plugin-testing-library/blob/main/docs/rules/no-unnecessary-act.md
    */
   "testing-library/no-unnecessary-act"?: TtscLintRuleSetting;
 
   /**
-   * Reject multiple assertions inside one `waitFor` callback — split into
-   * separate `waitFor`s so each retry boundary is narrow.
+   * Reject a further assertion on the same value inside one `waitFor` callback.
+   * Its failure shows only after the timeout, so assert it behind the
+   * `waitFor`. Assertions on different values are allowed.
    *
    * @reference https://github.com/testing-library/eslint-plugin-testing-library/blob/main/docs/rules/no-wait-for-multiple-assertions.md
    */
@@ -224,9 +232,9 @@ export interface ITtscLintTestingLibraryRules {
   /**
    * Require explicit assertions on the result of standalone queries.
    *
-   * A bare `screen.getByRole(...)` looks like an assertion but only checks
-   * presence (and only for `getBy*`); adding `expect(...)` makes the intent and
-   * the matched property obvious.
+   * Checks the `getBy*` and `findBy*` queries that stand as a statement. A bare
+   * `screen.getByRole(...)` only checks presence; adding `expect(...)` makes
+   * the intent and the matched property obvious.
    *
    * @reference https://github.com/testing-library/eslint-plugin-testing-library/blob/main/docs/rules/prefer-explicit-assert.md
    */
@@ -244,10 +252,11 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/prefer-find-by"?: TtscLintRuleSetting;
 
   /**
-   * Avoid redundant `toBeInTheDocument()` around `getBy*` queries.
+   * Avoid redundant `toBeInTheDocument()` and other presence matchers around
+   * `getBy*` and `findBy*` queries.
    *
-   * `getBy*` already throws when nothing is found, so the extra matcher only
-   * restates what the query promises and adds noise to the failure trace.
+   * Both already fail when nothing is found, so the extra matcher only restates
+   * what the query promises and adds noise to the failure trace.
    *
    * @reference https://github.com/testing-library/eslint-plugin-testing-library/blob/main/docs/rules/prefer-implicit-assert.md
    */
@@ -264,7 +273,8 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/prefer-presence-queries"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `queryBy*` inside disappearance waits.
+   * Prefer `queryBy*` inside disappearance waits: an absence assertion in
+   * `waitFor`, or the element of `waitForElementToBeRemoved`.
    *
    * `waitFor` retries the callback against the disappearing element, but
    * `getBy*` throws on the very state being waited for, which produces a noisy
@@ -297,7 +307,9 @@ export interface ITtscLintTestingLibraryRules {
   "testing-library/prefer-screen-queries"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `userEvent` over `fireEvent`.
+   * Prefer `userEvent` over `fireEvent` for the events that `userEvent` can
+   * send, such as `click`, `change` and `keyDown`. An event without a
+   * counterpart, such as `scroll`, is not reported.
    *
    * `userEvent` simulates the full sequence of DOM events a real user triggers
    * (focus, keydown, input, change, ...) while `fireEvent` dispatches a single
