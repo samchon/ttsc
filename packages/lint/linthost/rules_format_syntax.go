@@ -66,6 +66,8 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
     before(c.WhenFalse, " ")
   case shimast.KindForStatement, shimast.KindForOfStatement, shimast.KindForInStatement, shimast.KindIfStatement,
     shimast.KindWhileStatement, shimast.KindDoStatement, shimast.KindWithStatement:
+    body, other := controlledBodies(node)
+    // The keyword is the one in front of the parenthesis.
     start := shimscanner.SkipTrivia(src, node.Pos())
     keyword := "for"
     switch node.Kind {
@@ -76,17 +78,17 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
     case shimast.KindWithStatement:
       keyword = "with"
     case shimast.KindDoStatement:
-      keyword = "" // The body follows it at once.
+      start = shimscanner.SkipTrivia(src, body.End())
+      keyword = "while"
     case shimast.KindForStatement:
       loop := node.AsForStatement()
       separator(loop.Condition, ';')
       separator(loop.Incrementor, ';')
     }
     end := start + len(keyword)
-    if keyword != "" && end < len(src) && src[start:end] == keyword {
+    if end < len(src) && src[start:end] == keyword {
       gap(end, shimscanner.SkipTrivia(src, end), " ")
     }
-    body, other := controlledBodies(node)
     for _, statement := range []*shimast.Node{body, other} {
       if statement != nil && statement.Kind != shimast.KindEmptyStatement {
         before(statement, " ")

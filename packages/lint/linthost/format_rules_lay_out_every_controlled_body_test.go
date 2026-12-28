@@ -33,6 +33,11 @@ func TestFormatRulesLayOutEveryControlledBody(t *testing.T) {
   })
   assertFormatRuleCases(t, "format/whitespace", []formatRuleCase{
     {name: "blanks behind do", src: "do  run();\nwhile (ready);\n", want: "do run();\nwhile (ready);\n"},
+    {
+      name: "while behind do",
+      src:  "do {\n  run();\n} while(ready);\ndo run();\nwhile  (ready);\ndo run();\nwhile /* c */(ready);\n",
+      want: "do {\n  run();\n} while (ready);\ndo run();\nwhile (ready);\ndo run();\nwhile /* c */(ready);\n",
+    },
     {name: "blanks behind with", src: "with  (scope)  run();\n", want: "with (scope) run();\n"},
     {name: "blanks behind else", src: "if (a) run();\nelse  run();\n", want: "if (a) run();\nelse run();\n"},
     {name: "blanks in else if", src: "if (a) run();\nelse  if (b) run();\n", want: "if (a) run();\nelse if (b) run();\n"},

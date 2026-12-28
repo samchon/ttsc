@@ -393,6 +393,7 @@
     "failures": [
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/block_below_do (",
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/block_below_with (",
+      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/while_behind_do (",
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/blanks_behind_else (",
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_do (",
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_with ("

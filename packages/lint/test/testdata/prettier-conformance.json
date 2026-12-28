@@ -29,7 +29,7 @@
   {
     "rule": "format/whitespace",
     "name": "bodies-behind-keywords",
-    "source": "do  run();\nwhile (ready);\nwith(scope)  run();\nif (ready) run();\nelse  stop();\n",
+    "source": "do  run();\nwhile(ready);\nwith(scope)  run();\nif (ready) run();\nelse  stop();\n",
     "expected": "do run();\nwhile (ready);\nwith (scope) run();\nif (ready) run();\nelse stop();\n"
   },
   {
