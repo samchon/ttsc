@@ -142,8 +142,11 @@ async function recover(
       `${platform}: a config written unheard kept the old execution`,
     );
 
+    // One line for step 2, two for the two rounds of step 3, one for step 4 and
+    // one for step 5. `close` ends the watch twice, and an equal loss is told
+    // only once until a refresh begins (samchon/ttsc#3803).
     const ended = `[ttsc] watch error on ${location}: ended\n`;
-    assert.deepEqual(watch.errors.splice(0), Array(8).fill(ended));
+    assert.deepEqual(watch.errors.splice(0), Array(5).fill(ended));
   } finally {
     await watch.stop();
   }
