@@ -10,8 +10,8 @@ import {
 } from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { TrustedPreloadGraph } from "../../../internal/TrustedPreloadGraph";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 
 /**
  * What this runtime's module loader does on its own.

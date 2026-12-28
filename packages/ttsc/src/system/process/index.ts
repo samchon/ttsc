@@ -2,12 +2,12 @@
  * Starting, watching and ending processes, for ttsc and the packages around it
  * (`ttsc/internal/process`).
  */
-export * from "../../internal/HeldTerminationSignals";
-export * from "../../internal/ProcessIdentity";
-export * from "../../internal/probeLocalProcess";
-export * from "../../launcher/internal/runtime/ProcessTree";
 export * from "./CallbackScope";
+export * from "./HeldTerminationSignals";
 export * from "./LineHost";
 export * from "./LineRequests";
+export * from "./ProcessIdentity";
+export * from "./ProcessTree";
 export * from "./StartedChild";
+export * from "./probeLocalProcess";
 export * from "./runSynchronously";

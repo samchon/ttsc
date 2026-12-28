@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
-import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import type { DependencyBuildLockLease } from "./DependencyBuildLockLease";
 import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";

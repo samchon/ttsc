@@ -5,8 +5,8 @@ import { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCac
 import { RuntimeEmitBundle } from "../../compiler/internal/build/RuntimeEmitBundle";
 import { runtimeBuildEnvironment } from "../../compiler/internal/build/runtimeBuildEnvironment";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
+import type { ProcessTree } from "../../system/process/ProcessTree";
 import { prepareExecution } from "./prepareExecution";
-import type { ProcessTree } from "./runtime/ProcessTree";
 import { RuntimeDependencyPrebuild } from "./runtime/RuntimeDependencyPrebuild";
 import { type RuntimeManifest } from "./runtime/RuntimeManifest";
 import { runtimeRunKey } from "./runtime/runtimeRunKey";

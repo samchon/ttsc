@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockRecord } from "../../../internal/LockRecord";
-import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { createFilesystemPathIdentityContext } from "../../../internal/pathIdentity/createFilesystemPathIdentityContext";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import { PluginBuildLockOwner } from "./PluginBuildLockOwner";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 

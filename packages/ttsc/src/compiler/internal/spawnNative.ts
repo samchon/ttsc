@@ -1,8 +1,8 @@
 import type { SpawnSyncReturns } from "node:child_process";
 
 import { isSpawnSyncFdExhaustion } from "../../internal/isSpawnSyncFdExhaustion";
+import { HostProcessStart } from "../../system/process/HostProcessStart";
 import { runSynchronously } from "../../system/process/runSynchronously";
-import { HostProcessStart } from "./HostProcessStart";
 import { captureProcessOutput } from "./captureProcessOutput";
 import { ensureExecutable } from "./ensureExecutable";
 

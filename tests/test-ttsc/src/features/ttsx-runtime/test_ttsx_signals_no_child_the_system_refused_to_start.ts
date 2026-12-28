@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { LauncherSignals } from "../../../../../packages/ttsc/src/launcher/internal/LauncherSignals";
-import { ProcessTree } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessTree";
+import { ProcessTree } from "../../../../../packages/ttsc/src/system/process/ProcessTree";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { AuthoredLauncherSystem } from "../../internal/AuthoredLauncherSystem";
 import { RefusedHostProcess } from "../../internal/RefusedHostProcess";

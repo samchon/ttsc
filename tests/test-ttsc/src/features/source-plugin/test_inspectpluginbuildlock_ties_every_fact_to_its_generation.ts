@@ -4,12 +4,12 @@ import path from "node:path";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
 import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
-import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
 import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**

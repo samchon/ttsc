@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { spawnSyncWithLowDescriptors } from "../../../../../packages/ttsc/src/internal/spawnSyncWithLowDescriptors";
 import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
 import { spawnGoTool } from "../../../../../packages/ttsc/src/plugin/internal/source/spawnGoTool";
+import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/system/process/HeldTerminationSignals";
 import { runSynchronously } from "../../../../../packages/ttsc/src/system/process/runSynchronously";
 import { TestProject } from "../../../../utils/src/TestProject";
 

@@ -4,8 +4,8 @@ import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
-import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
 import type { PluginBuildLockObservation } from "./PluginBuildLockObservation";
 import { PluginBuildLockOwner } from "./PluginBuildLockOwner";

@@ -8,8 +8,8 @@ import fs from "node:fs";
 import { Worker, type WorkerOptions } from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 
 /**
  * Refresh the record of one synchronous task independently of the blocked

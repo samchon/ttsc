@@ -4,12 +4,12 @@ import { ResidentCheckProcessPool } from "../../../compiler/internal/ResidentChe
 import { ResidentCheckWatchSession } from "../../../compiler/internal/build/ResidentCheckWatchSession";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { TtscSingleFileEmitOptions } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 import { PendingResidentCheckWatchChanges } from "../PendingResidentCheckWatchChanges";
 import type { parseTtscBuildArgs } from "../parseTtscBuildArgs";
 import { relativeToCwd } from "../relativeToCwd";

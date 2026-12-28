@@ -1,12 +1,12 @@
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 
-import { HostProcessStart } from "../../compiler/internal/HostProcessStart";
 import { CommandDeadlineError } from "../../internal/CommandDeadlineError";
 import { E2ETrace } from "../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../internal/OwnedSynchronousProcess";
 import { isSpawnSyncFdExhaustion } from "../../internal/isSpawnSyncFdExhaustion";
 import { spawnSyncWithLowDescriptors } from "../../internal/spawnSyncWithLowDescriptors";
+import { HeldTerminationSignals } from "./HeldTerminationSignals";
+import { HostProcessStart } from "./HostProcessStart";
 
 /**
  * Run a command and block this thread until it has ended.

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { Socket } from "node:net";
 import path from "node:path";
-import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
+import { HeldTerminationSignals } from "ttsc/internal/process";
 
 import { TtscGraphLauncherArguments } from "./TtscGraphLauncherArguments";
 import { TtscGraphViewSnapshot } from "./TtscGraphViewSnapshot";

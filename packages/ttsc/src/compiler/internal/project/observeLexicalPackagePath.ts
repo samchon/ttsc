@@ -4,7 +4,7 @@ import {
   receiveMessageOnPort,
 } from "node:worker_threads";
 
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 import { LexicalResolverThread } from "./LexicalResolverThread";
 
 /**

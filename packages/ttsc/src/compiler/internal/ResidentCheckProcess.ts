@@ -2,7 +2,7 @@ import path from "node:path";
 import type { Worker } from "node:worker_threads";
 
 import { startResidentWorker } from "../../internal/startResidentWorker";
-import { HostProcessStart } from "./HostProcessStart";
+import { HostProcessStart } from "../../system/process/HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
 import type { ResidentCheckRequest } from "./ResidentCheckRequest";

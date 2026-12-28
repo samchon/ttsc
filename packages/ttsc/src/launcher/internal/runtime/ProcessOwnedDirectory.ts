@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockRecord } from "../../../internal/LockRecord";
-import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { RenewedClaim } from "../../../internal/RenewedClaim";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**

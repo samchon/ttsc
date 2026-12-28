@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
-import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 

@@ -7,7 +7,7 @@ import {
   type ITtscCapabilityPluginResolution,
 } from "ttsc";
 import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
-import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
+import { HeldTerminationSignals } from "ttsc/internal/process";
 import { nativeRealpath } from "ttsc/path-identity";
 
 import { GraphHost } from "../internal/GraphHost";

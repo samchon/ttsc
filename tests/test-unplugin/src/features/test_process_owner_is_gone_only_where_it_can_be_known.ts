@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { ProcessIdentity } from "../../../../packages/ttsc/src/internal/ProcessIdentity";
+import { ProcessIdentity } from "../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { ProcessOwner } from "../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../utils/src/TestProject";
 

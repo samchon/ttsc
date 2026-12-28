@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { ProcessIdentity } from "ttsc/internal/process-identity";
+import { ProcessIdentity } from "ttsc/internal/process";
 
 /**
  * The process that owns a lock, a partial write, a use marker or a probe

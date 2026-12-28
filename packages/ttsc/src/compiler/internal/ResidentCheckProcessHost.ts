@@ -2,13 +2,13 @@ import path from "node:path";
 import { type MessagePort, parentPort } from "node:worker_threads";
 
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HostProcessStart } from "../../system/process/HostProcessStart";
 import { LineHost } from "../../system/process/LineHost";
 import { LineRequests } from "../../system/process/LineRequests";
+import type { StartHostProcess } from "../../system/process/StartHostProcess";
 import { StartedChild } from "../../system/process/StartedChild";
-import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
-import type { StartHostProcess } from "./StartHostProcess";
 import { parseHostWitnesses } from "./parseHostWitnesses";
 import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 

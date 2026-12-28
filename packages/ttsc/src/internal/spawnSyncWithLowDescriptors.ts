@@ -1,8 +1,8 @@
 import { type SpawnSyncOptions, spawnSync } from "node:child_process";
 import fs from "node:fs";
 
+import { HeldTerminationSignals } from "../system/process/HeldTerminationSignals";
 import { E2ETrace } from "./E2ETrace";
-import { HeldTerminationSignals } from "./HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
 import type { SpawnSyncOutputFiles } from "./SpawnSyncOutputFiles";
 

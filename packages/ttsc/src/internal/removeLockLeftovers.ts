@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { ProcessIdentity } from "./ProcessIdentity";
+import { ProcessIdentity } from "../system/process/ProcessIdentity";
 
 /**
  * Remove what killed processes left half done in a lock's directory, in its

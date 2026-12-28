@@ -1,4 +1,4 @@
-import { HeldTerminationSignals } from "./HeldTerminationSignals";
+import { HeldTerminationSignals } from "../system/process/HeldTerminationSignals";
 
 /**
  * The pauses of one wait for a directory lock, which grow from one millisecond

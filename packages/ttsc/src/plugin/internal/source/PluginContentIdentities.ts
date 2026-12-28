@@ -4,9 +4,9 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 import { PluginCacheRecord } from "../PluginCacheRecord";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";

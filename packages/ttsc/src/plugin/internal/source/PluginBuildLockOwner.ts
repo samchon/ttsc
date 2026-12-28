@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { ProcessIdentity } from "../../../internal/ProcessIdentity";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 
 /**

@@ -4,8 +4,8 @@ import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { LockHolder } from "../../../internal/LockHolder";
-import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import type { PluginBuildLockLease } from "./PluginBuildLockLease";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 

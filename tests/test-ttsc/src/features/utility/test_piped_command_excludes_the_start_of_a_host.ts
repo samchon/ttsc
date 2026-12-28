@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { HostProcessStart } from "../../../../../packages/ttsc/src/compiler/internal/HostProcessStart";
 import { spawnNative } from "../../../../../packages/ttsc/src/compiler/internal/spawnNative";
+import { HostProcessStart } from "../../../../../packages/ttsc/src/system/process/HostProcessStart";
 import { runSynchronously } from "../../../../../packages/ttsc/src/system/process/runSynchronously";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";

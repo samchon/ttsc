@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import vm from "node:vm";
 import type { WorkerOptions } from "node:worker_threads";
 
-import { ProcessTree } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessTree";
+import { ProcessTree } from "../../../../../packages/ttsc/src/system/process/ProcessTree";
 
 /**
  * Verifies a background worker is started, stopped and ended with its owner by

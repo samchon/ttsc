@@ -4,10 +4,10 @@ import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
-import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { createLockPause } from "../../../internal/createLockPause";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 

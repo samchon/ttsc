@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 
 import { CallbackScope } from "../../system/process/CallbackScope";
+import type { StartHostProcess } from "../../system/process/StartHostProcess";
 import { StartedChild } from "../../system/process/StartedChild";
-import type { StartHostProcess } from "./StartHostProcess";
 import { StreamSequenceSearch } from "./StreamSequenceSearch";
 import { ensureExecutable } from "./ensureExecutable";
 

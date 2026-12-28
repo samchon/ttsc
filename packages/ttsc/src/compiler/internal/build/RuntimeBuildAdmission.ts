@@ -2,13 +2,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { createLockPause } from "../../../internal/createLockPause";
 import { DependencyBuildLockProtocol } from "../../../launcher/internal/runtime/DependencyBuildLockProtocol";
 import { acquireDependencyBuildLock } from "../../../launcher/internal/runtime/acquireDependencyBuildLock";
 import { inspectDependencyBuildLock } from "../../../launcher/internal/runtime/inspectDependencyBuildLock";
 import { reclaimDependencyBuildLock } from "../../../launcher/internal/runtime/reclaimDependencyBuildLock";
 import { releaseDependencyBuildLock } from "../../../launcher/internal/runtime/releaseDependencyBuildLock";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 
 /**
  * One producer at a time for each runtime build request in a store.

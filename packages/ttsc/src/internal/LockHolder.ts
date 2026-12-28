@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
-import { ProcessIdentity } from "./ProcessIdentity";
+import { ProcessIdentity } from "../system/process/ProcessIdentity";
 
 /**
  * How the holder of a fenced directory lock shows that it still lives, and how

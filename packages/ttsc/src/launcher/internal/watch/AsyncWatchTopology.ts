@@ -1,6 +1,5 @@
 import path from "node:path";
 
-import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { afterDelay } from "../../../internal/afterDelay";
@@ -10,6 +9,7 @@ import type { PluginContentIdentities } from "../../../plugin/internal/source/Pl
 import type { ITtscCompilerDiagnostic } from "../../../structures/ITtscCompilerDiagnostic";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
+import { HostProcessStart } from "../../../system/process/HostProcessStart";
 import type { WatchInputChange } from "./WatchInputChange";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";

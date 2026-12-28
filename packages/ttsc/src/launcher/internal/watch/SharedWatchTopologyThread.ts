@@ -6,8 +6,8 @@ import {
   type Worker,
 } from "node:worker_threads";
 
-import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { startResidentWorker } from "../../../internal/startResidentWorker";
+import { HostProcessStart } from "../../../system/process/HostProcessStart";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 import { visitWatchGroup } from "./visitWatchGroup";
 

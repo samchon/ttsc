@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
-import { HeldTerminationSignals } from "../../internal/HeldTerminationSignals";
-import type { ProcessTree } from "./runtime/ProcessTree";
+import { HeldTerminationSignals } from "../../system/process/HeldTerminationSignals";
+import type { ProcessTree } from "../../system/process/ProcessTree";
 
 /**
  * Everything the ttsx launcher asks of the operating system while it runs a

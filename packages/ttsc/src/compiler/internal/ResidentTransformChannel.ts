@@ -6,9 +6,9 @@ import {
 
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
+import type { StartHostProcess } from "../../system/process/StartHostProcess";
 import type { ResidentTransformServeHost } from "./ResidentTransformServeHost";
 import { ResidentTransformServeHosts } from "./ResidentTransformServeHosts";
-import type { StartHostProcess } from "./StartHostProcess";
 
 /**
  * The synchronous line from a transform worker to the resident hosts of the

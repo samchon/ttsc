@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread } from "node:worker_threads";
 
-import { ProcessIdentity } from "./ProcessIdentity";
+import { ProcessIdentity } from "../system/process/ProcessIdentity";
 import { RenewedClaim } from "./RenewedClaim";
 import { createCanonicalTempDirectory } from "./createCanonicalTempDirectory";
 

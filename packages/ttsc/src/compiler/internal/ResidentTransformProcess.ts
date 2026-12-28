@@ -1,13 +1,13 @@
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HostProcessStart } from "../../system/process/HostProcessStart";
 import { LineHost } from "../../system/process/LineHost";
 import { LineRequests } from "../../system/process/LineRequests";
+import type { StartHostProcess } from "../../system/process/StartHostProcess";
 import { StartedChild } from "../../system/process/StartedChild";
-import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentReplyKind } from "./ResidentReplyKind";
 import type { ResidentTransformProcessOptions } from "./ResidentTransformProcessOptions";
 import { ResidentTransformReply } from "./ResidentTransformReply";
 import type { ResidentTransformRequestOptions } from "./ResidentTransformRequestOptions";
-import type { StartHostProcess } from "./StartHostProcess";
 
 /**
  * Async client for the long-lived `utility-host serve` process.

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "./HeldTerminationSignals";
+import { HeldTerminationSignals } from "../system/process/HeldTerminationSignals";
 
 /**
  * The records a lock generation, an observer or a reader keeps in its

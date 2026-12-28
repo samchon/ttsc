@@ -4,8 +4,8 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { ProcessTree } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessTree";
 import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeDependencyPrebuild";
+import type { ProcessTree } from "../../../../../packages/ttsc/src/system/process/ProcessTree";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**

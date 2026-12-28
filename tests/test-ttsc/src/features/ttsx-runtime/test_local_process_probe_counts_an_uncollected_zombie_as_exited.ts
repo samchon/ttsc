@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import os from "node:os";
 
-import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
-import { probeLocalProcess } from "../../../../../packages/ttsc/src/internal/probeLocalProcess";
 import { PluginBuildLockOwner } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockOwner";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
+import { probeLocalProcess } from "../../../../../packages/ttsc/src/system/process/probeLocalProcess";
 
 /**
  * Verifies which owner of a lock, run or reader token counts as ended, for

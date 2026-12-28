@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
 import { createLockPause } from "../../../internal/createLockPause";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
 
 /**
