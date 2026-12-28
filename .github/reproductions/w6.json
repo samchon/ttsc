@@ -457,5 +457,13 @@
     ],
     "revert": ["packages/playground/src/react/createCompilerClient.ts"],
     "failures": ["a Worker that never answers must fail its connection"]
+  },
+  {
+    "issue": 4050,
+    "tests": [
+      "packages/ttsc/internal/graph/a_class_behind_a_pattern_is_named_after_the_first_name_of_the_pattern_test.go"
+    ],
+    "with": ["packages/ttsc/internal/graph/source_fixture_test.go"],
+    "failures": ["got [\"__class.box\"]", "got [\"__class.make\"]"]
   }
 ]
