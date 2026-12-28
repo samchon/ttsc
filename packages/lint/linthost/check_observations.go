@@ -12,6 +12,7 @@ import (
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
@@ -297,6 +298,8 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
     inputs = append(inputs, name)
   }
   sort.Strings(inputs)
+  // The launcher compares these with the answers of Node's own lookup.
+  physicals = recordedRealpaths(physicals, configevaluations.PhysicalPathWitness)
   var graph *lintCheckGraph
   var workspaceConfigs []string
   var workspaceOwner string

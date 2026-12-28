@@ -24,6 +24,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
@@ -2909,6 +2910,8 @@ func (e *configEvaluations) writeDisk(location, key string, cached cachedConfigE
   if dir == "" {
     return false
   }
+  // The descriptor reads this record too and compares it with Node's names.
+  cached.Dependencies = recordedDependencies(cached.Dependencies, configevaluations.PhysicalPathWitness)
   body, err := json.Marshal(cached)
   if err != nil {
     return false
@@ -3117,6 +3120,10 @@ func runConfigLoaderCommand(
   }, nil
 }
 
+// normalizeConfigDependencyFingerprints accepts the inputs an evaluation or a
+// stored record names, each once and in the order of their paths. Their
+// physical paths get the names that the host's own lookups give. It refuses the
+// whole list when one input is malformed or contradicts another.
 func normalizeConfigDependencyFingerprints(
   input []configDependencyFingerprint,
 ) ([]configDependencyFingerprint, bool) {
@@ -3167,6 +3174,9 @@ func normalizeConfigDependencyFingerprints(
     }
     seen[key] = fingerprint
     normalized = append(normalized, fingerprint)
+  }
+  for index := range normalized {
+    normalized[index].Realpath = hostRealpath(normalized[index].Path, normalized[index].Realpath, configDependencyRealpath, configevaluations.PhysicalPathWitness)
   }
   sort.Slice(normalized, func(left, right int) bool {
     return normalized[left].Path < normalized[right].Path
@@ -3861,10 +3871,9 @@ func linkNodeModules(goos, nodeModules, link string, symlink, junction func(stri
     return nil
   }
   // Windows: a true symbolic link needs SeCreateSymbolicLinkPrivilege
-  // (admin or Developer Mode). The JS side uses fs.symlink with the
-  // `"junction"` type to dodge that restriction; here we shell out to
-  // `mklink /J` to create an equivalent directory junction. Junctions
-  // only work for absolute directory targets, which matches the input.
+  // (admin or Developer Mode). A directory junction needs no privilege and
+  // takes an absolute target, as this one is. The JS side makes the same link
+  // with the `"junction"` type of fs.symlink.
   if goos == "windows" {
     jerr := junction(link, nodeModules)
     if jerr == nil {

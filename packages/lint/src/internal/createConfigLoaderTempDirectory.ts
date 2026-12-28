@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
+import { nativeRealpath } from "ttsc/path-identity";
 
 import { findNearestNodeModules } from "./findNearestNodeModules";
 
@@ -294,7 +295,8 @@ export namespace createConfigLoaderTempDirectory {
 
 const NATIVE: createConfigLoaderTempDirectory.IVolume = {
   path,
-  realpath: (location) => fs.realpathSync.native(location),
+  // TypeScript-Go opens no network path, so a mapped drive keeps its name.
+  realpath: (location) => nativeRealpath(location),
   isDirectory: (location) => fs.lstatSync(location).isDirectory(),
   leadsToDirectory: findNearestNodeModules.leadsToDirectory,
   create: (location, mode) => {
