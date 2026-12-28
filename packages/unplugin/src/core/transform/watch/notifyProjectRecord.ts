@@ -13,9 +13,11 @@ import { restoredModules } from "../../bridge/restoredModules";
 import { warnUnwritableProjectRecord } from "../../bridge/warnUnwritableProjectRecord";
 import { writeProjectRecordFile } from "../../bridge/writeProjectRecordFile";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { resultFilesystem } from "../cache/resultFilesystem";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { envelopeGraphIndexes } from "../envelope/envelopeGraphIndexes";
 import { TtscProjectRecordUnwritableError } from "../errors/TtscProjectRecordUnwritableError";
+import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
@@ -174,12 +176,10 @@ export function notifyProjectRecord(
   // A fresh-only result has no complete dependency closure to persist. A
   // current read cannot manufacture the evaluation-time facts it lacks.
   if (cached.freshDeliveryOnly === true) return false;
+  const filesystem = resultFilesystem(cached.result);
   let handed = HANDED.get(cached);
   if (handed === undefined) {
-    const identities = createHostPathIdentityContext();
-    const evidenced = inputs().map((input) =>
-      readUnrecordedState(input, identities),
-    );
+    const evidenced = inputs().map(unrecordedStateReader(filesystem));
     // Stable snapshots let the bridge skip repeat registrations. A new routing
     // input below replaces the snapshot so its watcher index is refreshed.
     const routed = new Map<string, TtscWatchInput>();
@@ -195,7 +195,9 @@ export function notifyProjectRecord(
     HANDED.set(cached, handed);
   }
   const { evidenced, routed } = handed;
-  if (observeRouting(handed, cached.deliveryEpoch, additionalInputs))
+  if (
+    observeRouting(handed, cached.deliveryEpoch, additionalInputs, filesystem)
+  )
     refreshRouting(cached, handed);
   const matchers =
     matcher === undefined
@@ -374,8 +376,9 @@ function watchingSnapshot(
  * outlives the state it was handed over with, and holding that state would
  * report the same edit at every later event. So the first delivery of a new
  * pass replaces every state that moved, its own configs from the routing it
- * used and the others from the disk. The record's bytes change with it, which
- * is the signal for a module the host kept from the earlier state.
+ * used and the others from the generation's view of the disk. The record's
+ * bytes change with it, which is the signal for a module the host kept from the
+ * earlier state.
  *
  * Inside a pass the first observation stays, because modules were routed by it.
  * A host without passes has no such window, and the later observation wins.
@@ -388,6 +391,7 @@ function observeRouting(
   },
   epoch: number | undefined,
   inputs: readonly TtscWatchInput[],
+  filesystem: TtscTransformFilesystemOperations,
 ): boolean {
   const opened = epoch !== handed.epoch;
   handed.epoch = epoch;
@@ -397,13 +401,13 @@ function observeRouting(
     for (const file of handed.routed.keys())
       if (!supplied.has(file)) current.push({ file });
   }
-  const identities = createHostPathIdentityContext();
+  const read = unrecordedStateReader(filesystem);
   let moved = false;
   for (const input of current) {
     const held = handed.routed.get(input.file);
     if (held !== undefined && held.evidence === input.evidence) continue;
     if (held !== undefined && !opened && epoch !== undefined) continue;
-    const observed = readUnrecordedState(input, identities);
+    const observed = read(input);
     if (
       held !== undefined &&
       JSON.stringify(held.evidence) === JSON.stringify(observed.evidence)
@@ -500,31 +504,37 @@ function recordOf(
 }
 
 /**
- * An input as the record can hold it: with the state the generation recorded,
- * or, for one it recorded none for, the host bytes' state read now, one read
- * per input, since a failed compile's recovery inputs are every file of the
- * walk.
+ * Give each input the form the record can hold: with the state the generation
+ * recorded, or, for one it recorded none for, the host bytes' state read now,
+ * one read per input, since a failed compile's recovery inputs are every file
+ * of the walk.
+ *
+ * The state is read through the generation's own view. One from another view
+ * would let the record stand for bytes that no compile saw (samchon/ttsc#3941).
  */
-function readUnrecordedState(
-  input: TtscWatchInput,
-  identities: ReturnType<typeof createHostPathIdentityContext>,
-): TtscWatchInput {
-  if (
-    input.evidence?.state !== undefined ||
-    input.evidence?.workspace !== undefined ||
-    RECOVERY_TREE_DIGEST.has(input)
-  )
-    return input;
-  const hash = hostInputStateHash(input.file) ?? MISSING_INPUT_STATE;
-  const missing = hash === MISSING_INPUT_STATE;
-  return {
-    evidence: {
-      identity:
-        input.evidence?.identity ?? pathIdentityKey(input.file, identities),
-      missing,
-      state: { codec: "host", hash },
-      ...(missing ? { unavailable: "missing" as const } : {}),
-    },
-    file: input.file,
+function unrecordedStateReader(
+  filesystem: TtscTransformFilesystemOperations,
+): (input: TtscWatchInput) => TtscWatchInput {
+  const identities = createHostPathIdentityContext(filesystem);
+  return (input) => {
+    if (
+      input.evidence?.state !== undefined ||
+      input.evidence?.workspace !== undefined ||
+      RECOVERY_TREE_DIGEST.has(input)
+    )
+      return input;
+    const hash =
+      hostInputStateHash(input.file, filesystem) ?? MISSING_INPUT_STATE;
+    const missing = hash === MISSING_INPUT_STATE;
+    return {
+      evidence: {
+        identity:
+          input.evidence?.identity ?? pathIdentityKey(input.file, identities),
+        missing,
+        state: { codec: "host", hash },
+        ...(missing ? { unavailable: "missing" as const } : {}),
+      },
+      file: input.file,
+    };
   };
 }
