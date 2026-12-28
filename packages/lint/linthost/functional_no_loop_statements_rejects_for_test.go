@@ -5,9 +5,9 @@ import "testing"
 // TestFunctionalNoLoopStatementsRejectsFor verifies functional/no-loop-statements rejects loops.
 //
 // The policy expects collection transforms or recursion instead of imperative
-// loops, and a for statement is the representative AST-local branch.
+// loops. A `for...of` statement stands for them here.
 //
-// 1. Parse a for loop.
+// 1. Parse a `for...of` loop.
 // 2. Enable only functional/no-loop-statements.
 // 3. Assert the loop reports and offers no autofix.
 //
