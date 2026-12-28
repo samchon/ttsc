@@ -1,24 +1,19 @@
-import type { ChildProcess } from "node:child_process";
+import { residentTransformChild } from "./residentTransformChild";
 
 /**
- * Subscribe to this fixture client's actual child before requests can retire
+ * Take hold of this fixture client's actual child before requests can retire
  * it.
  *
- * The test-only structural read names the child already created by the owning
- * constructor. It is used solely for resource ownership, not reply/queue
+ * The child is used solely for resource ownership, not reply/queue
  * expectations; no production API or foreign method is replaced. dispose is a
- * termination attempt, so only the actual close event completes this receipt. A
- * timeout remains a cleanup failure, never successful retirement.
+ * termination attempt, so only the actual end of the child with its pipes
+ * completes this receipt. A timeout remains a cleanup failure, never successful
+ * retirement.
  */
 export function observeResidentTransformClose(client: {
   dispose(): void;
 }): () => Promise<void> {
-  const child = (client as unknown as { readonly child: ChildProcess }).child;
-  let closedListener!: () => void;
-  const closed = new Promise<void>((resolve) => {
-    closedListener = () => resolve();
-    child.once("close", closedListener);
-  });
+  const { ended } = residentTransformChild(client);
   return async () => {
     const failures: unknown[] = [];
     try {
@@ -29,7 +24,7 @@ export function observeResidentTransformClose(client: {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        closed,
+        ended,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(
             () =>
@@ -44,7 +39,6 @@ export function observeResidentTransformClose(client: {
       failures.push(error);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
-      child.removeListener("close", closedListener);
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1)
