@@ -28,20 +28,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
  */
 export async function test_host_input_tracker_rechecks_native_unicode_alias_events(): Promise<void> {
   const failures: Error[] = [];
-  for (const [name, event, uncertain] of [
-    ["ordinary.config", "unrelated.config", true],
-    ["\u00e9.config", "e\u0301.config", true],
-    ["\u212a.config", "K.config", true],
-    ["\u00e9.config", "unrelated.config", true],
+  for (const [name, event] of [
+    ["ordinary.config", "unrelated.config"],
+    ["\u00e9.config", "e\u0301.config"],
+    ["\u212a.config", "K.config"],
+    ["\u00e9.config", "unrelated.config"],
     ...(process.platform === "win32"
       ? ([
-          ["LongConfig.config", "LONGCO~1.CON", true],
-          ["LONGCO~1.CON", "LongConfig.config", true],
+          ["LongConfig.config", "LONGCO~1.CON"],
+          ["LONGCO~1.CON", "LongConfig.config"],
         ] as const)
       : []),
   ] as const) {
     try {
-      await assertTrackerAuthority(name, event, uncertain);
+      await assertTrackerAuthority(name, event);
     } catch (cause) {
       failures.push(new Error(`${name} -> ${event}`, { cause }));
     }
@@ -54,7 +54,6 @@ export async function test_host_input_tracker_rechecks_native_unicode_alias_even
 async function assertTrackerAuthority(
   name: string,
   event: string,
-  uncertain: boolean,
 ): Promise<void> {
   const directory = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-unicode-tracker-"),
@@ -101,7 +100,7 @@ async function assertTrackerAuthority(
     listener("rename", event);
     assert.equal(
       tracker.unverified,
-      uncertain && !resolvedAlias ? true : undefined,
+      resolvedAlias ? undefined : true,
       "only justified native identity may retain notification authority",
     );
     assert.equal(
