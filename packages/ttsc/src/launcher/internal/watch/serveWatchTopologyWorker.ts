@@ -158,7 +158,7 @@ async function execute(
       );
       break;
     case "setDescriptorInputs":
-      topology.setDescriptorInputs(request.inputs);
+      topology.setDescriptorInputs(request.inputs, request.since);
       break;
     case "setProjectInputs":
       topology.setProjectInputs(request.inputs);

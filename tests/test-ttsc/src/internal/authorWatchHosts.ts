@@ -88,7 +88,7 @@ export function authorWatchHosts() {
       plugins: function* ({ onDescriptorInputs }) {
         log.push("load");
         if (setupFailure !== undefined) {
-          if (repairs.length !== 0) yield onDescriptorInputs?.(repairs);
+          if (repairs.length !== 0) yield onDescriptorInputs?.(repairs, 0);
           throw setupFailure;
         }
         return { nativePlugins: plugins } as unknown as ReturnType<

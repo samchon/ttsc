@@ -34,10 +34,16 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * 7. Leave a folder to the topology: no watch opens, and its events report. Once
  *    it gives the folder up, a watch opens here.
  * 8. Close while an event waits: nothing is reported and no watch stays open.
+ * 9. Name a file that changed after its load began: it is reported at once, and not
+ *    again when an event with the same bytes follows. A folder and a file that
+ *    is gone are not, nor is a name that was followed before
+ *    (samchon/ttsc#3903).
+ * 10. Let every load leave a new file behind: three loads in a row report one, and
+ *     the next do not. A load that names nothing new starts the count again.
  *
- * @evidence contracts/testing.md#behavioral-verification The production owner compares real files. Only the events and refusals of the backend are authored.
- * @evidence contracts/testing.md#independent-expectations The case makes each edit itself, and the folders it wrote fix which watches are needed.
- * @evidence contracts/testing.md#distinguishing-cases An owner that looks for an equal set reports the silent edit of step 1 too early, one that reads at registration stays silent in step 2, and one that compares times alone reports the second equal write. Known and unknown names, a present and a missing folder, and a watch of its own and one of the topology stand against each other.
+ * @evidence contracts/testing.md#behavioral-verification The production owner compares real files. Only the events, the refusals of the backend and the time of a change are authored.
+ * @evidence contracts/testing.md#independent-expectations The case makes each edit itself, and the folders it wrote fix which watches are needed. It names which entries changed late.
+ * @evidence contracts/testing.md#distinguishing-cases An owner that looks for an equal set reports the silent edit of step 1 too early, one that reads at registration stays silent in step 2, and one that compares times alone reports the second equal write. Known and unknown names, a present and a missing folder, and a watch of its own and one of the topology stand against each other. An owner without a time misses step 9, and one that trusts it alone never ends step 10.
  * @evidence contracts/testing.md#execution-ownership In-process owners over a test-owned directory. No process, timer or native watch starts.
  */
 export async function test_descriptor_input_watch_reports_what_changed_and_nothing_else(): Promise<void> {
@@ -226,8 +232,46 @@ export async function test_descriptor_input_watch_reports_what_changed_and_nothi
     assert.deepEqual(await followed.reported(), []);
   });
 
+  // 9.
+  await row("saved while it was loaded", async (followed) => {
+    for (const name of ["early.json", "folder/x", "late.json"])
+      followed.write(name, "1");
+    for (const name of ["folder", "gone.json", "late.json"])
+      followed.late.add(name);
+    const names = ["early.json", "folder", "gone.json", "late.json"];
+    followed.follow(names);
+    assert.deepEqual(await followed.reported(), ["late.json"]);
+    followed.write("late.json", "1");
+    assert.deepEqual(await followed.hear("late.json"), [], "the same bytes");
+    followed.late.add("early.json");
+    followed.follow(names);
+    followed.follow(names.slice(1).concat("early.json", "new.json"));
+    assert.deepEqual(await followed.reported(), [], "a name it knew");
+    followed.write("late.json", "2");
+    assert.deepEqual(await followed.hear("late.json"), ["late.json"]);
+  });
+
+  // 10.
+  await row("a new file in every load", async (followed) => {
+    const load = async (count: number): Promise<number> => {
+      const name = `made/${count}.json`;
+      followed.write(name, `${count}`);
+      followed.late.add(name);
+      followed.follow([name]);
+      return (await followed.reported()).length;
+    };
+    const told: number[] = [];
+    for (let count = 1; count <= 5; ++count) told.push(await load(count));
+    assert.deepEqual(told, [1, 1, 1, 0, 0]);
+    followed.follow(["made/5.json"]);
+    assert.equal(await load(6), 1, "an equal set ends the row");
+  });
+
   failures.throwIfFailed("the inputs of descriptors are followed wrongly");
 }
+
+/** When every load of the case began. */
+const LOADED_AT = 5;
 
 /** One owner over a folder, whose files are named relative to it with slashes. */
 function author(root: string) {
@@ -238,12 +282,18 @@ function author(root: string) {
   const errors: unknown[] = [];
   /** The folders the topology hears itself. */
   const heard = new Set<string>();
+  /** What changed after the load that names it began. */
+  const late = new Set<string>();
   /** The folders the system refuses to watch. */
   const refused = new Set<string>();
   const { open, watches } = authorDirectoryWatches((location) => {
     if (refused.has(nameOf(location))) throw new Error("refused");
   });
   const inputs = new DescriptorInputWatch({
+    changedSince: (location, since) => {
+      assert.equal(since, LOADED_AT);
+      return fs.existsSync(location) && late.has(nameOf(location));
+    },
     hears: () => (directory) => heard.has(nameOf(directory)),
     onChange: (location) => changes.push(nameOf(location)),
     onError: (error) => errors.push(error),
@@ -265,7 +315,8 @@ function author(root: string) {
         .sort(),
     at,
     errors,
-    follow: (names: readonly string[]) => inputs.follow(names.map(at)),
+    follow: (names: readonly string[]) =>
+      inputs.follow(names.map(at), LOADED_AT),
     heard,
     /** Have the watch of the folder name an entry, and take what it reported. */
     hear: (name: string): Promise<string[]> => {
@@ -276,6 +327,7 @@ function author(root: string) {
       return reported();
     },
     inputs,
+    late,
     refused,
     reported,
     watches,

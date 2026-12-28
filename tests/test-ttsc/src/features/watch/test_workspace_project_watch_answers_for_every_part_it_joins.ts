@@ -83,7 +83,10 @@ type Lane = "one-shot" | "resident";
 /** What one check of a project reports. */
 interface Report extends Partial<TtscBuildResult> {
   delegates?: string[];
-  /** What decided its plugin descriptors; none when it ended before that. */
+  /**
+   * What decided its plugin descriptors, in a load that began at 5; none when it
+   * ended before that.
+   */
   descriptors?: string[];
   /** Files its project rules read; none when it failed before it knew them. */
   inputs?: string[];
@@ -161,7 +164,7 @@ function cycles(root: string): Rows {
           'a refresh [false,null,null,"reportFollows"]',
           "a begin",
           "a check {}",
-          'a descriptors ["plugin.cjs"]',
+          'a descriptors since 5 ["plugin.cjs"]',
           'a plugins ["plugin"]',
           'a inputs ["rules.md"]',
           "a end",
@@ -396,9 +399,13 @@ function publications(root: string): Rows {
       [
         "other files of the descriptors",
         { ...known, descriptors: ["plugin.cjs", "rules.cjs"] },
-        ['a descriptors ["plugin.cjs","rules.cjs"]'],
+        ['a descriptors since 5 ["plugin.cjs","rules.cjs"]'],
       ],
-      ["no plugin", { ...known, descriptors: [] }, ["a descriptors []"]],
+      [
+        "no plugin",
+        { ...known, descriptors: [] },
+        ["a descriptors since 5 []"],
+      ],
       [
         "other project inputs",
         { ...known, inputs: ["other.md"] },
@@ -1065,7 +1072,7 @@ function open(
     () =>
       report.descriptors === undefined
         ? undefined
-        : given.onDescriptorInputs?.(report.descriptors),
+        : given.onDescriptorInputs?.(report.descriptors, 5),
     () =>
       report.plugins === undefined
         ? undefined
@@ -1145,8 +1152,10 @@ function open(
         log.push(`${name} refresh ${JSON.stringify(given)}`);
         refuse(`${name} refresh ${args[0]}`);
       },
-      setDescriptorInputs: async (files) =>
-        void log.push(`${name} descriptors ${JSON.stringify(files)}`),
+      setDescriptorInputs: async (files, since) =>
+        void log.push(
+          `${name} descriptors since ${since} ${JSON.stringify(files)}`,
+        ),
       setExtraInputs: async (inputs, _identities, workspace, repaired) => {
         workspaces.push([workspace, repaired]);
         log.push(`${name} plugins ${JSON.stringify(inputs)}`);

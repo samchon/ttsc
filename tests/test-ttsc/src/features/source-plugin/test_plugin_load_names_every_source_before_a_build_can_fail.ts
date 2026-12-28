@@ -5,6 +5,7 @@ import path from "node:path";
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { passClock } from "../../../../utils/src/internal/passClock";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 import type { answerCommands } from "../../internal/answerCommands";
@@ -23,7 +24,8 @@ import type { answerCommands } from "../../internal/answerCommands";
  *    collect what each handoff names and what Go had done by then. Every load
  *    of the case names the descriptors' files once, before any source: an
  *    import, both descriptors and an absent file that one of them lists. A
- *    `configFile` only the native plugin reads is not among them.
+ *    `configFile` only the native plugin reads is not among them. The time told
+ *    with them precedes every evaluation (samchon/ttsc#3903).
  * 2. Load again unchanged, then edit each source; only an edit builds, and the
  *    load after the last one starts nothing.
  * 3. Lose Go, let Go refuse the metadata, and fail the build over one edit; the
@@ -78,8 +80,13 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
     },
     linked: { source: file("linked/plugin"), stage: "transform" },
   };
+  /** When the present load first evaluated a descriptor, if it did. */
+  let evaluatedAt: number | undefined;
   const evaluator = new AuthoredDescriptorEvaluator(
     (request) => {
+      evaluatedAt ??= Date.now();
+      // Whatever the load does from here on has a later time.
+      passClock(evaluatedAt);
       const name = path.basename(request, ".cjs");
       return { hostInputHashes: {}, name, ...descriptors[name] };
     },
@@ -113,9 +120,16 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
   const load = (binary: string = go.binary) => {
     builds = 0;
     evaluator.evaluations.length = 0;
+    evaluatedAt = undefined;
+    const started = Date.now();
     const start = go.commands.length;
     const handoffs: { builds: number; inputs: string[] }[] = [];
-    const decided: { files: readonly string[]; sources: number }[] = [];
+    const decided: {
+      files: readonly string[];
+      /** Whether the load told a time before any of its reads. */
+      timely: boolean;
+      sources: number;
+    }[] = [];
     let message = "";
     let sources: string[] = [];
     try {
@@ -139,8 +153,12 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
             TTSC_TSGO_BINARY: undefined,
             TTSC_TSGO_SOURCE: undefined,
           }),
-          onDescriptorInputs: (files) => {
-            decided.push({ files, sources: handoffs.length });
+          onDescriptorInputs: (files, since) => {
+            decided.push({
+              files,
+              timely: started <= since && since <= (evaluatedAt ?? Date.now()),
+              sources: handoffs.length,
+            });
           },
           onWatchInputs: (inputs) => {
             handoffs.push({ builds, inputs: [...inputs] });
@@ -153,13 +171,13 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
       message = (error as Error).message;
     }
     assert.deepEqual(
-      decided.map(({ files, sources }) => ({
+      decided.map(({ files, ...rest }) => ({
         files: [...deciding, "host.config.json"].filter((name) =>
           files.includes(file(name)),
         ),
-        sources,
+        ...rest,
       })),
-      [{ files: deciding, sources: 0 }],
+      [{ files: deciding, timely: true, sources: 0 }],
       "the descriptors' files are named once and before any source",
     );
     return {

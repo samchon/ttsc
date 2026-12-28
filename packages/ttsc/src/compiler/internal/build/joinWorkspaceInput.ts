@@ -12,7 +12,8 @@
  *
  * @param inputs The record that grows.
  * @param file The observed path.
- * @param observed What the reader saw, as `observeWorkspaceInput` spells it.
+ * @param observed What the reader saw, as `observeWorkspaceInput` spells it, or
+ *   undefined when the path may have changed since it was read.
  * @evidence contracts/common.md#principled-implementation Only observations of the same side, or a kind that a listing or digest rules out, can contradict each other.
  * @evidence contracts/common.md#clear-and-simple-design One rule serves every place that merges the observations of a build.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A contradiction is kept instead of being decided for one reader.
@@ -25,7 +26,7 @@
 export function joinWorkspaceInput(
   inputs: Record<string, string>,
   file: string,
-  observed: string,
+  observed: string = MOVED,
 ): void {
   const held = inputs[file];
   if (held === undefined || observed === MOVED) {

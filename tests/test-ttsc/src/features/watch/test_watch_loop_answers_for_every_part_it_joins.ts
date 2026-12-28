@@ -440,7 +440,7 @@ function requests(root: string): Rows {
       ["anchor"],
     ];
     const snapshot = { files: ["rules.md"], globs: [], root };
-    const descriptors = ["plugin.cjs"];
+    const descriptors: [string[], number] = [["plugin.cjs"], 5];
     const answers: unknown[] = [];
     const watch = open(root, {
       argv,
@@ -449,7 +449,7 @@ function requests(root: string): Rows {
           ...given: unknown[]
         ) => unknown;
         answers.push(
-          onDescriptorInputs!(descriptors),
+          onDescriptorInputs!(...descriptors),
           publish(...inputs),
           onProjectInputs!(snapshot),
         );
@@ -457,7 +457,7 @@ function requests(root: string): Rows {
       },
     });
     await watch.settle();
-    assert.deepEqual(watch.published, [[descriptors], inputs, [snapshot]]);
+    assert.deepEqual(watch.published, [descriptors, inputs, [snapshot]]);
     // The build waits for the baseline through this very promise.
     assert.ok(answers.every((answer) => answer === watch.receipt));
     await watch.stop();

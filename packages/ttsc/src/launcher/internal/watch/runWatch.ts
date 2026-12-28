@@ -88,8 +88,8 @@ export function runWatch(
         repairedWorkspaceAnchors,
       );
     },
-    onDescriptorInputs: (files: readonly string[]) => {
-      return topology?.setDescriptorInputs(files);
+    onDescriptorInputs: (files: readonly string[], since: number) => {
+      return topology?.setDescriptorInputs(files, since);
     },
     onProjectInputs: (inputs: ITtscProjectInputSnapshot) => {
       return topology?.setProjectInputs(inputs);

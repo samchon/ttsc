@@ -371,7 +371,9 @@ export class AsyncWatchTopology {
    * Follow the files that decided the plugin descriptors, before the load reads
    * on (samchon/ttsc#3937).
    *
-   * @evidence contracts/common.md#principled-implementation Completion follows the core's registration, so an edit made after it is heard.
+   * @param inputs Absolute paths without repetition.
+   * @param since When that load began, before it read them.
+   * @evidence contracts/common.md#principled-implementation Completion follows the core's registration, so an edit made after it is heard. The start of the load tells one made before.
    * @evidence contracts/common.md#clear-and-simple-design One operation carries the names of one load.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The core decides what moved; transport drops no name.
    * @evidence contracts/common.md#meaningful-documentation Prose states whose files are meant and when they are followed.
@@ -380,8 +382,11 @@ export class AsyncWatchTopology {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The core compares equal sets.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One pending correlation is kept until the reply or worker failure.
    */
-  public setDescriptorInputs(inputs: readonly string[]): Promise<void> {
-    return this.request({ method: "setDescriptorInputs", inputs });
+  public setDescriptorInputs(
+    inputs: readonly string[],
+    since: number,
+  ): Promise<void> {
+    return this.request({ method: "setDescriptorInputs", inputs, since });
   }
 
   /**

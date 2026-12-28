@@ -7,6 +7,7 @@ import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxN
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { passClock } from "../../../../utils/src/internal/passClock";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import type { answerCommands } from "../../internal/answerCommands";
 
@@ -29,6 +30,9 @@ type Evaluation = AuthoredDescriptorEvaluator.IEvaluation;
  * 3. Fail beside a descriptor whose kept answer runs no evaluation, look for an
  *    absent package, and give an entry without a request.
  * 4. Refuse the handoff, and load without one.
+ *
+ * Every handoff also tells when the load began, which no evaluation precedes. A
+ * repair saved between the two would otherwise look like what was read.
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole, with its real recorder reading real files; the case reads the handoff and the error.
  * @evidence contracts/testing.md#independent-expectations The files each evaluation reads and each error lists are authored here, and every expected set is written out from them.
@@ -75,8 +79,16 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
     publish: (() => void) | null = () => undefined,
   ) => {
     evaluator.evaluations.length = 0;
-    evaluator.reply = reply;
+    const started = Date.now();
+    let evaluatedAt: number | undefined;
+    evaluator.reply = (evaluation) => {
+      evaluatedAt ??= Date.now();
+      // Whatever the load does from here on has a later time.
+      passClock(evaluatedAt);
+      return reply(evaluation);
+    };
     const published: (readonly string[])[] = [];
+    const begun: number[] = [];
     let error: unknown;
     try {
       evaluator.run(() =>
@@ -97,8 +109,9 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
           onDescriptorInputs:
             publish === null
               ? undefined
-              : (files) => {
+              : (files, since) => {
                   published.push(files);
+                  begun.push(since);
                   publish();
                 },
         }),
@@ -107,6 +120,11 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
       error = failure;
     }
     assert.ok(error instanceof Error, "the load fails");
+    for (const since of begun)
+      assert.ok(
+        started <= since && since <= (evaluatedAt ?? Date.now()),
+        `the load began at ${since}, asked at ${started} and read at ${evaluatedAt}`,
+      );
     return {
       error,
       evaluated: evaluator.evaluations.map(({ command }) =>

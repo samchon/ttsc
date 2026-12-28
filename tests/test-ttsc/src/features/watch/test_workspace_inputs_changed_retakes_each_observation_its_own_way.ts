@@ -20,7 +20,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Require no change while each still matches.
  * 3. Change each one alone and require a change.
  * 4. Cross a regular file: a path below it stays missing, and a listing whose
- *    directory became a file answers `file` (samchon/ttsc#3600).
+ *    directory became a file answers `file` (samchon/ttsc#3600). A folder that
+ *    is asked for its digest answers `directory`, which it still answers later
+ *    (samchon/ttsc#3903).
  * 5. Join the observations of two readers in both orders: the side that tells more
  *    stays, and two that disagree never match again (samchon/ttsc#2506).
  *
@@ -109,6 +111,14 @@ export function test_workspace_inputs_changed_retakes_each_observation_its_own_w
       expected,
       `the listing of ${path.basename(file)}`,
     );
+  // A plugin load can name a folder, or a link to one, beside its files.
+  const folder = observeWorkspaceInput(packages, "sha256:");
+  assert.equal(folder, "directory", "the digest of a folder");
+  assert.equal(
+    workspaceInputsChanged({ [packages]: folder }),
+    false,
+    "a folder that stands as it was observed moved",
+  );
   fs.rmSync(blocked);
   fs.mkdirSync(blocked);
   fs.writeFileSync(below, "{}");
@@ -149,6 +159,13 @@ export function test_workspace_inputs_changed_retakes_each_observation_its_own_w
         joinWorkspaceInput(joined, manifest, observed);
       assert.deepEqual(joined, { [manifest]: expected }, order.join(" + "));
     }
+  // A reader that cannot tell what it saw leaves nothing to compare.
+  for (const order of [[undefined], [text, undefined], [undefined, text]]) {
+    const joined: Record<string, string> = {};
+    for (const observed of order)
+      joinWorkspaceInput(joined, manifest, observed);
+    assert.deepEqual(joined, { [manifest]: "moved" }, order.join(" + "));
+  }
   assert.equal(
     workspaceInputsChanged({ [manifest]: "moved" }),
     true,

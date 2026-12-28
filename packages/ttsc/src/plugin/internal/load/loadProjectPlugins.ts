@@ -332,6 +332,7 @@ export namespace loadProjectPlugins {
   export function* steps(
     options: Parameters<typeof loadProjectPlugins>[0],
   ): WatchInputPublication.Sequence<ReturnType<typeof loadProjectPlugins>> {
+    const since = Date.now();
     // Snapshot the caller environment before `withPluginLoaderEnv` injects
     // host-owned Node/ttsx locators into process.env. Under a Bun parent the
     // direct descriptor evaluator must remain Bun unless the caller explicitly
@@ -351,6 +352,7 @@ export namespace loadProjectPlugins {
     const reports = new PluginWatchReports(
       projectSnapshot.project.root,
       options,
+      since,
     );
     const observe = reports.observe;
     const sequence = stepsForProject(

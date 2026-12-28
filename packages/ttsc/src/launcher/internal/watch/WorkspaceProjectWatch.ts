@@ -646,8 +646,8 @@ export class WorkspaceProjectWatch {
     > =
       watched === undefined || topology === undefined
         ? {
-            onDescriptorInputs: (files) => {
-              captured.descriptorInputs = files;
+            onDescriptorInputs: (...inputs) => {
+              captured.descriptorInputs = inputs;
             },
             onProjectInputs: (snapshot) => {
               captured.projectInputs = snapshot;
@@ -714,8 +714,8 @@ export class WorkspaceProjectWatch {
     | "onWatchInputs"
   > {
     return {
-      onDescriptorInputs: async (files) => {
-        await topology.setDescriptorInputs(files);
+      onDescriptorInputs: async (files, since) => {
+        await topology.setDescriptorInputs(files, since);
         unit.published = { ...unit.published, descriptorInputs: files };
       },
       onProjectInputs: async (snapshot) => {
@@ -759,16 +759,16 @@ export class WorkspaceProjectWatch {
         moved = true;
       }
     }
-    const { descriptorInputs } = captured;
-    if (
-      descriptorInputs !== undefined &&
+    if (captured.descriptorInputs !== undefined) {
+      const [descriptorInputs, since] = captured.descriptorInputs;
       // A watch that was told nothing follows none.
-      !sameStringList(descriptorInputs, unit.published?.descriptorInputs ?? [])
-    ) {
-      await topology.setDescriptorInputs(descriptorInputs);
-      if (this.closed) return false;
-      unit.published = { ...unit.published, descriptorInputs };
-      moved = true;
+      const followed = unit.published?.descriptorInputs ?? [];
+      if (!sameStringList(descriptorInputs, followed)) {
+        await topology.setDescriptorInputs(descriptorInputs, since);
+        if (this.closed) return false;
+        unit.published = { ...unit.published, descriptorInputs };
+        moved = true;
+      }
     }
     if (captured.watchInputs !== undefined) {
       const [roots, , workspace, repaired] = captured.watchInputs;
@@ -1076,7 +1076,7 @@ type WorkspaceSession = Pick<ResidentCheckWatchSession, "close" | "run"> &
 
 /** Inputs one delegated check reported, awaiting publication. */
 interface Captured {
-  descriptorInputs?: readonly string[];
+  descriptorInputs?: Parameters<AsyncWatchTopology["setDescriptorInputs"]>;
   projectInputs?: ITtscProjectInputSnapshot;
   watchInputs?: Parameters<AsyncWatchTopology["setExtraInputs"]>;
   workspaceInputs?: Readonly<Record<string, string>>;

@@ -27,7 +27,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Follow the same files again: no watch opens.
  * 4. Report a Program without the source of the other folder, whose watch ends.
  *    An edit of the input there is still reported.
- * 5. Follow no file: an edit reports nothing. After the watch closed, a new set
+ * 5. Name a file saved after its load began: it is reported at once, and an
+ *    absent one beside it is not (samchon/ttsc#3903). The same file is not
+ *    reported when its load began later.
+ * 6. Follow no file: an edit reports nothing. After the watch closed, a new set
  *    opens nothing.
  *
  * The steps run on a backend that hears one folder at a time, and on one that
@@ -35,7 +38,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded events over real files. The case observes the changes it reports and the watches it opens.
  * @evidence contracts/testing.md#independent-expectations The case makes each edit. `config` is the kind for which the watch loads the plugins again, and the folders of the project fix which of them the sources already cover.
- * @evidence contracts/testing.md#distinguishing-cases A topology without the inputs reports none of the edits. A present, an absent and a removed file, a neighbour, a covered folder, an uncovered one and the passed-over cache stand against each other, and step 4 fails if the watch relies on a folder that was given up.
+ * @evidence contracts/testing.md#distinguishing-cases A topology without the inputs reports none of the edits. A present, an absent and a removed file, a neighbour, a covered folder, an uncovered one and the passed-over cache stand against each other, and step 4 fails if the watch relies on a folder that was given up. One file is named by a load that began before it was saved and by one that began after.
  * @evidence contracts/testing.md#execution-ownership A source unit with its own temporary projects and recorded watchers. No compiler, process or OS subscription starts.
  */
 export async function test_watch_topology_follows_the_files_a_descriptor_named(): Promise<void> {
@@ -44,6 +47,9 @@ export async function test_watch_topology_follows_the_files_a_descriptor_named()
   await failures.rowAsync("a whole tree", () => watch("win32"));
   failures.throwIfFailed("a file of a descriptor is not followed");
 }
+
+/** A load that began after every edit. */
+const LATER = Number.MAX_SAFE_INTEGER;
 
 /** Take one project through every step. */
 async function watch(platform: "linux" | "win32"): Promise<void> {
@@ -114,7 +120,7 @@ async function watch(platform: "linux" | "win32"): Promise<void> {
 
     // 1.
     const before = recorder.watchers.length;
-    topology.setDescriptorInputs(inputs.map(at));
+    topology.setDescriptorInputs(inputs.map(at), LATER);
     assert.deepEqual(await settled(), []);
     assert.deepEqual(
       recorder.watchers
@@ -140,7 +146,7 @@ async function watch(platform: "linux" | "win32"): Promise<void> {
 
     // 3.
     const opened = recorder.watchers.length;
-    topology.setDescriptorInputs(inputs.map(at));
+    topology.setDescriptorInputs(inputs.map(at), LATER);
     assert.deepEqual(await settled(), []);
     assert.equal(recorder.watchers.length, opened, "an equal set opens");
 
@@ -164,14 +170,24 @@ async function watch(platform: "linux" | "win32"): Promise<void> {
     ]);
 
     // 5.
-    topology.setDescriptorInputs([]);
+    const late = ["never.yml", "tools/late.yml"].map(at);
+    fs.writeFileSync(late[1]!, "one\n");
+    topology.setDescriptorInputs(late, 0);
+    assert.deepEqual(await settled(), ["config tools/late.yml"]);
+    assert.deepEqual(await hear("tools/late.yml", "change"), [], "told twice");
+    topology.setDescriptorInputs([], LATER);
+    topology.setDescriptorInputs(late, LATER);
+    assert.deepEqual(await settled(), [], "it stood before the load");
+
+    // 6.
+    topology.setDescriptorInputs([], LATER);
     fs.writeFileSync(at("rules.yml"), "three, and even more\n");
     assert.deepEqual(await hear("rules.yml", "change"), []);
   } finally {
     topology.close();
   }
   const last = recorder.watchers.length;
-  topology.setDescriptorInputs(inputs.map(at));
+  topology.setDescriptorInputs(inputs.map(at), LATER);
   assert.equal(recorder.watchers.length, last, "a closed watch opens another");
   assert.ok(recorder.watchers.every(({ active }) => !active));
 }

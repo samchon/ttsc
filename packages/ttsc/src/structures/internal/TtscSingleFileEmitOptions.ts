@@ -151,18 +151,22 @@ export type TtscPluginSourceInputsHandler =
  * entries await a returned promise before they read on; synchronous entries
  * require a synchronous handler.
  *
- * @evidence contracts/common.md#principled-implementation The names come from the recorded lookups and evaluations of the load, and the report precedes the reads and builds that follow it.
+ * The files were read before anybody was told to watch them. `since` is when
+ * the load began, in epoch milliseconds, so a file that changed after it may
+ * have been read as it was before (samchon/ttsc#3903).
+ *
+ * @evidence contracts/common.md#principled-implementation The names come from the recorded lookups and evaluations of the load, and the report precedes the reads and builds that follow it. The start of the load is a time no read of it precedes.
  * @evidence contracts/common.md#clear-and-simple-design One callback serves a good and a failed load, apart from the sources of plugins and the inputs of project rules.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The names carry no digest that a consumer could take for a proof.
- * @evidence contracts/common.md#meaningful-documentation The prose states what the names are, when a load reports them and what a change means.
+ * @evidence contracts/common.md#meaningful-documentation The prose states what the names are, when a load reports them, what a change means and what the time is for.
  * @evidence contracts/portability.md#os-neutral-implementation The paths are absolute native spellings.
  * @evidenceExclude contracts/performance.md#efficient-algorithms A callback type chooses no processing strategy.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A callback type computes nothing.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array transfers to the caller's handler.
  */
 export type TtscDescriptorInputsHandler =
-  | ((files: readonly string[]) => void)
-  | ((files: readonly string[]) => Promise<void>);
+  | ((files: readonly string[], since: number) => void)
+  | ((files: readonly string[], since: number) => Promise<void>);
 
 /**
  * Receive the discovered project-rule filesystem topology for the watch owner.

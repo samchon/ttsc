@@ -834,6 +834,10 @@ export class WatchTopology {
       openDirectoryWatch: this.openDirectoryWatch,
     });
     this.descriptorInputs = new DescriptorInputWatch({
+      changedSince: (location, since) => {
+        const changedAt = this.entryChangedAt(location);
+        return changedAt !== undefined && !changedBeforeRead(changedAt, since);
+      },
       hears: () => this.heardBy(this.directoryWatchers),
       onChange: (location) =>
         this.callbacks.onInputChange({ kind: "config", path: location }),
@@ -2642,19 +2646,21 @@ export class WatchTopology {
    *
    * @param inputs Absolute paths without repetition, absent ones included; none
    *   when no plugin is loaded.
-   * @evidence contracts/common.md#principled-implementation The load names the files, and their present state is the baseline each later event is compared with.
+   * @param since When that load began. A new name that changed since is reported
+   *   at once, since the load may have read it before (samchon/ttsc#3903).
+   * @evidence contracts/common.md#principled-implementation The load names the files, and their present state is the baseline each later event is compared with. An edit made during the load is told by its time.
    * @evidence contracts/common.md#clear-and-simple-design One owner compares and watches them; the topology passes on the events of the directories it hears itself.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An absent file is followed like a present one, and none is left out for lying in a package.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it, what a change counts as and what an empty list means.
    * @evidence contracts/portability.md#os-neutral-implementation Whether a directory is heard already follows the measured case policy and the backend of the topology.
-   * @evidence contracts/performance.md#efficient-algorithms One metadata lookup per new name and one watch per directory nothing else hears.
+   * @evidence contracts/performance.md#efficient-algorithms Two metadata lookups per new name and one watch per directory nothing else hears.
    * @evidence contracts/performance.md#reuse-equivalent-work An equal set registers nothing and looks at no file.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The names, their states and watches are replaced by the next set and released by close.
    */
-  public setDescriptorInputs(inputs: readonly string[]): void {
+  public setDescriptorInputs(inputs: readonly string[], since: number): void {
     if (this.closed) return;
     this.beginLexicalTransaction();
-    this.descriptorInputs.follow(inputs);
+    this.descriptorInputs.follow(inputs, since);
   }
 
   /**

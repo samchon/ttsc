@@ -9,6 +9,7 @@ import { WorkspaceTransformPlan } from "../../../../../packages/ttsc/src/compile
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { passClock } from "../../../../utils/src/internal/passClock";
 
 /**
  * Verifies that the CLI prepares one native host for the current workspace
@@ -273,6 +274,8 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   const sibling = path.join(path.dirname(tsconfig), "sibling.ts");
   fs.writeFileSync(sibling, "export {};");
   const files = [entry, sibling, engine];
+  // A failed load cannot tell whether it read a file saved just before it.
+  passClock(fs.statSync(nested).ctimeMs + 100);
   await assert.rejects(run([], files, "rejectSecond"), /registration rejected/);
   const afterFailure = [observed[tsconfig], observed[nested]];
   fs.writeFileSync(tsconfig, config("repaired"));

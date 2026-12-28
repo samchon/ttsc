@@ -125,7 +125,10 @@ async function run(
     called(`${name} check`);
     for (const publish of [
       () =>
-        options.onDescriptorInputs?.([path.join(root, `plugin-${count}.cjs`)]),
+        options.onDescriptorInputs?.(
+          [path.join(root, `plugin-${count}.cjs`)],
+          0,
+        ),
       () => options.onWatchInputs?.([path.join(root, `plugin-${count}`)]),
       () =>
         options.onProjectInputs?.({

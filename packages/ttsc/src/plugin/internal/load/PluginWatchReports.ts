@@ -42,6 +42,7 @@ export class PluginWatchReports {
   /**
    * @param root The root of the project the load belongs to.
    * @param handlers What the watch takes; nothing is kept for a missing one.
+   * @param since When the load began, before it read anything.
    */
   public constructor(
     private readonly root: string,
@@ -49,6 +50,7 @@ export class PluginWatchReports {
       onDescriptorInputs?: TtscDescriptorInputsHandler;
       onWatchInputs?: TtscPluginSourceInputsHandler;
     },
+    private readonly since: number,
   ) {}
 
   /** Whether the watch takes the sources, which take work to find. */
@@ -100,7 +102,7 @@ export class PluginWatchReports {
    *   for them. It is asked only if a watch takes them.
    * @evidence contracts/common.md#principled-implementation The load reads on only after the handler is done, so an edit of a descriptor made since is heard whichever way the load ends.
    * @evidence contracts/common.md#clear-and-simple-design A good and a failed load choose what is followed in the same function.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The names carry no digest, and a refusal is thrown into the load.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The names carry no digest, only the time from which a change counts, and a refusal is thrown into the load.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and what changes for a failure.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation `followedHostInputs` compares the native paths.
    * @evidence contracts/performance.md#efficient-algorithms One sort of the names, and nothing without a handler.
@@ -119,7 +121,7 @@ export class PluginWatchReports {
     const files = followed(hostInputs, hostInputRealpaths);
     this.reads.clear();
     try {
-      yield onDescriptorInputs(files);
+      yield onDescriptorInputs(files, this.since);
     } catch (error) {
       this.refused = true;
       throw error;
@@ -207,7 +209,7 @@ export class PluginWatchReports {
     }
     if (onDescriptorInputs !== undefined && this.reads.size !== 0) {
       try {
-        yield onDescriptorInputs(followed([...this.reads], {}));
+        yield onDescriptorInputs(followed([...this.reads], {}), this.since);
       } catch (publicationError) {
         throw unpublished(
           error,

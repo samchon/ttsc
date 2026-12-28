@@ -19,14 +19,21 @@ import type { watchDirectory } from "./watchDirectory";
  * the content differs from what was read then. A descriptor that writes the
  * same bytes on every load would otherwise start builds without end.
  *
+ * The load read its files before it named them. One that is new here and
+ * changed after the load began is therefore reported at once
+ * (samchon/ttsc#3903). A file that is gone by then is not, since a tool can
+ * write, load and delete one of its own in every load. One it leaves behind
+ * under another name each time looks like an edit, so only a few loads in a row
+ * are answered that way.
+ *
  * A POSIX path whose bytes are no UTF-8 has no string to name it by. It is not
  * followed here.
  *
  * @evidence contracts/common.md#principled-implementation The load supplies the names, and the present state of the filesystem decides whether one moved. An event only asks.
  * @evidence contracts/common.md#clear-and-simple-design This owner compares the inputs of descriptors. `PlaceWatch` hears them, and the topology passes on its own events.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No name is left out for its number or place. An entry that cannot be read decides nothing until it can.
- * @evidence contracts/common.md#meaningful-documentation The prose states what a load names, when a content is read and which path is not followed.
- * @evidence contracts/portability.md#os-neutral-implementation Node reads metadata and link targets on every system. The change time is left out, since another project that links the same file moves it.
+ * @evidence contracts/common.md#meaningful-documentation The prose states what a load names, when a content is read, which path is not followed and which change during a load is not told.
+ * @evidence contracts/portability.md#os-neutral-implementation Node reads metadata and link targets on every system. The change time is no part of a state, since another project that links the same file moves it. The topology compares times by the clock of this computer.
  * @evidence contracts/performance.md#efficient-algorithms One metadata lookup per name and round, one watch per directory, and one read per file that moved.
  * @evidence contracts/performance.md#reuse-equivalent-work An equal set of names keeps every watch and state without a lookup. Another set keeps the states of the names it shares with the last one.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One state per name is kept, and one digest per file that moved. Both leave with the name, and close releases every watch.
@@ -34,10 +41,12 @@ import type { watchDirectory } from "./watchDirectory";
 export class DescriptorInputWatch {
   /** What each file that moved held then, by its path. */
   private readonly digests = new Map<string, string>();
+  /** How many loads in a row changed a file nobody watched yet. */
+  private lateLoads = 0;
   private readonly places: PlaceWatch<Input>;
 
   /** Nothing is watched before the first `follow`. */
-  public constructor(topology: Owner) {
+  public constructor(private readonly topology: Owner) {
     this.places = new PlaceWatch<Input>({
       hears: topology.hears,
       lookAgain: topology.lookAgain,
@@ -66,20 +75,22 @@ export class DescriptorInputWatch {
 
   /**
    * Take the names the last plugin load reported, before the build reads on. A
-   * name that is new is compared with its state of now.
+   * name that is new is compared with its state of now, and reported if it
+   * changed since the load began.
    *
    * @param inputs Absolute paths without repetition; none when no plugin is
    *   loaded.
-   * @evidence contracts/common.md#principled-implementation A name that stays keeps the state it was last seen in, so a change nobody decided yet is still found.
-   * @evidence contracts/common.md#clear-and-simple-design One call per load carries every transition.
+   * @param since When that load began, before it read them.
+   * @evidence contracts/common.md#principled-implementation A name that stays keeps the state it was last seen in, so a change nobody decided yet is still found. The state of a new one is taken before its time, so a change in between is found by either.
+   * @evidence contracts/common.md#clear-and-simple-design One call per load carries every transition. A late change takes the path of every other one.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a set with the same names is taken as equal, and not while a watch is missing.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and what a new name is compared with.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The paths are kept as given.
-   * @evidence contracts/performance.md#efficient-algorithms One pass over the names, and one metadata lookup for each new one.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the names, and two metadata lookups for each new one. Only a changed one is read.
    * @evidence contracts/performance.md#reuse-equivalent-work An equal set ends after the comparison and touches no file.
    * @evidence contracts/performance.md#bound-retention-and-release-resources A name that leaves takes its state, its digest and an unused watch along.
    */
-  public follow(inputs: readonly string[]): void {
+  public follow(inputs: readonly string[], since: number): void {
     const held = new Map(
       this.places.places.map((input) => [input.path, input]),
     );
@@ -87,15 +98,30 @@ export class DescriptorInputWatch {
       held.size === inputs.length &&
       inputs.every((location) => held.has(location))
     ) {
+      this.lateLoads = 0;
       if (this.places.incomplete) this.places.settle();
       return;
     }
+    let late = false;
     this.places.expect(
-      inputs.map(
-        (location) =>
-          held.get(location) ?? { path: location, state: stateOf(location) },
-      ),
+      inputs.map((location) => {
+        const known = held.get(location);
+        if (known !== undefined) return known;
+        const state = stateOf(location);
+        // What a folder holds moves its time, and is no part of its state.
+        if (
+          state !== undefined &&
+          state !== "directory" &&
+          this.topology.changedSince(location, since)
+        ) {
+          late = true;
+          if (this.lateLoads < MAX_LATE_LOADS)
+            return { path: location, state: LATE };
+        }
+        return { path: location, state };
+      }),
     );
+    this.lateLoads = late ? this.lateLoads + 1 : 0;
     const named = new Set(inputs);
     for (const location of this.digests.keys())
       if (!named.has(location)) this.digests.delete(location);
@@ -218,9 +244,15 @@ export class DescriptorInputWatch {
 /** An input, with what stood there when it was last looked at. */
 type Input = {
   readonly path: string;
-  /** Absent when the system refused to tell. */
+  /** Undefined when the system refused to tell. */
   readonly state: string | undefined;
 };
+
+/** The state of an input that changed while it was loaded. No path has it. */
+const LATE = "late";
+
+/** How many loads in a row can have such a change answered with a build. */
+const MAX_LATE_LOADS = 3;
 
 /**
  * What stands at a path: nothing, a folder, a link with its target, or a file
@@ -248,6 +280,8 @@ function stateOf(location: string): string | undefined {
 
 /** What the watch uses of the topology that owns it. */
 type Owner = {
+  /** Whether an entry itself changed at or after a time; false for none. */
+  changedSince: (location: string, since: number) => boolean;
   /** Whether a directory's entries reach the topology now, asked per batch. */
   hears: () => (directory: string) => boolean;
   /** What `PlaceWatch` needs where an answer of the system can be old. */
