@@ -129,7 +129,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   // heritage are rebuilt separately, so anything after the name (incl.
   // newlines an already-broken header introduced) is not part of it.
   prefix := strings.TrimRight(src[headerStart:nameEnd], " \t")
-  if strings.ContainsRune(prefix, '\n') {
+  if hasLineBreak(prefix) {
     return // modifiers split across lines: abstain
   }
 
@@ -241,7 +241,7 @@ func nodeTexts(src string, nodes []*shimast.Node) ([]string, bool) {
       return nil, false
     }
     text := strings.TrimRight(src[s:e], " \t")
-    if strings.ContainsRune(text, '\n') {
+    if hasLineBreak(text) {
       return nil, false
     }
     out = append(out, text)
@@ -463,17 +463,7 @@ func headerBrace(isClass, emptyBody bool, base, eol string) string {
 // a comment counts as non-empty (conservative: the comment keeps the
 // brace where the source had it rather than forcing a glue).
 func headerBodyIsEmpty(src string, bracePos int) bool {
-  for i := bracePos + 1; i < len(src); i++ {
-    switch src[i] {
-    case ' ', '\t', '\r', '\n':
-      continue
-    case '}':
-      return true
-    default:
-      return false
-    }
-  }
-  return false
+  return strings.HasPrefix(strings.TrimLeft(src[bracePos+1:], " \t\r\n\u2028\u2029"), "}")
 }
 
 // typeParamExplodeHeader: explode the `<...>` list, heritage inline after `>`.

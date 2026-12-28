@@ -172,19 +172,15 @@ func joinClauseBody(
     return
   }
   // The gap is the whitespace run immediately before the body. Walk back
-  // over horizontal whitespace and newlines; the bytes before it must be the
+  // over horizontal whitespace and line breaks; the bytes before it must be the
   // clause's own header token so a comment between header and body (which
   // SkipTrivia would have stepped over) can never be swallowed.
-  gapStart := bodyStart
-  for gapStart > 0 && isClauseGapByte(src[gapStart-1]) {
-    gapStart--
-  }
+  gapStart := len(strings.TrimRight(src[:bodyStart], " \t\r\n\u2028\u2029"))
   anchorStart := gapStart - len(target.anchor)
   if anchorStart < 0 || src[anchorStart:gapStart] != target.anchor {
     return
   }
-  gap := src[gapStart:bodyStart]
-  if !strings.Contains(gap, "\n") {
+  if !hasLineBreak(src[gapStart:bodyStart]) {
     return // body already shares the header line
   }
   // The header line is measured from the token that opens the clause. For a
@@ -199,13 +195,13 @@ func joinClauseBody(
     return
   }
   headerLineStart := lineStartOffset(ctx.File, headerStart)
-  if strings.ContainsRune(src[headerLineStart:gapStart], '\n') {
+  if hasLineBreak(src[headerLineStart:gapStart]) {
     return
   }
   if !target.alwaysJoin {
     // The body must be single-line; a multi-line body (e.g. a nested clause
     // not yet joined) waits for the cascade to settle its inner join first.
-    if strings.ContainsRune(src[bodyStart:bodyEnd], '\n') {
+    if hasLineBreak(src[bodyStart:bodyEnd]) {
       return
     }
     joined := visualWidth(src[headerLineStart:gapStart], layout.TabWidth) + 1 +
@@ -219,7 +215,7 @@ func joinClauseBody(
   // line has to move with it, or the join settles on output Prettier would
   // still reindent (#1139). Only an alwaysJoin clause can reach a multi-line
   // body; the others already abstained above.
-  if strings.ContainsRune(src[bodyStart:bodyEnd], '\n') {
+  if hasLineBreak(src[bodyStart:bodyEnd]) {
     edits = append(edits, reindentJoinedClauseBody(
       ctx, src, headerLineStart, bodyStart, bodyEnd, layout,
     )...)
@@ -269,19 +265,23 @@ func reindentJoinedClauseBody(
     return nil
   }
   var edits []TextEdit
-  for offset := bodyStart; offset < bodyEnd; offset++ {
-    if src[offset] != '\n' {
+  for offset := bodyStart; offset < bodyEnd; {
+    size := sourceLineBreakSize(src, offset)
+    if size == 0 {
+      offset++
       continue
     }
-    if insideRange(content, offset) {
+    lineEnd := offset
+    offset += size
+    if insideRange(content, lineEnd) {
       continue
     }
-    lineStart := offset + 1
+    lineStart := offset
     indentEnd := lineStart
     for indentEnd < bodyEnd && (src[indentEnd] == ' ' || src[indentEnd] == '\t') {
       indentEnd++
     }
-    if indentEnd >= bodyEnd || src[indentEnd] == '\n' || src[indentEnd] == '\r' {
+    if indentEnd >= bodyEnd || sourceLineBreakSize(src, indentEnd) > 0 {
       continue // a blank line carries no column
     }
     width := visualWidth(src[lineStart:indentEnd], layout.TabWidth) + delta
@@ -333,7 +333,7 @@ func clauseJoinContentOf(ctx *Context) []byteRange {
     // every continuation line starting with `*`, is realigned by Prettier to the
     // current indentation, so protecting it would leave a well-formed JSDoc
     // block misaligned behind a hoisted body.
-    if kind == shimast.KindMultiLineCommentTrivia && strings.Contains(src[start:end], "\n") &&
+    if kind == shimast.KindMultiLineCommentTrivia && hasLineBreak(src[start:end]) &&
       !isIndentableBlockComment(src, start, end) {
       ranges = append(ranges, byteRange{pos: start, end: end})
     }
@@ -350,23 +350,19 @@ func isIndentableBlockComment(src string, start, end int) bool {
   if start < 0 || end > len(src) || end <= start {
     return false
   }
-  body := src[start:end]
-  if !strings.Contains(body, "\n") {
+  rest := src[start:end]
+  at := lineBreakIndex(rest)
+  if at < 0 {
     return false
   }
-  for _, line := range strings.Split(body, "\n")[1:] {
-    trimmed := strings.TrimLeft(line, " \t\r")
-    if !strings.HasPrefix(trimmed, "*") {
+  for at >= 0 {
+    rest = strings.TrimLeft(rest[at+sourceLineBreakSize(rest, at):], " \t")
+    if !strings.HasPrefix(rest, "*") {
       return false
     }
+    at = lineBreakIndex(rest)
   }
   return true
-}
-
-// isClauseGapByte reports whether `c` is whitespace that may appear in
-// the gap between a clause header and its controlled statement.
-func isClauseGapByte(c byte) bool {
-  return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
 // isClauseAnchorWord reports whether an anchor is a keyword rather than

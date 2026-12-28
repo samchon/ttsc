@@ -102,30 +102,20 @@ func statementSplitGap(file *shimast.SourceFile, list statementList, index int, 
   if start <= 0 || start > len(src) {
     return 0, 0, false
   }
-  // Walk back over the whitespace run that precedes the statement.
-  ws := start
-  for ws > 0 && (src[ws-1] == ' ' || src[ws-1] == '\t') {
-    ws--
-  }
-  if ws == 0 || src[ws-1] == '\n' {
+  if beginsLine(file, start) {
     // First non-whitespace byte on its line already; that is
     // `format/indent`'s job, not this rule's.
     return 0, 0, false
   }
+  ws := blanksBefore(src, start)
   // Do not split a statement off a leading-semicolon ASI guard
   // (`;(expr)`): the lone `;` before it is an empty-statement guard
   // that format/orphan-semi intentionally merged onto this line, and
   // re-splitting it would oscillate against that rule. The `;` is a
   // guard (not a terminator like `foo();bar()`) when only whitespace
   // precedes it back to the start of its line.
-  if src[ws-1] == ';' {
-    k := ws - 1
-    for k > 0 && (src[k-1] == ' ' || src[k-1] == '\t') {
-      k--
-    }
-    if k == 0 || src[k-1] == '\n' {
-      return 0, 0, false
-    }
+  if src[ws-1] == ';' && beginsLine(file, ws-1) {
+    return 0, 0, false
   }
   // A block that is the only statement of its clause stays behind the
   // `case`/`default` label. Any other one gets a line of its own, and

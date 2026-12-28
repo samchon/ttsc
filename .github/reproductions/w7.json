@@ -347,5 +347,18 @@
       "'./dotted.js' below a root resolves to '', want 'src/dotted.js.ts'",
       "'./source.ts' resolves to '', want 'src/source.ts/index.ts'"
     ]
+  },
+  {
+    "issue": 3929,
+    "tests": [
+      "packages/lint/linthost/format_rules_see_every_line_terminator_test.go"
+    ],
+    "failures": [
+      "--- FAIL: TestFormatRulesSeeEveryLineTerminator/body_on_the_next_line_with_a_carriage_return (",
+      "--- FAIL: TestFormatRulesSeeEveryLineTerminator/labeled_body_with_a_line_separator (",
+      "--- FAIL: TestFormatRulesSeeEveryLineTerminator/statements_on_two_lines_with_a_carriage_return (",
+      "--- FAIL: TestFormatRulesSeeEveryLineTerminator/parent_of_several_lines_with_a_paragraph_separator (",
+      "--- FAIL: TestFormatRulesSeeEveryLineTerminator/one_parameter_per_line_with_a_line_separator ("
+    ]
   }
 ]

@@ -72,8 +72,7 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   if closePos < 0 {
     return
   }
-  region := src[openPos : closePos+1]
-  if strings.ContainsRune(region, '\n') {
+  if hasLineBreak(src[openPos : closePos+1]) {
     ownLine := func(pos int) bool {
       return isIndentation(src[lineStartOffset(ctx.File, pos):pos])
     }

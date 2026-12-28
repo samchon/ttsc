@@ -4,7 +4,6 @@ import (
   "cmp"
   "slices"
   "sort"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -160,7 +159,7 @@ func (w *sourceLayoutWalker) frame(node *shimast.Node, depth int, header bool) {
 
 func (w *sourceLayoutWalker) literal(ranges *[]byteRange, node *shimast.Node) {
   pos, end := shimscanner.SkipTrivia(w.src, node.Pos()), node.End()
-  if pos < 0 || end > len(w.src) || pos >= end || strings.IndexByte(w.src[pos:end], '\n') < 0 {
+  if pos < 0 || end > len(w.src) || pos >= end || !hasLineBreak(w.src[pos:end]) {
     return
   }
   if known := *ranges; len(known) > 0 && pos < known[len(known)-1].end {
