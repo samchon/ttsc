@@ -92,8 +92,7 @@ func canBecomeArrow(ctx *Context, fn *shimast.Node, bindsThis bool) bool {
     case shimast.KindIdentifier:
       text := identifierText(node)
       isArguments := own && text == "arguments"
-      if !isArguments && (innerName == "" || text != innerName) ||
-        !isValueReference(node) && node.Parent.Kind != shimast.KindTypeQuery {
+      if !isArguments && (innerName == "" || text != innerName) || !namesValue(node) {
         return false
       }
       binding := lexicalScopesOf(ctx, node).bindingOf(node)

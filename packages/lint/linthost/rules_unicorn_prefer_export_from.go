@@ -180,7 +180,7 @@ func unicornImportedNames(ctx *Context, declaration *shimast.Node) []unicornImpo
 func unicornUsesOf(ctx *Context, file *shimast.Node, names map[string]int) map[*shimast.Node][]*shimast.Node {
   scopes, uses := lexicalScopesOf(ctx, file), map[*shimast.Node][]*shimast.Node{}
   walkDescendantsWithJSDoc(file, func(node *shimast.Node) {
-    if node.Kind != shimast.KindIdentifier || names[identifierText(node)] == 0 || !unicornMayNameABinding(node) {
+    if node.Kind != shimast.KindIdentifier || names[identifierText(node)] == 0 || !isBindingReference(node) {
       return
     }
     if binding := scopes.bindingMeantBy(node); binding != nil {
@@ -188,27 +188,6 @@ func unicornUsesOf(ctx *Context, file *shimast.Node, names map[string]int) map[*
     }
   })
   return uses
-}
-
-// unicornMayNameABinding reports whether an identifier stands for a value or a
-// type of the scopes around it. A position that it does not know counts as one.
-func unicornMayNameABinding(node *shimast.Node) bool {
-  switch parent := node.Parent; parent.Kind {
-  case shimast.KindPropertyAccessExpression:
-    return parent.Expression() == node
-  case shimast.KindQualifiedName:
-    return parent.AsQualifiedName().Left == node
-  case shimast.KindBindingElement:
-    return parent.Initializer() == node
-  case shimast.KindShorthandPropertyAssignment:
-    return true
-  case shimast.KindExportSpecifier:
-    return parent.Parent.Parent.AsExportDeclaration().ModuleSpecifier == nil && parent.PropertyNameOrName() == node
-  case shimast.KindImportSpecifier, shimast.KindLabeledStatement, shimast.KindBreakStatement, shimast.KindContinueStatement:
-    return false
-  default:
-    return parent.Name() != node
-  }
 }
 
 // unicornReExportAt returns what use exports, when it stands in an export of the

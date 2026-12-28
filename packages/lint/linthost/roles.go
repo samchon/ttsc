@@ -27,6 +27,46 @@ func isValueReference(node *shimast.Node) bool {
   return shimast.IsExpressionNode(node)
 }
 
+// namesValue reports whether node stands for a value, in the code, in a `typeof`
+// type or in a type predicate. A change that takes the value away breaks each.
+func namesValue(node *shimast.Node) bool {
+  if isValueReference(node) {
+    return true
+  }
+  for node.Parent.Kind == shimast.KindQualifiedName && node.Parent.AsQualifiedName().Left == node {
+    node = node.Parent
+  }
+  switch parent := node.Parent; parent.Kind {
+  case shimast.KindTypeQuery:
+    return parent.AsTypeQueryNode().ExprName == node
+  case shimast.KindTypePredicate:
+    return parent.AsTypePredicateNode().ParameterName == node
+  }
+  return false
+}
+
+// isBindingReference reports whether an identifier stands for a value, a type or
+// a namespace of the scopes around it. A place that it does not know counts as
+// one.
+func isBindingReference(node *shimast.Node) bool {
+  switch parent := node.Parent; parent.Kind {
+  case shimast.KindPropertyAccessExpression:
+    return parent.Expression() == node
+  case shimast.KindQualifiedName:
+    return parent.AsQualifiedName().Left == node
+  case shimast.KindBindingElement:
+    return parent.Initializer() == node
+  case shimast.KindShorthandPropertyAssignment:
+    return true
+  case shimast.KindExportSpecifier:
+    return parent.Parent.Parent.AsExportDeclaration().ModuleSpecifier == nil && parent.PropertyNameOrName() == node
+  case shimast.KindImportSpecifier, shimast.KindLabeledStatement, shimast.KindBreakStatement, shimast.KindContinueStatement:
+    return false
+  default:
+    return parent.Name() != node
+  }
+}
+
 // isValueReferenceIdentifier reports whether an Identifier node occupies a
 // value-reference position rather than a non-reference role that merely
 // reuses the same text. A rule that matches identifiers by text alone would

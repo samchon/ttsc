@@ -18,7 +18,7 @@ import (
 //  2. Ask every helper about that name and compare the ones that accept it.
 //
 // Letters name the helpers: V isValueReference, W isValueReferenceIdentifier,
-// R unicornPreventAbbreviationsIsNameReference, B unicornMayNameABinding,
+// R unicornPreventAbbreviationsIsNameReference, B isBindingReference,
 // F isEvaluatedIdentifier and T namesType.
 //
 // V accepts the reads and writes of a value alone, and T the names of types that
@@ -38,7 +38,7 @@ func TestEachNameHelperAcceptsItsPlacesOfAName(t *testing.T) {
     {"V", isValueReference},
     {"W", isValueReferenceIdentifier},
     {"R", unicornPreventAbbreviationsIsNameReference},
-    {"B", unicornMayNameABinding},
+    {"B", isBindingReference},
     {"F", isEvaluatedIdentifier},
     {"T", namesType},
   }

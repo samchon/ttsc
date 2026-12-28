@@ -107,8 +107,7 @@ func unicornReadsItsCallback(ctx *Context, value, fn *shimast.Node) bool {
     case shimast.KindThisKeyword:
       return own
     case shimast.KindIdentifier:
-      // `typeof x` as a type reads the parameter too.
-      if !isValueReference(node) && node.Parent.Kind != shimast.KindTypeQuery {
+      if !namesValue(node) {
         return false
       }
       name := identifierText(node)

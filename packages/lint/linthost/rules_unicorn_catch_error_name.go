@@ -186,7 +186,7 @@ func unicornCatchUses(ctx *Context, owner, parameter *shimast.Node) (uses []*shi
       return
     }
     switch parent := node.Parent; {
-    case unicornNamesAValue(node):
+    case namesValue(node):
       uses = append(uses, node)
     case parent.Kind == shimast.KindVariableDeclaration && parent.Name() == node,
       parent.Kind == shimast.KindBindingElement && parent.Name() == node:
@@ -194,24 +194,6 @@ func unicornCatchUses(ctx *Context, owner, parameter *shimast.Node) (uses []*shi
     }
   })
   return uses, redeclared
-}
-
-// unicornNamesAValue reports whether node stands for a value, in the code, in a
-// `typeof` type or in a type predicate.
-func unicornNamesAValue(node *shimast.Node) bool {
-  if isValueReference(node) {
-    return true
-  }
-  for node.Parent.Kind == shimast.KindQualifiedName && node.Parent.AsQualifiedName().Left == node {
-    node = node.Parent
-  }
-  switch parent := node.Parent; parent.Kind {
-  case shimast.KindTypeQuery:
-    return parent.AsTypeQueryNode().ExprName == node
-  case shimast.KindTypePredicate:
-    return parent.AsTypePredicateNode().ParameterName == node
-  }
-  return false
 }
 
 // unicornCatchFreeName returns the expected name, with underscores behind it
@@ -229,7 +211,7 @@ func unicornCatchFreeName(ctx *Context, options unicornCatchErrorNameOptions, ow
   taken := map[string]bool{}
   // A name that no scope declares is a global, which the parameter would hide.
   walkDescendants(owner, func(node *shimast.Node) {
-    if text := identifierText(node); strings.HasPrefix(text, name) && unicornNamesAValue(node) && scopes.bindingOf(node) == nil {
+    if text := identifierText(node); strings.HasPrefix(text, name) && namesValue(node) && scopes.bindingOf(node) == nil {
       taken[text] = true
     }
   })

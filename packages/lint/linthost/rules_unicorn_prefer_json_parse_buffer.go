@@ -88,7 +88,7 @@ func unicornIsNamedOnce(ctx *Context, binding *lexicalBinding, read *shimast.Nod
       return
     }
     isDeclaredAgain := node.Parent.Kind == shimast.KindVariableDeclaration && node.Parent.Name() == node
-    once = !isDeclaredAgain && !unicornNamesAValue(node) && node.Parent.Kind != shimast.KindExportSpecifier
+    once = !isDeclaredAgain && !namesValue(node) && node.Parent.Kind != shimast.KindExportSpecifier
   })
   return once
 }

@@ -60,9 +60,8 @@ func unicornUsesByName(ctx *Context) map[string][]*shimast.Node {
   }
   uses := map[string][]*shimast.Node{}
   forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
-    // An export specifier and `typeof items` are uses, though no value is read.
-    parent := node.Parent.Kind
-    if isValueReference(node) || parent == shimast.KindExportSpecifier || parent == shimast.KindTypeQuery {
+    // An export specifier is a use, though it reads no value.
+    if namesValue(node) || node.Parent.Kind == shimast.KindExportSpecifier {
       name := identifierText(node)
       uses[name] = append(uses[name], node)
     }
