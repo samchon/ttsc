@@ -10,6 +10,7 @@ import (
   "sync"
   "time"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/importnames"
   "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
@@ -53,18 +54,7 @@ type importTargets struct {
 
 // importExtensions lists the endings that an import may leave out, in the order
 // in which they are tried.
-var importExtensions = [...]string{
-  ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
-}
-
-// sourceExtensions lists what an import with a JavaScript extension names before
-// the JavaScript file itself.
-var sourceExtensions = map[string][]string{
-  ".js":  {".ts", ".tsx", ".d.ts"},
-  ".jsx": {".tsx", ".ts", ".d.ts"},
-  ".mjs": {".mts", ".d.mts"},
-  ".cjs": {".cts", ".d.cts"},
-}
+var importExtensions = append(importnames.TypeScriptExtensions[:], ".js", ".jsx", ".mjs", ".cjs")
 
 // importTargetWork counts the filesystem work of an importTargets. A proof costs
 // several questions beside its listing.
@@ -384,11 +374,9 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   parent := filepath.Dir(target)
   read := []string{parent}
   entries, base := t.listing(parent), filepath.Base(target)
-  written := filepath.Ext(base)
-  for _, extension := range sourceExtensions[written] {
-    path, name := strings.TrimSuffix(target, written)+extension, strings.TrimSuffix(base, written)+extension
-    if kindOf(entries, path, name) == entryFile {
-      return found(path), read
+  for _, source := range importnames.TypeScriptSources(target) {
+    if kindOf(entries, source, filepath.Base(source)) == entryFile {
+      return found(source), read
     }
   }
   itself := kindOf(entries, target, base)

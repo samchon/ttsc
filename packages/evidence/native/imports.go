@@ -9,6 +9,7 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
+  "github.com/samchon/ttsc/packages/ttsc/driver/importnames"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
 )
 
@@ -111,35 +112,9 @@ func stringLiteralText(node *shimast.Node) string {
   return node.Text()
 }
 
-// typeScriptModuleExtensions are the suffixes an extensionless specifier may
-// take, a source file before the declaration file that would describe it.
-var typeScriptModuleExtensions = []string{
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".d.ts",
-  ".d.mts",
-  ".d.cts",
-}
-
-// emittedModuleSources names the sources that compile to a file with each
-// emitted extension, in the order TypeScript tries them.
-var emittedModuleSources = map[string][]string{
-  ".js":  {".ts", ".tsx", ".d.ts"},
-  ".jsx": {".tsx", ".ts", ".d.ts"},
-  ".mjs": {".mts", ".d.mts"},
-  ".cjs": {".cts", ".d.cts"},
-}
-
 // moduleCandidates lists the files a specifier may denote, most specific first:
 // those its own extension names, and those behind an appended extension or in a
 // directory of that name.
-//
-// The `.js` rewrite is not a convenience: under `nodenext` a TypeScript source
-// must spell its sibling as `./x.js`, so refusing to map it back would make the
-// correct import form unresolvable. It does not end the search, because a name
-// such as `chart.js` may also be a directory or the front of `chart.js.ts`.
 //
 // The second list is long and seldom needed, so a caller asks it only when the
 // first has no answer.
@@ -147,11 +122,8 @@ func moduleCandidates(base string) (named []string, appended []string) {
   if isTypeScriptPath(base) {
     named = append(named, base)
   }
-  extension := path.Ext(base)
-  for _, source := range emittedModuleSources[extension] {
-    named = append(named, strings.TrimSuffix(base, extension)+source)
-  }
-  for _, extension := range typeScriptModuleExtensions {
+  named = append(named, importnames.TypeScriptSources(base)...)
+  for _, extension := range importnames.TypeScriptExtensions {
     appended = append(appended, base+extension)
   }
   return named, append(appended, directoryCandidates(base)...)
@@ -159,8 +131,8 @@ func moduleCandidates(base string) (named []string, appended []string) {
 
 // directoryCandidates lists the files that answer for a directory.
 func directoryCandidates(directory string) []string {
-  candidates := make([]string, 0, len(typeScriptModuleExtensions))
-  for _, extension := range typeScriptModuleExtensions {
+  candidates := make([]string, 0, len(importnames.TypeScriptExtensions))
+  for _, extension := range importnames.TypeScriptExtensions {
     candidates = append(candidates, path.Join(directory, "index"+extension))
   }
   return candidates
@@ -281,7 +253,7 @@ func packageTypeEntries(
 // units under the module that matched instead — which is how
 // `functional.health.get` collapses to `get`.
 func typeScriptEntryTarget(target string) string {
-  for _, extension := range typeScriptModuleExtensions {
+  for _, extension := range importnames.TypeScriptExtensions {
     if strings.HasSuffix(target, extension) {
       return target
     }
