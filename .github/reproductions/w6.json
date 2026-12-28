@@ -520,5 +520,16 @@
     "os": ["linux", "darwin"],
     "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
     "failures": ["mode: a refused deletion"]
+  },
+  {
+    "issue": 4046,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_backend_review_needs_its_final_gates.ts"
+    ],
+    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
+    "failures": [
+      "native: \"(pnpm test)\" ends the run",
+      "native: \"echo it\\\\'s; pnpm test\" ends the run"
+    ]
   }
 ]

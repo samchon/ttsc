@@ -18,7 +18,9 @@ import { AuthoredBackendReview } from "../../internal/AuthoredBackendReview";
  * 2. Complete a dry review with the two gates, and with one of them wrong.
  * 3. Report native commands of the agent, and compare which ones end the run. A
  *    line break ends a command as `;` does, unless it is quoted, continued or
- *    part of a document (#3949).
+ *    part of a document (#3949). Codex joins the arguments as a POSIX text, and
+ *    the inner text follows the rules of the shell that it names; a gate counts
+ *    in a group, a substitution and behind a prefix (#4046).
  *
  * @evidence contracts/testing.md#behavioral-verification The case sends the requests and item notifications that the runner forwards, and compares each verdict.
  * @evidence contracts/testing.md#independent-expectations The table of shell commands is written by hand from what a backend workspace offers; no pattern of the product is used.
@@ -307,13 +309,18 @@ async function nativeCommands(failures: TestFailureLedger): Promise<void> {
     'pwsh -File "pnpm test"',
     "rg schema packages",
     "git commit -m 'one\npnpm test'",
-    "echo one `\npnpm test",
+    "pwsh -Command 'echo one `\npnpm test'",
     "echo one \\\npnpm test",
     "ls # don't\ngit status",
     "ls\n# pnpm test",
     "cat > notes.md <<'EOF'\npnpm test\nEOF\ngit status",
-    "Set-Content notes.md @'\nit's\npnpm test\n'@",
+    "pwsh -Command \"Set-Content notes.md @'\nit's\npnpm test\n'@\"",
     "bash check.sh",
+    "command -v ttsc",
+    "echo '$(pnpm test)' \"\\$(pnpm test)\"",
+    "bash -lc \"rg 'x' -e \\\"a|pnpm test b\\\"\"",
+    "git commit -m \"$(cat <<'EOF'\nit's (green)\npnpm test\nEOF\n)\"",
+    "pwsh -Command 'cd \"C:\\one\\\"; git status \"; pnpm test\"'",
   ])
     failures.row(`native: ${JSON.stringify(command)} is allowed`, () =>
       assert.deepEqual([...observe(review, { command })], ["one"]),
@@ -342,6 +349,29 @@ async function nativeCommands(failures: TestFailureLedger): Promise<void> {
     "cat > notes.md <<EOF\ntext\nEOF\npnpm test",
     "bash <<EOF\npnpm test\nEOF",
     "echo $((1<<2))\npnpm test",
+    "pnpm run --silent test",
+    "(pnpm test)",
+    "{ pnpm test; }",
+    "check() { pnpm test; }; check",
+    "echo $(pnpm test)",
+    'echo "result: $(pnpm test)"',
+    "echo `pnpm test`",
+    "cat <<EOF\n$(pnpm test)\nEOF",
+    "diff <(pnpm test) expected.log",
+    "CI=1 pnpm test",
+    "env CI=1 pnpm test",
+    "timeout 60s pnpm test",
+    "if true; then pnpm test; fi",
+    "for i in 1 2; do pnpm test; done",
+    "! pnpm test",
+    "eval 'pnpm test'",
+    "echo it\\'s; pnpm test",
+    "bash -lc \"echo it\\\\'s; pnpm test\"",
+    "pwsh -Command '$out = pnpm test'",
+    "pwsh -Command 'if ($x) { pnpm test }'",
+    "pwsh -Command '(pnpm test).Length'",
+    "pwsh -Command 'cd \"C:\\one\\\"; pnpm test'",
+    'cmd /c "if exist one.txt (pnpm test)"',
   ])
     failures.row(`native: ${JSON.stringify(command)} ends the run`, () =>
       assert.throws(() => observe(review, { command }), {

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EvidenceBenchmarkReviewProcess } from "./EvidenceBenchmarkReviewProcess";
+import { EvidenceBenchmarkShell } from "./EvidenceBenchmarkShell";
 import type { ITtscEvidenceBenchmarkGoalRecord } from "./structures/ITtscEvidenceBenchmarkGoalRecord";
 import type {
   ITtscEvidenceBenchmarkReviewCalibration,
@@ -1489,14 +1490,12 @@ export namespace EvidenceBenchmarkReviewLedger {
     value === "final";
 
   const isBackendLifecycleCommand = (command: string): boolean =>
-    shellCommands(command).some((tokens) => {
-      const executable: string = executableName(tokens[0]!);
+    EvidenceBenchmarkShell.commands(command).some((tokens) => {
+      const executable: string = EvidenceBenchmarkShell.programName(tokens[0]!);
       if (PACKAGE_MANAGERS.has(executable)) {
-        const actionIndex: number = skipCommandOptions(tokens, 1);
+        const actionIndex: number = packageActionIndex(tokens);
         const action: string | undefined = tokens[actionIndex]?.toLowerCase();
         if (action === undefined) return false;
-        if (action === "run" || action === "run-script")
-          return isBackendScript(tokens[actionIndex + 1]);
         if (isBackendScript(action)) return true;
         const toolIndex: number = ["exec", "dlx", "x"].includes(action)
           ? skipCommandOptions(tokens, actionIndex + 1)
@@ -1509,15 +1508,19 @@ export namespace EvidenceBenchmarkReviewLedger {
     });
 
   const isBackendResidentCommand = (command: string): boolean =>
-    shellCommands(command).some((tokens) => {
-      if (!PACKAGE_MANAGERS.has(executableName(tokens[0]!))) return false;
-      const actionIndex: number = skipCommandOptions(tokens, 1);
-      const action: string | undefined = tokens[actionIndex]?.toLowerCase();
-      return action === "dev"
-        ? true
-        : (action === "run" || action === "run-script") &&
-            tokens[actionIndex + 1]?.toLowerCase() === "dev";
-    });
+    EvidenceBenchmarkShell.commands(command).some(
+      (tokens) =>
+        PACKAGE_MANAGERS.has(EvidenceBenchmarkShell.programName(tokens[0]!)) &&
+        tokens[packageActionIndex(tokens)]?.toLowerCase() === "dev",
+    );
+
+  /** Finds the script or command that a package manager is told to run. */
+  const packageActionIndex = (tokens: string[]): number => {
+    const index: number = skipCommandOptions(tokens, 1);
+    return /^run(?:-script)?$/iu.test(tokens[index] ?? "")
+      ? skipCommandOptions(tokens, index + 1)
+      : index;
+  };
 
   const isBackendScript = (value: string | undefined): boolean =>
     value !== undefined &&
@@ -1528,7 +1531,7 @@ export namespace EvidenceBenchmarkReviewLedger {
   const isBackendTool = (tokens: string[]): boolean => {
     const executable: string | undefined = tokens[0];
     if (executable === undefined) return false;
-    const name: string = executableName(executable);
+    const name: string = EvidenceBenchmarkShell.programName(executable);
     if (name === "prisma") return tokens[1]?.toLowerCase() === "generate";
     if (name === "nestia") return tokens[1]?.toLowerCase() === "all";
     if (name === "ttsc") return true;
@@ -1555,149 +1558,12 @@ export namespace EvidenceBenchmarkReviewLedger {
     return index;
   };
 
-  const executableName = (value: string): string =>
-    value
-      .split(/[\\/]/u)
-      .at(-1)!
-      .toLowerCase()
-      .replace(/\.(?:cmd|exe)$/u, "");
-
   const PACKAGE_MANAGERS: ReadonlySet<string> = new Set([
     "pnpm",
     "npm",
     "yarn",
     "bun",
   ]);
-
-  /** Each shell with the option after which it takes the text of a command. */
-  const SHELLS: ReadonlyMap<string, RegExp> = new Map([
-    ["powershell", /^-(?:command|c)$/iu],
-    ["pwsh", /^-(?:command|c)$/iu],
-    ["cmd", /^\/c$/iu],
-    ["bash", /^-[a-z]*c[a-z]*$/iu],
-    ["sh", /^-[a-z]*c[a-z]*$/iu],
-    ["zsh", /^-[a-z]*c[a-z]*$/iu],
-  ]);
-
-  const shellOption = (tokens: string[]): RegExp | undefined =>
-    tokens.length === 0 ? undefined : SHELLS.get(executableName(tokens[0]!));
-
-  /**
-   * The tokens of every command in a text. A shell with a command text counts as
-   * the commands of that text, and a shell without one as none.
-   */
-  const shellCommands = (command: string): string[][] =>
-    shellSegments(command).flatMap((segment) => {
-      const tokens: string[] = shellTokens(segment);
-      if (tokens.length === 0) return [];
-      const option: RegExp | undefined = shellOption(tokens);
-      if (option === undefined) return [tokens];
-      const optionIndex: number = tokens.findIndex(
-        (token, index) => index > 0 && option.test(token),
-      );
-      return optionIndex === -1
-        ? []
-        : shellCommands(tokens.slice(optionIndex + 1).join(" "));
-    });
-
-  /**
-   * Cuts a text where a shell ends a command: at `;`, `|`, `&` and a line break.
-   *
-   * A quoted line break, a continued line and a comment end none. The text of a
-   * here-document or a here-string is input and holds no command, unless a shell
-   * on the same line reads the document.
-   */
-  const shellSegments = (command: string): string[] => {
-    const output: string[] = [];
-    const documents: string[] = [];
-    let line = 0;
-    let current = "";
-    let quote: "'" | '"' | undefined;
-    let index = 0;
-    const push = (): void => {
-      if (current.trim().length !== 0) output.push(current);
-      current = "";
-    };
-    const take = (pattern: RegExp): RegExpExecArray | null => {
-      pattern.lastIndex = index;
-      const match: RegExpExecArray | null = pattern.exec(command);
-      if (match !== null) index = pattern.lastIndex;
-      return match;
-    };
-    while (index < command.length) {
-      if (quote === undefined) {
-        if (take(/(?:`|(?<=\s)[\\^])\r?\n/uy) !== null) {
-          current += " ";
-          continue;
-        }
-        if (take(/(?<!\S)#[^\n]*/uy) !== null) continue;
-        if (take(/@(['"])[^\S\n]*(?=\n)[\s\S]*?\n\1@/uy) !== null) {
-          current += "''";
-          continue;
-        }
-        const document: RegExpExecArray | null = take(
-          /(?<!<)<<-?[^\S\n]*(['"]?)(\w+)\1/uy,
-        );
-        if (document !== null) {
-          current += document[0];
-          documents.push(document[2]!);
-          continue;
-        }
-      }
-      const character: string = command[index++]!;
-      if (character === "`" && index < command.length)
-        current += `${character}${command[index++]!}`;
-      else if (quote !== undefined) {
-        current += character;
-        if (character === quote) quote = undefined;
-      } else if (character === "'" || character === '"') {
-        quote = character;
-        current += character;
-      } else if (character === "\n") {
-        push();
-        const executed: boolean = output
-          .slice(line)
-          .some((segment) => shellOption(shellTokens(segment)) !== undefined);
-        // A `<<` whose word stands on no later line was no document.
-        for (const word of documents.splice(0)) {
-          const body: RegExpExecArray | null = take(
-            new RegExp(`([\\s\\S]*?)^\\t*${word}\\r?$`, "muy"),
-          );
-          if (body !== null && executed)
-            output.push(...shellSegments(body[1]!));
-        }
-        line = output.length;
-      } else if (character === ";" || character === "|" || character === "&")
-        push();
-      else current += character;
-    }
-    push();
-    return output;
-  };
-
-  const shellTokens = (command: string): string[] => {
-    const output: string[] = [];
-    let current = "";
-    let quote: "'" | '"' | undefined;
-    const push = (): void => {
-      if (current.length === 0) return;
-      output.push(current);
-      current = "";
-    };
-    for (let index = 0; index < command.length; index++) {
-      const character: string = command[index]!;
-      if (character === "`" && index + 1 < command.length)
-        current += command[++index]!;
-      else if (quote !== undefined) {
-        if (character === quote) quote = undefined;
-        else current += character;
-      } else if (character === "'" || character === '"') quote = character;
-      else if (/\s/u.test(character)) push();
-      else current += character;
-    }
-    push();
-    return output;
-  };
 
   const success = (text: string): IToolResult => ({
     contentItems: [{ type: "inputText", text }],
