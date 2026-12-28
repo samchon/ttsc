@@ -28,5 +28,25 @@
       "tests/test-ttsc/src/features/compiler/test_source_imports_read_package_fields.ts"
     ],
     "failures": ["a package field was misread"]
+  },
+  {
+    "issue": 3689,
+    "os": ["linux", "darwin", "win32"],
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_place_watch_follows_the_path_of_a_renamed_directory.ts",
+      "tests/test-ttsc/src/features/watch/test_watch_loop_has_the_lint_host_load_a_renamed_source_again.ts",
+      "tests/test-ttsc/src/features/watch/test_watch_topology_follows_a_name_changed_in_letter_case.ts",
+      "tests/test-ttsc/src/features/watch/test_windows_watch_tells_a_directory_its_new_letter_case.ts"
+    ],
+    "with": [
+      "tests/test-ttsc/src/internal/AuthoredCaselessDisk.ts",
+      "tests/test-ttsc/src/internal/AuthoredWatchLoop.ts"
+    ],
+    "failures": [
+      "a renamed directory was heard under its old path",
+      "the lint host was not told of a new letter case",
+      "a name changed in letter case alone was not followed",
+      "a directory did not hear its new letter case"
+    ]
   }
 ]
