@@ -47,7 +47,6 @@ export namespace TtscBenchmarkGraphPublisher {
     tokens: number;
     cached?: number;
     reasoning?: number;
-    tokensWithReasoning?: number;
     turns?: number;
     tools?: number;
     reads?: number;
@@ -118,7 +117,6 @@ export namespace TtscBenchmarkGraphPublisher {
     "tokens",
     "cached",
     "reasoning",
-    "tokensWithReasoning",
     "turns",
     "tools",
     "reads",
@@ -813,7 +811,6 @@ export namespace TtscBenchmarkGraphPublisher {
       "run",
       "shellSource",
       "sourceTouches",
-      "tokensWithReasoning",
       "turns",
     ] as const;
     return (

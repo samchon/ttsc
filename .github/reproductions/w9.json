@@ -135,5 +135,16 @@
       "tests/test-ttsc/src/features/utility/test_benchmark_folders_resolve_relative_values.ts"
     ],
     "failures": ["a relative folder stays unresolved"]
+  },
+  {
+    "issue": 3691,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_reasoning_counts_once.ts"
+    ],
+    "with": [
+      "tests/test-ttsc/src/internal/auditBenchmarkTrace.ts",
+      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
+    ],
+    "failures": ["the audit adds the reasoning tokens again"]
   }
 ]

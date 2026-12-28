@@ -219,7 +219,6 @@ export namespace TtscBenchmarkGraphRunner {
       "tokens",
       "cached",
       "reasoning",
-      "tokensWithReasoning",
       "turns",
       "tools",
       "reads",
@@ -1128,7 +1127,6 @@ export namespace TtscBenchmarkGraphRunner {
         "run",
         "shellSource",
         "sourceTouches",
-        "tokensWithReasoning",
         "turns",
       ] as const;
       return (

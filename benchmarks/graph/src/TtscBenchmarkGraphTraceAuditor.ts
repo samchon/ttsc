@@ -47,6 +47,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       promptFamily?: string;
     }
 
+    /** `output_tokens` already contains `reasoning_output_tokens` (#3691). */
     interface CodexUsage {
       input_tokens?: unknown;
       cached_input_tokens?: unknown;
@@ -283,7 +284,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       promptFamily: string | undefined;
       tokens: number;
       reasoningTokens: number;
-      tokensWithReasoning: number;
       tools: number;
       shell: number;
       graph: number;
@@ -342,7 +342,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       graphArmRunsWithoutMcp: number;
       medianTokens: number;
       medianReasoningTokens: number;
-      medianTokensWithReasoning: number;
       medianToolCalls: number;
       medianCommandCalls: number;
       medianMcpCalls: number;
@@ -354,12 +353,9 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       medianVisibleTraceMaterialTokens: number;
       medianInputTokensNotExplainedByVisibleTraceMaterial: number;
       totalMedianTokensSavedVsBaseline: number;
-      totalMedianTokensWithReasoningSavedVsBaseline: number;
       totalStrictExactTokensSavedVsBaseline: number;
       totalLowerBoundTokensSavedVsBaseline: number;
       totalCandidateCeilingTokensSavedVsBaseline: number;
-      totalLowerBoundTokensWithReasoningSavedVsBaseline: number;
-      totalCandidateCeilingTokensWithReasoningSavedVsBaseline: number;
       reasoningTextAvailable: boolean;
       reasoningTextNote: string;
     }
@@ -791,7 +787,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           outputTokens,
           reasoningTokens,
           tokens: inputTokens + outputTokens,
-          tokensWithReasoning: inputTokens + outputTokens + reasoningTokens,
           turns: usageByTurn.length,
           byTurn: usageByTurn,
           ledger: inputLedger,
@@ -892,9 +887,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         ),
         medianReasoningTokens: median(
           runs.map((run) => run.usage.reasoningTokens),
-        ),
-        medianTokensWithReasoning: median(
-          runs.map((run) => run.usage.tokensWithReasoning),
         ),
         medianUncachedInputTokens: median(
           runs.map((run) => run.usage.ledger.uncachedInputTokens),
@@ -1038,9 +1030,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         medianReasoningTokens: median(
           cells.map((cell) => cell.summary.medianReasoningTokens),
         ),
-        medianTokensWithReasoning: median(
-          cells.map((cell) => cell.summary.medianTokensWithReasoning),
-        ),
         medianUncachedInputTokens: median(
           cells.map((cell) => cell.summary.medianUncachedInputTokens),
         ),
@@ -1173,16 +1162,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         medianTokensSavedPctVsBaseline: median(
           comparable.map((cell) => cell.savingsVsBaseline.tokens.savedPct),
         ),
-        totalMedianTokensWithReasoningSavedVsBaseline: sum(
-          comparable.map(
-            (cell) => cell.savingsVsBaseline.tokensWithReasoning.saved,
-          ),
-        ),
-        medianTokensWithReasoningSavedPctVsBaseline: median(
-          comparable.map(
-            (cell) => cell.savingsVsBaseline.tokensWithReasoning.savedPct,
-          ),
-        ),
         totalExactAdditionalOutputTokensVsBaseline: sum(
           comparable.map(
             (cell) =>
@@ -1273,34 +1252,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
                 .candidateCeilingTokensWithObservedPromptReplay.saved,
           ),
         ),
-        totalLowerBoundTokensWithReasoningSavedVsBaseline: sum(
-          comparable.map(
-            (cell) =>
-              cell.savingsVsBaseline.theoretical.lowerBoundTokensWithReasoning
-                .saved,
-          ),
-        ),
-        medianLowerBoundTokensWithReasoningSavedPctVsBaseline: median(
-          comparable.map(
-            (cell) =>
-              cell.savingsVsBaseline.theoretical.lowerBoundTokensWithReasoning
-                .savedPct,
-          ),
-        ),
-        totalCandidateCeilingTokensWithReasoningSavedVsBaseline: sum(
-          comparable.map(
-            (cell) =>
-              cell.savingsVsBaseline.theoretical
-                .candidateCeilingTokensWithReasoning.saved,
-          ),
-        ),
-        medianCandidateCeilingTokensWithReasoningSavedPctVsBaseline: median(
-          comparable.map(
-            (cell) =>
-              cell.savingsVsBaseline.theoretical
-                .candidateCeilingTokensWithReasoning.savedPct,
-          ),
-        ),
         topSavingsVsBaselineCells: comparable
           .map((cell) => ({
             repo: cell.repo,
@@ -1310,12 +1261,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
             measuredTokens: cell.summary.medianTokens,
             savedTokens: cell.savingsVsBaseline.tokens.saved,
             savedPct: cell.savingsVsBaseline.tokens.savedPct,
-            baselineTokensWithReasoning: cell.baseline.tokensWithReasoning,
-            measuredTokensWithReasoning: cell.summary.medianTokensWithReasoning,
-            savedTokensWithReasoning:
-              cell.savingsVsBaseline.tokensWithReasoning.saved,
-            savedPctWithReasoning:
-              cell.savingsVsBaseline.tokensWithReasoning.savedPct,
             exactAdditionalOutputTokens:
               cell.savingsVsBaseline.theoretical.exactAdditionalOutputTokens,
             graphReplacementSurfaceOutputTokens:
@@ -1683,9 +1628,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       console.log(
         `cells=${s.cells} runs=${s.runs} median tokens=${Math.round(
           s.medianTokens,
-        )} median reasoning=${Math.round(
-          s.medianReasoningTokens,
-        )} median with reasoning=${Math.round(s.medianTokensWithReasoning)}`,
+        )}, of which reasoning=${Math.round(s.medianReasoningTokens)}`,
       );
       console.log(
         `median tools=${Math.round(s.medianToolCalls)} (${Math.round(
@@ -1758,7 +1701,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         console.log(
           `  ${cell.repo}/${cell.promptFamily}: ${Math.round(
             cell.medianEstimatedGraphReplaceableTokens,
-          )} replaceable, ${Math.round(cell.medianTokens)} measured + ${Math.round(
+          )} replaceable, ${Math.round(cell.medianTokens)} measured, of which ${Math.round(
             cell.medianReasoningTokens,
           )} reasoning`,
         );
@@ -1815,10 +1758,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
             s.totalMedianTokensSavedVsBaseline,
           )} median tokens (${Math.round(
             s.medianTokensSavedPctVsBaseline,
-          )}% median), saved ${Math.round(
-            s.totalMedianTokensWithReasoningSavedVsBaseline,
-          )} with reasoning (${Math.round(
-            s.medianTokensWithReasoningSavedPctVsBaseline,
           )}% median)`,
         );
         console.log(
@@ -1931,7 +1870,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         graphArmRunsWithoutMcp: auditGraphArmRunsWithoutMcp(audit),
         medianTokens: audit.suite.medianTokens,
         medianReasoningTokens: audit.suite.medianReasoningTokens,
-        medianTokensWithReasoning: audit.suite.medianTokensWithReasoning,
         medianToolCalls: audit.suite.medianToolCalls,
         medianCommandCalls: audit.suite.medianCommandCalls,
         medianMcpCalls: audit.suite.medianMcpCalls,
@@ -1950,18 +1888,12 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           audit.suite.medianInputTokensNotExplainedByVisibleTraceMaterial,
         totalMedianTokensSavedVsBaseline:
           audit.suite.totalMedianTokensSavedVsBaseline,
-        totalMedianTokensWithReasoningSavedVsBaseline:
-          audit.suite.totalMedianTokensWithReasoningSavedVsBaseline,
         totalStrictExactTokensSavedVsBaseline:
           audit.suite.totalStrictExactTokensSavedVsBaseline,
         totalLowerBoundTokensSavedVsBaseline:
           audit.suite.totalLowerBoundTokensSavedVsBaseline,
         totalCandidateCeilingTokensSavedVsBaseline:
           audit.suite.totalCandidateCeilingTokensSavedVsBaseline,
-        totalLowerBoundTokensWithReasoningSavedVsBaseline:
-          audit.suite.totalLowerBoundTokensWithReasoningSavedVsBaseline,
-        totalCandidateCeilingTokensWithReasoningSavedVsBaseline:
-          audit.suite.totalCandidateCeilingTokensWithReasoningSavedVsBaseline,
         reasoningTextAvailable: audit.reasoningTextAvailable,
         reasoningTextNote: audit.reasoningTextNote,
       }));
@@ -2025,8 +1957,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         medianTokens: row.medianTokens - first.medianTokens,
         medianReasoningTokens:
           row.medianReasoningTokens - first.medianReasoningTokens,
-        medianTokensWithReasoning:
-          row.medianTokensWithReasoning - first.medianTokensWithReasoning,
         medianToolCalls: row.medianToolCalls - first.medianToolCalls,
         medianCommandCalls: row.medianCommandCalls - first.medianCommandCalls,
         medianMcpCalls: row.medianMcpCalls - first.medianMcpCalls,
@@ -2049,9 +1979,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         totalMedianTokensSavedVsBaseline:
           row.totalMedianTokensSavedVsBaseline -
           first.totalMedianTokensSavedVsBaseline,
-        totalMedianTokensWithReasoningSavedVsBaseline:
-          row.totalMedianTokensWithReasoningSavedVsBaseline -
-          first.totalMedianTokensWithReasoningSavedVsBaseline,
         totalStrictExactTokensSavedVsBaseline:
           row.totalStrictExactTokensSavedVsBaseline -
           first.totalStrictExactTokensSavedVsBaseline,
@@ -2061,12 +1988,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         totalCandidateCeilingTokensSavedVsBaseline:
           row.totalCandidateCeilingTokensSavedVsBaseline -
           first.totalCandidateCeilingTokensSavedVsBaseline,
-        totalLowerBoundTokensWithReasoningSavedVsBaseline:
-          row.totalLowerBoundTokensWithReasoningSavedVsBaseline -
-          first.totalLowerBoundTokensWithReasoningSavedVsBaseline,
-        totalCandidateCeilingTokensWithReasoningSavedVsBaseline:
-          row.totalCandidateCeilingTokensWithReasoningSavedVsBaseline -
-          first.totalCandidateCeilingTokensWithReasoningSavedVsBaseline,
       };
     }
 
@@ -2078,7 +1999,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         console.log(
           `  [${row.index}] ${row.label}: cells=${row.cells} runs=${row.runs} median tokens=${Math.round(
             row.medianTokens,
-          )} + reasoning=${Math.round(
+          )}, of which reasoning=${Math.round(
             row.medianReasoningTokens,
           )}, tools=${Math.round(row.medianToolCalls)} (${Math.round(
             row.medianCommandCalls,
@@ -2097,8 +2018,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         console.log(
           `  delta [${entry.index}] ${entry.label} vs [0]: tokens ${signed(
             d.medianTokens,
-          )}, with reasoning ${signed(
-            d.medianTokensWithReasoning,
           )}, tools ${signed(d.medianToolCalls)}, lower-bound saved ${signed(
             d.totalLowerBoundTokensSavedVsBaseline,
           )}, candidate ceiling ${signed(
@@ -2657,13 +2576,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           reasoningTokens: median(
             samples.map((sample) => number(sample.reasoning)),
           ),
-          tokensWithReasoning: median(
-            samples.map(
-              (sample) =>
-                number(sample.tokensWithReasoning) ||
-                number(sample.tokens) + number(sample.reasoning),
-            ),
-          ),
           tools: median(samples.map((sample) => number(sample.tools))),
           shell: median(samples.map((sample) => number(sample.shell))),
           graph: median(samples.map((sample) => number(sample.graph))),
@@ -2701,14 +2613,9 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         baseline.reasoningTokens,
         summary.medianReasoningTokens,
       );
-      const tokensWithReasoningSavings = savings(
-        baseline.tokensWithReasoning,
-        summary.medianTokensWithReasoning,
-      );
       return {
         tokens: tokenSavings,
         reasoningTokens: reasoningTokenSavings,
-        tokensWithReasoning: tokensWithReasoningSavings,
         toolCalls: savings(baseline.tools, summary.medianToolCalls),
         shellCalls: savings(baseline.shell, summary.medianCommandCalls),
         assistantMessages: savings(
@@ -2736,20 +2643,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       const candidateMeasured = Math.max(
         0,
         summary.medianTokens - replacementSurface - candidateAdditional,
-      );
-      const exactMeasuredWithReasoning = Math.max(
-        0,
-        summary.medianTokensWithReasoning - exactAdditional,
-      );
-      const lowerBoundMeasuredWithReasoning = Math.max(
-        0,
-        summary.medianTokensWithReasoning - replacementSurface,
-      );
-      const candidateMeasuredWithReasoning = Math.max(
-        0,
-        summary.medianTokensWithReasoning -
-          replacementSurface -
-          candidateAdditional,
       );
       const exactReplayMeasured = Math.max(
         0,
@@ -2791,18 +2684,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         candidateCeilingTokensWithObservedPromptReplay: savings(
           baseline.tokens,
           candidateReplayMeasured,
-        ),
-        strictExactTokensWithReasoning: savings(
-          baseline.tokensWithReasoning,
-          exactMeasuredWithReasoning,
-        ),
-        lowerBoundTokensWithReasoning: savings(
-          baseline.tokensWithReasoning,
-          lowerBoundMeasuredWithReasoning,
-        ),
-        candidateCeilingTokensWithReasoning: savings(
-          baseline.tokensWithReasoning,
-          candidateMeasuredWithReasoning,
         ),
         remainingMeasuredTokensAfterExactOutput: exactMeasured,
         remainingMeasuredTokensAfterReplacementSurface: lowerBoundMeasured,
@@ -3031,7 +2912,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       "graphArmRunsWithoutMcp",
       "medianTokens",
       "medianReasoningTokens",
-      "medianTokensWithReasoning",
       "medianToolCalls",
       "medianCommandCalls",
       "medianMcpCalls",
@@ -3043,12 +2923,9 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       "medianVisibleTraceMaterialTokens",
       "medianInputTokensNotExplainedByVisibleTraceMaterial",
       "totalMedianTokensSavedVsBaseline",
-      "totalMedianTokensWithReasoningSavedVsBaseline",
       "totalStrictExactTokensSavedVsBaseline",
       "totalLowerBoundTokensSavedVsBaseline",
       "totalCandidateCeilingTokensSavedVsBaseline",
-      "totalLowerBoundTokensWithReasoningSavedVsBaseline",
-      "totalCandidateCeilingTokensWithReasoningSavedVsBaseline",
     ] as const;
 
     function isStoredAudit(value: unknown): value is StoredAudit {
@@ -3154,7 +3031,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           promptFamily: "common",
           tokens: 1000,
           reasoningTokens: 20,
-          tokensWithReasoning: 1020,
           tools: 5,
           shell: 2,
           graph: 0,
@@ -3234,7 +3110,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       const improvedSuite = {
         ...suite,
         medianTokens: suite.medianTokens - 12,
-        medianTokensWithReasoning: suite.medianTokensWithReasoning - 12,
         totalLowerBoundTokensSavedVsBaseline:
           suite.totalLowerBoundTokensSavedVsBaseline + 12,
         totalCandidateCeilingTokensSavedVsBaseline:

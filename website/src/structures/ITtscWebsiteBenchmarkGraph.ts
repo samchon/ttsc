@@ -12,7 +12,7 @@ export namespace ITtscWebsiteBenchmarkGraph {
      * them.
      */
     cached?: number;
-    /** Reasoning output tokens, counted separately from `tokens`. */
+    /** Reasoning output tokens, which `tokens` already contains. */
     reasoning?: number;
     [key: string]: unknown;
   }
@@ -125,6 +125,13 @@ export namespace ITtscWebsiteBenchmarkGraph {
      * measured.
      */
     costEstimated?: boolean;
+  }
+
+  /** API list price in USD per 1M tokens for one model. */
+  export interface PriceRates {
+    input: number;
+    cachedInput: number;
+    output: number;
   }
 
   export interface ModelGroup {

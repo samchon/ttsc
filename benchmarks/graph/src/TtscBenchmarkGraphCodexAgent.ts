@@ -536,7 +536,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
         samples[arm.name].push(m);
         console.log(
           `  ${arm.name.padEnd(8)} run ${r + 1}: ${m.tokens} tok` +
-            (m.reasoning ? ` (+${m.reasoning} reasoning)` : "") +
+            (m.reasoning ? ` (${m.reasoning} of them reasoning)` : "") +
             `, ${m.tools} tools ` +
             `(shell ${m.shell}, source ${m.sourceTouches ?? 0}, graph ${m.graph}, web ${m.web ?? 0}), ${(m.durMs / 1000).toFixed(0)}s` +
             (m.ok ? "" : `  [FAILED${m.error ? `: ${m.error}` : ""}]`),
@@ -1100,7 +1100,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
         tokens,
         cached,
         reasoning,
-        tokensWithReasoning: tokens + reasoning,
         turns,
         usage,
         tools,

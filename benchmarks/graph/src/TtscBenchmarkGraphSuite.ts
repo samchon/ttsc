@@ -25,7 +25,6 @@ export namespace TtscBenchmarkGraphSuite {
     tokens: number;
     cached?: number;
     reasoning?: number;
-    tokensWithReasoning?: number;
     turns?: number;
     tools?: number;
     reads?: number;
@@ -107,7 +106,6 @@ export namespace TtscBenchmarkGraphSuite {
       "tokens",
       "cached",
       "reasoning",
-      "tokensWithReasoning",
       "turns",
       "tools",
       "reads",
