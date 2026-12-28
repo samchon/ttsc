@@ -283,7 +283,7 @@ func matchGroup(groups []sortImportsGroup, specifier string, typeOnly bool) int 
         thirdPartyIdx = i
       }
     case g.builtin:
-      if isBuiltinModule(specifier) {
+      if isNodeModule(specifier) {
         return i
       }
     case g.typesOnly:
@@ -322,44 +322,6 @@ func (r moduleRank) gapTo(next moduleRank, groups []sortImportsGroup, eol, inden
     return eol + eol + indent
   }
   return eol + indent
-}
-
-// nodeBuiltinModules contains the exact Node.js built-in identifiers available
-// without the node: prefix. Subpaths are distinct modules, not arbitrary
-// descendants of a built-in basename. Prefix-only modules are handled separately.
-var nodeBuiltinModules = map[string]struct{}{
-  "_http_agent": {}, "_http_client": {}, "_http_common": {},
-  "_http_incoming": {}, "_http_outgoing": {}, "_http_server": {},
-  "_stream_duplex": {}, "_stream_passthrough": {}, "_stream_readable": {},
-  "_stream_transform": {}, "_stream_wrap": {}, "_stream_writable": {},
-  "_tls_common": {}, "_tls_wrap": {},
-  "assert": {}, "async_hooks": {}, "buffer": {}, "child_process": {},
-  "assert/strict": {},
-  "cluster":       {}, "console": {}, "constants": {}, "crypto": {},
-  "dgram": {}, "diagnostics_channel": {}, "dns": {}, "domain": {},
-  "dns/promises": {}, "events": {}, "fs": {}, "fs/promises": {},
-  "http": {}, "http2": {}, "https": {},
-  "inspector": {}, "module": {}, "net": {}, "os": {}, "path": {},
-  "inspector/promises": {}, "path/posix": {}, "path/win32": {},
-  "perf_hooks": {}, "process": {}, "punycode": {}, "querystring": {},
-  "readline": {}, "repl": {}, "stream": {}, "string_decoder": {},
-  "readline/promises": {}, "stream/consumers": {}, "stream/promises": {},
-  "stream/web": {}, "sys": {}, "timers": {}, "timers/promises": {},
-  "tls": {}, "trace_events": {},
-  "tty": {}, "url": {}, "util": {}, "v8": {}, "vm": {}, "wasi": {},
-  "util/types": {}, "worker_threads": {}, "zlib": {},
-}
-
-// isBuiltinModule reports whether the specifier names a Node.js built-in
-// module. `node:fs`, `fs`, and `fs/promises` all qualify.
-func isBuiltinModule(specifier string) bool {
-  switch specifier {
-  case "node:sea", "node:sqlite", "node:test", "node:test/reporters":
-    return true
-  }
-  name := strings.TrimPrefix(specifier, "node:")
-  _, ok := nodeBuiltinModules[name]
-  return ok
 }
 
 // specifierListHasCommentTrivia returns true when the source around and
