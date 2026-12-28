@@ -1,3 +1,4 @@
+import type { BuildEdges } from "../../compiler/internal/build/BuildEdges";
 import type { CompilerInputs } from "../../compiler/internal/build/CompilerInputs";
 import type { ResidentCheckWatchChange } from "../../compiler/internal/build/ResidentCheckWatchChange";
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
@@ -28,6 +29,9 @@ export interface TtscSingleFileEmitOptions extends TtscCommonOptions {
 
   /** Optional output file, absolute or resolved from the invocation `cwd`. */
   out?: string;
+
+  /** Answers in place of the programs and the cleanup of this emit. */
+  edges?: BuildEdges;
 
   /** Suppress summary banners from ttsc/native sidecars. Defaults to `true`. */
   quiet?: boolean;

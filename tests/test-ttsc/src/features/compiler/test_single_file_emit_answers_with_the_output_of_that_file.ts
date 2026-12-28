@@ -20,10 +20,12 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * 2. Write the result to a file whose folder does not exist.
  * 3. Name files the project does not emit, and break the project.
  * 4. Switch the output off, and require only that the project holds the file.
+ * 5. Refuse the removal of the private folder, after an answer and after a
+ *    failure, and require both causes of the second.
  *
  * @evidence contracts/testing.md#behavioral-verification The production operation selects the project, builds it, finds the owner of each output and cleans up over real files; only the compiler is answered.
  * @evidence contracts/testing.md#independent-expectations Each source exports a name of its own, so the returned text says which file it came from.
- * @evidence contracts/testing.md#distinguishing-cases Two files of one name, five spellings, a declaration, an excluded and a missing file, a type error and a broken config. A check accepts the declaration that an emit refuses, and both refuse the excluded file.
+ * @evidence contracts/testing.md#distinguishing-cases Two files of one name, five spellings, a declaration, an excluded and a missing file, a type error and a broken config. A check accepts the declaration that an emit refuses, and both refuse the excluded file. A refused removal is the error of an emit that had an answer, and does not hide another failure.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no compiler starts.
  */
 export function test_single_file_emit_answers_with_the_output_of_that_file(): void {
@@ -193,4 +195,31 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   released("a check of a file outside the project");
   assert.equal(fs.existsSync(at("src/a/index.js")), false);
   ledger.throwIfFailed("A file was answered with the wrong output");
+
+  // 5. A file that another program holds open keeps its folder on Windows.
+  const refused = new Error("the folder is in use");
+  const removals: string[] = [];
+  const edges = {
+    remove: (folder: string): never => {
+      removals.push(path.basename(folder));
+      fs.rmSync(folder, { recursive: true });
+      throw refused;
+    },
+  };
+  assert.throws(
+    () => emit({ edges, file: "src/a/index.ts" }),
+    (error) => error === refused,
+  );
+  assert.throws(
+    () => emit({ edges, file: "outside.ts" }),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.match(error.message, /emission and temporary output cleanup/);
+      assert.deepEqual(error.errors, [error.cause, refused]);
+      assert.match(String(error.cause), /emitted no JavaScript owned by/);
+      return true;
+    },
+  );
+  assert.equal(removals.length, 2, "each emit removes its folder once");
+  for (const folder of removals) assert.match(folder, /^ttsc-single-file-/);
 }

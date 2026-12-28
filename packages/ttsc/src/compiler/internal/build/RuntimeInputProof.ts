@@ -140,6 +140,13 @@ export namespace RuntimeInputProof {
    * needs one lstat. A link still needs its target checked separately. A file
    * with the reserved directory digest cannot supply a host proof.
    *
+   * @param file The declared input.
+   * @param reads How the bytes and the physical place of a file are read. A
+   *   caller that wraps one can act between the two stats. Defaults to the
+   *   actual reads.
+   * @returns The physical place and the hash, or two `null` for an absent
+   *   input.
+   * @throws When the input changes meanwhile, or has no supported kind.
    * @evidence contracts/common.md#principled-implementation Raw file bytes and the existing ttsc:host-input:directory domain marker reproduce the descriptor/native host-input contract, with physical identity and the metadata that witnesses the observed fact checked before and after.
    * @evidence contracts/common.md#clear-and-simple-design One observer supplies the same declared-host codec to input capture and retained-result admission, independently of compiler text and enumeration predicates.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only ENOENT/ENOTDIR establish absence; unsupported entry kinds, read failures and changing witnesses refuse reuse instead of becoming empty content.
@@ -151,7 +158,13 @@ export namespace RuntimeInputProof {
    */
   export function observeHostInput(
     file: string,
+    reads: {
+      content?(file: string): Buffer | undefined;
+      place?(file: string): string | null;
+    } = {},
   ): readonly [string | null, string | null] {
+    const content = reads.content ?? RuntimeFilesystem.readObservedRegularFile;
+    const place = reads.place ?? physical;
     let entry: fs.BigIntStats | undefined;
     try {
       entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
@@ -160,13 +173,13 @@ export namespace RuntimeInputProof {
       if (!missing(error)) throw error;
     }
     if (entry === undefined) return [null, null];
-    const beforePhysical = physical(file);
+    const beforePhysical = place(file);
     let before = entry;
     try {
       if (entry.isSymbolicLink()) before = fs.statSync(file, { bigint: true });
     } catch (error) {
       if (!missing(error)) throw error;
-      if (beforePhysical !== null || physical(file) !== null)
+      if (beforePhysical !== null || place(file) !== null)
         throw new Error("Host input changed during absence observation.");
       return [null, null];
     }
@@ -176,10 +189,10 @@ export namespace RuntimeInputProof {
     if (before.isDirectory()) {
       hash = DIRECTORY_HASH;
     } else {
-      const content = RuntimeFilesystem.readObservedRegularFile(file);
-      if (content === undefined)
+      const bytes = content(file);
+      if (bytes === undefined)
         throw new Error("Host input changed kind during observation.");
-      hash = digest(content);
+      hash = digest(bytes);
       if (hash === DIRECTORY_HASH)
         throw new Error("Host file has the reserved directory digest.");
     }
@@ -187,7 +200,7 @@ export namespace RuntimeInputProof {
     if (
       HostInputMetadataSignatures.identity(before) !==
         HostInputMetadataSignatures.identity(after) ||
-      beforePhysical !== physical(file)
+      beforePhysical !== place(file)
     )
       throw new Error("Host input changed during observation.");
     return [beforePhysical, hash];

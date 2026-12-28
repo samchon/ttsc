@@ -418,7 +418,7 @@ export namespace RuntimeBuildInputs {
     const identity = (): string | undefined => {
       hostObservations = new Map();
       try {
-        if (process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1")
+        if (environmentValue("TTSC_PLUGIN_DESCRIPTOR_LOAD") === "1")
           return refuse("descriptor-bootstrap");
         const node =
           execution.nativePlugins.length === 0
@@ -444,6 +444,7 @@ export namespace RuntimeBuildInputs {
             RuntimeFilesystem.realpathWitness(directory) !== directory ||
             !loadNativeHostPath().pluginSourceStateHolds(directory, state, {
               projectRoot: execution.projectRoot,
+              readEnvironment: options.edges?.goEnvironment,
             })
           )
             return refuse("plugin-source-proof-changed");

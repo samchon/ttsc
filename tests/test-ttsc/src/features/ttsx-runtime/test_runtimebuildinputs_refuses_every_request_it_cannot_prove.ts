@@ -267,6 +267,18 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
     "a descriptor input lay elsewhere",
   );
 
+  // A build that runs while a descriptor is loaded is never stored.
+  for (const [value, named] of [
+    ["1", false],
+    ["0", true],
+  ] as const)
+    assert.equal(
+      nameOf(create({ env: { TTSC_PLUGIN_DESCRIPTOR_LOAD: value } })) !==
+        undefined,
+      named,
+      `a descriptor load: ${value}`,
+    );
+
   // No Go command is answered here, so the state of a source is not proven.
   fs.mkdirSync(at("plugin"));
   assert.equal(

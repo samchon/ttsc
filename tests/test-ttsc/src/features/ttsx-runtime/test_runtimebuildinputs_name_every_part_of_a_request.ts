@@ -5,11 +5,14 @@ import path from "node:path";
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
 import { RuntimeBuildInputs } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildInputs";
+import { PluginBuildEnvironmentReadings } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentReadings";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { pluginSourceState } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceState";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
  * Verifies that the name of a stored runtime build changes with each part of
@@ -23,11 +26,13 @@ import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEv
  * 2. Replace the bytes of the compiler, the host and Node, each with as many
  *    others, and put those of the host back.
  * 3. Rewrite a response file between two requests, then restore it.
+ * 4. Report the state of a plugin source. Rewrite and restore the source, then
+ *    replace the Go tool, and require a name only while the state holds.
  *
  * @evidence contracts/testing.md#behavioral-verification The production factory names real requests over a real project; two names are compared, never their form.
  * @evidence contracts/testing.md#independent-expectations Each part is changed alone by a literal beside it, and all names must differ from the first one and from each other.
- * @evidence contracts/testing.md#distinguishing-cases The unchanged request and the restored host and response file keep their name, so a name that always changes fails too.
- * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; the compiler, the host and Node are small authored files, and a command to the compiler fails the case.
+ * @evidence contracts/testing.md#distinguishing-cases The unchanged request and the restored host and response file keep their name, so a name that always changes fails too. An edited plugin source has no name under its former state and another one under its present state.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; the compiler, the host, Node and Go are small authored files, and a command to the compiler fails the case.
  */
 export function test_runtimebuildinputs_name_every_part_of_a_request(): void {
   const config = '{"compilerOptions":{},"include":["src"]}';
@@ -70,12 +75,13 @@ export function test_runtimebuildinputs_name_every_part_of_a_request(): void {
       ...changes,
     }) as unknown as ITtscLoadedNativePlugin;
   const env = { TTSC_NODE_BINARY: node };
+  const go = new AuthoredGoTool(at("sdk"));
   const selected = resolve();
-  const name = (
+  const nameOf = (
     options: RunBuildOptions = {},
     execution: Partial<Execution> = {},
-  ): string => {
-    const named = compiler.run(
+  ): string | undefined =>
+    compiler.run(
       () =>
         RuntimeBuildInputs.create(
           {
@@ -88,8 +94,13 @@ export function test_runtimebuildinputs_name_every_part_of_a_request(): void {
           },
           { ...selected, nativePlugins: [host()], ...execution },
         )?.identity(),
-      (command) => AuthoredDescriptorEvaluator.runtime(command.binary),
+      (command) =>
+        command.binary === node
+          ? AuthoredDescriptorEvaluator.runtime(command.binary)
+          : go.answer(command),
     );
+  const name = (...request: Parameters<typeof nameOf>): string => {
+    const named = nameOf(...request);
     assert.equal(typeof named, "string", "the request has a name");
     return named!;
   };
@@ -170,5 +181,71 @@ export function test_runtimebuildinputs_name_every_part_of_a_request(): void {
   assert.notEqual(answered(), strict, "a response file says something else");
   rewrite(at("arguments.txt"), "--strict true\n");
   assert.equal(answered(), strict, "and the same again");
+
+  // 4. A plugin source, proven under the Go that builds it.
+  const plugin = at("plugin");
+  const main = path.join(plugin, "main.go");
+  TestProject.writeFiles(plugin, {
+    "go.mod": "module example.com/p\n",
+    "main.go": "package main\n",
+  });
+  const goScope = {
+    cwd: () => root,
+    env: {
+      GOENV: at("go.settings"),
+      GOTOOLCHAIN: "local",
+      TTSC_GO_BINARY: go.binary,
+    },
+  };
+  const goEnvironment = (directory: string, refresh?: boolean): string =>
+    PluginBuildEnvironmentReadings.read(
+      directory,
+      refresh,
+      undefined,
+      goScope,
+      // The project holds the clock probe, as in every unit without Go.
+      (project) =>
+        PluginContentIdentities.temporaryReference(project, new Map(), [])
+          .references,
+    );
+  const stateOf = (): string =>
+    go.run(() =>
+      pluginSourceState(plugin, { environment: goEnvironment(plugin) }),
+    );
+  /** The name of a request whose load reported this state. */
+  const reported = (state: string): string | undefined =>
+    nameOf(
+      { edges: { goEnvironment } },
+      {
+        pluginLoad: {
+          deferredHostInputs: [],
+          descriptorReadsDeclared: true,
+          discoveryInputsComplete: true,
+          hostInputHashes: {},
+          hostInputRealpaths: {},
+          hostInputs: [],
+          nativePlugins: [],
+          pluginSources: { [plugin]: state },
+          project: selected.project,
+        } as unknown as NonNullable<Execution["pluginLoad"]>,
+      },
+    );
+  const state = stateOf();
+  const sourced = reported(state);
+  assert.equal(typeof sourced, "string", "the state of the source holds");
+  assert.equal(reported(state), sourced, "and names the same build again");
+  assert.equal(reported(`${state}0`), undefined, "a state of nothing");
+  rewrite(main, "package main // edited\n");
+  assert.equal(reported(state), undefined, "the source was edited");
+  const edited = reported(stateOf());
+  assert.equal(typeof edited, "string", "the build of the edited source");
+  assert.notEqual(edited, sourced, "is another one");
+  rewrite(main, "package main\n");
+  assert.equal(reported(state), sourced, "the source is as it was");
+  AuthoredGoTool.install(go.sdk, "another go");
+  assert.equal(reported(state), undefined, "the Go tool was replaced");
+  const rebuilt = reported(stateOf());
+  assert.equal(typeof rebuilt, "string", "the build of the other Go");
+  assert.notEqual(rebuilt, sourced, "is another one too");
   assert.deepEqual(compiler.taken(), [], "no compiler starts");
 }
