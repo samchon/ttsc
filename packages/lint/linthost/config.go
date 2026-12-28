@@ -2627,17 +2627,10 @@ func configWatchInputs(
   return files, directories, entries
 }
 
+// configDependencyRealpath returns the physical path that the record of a
+// dependency holds, or nil for a missing one.
 func configDependencyRealpath(location string) *string {
-  absolute, err := filepath.Abs(location)
-  if err != nil {
-    return nil
-  }
-  resolved := realProjectPath(absolute)
-  if _, statErr := os.Stat(resolved); statErr != nil {
-    return nil
-  }
-  resolved = filepath.Clean(resolved)
-  return &resolved
+  return configevaluations.PhysicalPath(location)
 }
 
 func configDependencyDigest(
@@ -3328,7 +3321,7 @@ func (c *configMatchContext) resolveFile(fileName string) string {
     resolved, _ = c.memo.freshPhysicalPaths.known(file)
   }
   if resolved == "" {
-    resolved = realProjectPath(file)
+    resolved = pathidentity.Location(file)
   }
   if current {
     c.fileReal = resolved
@@ -3364,7 +3357,7 @@ func (c *configMatchContext) resolveBase(baseDir string) string {
     resolved = c.memo.freshPhysicalPaths.bases[base]
   }
   if resolved == "" {
-    resolved = realProjectPath(base)
+    resolved = pathidentity.Location(base)
   }
   if c != nil {
     c.lastBaseDir = baseDir
