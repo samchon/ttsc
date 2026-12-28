@@ -1,25 +1,28 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-import { resolveNativePackagePath } from "../../../../../packages/ttsc/src/compiler/internal/project/resolveNativePackagePath";
 import { resolveGoCompiler } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveGoCompiler";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies the installed Go package boundary refuses a decoded lookalike.
+ * Verifies the search for the bundled Go compiler refuses a package whose path
+ * is no text.
  *
- * 1. Author the scoped Go package and its normal installed binary layout.
- * 2. On Linux, link the package name to a distinct native byte path.
- * 3. Require the package lookup to refuse that physical target, whatever stands or
- *    stood at the decoded name (samchon/ttsc#3837).
+ * Node reads such a path as text and so names another folder. Whatever stands
+ * there would be started as the compiler, or the search would pass over the
+ * installed package without a word (samchon/ttsc#3837).
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises the native package path selected by resolveGoCompiler via its shared resolver, and checks the actual compiler selector still returns an explicit override untouched.
- * @evidence contracts/testing.md#independent-expectations Separate native directories contain the same library-shaped fixtures. The declared package alias and diagnostic supply independent expected paths.
- * @evidence contracts/testing.md#distinguishing-cases Ordinary package lookup and the explicit override run everywhere. A Linux package link distinguishes a raw SDK directory from its UTF-8 lookalike. The rows are the ends that Node's lookup of the lookalike can have: an answer, a remembered answer, and an error of the file system with three codes.
- * @evidence contracts/testing.md#execution-ownership The test owns both package trees and their symlink. It resolves the SDK path without executing either Go file.
+ * 1. Install the Go package of this platform into a private tree. Where no folder
+ *    can have such a name, require its compiler and stop.
+ * 2. On Linux, link the package to a folder whose name is no text.
+ * 3. Require the refusal, whatever stands or stood at the name that Node reads.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The selector of the build searches the private tree, as it searches the tree of an installed ttsc.
+ * @evidence contracts/testing.md#independent-expectations The case writes the package at the path that npm gives it. The refusal names the installed path, which is text.
+ * @evidence contracts/testing.md#distinguishing-cases Other systems than Linux find the ordinary package. The rows are the ends that Node's lookup of the other name can have: an answer, a remembered answer, and an error of the file system with three codes. A search that goes on to the next place returns `go` and fails each row. `test_go_compiler_is_found_in_the_documented_order` covers the other places.
+ * @evidence contracts/testing.md#execution-ownership The case owns both package trees and their link. It starts neither Go file.
  */
 export function test_bundled_go_package_selection_refuses_a_lossy_native_alias(): void {
   const root = fs.realpathSync.native(
@@ -34,28 +37,17 @@ export function test_bundled_go_package_selection_refuses_a_lossy_native_alias()
     Buffer.concat([raw, Buffer.from(suffix)]);
   const binary = process.platform === "win32" ? "go.exe" : "go";
   const relative = `bin/go/bin/${binary}`;
-  const from = path.join(root, "caller.cjs");
-  const specifier = `@ttsc/${name}/${relative}`;
-  const resolve = () =>
-    resolveNativePackagePath(
-      createRequire(from),
-      from,
-      specifier,
-      "bundled Go executable",
-    );
+  const search = () =>
+    resolveGoCompiler({ HOME: root }, path.join(root, "caller.cjs"));
   try {
     fs.mkdirSync(path.join(alias, "bin/go/bin"), { recursive: true });
     fs.writeFileSync(path.join(alias, relative), "fixture");
-    const override = "caller-path";
-    assert.deepEqual(resolveGoCompiler({ TTSC_GO_BINARY: override }), {
-      binary: override,
-      bundled: false,
-    });
     if (process.platform !== "linux") {
-      assert.equal(
-        fs.realpathSync.native(resolve()),
-        path.join(alias, relative),
-      );
+      assert.deepEqual(search(), {
+        binary: path.join(alias, relative),
+        bundled: true,
+        packageManifest: path.join(alias, "package.json"),
+      });
       return;
     }
     const installed = path.join(root, "installed");
@@ -79,7 +71,7 @@ export function test_bundled_go_package_selection_refuses_a_lossy_native_alias()
       failures.row(name, () => {
         stand();
         try {
-          assert.throws(resolve, {
+          assert.throws(search, {
             message: `ttsc: bundled Go executable has no UTF-8 physical path: ${path.join(alias, relative)}`,
           });
         } finally {

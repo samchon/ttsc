@@ -16,7 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * selected file again, in every project that reached it (samchon/ttsc#1852).
  *
  * 1. Capture three sources twice, each time under a newly opened store.
- * 2. Edit one source, add a fourth, then stop selecting one.
+ * 2. Edit one source, add a fourth, then stop selecting one. Edit another without
+ *    a change of its size and modification time.
  * 3. Write a source after the store's reference, give it an old modification time,
  *    and capture it twice.
  * 4. Capture library aliases in two projects, edit between observations and
@@ -24,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The production capture runs over real files under independently opened stores, and its codec counts the bytes it is handed.
  * @evidence contracts/testing.md#independent-expectations The authored sequence fixes the expected reads: three files never seen, none unchanged, the one edited, the one added, and none when a file merely leaves the population. Hashes are Node's SHA-256 of the authored text.
- * @evidence contracts/testing.md#distinguishing-cases First sight, full reuse, one edit among unchanged files, one addition, one removal and a file no clock can order distinguish a per-file proof from a shared or a premature one.
+ * @evidence contracts/testing.md#distinguishing-cases First sight, full reuse, one edit among unchanged files, one addition, one removal, an edit under the old size and modification time and a file no clock can order distinguish a per-file proof from a shared or a premature one.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project and starts no process.
  */
 export function test_runtimeinputcontents_reads_only_the_files_that_changed(): void {
@@ -70,6 +71,7 @@ export function test_runtimeinputcontents_reads_only_the_files_that_changed(): v
   };
   fs.writeFileSync(subject, "{}");
   for (const name of ["a.ts", "b.ts", "c.ts"]) write(name, `// ${name}`);
+  fs.utimesSync(file("a.ts"), 1, 1);
   for (const [edited, names, expected] of [
     ["c.ts", ["a.ts", "b.ts", "c.ts"], 3],
     [undefined, ["a.ts", "b.ts", "c.ts"], 0],
@@ -87,6 +89,15 @@ export function test_runtimeinputcontents_reads_only_the_files_that_changed(): v
     );
     assert.equal(reads, expected, `${edited} of ${names.join(" ")}`);
   }
+
+  // An edit can keep the size and set the modification time back.
+  write("a.ts", texts["a.ts"]!.toUpperCase());
+  fs.utimesSync(file("a.ts"), 1, 1);
+  assert.ok(PluginContentIdentities.settle(file("a.ts"), root));
+  assert.deepEqual(capture(["a.ts"], open()), {
+    "a.ts": digest(texts["a.ts"]!),
+  });
+  assert.equal(reads, 1, "an edit that shows only in the change stamp");
 
   // Its change stamp, which nobody can set back, still lies after the reference.
   const store = open();
