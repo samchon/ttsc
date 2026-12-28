@@ -241,11 +241,14 @@ func unicornCatchFreeName(ctx *Context, options unicornCatchErrorNameOptions, ow
       }
     }
   }
+  // The parameter cannot read a name of the body, but it cannot share it either.
+  body := owner
   if owner.Kind == shimast.KindCatchClause {
-    if block := scopes.opened[owner.AsCatchClause().Block]; block != nil {
-      for declared := range block.names {
-        taken[declared] = true
-      }
+    body = owner.AsCatchClause().Block
+  }
+  if scope := scopes.opened[body]; scope != nil {
+    for declared := range scope.names {
+      taken[declared] = true
     }
   }
   isFree := func() bool {

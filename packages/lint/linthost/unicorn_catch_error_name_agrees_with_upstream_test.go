@@ -57,6 +57,8 @@ func TestUnicornCatchErrorNameAgreesWithUpstream(t *testing.T) {
     {"p.then(undefined, function error(err) { return err; });", "p.then(undefined, function error(error_) { return error_; });"},
     {"try {} catch (err) { const error = 1; }", "try {} catch (error_) { const error = 1; }"},
     {"p.catch((err) => { const error = 1; });", "p.catch((error_) => { const error = 1; });"},
+    {"p.catch(function (err) { { var error = 1; } });", "p.catch(function (error_) { { var error = 1; } });"},
+    {"p.catch((err) => { { const error = 1; } });", "p.catch((error) => { { const error = 1; } });"},
     {"p.catch((err) => (error) => err);", "p.catch((error_) => (error) => error_);"},
     {"p.catch((err) => (error) => 1);", "p.catch((error) => (error) => 1);"},
     {"p.catch((err) => error);", "p.catch((error_) => error);"},
