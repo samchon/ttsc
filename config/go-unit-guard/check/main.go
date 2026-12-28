@@ -50,7 +50,7 @@ var functions = map[string][]string{
     SetFileInformationByHandle SetNamedSecurityInfo WaitForSingleObject
     AdjustTokenPrivileges AssignProcessToJobObject CancelIoEx CloseHandle
     CreateIoCompletionPort CreateJobObject CurrentProcess DeviceIoControl
-    DuplicateHandle EscapeArg GetExitCodeProcess GetFileAttributes
+    DuplicateHandle EscapeArg GetDriveType GetExitCodeProcess GetFileAttributes
     GetFileInformationByHandle GetFileInformationByHandleEx
     GetFinalPathNameByHandle GetProcessId GetProcessTimes GetShortPathName
     LockFileEx LookupPrivilegeValue NewLazySystemDLL NewNTUnicodeString

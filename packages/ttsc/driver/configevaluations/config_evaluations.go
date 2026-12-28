@@ -350,7 +350,7 @@ func regularFileMatches(input string, before os.FileInfo, hash string) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts NUL cannot occur in a native path, so ordinary names cannot alias the reserved prefix.
 // @evidence contracts/common.md#meaningful-documentation The comment distinguishes native paths from their JSON witnesses.
 // @evidence contracts/portability.md#os-neutral-implementation Windows text is native, and only it names a share for a drive. POSIX filenames can contain bytes outside UTF-8.
-// @evidence contracts/performance.md#efficient-algorithms UTF-8 validation and any needed encoding take linear time in the path length. Windows opens the root of the drive once.
+// @evidence contracts/performance.md#efficient-algorithms UTF-8 validation and any needed encoding take linear time in the path length. Windows opens nothing for a local drive, and the root of a mapped one.
 // @evidence contracts/performance.md#reuse-equivalent-work A valid string or an already encoded witness passes through unchanged.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Only the witness escapes. The Windows lookup closes its handle.
 func PhysicalPathWitness(physical string) string {

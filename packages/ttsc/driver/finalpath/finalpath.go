@@ -50,9 +50,10 @@ func keepDrive(location, physical string, native func(string) (string, error)) s
 }
 
 // shareName undoes keepDrive for physical, a path without links: a path on a
-// drive that native answers by a share is named by that share.
-func shareName(physical string, native func(string) (string, error)) string {
-  if !startsWithDrive(physical) {
+// drive that native answers by a share is named by that share. Only the root of
+// a drive that mapped reports is looked up.
+func shareName(physical string, mapped func(root string) bool, native func(string) (string, error)) string {
+  if !startsWithDrive(physical) || !mapped(physical[:3]) {
     return physical
   }
   share, err := native(physical[:3])

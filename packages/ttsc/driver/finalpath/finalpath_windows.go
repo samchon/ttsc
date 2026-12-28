@@ -52,15 +52,20 @@ func OfHandle(handle windows.Handle, path string) (string, error) {
 // or publish the path itself.
 //
 // @evidence contracts/common.md#principled-implementation The system answers which share the drive stands for, and the rest of a path without links is the same under both names.
-// @evidence contracts/common.md#clear-and-simple-design One question about the root and one join reverse the name that Of keeps.
+// @evidence contracts/common.md#clear-and-simple-design One lookup of the root and one join reverse the name that Of keeps.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A drive that cannot be asked leaves the path as it is, so no share is guessed.
 // @evidence contracts/common.md#meaningful-documentation The prose states whose record uses this name and where it may be used.
 // @evidence contracts/portability.md#os-neutral-implementation This Windows file owns the native call. Other systems have no such name.
-// @evidence contracts/performance.md#efficient-algorithms One open of the drive's root, for a local drive too.
+// @evidence contracts/performance.md#efficient-algorithms The type of the drive is asked without opening it. Only a mapped drive costs one open, of its root.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A drive can be mapped anew, so each call observes the current state.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The handle closes before return, and nothing is retained.
 func Share(physical string) string {
-  return shareName(physical, open)
+  return shareName(physical, isMappedDrive, open)
+}
+
+func isMappedDrive(root string) bool {
+  pointer, err := windows.UTF16PtrFromString(root)
+  return err == nil && windows.GetDriveType(pointer) == windows.DRIVE_REMOTE
 }
 
 func open(path string) (string, error) {
