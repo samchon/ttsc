@@ -169,8 +169,9 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     ["input", { kind: "compiler", path: "soon.ts" }],
   ]);
   // A build that may only repeat a result is no read. A file time can lag the
-  // clock by 100 ms, so this one lies after the last read at the earliest.
-  const restored = startedAt - 100;
+  // clock by 100 ms, so this one can lie after the last read. A time of whole
+  // seconds is taken for a coarser one, which this fraction rules out.
+  const restored = startedAt - 99.5;
   passClock(ended);
   for (const [name, mayRepeat, requests] of [
     ["repeated.ts", true, 1],
@@ -183,8 +184,6 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     await told;
     assert.ok(request?.method === "refresh");
     assert.equal(request.startedAt === startedAt, mayRepeat, name);
-    // A time of whole seconds is taken for a coarser one and proves no read.
-    if (restored % 1_000 === 0) continue;
     watch.worker.emit("message", {
       change: { kind: "compiler", path: name },
       changedAt: restored,
