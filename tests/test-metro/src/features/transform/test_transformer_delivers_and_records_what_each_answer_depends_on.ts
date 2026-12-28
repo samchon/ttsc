@@ -31,7 +31,8 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * input, one environment read or a volatile mark is reused while it is stale.
  *
  * 1. Deliver two modules from one generation with an input, an environment read
- *    and a source map of their own, then again in another worker.
+ *    and a source map of their own, then again in another worker. Compare every
+ *    parameter but the source with what Metro gave.
  * 2. Store a result before a root file joins the project and one after it. Edit
  *    another module, then remove the root file, and ask for both each time.
  * 3. Deliver volatile modules, a module without output and a refused answer.
@@ -101,12 +102,13 @@ function createRun() {
   // Babel places the name at the printed text's line 1, column 28.
   fs.writeFileSync(
     upstream,
-    `exports.transform = async ({ src, filename }) => ({
+    `exports.transform = async ({ src, filename, ...rest }) => ({
       ast: {
         filename,
         loc: { end: { column: 29, line: 1 }, start: { column: 28, line: 1 } },
         src,
       },
+      rest,
     });\n`,
   );
   return {
@@ -127,18 +129,35 @@ function createRun() {
         (mod: { transform: typeof transform }) =>
           body(async (name) => {
             const slot: { evidence?: TransformEvidence } = {};
-            const { ast } = await runWithTransformEvidence(slot, () =>
+            const rest = {
+              options: {
+                hot: true,
+                platform: "ios",
+                projectRoot: project.root,
+              },
+              plugins: ["babel-plugin-foo"],
+            };
+            const output = await runWithTransformEvidence(slot, () =>
               mod.transform({
+                ...rest,
                 filename: `src/${name}`,
-                options: { projectRoot: project.root },
                 src: project.read(name),
               }),
+            );
+            assert.deepEqual(
+              (output as unknown as { rest: unknown }).rest,
+              rest,
+              "Babel takes every other parameter as Metro gave it",
             );
             assert.ok(slot.evidence, `${name} is recorded`);
             for (const input of slot.evidence.inputs)
               assert.ok(input.evidence, `${input.file} has its state`);
             return {
-              ast: ast as { filename: string; loc: unknown; src: string },
+              ast: output.ast as {
+                filename: string;
+                loc: unknown;
+                src: string;
+              },
               evidence: slot.evidence,
               files: slot.evidence.inputs.map((input) => input.file),
             };
