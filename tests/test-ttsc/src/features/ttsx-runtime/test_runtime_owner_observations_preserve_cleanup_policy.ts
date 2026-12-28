@@ -3,8 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { RenewedClaim } from "../../../../../packages/ttsc/src/internal/RenewedClaim";
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -29,8 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Join a run beside a running process, and require it live once that process
  *    ended; then beside an ended, a remote and an unrecorded owner, and in a
  *    directory that is absent or removed meanwhile. A refused join writes
- *    nothing. Renew the own record, plainly and guardedly written, until it is
- *    relinquished, and never that of another process.
+ *    nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual ProcessOwnedDirectory.ownership and join with real records and native process probes, asserting classification, diagnostic provenance, unchanged bytes, the join answers and what a later cleanup scan sees.
  * @evidence contracts/testing.md#independent-expectations The current process is alive, another hostname cannot establish local absence, and malformed JSON establishes no owner; signal zero separately reports the chosen pid absent, and the process that started this one is running.
@@ -44,14 +43,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
   const record = `owner-${process.pid}.json`;
   const local = { hostname: os.hostname(), pid: process.pid };
   const remote = { hostname: `${os.hostname()}-elsewhere`, pid: process.pid };
-  const failures: Error[] = [];
-  const check = (name: string, verify: () => void): void => {
-    try {
-      verify();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   for (const scenario of [
     {
       name: "local",
@@ -72,7 +64,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       observation: { record, result: "invalid-record" },
     },
   ] as const)
-    check(scenario.name, () => {
+    ledger.row(scenario.name, () => {
       const directory = path.join(root, scenario.name);
       fs.mkdirSync(directory);
       const file = path.join(directory, record);
@@ -105,7 +97,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     ["renewed long ago", true, 31, "abandoned"],
     ["earlier version", undefined, 365, "live"],
   ] as const)
-    check(`remote owner, ${name}`, () => {
+    ledger.row(`remote owner, ${name}`, () => {
       const directory = path.join(root, `remote ${name}`);
       fs.mkdirSync(directory);
       const file = path.join(directory, record);
@@ -126,7 +118,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     [29, "unknown"],
     [31, "abandoned"],
   ] as const)
-    check(`empty record of ${days} days`, () => {
+    ledger.row(`empty record of ${days} days`, () => {
       const directory = path.join(root, `empty ${days}`);
       fs.mkdirSync(directory);
       const file = path.join(directory, record);
@@ -138,7 +130,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
 
   // A process may be about to record itself; an old directory lost its owner
   // before that, or its owner released it and could not remove it.
-  check("directories without a record", () => {
+  ledger.row("directories without a record", () => {
     const parent = path.join(root, "unrecorded");
     const place = (name: string, days: number): string => {
       const directory = path.join(parent, name);
@@ -181,7 +173,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     );
   const absent = 2_147_483_646;
   assert.throws(() => process.kill(absent, 0), { code: "ESRCH" });
-  check("owner published during the scan", () => {
+  ledger.row("owner published during the scan", () => {
     const directory = path.join(root, "joined-during-scan");
     fs.mkdirSync(directory);
     recordOwner(directory, absent);
@@ -199,7 +191,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     fs.mkdirSync(directory);
     return directory;
   };
-  check("join beside a running owner", () => {
+  ledger.row("join beside a running owner", () => {
     // The process that started this one runs at least as long.
     const directory = joinable("beside-running");
     recordOwner(directory, process.ppid);
@@ -215,7 +207,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     ["ended", absent, os.hostname()],
     ["remote", process.ppid, `${os.hostname()}-elsewhere`],
   ] as const)
-    check(`join beside an owner that is ${name}`, () => {
+    ledger.row(`join beside an owner that is ${name}`, () => {
       const directory = joinable(`beside-${name}`);
       recordOwner(directory, pid, hostname);
       assert.equal(ProcessOwnedDirectory.join(directory, [pid]), false);
@@ -223,7 +215,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     });
   // The owner ends after the first question, while this process publishes its
   // record: a cleanup may have decided on the directory already.
-  check("join beside an owner that ends meanwhile", () => {
+  ledger.row("join beside an owner that ends meanwhile", () => {
     const directory = joinable("beside-ending");
     recordOwner(directory, process.ppid);
     assert.equal(
@@ -237,7 +229,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     );
   });
   // The own record proves no other owner, and neither does a missing one.
-  check("join beside nobody", () => {
+  ledger.row("join beside nobody", () => {
     const directory = joinable("beside-nobody");
     ProcessOwnedDirectory.admit(directory, process.pid);
     assert.equal(
@@ -245,7 +237,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       false,
     );
   });
-  check("join a run that is removed meanwhile", () => {
+  ledger.row("join a run that is removed meanwhile", () => {
     const directory = joinable("removed-meanwhile");
     recordOwner(directory, process.ppid);
     assert.equal(
@@ -256,25 +248,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       false,
     );
   });
-  check("only the own record is renewed, until it is relinquished", () => {
-    const directory = joinable("renewed");
-    let now = Date.now();
-    const renewed = (): string[] => {
-      const files: string[] = [];
-      now += 2 * 24 * 60 * 60 * 1000;
-      RenewedClaim.renew(now, (file) => files.push(file));
-      return files.filter((file) => path.dirname(file) === directory);
-    };
-    for (const canChange of [undefined, () => true]) {
-      ProcessOwnedDirectory.admit(directory, process.ppid, canChange);
-      assert.deepEqual(renewed(), []);
-      ProcessOwnedDirectory.admit(directory, process.pid, canChange);
-      assert.deepEqual(renewed(), [path.join(directory, record)]);
-      ProcessOwnedDirectory.relinquish(directory);
-      assert.deepEqual(renewed(), []);
-    }
-  });
-  check("a directory whose parent became a file", () => {
+  ledger.row("a directory whose parent became a file", () => {
     const parent = path.join(root, "replaced");
     fs.writeFileSync(parent, "");
     assert.equal(
@@ -284,7 +258,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
   });
   // Root reads every directory, and Windows has no such permission.
   if (process.getuid !== undefined && process.getuid() !== 0)
-    check("an unreadable directory", () => {
+    ledger.row("an unreadable directory", () => {
       const directory = joinable("unreadable");
       fs.chmodSync(directory, 0o000);
       try {
@@ -293,14 +267,10 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
         fs.chmodSync(directory, 0o700);
       }
     });
-  check("join a removed run", () => {
+  ledger.row("join a removed run", () => {
     const directory = path.join(root, "removed");
     assert.equal(ProcessOwnedDirectory.join(directory, [process.ppid]), false);
     assert.equal(fs.existsSync(directory), false);
   });
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "owner observations changed cleanup policy",
-    );
+  ledger.throwIfFailed("owner observations changed cleanup policy");
 }

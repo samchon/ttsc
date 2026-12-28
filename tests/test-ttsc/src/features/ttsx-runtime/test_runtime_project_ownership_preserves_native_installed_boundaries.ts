@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeProjectOwnership";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies project ownership against actual installed-directory identities.
@@ -21,19 +22,12 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
  */
 export function test_runtime_project_ownership_preserves_native_installed_boundaries(): void {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-project-boundary-"));
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   const write = (file: string, text = "") => {
     const target = path.join(root, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, text);
     return fs.realpathSync.native(target);
-  };
-  const check = (label: string, action: () => void) => {
-    try {
-      action();
-    } catch (error) {
-      failures.push(new Error(label, { cause: error }));
-    }
   };
   const nearest = RuntimeProjectOwnership.nearestTsconfig;
   const installed = RuntimeProjectOwnership.isInstalledPackageSource;
@@ -41,7 +35,7 @@ export function test_runtime_project_ownership_preserves_native_installed_bounda
     const config = write("app/tsconfig.json", "{}");
     const lower = write("lower/tsconfig.json", "{}");
     const exact = write("lower/node_modules/pkg/index.cts");
-    check("exact lower", () => {
+    ledger.row("exact lower", () => {
       assert.equal(installed(exact), true);
       assert.equal(nearest(exact), null);
       assert.notEqual(nearest(exact), lower);
@@ -53,7 +47,7 @@ export function test_runtime_project_ownership_preserves_native_installed_bounda
     const naturalAlias = fs.existsSync(alias);
     let createdAlias = false;
     if (!naturalAlias)
-      check("distinct native spelling before alias", () => {
+      ledger.row("distinct native spelling before alias", () => {
         assert.equal(installed(upper), false);
         assert.equal(nearest(upper), config);
       });
@@ -65,7 +59,7 @@ export function test_runtime_project_ownership_preserves_native_installed_bounda
       );
       createdAlias = true;
     }
-    check("proven physical alias", () => {
+    ledger.row("proven physical alias", () => {
       assert.equal(
         fs.realpathSync.native(alias),
         fs.realpathSync.native(store),
@@ -80,19 +74,21 @@ export function test_runtime_project_ownership_preserves_native_installed_bounda
       assert.equal(nearest(upper), null);
     });
     const own = write("app/NODE_MODULES/pkg/tsconfig.json", "{}");
-    check("near own config", () => assert.equal(nearest(upper), own));
+    ledger.row("near own config", () => assert.equal(nearest(upper), own));
     fs.unlinkSync(own);
-    check("deleted own config", () => assert.equal(nearest(upper), null));
+    ledger.row("deleted own config", () =>
+      assert.equal(nearest(upper), null),
+    );
     const nested = write("app/NODE_MODULES/pkg/node_modules/nested/index.cts");
     write("app/NODE_MODULES/pkg/tsconfig.json", "{}");
-    check("nested installed boundary", () =>
+    ledger.row("nested installed boundary", () =>
       assert.equal(nearest(nested), null),
     );
     fs.unlinkSync(own);
     if (createdAlias) {
       assert.equal(fs.lstatSync(alias).isSymbolicLink(), true);
       fs.unlinkSync(alias);
-      check("removed alias invalidates cached boundary", () => {
+      ledger.row("removed alias invalidates cached boundary", () => {
         assert.equal(installed(upper), false);
         assert.equal(nearest(upper), config);
       });
@@ -104,7 +100,7 @@ export function test_runtime_project_ownership_preserves_native_installed_bounda
       workspaceLink,
       process.platform === "win32" ? "junction" : "dir",
     );
-    check("physical workspace", () => {
+    ledger.row("physical workspace", () => {
       const physical = fs.realpathSync.native(
         path.join(workspaceLink, "index.cts"),
       );
@@ -113,11 +109,11 @@ export function test_runtime_project_ownership_preserves_native_installed_bounda
       assert.equal(nearest(physical), config);
     });
     const ordinary = write("app/node_modules-other/pkg/index.cts");
-    check("unrelated basename", () => {
+    ledger.row("unrelated basename", () => {
       assert.equal(installed(ordinary), false);
       assert.equal(nearest(ordinary), config);
     });
-    check("root of the volume", () => {
+    ledger.row("root of the volume", () => {
       const volume = path.parse(root).root;
       const topmost = path.join(volume, "tsconfig.json");
       const asked = new Set<string>();
@@ -129,17 +125,13 @@ export function test_runtime_project_ownership_preserves_native_installed_bounda
     });
     if (path.sep === "/") {
       const literal = write("app/literal\\node_modules\\data/index.cts");
-      check("native backslash data", () => {
+      ledger.row("native backslash data", () => {
         assert.equal(installed(literal), false);
         assert.equal(nearest(literal), config);
       });
     }
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    ledger.capture(() => fs.rmSync(root, { recursive: true, force: true }));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Runtime project boundary distinctions failed",
-    );
+  ledger.throwIfFailed("Runtime project boundary distinctions failed");
 }
