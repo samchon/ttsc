@@ -10,7 +10,7 @@ import platformPackage from "../../packages/ttsc/build/platform-package.cjs";
 
 const BASE = "8561f94cc73da76c7d34a676c58d0732873f2be1";
 const KEYS = ["failures", "issue", "os", "revert", "tests", "with"];
-const TREE = ["benchmarks", "config", "packages", "tests"];
+const TREE = ["benchmarks", "config", "packages", "tests", "website"];
 const folder = path.dirname(fileURLToPath(import.meta.url));
 const WORKERS = fs
   .readdirSync(folder)
@@ -87,7 +87,8 @@ function attempt(selected) {
       JSON.stringify(revert ?? selected.map((entry) => entry.with ?? [])),
     ),
   ]);
-  restore("HEAD", TREE);
+  // A case may revert a file outside TREE.
+  restore("HEAD", [...TREE, ...(revert ?? [])]);
   return selected.filter((entry) => {
     const missing = [];
     const own = [];
