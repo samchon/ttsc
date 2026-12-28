@@ -193,6 +193,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   default.
  * @param options.now A steady clock in milliseconds, which measures how long a
  *   held lock stayed silent.
+ * @param options.repeat Beats of a held lock until it is released; a timer that
+ *   keeps no process alive by default.
  * @evidence contracts/common.md#principled-implementation
  *   Exclusive owner creation preserves a successor's token even if another
  *   worker resumes after its unnamed directory was reclaimed.
@@ -307,6 +309,7 @@ export async function claimSharedCompile(
     io?: SharedCompilePayloads.IO;
     pause?: (milliseconds: number) => Promise<unknown>;
     now?: () => number;
+    repeat?: Repeat;
   },
 ): Promise<TtscSharedCompileClaim | undefined> {
   const io = options.io ?? fs.promises;
@@ -314,6 +317,7 @@ export async function claimSharedCompile(
     options.pause ??
     ((milliseconds: number) =>
       new Promise((resolve) => setTimeout(resolve, milliseconds)));
+  const repeat = options.repeat ?? repeatInterval;
   const name = `${identity}-${state}`;
   const publication = path.join(store, `${name}.json`);
   const lock = path.join(store, `${name}.lock`);
@@ -355,7 +359,15 @@ export async function claimSharedCompile(
       }
       const token = await acquire(lock, io);
       if (token !== undefined) {
-        const claim = holdLock(store, publication, lock, token, limits, io);
+        const claim = holdLock(
+          store,
+          publication,
+          lock,
+          token,
+          limits,
+          io,
+          repeat,
+        );
         if (options.adopt) {
           // A holder may have published and released between the read above
           // and the lock.
@@ -416,7 +428,6 @@ function environmentHolds(
   { environment, result }: TtscSharedCompilePublication,
   current: NodeJS.ProcessEnv,
 ): boolean {
-  if (result.type === "exception") return false;
   return (
     environmentInputMismatch(result.environmentInputs, current) === undefined &&
     (result.environmentReadsUndeclared !== true ||
@@ -593,6 +604,16 @@ async function retireManifest(
   return true;
 }
 
+/** Calls `beat` once per period until the returned function stops it. */
+type Repeat = (beat: () => Promise<void>, milliseconds: number) => () => void;
+
+/** The timer of a held lock, which keeps no process alive. */
+const repeatInterval: Repeat = (beat, milliseconds) => {
+  const timer = setInterval(() => void beat(), milliseconds);
+  timer.unref();
+  return () => clearInterval(timer);
+};
+
 /** The claim of a worker that holds the lock. */
 function holdLock(
   store: string,
@@ -601,16 +622,16 @@ function holdLock(
   token: string,
   limits: SharedCompileStoreLimits,
   io: SharedCompilePayloads.IO,
+  repeat: Repeat,
 ): Extract<TtscSharedCompileClaim, { kind: "compile" }> {
   // Only while this claim still owns the lock: touching the path after a
   // waiter took it over would keep the successor's lock alive in this holder's
   // name.
-  const heartbeat = setInterval(() => {
+  const stop = repeat(async () => {
     if (!owns(lock, token)) return;
     const now = new Date();
-    fs.promises.utimes(lock, now, now).catch(() => undefined);
+    await io.utimes(lock, now, now).catch(() => undefined);
   }, HEARTBEAT_MS);
-  heartbeat.unref();
   let released = false;
   return {
     kind: "compile",
@@ -662,7 +683,7 @@ function holdLock(
     release: () => {
       if (released) return;
       released = true;
-      clearInterval(heartbeat);
+      stop();
       releaseLock(lock, token);
     },
   };
@@ -1091,8 +1112,6 @@ async function writePayloads(
   confirm: () => Promise<void>;
 }> {
   const result = value.result;
-  if (result.type === "exception")
-    return { manifest: { format: FORMAT, ...value }, confirm: async () => {} };
   const { confirm, ...sections } = await SharedCompilePayloads.write(
     store,
     result,
