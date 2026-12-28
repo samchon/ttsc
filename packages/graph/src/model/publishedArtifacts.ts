@@ -8,6 +8,7 @@ import {
 } from "ttsc";
 import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
+import { nativeRealpath } from "ttsc/path-identity";
 
 import { GraphHost } from "../internal/GraphHost";
 import type { IGraphHost } from "../internal/IGraphHost";
@@ -566,7 +567,9 @@ export async function artifactsAreStaleResident(
  * A pattern is matched by its fixed ends alone. That can ask once too often,
  * and never misses a source the sidecar would match.
  *
- * @evidence contracts/common.md#principled-implementation The sidecar states which sources can add to its set, and the native generation states which changed; both are compared as physical paths, the spelling the sidecar publishes.
+ * @param realpath The native path lookup; the system's own by default.
+ * @param platform The system the paths belong to; the running one by default.
+ * @evidence contracts/common.md#principled-implementation The sidecar states which sources can add to its set, and the native generation states which changed; both are compared as physical paths, links resolved and a mapped drive kept, the spelling the sidecar publishes.
  * @evidence contracts/common.md#clear-and-simple-design One predicate joins the two statements; the session only acts on its answer.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The sidecar's glob dialect is not reimplemented; the comparison is a stated superset of it.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains the complete generation's time bound and the direction in which matching errs.
@@ -578,6 +581,8 @@ export async function artifactsAreStaleResident(
 export function artifactsMayGrow(
   published: Pick<IPublishedArtifactsResident, "pending">,
   changes: readonly TtscGraphSessionState.IChange[],
+  realpath: (location: string) => string = fs.realpathSync.native,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
   const pending = published.pending;
   if (pending === undefined) return false;
@@ -587,7 +592,7 @@ export function artifactsMayGrow(
       const file = path.resolve(change.project, source);
       if (change.complete && !movedSince(file, pending.since)) continue;
       if (matchers.length === 0) return true;
-      const physical = comparable(physicalPath(file));
+      const physical = comparable(physicalPath(file, realpath, platform));
       if (matchers.some((matches) => matches(physical))) return true;
     }
   return false;
@@ -603,9 +608,13 @@ function movedSince(file: string, since: number): boolean {
 }
 
 /** A file's physical path, or its own spelling once it is gone. */
-function physicalPath(file: string): string {
+function physicalPath(
+  file: string,
+  realpath: (location: string) => string,
+  platform: NodeJS.Platform,
+): string {
   try {
-    return fs.realpathSync.native(file);
+    return nativeRealpath(file, realpath, platform);
   } catch (error) {
     if (!missingPath(error)) throw error;
     return file;
