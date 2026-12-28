@@ -1,11 +1,7 @@
 import path from "node:path";
 
-import { insideExcludedProjectDirectory } from "../transform/project/insideExcludedProjectDirectory";
-import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolicy";
+import { containsProjectRootFile } from "./containsProjectRootFile";
 import { isFile } from "./isFile";
-import { matchesProjectExcludeGlob } from "./matchesProjectExcludeGlob";
-import { matchesProjectRootFile } from "./matchesProjectRootFile";
-import { policyUsesCaseSensitiveFileNames } from "./policyUsesCaseSensitiveFileNames";
 import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
 
 /**
@@ -38,8 +34,9 @@ import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
  *   consulted inputs because their changes can alter the winning project.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   Search owns reference priority while containsRootFile owns include/exclude
- *   interaction and readProjectSelectionEntry owns validated config memoization.
+ *   Search owns reference priority while containsProjectRootFile owns
+ *   include/exclude interaction and readProjectSelectionEntry owns validated
+ *   config memoization.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Native config addresses are resolved through Node paths; root admission
@@ -93,7 +90,7 @@ export function selectReferencedProject(
     }
     const entry = (readers.readEntry ?? readProjectSelectionEntry)(key);
     const selectable = !nested || entry.policy.rootFileSpecs !== undefined;
-    if (selectable && containsRootFile(file, entry.policy)) return key;
+    if (selectable && containsProjectRootFile(file, entry.policy)) return key;
     consulted.add(key);
     for (const source of entry.policy.sources) {
       consulted.add(path.resolve(source));
@@ -108,37 +105,4 @@ export function selectReferencedProject(
   const tsconfig = search(nearest, false) ?? path.resolve(nearest);
   consulted.delete(tsconfig);
   return { consulted: [...consulted], tsconfig };
-}
-
-/**
- * Whether a project's program takes `file` as a root file.
- *
- * TypeScript applies `exclude` to what `include` matched and takes each `files`
- * entry as it is. A project therefore does not contain a file that its
- * `exclude` names, by a directory or by a wildcard, unless `files` lists it.
- */
-function containsRootFile(
-  file: string,
-  policy: ITtscProjectMembershipPolicy,
-): boolean {
-  if (!matchesProjectRootFile(file, policy, false)) return false;
-  if (
-    !insideExcludedProjectDirectory(file, policy, false) &&
-    !matchesProjectExcludeGlob(file, policy)
-  )
-    return true;
-  const specs = policy.rootFileSpecs;
-  return (
-    specs !== undefined &&
-    specs.files.length !== 0 &&
-    matchesProjectRootFile(
-      file,
-      {
-        ...policy,
-        rootFileSpecs: { ...specs, include: [] },
-        useCaseSensitiveFileNames: policyUsesCaseSensitiveFileNames(policy),
-      },
-      false,
-    )
-  );
 }
