@@ -61,8 +61,9 @@ export function test_ttscserver_plugin_manifest_leaves_no_file_behind(): void {
   assert.equal(fs.existsSync(directory), false);
 
   // 3.
+  const refused = path.join(root, "a\0b");
   assert.throws(
-    () => materializeLSPPluginManifest(manifest, project, () => "a\0b"),
+    () => materializeLSPPluginManifest(manifest, project, () => refused),
     (error: unknown) => {
       assert.ok(error instanceof AggregateError);
       assert.deepEqual(
