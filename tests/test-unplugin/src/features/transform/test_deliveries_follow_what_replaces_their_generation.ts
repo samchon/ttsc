@@ -27,9 +27,10 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * 4. Withdraw the first compile while a module and a compile ahead wait for it.
  * 5. Remove the shared payloads of an adopted compile before its first and before
  *    its second delivery, and deliver a text too large for the memory.
+ * 6. Count the batches of watch inputs that each of these requests hands over.
  *
  * @evidence contracts/testing.md#behavioral-verification transformTtsc runs whole over a real project, cache and store. Only the compiler and the moment of a read are supplied.
- * @evidence contracts/testing.md#independent-expectations The delivered text is the literal marker and the text on disk. Each state of the project may cost one compile, whichever request comes first.
+ * @evidence contracts/testing.md#independent-expectations The delivered text is the literal marker and the text on disk. Each state of the project may cost one compile, whichever request comes first. A delivery hands its inputs over once, however many generations it left.
  * @evidence contracts/testing.md#distinguishing-cases Every step at which a second request can arrive is a case of its own. A withdrawal is followed by a new compile, and a reset ends the delivery and leaves the cache empty.
  * @evidence contracts/testing.md#execution-ownership One in-process unit. Turns are counted microtasks, no time passes, and no process, watch or compiler starts.
  */
@@ -47,6 +48,39 @@ export async function test_deliveries_follow_what_replaces_their_generation(): P
 }
 
 type Project = ReturnType<typeof createSuppliedCompilerProject>;
+
+/** A project whose every request must hand its host one batch of inputs. */
+function createProject(
+  ...observed: Parameters<typeof createSuppliedCompilerProject>
+): Project {
+  const project = createSuppliedCompilerProject(...observed);
+  const { request, worker } = project;
+  project.request = inOneBatch(request);
+  project.worker = (...store) => {
+    const opened = worker(...store);
+    return { ...opened, request: inOneBatch(opened.request) };
+  };
+  return project;
+}
+
+/**
+ * Metro records the evidence of a result from the batch it is handed, so a
+ * second one, of the generation a request left behind, would replace it.
+ */
+const inOneBatch =
+  (request: Project["request"]): Project["request"] =>
+  async (name, options) => {
+    let batches = 0;
+    const [answer] = await Promise.allSettled([
+      request(name, options, { addWatchFiles: () => void (batches += 1) }),
+    ]);
+    if (answer!.status === "fulfilled") {
+      assert.equal(batches, 1, `${name}: the batches of one delivery`);
+      return answer!.value;
+    }
+    assert.ok(batches <= 1, `${name}: ${batches} batches of one refusal`);
+    throw answer!.reason;
+  };
 
 /** More turns than a request takes from its start to its compile. */
 const ARRIVALS = 32;
@@ -90,7 +124,7 @@ async function deliverBoth(
 }
 
 async function assertArrivals(passes: boolean): Promise<void> {
-  const project = createSuppliedCompilerProject();
+  const project = createProject();
   try {
     await project.request("a.ts");
     project.asked();
@@ -131,7 +165,7 @@ function moveDuringCompiles(
 const UNSTABLE = /could not capture a reusable transform generation/;
 
 async function assertUnstable(): Promise<void> {
-  const project = createSuppliedCompilerProject();
+  const project = createProject();
   try {
     // This process does not hold the value the compile read.
     const move = moveDuringCompiles(project, {
@@ -165,7 +199,7 @@ async function assertUnstable(): Promise<void> {
 /** A project that runs `act` inside the read a case chose. */
 function interruptible() {
   let act: (() => void) | undefined;
-  const project = createSuppliedCompilerProject({
+  const project = createProject({
     readFile: (file) => {
       act?.();
       return DEFAULT_FILESYSTEM_OPERATIONS.readFile(file);
@@ -268,7 +302,7 @@ async function assertResets(): Promise<void> {
 }
 
 async function assertPending(): Promise<void> {
-  const project = createSuppliedCompilerProject();
+  const project = createProject();
   let withdrawals = 1;
   project.answer = async () => {
     if (withdrawals-- > 0) withdrawTtscTransformGenerations(project.cache);
@@ -289,7 +323,7 @@ async function assertPending(): Promise<void> {
 }
 
 async function assertPayloads(): Promise<void> {
-  const project = createSuppliedCompilerProject();
+  const project = createProject();
   const store = TestProject.tmpdir("ttsc-unplugin-payloads-");
   const payloads = path.join(store, "payloads");
   const lose = (): void => {
@@ -336,7 +370,7 @@ async function assertPayloads(): Promise<void> {
 }
 
 async function assertLargeOutput(): Promise<void> {
-  const project = createSuppliedCompilerProject();
+  const project = createProject();
   const large = `/* ${"x".repeat(8 * 1024 * 1024)} */`;
   project.answer = async () => {
     const result = project.compiled();

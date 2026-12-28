@@ -15,6 +15,7 @@ import { resetTtscTransformCache } from "../../../../../packages/unplugin/src/co
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { shareTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/session/shareTtscTransformCache";
 import { transformTtsc } from "../../../../../packages/unplugin/src/core/transform/transformTtsc";
+import type { TtscTransformHooks } from "../../../../../packages/unplugin/src/core/transform/watch/TtscTransformHooks";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -102,7 +103,11 @@ export function createSuppliedCompilerProject(
     caches.push(cache);
     return {
       cache,
-      request: (name: string, options: TtscUnpluginOptions = {}) =>
+      request: (
+        name: string,
+        options: TtscUnpluginOptions = {},
+        hooks?: TtscTransformHooks,
+      ) =>
         transformTtsc(
           path.join(root, "src", name),
           read(`src/${name}`),
@@ -112,6 +117,7 @@ export function createSuppliedCompilerProject(
           }),
           undefined,
           cache,
+          hooks,
         ).then((result) => result?.code),
     };
   };
