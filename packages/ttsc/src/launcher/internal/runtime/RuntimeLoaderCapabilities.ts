@@ -105,7 +105,7 @@ export namespace RuntimeLoaderCapabilities {
    * @evidence contracts/portability.md#os-neutral-implementation Node workers and pathToFileURL handle the native execution boundary without process shell commands or platform-specific loader guesses.
    * @evidence contracts/performance.md#efficient-algorithms Worker construction delegates native thread/startup work; one four-byte shared answer and a bounded Atomics wait coordinate this attempt. Repeated accessor calls read the helper-instance memo, including cached conservative negatives, without another worker.
    * @evidence contracts/performance.md#reuse-equivalent-work The running Node loader's require behavior is shared across imports, and by the kept answers across processes and threads; a conservative negative result after failure consistently selects the facade that supplies ordinary require.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One worker, and a second one for a late answer, belong to initialization and receive terminate in finally; one boolean remains afterwards. The synchronous accessor does not await termination, so completion of teardown is not independently bounded here. Opt-in observations distinguish the actual creation of the first worker, its termination request returning a Promise, and its exit event under one probe id. An error of the worker is heard and leaves the program running. Exit reports this worker lifecycle only and cannot establish an OS executable-lock owner.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One worker, and a second one for a late answer, belong to initialization and receive terminate in finally; one boolean remains afterwards. The synchronous accessor does not await termination, so completion of teardown is not independently bounded here. Opt-in observations distinguish the actual creation of the first worker, its termination request with the number stored until then, and its exit event under one probe id. An error of the worker is heard and leaves the program running. Exit reports this worker lifecycle only and cannot establish an OS executable-lock owner.
    */
   export function hookedCommonJsImportKeepsRequire(
     answers?: () => IAnswers | undefined,
@@ -342,6 +342,7 @@ export namespace RuntimeLoaderCapabilities {
         // Observer registration must not change the probe or worker errors.
       }
     }
+    let stored = 0;
     try {
       if (wait(answer, 0, 0, LATE_ANSWER_MS) === "timed-out") {
         try {
@@ -364,6 +365,8 @@ export namespace RuntimeLoaderCapabilities {
         );
       }
     } finally {
+      // Ending the first worker closes the channel too, so read before it.
+      stored = Atomics.load(answer, 0);
       void worker.terminate();
       void watcher?.terminate();
       // The port left this thread with the second worker.
@@ -376,13 +379,14 @@ export namespace RuntimeLoaderCapabilities {
             pid: process.pid,
             threadId,
             workerThreadId,
+            answer: stored,
           },
         );
     }
     // Anything but a "kept" answer counts as narrowed: the facade the runtime
     // then uses supplies the supported public createRequire adaptation,
     // while worker startup and requested termination remain separate costs.
-    return answer[0] === 1 ? true : answer[0] === 2 ? false : undefined;
+    return stored === 1 ? true : stored === 2 ? false : undefined;
   }
 
   function probeRequireResolve(): boolean {
