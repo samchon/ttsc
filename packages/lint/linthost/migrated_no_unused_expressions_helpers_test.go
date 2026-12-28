@@ -4,7 +4,6 @@ import (
   "path/filepath"
   "reflect"
   "regexp"
-  "strconv"
   "testing"
 )
 
@@ -17,21 +16,9 @@ func assertMigratedNoUnusedExpressionRendering(t *testing.T, mainSource, jsxSour
   seedLintRules(t, root, map[string]string{"no-unused-expressions": "error"})
   code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
   rendered := ansiControlSequencePattern.ReplaceAllString(stderr, "")
-  pattern := regexp.MustCompile(`(?m)(main\.ts|default-jsx\.tsx):(\d+):\d+\s+-\s+(error|warning)\s+TS\d+:\s*\[([@\w/-]+)\]`)
   actual := map[string][]ruleExpectation{
-    "main.ts":         {},
-    "default-jsx.tsx": {},
-  }
-  for _, match := range pattern.FindAllStringSubmatch(rendered, -1) {
-    line, err := strconv.Atoi(match[2])
-    if err != nil {
-      t.Fatal(err)
-    }
-    severity := SeverityError
-    if match[3] == "warning" {
-      severity = SeverityWarn
-    }
-    actual[match[1]] = append(actual[match[1]], ruleExpectation{Rule: match[4], Severity: severity, Line: line})
+    "main.ts":         renderedRuleFindings(t, rendered, "main.ts"),
+    "default-jsx.tsx": renderedRuleFindings(t, rendered, "default-jsx.tsx"),
   }
   expected := map[string][]ruleExpectation{
     "main.ts":         parseRuleExpectations(t, mainSource),

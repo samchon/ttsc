@@ -3,7 +3,6 @@ package linthost
 import (
   "path/filepath"
   "sort"
-  "strconv"
   "testing"
 )
 
@@ -14,14 +13,11 @@ func runMigratedNoMisusedPromisesContexts(t *testing.T, source string) ([]int, i
   writeFile(t, filepath.Join(root, "package.json"), `{"devDependencies":{"@ttsc/lint":"*"}}`)
   seedLintRules(t, root, map[string]string{"typescript/no-misused-promises": "error"})
   code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  rendered := noMisusedPromisesANSI.ReplaceAllString(stderr, "")
   lines := []int{}
-  for _, match := range noMisusedPromisesRenderedDiagnostic.FindAllStringSubmatch(rendered, -1) {
-    line, err := strconv.Atoi(match[1])
-    if err != nil {
-      t.Fatal(err)
+  for _, finding := range renderedRuleFindings(t, stderr, "main.ts") {
+    if finding.Rule == "typescript/no-misused-promises" && finding.Severity == SeverityError {
+      lines = append(lines, finding.Line)
     }
-    lines = append(lines, line)
   }
   sort.Ints(lines)
   return lines, code, stdout, stderr
