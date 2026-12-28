@@ -2,7 +2,6 @@ package linthost
 
 import (
   "cmp"
-  "errors"
   "math"
   "math/big"
   "slices"
@@ -372,7 +371,7 @@ func astSelectorCompare(value astSelectorRuntimeValue, expected astSelectorValue
   if expected.number != nil {
     right = *expected.number
     rightNumber = true
-  } else if parsed, ok := astSelectorParseNumberString(expected.literal); ok {
+  } else if parsed, ok := javaScriptNumberOf(expected.literal); ok {
     right = parsed
     rightNumber = true
   }
@@ -516,7 +515,7 @@ func astSelectorRuntimeNumberValue(value astSelectorRuntimeValue) (float64, bool
   case astSelectorRuntimeNumber:
     return value.number, true
   case astSelectorRuntimeString:
-    return astSelectorParseNumberString(value.text)
+    return javaScriptNumberOf(value.text)
   case astSelectorRuntimeBoolean:
     if value.boolean {
       return 1, true
@@ -527,59 +526,9 @@ func astSelectorRuntimeNumberValue(value astSelectorRuntimeValue) (float64, bool
   case astSelectorRuntimeObject,
     astSelectorRuntimeNode,
     astSelectorRuntimeNodes:
-    return astSelectorParseNumberString(astSelectorRuntimeStringValue(value))
+    return javaScriptNumberOf(astSelectorRuntimeStringValue(value))
   }
   return 0, false
-}
-
-func astSelectorParseNumberString(value string) (float64, bool) {
-  value = strings.TrimSpace(value)
-  if value == "" {
-    return 0, true
-  }
-  switch value {
-  case "Infinity", "+Infinity":
-    return math.Inf(1), true
-  case "-Infinity":
-    return math.Inf(-1), true
-  }
-  lower := strings.ToLower(value)
-  switch lower {
-  case "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity":
-    return 0, false
-  }
-  if strings.ContainsRune(value, '_') {
-    return 0, false
-  }
-  if len(lower) > 1 && (lower[0] == '+' || lower[0] == '-') {
-    unsigned := lower[1:]
-    if strings.HasPrefix(unsigned, "0x") || strings.HasPrefix(unsigned, "0o") || strings.HasPrefix(unsigned, "0b") {
-      return 0, false
-    }
-  }
-  base := 0
-  switch {
-  case strings.HasPrefix(lower, "0x"):
-    base = 16
-  case strings.HasPrefix(lower, "0o"):
-    base = 8
-  case strings.HasPrefix(lower, "0b"):
-    base = 2
-  }
-  if base != 0 {
-    digits := value[2:]
-    if digits == "" || digits[0] == '+' || digits[0] == '-' || strings.ContainsRune(digits, '_') {
-      return 0, false
-    }
-    integer, ok := new(big.Int).SetString(digits, base)
-    if !ok {
-      return 0, false
-    }
-    number, _ := new(big.Float).SetInt(integer).Float64()
-    return number, true
-  }
-  number, err := strconv.ParseFloat(value, 64)
-  return number, err == nil || errors.Is(err, strconv.ErrRange)
 }
 
 func astSelectorPathValue(value astSelectorRuntimeValue, path []string) astSelectorRuntimeValue {
@@ -679,7 +628,7 @@ func astSelectorNodeProperty(node *shimast.Node, field string) astSelectorRuntim
     }
     return astSelectorLiteralValue(node)
   case "raw":
-    if isESTreeLiteral(node) || node.Kind == shimast.KindNoSubstitutionTemplateLiteral {
+    if isLiteralExpression(node) {
       return astSelectorString(nodeText(shimast.GetSourceFileOfNode(node), node))
     }
     return astSelectorRuntimeValue{}

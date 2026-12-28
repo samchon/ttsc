@@ -527,7 +527,8 @@ func (uses *unusedPropertiesUses) add(node *shimast.Node, keys []unusedPropertie
 func unusedPropertiesUsesOf(references []unusedPropertiesReference) *unusedPropertiesUses {
   uses := &unusedPropertiesUses{byKey: map[unusedPropertiesKey][]unusedPropertiesReference{}}
   for _, reference := range references {
-    parent := unusedPropertiesReferenceParent(reference.node)
+    // `(foo as Foo).a` reads the property as `foo.a` does.
+    _, parent := outsideWrappers(reference.node)
     if parent == nil {
       uses.escapes = true
       continue
@@ -567,29 +568,6 @@ func unusedPropertiesUsesOf(references []unusedPropertiesReference) *unusedPrope
     uses.escapes = true
   }
   return uses
-}
-
-// unusedPropertiesReferenceParent returns the node that consumes a reference,
-// looking through parentheses and TypeScript assertion wrappers (`as`,
-// `satisfies`, `!`, angle-bracket assertions) whenever the reference is the
-// wrapped expression, so `(foo as Foo).a` behaves like `foo.a`.
-func unusedPropertiesReferenceParent(node *shimast.Node) *shimast.Node {
-  for node != nil && node.Parent != nil {
-    parent := node.Parent
-    switch parent.Kind {
-    case shimast.KindParenthesizedExpression,
-      shimast.KindAsExpression,
-      shimast.KindSatisfiesExpression,
-      shimast.KindNonNullExpression,
-      shimast.KindTypeAssertionExpression:
-      if parent.Expression() == node {
-        node = parent
-        continue
-      }
-    }
-    return parent
-  }
-  return nil
 }
 
 // unusedPropertiesDeclarationIsExported reports whether a variable

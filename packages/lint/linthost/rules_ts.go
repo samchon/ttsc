@@ -113,8 +113,7 @@ func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
   init = stripParens(init)
   switch typeNode.Kind {
   case shimast.KindStringKeyword:
-    return init.Kind == shimast.KindStringLiteral || init.Kind == shimast.KindNoSubstitutionTemplateLiteral ||
-      init.Kind == shimast.KindTemplateExpression || callsGlobal(ctx, init, "String")
+    return isStringLikeLiteral(init) || init.Kind == shimast.KindTemplateExpression || callsGlobal(ctx, init, "String")
   case shimast.KindNumberKeyword:
     init = unsignedOperand(init, shimast.KindPlusToken, shimast.KindMinusToken)
     return init.Kind == shimast.KindNumericLiteral || callsGlobal(ctx, init, "Number") ||

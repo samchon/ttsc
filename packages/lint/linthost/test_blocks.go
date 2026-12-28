@@ -175,7 +175,7 @@ func decidesBranch(child, parent *shimast.Node) bool {
 // template or a concatenation with a text, so the source tells nothing about it.
 func reportTestTitle(ctx *Context, call, title *shimast.Node, runner, block string) {
   title = stripParens(title)
-  if !isPlainText(title) {
+  if !isStringLikeLiteral(title) {
     if !spellsText(title) {
       ctx.Report(title, runner+" title must be a string.")
     }
@@ -196,12 +196,6 @@ func reportTestTitle(ctx *Context, call, title *shimast.Node, runner, block stri
   if first, _, _ := strings.Cut(text, " "); strings.ToLower(first) == block {
     ctx.Report(title, runner+" title must not repeat `"+block+"`.")
   }
-}
-
-// isPlainText reports whether node is a string or a template without a value in
-// it.
-func isPlainText(node *shimast.Node) bool {
-  return node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral
 }
 
 // spellsText reports whether node is a string literal, a template or a

@@ -638,8 +638,7 @@ func unicornConsistentFunctionScopingParentScopes(
 func unicornConsistentFunctionScopingDefinitionParent(
   function *shimast.Node,
 ) (*shimast.Node, *shimast.Node) {
-  expression := unicornConsistentFunctionScopingOuterExpression(function)
-  parent := expression.Parent
+  expression, parent := outsideWrappers(function)
   if parent == nil {
     return nil, nil
   }
@@ -648,8 +647,7 @@ func unicornConsistentFunctionScopingDefinitionParent(
     directParent := parent
     chain := parent
     for {
-      outer := unicornConsistentFunctionScopingOuterExpression(chain)
-      next := outer.Parent
+      _, next := outsideWrappers(chain)
       if next == nil || next.Kind != shimast.KindArrowFunction {
         parent = directParent
         if next != nil && next.Kind == shimast.KindReturnStatement {
@@ -685,27 +683,6 @@ func unicornConsistentFunctionScopingDefinitionParent(
     parent = parent.Parent
   }
   return parent, block
-}
-
-func unicornConsistentFunctionScopingOuterExpression(node *shimast.Node) *shimast.Node {
-  current := node
-  for current != nil && current.Parent != nil {
-    parent := current.Parent
-    switch parent.Kind {
-    case shimast.KindParenthesizedExpression,
-      shimast.KindAsExpression,
-      shimast.KindSatisfiesExpression,
-      shimast.KindNonNullExpression,
-      shimast.KindTypeAssertionExpression:
-      if parent.Expression() != current {
-        return current
-      }
-      current = parent
-    default:
-      return current
-    }
-  }
-  return current
 }
 
 // unicornConsistentFunctionScopingAcquiredScope mirrors eslint-scope's
@@ -932,11 +909,10 @@ func unicornConsistentFunctionScopingContainingCall(function *shimast.Node) *shi
   if !isPlainFunction(function) {
     return nil
   }
-  expression := unicornConsistentFunctionScopingOuterExpression(function)
-  if expression == nil || expression.Parent == nil || expression.Parent.Kind != shimast.KindCallExpression {
-    return nil
+  if _, parent := outsideWrappers(function); parent != nil && parent.Kind == shimast.KindCallExpression {
+    return parent
   }
-  return expression.Parent
+  return nil
 }
 
 func unicornConsistentFunctionScopingIsIIFE(function *shimast.Node) bool {
@@ -1006,15 +982,11 @@ func unicornConsistentFunctionScopingFunctionName(function *shimast.Node) string
   if name := identifierText(function.Name()); name != "" {
     return name
   }
-  expression := unicornConsistentFunctionScopingOuterExpression(function)
-  if expression == nil || expression.Parent == nil || expression.Parent.Kind != shimast.KindVariableDeclaration {
+  expression, parent := outsideWrappers(function)
+  if parent == nil || parent.Kind != shimast.KindVariableDeclaration || parent.Initializer() != expression {
     return ""
   }
-  declaration := expression.Parent.AsVariableDeclaration()
-  if declaration == nil || declaration.Initializer != expression {
-    return ""
-  }
-  return identifierText(declaration.Name())
+  return identifierText(parent.Name())
 }
 
 func unicornConsistentFunctionScopingReportRange(

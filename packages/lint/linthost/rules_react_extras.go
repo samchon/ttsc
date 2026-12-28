@@ -80,7 +80,7 @@ func reactExtrasIsDisplayNameWrapperCall(call *shimast.CallExpression) bool {
   if name == "memo" || name == "forwardRef" {
     return true
   }
-  _, prop, ok := reactPropertyAccessParts(call.Expression)
+  _, prop, ok := propertyAccessParts(call.Expression)
   return ok && (prop == "memo" || prop == "forwardRef")
 }
 

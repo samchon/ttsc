@@ -410,6 +410,12 @@ func numericLiteralText(node *shimast.Node) string {
   return ""
 }
 
+// isStringLikeLiteral reports whether node is a string or a template without a
+// value in it.
+func isStringLikeLiteral(node *shimast.Node) bool {
+  return node != nil && (node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral)
+}
+
 // stringLiteralText returns the value of a string-shaped literal:
 // StringLiteral or NoSubstitutionTemplateLiteral. The parser leaves the entities
 // in the string of a JSX attribute, which are decoded here as the compiler does.

@@ -73,8 +73,7 @@ func (noUnnecessaryTemplateExpression) Check(ctx *Context, node *shimast.Node) {
       before = after
     }
     if value := loneInterpolation(ctx, parts); value != nil {
-      if value.Kind == shimast.KindStringLiteral || value.Kind == shimast.KindNoSubstitutionTemplateLiteral ||
-        isStringTypedForTemplateCollapse(ctx.Checker.GetTypeAtLocation(value)) {
+      if isStringLikeLiteral(value) || isStringTypedForTemplateCollapse(ctx.Checker.GetTypeAtLocation(value)) {
         ctx.Report(node, noUnnecessaryTemplateExpressionMessage)
         return
       }

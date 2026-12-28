@@ -634,14 +634,8 @@ func unicornImportStyleStaticString(node *shimast.Node) (string, bool) {
     return "", false
   }
   switch node.Kind {
-  case shimast.KindStringLiteral:
-    if literal := node.AsStringLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindNoSubstitutionTemplateLiteral:
-    if literal := node.AsNoSubstitutionTemplateLiteral(); literal != nil {
-      return literal.Text, true
-    }
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
+    return stringLiteralText(node), true
   case shimast.KindTemplateExpression:
     template := node.AsTemplateExpression()
     if template == nil || template.Head == nil || template.TemplateSpans == nil {

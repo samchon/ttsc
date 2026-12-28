@@ -134,8 +134,7 @@ func preferReadonlyRecordTarget(ctx *Context, target *shimast.Node, written map[
     if receiver == nil {
       return
     }
-    key := stripParens(access.ArgumentExpression)
-    if key != nil && (key.Kind == shimast.KindStringLiteral || key.Kind == shimast.KindNoSubstitutionTemplateLiteral) {
+    if key := stripParens(access.ArgumentExpression); isStringLikeLiteral(key) {
       record(ctx.Checker.GetPropertyOfType(receiver, stringLiteralText(key)))
     } else {
       for _, property := range ctx.Checker.GetPropertiesOfType(receiver) {

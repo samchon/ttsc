@@ -259,8 +259,7 @@ func (preferNumericLiterals) Check(ctx *Context, node *shimast.Node) {
     return
   }
   first, radix := stripParens(args[0]), stripParens(args[1])
-  if first.Kind != shimast.KindStringLiteral && first.Kind != shimast.KindNoSubstitutionTemplateLiteral ||
-    radix.Kind != shimast.KindNumericLiteral {
+  if !isStringLikeLiteral(first) || radix.Kind != shimast.KindNumericLiteral {
     return
   }
   switch numericLiteralText(radix) {

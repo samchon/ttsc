@@ -652,41 +652,22 @@ func storybookDefaultMetaFromVariableStatement(file *shimast.SourceFile, stmt *s
   return &storybookMetaInfo{File: file, Node: stmt, Object: object, Satisfies: satisfies}
 }
 
+// storybookMetaObjectExpression returns the object literal that expr spells, or
+// nil, and whether a `satisfies` stands around it. The second answer holds for a
+// name as well: `meta satisfies Meta`.
 func storybookMetaObjectExpression(expr *shimast.Node) (*shimast.Node, bool) {
   satisfies := false
   for expr != nil {
     switch expr.Kind {
-    case shimast.KindParenthesizedExpression:
-      paren := expr.AsParenthesizedExpression()
-      if paren == nil {
-        return nil, satisfies
-      }
-      expr = paren.Expression
-    case shimast.KindAsExpression:
-      as := expr.AsAsExpression()
-      if as == nil {
-        return nil, satisfies
-      }
-      expr = as.Expression
+    case shimast.KindObjectLiteralExpression:
+      return expr, satisfies
     case shimast.KindSatisfiesExpression:
-      sat := expr.AsSatisfiesExpression()
-      if sat == nil {
-        return nil, satisfies
-      }
       satisfies = true
-      expr = sat.Expression
-    case shimast.KindTypeAssertionExpression:
-      assertion := expr.AsTypeAssertion()
-      if assertion == nil {
-        return nil, satisfies
-      }
-      expr = assertion.Expression
+    case shimast.KindParenthesizedExpression, shimast.KindAsExpression, shimast.KindTypeAssertionExpression:
     default:
-      if expr.Kind == shimast.KindObjectLiteralExpression {
-        return expr, satisfies
-      }
       return nil, satisfies
     }
+    expr = expr.Expression()
   }
   return nil, satisfies
 }
@@ -1122,11 +1103,8 @@ func storybookFirstNonImportStatement(file *shimast.SourceFile, fallback *shimas
 }
 
 func storybookPropertyAccessParts(node *shimast.Node) (string, string) {
-  node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-    return "", ""
-  }
-  return identifierText(stripParens(node.Expression())), identifierText(node.Name())
+  object, name, _ := propertyAccessParts(node)
+  return identifierText(stripParens(object)), name
 }
 
 func storybookIsPlayCall(node *shimast.Node) bool {

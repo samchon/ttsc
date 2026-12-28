@@ -86,9 +86,6 @@ func jsxAttrValue(node *shimast.Node) string {
   if node == nil {
     return "true"
   }
-  if text := stringLiteralText(node); text != "" || node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral {
-    return text
-  }
   if node.Kind == shimast.KindJsxExpression {
     expression := unwrapReferenceExpression(node.AsJsxExpression().Expression)
     if expression == nil {
@@ -106,7 +103,7 @@ func jsxAttrValue(node *shimast.Node) string {
     text, _ := jsxNumberText(expression)
     return text
   }
-  return ""
+  return stringLiteralText(node)
 }
 
 // jsxNumberText reads a number literal with its sign.
@@ -1103,9 +1100,8 @@ func jsxStringLiteralAttrValue(attr jsxAttr) (string, bool) {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
     return stringLiteralText(jsx.Initializer), true
   case shimast.KindJsxExpression:
-    expression := jsx.Initializer.AsJsxExpression()
-    if expression != nil && expression.Expression != nil && (expression.Expression.Kind == shimast.KindStringLiteral || expression.Expression.Kind == shimast.KindNoSubstitutionTemplateLiteral) {
-      return stringLiteralText(expression.Expression), true
+    if expression := jsx.Initializer.AsJsxExpression().Expression; isStringLikeLiteral(expression) {
+      return stringLiteralText(expression), true
     }
   }
   return "", false
@@ -1301,7 +1297,7 @@ func jsxA11yHtmlLangIsStaticallyFalsy(attr jsxAttr) bool {
   if jsx == nil || jsx.Initializer == nil {
     return false
   }
-  if jsx.Initializer.Kind == shimast.KindStringLiteral || jsx.Initializer.Kind == shimast.KindNoSubstitutionTemplateLiteral {
+  if isStringLikeLiteral(jsx.Initializer) {
     return strings.TrimSpace(stringLiteralText(jsx.Initializer)) == ""
   }
   if jsx.Initializer.Kind != shimast.KindJsxExpression {

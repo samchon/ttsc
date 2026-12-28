@@ -22,7 +22,9 @@ func memberParts(node *shimast.Node) (*shimast.Node, string, bool) {
 }
 
 // propertyAccessParts returns the object and the name of a member access that is
-// written with a dot, for a caller that rewrites the source around it.
+// written with a dot. A caller that rewrites the source around it needs that, and
+// so do the ports of eslint-plugin-security, -react, -react-hooks, -storybook and
+// -unicorn, whose rules pass over `a["b"]`.
 func propertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
   node = stripParens(node)
   if node == nil || node.Kind != shimast.KindPropertyAccessExpression {

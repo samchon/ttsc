@@ -178,7 +178,7 @@ func reactMemberName(ctx *Context, node *shimast.Node) string {
 
 // reactMemberOfGlobal returns the name of the member in `React.member`, or "".
 func reactMemberOfGlobal(node *shimast.Node) string {
-  object, member, ok := reactPropertyAccessParts(node)
+  object, member, ok := propertyAccessParts(node)
   if !ok || identifierText(stripParens(object)) != "React" {
     return ""
   }
@@ -206,7 +206,7 @@ func reactKeySpellsIndex(ctx *Context, key *shimast.Node) bool {
     if readsGlobal(ctx, key.Expression(), "String") != "" {
       return len(arguments) != 0 && reactIsIterationIndex(ctx, arguments[0])
     }
-    object, method, ok := reactPropertyAccessParts(key.Expression())
+    object, method, ok := propertyAccessParts(key.Expression())
     return ok && method == "toString" && reactIsIterationIndex(ctx, object)
   }
   return false
@@ -257,7 +257,7 @@ func reactIsIterationIndex(ctx *Context, node *shimast.Node) bool {
   if parent == nil || parent.Kind != shimast.KindCallExpression {
     return false
   }
-  object, method, ok := reactPropertyAccessParts(parent.Expression())
+  object, method, ok := propertyAccessParts(parent.Expression())
   place, iterates := reactIterationIndexes[method]
   if !ok || !iterates {
     return false
@@ -274,7 +274,7 @@ func reactIsIterationIndex(ctx *Context, node *shimast.Node) bool {
 // reactNamesChildren reports whether node reads `Children` or `React.Children`.
 func reactNamesChildren(node *shimast.Node) bool {
   node = stripParens(node)
-  if object, member, ok := reactPropertyAccessParts(node); ok {
+  if object, member, ok := propertyAccessParts(node); ok {
     return member == "Children" && identifierText(stripParens(object)) == "React"
   }
   return identifierText(node) == "Children"
@@ -403,7 +403,7 @@ func reactOwnsMountedState(node *shimast.Node) bool {
 func reactIsComponentClass(class *shimast.Node) bool {
   base := unwrapReferenceExpression(superclassExpression(class))
   name := identifierText(base)
-  if object, member, ok := reactPropertyAccessParts(base); ok && identifierText(object) == "React" {
+  if object, member, ok := propertyAccessParts(base); ok && identifierText(object) == "React" {
     name = member
   }
   return name == "Component" || name == "PureComponent"
@@ -420,7 +420,7 @@ func checkReactNoFindDOMNode(ctx *Context, node *shimast.Node) {
 }
 
 func checkReactNoIsMounted(ctx *Context, node *shimast.Node) {
-  object, method, ok := reactPropertyAccessParts(node.Expression())
+  object, method, ok := propertyAccessParts(node.Expression())
   if object = unwrapReferenceExpression(object); !ok || method != "isMounted" || object.Kind != shimast.KindThisKeyword {
     return
   }
@@ -507,7 +507,7 @@ func reactMayBeButtonType(node *shimast.Node) bool {
     conditional := node.AsConditionalExpression()
     return reactMayBeButtonType(conditional.WhenTrue) && reactMayBeButtonType(conditional.WhenFalse)
   }
-  return !isPlainText(node) || reactIsButtonType(stringLiteralText(node))
+  return !isStringLikeLiteral(node) || reactIsButtonType(stringLiteralText(node))
 }
 
 func checkReactIframeMissingSandbox(ctx *Context, node *shimast.Node) {
@@ -665,24 +665,10 @@ func reactUselessFragmentChildren(node *shimast.Node) (*shimast.NodeList, bool) 
 
 // reactIsFragmentTagName reports whether a JSX tag-name node refers to React's
 // fragment component — either the bare `Fragment` identifier or the
-// `React.Fragment` qualified form.
+// `React.Fragment` qualified form. It asks no scope, as eslint-plugin-react does,
+// so a component of the project under that name counts as well.
 func reactIsFragmentTagName(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  if identifierText(node) == "Fragment" {
-    return true
-  }
-  if node.Kind == shimast.KindPropertyAccessExpression {
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return false
-    }
-    if identifierText(access.Expression) == "React" && identifierText(access.Name()) == "Fragment" {
-      return true
-    }
-  }
-  return false
+  return identifierText(node) == "Fragment" || isMatchingPropertyAccess(node, "React", "Fragment")
 }
 
 func checkReactStylePropObject(ctx *Context, node *shimast.Node) {
@@ -797,39 +783,21 @@ func reactJSXAttrValue(node *shimast.Node) string {
   if node == nil {
     return "true"
   }
-  if text := stringLiteralText(node); text != "" || node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral {
-    return text
-  }
   if node.Kind == shimast.KindJsxExpression {
-    expr := node.AsJsxExpression()
-    if expr == nil || expr.Expression == nil {
-      return ""
-    }
-    if text := stringLiteralText(expr.Expression); text != "" || expr.Expression.Kind == shimast.KindStringLiteral || expr.Expression.Kind == shimast.KindNoSubstitutionTemplateLiteral {
-      return text
-    }
+    node = node.AsJsxExpression().Expression
   }
-  return ""
+  return stringLiteralText(node)
 }
 
 func reactJSXAttrValueKnown(node *shimast.Node) bool {
   if node == nil {
     return true
   }
-  switch node.Kind {
-  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return true
-  case shimast.KindJsxExpression:
-    expr := node.AsJsxExpression()
-    if expr == nil || expr.Expression == nil {
-      return true
-    }
-    switch expr.Expression.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      return true
-    }
+  if node.Kind == shimast.KindJsxExpression {
+    expression := node.AsJsxExpression().Expression
+    return expression == nil || isStringLikeLiteral(expression)
   }
-  return false
+  return isStringLikeLiteral(node)
 }
 
 // reactJSXAttrExpression returns the expression in the braces of an attribute,
@@ -925,7 +893,7 @@ func reactIsMapCallback(ctx *Context, fn *shimast.Node) bool {
   if call.Arguments != nil {
     position = slices.Index(call.Arguments.Nodes, argument)
   }
-  object, method, ok := reactPropertyAccessParts(call.Expression)
+  object, method, ok := propertyAccessParts(call.Expression)
   if !ok {
     return false
   }
@@ -938,24 +906,11 @@ func reactIsMapCallback(ctx *Context, fn *shimast.Node) bool {
   return false
 }
 
-func reactPropertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
-  node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-    return nil, "", false
-  }
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return nil, "", false
-  }
-  name := identifierText(access.Name())
-  return access.Expression, name, name != ""
-}
-
 func reactIsNamedPropertyCall(call *shimast.CallExpression, name string) bool {
   if call == nil {
     return false
   }
-  _, prop, ok := reactPropertyAccessParts(call.Expression)
+  _, prop, ok := propertyAccessParts(call.Expression)
   return ok && prop == name
 }
 

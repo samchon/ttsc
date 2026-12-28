@@ -561,7 +561,7 @@ func runPlaywrightValidTitle(ctx *Context, root *shimast.Node) {
       return
     }
     // A step may take its title from any expression.
-    if block != "step" || isPlainText(title) {
+    if block != "step" || isStringLikeLiteral(title) {
       reportTestTitle(ctx, node, title, "Playwright", block)
     }
   })

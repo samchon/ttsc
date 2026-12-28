@@ -600,14 +600,10 @@ func isReactHookName(name string) bool {
 }
 
 func reactCalleeName(node *shimast.Node) string {
-  node = stripParens(node)
-  if name := identifierText(node); name != "" {
+  if _, name, ok := propertyAccessParts(node); ok {
     return name
   }
-  if node != nil && node.Kind == shimast.KindPropertyAccessExpression {
-    return identifierText(node.Name())
-  }
-  return ""
+  return identifierText(stripParens(node))
 }
 
 // isReactHookCallee reports whether node names a Hook. A member counts only when
