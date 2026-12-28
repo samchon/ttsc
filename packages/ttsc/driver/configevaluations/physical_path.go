@@ -7,7 +7,9 @@ import (
 )
 
 // PhysicalPath returns the absolute path of a config input behind every link, as
-// Node's realpath names it, or nil when nothing exists there.
+// Node's realpath names it, or nil when nothing exists there. A path on a mapped
+// Windows drive stays on the drive, where Node names the share
+// (PhysicalPathWitness).
 //
 // filepath.EvalSymlinks refuses a path below a Windows junction and returns a
 // path that ends at one as it is, so both are followed link by link.

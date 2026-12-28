@@ -8,6 +8,7 @@ import (
   "syscall"
   "unsafe"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/finalpath"
   "golang.org/x/sys/windows"
 )
 
@@ -136,20 +137,12 @@ func (input pluginWorkspaceFile) matchesWindowsMetadata(info workspaceWindowsMet
     (input.Changed == "" || fmt.Sprint(workspaceWindowsNanoseconds(info.changed)) == input.Changed)
 }
 
-// Compare the final DOS spelling, including the actual case and UNC form.
+// Compare the final DOS spelling, including the actual case. The launcher names
+// a directory on a mapped drive below the drive too (samchon/ttsc#3717).
 func (input pluginWorkspaceFile) windowsPhysicalDirectoryCurrent(handle windows.Handle) bool {
   if input.physical == "" {
     return true
   }
-  buffer := make([]uint16, windows.MAX_PATH)
-  for {
-    length, err := windows.GetFinalPathNameByHandle(handle, &buffer[0], uint32(len(buffer)), 0)
-    if err != nil {
-      return false
-    }
-    if length < uint32(len(buffer)) {
-      return projectInputFilesystemPath(windows.UTF16ToString(buffer[:length])) == input.physical
-    }
-    buffer = make([]uint16, length+1)
-  }
+  physical, err := finalpath.OfHandle(handle, input.location)
+  return err == nil && physical == input.physical
 }

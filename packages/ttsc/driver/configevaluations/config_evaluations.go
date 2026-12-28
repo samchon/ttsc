@@ -340,19 +340,24 @@ func regularFileMatches(input string, before os.FileInfo, hash string) bool {
 }
 
 // PhysicalPathWitness returns the JSON spelling of an absolute native
-// physical path. Only POSIX paths outside UTF-8 need the recorder's byte
-// encoding. Keep the native name for filesystem calls (#3395).
+// physical path, as a config recorder in Node writes it. A POSIX path outside
+// UTF-8 needs the recorder's byte encoding, and a path on a mapped Windows drive
+// the name of its share (#3717). Keep the native name for filesystem calls
+// (#3395).
 //
 // @evidence contracts/common.md#principled-implementation The recorder uses unpadded base64url for the full native byte string when UTF-8 would lose information.
 // @evidence contracts/common.md#clear-and-simple-design Reporting and replay share the conversion at the host protocol boundary.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts NUL cannot occur in a native path, so ordinary names cannot alias the reserved prefix.
 // @evidence contracts/common.md#meaningful-documentation The comment distinguishes native paths from their JSON witnesses.
-// @evidence contracts/portability.md#os-neutral-implementation Windows keeps native text. POSIX filenames can contain bytes outside UTF-8.
-// @evidence contracts/performance.md#efficient-algorithms UTF-8 validation and any needed encoding take linear time in the path length.
+// @evidence contracts/portability.md#os-neutral-implementation Windows text is native, and only it names a share for a drive. POSIX filenames can contain bytes outside UTF-8.
+// @evidence contracts/performance.md#efficient-algorithms UTF-8 validation and any needed encoding take linear time in the path length. Windows opens the root of the drive once.
 // @evidence contracts/performance.md#reuse-equivalent-work A valid string or an already encoded witness passes through unchanged.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Only the witness escapes and no file is opened.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only the witness escapes. The Windows lookup closes its handle.
 func PhysicalPathWitness(physical string) string {
-  if runtime.GOOS == "windows" || utf8.ValidString(physical) {
+  if runtime.GOOS == "windows" {
+    return shareWitness(physical)
+  }
+  if utf8.ValidString(physical) {
     return physical
   }
   return "/\x00ttsc-raw/" + base64.RawURLEncoding.EncodeToString([]byte(physical))
