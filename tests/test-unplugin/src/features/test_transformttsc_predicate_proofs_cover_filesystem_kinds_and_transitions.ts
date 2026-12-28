@@ -5,8 +5,8 @@ import path from "node:path";
 
 import { createFilesystemPathIdentityContext } from "../../../../packages/ttsc/src/internal/pathIdentity/createFilesystemPathIdentityContext";
 import type { TtscTransformFilesystemOperations } from "../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
+import { hostInputStateHash } from "../../../../packages/unplugin/src/core/transform/inputs/hostInputStateHash";
 import { validateGraphInputObservation } from "../../../../packages/unplugin/src/core/transform/inputs/validateGraphInputObservation";
-import { collectExternalInputHashes } from "../../../../packages/unplugin/src/core/transform/project/collectExternalInputHashes";
 import type { TtscWatchInputKeyBaseline } from "../../../../packages/unplugin/src/core/transform/watch/TtscWatchInputKeyBaseline";
 import { captureWatchInputBaseline } from "../../../../packages/unplugin/src/core/transform/watch/captureWatchInputBaseline";
 import { captureWatchInputFileBaseline } from "../../../../packages/unplugin/src/core/transform/watch/captureWatchInputFileBaseline";
@@ -484,27 +484,22 @@ function assertRealFilesystemKinds(ledger: TestFailureLedger): void {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-predicate-proof-"),
   );
-  ledger.row("one entry per physical input, whatever state it is in", () => {
+  ledger.row("the state of a real input follows its bytes and kind", () => {
     const file = path.join(root, "external.txt");
-    fs.writeFileSync(file, "one");
+    const absent = path.join(root, "missing.txt");
+    const directory = sha256(Buffer.from("ttsc:host-input:directory\0"));
     const observe = () =>
-      collectExternalInputHashes([
-        file,
-        [root, ".", "external.txt"].join(path.sep),
-        path.join(root, "missing.txt"),
-        root,
-      ]);
-    const before = Object.values(observe());
-    assert.equal(before.length, 3, "two spellings of one file are one input");
-    assert.equal(before[0], sha256(Buffer.from("one")));
-    assert.equal(new Set(before).size, 3, "each state is its own");
-    assert.deepEqual(Object.values(observe()), before);
+      [file, absent, root].map((input) => hostInputStateHash(input));
+    fs.writeFileSync(file, "one");
+    const before = [sha256(Buffer.from("one")), null, directory];
+    assert.deepEqual(observe(), before);
+    assert.deepEqual(observe(), before, "nothing moved");
     fs.writeFileSync(file, "two");
-    fs.writeFileSync(path.join(root, "missing.txt"), "appeared");
-    assert.deepEqual(Object.values(observe()), [
+    fs.writeFileSync(absent, "appeared");
+    assert.deepEqual(observe(), [
       sha256(Buffer.from("two")),
       sha256(Buffer.from("appeared")),
-      before[2],
+      directory,
     ]);
   });
 
