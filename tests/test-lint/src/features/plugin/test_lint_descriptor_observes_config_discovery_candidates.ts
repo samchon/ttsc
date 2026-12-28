@@ -24,9 +24,9 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  * 2. Discover from the nested tsconfig and assert the twenty-eight probed paths in
  *    native order with the file digest, the directory marker digest, the
  *    junction target and nulls.
- * 3. Add a second config beside the first and require the ambiguity error, then
- *    re-anchor through `pluginConfigDir` and an explicit relative
- *    `configFile`.
+ * 3. Add a second config beside the first and require the ambiguity error with
+ *    every probed path, then re-anchor through `pluginConfigDir` and an
+ *    explicit relative `configFile`.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored createTtscPlugin factory on a plain JSON config so no evaluator runs, and asserts the returned hostInputs, hostInputHashes and hostInputRealpaths for a two-directory walk, the multiple-config error, the pluginConfigDir anchor and the explicit configFile observation.
  * @evidence contracts/testing.md#independent-expectations Digests are computed with node:crypto over literal bytes and the documented directory marker, the candidate order is the authored fourteen-name list, and the directory candidate's physical target is the junction target the test created; none of it is read back from the factory.
@@ -106,6 +106,12 @@ export function test_lint_descriptor_observes_config_discovery_candidates(): voi
           /\(lint\.config\.json, ttsc-lint\.config\.json\)/,
         );
         assert.match(error.message, /configFile/);
+        // A watch waits for one of the two to go (samchon/ttsc#3903).
+        assert.deepEqual(
+          (error as { hostInputs?: string[] }).hostInputs,
+          expectedInputs,
+          "the refusal does not name what it probed",
+        );
         return true;
       },
     );

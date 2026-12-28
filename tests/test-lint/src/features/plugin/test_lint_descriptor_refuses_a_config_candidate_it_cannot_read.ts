@@ -18,7 +18,8 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  * 2. Start the search below a folder that is missing, and below a path that is a
  *    file: the parent's config is the last observed input.
  * 3. Start it below a name with a NUL byte, which every system refuses, and name
- *    such a path in `configFile`: both throw with the path of the candidate.
+ *    such a path in `configFile`: both throw with the path of the candidate, in
+ *    the text and as the input to watch.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored factory. An absent candidate lets the search reach the config of the parent, and an unreadable one throws an error with its path. Before the repair the factory returned a descriptor from the parent's config, or one that called the named file missing.
  * @evidence contracts/testing.md#independent-expectations Node.js and the operating systems define the two outcomes: nothing can stand below a missing folder or a file, while a path with a NUL byte is refused before the file system can tell. The paths are written out by the test.
@@ -51,21 +52,21 @@ export function test_lint_descriptor_refuses_a_config_candidate_it_cannot_read()
       );
     }
 
+    // The candidate is the only file that a repair can touch here
+    // (samchon/ttsc#3903).
     const refused = path.join(root, "re\0fused");
-    assert.throws(
-      () => describe(refused),
-      (error: Error) =>
-        error.message.includes(
-          `cannot read lint config file ${path.join(refused, "lint.config.json")}: `,
-        ),
-    );
-    assert.throws(
-      () => describe(root, "re\0fused.json"),
-      (error: Error) =>
-        error.message.includes(
-          `cannot read lint config file ${refused}.json: `,
-        ),
-    );
+    for (const [candidate, load] of [
+      [path.join(refused, "lint.config.json"), () => describe(refused)],
+      [`${refused}.json`, () => describe(root, "re\0fused.json")],
+    ] as const)
+      assert.throws(load, (error: Error & { hostInputs?: string[] }) => {
+        assert.ok(
+          error.message.includes(`cannot read lint config file ${candidate}: `),
+          error.message,
+        );
+        assert.deepEqual(error.hostInputs, [candidate]);
+        return true;
+      });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

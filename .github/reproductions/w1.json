@@ -83,5 +83,12 @@
       "load 0 waits for [",
       "load 0 observed [], want 4 inputs"
     ]
+  },
+  {
+    "issue": 3903,
+    "tests": [
+      "tests/test-lint/src/features/plugin/test_lint_descriptor_observes_config_discovery_candidates.ts"
+    ],
+    "failures": ["the refusal does not name what it probed"]
   }
 ]

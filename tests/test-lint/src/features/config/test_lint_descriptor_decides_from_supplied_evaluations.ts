@@ -25,7 +25,7 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *    chain, the native record of the base alone, and one record of a directory
  *    both evaluations read.
  * 4. Withhold the directory marker for raw files and require the exact refusal for
- *    each malformed answer.
+ *    each malformed answer, with the files whose repair can end it.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the factory's validation, merge, cache and freshness checks over real files and counts the evaluations it asks for.
  * @evidence contracts/testing.md#independent-expectations SHA-256 of the authored bytes proves the inputs. The documented version, kind, path and content key locates a cache record, and literal messages define each refusal.
@@ -521,16 +521,60 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   ] as [string, unknown, RegExp][])
     assert.throws(
       () => load(() => value, false),
-      (error: Error) => {
+      (error: Failure) => {
         assert.match(error.message, reason, name);
         assert.ok(error.message.includes(config), name);
+        // A source that is missing can also come after the config.
+        const [, source] = /existing directory: (.*)$/.exec(error.message) ?? [];
+        assert.deepEqual(
+          error.hostInputs?.sort(),
+          [config, ...(source === undefined ? [] : [source])].sort(),
+          name,
+        );
         return true;
       },
       name,
     );
-  assert.throws(
-    () =>
-      load((file) => {
+
+  // A refusal names what a repair may touch: the config, what an evaluation
+  // read, and what the failed one names itself (samchon/ttsc#3903).
+  const unread = path.join(root, "unread.ts");
+  for (const [name, evaluate, reason, inputs] of [
+    [
+      "an entry made by the helper",
+      () => ({
+        dependencies: [
+          ...proof,
+          LintConfigCase.fileRecord(helper),
+          { ...LintConfigCase.fileRecord(base), scope: "cache" },
+          named("level.js"),
+        ],
+        entries: [{ namespace: "Demo", source: first }],
+      }),
+      /namespace "Demo" must match/,
+      [config, helper, path.join(listed, "level.js")],
+    ],
+    [
+      "a base that fails after its config",
+      (file: string) => {
+        if (file === config) return typedAnswer(file);
+        throw Object.assign(new Error("not ready"), { hostInputs: [unread] });
+      },
+      /^not ready$/,
+      [config, unread],
+    ],
+    [
+      "a base that fails without a word on its inputs",
+      (file: string) => {
+        if (file === config) return typedAnswer(file);
+        throw new Error("no interpreter");
+      },
+      /^no interpreter$/,
+      [config],
+    ],
+    [
+      "a base that read another config",
+      (file: string) => {
         const result = typedAnswer(file);
         if (file === base)
           result.dependencies.push({
@@ -538,7 +582,21 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
             digest: LintConfigCase.sha256("another"),
           });
         return result;
-      }, false),
-    /config dependency changed between base evaluations: .*lint\.config\.json$/,
-  );
+      },
+      /config dependency changed between base evaluations: .*lint\.config\.json$/,
+      [base, config],
+    ],
+  ] as [string, (file: string) => unknown, RegExp, string[]][])
+    assert.throws(
+      () => load(evaluate, false),
+      (error: Failure) => {
+        assert.match(error.message, reason, name);
+        assert.deepEqual(error.hostInputs?.sort(), inputs.sort(), name);
+        return true;
+      },
+      name,
+    );
 }
+
+/** What the launcher adds to the files of a watch when the factory throws. */
+type Failure = Error & { hostInputs?: string[] };

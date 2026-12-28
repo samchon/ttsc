@@ -33,11 +33,12 @@ type Request = {
  * 3. Answer the interpreter probe in every way, on each platform, and require the
  *    first capable candidate or the refusal.
  * 4. Give every class of answer to the evaluation and require the payload or the
- *    exact failure.
+ *    exact failure. Require of each failure the files to watch, from its record
+ *    or from one listing of the compiler.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production evaluation up to each process start and through everything after it.
  * @evidence contracts/testing.md#independent-expectations The documented ttsx command line, Node's package-scope rule, literal result files and authored messages define the contract.
- * @evidence contracts/testing.md#distinguishing-cases A script launcher contrasts with a native one, a capable interpreter with six that are not, and a case-insensitive variable with a case-sensitive one. A status with a reason, one without, a signal, a failed start and three unusable files are separate.
+ * @evidence contracts/testing.md#distinguishing-cases A script launcher contrasts with a native one, a capable interpreter with six that are not, and a case-insensitive variable with a case-sensitive one. A status with a reason, one without, a signal, a failed start and three unusable files are separate. A record contrasts with a malformed one and with none, and in a listing a source contrasts with a declaration, an installed file, the loader and an error.
  * @evidence contracts/testing.md#execution-ownership The process is a supplied function, so the case starts none. The loader the request names is run by test_lint_config_loaders_answer_through_their_private_file.
  */
 export function test_lint_config_evaluator_request_and_every_answer(): void {
@@ -72,6 +73,8 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     props: {
       answer?: (output: string) => Answer;
       env?: NodeJS.ProcessEnv;
+      /** The lines that the compiler lists for the project of a failure. */
+      listed?: (directory: string) => string[];
       platform?: NodeJS.Platform;
       probe?: (candidate: string) => Answer;
       /** The directories that anchor both tools, instead of the project. */
@@ -85,7 +88,8 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       /** Where the `node_modules` of the private directory leads. */
       modules?: string;
     })[] = [];
-    let failure: Error | undefined;
+    const listings: Request[] = [];
+    let failure: (Error & { hostInputs?: string[] }) | undefined;
     let payload: LintConfigCase.Result | undefined;
     try {
       payload = evaluateConfigWithTtsx(
@@ -115,6 +119,14 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
               );
             }
             const directory = String(options.cwd);
+            if (args.includes("--listFilesOnly")) {
+              listings.push(request);
+              return {
+                ...ended,
+                status: 2,
+                stdout: (props.listed?.(directory) ?? []).join("\r\n"),
+              };
+            }
             requests.push({
               ...request,
               files: Object.fromEntries(
@@ -140,7 +152,7 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       ["keep.txt"],
       `${name} left its private directory`,
     );
-    return { config, failure, payload, probes, requests };
+    return { config, failure, listings, payload, probes, requests };
   };
 
   // The request, and what it may write to.
@@ -395,16 +407,69 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       platform,
     );
 
-  // The answers.
+  // The answers. A failure names the files that a repair may touch: what the
+  // evaluation read until then or, when no record says it, the sources of its
+  // project (samchon/ttsc#3903).
   const config = path.join(project, "lint.config.ts");
+  const rules = path.join(project, "rules.ts");
+  const probed = path.join(project, "rules.js");
+  const declared = path.join(project, "declared.d.ts");
+  const installed = path.join(project, "node_modules/demo/index.ts");
+  fs.mkdirSync(path.dirname(installed));
+  for (const file of [rules, declared, installed]) fs.writeFileSync(file, "");
+  const listed = (directory: string) => [
+    "../rules.ts(1,1): error TS1109: Expression expected.",
+    `${rules}(1,1): error TS1109: Expression expected.`,
+    ...[
+      declared,
+      installed,
+      rules,
+      config,
+      path.join(directory, "loader.mts"),
+    ].map((file) => file.replaceAll("\\", "/")),
+    "",
+  ];
   const payload = { dependencies: [], entries: [], value: { rules: {} } };
-  for (const [name, text, answer, failure] of [
+  const dependencies = [
+    LintConfigCase.fileRecord(config),
+    LintConfigCase.fileRecord(rules),
+    { ...LintConfigCase.fileRecord(installed), scope: "cache" },
+    {
+      digest: LintConfigCase.sha256("listing"),
+      entries: { "rules.js": LintConfigCase.sha256("missing\0") },
+      identityStable: true,
+      kind: "directory",
+      path: project,
+      realpath: project,
+      scope: "watch",
+    },
+  ];
+  for (const [name, text, answer, failure, recorded] of [
     ["a complete result", JSON.stringify(payload), ended, undefined],
     [
       "a status with its reason",
       '{"__ttscLoaderError":"extends cycle detected"}',
       { ...ended, status: 1 },
       `@ttsc/lint: lint config ${config} evaluation failed with exit code 1\nextends cycle detected`,
+    ],
+    [
+      "a status with its reason and what it read",
+      JSON.stringify({ __ttscLoaderError: "not ready", dependencies }),
+      { ...ended, status: 1 },
+      `@ttsc/lint: lint config ${config} evaluation failed with exit code 1\nnot ready`,
+      true,
+    ],
+    [
+      "a status with its reason and a malformed record",
+      JSON.stringify({
+        __ttscLoaderError: "not ready",
+        dependencies: [
+          ...dependencies,
+          { ...LintConfigCase.fileRecord(config), path: "lint.config.ts" },
+        ],
+      }),
+      { ...ended, status: 1 },
+      `@ttsc/lint: lint config ${config} evaluation failed with exit code 1\nnot ready`,
     ],
     [
       "a status without a file",
@@ -448,20 +513,65 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       ended,
       `@ttsc/lint: lint config ${config} evaluator returned invalid JSON: `,
     ],
-  ] as [string, string | undefined, Answer, string | undefined][]) {
+  ] as [string, string | undefined, Answer, string | undefined, true?][]) {
     const answered = evaluate("lint.config.ts", {
       answer: (output) => {
         if (text !== undefined) fs.writeFileSync(output, text);
         return answer;
       },
+      listed,
     });
+    const { listings } = answered;
     if (failure === undefined) {
       assert.equal(answered.failure, undefined, name);
       assert.deepEqual(answered.payload, payload, name);
-    } else if (failure.includes("invalid JSON"))
+      assert.equal(listings.length, 0, name);
+      continue;
+    }
+    if (failure.includes("invalid JSON"))
       assert.ok(answered.failure?.message.startsWith(failure), name);
     else assert.equal(answered.failure?.message, failure, name);
+    assert.deepEqual(
+      answered.failure?.hostInputs?.sort(),
+      [config, rules, ...(recorded ? [probed] : [])].sort(),
+      name,
+    );
+    assert.equal(listings.length, recorded ? 0 : 1, name);
+    if (recorded) continue;
+    // The compiler of the evaluation answers for the same project, and prints
+    // nothing to the user, who has read the errors.
+    const directory = String(answered.requests[0]!.options.cwd);
+    const { args, command, options } = listings[0]!;
+    assert.equal(command, "pinned-tsgo", name);
+    assert.deepEqual(
+      args,
+      [
+        "--project",
+        path.join(directory, "tsconfig.json"),
+        "--pretty",
+        "false",
+        "--listFilesOnly",
+      ],
+      name,
+    );
+    assert.equal(options.cwd, directory, name);
+    assert.equal(options.stdio, undefined, name);
   }
+
+  // Without a compiler there is no list, and the failure stays.
+  const unlisted = evaluate("lint.config.ts", {
+    answer: () => ({ ...ended, status: 7 }),
+    env: { TTSC_TSGO_BINARY: " " },
+    listed,
+    sites: {
+      config: path.join(root, "nowhere", "config"),
+      descriptor: path.join(root, "nowhere", "descriptor"),
+      project: path.join(root, "nowhere", "project"),
+    },
+  });
+  assert.match(unlisted.failure?.message ?? "", /failed with exit code 7$/);
+  assert.deepEqual(unlisted.failure?.hostInputs, []);
+  assert.equal(unlisted.listings.length, 0);
 }
 
 /** The target of a link, or nothing when no entry has the name. */

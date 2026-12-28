@@ -11,8 +11,9 @@ import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 import { ConfigJsonText } from "ttsc/tsconfig";
 
 import {
-  configEvaluatorFailureReason,
   configEvaluatorProcessFailure,
+  readConfigEvaluatorFailure,
+  withHostInputs,
 } from "./internal/configEvaluatorFailure";
 import { createConfigLoaderTempDirectory } from "./internal/createConfigLoaderTempDirectory";
 import { findNearestNodeModules } from "./internal/findNearestNodeModules";
@@ -136,7 +137,8 @@ const FRAMEWORK_KEYS = new Set<string>(["enabled", "transform"]);
  * `contributors` field. Its dependency envelope owns config observations; the
  * child's bootstrap does not inherit the parent descriptor's observation
  * channel. A file whose digest is the directory marker stays watched without a
- * host hash.
+ * host hash. An error carries the files whose repair can end it in its own
+ * `hostInputs`, so that a watch does not wait for the config alone.
  *
  * @evidence contracts/common.md#principled-implementation Entry validation and config-origin discovery resolve registered contributor sources and observed inputs before constructing the check-stage descriptor with supported capabilities.
  * @evidence contracts/common.md#clear-and-simple-design The exported factory composes validation, discovery and descriptor construction; helpers own module loading and dependency fingerprints separately.
@@ -325,9 +327,18 @@ function resolveConfigFileContributors(
   }
 
   const { file: configPath } = selected;
-  const evaluation = readConfigPluginEntries(selected, context, evaluator);
-  const entries = evaluation.entries;
-  const out = normalizeContributors(entries, configPath);
+  let evaluation: ConfigPluginEvaluation = { dependencies: [], entries: [] };
+  let out: TtscPluginContributor[];
+  try {
+    evaluation = readConfigPluginEntries(selected, context, evaluator);
+    out = normalizeContributors(evaluation.entries, configPath);
+  } catch (error) {
+    // A nearer config that appears repairs a failure too.
+    throw withHostInputs(error, [
+      ...discovery.hostInputs,
+      ...watchedPaths(evaluation.dependencies),
+    ]);
+  }
   const dependencyInputs: string[] = [];
   const hostInputHashes = { ...discovery.hostInputHashes };
   const hostInputRealpaths = { ...discovery.hostInputRealpaths };
@@ -431,6 +442,15 @@ function dependencyObservations(
   }));
 }
 
+/** The exact paths that a watch takes from a record. */
+function watchedPaths(
+  dependencies: readonly ConfigDependencyFingerprint[],
+): string[] {
+  return dependencies
+    .flatMap(dependencyObservations)
+    .map((dependency) => path.resolve(dependency.path));
+}
+
 const DIRECTORY_INPUT_HASH = createHash("sha256")
   .update("ttsc:host-input:directory\0")
   .digest("hex");
@@ -529,13 +549,16 @@ function discoverLintConfigFile(
   const inputs = { hostInputHashes, hostInputRealpaths, hostInputs };
   const observe = (file: string) => {
     const observed = observeConfigCandidate(file, read);
+    hostInputs.push(file);
     if (observed.kind === "unreadable") {
-      throw new Error(
-        `@ttsc/lint: cannot read lint config file ${file}: ${(observed.error as Error).message}`,
-        { cause: observed.error },
+      throw withHostInputs(
+        new Error(
+          `@ttsc/lint: cannot read lint config file ${file}: ${(observed.error as Error).message}`,
+          { cause: observed.error },
+        ),
+        hostInputs,
       );
     }
-    hostInputs.push(file);
     if (observed.hash !== undefined) hostInputHashes[file] = observed.hash;
     hostInputRealpaths[file] = observed.realpath;
     return observed;
@@ -564,8 +587,11 @@ function discoverLintConfigFile(
         matches.push(name);
       }
       if (matches.length > 1) {
-        throw new Error(
-          `@ttsc/lint: multiple lint config files found in ${directory} (${matches.join(", ")}); set "configFile" explicitly`,
+        throw withHostInputs(
+          new Error(
+            `@ttsc/lint: multiple lint config files found in ${directory} (${matches.join(", ")}); set "configFile" explicitly`,
+          ),
+          hostInputs,
         );
       }
       if (selected !== undefined) return { ...inputs, selected };
@@ -832,15 +858,78 @@ function evaluateConfigPlugins(
 ): ConfigPluginEvaluation {
   const existing = evaluated.get(configPath);
   if (existing !== undefined) return existing;
-  const resolutionRoot = path.resolve(pluginConfigBaseDir(context));
   const payload = evaluator.evaluate(configPath, chain);
+  const dependencies = normalizeConfigDependencyFingerprints(
+    payload.dependencies,
+  );
+  const nestedDependencies: ConfigDependencyFingerprint[] = [];
+  try {
+    const entries = readPluginEntries(configPath, payload, chain, (base) => {
+      const { dependencies, entries } = evaluateConfigPlugins(
+        base.configFile,
+        context,
+        evaluator,
+        base.chain,
+        evaluated,
+      );
+      nestedDependencies.push(...dependencies);
+      return entries;
+    });
+    if (dependencies === undefined) {
+      throw new Error(
+        `@ttsc/lint: lint config ${configPath} evaluator returned malformed dependency fingerprints`,
+      );
+    }
+    // The native host evaluates a typed config the same way, and a JavaScript
+    // one in plain Node, so only the first result can stand for both.
+    if (
+      evaluator.cached &&
+      payload.value !== undefined &&
+      [".ts", ".cts", ".mts"].includes(path.extname(configPath).toLowerCase())
+    ) {
+      writeNativeConfigCache(
+        configPath,
+        path.resolve(pluginConfigBaseDir(context)),
+        payload.value,
+        dependencies,
+      );
+    }
+    const evaluation = {
+      dependencies: mergeConfigDependencies([
+        ...dependencies,
+        ...nestedDependencies,
+      ]),
+      entries,
+    };
+    evaluated.set(configPath, evaluation);
+    return evaluation;
+  } catch (error) {
+    throw withHostInputs(
+      error,
+      watchedPaths([...(dependencies ?? []), ...nestedDependencies]),
+    );
+  }
+}
+
+/**
+ * Validates the entries of one evaluation. `evaluateBase` answers a request for
+ * a typed base with the entries of that base, which stand in its place.
+ */
+function readPluginEntries(
+  configPath: string,
+  payload: LintConfigEvaluatorResult,
+  chain: readonly string[],
+  evaluateBase: (base: {
+    chain: string[];
+    configFile: string;
+  }) => ConfigPluginEntry[],
+): ConfigPluginEntry[] {
   if (!Array.isArray(payload.entries)) {
     throw new Error(
       `@ttsc/lint: lint config ${configPath} evaluator omitted its plugin-entry array`,
     );
   }
-  const nestedDependencies: ConfigDependencyFingerprint[] = [];
-  const entries = payload.entries.flatMap((entry): ConfigPluginEntry[] => {
+  return payload.entries.flatMap((entry): ConfigPluginEntry[] => {
     if (entry !== null && typeof entry === "object" && "configFile" in entry) {
       if (
         typeof entry.configFile !== "string" ||
@@ -859,15 +948,7 @@ function evaluateConfigPlugins(
         throw new Error(
           `@ttsc/lint: lint config ${configPath} evaluator returned a malformed base-config request`,
         );
-      const base = evaluateConfigPlugins(
-        entry.configFile,
-        context,
-        evaluator,
-        entry.chain,
-        evaluated,
-      );
-      nestedDependencies.push(...base.dependencies);
-      return base.entries;
+      return evaluateBase(entry);
     }
     // Contributor objects supply absolute source directories. Validate that
     // boundary without re-routing directories through module resolution.
@@ -899,36 +980,27 @@ function evaluateConfigPlugins(
       !fs.existsSync(entry.source) ||
       !fs.statSync(entry.source).isDirectory()
     ) {
-      throw new Error(
-        `@ttsc/lint: lint config ${configPath} plugin ${JSON.stringify(entry.namespace)} "source" must be an existing directory: ${entry.source}`,
+      // The config can be right and the directory still to come.
+      throw withHostInputs(
+        new Error(
+          `@ttsc/lint: lint config ${configPath} plugin ${JSON.stringify(entry.namespace)} "source" must be an existing directory: ${entry.source}`,
+        ),
+        [entry.source],
       );
     }
     return [{ namespace: entry.namespace, source: entry.source }];
   });
-  const dependencies = normalizeConfigDependencyFingerprints(
-    payload.dependencies,
-  );
-  if (dependencies === undefined) {
-    throw new Error(
-      `@ttsc/lint: lint config ${configPath} evaluator returned malformed dependency fingerprints`,
-    );
-  }
-  // The native host evaluates a typed config the same way, and a JavaScript
-  // one in plain Node, so only the first result can stand for both.
-  if (
-    evaluator.cached &&
-    payload.value !== undefined &&
-    [".ts", ".cts", ".mts"].includes(path.extname(configPath).toLowerCase())
-  ) {
-    writeNativeConfigCache(
-      configPath,
-      resolutionRoot,
-      payload.value,
-      dependencies,
-    );
-  }
+}
+
+/**
+ * Unites the records of a config and its bases, and refuses two that disagree
+ * about one input, since no single state of the disk gave both.
+ */
+function mergeConfigDependencies(
+  dependencies: readonly ConfigDependencyFingerprint[],
+): ConfigDependencyFingerprint[] {
   const merged = new Map<string, ConfigDependencyFingerprint>();
-  for (const dependency of [...dependencies, ...nestedDependencies]) {
+  for (const dependency of dependencies) {
     const key = dependency.kind + "\0" + dependency.path;
     const previous = merged.get(key);
     if (
@@ -963,9 +1035,7 @@ function evaluateConfigPlugins(
           : "cache",
     });
   }
-  const evaluation = { dependencies: [...merged.values()], entries };
-  evaluated.set(configPath, evaluation);
-  return evaluation;
+  return [...merged.values()];
 }
 
 /**
@@ -1121,30 +1191,106 @@ export function evaluateConfigWithTtsx(
         windowsHide: true,
       },
     );
+    // What a repair may touch is what the evaluation read until it failed. No
+    // record says that when ttsx refused the project before it started the
+    // loader, as it does for a syntax error, so the project itself is asked.
+    const failed = (error: Error, record?: unknown): unknown => {
+      const read = normalizeConfigDependencyFingerprints(record);
+      return withHostInputs(
+        error,
+        read !== undefined
+          ? watchedPaths(read)
+          : listProjectSources(host, tsgoBinary, {
+              cwd: tempDir,
+              env,
+              loaderPath,
+              tsconfigPath,
+            }),
+      );
+    };
     const processFailure = configEvaluatorProcessFailure(result, configPath);
     if (processFailure) {
       // The evaluator's stack already reached the user's stderr as it ran. What
       // it could not put there is a reason a caller can act on, so that arrives
       // through the result file instead.
-      const reason = configEvaluatorFailureReason(outputPath);
-      throw reason === ""
-        ? processFailure
-        : new Error(`${processFailure.message}\n${reason}`);
+      const { dependencies, reason } = readConfigEvaluatorFailure(outputPath);
+      throw failed(
+        reason === ""
+          ? processFailure
+          : new Error(`${processFailure.message}\n${reason}`),
+        dependencies,
+      );
     }
     try {
       return JSON.parse(
         fs.readFileSync(outputPath, "utf8"),
       ) as LintConfigEvaluatorResult;
     } catch (error) {
-      throw new Error(
-        `@ttsc/lint: lint config ${configPath} evaluator returned invalid JSON: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+      throw failed(
+        new Error(
+          `@ttsc/lint: lint config ${configPath} evaluator returned invalid JSON: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        ),
       );
     }
   } finally {
     removeEvaluationTempDir(tempDir);
   }
+}
+
+/**
+ * The source files of an evaluation's project, for one that left no record. The
+ * native host names the same files (`typedConfigSources` in
+ * linthost/config.go).
+ *
+ * The compiler lists them also when one does not parse. The errors that it
+ * prints before the list were shown by ttsx, and name no file by their whole
+ * line. Declarations and installed packages are left out, as they are no part
+ * of the watched graph of a config that runs. A compiler that gives no answer
+ * leaves the failure as it is.
+ */
+function listProjectSources(
+  host: LintConfigHost,
+  tsgoBinary: string | undefined,
+  project: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    loaderPath: string;
+    tsconfigPath: string;
+  },
+): string[] {
+  if (tsgoBinary === undefined) return [];
+  const { stdout } = runTraced(
+    host,
+    "lint-config-project-listing",
+    tsgoBinary,
+    [
+      "--project",
+      project.tsconfigPath,
+      "--pretty",
+      "false",
+      "--listFilesOnly",
+    ],
+    {
+      cwd: project.cwd,
+      env: project.env,
+      encoding: "utf8",
+      maxBuffer: Infinity,
+      windowsHide: true,
+    },
+  );
+  return String(stdout ?? "")
+    .split(/\r?\n/)
+    .filter((line) => path.isAbsolute(line))
+    .map((line) => path.resolve(line))
+    .filter(
+      (file) =>
+        file !== project.loaderPath &&
+        !/[\\/]node_modules[\\/]/.test(file) &&
+        !/\.d\.(?:[^\\/]+\.)?[cm]?ts$/.test(file) &&
+        fs.existsSync(file),
+    );
 }
 
 // ────────────────────────────────────────────────────────────────────────────
