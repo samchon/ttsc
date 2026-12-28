@@ -51,7 +51,8 @@ async function watch(served: "first" | "second"): Promise<void> {
     "tools/first/main.go": "package main\n",
     "tools/second/inner/inner.go": "package inner\n",
     "tools/second/main.go": "package main\n",
-    "tsconfig.json": JSON.stringify({ include: ["*.ts"] }),
+    // A pattern would have the watch of the sources enter the plugins too.
+    "tsconfig.json": JSON.stringify({ files: ["main.ts"] }),
   });
   const members = [path.join(root, "main.ts")];
   const plugins = ["first", "second"].map((name) => path.join(tools, name));

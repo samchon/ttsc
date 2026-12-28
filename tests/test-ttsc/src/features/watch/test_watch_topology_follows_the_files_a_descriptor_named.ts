@@ -18,18 +18,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * The watch was told those files only after a load had failed. An edit of what
  * a good descriptor read, or listed in `hostInputs`, started no build.
  *
- * 1. Follow a file beside the sources, an absent one, one in a folder nothing
- *    else watches, one beside a source of another folder, and one inside ttsc's
- *    own build cache. Only the folders nobody hears get a watch.
- * 2. Edit each present file, create the absent one and remove it: each is
- *    reported once, as a change of the configuration, with the moment it was
- *    made (samchon/ttsc#3903). A neighbour in each folder reports nothing.
+ * 1. Follow a file beside the sources, an absent one, one in a folder nothing else
+ *    watches, one beside a source of another folder, and one inside ttsc's own
+ *    build cache. Only the folders nobody hears get a watch.
+ * 2. Edit each present file, create the absent one and remove it: each is reported
+ *    once, as a change of the configuration, with the moment it was made
+ *    (samchon/ttsc#3903). A neighbour in each folder reports nothing.
  * 3. Follow the same files again: no watch opens.
- * 4. Report a Program without the source of the other folder, whose watch ends.
- *    An edit of the input there is still reported.
- * 5. Name a file saved after its load began: it is reported at once, and an
- *    absent one beside it is not (samchon/ttsc#3903). The same file is not
- *    reported when its load began later.
+ * 4. Report a Program without the source of the other folder, whose watch ends. An
+ *    edit of the input there is still reported.
+ * 5. Name a file saved after its load began: it is reported at once, and an absent
+ *    one beside it is not (samchon/ttsc#3903). The same file is not reported
+ *    when its load began later.
  * 6. Follow no file: an edit reports nothing. After the watch closed, a new set
  *    opens nothing.
  *
@@ -64,7 +64,8 @@ async function watch(platform: "linux" | "win32"): Promise<void> {
     "main.ts": "export {};\n",
     "rules.yml": "one\n",
     "tools/entry.yml": "one\n",
-    "tsconfig.json": JSON.stringify({ include: ["*.ts"] }),
+    // A pattern would have the watch of the sources enter every folder.
+    "tsconfig.json": JSON.stringify({ files: ["main.ts"] }),
   });
   const inputs = [
     "absent.yml",
