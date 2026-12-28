@@ -18,7 +18,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The actual options validator rejects every retained invalid literal payload.
 // @evidence contracts/testing.md#independent-expectations The public option/dictionary/allow-list/regex schema independently rejects malformed shapes and invalid patterns.
 // @evidence contracts/testing.md#distinguishing-cases Nonobject/null/unknown/case-misspelled keys, invalid option values, dictionary/allow-list types and bad/duplicate ignore patterns remain rejected.
-// @evidence contracts/testing.md#execution-ownership TestUnicornPreventAbbreviationsRejectsMalformedOptions owns its explicit variants and named subcases where present as a discoverable Go unit entry; Direct unicornPreventAbbreviations.ValidateOptions calls over the eleven invalid literal JSON payloads run in the shared Go process without fixture files; no installed consumer, native producer or product child host runs.
+// @evidence contracts/testing.md#execution-ownership TestUnicornPreventAbbreviationsRejectsMalformedOptions owns its explicit variants and named subcases where present as a discoverable Go unit entry; Direct unicornPreventAbbreviations.ValidateOptions calls over the invalid literal JSON payloads run in the shared Go process without fixture files; no installed consumer, native producer or product child host runs.
 func TestUnicornPreventAbbreviationsRejectsMalformedOptions(t *testing.T) {
   invalid := []string{
     `[]`,
@@ -27,6 +27,7 @@ func TestUnicornPreventAbbreviationsRejectsMalformedOptions(t *testing.T) {
     `{"CheckVariables":false}`,
     `{"checkVariables":null}`,
     `{"checkShorthandImports":"external"}`,
+    `{"checkShorthandImports":null}`,
     `{"replacements":{"err":true}}`,
     `{"replacements":{"err":null}}`,
     `{"allowList":{"err":"yes"}}`,
