@@ -6,7 +6,7 @@ import (
   "testing"
 )
 
-// TestFormsOfAMemberAreReadAlikeInARuleFamily verifies which spellings of one
+// TestEachRuleFamilyReadsItsSpellingsOfAMember verifies which spellings of one
 // member access each family of rules recognizes.
 //
 // Eight spellings read the same member, and several helpers take them apart. A
@@ -16,11 +16,17 @@ import (
 //  1. Write one member in all eight forms and run one rule of each family on it.
 //  2. Require a finding for exactly the forms that the family reads.
 //
+// The upstream rules decide the lists. Their syntax tree holds no parentheses.
+// unicorn, functional, security, react and storybook ask for a name behind a dot
+// there, and unicorn refuses a `?.` as well. A core rule and a test runner take a
+// key in brackets, too. The test runner and `React` also read through a type
+// assertion, which upstream does not: it is gone when the call runs.
+//
 // @evidence contracts/testing.md#behavioral-verification The engine runs the registered rule of each family on parsed source, and the forms with a finding are compared.
-// @evidence contracts/testing.md#independent-expectations Each list is authored from the matching of the upstream rule: unicorn, security, react and storybook compare a name behind a dot, a test runner and a core rule also a key in brackets.
+// @evidence contracts/testing.md#independent-expectations The sources of the upstream rules decide each list, and the comment above names the two rows that go beyond them because TypeScript erases an assertion.
 // @evidence contracts/testing.md#distinguishing-cases The forms of one row differ in nothing but the spelling of the member, and a form that a list leaves out must stay silent.
 // @evidence contracts/testing.md#execution-ownership Every form parses one short text in the lint Go process without a Program.
-func TestFormsOfAMemberAreReadAlikeInARuleFamily(t *testing.T) {
+func TestEachRuleFamilyReadsItsSpellingsOfAMember(t *testing.T) {
   forms := []struct{ name, source string }{
     {"dot", "O.N"},
     {"optional", "O?.N"},
@@ -60,13 +66,15 @@ func TestFormsOfAMemberAreReadAlikeInARuleFamily(t *testing.T) {
     },
     {
       "unicorn/prefer-structured-clone", "lodash", "cloneDeep", "", "(a);",
+      []string{"dot", "object in parentheses", "member in parentheses"},
+    },
+    {
+      "functional/no-promise-reject", "Promise", "reject", "", "(a);",
       []string{"dot", "optional", "object in parentheses", "member in parentheses"},
     },
-    // These two match whole texts, so they miss parentheses that change nothing.
-    {"functional/no-promise-reject", "Promise", "reject", "", "(a);", []string{"dot", "optional"}},
     {
       "storybook/await-interactions", "userEvent", "click", "", "(a);",
-      []string{"dot", "optional", "member in parentheses"},
+      []string{"dot", "optional", "object in parentheses", "member in parentheses"},
     },
   } {
     replacer := strings.NewReplacer("O", row.object, "N", row.name)

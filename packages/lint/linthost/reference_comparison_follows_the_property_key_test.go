@@ -68,6 +68,7 @@ func TestReferenceComparisonFollowsThePropertyKey(t *testing.T) {
 
   for source, want := range map[string]bool{
     "process.cwd": true, "process.env.cwd": false, "process.exit": false, "other.cwd": false, "f().cwd": false, "cwd": false, `process["cwd"]`: false,
+    "(process).cwd": true, "((process).cwd)": true, "(process as A).cwd": false,
   } {
     if got := isMatchingPropertyAccess(parseTS(t, source).Statements.Nodes[0].Expression(), "process", "cwd"); got != want {
       t.Errorf("%s reads process.cwd = %t, want %t", source, got, want)

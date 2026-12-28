@@ -531,9 +531,8 @@ func (functionalNoMixedTypes) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalNoPromiseReject) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call != nil && isMatchingPropertyAccess(call.Expression, "Promise", "reject") &&
-    namesGlobal(ctx, call.Expression.Expression()) {
+  callee := stripParens(node.Expression())
+  if isMatchingPropertyAccess(callee, "Promise", "reject") && namesGlobal(ctx, stripParens(callee.Expression())) {
     ctx.Report(node, "Unexpected rejection, resolve an error instead.")
   }
 }

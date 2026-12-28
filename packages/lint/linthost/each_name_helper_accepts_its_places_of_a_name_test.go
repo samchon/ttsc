@@ -7,8 +7,8 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestReadersOfANameAgreeOnThePlaceWhereItStands verifies what each helper takes
-// an identifier for in every place that a name can have.
+// TestEachNameHelperAcceptsItsPlacesOfAName verifies in which places each helper
+// takes an identifier for the kind of name that it looks for.
 //
 // Rules ask six helpers whether a name is a read of a value, a type or no
 // reference at all. They answer for different questions, so one of them must not
@@ -19,14 +19,18 @@ import (
 //
 // Letters name the helpers: V isValueReference, W isValueReferenceIdentifier,
 // R unicornPreventAbbreviationsIsNameReference, B unicornMayNameABinding,
-// F noFallthroughIdentifierIsReference and T namesType. W is known to be too
-// wide: it accepts a declared name, a member name and a JSX attribute.
+// F noFallthroughIdentifierIsReference and T namesType.
+//
+// V accepts the reads and writes of a value alone, and T the names of types that
+// a scope resolves. The other four are written to be safe: each names the places
+// that it leaves out and takes any other one for a read. So they accept places
+// that hold none, as W does with a declared name or a JSX attribute.
 //
 // @evidence contracts/testing.md#behavioral-verification The parser of TypeScript-Go makes the identifier, and the helpers that the rules call answer for it.
-// @evidence contracts/testing.md#independent-expectations ECMAScript and TypeScript decide the role of each place. V must hold for the reads of a value alone and T for the names of types alone, and the comment above names where W departs from that.
+// @evidence contracts/testing.md#independent-expectations ECMAScript and TypeScript decide the role of each place, which settles V and T. For the other four it settles that no read of a value is missing. The places that they accept beyond that record their answers of today, not a rule of the language, and a change of one is no defect by itself.
 // @evidence contracts/testing.md#distinguishing-cases Neighboring rows move the name between the key and the value, the declaration and the read, or the type and the value of one construct.
 // @evidence contracts/testing.md#execution-ownership Each row parses one short text in the lint Go process without a Program.
-func TestReadersOfANameAgreeOnThePlaceWhereItStands(t *testing.T) {
+func TestEachNameHelperAcceptsItsPlacesOfAName(t *testing.T) {
   readers := []struct {
     letter  string
     accepts func(*shimast.Node) bool

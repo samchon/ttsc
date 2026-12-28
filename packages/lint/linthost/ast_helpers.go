@@ -2,6 +2,7 @@ package linthost
 
 import (
   "regexp"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -403,28 +404,16 @@ func referencePrimitiveValue(node *shimast.Node) (value, kind string, ok bool) {
 }
 
 // isMatchingPropertyAccess reports whether `node` reads the chain
-// `head.tail[0].tail[1]…`. Useful for detecting `obj.__proto__` or
-// `console.log` shapes regardless of nesting.
+// `head.tail[0].tail[1]…`, with or without parentheses around any part of it.
 func isMatchingPropertyAccess(node *shimast.Node, head string, tail ...string) bool {
-  if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-    return false
-  }
-  chain := []*shimast.Node{}
-  cur := node
-  for cur.Kind == shimast.KindPropertyAccessExpression {
-    access := cur.AsPropertyAccessExpression()
-    chain = append([]*shimast.Node{access.Name()}, chain...)
-    cur = access.Expression
-  }
-  if identifierText(cur) != head || len(chain) != len(tail) {
-    return false
-  }
-  for i, want := range tail {
-    if identifierText(chain[i]) != want {
+  for _, name := range slices.Backward(tail) {
+    node = stripParens(node)
+    if node == nil || node.Kind != shimast.KindPropertyAccessExpression || identifierText(node.Name()) != name {
       return false
     }
+    node = node.Expression()
   }
-  return true
+  return identifierText(stripParens(node)) == head
 }
 
 // isLiteralBoolean returns the boolean value (and ok=true) for a

@@ -6,8 +6,8 @@ import (
   "testing"
 )
 
-// TestReadersOfALiteralAgreeOnItsValue verifies which value each helper reads
-// from the spellings of one number or text.
+// TestEachLiteralHelperAcceptsItsSpellingsOfAValue verifies from which spellings
+// of a number or a text each helper reads the value, and that the value is right.
 //
 // Rules ask eight helpers for the value of an expression. Some look through a
 // type assertion or a constant, some through parentheses only, and one takes no
@@ -22,10 +22,10 @@ import (
 // isStaticPropertyKey and primitive spellsPrimitive.
 //
 // @evidence contracts/testing.md#behavioral-verification The parser of TypeScript-Go makes the expression, and the helpers that the rules call answer for it.
-// @evidence contracts/testing.md#independent-expectations ECMAScript gives the value of each spelling: `-1.0` is the key "-1", a template with a number holds its digits, and `-0` as a key is "0".
+// @evidence contracts/testing.md#independent-expectations ECMAScript gives the value of each spelling: `-1.0` is the key "-1", a template with a number holds its digits, and `-0` as a key is "0". No specification tells which spellings a helper has to know. The words that a row leaves out record the answers of today, and a helper that learns one of them has no defect.
 // @evidence contracts/testing.md#distinguishing-cases The rows of one value differ in a sign, parentheses, a fraction, an assertion or a constant alone, and a helper that does not know a spelling must be missing from the answer.
 // @evidence contracts/testing.md#execution-ownership Each row parses one short text in the lint Go process without a Program.
-func TestReadersOfALiteralAgreeOnItsValue(t *testing.T) {
+func TestEachLiteralHelperAcceptsItsSpellingsOfAValue(t *testing.T) {
   for _, row := range []struct{ source, want string }{
     {"(1);", "key=1 value=1:number sentinel=1 literal primitive"},
     {"(-1);", "key=-1 value=-1:number sentinel=-1 literal"},

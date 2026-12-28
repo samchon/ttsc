@@ -674,10 +674,10 @@ func isSecurityStaticBinding(ctx *Context, binding *shadowBinding) bool {
 // parts, or asks for the working directory or the place of a module.
 func isSecurityStaticCall(ctx *Context, call *shimast.CallExpression) bool {
   callee := unwrapReferenceExpression(call.Expression)
-  if isMatchingPropertyAccess(callee, "process", "cwd") && namesGlobal(ctx, callee.Expression()) {
+  if isMatchingPropertyAccess(callee, "process", "cwd") && namesGlobal(ctx, stripParens(callee.Expression())) {
     return true
   }
-  if !(isMatchingPropertyAccess(callee, "require", "resolve") && namesGlobal(ctx, callee.Expression())) {
+  if !(isMatchingPropertyAccess(callee, "require", "resolve") && namesGlobal(ctx, stripParens(callee.Expression()))) {
     member := securityModulePathOf(ctx, callee)
     if member == nil {
       return false

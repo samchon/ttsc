@@ -1156,11 +1156,7 @@ func storybookPropertyAccessParts(node *shimast.Node) (string, string) {
   if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
     return "", ""
   }
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return "", ""
-  }
-  return identifierText(access.Expression), identifierText(access.Name())
+  return identifierText(stripParens(node.Expression())), identifierText(node.Name())
 }
 
 func storybookIsPlayCall(node *shimast.Node) bool {
