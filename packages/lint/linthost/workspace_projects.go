@@ -19,6 +19,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloader"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // workspaceProjects maps imported physical source directories to owning
@@ -42,7 +43,7 @@ type workspaceProjects struct {
 // patterns list the external target. An unlisted alias has no such authority.
 func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs, cache *pnpmDiscovery) (*workspaceProjects, error) {
   logicalDir := filepath.Dir(config)
-  configDir := realProjectPath(logicalDir)
+  configDir := pathidentity.Location(logicalDir)
   if logicalDir != configDir {
     root, manifest, err := findWorkspaceManifest(logicalDir, inputs)
     if err != nil {
@@ -85,7 +86,7 @@ func findWorkspaceManifest(dir string, inputs *consultedWorkspaceInputs) (string
     path := filepath.Join(dir, "pnpm-workspace.yaml")
     manifest, err := inputs.ReadFile(path)
     if err == nil {
-      return realProjectPath(dir), manifest, nil
+      return pathidentity.Location(dir), manifest, nil
     }
     if !absentInput(err) {
       return "", nil, fmt.Errorf("@ttsc/lint: read %s: %w", path, err)
@@ -282,7 +283,7 @@ func (p *pnpmMembership) current(reader *projectInputReader) bool {
     }
   }
   for dir, expected := range p.targets {
-    if realProjectPath(dir) != expected {
+    if pathidentity.Location(dir) != expected {
       return false
     }
   }
@@ -293,7 +294,7 @@ func (p *pnpmMembership) current(reader *projectInputReader) bool {
 // links (including Windows junctions) from directories of the same name.
 func packageDirectoryObservation(parent string, entries []os.DirEntry) string {
   hash := sha256.New()
-  hash.Write([]byte(realProjectPath(parent) + "\x00"))
+  hash.Write([]byte(pathidentity.Location(parent) + "\x00"))
   for _, entry := range entries {
     switch {
     case entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0:
@@ -491,13 +492,13 @@ func (p *workspaceProjects) readModules(directory string) *workspaceModules {
   if modules.VirtualStoreDir == "" {
     modules.VirtualStoreDir = ".pnpm"
   }
-  modules.VirtualStoreDir = realProjectPath(absoluteProjectPath(directory, modules.VirtualStoreDir))
+  modules.VirtualStoreDir = pathidentity.Location(absoluteProjectPath(directory, modules.VirtualStoreDir))
   base := filepath.Dir(directory)
   modules.authoredByInstall = make(map[string]string)
   for original, copies := range modules.InjectedDeps {
-    authored := realProjectPath(absoluteProjectPath(base, original))
+    authored := pathidentity.Location(absoluteProjectPath(base, original))
     for _, copy := range copies {
-      installed := realProjectPath(absoluteProjectPath(base, copy))
+      installed := pathidentity.Location(absoluteProjectPath(base, copy))
       if previous := modules.authoredByInstall[installed]; previous != "" && previous != authored {
         return nil
       }

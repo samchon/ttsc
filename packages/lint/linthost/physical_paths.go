@@ -11,6 +11,8 @@ import (
   "weak"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // physicalPaths resolves Program files to their physical paths. Files share far
@@ -248,7 +250,7 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
     confirm = true
     if directory == nil {
       // A parent outside the source set can alias a known directory.
-      if physical := realProjectPath(parent); physical != parent {
+      if physical := pathidentity.Location(parent); physical != parent {
         entry := filepath.Join(physical, filepath.Base(path))
         covered[entry] = true
         names = append(names, entry)
@@ -352,7 +354,7 @@ func (p *physicalPaths) base(directory string) string {
   if source := p.directories[directory]; source != nil && source.generation == p.generation {
     physical = source.physical
   } else {
-    physical = realProjectPath(directory)
+    physical = pathidentity.Location(directory)
     p.work.bases++
   }
   p.bases[directory] = physical
@@ -451,7 +453,7 @@ func (p *physicalPaths) answer(files []string, workers int) {
 func (p *physicalPaths) answerEntries(files []string, workers int) {
   resolved, plain := make([]string, len(files)), make([]bool, len(files))
   runWorkers(workers, len(files), func(i int) {
-    resolved[i] = realProjectPath(files[i])
+    resolved[i] = pathidentity.Location(files[i])
     info, err := os.Lstat(files[i])
     plain[i] = err == nil && info.Mode().IsRegular()
   })
@@ -655,7 +657,7 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
 }
 
 func readPhysicalDirectory(path string) *physicalDirectory {
-  directory := &physicalDirectory{physical: realProjectPath(path)}
+  directory := &physicalDirectory{physical: pathidentity.Location(path)}
   directory.linked = directory.physical != path
   directory.plain = plainEntries(path)
   return directory

@@ -3,6 +3,8 @@ package linthost
 import (
   "os"
   "path/filepath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // workspaceOwnership keeps the workspace ownership index of one project between
@@ -49,7 +51,7 @@ func (o *workspaceOwnership) follow(complete bool, changed []string) {
       o.clear()
       return
     }
-    if physical := realProjectPath(path); physical != path && o.consulted(physical) {
+    if physical := pathidentity.Location(path); physical != path && o.consulted(physical) {
       o.clear()
       return
     }

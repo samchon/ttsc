@@ -35,7 +35,7 @@ type commandCopy struct {
 // that lies outside it, or below the installation's own folder. It counts the
 // copied files in work. The caller removes the copy.
 func copyCommandProject(cwd string, temporaries []string, work *lspCommandWork) (*commandCopy, error) {
-  project := realProjectPath(cwd)
+  project := pathidentity.Location(cwd)
   config := filepath.Join(project, "tsconfig.json")
   base := ""
   for _, temporary := range temporaries {
@@ -55,7 +55,7 @@ func copyCommandProject(cwd string, temporaries []string, work *lspCommandWork) 
   if err != nil {
     return nil, fmt.Errorf("@ttsc/lint: create LSP temp workspace: %w", err)
   }
-  copied := &commandCopy{directory: realProjectPath(directory), project: project}
+  copied := &commandCopy{directory: pathidentity.Location(directory), project: project}
   copied.root = copied.place(project)
   if err = os.MkdirAll(copied.root, 0o700); err == nil {
     err = copyProjectTree(project, copied.root, work)
@@ -93,7 +93,7 @@ func (c *commandCopy) path(cwd string, path string) string {
   if rel, ok := projectRelativePath(cwd, path); ok {
     return filepath.Join(c.root, rel)
   }
-  return c.place(realProjectPath(path))
+  return c.place(pathidentity.Location(path))
 }
 
 // rules returns the rules of the project for its copy: the patterns of every
@@ -108,7 +108,7 @@ func (c *commandCopy) rules(rules RuleResolver) RuleResolver {
   placed := *store
   placed.entries = slices.Clone(store.entries)
   for index := range placed.entries {
-    placed.entries[index].BaseDir = c.place(realProjectPath(placed.entries[index].BaseDir))
+    placed.entries[index].BaseDir = c.place(pathidentity.Location(placed.entries[index].BaseDir))
   }
   bound.RuleResolver = &placed
   return bound

@@ -276,7 +276,7 @@ func externalPaths(locations []string) map[string]struct{} {
   external := make(map[string]struct{}, len(locations))
   for _, location := range locations {
     if path, ok := residentCheckPath(location); ok {
-      external[canonicalProjectPath("", realProjectPath(path))] = struct{}{}
+      external[canonicalProjectPath("", pathidentity.Location(path))] = struct{}{}
     }
   }
   return external

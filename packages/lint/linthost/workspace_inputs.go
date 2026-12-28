@@ -9,6 +9,8 @@ import (
   "strings"
   "sync"
   "syscall"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // consultedWorkspaceInputs records what workspace ownership consulted, so a
@@ -93,7 +95,7 @@ func (c *consultedWorkspaceInputs) recordWithPhysical(name, observation string, 
   }
   key := filepath.Clean(absolute)
   if read && physical == "" && strings.HasPrefix(observation, "sha256:") {
-    physical = realProjectPath(key)
+    physical = pathidentity.Location(key)
   }
   c.mu.Lock()
   defer c.mu.Unlock()

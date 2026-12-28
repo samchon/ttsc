@@ -23,6 +23,7 @@ import (
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "go.yaml.in/yaml/v3"
 )
 
@@ -714,7 +715,7 @@ func readTsconfigPlugins(
   active map[string]struct{},
   completed map[string]tsconfigPluginsResult,
 ) (tsconfigPluginsResult, error) {
-  canonical := realProjectPath(configPath)
+  canonical := pathidentity.Location(configPath)
   if _, cycling := active[canonical]; cycling {
     return tsconfigPluginsResult{}, fmt.Errorf("@ttsc/lint: circular tsconfig extends detected: %s", canonical)
   }

@@ -527,7 +527,7 @@ func programSpellings(live map[string]*program, path string) []string {
       if file := prog.sourceFileByPath(path); file != nil && filepath.Clean(string(file.FileName())) == path {
         target = prog.resolvePhysicalPath(path)
       } else {
-        target = realProjectPath(path)
+        target = pathidentity.Location(path)
       }
     }
     if target != path && prog.sourceFileByPath(target) != nil {
@@ -809,8 +809,8 @@ func lspOverlaySourcePaths(cwd string, target string) []string {
     paths = append(paths, clean)
   }
   add(target)
-  physicalCwd := realProjectPath(cwd)
-  physicalTarget := realProjectPath(target)
+  physicalCwd := pathidentity.Location(cwd)
+  physicalTarget := pathidentity.Location(target)
   if rel, ok := projectRelativePath(physicalCwd, physicalTarget); ok {
     add(filepath.Join(cwd, rel))
     add(filepath.Join(physicalCwd, rel))

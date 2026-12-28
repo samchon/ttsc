@@ -657,7 +657,7 @@ func lspFindings(opts *lspCommandOptions, lint bool, format bool) (lspDocumentFi
 }
 
 func filterFindingsForPath(findings []*Finding, target string) []*Finding {
-  target = canonicalProjectPath("", realProjectPath(target))
+  target = canonicalProjectPath("", pathidentity.Location(target))
   out := make([]*Finding, 0, len(findings))
   matched := make(map[*shimast.SourceFile]bool, 4)
   for _, finding := range findings {
@@ -666,7 +666,7 @@ func filterFindingsForPath(findings []*Finding, target string) []*Finding {
     }
     ok, seen := matched[finding.File]
     if !seen {
-      ok = canonicalProjectPath("", realProjectPath(string(finding.File.FileName()))) == target
+      ok = canonicalProjectPath("", pathidentity.Location(string(finding.File.FileName()))) == target
       matched[finding.File] = ok
     }
     if ok {
@@ -910,8 +910,8 @@ func lspCommandTarget(opts *lspCommandOptions) (target string, code int, ok bool
   if lspProjectTargetHasSegment(opts, "node_modules") {
     return "", 0, false
   }
-  physicalCwd := realProjectPath(opts.cwd)
-  physicalTarget := realProjectPath(target)
+  physicalCwd := pathidentity.Location(opts.cwd)
+  physicalTarget := pathidentity.Location(target)
   if _, inside := projectRelativePath(physicalCwd, physicalTarget); !inside {
     fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
     return "", 2, false
@@ -925,7 +925,7 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
   if !ok {
     return nil, code
   }
-  physicalTarget := realProjectPath(target)
+  physicalTarget := pathidentity.Location(target)
   selection, err := suggestionSelectionArgument(opts.argumentsJSON)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -1298,7 +1298,7 @@ func lspProjectTargetHasSegment(opts *lspCommandOptions, segment string) bool {
     projectPathHasSegment(opts.projectIdentity.LogicalProjectRoot, target, segment) {
     return true
   }
-  return projectPathHasSegment(realProjectPath(opts.cwd), realProjectPath(target), segment)
+  return projectPathHasSegment(pathidentity.Location(opts.cwd), pathidentity.Location(target), segment)
 }
 
 func lspProjectTargetOutsideCwd(opts *lspCommandOptions) bool {
@@ -1306,7 +1306,7 @@ func lspProjectTargetOutsideCwd(opts *lspCommandOptions) bool {
   if err != nil {
     return false
   }
-  _, ok := projectRelativePath(realProjectPath(opts.cwd), realProjectPath(target))
+  _, ok := projectRelativePath(pathidentity.Location(opts.cwd), pathidentity.Location(target))
   return !ok
 }
 

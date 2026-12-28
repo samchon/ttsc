@@ -31,6 +31,7 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 var programLifecycleSequence atomic.Uint64
@@ -465,10 +466,10 @@ func normalizeProjectIdentity(
     identity.LogicalProjectRoot = filepath.Dir(identity.LogicalConfigPath)
   }
   if identity.PhysicalConfigPath == "" {
-    identity.PhysicalConfigPath = realProjectPath(absoluteProjectPath(cwd, configPath))
+    identity.PhysicalConfigPath = pathidentity.Location(absoluteProjectPath(cwd, configPath))
   }
   if identity.PhysicalProjectRoot == "" {
-    identity.PhysicalProjectRoot = realProjectPath(cwd)
+    identity.PhysicalProjectRoot = pathidentity.Location(cwd)
   }
   if identity.PluginConfigOrigin == "" {
     if origin := os.Getenv(pluginConfigDirEnv); origin != "" {
@@ -494,91 +495,6 @@ func absoluteProjectPath(cwd string, target string) string {
     return filepath.Clean(target)
   }
   return filepath.Clean(filepath.Join(cwd, target))
-}
-
-func realProjectPath(target string) string {
-  original := filepath.Clean(target)
-  resolved := original
-  seen := make(map[string]struct{})
-  for range 255 {
-    key := filepath.Clean(resolved)
-    if _, exists := seen[key]; exists {
-      return original
-    }
-    seen[key] = struct{}{}
-
-    next, ok := resolveProjectPathAncestor(resolved)
-    if !ok {
-      return filepath.Clean(resolved)
-    }
-    resolved = next
-  }
-  return original
-}
-
-// resolveProjectPathAncestor resolves the nearest existing or symlink-like
-// ancestor and reattaches the remaining path. Besides ordinary links, this
-// lets Windows expand an 8.3 short-name ancestor even when the target itself
-// has not been created yet. Some directory junctions are readable through
-// os.Readlink while EvalSymlinks either leaves them unchanged or fails on their
-// children, so both resolution paths are retained.
-func resolveProjectPathAncestor(target string) (string, bool) {
-  original := filepath.Clean(target)
-  probe := original
-  suffix := make([]string, 0)
-  evaluateAncestor := true
-  for {
-    if evaluateAncestor {
-      if evaluated, err := filepath.EvalSymlinks(probe); err == nil {
-        // EvalSymlinks resolves the probe's complete ancestry. If it leaves
-        // the spelling unchanged, retrying it on every parent cannot reveal
-        // anything new; retain only the os.Readlink walk for junctions that
-        // EvalSymlinks does not expose.
-        evaluateAncestor = false
-        candidate := filepath.Clean(evaluated)
-        for i := len(suffix) - 1; i >= 0; i-- {
-          candidate = filepath.Join(candidate, suffix[i])
-        }
-        candidate = filepath.Clean(candidate)
-        if candidate != original {
-          return candidate, true
-        }
-      }
-    }
-    if _, err := os.Readlink(probe); err == nil {
-      destination := resolveDirLink(probe)
-      for i := len(suffix) - 1; i >= 0; i-- {
-        destination = filepath.Join(destination, suffix[i])
-      }
-      destination = filepath.Clean(destination)
-      if destination != original {
-        return destination, true
-      }
-    }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      return "", false
-    }
-    suffix = append(suffix, filepath.Base(probe))
-    probe = parent
-  }
-}
-
-// resolveDirLink follows a directory that is itself a link to its target, at
-// most eight links long. os.Readlink also reads a junction of Windows, which
-// filepath.EvalSymlinks does not pass.
-func resolveDirLink(dir string) string {
-  for range 8 {
-    target, err := os.Readlink(dir)
-    if err != nil {
-      return dir
-    }
-    if !filepath.IsAbs(target) {
-      target = filepath.Join(filepath.Dir(dir), target)
-    }
-    dir = target
-  }
-  return dir
 }
 
 // runProjectCycle evaluates the project rules alone and returns the cycle,
@@ -654,7 +570,7 @@ func (p *program) runLimitedFileRules(engine *Engine, files []*shimast.SourceFil
 // aliases while reusing the Program's physicalPaths memo only for its own
 // SourceFiles.
 func (p *program) matchingSourceFiles(files []*shimast.SourceFile, target string) []*shimast.SourceFile {
-  want := canonicalProjectPath("", realProjectPath(absoluteProjectPath(p.cwd, target)))
+  want := canonicalProjectPath("", pathidentity.Location(absoluteProjectPath(p.cwd, target)))
   var matched []*shimast.SourceFile
   for _, file := range files {
     name := string(file.FileName())
@@ -1025,7 +941,7 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
       if p.decidesResolution(path) {
         return 0, 0, false
       }
-      if _, declared := external[canonicalProjectPath("", realProjectPath(path))]; !declared {
+      if _, declared := external[canonicalProjectPath("", pathidentity.Location(path))]; !declared {
         return 0, 0, false
       }
       named = append(named, path)
