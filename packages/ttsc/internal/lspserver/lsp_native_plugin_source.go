@@ -336,10 +336,7 @@ func NewNativePluginSource(opts NativePluginSourceOptions) (*NativePluginSource,
       return nil, fmt.Errorf("ttscserver: invalid LSP plugin manifest: %w", err)
     }
   }
-  pluginsJSON, err := json.Marshal(manifest.Plugins)
-  if err != nil {
-    return nil, fmt.Errorf("ttscserver: encode plugin manifest: %w", err)
-  }
+  pluginsJSON, _ := json.Marshal(manifest.Plugins)
   sidecarCwd, sidecarTsconfig, err := nativeSidecarContext(opts.Cwd, opts.Tsconfig, manifest.ProjectContext)
   if err != nil {
     return nil, err
@@ -606,10 +603,7 @@ func (s *NativePluginSource) runExecuteCommand(
   stdin io.Reader,
   cmdArgs []string,
 ) ([]byte, error) {
-  raw, err := json.Marshal(args)
-  if err != nil {
-    return nil, err
-  }
+  raw, _ := json.Marshal(args)
   req := serveClientRequest{
     Verb:          "lsp-execute-command",
     Command:       command,

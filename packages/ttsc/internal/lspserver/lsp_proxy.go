@@ -761,33 +761,14 @@ func constrainInitializePositionEncoding(env Envelope, body []byte) []byte {
     // Absent, null, empty, and UTF-16-only offers all already mean UTF-16.
     return body
   }
-  constrained, err := json.Marshal([]string{positionEncodingUTF16})
-  if err != nil {
-    return body
-  }
   // Preserve sibling JSON values in the rebuilt parameter subtrees. Marshaling
   // can change their byte spelling/whitespace and serializes the parsed Envelope;
   // only the earlier pass-through branches preserve the complete original bytes.
-  general["positionEncodings"] = constrained
-  encodedGeneral, err := json.Marshal(general)
-  if err != nil {
-    return body
-  }
-  capabilities["general"] = encodedGeneral
-  encodedCapabilities, err := json.Marshal(capabilities)
-  if err != nil {
-    return body
-  }
-  params["capabilities"] = encodedCapabilities
-  encodedParams, err := json.Marshal(params)
-  if err != nil {
-    return body
-  }
-  env.Params = encodedParams
-  encoded, err := json.Marshal(env)
-  if err != nil {
-    return body
-  }
+  general["positionEncodings"], _ = json.Marshal([]string{positionEncodingUTF16})
+  capabilities["general"], _ = json.Marshal(general)
+  params["capabilities"], _ = json.Marshal(capabilities)
+  env.Params, _ = json.Marshal(params)
+  encoded, _ := json.Marshal(env)
   return encoded
 }
 
@@ -2032,9 +2013,6 @@ func lspPositionToByteOffset(text string, pos lspPositionWire) (int, bool) {
       return len(text), false
     }
     r, size := utf8.DecodeRuneInString(text[i:])
-    if r == utf8.RuneError && size == 0 {
-      return len(text), false
-    }
     if r == '\r' {
       i += size
       if i < len(text) && text[i] == '\n' {
@@ -2057,20 +2035,13 @@ func lspPositionToByteOffset(text string, pos lspPositionWire) (int, bool) {
       return len(text), false
     }
     r, size := utf8.DecodeRuneInString(text[i:])
-    if r == utf8.RuneError && size == 0 {
-      return len(text), false
-    }
     if r == '\n' || r == '\r' {
       // The character offset ran past the end of this line's content. LSP
       // clients should not address columns beyond the line, so treat it as a
       // divergence rather than silently wrapping onto the next line.
       return i, false
     }
-    n := utf16.RuneLen(r)
-    if n <= 0 {
-      n = 1
-    }
-    units += n
+    units += utf16.RuneLen(r)
     i += size
   }
   return i, true
@@ -2583,7 +2554,7 @@ func (p *Proxy) rememberAdvertisedCompletionTriggers(upstream any, added []strin
 // than window/showMessage: this is a state the user may want to act on, not an
 // interruption of what they are doing.
 func (p *Proxy) writeLateCompletionTriggerNotice(character string) error {
-  params, err := json.Marshal(map[string]any{
+  params, _ := json.Marshal(map[string]any{
     "type": lspMessageTypeInfo,
     "message": fmt.Sprintf(
       "ttscserver: a plugin now publishes completion after %q, which was not advertised when this session started. "+
@@ -2591,13 +2562,7 @@ func (p *Proxy) writeLateCompletionTriggerNotice(character string) error {
       character,
     ),
   })
-  if err != nil {
-    return nil
-  }
-  body, err := json.Marshal(Envelope{JSONRPC: "2.0", Method: methodLogMessage, Params: params})
-  if err != nil {
-    return nil
-  }
+  body, _ := json.Marshal(Envelope{JSONRPC: "2.0", Method: methodLogMessage, Params: params})
   return p.writeEditorFrame(body)
 }
 
@@ -3014,15 +2979,12 @@ func projectInputReloadMatchesChange(
 
 func (p *Proxy) writePluginSelectionChanged() error {
   p.pluginSelectionChangeOnce.Do(func() {
-    body, err := json.Marshal(Envelope{
+    body, _ := json.Marshal(Envelope{
       JSONRPC: "2.0",
       Method:  methodPluginSelectionChanged,
       Params:  json.RawMessage(`{"reason":"projectInputChanged"}`),
     })
-    if err == nil {
-      err = p.writeEditorFrame(body)
-    }
-    p.pluginSelectionChangeErr = err
+    p.pluginSelectionChangeErr = p.writeEditorFrame(body)
   })
   return p.pluginSelectionChangeErr
 }

@@ -20,7 +20,6 @@ func matchCompletionHints(
 ) (items []LSPCompletionItem, filter string) {
   bestStart := -1
   bestLength := -1
-  bestAfter := ""
   for _, hint := range hints {
     if !completionHintApplies(hint, linePrefix, inJSDoc) {
       continue
@@ -32,12 +31,8 @@ func matchCompletionHints(
     if start > bestStart || len(hint.After) > bestLength {
       bestStart = start
       bestLength = len(hint.After)
-      bestAfter = hint.After
       items = nil
       filter = linePrefix[start+len(hint.After):]
-    }
-    if start != bestStart || hint.After != bestAfter {
-      continue
     }
     items = append(items, hint.Items...)
   }

@@ -276,10 +276,7 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
     req.nameContent(buffers)
   }
   req.Overlays, req.HeldOverlays = sc.unsentOverlays(buffers)
-  line, err := json.Marshal(req)
-  if err != nil {
-    return serveClientResponse{}, err
-  }
+  line, _ := json.Marshal(req)
   line = append(line, '\n')
   if _, err := sc.process.stdin.Write(line); err != nil {
     sc.kill()
