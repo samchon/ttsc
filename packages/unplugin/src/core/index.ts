@@ -21,6 +21,8 @@ export { beginTtscTransformBuild } from "./transform/cache/beginTtscTransformBui
 export { createTtscTransformCache } from "./transform/cache/createTtscTransformCache";
 export { resetTtscTransformCache } from "./transform/cache/resetTtscTransformCache";
 export type { TtscTransformFilesystemOperations } from "./transform/filesystem/TtscTransformFilesystemOperations";
+export { collectExternalInputHashes } from "./transform/project/collectExternalInputHashes";
+export { collectProjectInputHashes } from "./transform/project/collectProjectInputHashes";
 export { collectProjectInputHashSnapshot } from "./transform/project/collectProjectInputHashSnapshot";
 export { isProjectWalkPath } from "./transform/project/isProjectWalkPath";
 export { projectMembershipMatches } from "./transform/project/projectMembershipMatches";

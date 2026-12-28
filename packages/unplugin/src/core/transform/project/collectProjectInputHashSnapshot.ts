@@ -13,7 +13,8 @@ import { collectProjectInputSnapshot } from "./collectProjectInputSnapshot";
  * incomplete set; this walk does not replace separate out-of-walk input proof.
  *
  * `@ttsc/metro` 0.41.2 and older import this helper and accept every later
- * 0.41 release of this package, so it stays although nothing here calls it.
+ * 0.41 release of this package, so it stays although only
+ * `collectProjectInputHashes` calls it here.
  *
  * @evidence contracts/common.md#principled-implementation File-read and directory-enumeration completeness are jointly required before the hashes represent a reusable snapshot.
  * @evidence contracts/common.md#clear-and-simple-design The wrapper projects the detailed snapshot into the hash-plus-completeness shape needed by cache-key consumers rather than implementing another walk.
