@@ -503,5 +503,13 @@
     ],
     "revert": ["packages/playground/src/react/createCompilerClient.ts"],
     "failures": ["a Worker that never answers must fail its connection"]
+  },
+  {
+    "issue": 3949,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_backend_review_needs_its_final_gates.ts"
+    ],
+    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
+    "failures": ["native: \"ls\\npnpm run test\" ends the run"]
   }
 ]

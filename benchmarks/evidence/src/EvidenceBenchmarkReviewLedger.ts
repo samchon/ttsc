@@ -1464,40 +1464,10 @@ export namespace EvidenceBenchmarkReviewLedger {
     value === "calibration-pass" ||
     value === "final";
 
-  const isBackendLifecycleCommand = (command: string): boolean => {
-    return shellSegments(command).some((segment) => {
-      const tokens: string[] = shellTokens(segment);
-      if (tokens.length === 0) return false;
+  const isBackendLifecycleCommand = (command: string): boolean =>
+    shellCommands(command).some((tokens) => {
       const executable: string = executableName(tokens[0]!);
-      if (executable === "powershell" || executable === "pwsh") {
-        const commandIndex: number = tokens.findIndex(
-          (token, index) =>
-            index > 0 && (token.toLowerCase() === "-command" || token === "-c"),
-        );
-        return (
-          commandIndex !== -1 &&
-          isBackendLifecycleCommand(tokens.slice(commandIndex + 1).join(" "))
-        );
-      }
-      if (executable === "cmd") {
-        const commandIndex: number = tokens.findIndex(
-          (token, index) => index > 0 && token.toLowerCase() === "/c",
-        );
-        return (
-          commandIndex !== -1 &&
-          isBackendLifecycleCommand(tokens.slice(commandIndex + 1).join(" "))
-        );
-      }
-      if (["bash", "sh", "zsh"].includes(executable)) {
-        const commandIndex: number = tokens.findIndex(
-          (token, index) => index > 0 && /^-[a-z]*c[a-z]*$/iu.test(token),
-        );
-        return (
-          commandIndex !== -1 &&
-          isBackendLifecycleCommand(tokens.slice(commandIndex + 1).join(" "))
-        );
-      }
-      if (["pnpm", "npm", "yarn", "bun"].includes(executable)) {
+      if (PACKAGE_MANAGERS.has(executable)) {
         const actionIndex: number = skipCommandOptions(tokens, 1);
         const action: string | undefined = tokens[actionIndex]?.toLowerCase();
         if (action === undefined) return false;
@@ -1513,42 +1483,10 @@ export namespace EvidenceBenchmarkReviewLedger {
         return isBackendTool(tokens.slice(skipCommandOptions(tokens, 1)));
       return isBackendTool(tokens);
     });
-  };
 
   const isBackendResidentCommand = (command: string): boolean =>
-    shellSegments(command).some((segment) => {
-      const tokens: string[] = shellTokens(segment);
-      if (tokens.length === 0) return false;
-      const executable: string = executableName(tokens[0]!);
-      if (executable === "powershell" || executable === "pwsh") {
-        const commandIndex: number = tokens.findIndex(
-          (token, index) =>
-            index > 0 && (token.toLowerCase() === "-command" || token === "-c"),
-        );
-        return (
-          commandIndex !== -1 &&
-          isBackendResidentCommand(tokens.slice(commandIndex + 1).join(" "))
-        );
-      }
-      if (executable === "cmd") {
-        const commandIndex: number = tokens.findIndex(
-          (token, index) => index > 0 && token.toLowerCase() === "/c",
-        );
-        return (
-          commandIndex !== -1 &&
-          isBackendResidentCommand(tokens.slice(commandIndex + 1).join(" "))
-        );
-      }
-      if (["bash", "sh", "zsh"].includes(executable)) {
-        const commandIndex: number = tokens.findIndex(
-          (token, index) => index > 0 && /^-[a-z]*c[a-z]*$/iu.test(token),
-        );
-        return (
-          commandIndex !== -1 &&
-          isBackendResidentCommand(tokens.slice(commandIndex + 1).join(" "))
-        );
-      }
-      if (!["pnpm", "npm", "yarn", "bun"].includes(executable)) return false;
+    shellCommands(command).some((tokens) => {
+      if (!PACKAGE_MANAGERS.has(executableName(tokens[0]!))) return false;
       const actionIndex: number = skipCommandOptions(tokens, 1);
       const action: string | undefined = tokens[actionIndex]?.toLowerCase();
       return action === "dev"
@@ -1600,26 +1538,116 @@ export namespace EvidenceBenchmarkReviewLedger {
       .toLowerCase()
       .replace(/\.(?:cmd|exe)$/u, "");
 
+  const PACKAGE_MANAGERS: ReadonlySet<string> = new Set([
+    "pnpm",
+    "npm",
+    "yarn",
+    "bun",
+  ]);
+
+  /** Each shell with the option after which it takes the text of a command. */
+  const SHELLS: ReadonlyMap<string, RegExp> = new Map([
+    ["powershell", /^-(?:command|c)$/iu],
+    ["pwsh", /^-(?:command|c)$/iu],
+    ["cmd", /^\/c$/iu],
+    ["bash", /^-[a-z]*c[a-z]*$/iu],
+    ["sh", /^-[a-z]*c[a-z]*$/iu],
+    ["zsh", /^-[a-z]*c[a-z]*$/iu],
+  ]);
+
+  const shellOption = (tokens: string[]): RegExp | undefined =>
+    tokens.length === 0 ? undefined : SHELLS.get(executableName(tokens[0]!));
+
+  /**
+   * The tokens of every command in a text. A shell with a command text counts as
+   * the commands of that text, and a shell without one as none.
+   */
+  const shellCommands = (command: string): string[][] =>
+    shellSegments(command).flatMap((segment) => {
+      const tokens: string[] = shellTokens(segment);
+      if (tokens.length === 0) return [];
+      const option: RegExp | undefined = shellOption(tokens);
+      if (option === undefined) return [tokens];
+      const optionIndex: number = tokens.findIndex(
+        (token, index) => index > 0 && option.test(token),
+      );
+      return optionIndex === -1
+        ? []
+        : shellCommands(tokens.slice(optionIndex + 1).join(" "));
+    });
+
+  /**
+   * Cuts a text where a shell ends a command: at `;`, `|`, `&` and a line break.
+   *
+   * A quoted line break, a continued line and a comment end none. The text of a
+   * here-document or a here-string is input and holds no command, unless a shell
+   * on the same line reads the document.
+   */
   const shellSegments = (command: string): string[] => {
     const output: string[] = [];
+    const documents: string[] = [];
+    let line = 0;
     let current = "";
     let quote: "'" | '"' | undefined;
-    for (let index = 0; index < command.length; index++) {
-      const character: string = command[index]!;
-      if (character === "`" && index + 1 < command.length) {
-        current += `${character}${command[++index]!}`;
-      } else if (quote !== undefined) {
+    let index = 0;
+    const push = (): void => {
+      if (current.trim().length !== 0) output.push(current);
+      current = "";
+    };
+    const take = (pattern: RegExp): RegExpExecArray | null => {
+      pattern.lastIndex = index;
+      const match: RegExpExecArray | null = pattern.exec(command);
+      if (match !== null) index = pattern.lastIndex;
+      return match;
+    };
+    while (index < command.length) {
+      if (quote === undefined) {
+        if (take(/(?:`|(?<=\s)[\\^])\r?\n/uy) !== null) {
+          current += " ";
+          continue;
+        }
+        if (take(/(?<!\S)#[^\n]*/uy) !== null) continue;
+        if (take(/@(['"])[^\S\n]*(?=\n)[\s\S]*?\n\1@/uy) !== null) {
+          current += "''";
+          continue;
+        }
+        const document: RegExpExecArray | null = take(
+          /(?<!<)<<-?[^\S\n]*(['"]?)(\w+)\1/uy,
+        );
+        if (document !== null) {
+          current += document[0];
+          documents.push(document[2]!);
+          continue;
+        }
+      }
+      const character: string = command[index++]!;
+      if (character === "`" && index < command.length)
+        current += `${character}${command[index++]!}`;
+      else if (quote !== undefined) {
         current += character;
         if (character === quote) quote = undefined;
       } else if (character === "'" || character === '"') {
         quote = character;
         current += character;
-      } else if (character === ";" || character === "|" || character === "&") {
-        if (current.trim().length !== 0) output.push(current);
-        current = "";
-      } else current += character;
+      } else if (character === "\n") {
+        push();
+        const executed: boolean = output
+          .slice(line)
+          .some((segment) => shellOption(shellTokens(segment)) !== undefined);
+        // A `<<` whose word stands on no later line was no document.
+        for (const word of documents.splice(0)) {
+          const body: RegExpExecArray | null = take(
+            new RegExp(`([\\s\\S]*?)^\\t*${word}\\r?$`, "muy"),
+          );
+          if (body !== null && executed)
+            output.push(...shellSegments(body[1]!));
+        }
+        line = output.length;
+      } else if (character === ";" || character === "|" || character === "&")
+        push();
+      else current += character;
     }
-    if (current.trim().length !== 0) output.push(current);
+    push();
     return output;
   };
 

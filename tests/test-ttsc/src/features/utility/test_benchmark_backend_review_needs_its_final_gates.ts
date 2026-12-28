@@ -16,7 +16,9 @@ import { AuthoredBackendReview } from "../../internal/AuthoredBackendReview";
  *
  * 1. Request commands in the phases and states that do not allow them.
  * 2. Complete a dry review with the two gates, and with one of them wrong.
- * 3. Report native commands of the agent, and compare which ones end the run.
+ * 3. Report native commands of the agent, and compare which ones end the run. A
+ *    line break ends a command as `;` does, unless it is quoted, continued or
+ *    part of a document (#3949).
  *
  * @evidence contracts/testing.md#behavioral-verification The case sends the requests and item notifications that the runner forwards, and compares each verdict.
  * @evidence contracts/testing.md#independent-expectations The table of shell commands is written by hand from what a backend workspace offers; no pattern of the product is used.
@@ -279,8 +281,16 @@ async function nativeCommands(failures: TestFailureLedger): Promise<void> {
     "echo 'pnpm test'",
     'pwsh -File "pnpm test"',
     "rg schema packages",
+    "git commit -m 'one\npnpm test'",
+    "echo one `\npnpm test",
+    "echo one \\\npnpm test",
+    "ls # don't\ngit status",
+    "ls\n# pnpm test",
+    "cat > notes.md <<'EOF'\npnpm test\nEOF\ngit status",
+    "Set-Content notes.md @'\nit's\npnpm test\n'@",
+    "bash check.sh",
   ])
-    failures.row(`native: ${command} is allowed`, () =>
+    failures.row(`native: ${JSON.stringify(command)} is allowed`, () =>
       assert.deepEqual([...observe(review, { command })], ["one"]),
     );
   for (const command of [
@@ -299,8 +309,16 @@ async function nativeCommands(failures: TestFailureLedger): Promise<void> {
     'pwsh -NoProfile -Command "pnpm test"',
     "cmd.exe /c pnpm build:test",
     "bash -lc 'cd packages/backend && pnpm build:main'",
+    "ls\npnpm run test",
+    "ls\r\npnpm run test",
+    "pnpm run \\\n  test",
+    "ls # don't\npnpm test",
+    "bash -lc 'ls\npnpm test'",
+    "cat > notes.md <<EOF\ntext\nEOF\npnpm test",
+    "bash <<EOF\npnpm test\nEOF",
+    "echo $((1<<2))\npnpm test",
   ])
-    failures.row(`native: ${command} ends the run`, () =>
+    failures.row(`native: ${JSON.stringify(command)} ends the run`, () =>
       assert.throws(() => observe(review, { command }), {
         message:
           "Backend generators and gates must run through review_run_backend_command, not the native shell.",
