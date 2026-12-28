@@ -877,6 +877,7 @@ function emitDescriptorSourcesAlone(
 ): ReadonlyMap<string, string> {
   const {
     DescriptorEmitIndependence,
+    OwnedTempDirectory,
     createProjectTempDirectory,
     resolveTsgo,
     spawnNative,
@@ -898,7 +899,7 @@ function emitDescriptorSourcesAlone(
       },
     });
   } finally {
-    fs.rmSync(directory, { force: true, recursive: true });
+    OwnedTempDirectory.release(directory);
   }
 }
 
@@ -960,6 +961,7 @@ function emitOrphanSource(
   format: "commonjs" | "module",
 ): string | null {
   const {
+    OwnedTempDirectory,
     RuntimeIsolatedEmit,
     createProjectTempDirectory,
     recordCacheFileUse,
@@ -1052,7 +1054,7 @@ function emitOrphanSource(
     if (error instanceof RuntimeEmitOwnershipError) throw error;
     return null;
   } finally {
-    fs.rmSync(outDir, { force: true, recursive: true });
+    OwnedTempDirectory.release(outDir);
   }
 }
 
@@ -1075,6 +1077,7 @@ function readCommonJsScanSource(
   offer: (output: ServedSource | null) => void,
 ): string | null {
   const {
+    OwnedTempDirectory,
     RuntimeIsolatedEmit,
     RuntimeModuleFormat,
     createProjectTempDirectory,
@@ -1132,7 +1135,7 @@ function readCommonJsScanSource(
     if (error instanceof RuntimeEmitOwnershipError) throw error;
     return null;
   } finally {
-    fs.rmSync(outDir, { force: true, recursive: true });
+    OwnedTempDirectory.release(outDir);
   }
 }
 

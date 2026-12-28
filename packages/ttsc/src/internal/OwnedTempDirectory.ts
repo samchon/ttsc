@@ -25,11 +25,11 @@ import { createCanonicalTempDirectory } from "./createCanonicalTempDirectory";
  * ends after a month without a renewal ({@link RenewedClaim}).
  *
  * @evidence contracts/common.md#principled-implementation The owner's identity is part of the one name `mkdtemp` creates, so no moment exists in which the directory is there and its owner is unknown.
- * @evidence contracts/common.md#clear-and-simple-design One namespace writes the name and reads it back; placement stays with its callers and allocation with the canonical creator.
+ * @evidence contracts/common.md#clear-and-simple-design One namespace writes the name, reads it back and removes what it names; placement stays with its callers and allocation with the canonical creator.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A directory without an owner in its name is never judged by its age or prefix, and age never ends an owner that can be asked.
  * @evidence contracts/common.md#meaningful-documentation The prose states why the owner is in the name, its layout and which directories stay out.
  * @evidence contracts/portability.md#os-neutral-implementation The name uses letters, digits and hyphens only, and the identity owns the platform differences.
- * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups two operations; each states its own cost.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups its operations; each states its own cost.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every caller needs a directory of its own.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The directories of killed processes last until a later run instead of for good.
  */
@@ -68,6 +68,32 @@ export namespace OwnedTempDirectory {
       collect(physicalParent);
     }
     return directory;
+  }
+
+  /**
+   * Remove a directory of this process whose results were read, or leave it to
+   * {@link collect} of a later process.
+   *
+   * On Windows another program that reads a file there, such as a virus
+   * scanner, refuses the removal. The work itself has ended by then, so the
+   * refusal neither fails it nor replaces its own error (samchon/ttsc#3981).
+   *
+   * @param directory A directory {@link create} gave this process.
+   * @evidence contracts/common.md#principled-implementation The results no longer depend on the directory, and the owner in its name lets a later process remove it.
+   * @evidence contracts/common.md#clear-and-simple-design One removal answers nothing, so a `finally` block needs no rule of its own.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a removal whose failure changes no result goes through here. An owner that must report one removes its directory itself.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the refusal, who removes the directory then and why no error follows.
+   * @evidence contracts/portability.md#os-neutral-implementation Every refusal of the system has the same answer, whatever its code is.
+   * @evidence contracts/performance.md#efficient-algorithms One recursive removal without a retry or a wait.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each directory is removed once.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources What a refusal leaves lasts until a process after this one collects the parent.
+   */
+  export function release(directory: string): void {
+    try {
+      fs.rmSync(directory, { force: true, recursive: true });
+    } catch {
+      // Left for a later process.
+    }
   }
 
   /**

@@ -15,6 +15,7 @@ export { resolveOwningProjectConfig } from "../../../compiler/internal/project/r
 export { resolveTsgo } from "../../../compiler/internal/resolveTsgo";
 export { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 export { spawnNative } from "../../../compiler/internal/spawnNative";
+export { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 export { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 export { resolvePhysicalPath } from "../../../internal/pathIdentity/resolvePhysicalPath";
 export { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
