@@ -74,7 +74,6 @@ func TestConfigDiscoveryReportsEveryCandidateItExamined(t *testing.T) {
       }
     }
     text, err := shared.BannerResolveBannerTextWithReporters(
-      shared.ConfigLoaderEdge{},
       map[string]any{}, consumer, filepath.Join(consumer, "tsconfig.json"),
       func(file string) { got.inputs = append(got.inputs, file) },
       capture(got.hashes), capture(got.realpaths),
@@ -160,7 +159,6 @@ func TestConfigDiscoveryReportsEveryCandidateItExamined(t *testing.T) {
   var reported string
   hashes, realpaths := map[string]*string{}, map[string]*string{}
   _, err = shared.BannerResolveBannerTextWithReporters(
-    shared.ConfigLoaderEdge{},
     map[string]any{}, consumer, filepath.Join(consumer, "tsconfig.json"),
     func(file string) { reported = file },
     func(file string, value *string) { hashes[file] = value },
@@ -181,7 +179,6 @@ func TestConfigDiscoveryReportsEveryCandidateItExamined(t *testing.T) {
   shared.WriteFile(t, filepath.Join(middle, "banner.config.js"), "")
   hashes, realpaths = map[string]*string{}, map[string]*string{}
   _, err = shared.BannerResolveBannerTextWithReporters(
-    shared.ConfigLoaderEdge{},
     map[string]any{}, consumer, filepath.Join(consumer, "tsconfig.json"),
     func(file string) { t.Errorf("an ambiguous search reported the input %s", file) },
     func(file string, value *string) { hashes[file] = value },

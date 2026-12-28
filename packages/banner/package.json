@@ -29,7 +29,7 @@
   "files": [
     "README.md",
     "driver/banner.go",
-    "driver/config_evaluation.cjs",
+    "driver/config_reader.cjs",
     "lib",
     "src",
     "go.mod",

@@ -57,7 +57,7 @@ Keep the core logic callable without CLI flags. Use the real shipped signature s
 banner, err := parseBanner(config, cwd, tsconfigPath, reporter)
 ```
 
-The real signature is `parseBanner(config map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (string, error)`. The reporter receives every file the config resolution read. There is no `applyBanner` in the repo, the function name matters because readers grep for it.
+The real signature is `parseBanner(config map[string]any, cwd, tsconfigPath string, reporter configloader.Reporter) (string, error)`. The reporter receives every file the config resolution read. There is no `applyBanner` in the repo, the function name matters because readers grep for it.
 
 Unit tests should cover:
 

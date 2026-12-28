@@ -22,7 +22,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The banner resolver loads tsconfig-relative and discovered JSON text, accepts a byte order mark and names the reason for a wrong pointer type, a blank pointer, a foreign file name, a missing file, malformed JSON, a value without text, a bare string and empty text. An empty search names every supported suffix and the configFile remedy.
 // @evidence contracts/testing.md#independent-expectations Authored texts and literal diagnostics are fixed before the calls. U+FEFF is what Windows editors write before JSON, and malformed text cannot parse.
-// @evidence contracts/testing.md#distinguishing-cases cwd differs from the tsconfig directory, so a cwd-relative lookup finds no explicit file. A parent's config is discovered, and two files in the nearer directory are ambiguous. Script and TypeScript configs, whose value reaches the same check, have their own loader cases.
+// @evidence contracts/testing.md#distinguishing-cases cwd differs from the tsconfig directory, so a cwd-relative lookup finds no explicit file. A parent's config is discovered, and two files in the nearer directory are ambiguous. Script and TypeScript configs, whose value reaches the same check, are cases of the shared loader.
 // @evidence contracts/testing.md#execution-ownership The resolver runs in the Go test process over ordinary files. JSON starts neither Node nor ttsx.
 func TestBannerTextComesFromTheConfigFile(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
@@ -48,7 +48,7 @@ func TestBannerTextComesFromTheConfigFile(t *testing.T) {
       }
     }
     text, err := shared.BannerResolveBannerTextWithReporters(
-      shared.ConfigLoaderEdge{}, map[string]any{"configFile": configFile}, root, tsconfig,
+      map[string]any{"configFile": configFile}, root, tsconfig,
       func(file string) { reports += "input " + filepath.Base(filepath.Dir(file)) }, proof("hash"), proof("path"),
       func() { reports += ", incomplete" },
     )

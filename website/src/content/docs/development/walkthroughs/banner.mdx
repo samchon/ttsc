@@ -62,7 +62,7 @@ packages/banner/
 ├── go.mod                    ← Go module declaration for the native source
 ├── driver/
 │   ├── banner.go             ← Linked transform logic
-│   └── config_evaluation.cjs ← Program that evaluates a config file in Node.js
+│   └── config_reader.cjs     ← Reads the banner text out of a config's exports
 └── plugin/
     ├── main.go               ← Standalone sidecar entrypoint
     └── banner.go             ← Blank-imports the linked driver package
@@ -74,7 +74,7 @@ The Go source ships in the npm tarball thanks to the `files` array in `package.j
 "files": [
   "README.md",
   "driver/banner.go",
-  "driver/config_evaluation.cjs",
+  "driver/config_reader.cjs",
   "lib",
   "src",
   "go.mod",
@@ -497,7 +497,7 @@ The full transform code lives in [`packages/banner/driver/banner.go`](https://gi
 
 Prefer source-level transformations over post-emit edits. The host overlays the preamble before parsing so the compiler carries it into `.js` and `.d.ts` output. The host also corrects source-map offsets through `AdjustEmittedSourceMap` in `makeSourcePreambleWriteFile` (see [Recipes: Source Maps](/docs/development/authoring/recipes#source-maps)) and re-anchors diagnostics onto the authored file. Plugin authors do not need to implement these corrections.
 
-For TypeScript configs such as `banner.config.ts`, banner evaluates the module through `ttsx` and reads its JSON result from the last line of stdout. An injected `TTSC_TTSX_BINARY` takes precedence; otherwise the launcher and compiler resolve from the project being compiled. See `loadBannerTypeScriptConfigFileWithInputs` and [Architecture: Injected into the plugin process](/docs/development/reference/architecture#injected-into-the-plugin-process).
+The shared `configloader.Loader` in `packages/ttsc/driver/configloader` evaluates the config, for banner as for strip. It runs a TypeScript config such as `banner.config.ts` through `ttsx` and a JavaScript one through Node.js, and reads the JSON result from the last line of stdout. An injected `TTSC_TTSX_BINARY` takes precedence; otherwise the launcher and compiler resolve from the project being compiled. Banner gives the loader its name and `driver/config_reader.cjs`, which reads the text out of what the module exports. See [Architecture: Injected into the plugin process](/docs/development/reference/architecture#injected-into-the-plugin-process).
 
 ### Sidebar: `defer prog.Close()` is a hard rule
 
@@ -527,7 +527,7 @@ The `default` branch in `RunCommandWithIO` rejects `fix` and `format` with exit 
 
 **Do not copy:**
 
-- The package-specific banner config loader unless your plugin really needs TypeScript config-file execution.
+- The config file itself, unless your plugin really needs one that executes TypeScript.
 - The `plugin/banner.go` wrapper when your descriptor points directly at an executable command package.
 - Position-based linked registration unless your descriptor source is a non-`main` package. Executable plugins usually read their own `--plugins-json` payload and call `driver.LoadProgram` directly.
 
