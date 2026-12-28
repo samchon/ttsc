@@ -16,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * there and a config above the folder is never used.
  *
  * 1. Lay out one workspace: an app with its own `ttsc`, a package with every
- *    config name, one with a variant only, and one with none, below a directory
- *    that holds a config.
+ *    config name, one with a variant only, one for scripts, and one with none,
+ *    below a directory that holds a config.
  * 2. Resolve the launcher from the app's source directory, the app and the root,
  *    then through one link before and after an upgrade moved it, and from ttsc
  *    itself with and without its launcher.
@@ -25,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification resolveTtscServerLauncher returns the app's launcher from two anchors, nothing from the root, and the version that a moved link names now; createResolutionCandidates returns the literal cwd, resolveFrom and tsconfig of each package; findProjectRoot stops at the workspace; filterNonOverlappingCandidates keeps the nested root alone.
  * @evidence contracts/testing.md#independent-expectations Expected paths are literals of the authored layout. Node itself refuses the deep launcher import with ERR_PACKAGE_PATH_NOT_EXPORTED, and the CLI's default config name is tsconfig.json.
- * @evidence contracts/testing.md#distinguishing-cases A nested install against a bare root, an exported manifest against a blocked subpath, a link that Node has already resolved against its new target, the canonical config beside its variants against a variant beside a directory of the canonical name, and an unconfigured package, the workspace itself and a start outside it below a config outside the workspace.
+ * @evidence contracts/testing.md#distinguishing-cases A nested install against a bare root, an exported manifest against a blocked subpath, a link that Node has already resolved against its new target, the canonical config beside its variants against a variant beside a directory of the canonical name, a script config beside its variant, a removed directory and the top of the disk, and an unconfigured package, the workspace itself and a start outside it below a config outside the workspace.
  * @evidence contracts/testing.md#execution-ownership This unit runs the authored resolution functions in process over one temporary tree; no language client, launcher or compiler starts.
  */
 export function test_vscode_server_resolution_finds_the_launcher_and_the_project() {
@@ -36,6 +36,7 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
   const app = path.join(workspace, "packages", "app");
   const canonical = path.join(workspace, "packages", "canonical");
   const variant = path.join(workspace, "packages", "variant");
+  const script = path.join(workspace, "packages", "script");
   const unconfigured = path.join(workspace, "unconfigured", "src");
   const ttsc = path.join(app, "node_modules", "ttsc");
   const launcher = path.join(ttsc, "lib", "launcher", "ttscserver.js");
@@ -59,6 +60,9 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
     [path.join(canonical, "tsconfig.json"), "{}\n"],
     [path.join(variant, "src", "main.ts"), "export {};\n"],
     [path.join(variant, "tsconfig.app.json"), "{}\n"],
+    [path.join(script, "src", "main.ts"), "export {};\n"],
+    [path.join(script, "jsconfig.app.json"), "{}\n"],
+    [path.join(script, "jsconfig.json"), "{}\n"],
     // A directory with the name of a config is none.
     [path.join(variant, "tsconfig.json", "keep.txt"), ""],
     [path.join(unconfigured, "main.ts"), "export {};\n"],
@@ -136,6 +140,7 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
   for (const [project, config] of [
     [canonical, "tsconfig.json"],
     [variant, "tsconfig.app.json"],
+    [script, "jsconfig.json"],
   ] as const) {
     const candidate = candidateOf(project);
     assert.equal(normalize(candidate.cwd), project);
@@ -146,6 +151,16 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
     );
     assert.equal(normalize(candidate.tsconfig), path.join(project, config));
   }
+  // A file can outlive its directory, and a search can start at the top.
+  assert.equal(
+    normalize(mod.findProjectConfig(path.join(canonical, "gone"), workspace)),
+    path.join(canonical, "tsconfig.json"),
+  );
+  assert.equal(
+    mod.findProjectConfig(path.parse(workspace).root),
+    undefined,
+    "no project owns the whole disk",
+  );
   // The config above the workspace folder serves neither a file without one,
   // nor the folder itself, nor a start outside the folder.
   assert.equal(mod.findProjectRoot(unconfigured, workspace), undefined);

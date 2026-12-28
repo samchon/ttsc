@@ -29,6 +29,9 @@ export class AuthoredEditor {
   /** Whether the next clients become ready. */
   public starts = true;
 
+  /** Whether a running client ends when it is stopped. */
+  public stops = true;
+
   /** Commands, listeners and channels that the extension left behind. */
   public readonly undisposed = new Set<string>();
 
@@ -49,7 +52,8 @@ export class AuthoredEditor {
   private subscriptions: { dispose: () => void }[] = [];
   private readonly extension: ReturnType<typeof createExtension>;
 
-  public constructor() {
+  /** With the clock of the editor, `timers` stays empty and real time passes. */
+  public constructor(clock: "authored" | "editor" = "authored") {
     this.extension = createExtension<EditorClient>({
       editor: this.api() as unknown as Props["editor"],
       createClient: (name, server, options) => {
@@ -58,10 +62,12 @@ export class AuthoredEditor {
         this.clients.push(client);
         return client as unknown as EditorClient;
       },
-      schedule: (task, delay) => {
-        this.timers.set(task, delay);
-        return () => this.timers.delete(task);
-      },
+      ...(clock === "authored" && {
+        schedule: (task: () => void, delay: number) => {
+          this.timers.set(task, delay);
+          return () => void this.timers.delete(task);
+        },
+      }),
     });
   }
 
@@ -321,6 +327,7 @@ export namespace AuthoredEditor {
     public retire(): void {}
 
     public async stop(): Promise<void> {
+      if (!this.editor.stops) throw new Error("no end");
       this.state = "stopped";
       this.editor.log.push(`stop ${this.name}`);
     }

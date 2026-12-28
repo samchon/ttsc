@@ -167,6 +167,27 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
     await settle();
     assert.deepEqual(take(), ["stop e"]);
 
+    // One that then refuses its stop has nobody left who could be told.
+    const refusing = new ClientRegistry<ScriptedClient>({
+      ...clock,
+      onStartFailure: () => assert.fail("a stopped start is not a failure"),
+      onStopFailure: (root) => log.push(`stop failed ${root}`),
+      onTaskFailure: (error) => assert.fail(String(error)),
+      stopTimeout: 1,
+    });
+    const deaf = open(refusing, "h", { stuck: true });
+    await refusing.close();
+    deaf.refuse = true;
+    deaf.succeed();
+    await settle();
+    assert.deepEqual(take(), [
+      "launch h",
+      "retire h",
+      "stop h refused",
+      "stop failed /ttsc-missing/h",
+      "release h",
+    ]);
+
     // An unused client that fails keeps no timer, and one that is needed again
     // after its time passed, but before its end ran, stays open, also when it
     // is unused once more: its time starts again.
