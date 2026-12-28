@@ -603,6 +603,13 @@ export class WatchTopology {
 
   /** The links the Program's members were found through. */
   private readonly memberLinks: MemberLinkWatch;
+
+  /**
+   * Every owner of places outside the watched directories. What asks for all of
+   * them asks this list, so none is left out of one question
+   * (samchon/ttsc#3642).
+   */
+  private readonly placeOwners: readonly PlaceOwner[];
   private readonly inspectDirectory: typeof inspectCreatedDirectory;
 
   /**
@@ -822,6 +829,11 @@ export class WatchTopology {
       ...this.networkLooks("imports"),
       openDirectoryWatch: this.openDirectoryWatch,
     });
+    this.placeOwners = [
+      this.memberLinks,
+      this.pendingRoots,
+      this.unresolvedImports,
+    ];
   }
 
   /**
@@ -1032,10 +1044,8 @@ export class WatchTopology {
   /** Whether every place outside the watched directories is known and heard. */
   private placesStand(): boolean {
     return (
-      !this.memberLinks.incomplete &&
-      !this.pendingRoots.incomplete &&
       !this.importsUnread &&
-      !this.unresolvedImports.incomplete
+      !this.placeOwners.some(({ incomplete }) => incomplete)
     );
   }
 
@@ -1072,11 +1082,7 @@ export class WatchTopology {
     this.attempt(() => {
       for (const input of this.extraInputs) this.notePluginNotification(input);
       this.silentImports.manifestChanged();
-      for (const places of [
-        this.memberLinks,
-        this.pendingRoots,
-        this.unresolvedImports,
-      ]) {
+      for (const places of this.placeOwners) {
         // A place is compared once its watch is open again.
         places.reopen();
         places.hear();
@@ -1578,17 +1584,17 @@ export class WatchTopology {
       await this.idle.wait([
         this.lostNamesScan,
         this.membershipSettlement,
-        this.unresolvedImports.pending,
+        ...this.placeOwners.map(({ pending }) =>
+          typeof pending === "object" ? pending : undefined,
+        ),
       ]);
     } while (
       !this.closed &&
       (this.lostNamesScan !== undefined ||
         this.membershipSettlement !== undefined ||
         this.reportedImports !== undefined ||
-        this.unresolvedImports.pending !== undefined ||
         this.unfollowed !== undefined ||
-        this.memberLinks.pending ||
-        this.pendingRoots.pending ||
+        this.placeOwners.some(({ pending }) => Boolean(pending)) ||
         this.pluginNotificationsScheduled ||
         this.pluginAliasRetry !== undefined ||
         this.compilerPostRegistrationReconciliationScheduled ||
@@ -2726,9 +2732,7 @@ export class WatchTopology {
       [
         ...this.retirementFailures,
         ...waiting.map((cancel) => () => cancel?.()),
-        () => this.unresolvedImports.close(),
-        () => this.memberLinks.close(),
-        () => this.pendingRoots.close(),
+        ...this.placeOwners.map((owner) => () => owner.close()),
         () => this.beginLexicalTransaction(),
       ],
     );
@@ -3607,11 +3611,7 @@ export class WatchTopology {
     const projectInputs =
       reopening.lanes.has("project-input") && !this.projectInputWatchersReady;
     // These register in a decision of their own, after this one.
-    const places = [
-      this.memberLinks,
-      this.pendingRoots,
-      this.unresolvedImports,
-    ].filter((watch) => watch.reopen());
+    const places = this.placeOwners.filter((owner) => owner.reopen());
     if (
       directories.length === 0 &&
       files.length === 0 &&
@@ -7798,6 +7798,19 @@ const NATIVE_BACKEND: WatchBackend = {
   // On other systems a watch hears only what this machine wrote. A folder out
   // of reach has lost its watch too, which is opened again later.
   network: (directory) => isNetworkFolder(directory),
+};
+
+/** What the topology asks of everything that waits at places of its own. */
+type PlaceOwner = {
+  close: () => void;
+  /** Ask every place again, as after lost names. */
+  hear: () => unknown;
+  /** Whether a place is unknown or not heard. */
+  readonly incomplete: boolean;
+  /** What is still to be decided, as a promise where something else answers. */
+  readonly pending: Promise<void> | boolean | undefined;
+  /** Open what failed again, and tell whether anything was closed. */
+  reopen: () => boolean;
 };
 
 /** The attempts to open what the system ended (`reopenLater`). */
