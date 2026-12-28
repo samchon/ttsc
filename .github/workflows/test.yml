@@ -11,9 +11,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Whatever does not compile or lacks its Evidence fails here within minutes, and
-  # the jobs below then take no runner. Go comes last, because it alone needs the
-  # Go cache.
+  # Whatever does not compile or lacks its Evidence fails here within minutes. The
+  # jobs below use nothing of it and do not wait: one type error must not hide what
+  # they find (samchon/ttsc#3686). Go comes last, because it alone needs the Go
+  # cache.
   compile:
     name: test (compile)
     runs-on: ubuntu-latest
@@ -56,7 +57,6 @@ jobs:
 
   test:
     name: test (${{ matrix.platform }})
-    needs: compile
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -85,7 +85,7 @@ jobs:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
       # Units run no native program, so they need only the JavaScript they import.
-      # The job `compile` has checked its types.
+      # The job `compile` checks its types.
       - name: Prepare the JavaScript artifacts of the units
         id: unit-build
         run: |
@@ -208,7 +208,6 @@ jobs:
   # longest tests of the suite could start (config/test-go.mjs).
   programs:
     name: test (programs)
-    needs: compile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -235,7 +234,6 @@ jobs:
 
   boundaries:
     name: boundaries (${{ matrix.cell }})
-    needs: compile
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -320,9 +318,7 @@ jobs:
         with:
           pattern: boundary-observations-*
           path: boundary-observations
-      # No cell runs after a failed `compile`, which the last step reports.
       - name: Require all compatibility cells
-        if: ${{ needs.compile.result == 'success' }}
         shell: pwsh
         env:
           TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
