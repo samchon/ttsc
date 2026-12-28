@@ -411,10 +411,6 @@ func missingCompiledContributor(resolver RuleResolver, engine *Engine) bool {
     return false
   }
   for _, name := range engine.unknown {
-    if isFormatRuleName(name) {
-      // Misplaced in the rules map, where no contributor can own it.
-      continue
-    }
     if _, ok := pluginRules[name]; ok {
       return true
     }

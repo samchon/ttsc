@@ -780,8 +780,7 @@ func sameRulePolicy(left, right RuleResolver) bool {
     leftStore.resolutionRoot == rightStore.resolutionRoot &&
     reflect.DeepEqual(leftStore.entries, rightStore.entries) &&
     maps.Equal(leftStore.pluginNamespaces, rightStore.pluginNamespaces) &&
-    maps.Equal(leftStore.pluginRules, rightStore.pluginRules) &&
-    maps.Equal(leftStore.misplaced, rightStore.misplaced)
+    maps.Equal(leftStore.pluginRules, rightStore.pluginRules)
 }
 
 // inspectAutoDiscoveredConfigForEntry checks whether loading entry will use
@@ -926,14 +925,9 @@ func decodeProjectIdentity(raw string) (publicrule.ProjectIdentity, error) {
 // warnUnknownRules writes one warning line per name in `unknown` to `w`.
 // Called after engine construction so a config that names a rule the native
 // engine does not implement surfaces a loud warning instead of silently
-// linting nothing for that rule. A format rule that the engine does implement
-// is among them only if the config names it in its `rules` map.
+// linting nothing for that rule.
 func warnUnknownRules(w io.Writer, unknown []string) {
   for _, name := range unknown {
-    if isRegisteredFormatRule(name) {
-      fmt.Fprintf(w, "@ttsc/lint: ignoring rule %q in \"rules\"; only the \"format\" block configures it\n", name)
-      continue
-    }
     fmt.Fprintf(w, "@ttsc/lint: ignoring unknown rule %q\n", name)
   }
 }

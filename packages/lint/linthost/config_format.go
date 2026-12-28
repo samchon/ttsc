@@ -426,7 +426,7 @@ func formatBlockSeverity(raw map[string]any) (Severity, error) {
 
 // isFormatRuleName reports whether `name` is a formatter rule id. Such
 // rules are configured exclusively through the `format` block; a `format/*`
-// key in the user's `rules` map is set aside before the merge, so the config
+// key in the user's `rules` map is dropped before the merge, so the config
 // layer never carries a formatter setting in two places.
 func isFormatRuleName(name string) bool {
   return strings.HasPrefix(name, "format/")

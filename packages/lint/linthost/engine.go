@@ -1348,17 +1348,13 @@ func (r *ruleRegistry) newEngine(config RuleResolver, formatOnly bool) *Engine {
       eng.uncacheableRules = append(eng.uncacheableRules, er)
     }
   }
-  for name := range misplacedFormatRulesOf(config) {
-    eng.unknown = append(eng.unknown, name)
-  }
   sort.Strings(eng.unknown)
   return eng
 }
 
 // UnknownRules returns the names of rules that appeared either in the
 // config or in an inline `eslint-disable*` directive but have no
-// registered implementation, and the `format/*` keys of the config's `rules`
-// maps, which take no effect there. Directive-side unknowns are deduped so the
+// registered implementation. Directive-side unknowns are deduped so the
 // same misspelling on every page doesn't flood the warning channel.
 //
 // The returned slice belongs to the caller.

@@ -16,7 +16,7 @@ import type { ITtscLintFormatSortImports } from "./ITtscLintFormatSortImports";
  * Prettier-aligned defaults. `ttsc format` uses these rules to rewrite source.
  * `ttsc check` does not report format findings unless `severity` is set to a
  * non-off value. Formatter options belong exclusively to this block; `format/*`
- * entries in the `rules` map are ignored with a warning.
+ * entries in the `rules` map are ignored.
  *
  * @evidence contracts/common.md#principled-implementation Optional formatter fields encode presence-based activation and constrained public values. Import sorting, export sorting and JSDoc normalization keep their own options.
  * @evidence contracts/common.md#clear-and-simple-design A flat record handles ordinary options and delegates each structured option to its own type.

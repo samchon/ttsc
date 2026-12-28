@@ -79,16 +79,6 @@
     "failures": ["editor request 5: "]
   },
   {
-    "issue": 3649,
-    "tests": [
-      "packages/lint/linthost/format_rules_in_the_rules_map_are_warned_about_test.go"
-    ],
-    "failures": [
-      "check ends with 0 and says \"\"",
-      "format ends with 0 and says \"\""
-    ]
-  },
-  {
     "issue": 3682,
     "os": ["linux", "win32"],
     "tests": [

@@ -150,7 +150,7 @@ The safe default preserves the source order of every runtime-bearing import, inc
 
 Use `sortExports` when re-exported modules can evaluate in any order. Set `sortExports: { exportedFirst: false }` to sort export lists and re-exports while preserving declaration order. See the [format guide](https://ttsc.dev/docs/lint/format#sortexports).
 
-Formatting is configured **only** through the `format` block. The `rules` map is for lint rules; a `format/*` id placed there is ignored with a warning. To turn a format behavior off, set its `format` key (for example `trailingComma: "none"`), not a `rules` entry.
+Formatting is configured **only** through the `format` block. The `rules` map is for lint rules; a `format/*` id placed there is ignored. To turn a format behavior off, set its `format` key (for example `trailingComma: "none"`), not a `rules` entry.
 
 ## Rules
 
