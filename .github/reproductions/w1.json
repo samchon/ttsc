@@ -115,6 +115,13 @@
     ]
   },
   {
+    "issue": 3922,
+    "tests": [
+      "packages/ttsc/cmd/graphdump/run_reports_an_unloadable_project_without_printing_a_dump_test.go"
+    ],
+    "failures": ["does not say \"Unknown compiler option 'nope'\""]
+  },
+  {
     "issue": 3923,
     "tests": [
       "packages/ttsc/cmd/ttscgraph/serve_refuses_one_request_or_ends_the_stream_test.go"
