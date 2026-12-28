@@ -48,6 +48,10 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     "d({ c });",
     "{ type c = 1; let d: typeof c; }",
     "namespace d { namespace c { export type e = 1; } export const f = c; }",
+    "let d: typeof c.e;",
+    "function d<c>() { e(c); }",
+    // What an alias of a member stands for is unknown here.
+    "namespace d { import c = x.y; e(c); }",
     // The names in the body of a function are unknown to its parameters, and a
     // decorator and a computed name run before the function around them.
     "function d(e = c) { const c = 1; }",
@@ -65,6 +69,8 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     "{ const c = 1; let d: typeof c; }",
     "{ type c = 1; let d: c; }",
     "{ class c {} let d: c = new c(); }",
+    "{ enum c { e } d(c.e); }",
+    "{ namespace c { export type e = 1; } let d: c.e; }",
     "namespace d { namespace c { export const e = 1; } export const f = c; }",
     "class d { e(c, f = c) {} }",
   } {

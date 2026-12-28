@@ -126,6 +126,15 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace B { namespace A { type C = 1; } f(A); }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace B { namespace A { type C = 1; } let c: A.C; }", []string{"import { A } from 'a';"}},
     {"typescript/consistent-type-imports", "import { A } from 'a'; namespace B { class A {} namespace A { export type C = 1; } let c: A.C; }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { class A {} let c: A.C; }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { enum A { C } let c: A.C = A.C; }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { const A = 1; interface C extends A {} }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; function c() { const A = 1; class D extends A {} }", []string{"import { A } from 'a';"}},
+    // The body of a function declares nothing for its parameters.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b(c: A) { type A = 1; }", []string{"import { A } from 'a';"}},
+    // An alias looks for a namespace, which a constant does not hide.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace C { const A = 1; export import d = A; }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace C { namespace A { export const c = 1; } export import d = A; }", []string{"import { A } from 'a';"}},
     // A decorator and a computed name stand outside what they belong to, and
     // their types are no part of a signature.
     {"typescript/consistent-type-imports", "import { A } from 'a'; @b<A>() class C<A> {}", []string{"import { A } from 'a';"}},
