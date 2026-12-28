@@ -93,7 +93,7 @@ func TestASTSelectorsSelectByTheEsqueryGrammar(t *testing.T) {
       {"BigIntLiteral[value>2]", "3n"},
       {"BigIntLiteral[value>=2]", "2n", "3n"},
       {"BigIntLiteral[value>'-5']", "1n", "2n", "3n"},
-      {"BigIntLiteral[value>'--5']"},
+      {"BigIntLiteral[value<'--5']"},
       {"BigIntLiteral[value>'0x-5']"},
       {"CallExpression > *[value!=type(string)]", "f", "1", "2", "3", "g", "h", "1n", "2n", "3n"},
     }},

@@ -60,14 +60,14 @@
     "tests": [
       "packages/lint/linthost/ast_selectors_select_by_the_esquery_grammar_test.go"
     ],
-    "failures": ["BigIntLiteral[value>'--5'] in "]
+    "failures": ["BigIntLiteral[value<'--5'] in "]
   },
   {
     "issue": 3723,
     "tests": [
       "tests/test-graph/src/features/test_ttscgraph_artifacts_grow_by_sources_on_a_mapped_drive.ts"
     ],
-    "failures": ["a source on the drive was not matched"]
+    "failures": ["a source behind a link was not matched"]
   },
   {
     "issue": 3767,
