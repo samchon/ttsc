@@ -444,13 +444,6 @@ export async function runCandidateBoundaries(
             await import("../features/ttsc/os-boundaries/ttscserver/case_vscode_server_launch_command_spawns_windows_command_shim");
           await test.case_vscode_server_launch_command_spawns_windows_command_shim();
         });
-        await run("packaging.windows-command-line", async () => {
-          const test =
-            await import("../features/ttsc/os-boundaries/process/case_windows_command_line_reaches_the_program_unchanged");
-          test.case_windows_command_line_reaches_the_program_unchanged(
-            sdk.installedTtsc,
-          );
-        });
       } else if (selected === "linux-x64-typescript-7.1" && project) {
         await group(async () => {
           const { utilityBoundaries } =

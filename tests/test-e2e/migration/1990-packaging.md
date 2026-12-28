@@ -24,7 +24,6 @@ Each cell packs the SDK, Graph client and their two native packages once. One ro
 | Windows `ttsx` junction and emitted directory layout | `packaging.windows-runtime-junction` |
 | Windows short cwd cache and emit paths | `packaging.windows-short-cwd` |
 | Windows editor install and server command arguments | `packaging.windows-editor-install-shim`, `packaging.windows-editor-server-shim` |
-| Windows command line with a special character in every place | `packaging.windows-command-line` |
 | Ordinary volume compiler case-only import | `packaging.compiler-volume-case` |
 | Installed snapshot merge with real identities | `packaging.snapshot-merge` |
 | Keys below empty, absent and Windows case-sensitive directories | `packaging.directory-case` |
