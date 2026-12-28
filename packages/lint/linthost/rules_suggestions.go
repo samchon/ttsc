@@ -6,7 +6,6 @@ package linthost
 import (
   "bytes"
   "encoding/json"
-  "fmt"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -817,24 +816,11 @@ func standsInParentheses(expr *shimast.Node) bool {
 var noReturnAssignAlwaysCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (bool, error) {
   slots, err := positionalRuleOptions(rawPayload)
   if err != nil || len(slots) == 0 {
-    return false, err
-  }
-  mode := "except-parens"
-  if err := decodeRuleOptions(slots[0], &mode); err != nil {
-    return false, err
-  }
-  switch mode {
-  case "always":
-    return true, nil
-  case "except-parens":
     return false, nil
   }
-  return false, fmt.Errorf(`option must be "always" or "except-parens", got %q`, mode)
+  var mode string
+  return textOption(&mode)(slots[0]) == nil && mode == "always", nil
 })
-
-func (noReturnAssign) ValidateOptions(raw json.RawMessage) error {
-  return noReturnAssignAlwaysCache.validate(raw)
-}
 
 // noReturnAssignAlways reports whether the rule runs in `always` mode, where a
 // parenthesized assignment is flagged as well. The single positional string
@@ -1158,10 +1144,6 @@ type noUnusedExpressionsOptions struct {
 }
 
 var noUnusedExpressionsOptionsCache = newJSONOptionsCache[noUnusedExpressionsOptions](nil)
-
-func (noUnusedExpressions) ValidateOptions(raw json.RawMessage) error {
-  return noUnusedExpressionsOptionsCache.validate(raw)
-}
 
 func (noUnusedExpressions) Name() string { return "no-unused-expressions" }
 func (noUnusedExpressions) Visits() []shimast.Kind {

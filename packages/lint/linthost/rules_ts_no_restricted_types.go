@@ -170,6 +170,13 @@ func decodeNoRestrictedTypesOptions(raw json.RawMessage) (map[string]noRestricte
   if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
     "types": memberListOption(&types),
   }); err != nil {
+    refused := err.(*ruleOptionError)
+    switch {
+    case !json.Valid(raw):
+      return nil, fmt.Errorf("decode options.types: %w", refused.cause)
+    case refused.name == "types":
+      return nil, errors.New("options.types must be an object")
+    }
     return nil, err
   }
   configured := make(map[string]noRestrictedTypeConfig, len(types))
@@ -197,12 +204,23 @@ func decodeRestrictedTypeConfig(raw json.RawMessage) (noRestrictedTypeConfig, er
   // The official runtime schema keeps message optional even though its
   // exported TypeScript object type requires one. Empty, fix-only, and
   // suggest-only objects therefore ban with the standard diagnostic.
-  err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+  if err := readRuleObjectInAnyCase(raw, map[string]func(json.RawMessage) error{
     "message": textOption(&restriction.message),
     "fixWith": textOption(&restriction.fixWith),
     "suggest": textListOption(&restriction.suggestions),
-  })
-  return restriction, err
+  }); err != nil {
+    refused := err.(*ruleOptionError)
+    switch {
+    case refused.unknown:
+      err = fmt.Errorf("invalid restriction object: json: unknown field %q", refused.name)
+    case refused.name == "suggest":
+      err = errors.New("restriction object suggest must be a string array")
+    default:
+      err = fmt.Errorf("restriction object %s must be a string", refused.name)
+    }
+    return noRestrictedTypeConfig{}, err
+  }
+  return restriction, nil
 }
 
 func normalizeRestrictedTypeName(name string) string {

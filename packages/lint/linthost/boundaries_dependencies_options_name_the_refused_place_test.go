@@ -14,11 +14,12 @@ import (
 //
 //  1. Give one malformed value at each place that the options have.
 //  2. Require the message with the path of exactly that value.
-//  3. Accept the same places with well-formed values.
+//  3. Accept the same places with well-formed values, and a text or a boolean
+//     that is null.
 //
 // @evidence contracts/testing.md#behavioral-verification The registered rule's ValidateOptions reads each authored object and its error text is compared.
 // @evidence contracts/testing.md#independent-expectations The declared option types decide which values are malformed, and the authored nesting gives each path.
-// @evidence contracts/testing.md#distinguishing-cases Wrong kinds, a null, empty and repeated entries and unknown names appear at every level, beside one valid object that uses every place.
+// @evidence contracts/testing.md#distinguishing-cases Wrong kinds, a null list, empty and repeated entries and unknown names appear at every level, beside one valid object that uses every place and one whose texts and booleans are null.
 // @evidence contracts/testing.md#execution-ownership The Test decodes JSON in the lint Go process and starts no Program.
 func TestBoundariesDependenciesOptionsNameTheRefusedPlace(t *testing.T) {
   validator := LookupRule("boundaries/dependencies").(ruleOptionsValidator)
@@ -28,14 +29,12 @@ func TestBoundariesDependenciesOptionsNameTheRefusedPlace(t *testing.T) {
     return `{"elements":[{"type":"app","pattern":"src/**"},{"type":"ui","pattern":"ui/**",` + fields + `}]}`
   }
   const selector = " must be a string, object, or array of selectors"
-  const list = " must be a string or an array of strings"
+  const list = " must be a string or array of strings"
   for _, row := range []struct{ options, want string }{
     {`null`, "options must be an object"},
     {`{"default":1}`, "default must be a string"},
-    {`{"default":null}`, "default must be a string"},
+    {`{"default":null}`, `option "default" must be "allow" or "disallow"`},
     {`{"message":1}`, "message must be a string"},
-    {`{"message":null}`, "message must be a string"},
-    {`{"checkAllOrigins":null}`, "checkAllOrigins must be a boolean"},
     {`{"checkUnknownLocals":1}`, "checkUnknownLocals must be a boolean"},
     {`{"checkInternals":1}`, "checkInternals must be a boolean"},
     {`{"elements":null}`, "elements must be an array"},
@@ -43,7 +42,7 @@ func TestBoundariesDependenciesOptionsNameTheRefusedPlace(t *testing.T) {
     {`{"elements":[{"type":1,"pattern":"src/**"}]}`, "elements[0].type must be a string"},
     {`{"elements":[{"type":"app","pattern":""}]}`, `elements[0] requires non-empty "type" and "pattern"`},
     {element(`"root":"ui"`), `elements[1]: unknown option "root"`},
-    {element(`"entry":""`), "elements[1].entry must not hold an empty string"},
+    {element(`"entry":""`), "elements[1].entry must not be empty"},
     {element(`"entry":[]`), "elements[1].entry must not be empty"},
     {element(`"private":["a","b","a"]`), `elements[1].private contains duplicate value "a"`},
     {`{"policies":[1]}`, "policies[0] must be an object"},
@@ -59,10 +58,10 @@ func TestBoundariesDependenciesOptionsNameTheRefusedPlace(t *testing.T) {
     {policy(`"to":{"origin":1}`), "policies[0].to.origin" + list},
     {policy(`"to":{"source":1}`), "policies[0].to.source" + list},
     {policy(`"to":{"path":1}`), "policies[0].to.path" + list},
-    {policy(`"to":{"path":null}`), "policies[0].to.path must not be empty"},
-    {policy(`"to":{"path":["a",null]}`), "policies[0].to.path" + list},
+    {policy(`"to":{"path":null}`), "policies[0].to.path" + list},
+    {policy(`"to":{"path":["a",null]}`), "policies[0].to.path[1] must not be empty"},
+    {policy(`"to":{"path":["a",1]}`), "policies[0].to.path[1] must be a string"},
     {policy(`"to":{"entry":1}`), "policies[0].to.entry must be a boolean"},
-    {policy(`"to":{"entry":null}`), "policies[0].to.entry must be a boolean"},
     {policy(`"to":{"private":1}`), "policies[0].to.private must be a boolean"},
     {policy(`"to":{"unknown":1}`), "policies[0].to.unknown must be a boolean"},
     {policy(`"dependency":"value"`), "policies[0].dependency must be an object"},
@@ -93,7 +92,9 @@ func TestBoundariesDependenciesOptionsNameTheRefusedPlace(t *testing.T) {
       "allow":["ui",{"from":"app","to":["ui"],"dependency":{"kind":"typeof"}}]
     }]
   }`
-  for _, options := range []string{``, `{}`, `{"elements":[],"policies":[]}`, valid} {
+  // A text or a boolean that is null counts as absent.
+  absent := `{"message":null,"checkAllOrigins":null,"policies":[{"to":{"entry":null},"allow":"app","message":null}]}`
+  for _, options := range []string{``, `{}`, `{"elements":[],"policies":[]}`, absent, valid} {
     if err := validator.ValidateOptions(json.RawMessage(options)); err != nil {
       t.Errorf("%s is refused with %v", options, err)
     }

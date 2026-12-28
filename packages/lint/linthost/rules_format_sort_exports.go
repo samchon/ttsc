@@ -69,30 +69,19 @@ type resolvedSortExportsOptions struct {
 
 var formatSortExportsOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSortExportsOptions, error) {
   var raw formatSortExportsOptions
-  if len(rawPayload) > 0 {
-    if err := json.Unmarshal(rawPayload, &raw); err != nil {
-      return resolvedSortExportsOptions{}, err
-    }
-  }
+  // The decoder skips an option of a wrong type and reads the others.
+  _ = decodeRuleOptions(rawPayload, &raw)
   order := raw.Order
   if len(order) == 0 {
     order = defaultImportOrder
   }
-  groups, err := parseImportOrder(order)
-  if err != nil {
-    return resolvedSortExportsOptions{}, err
-  }
   return resolvedSortExportsOptions{
-    groups:        groups,
+    groups:        parseImportOrder(order),
     caseSensitive: raw.CaseSensitive,
     exportedFirst: raw.ExportedFirst == nil || *raw.ExportedFirst,
     eol:           lineBreakNamed(raw.EndOfLine),
   }, nil
 })
-
-func (formatSortExports) ValidateOptions(raw json.RawMessage) error {
-  return formatSortExportsOptionsCache.validate(raw)
-}
 
 func loadSortExportsOptions(ctx *Context) resolvedSortExportsOptions {
   opts, _ := formatSortExportsOptionsCache.getForContext(ctx)

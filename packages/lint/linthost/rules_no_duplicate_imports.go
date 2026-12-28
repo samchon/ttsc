@@ -11,7 +11,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -67,10 +66,6 @@ type importExportEntry struct {
 type noDuplicateImports struct{ optionsRule }
 
 var noDuplicateImportsOptionsCache = newJSONOptionsCache[noDuplicateImportsOptions](nil)
-
-func (noDuplicateImports) ValidateOptions(raw json.RawMessage) error {
-  return noDuplicateImportsOptionsCache.validate(raw)
-}
 
 func (noDuplicateImports) Name() string { return "no-duplicate-imports" }
 func (noDuplicateImports) Visits() []shimast.Kind {

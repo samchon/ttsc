@@ -103,50 +103,72 @@ func decodeUnicornFilenameCaseOptions(raw json.RawMessage) (unicornFilenameCaseO
   // The upstream schema is an anyOf over two shapes: one with `case`, one
   // with `cases`, each rejecting the other key. Both together is invalid.
   hasCase, hasCases := false, false
-  err := readRuleObject(raw, map[string]func(json.RawMessage) error{
-    "case": func(raw json.RawMessage) error {
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "case": nullIsAbsent(func(raw json.RawMessage) error {
       hasCase = true
-      chosen := ""
-      if textOption(&chosen)(raw) != nil || unicornFilenameCaseNames[chosen] == "" {
-        return fmt.Errorf("one of %s", strings.Join(unicornFilenameCaseOrder, ", "))
-      }
-      options.chosenCases = []string{chosen}
-      return nil
-    },
-    "cases": func(raw json.RawMessage) error {
+      options.chosenCases = make([]string, 1)
+      return textOption(&options.chosenCases[0])(raw)
+    }),
+    "cases": nullIsAbsent(func(raw json.RawMessage) error {
       hasCases = true
       chosen, err := decodeUnicornFilenameCaseCases(raw)
       if len(chosen) > 0 {
         options.chosenCases = chosen
       }
       return err
-    },
-    "ignore":                 uniquePatternListOption(&options.ignore),
-    "multipleFileExtensions": booleanOption(&options.multipleFileExtensions),
-    "checkDirectories":       booleanOption(&options.checkDirectories),
-  })
-  if err == nil && hasCase && hasCases {
-    err = errors.New(`options "case" and "cases" are mutually exclusive`)
+    }),
+    "ignore":                 nullIsAbsent(withoutNullEntries(uniquePatternListOption(&options.ignore))),
+    "multipleFileExtensions": nullIsAbsent(booleanOption(&options.multipleFileExtensions)),
+    "checkDirectories":       nullIsAbsent(booleanOption(&options.checkDirectories)),
+  }); err != nil {
+    return options, describeUnicornFilenameCaseError(err)
   }
-  return options, err
+  if hasCase && hasCases {
+    return options, errors.New(`options "case" and "cases" are mutually exclusive`)
+  }
+  if unicornFilenameCaseNames[options.chosenCases[0]] == "" {
+    return options, fmt.Errorf(`option "case" must be one of %s`, strings.Join(unicornFilenameCaseOrder, ", "))
+  }
+  return options, nil
+}
+
+func describeUnicornFilenameCaseError(err error) error {
+  refused := err.(*ruleOptionError)
+  switch refused.name {
+  case "case", "multipleFileExtensions", "checkDirectories":
+    return withDecoderCause(refused.Error(), refused.cause)
+  case "cases":
+    return fmt.Errorf(`option "cases" %w`, refused.cause)
+  case "ignore":
+    if entry, isEntry := refused.cause.(*listEntryError); isEntry {
+      switch entry.problem {
+      case listEntryIsDuplicate:
+        return fmt.Errorf(`option "ignore" has a duplicate pattern %q`, entry.value)
+      case listEntryIsInvalid:
+        return fmt.Errorf(`option "ignore" pattern %q: %w`, entry.value, entry.cause)
+      }
+    }
+    return withDecoderCause(`option "ignore" must be an array of pattern strings`, refused.cause)
+  }
+  return refused
 }
 
 // decodeUnicornFilenameCaseCases reads the enabled keys of the `cases` object in
 // their configured order, which decides both the message's case-name list and the
-// rename samples.
+// rename samples. Its errors go on behind the name of the option.
 func decodeUnicornFilenameCaseCases(raw json.RawMessage) ([]string, error) {
   var cases []ruleOptionMember
-  if err := memberListOption(&cases)(raw); err != nil {
-    return nil, err
+  if memberListOption(&cases)(raw) != nil {
+    return nil, errors.New("must be an object of case-name booleans")
   }
   chosen := []string{}
   for _, member := range cases {
     if unicornFilenameCaseNames[member.name] == "" {
-      return nil, fmt.Errorf("an object without the unknown case %q", member.name)
+      return nil, fmt.Errorf("has an unknown case %q", member.name)
     }
     enabled := false
-    if booleanOption(&enabled)(member.value) != nil {
-      return nil, errors.New("an object with boolean values")
+    if nullIsAbsent(booleanOption(&enabled))(member.value) != nil {
+      return nil, fmt.Errorf("value for %q must be a boolean", member.name)
     }
     if enabled {
       chosen = append(chosen, member.name)

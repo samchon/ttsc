@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "cmp"
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
@@ -17,10 +18,6 @@ import (
 
 // boundariesRule is embedded by the rules that share boundariesOptions.
 type boundariesRule struct{ optionsRule }
-
-func (boundariesRule) ValidateOptions(raw json.RawMessage) error {
-  return boundariesOptionsCache.validate(raw)
-}
 
 type boundariesElementTypes struct{ boundariesRule }
 type boundariesExternal struct{ boundariesRule }
@@ -161,7 +158,7 @@ func (l *boundaryStringList) UnmarshalJSON(data []byte) error {
 type boundariesOptions struct {
   Elements []boundaryElement    `json:"elements"`
   Rules    []boundaryPolicyRule `json:"rules"`
-  Default  *string              `json:"default"`
+  Default  string               `json:"default"`
   Allow    boundaryStringList   `json:"allow"`
   Disallow boundaryStringList   `json:"disallow"`
   Message  string               `json:"message"`
@@ -247,12 +244,8 @@ const boundaryClassifyCacheLimit = 65536
 var (
   boundariesOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedBoundariesOptions, error) {
     var opts boundariesOptions
-    if err := decodeRuleOptions(raw, &opts); err != nil {
-      return decodedBoundariesOptions{}, err
-    }
-    if err := validateOptionChoice("default", opts.Default, "allow", "disallow"); err != nil {
-      return decodedBoundariesOptions{}, err
-    }
+    // What the decoder read before a value of a wrong type stays in force.
+    _ = decodeRuleOptions(raw, &opts)
     return decodedBoundariesOptions{
       options:  opts,
       compiled: compileBoundaryElements(opts.Elements),
@@ -532,10 +525,7 @@ func classifyBoundaryFileCompiled(fileName, cwd string, isCaseSensitive bool, el
 }
 
 func evaluateBoundaryPolicy(opts boundariesOptions, fromType, targetType string) (string, *boundaryPolicyRule) {
-  defaultPolicy := "allow"
-  if opts.Default != nil {
-    defaultPolicy = *opts.Default
-  }
+  defaultPolicy := cmp.Or(opts.Default, "allow")
   for i := range opts.Rules {
     rule := &opts.Rules[i]
     if len(rule.From) > 0 && !matchAnyBoundaryPattern(rule.From, fromType) {

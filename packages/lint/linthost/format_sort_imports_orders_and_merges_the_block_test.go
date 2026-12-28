@@ -153,6 +153,19 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
       src:     "import { v } from \"react\";\nimport type { R } from \"react\";\nimport type { T } from \"./types\";\nimport { local } from \"./local\";\nv;\n",
       want:    "import type { T } from \"./types\";\nimport { v } from \"react\";\nimport type { R } from \"react\";\nimport { local } from \"./local\";\nv;\n",
     },
+    // A pattern that does not compile is left out of the order.
+    {
+      name:    "invalid pattern",
+      options: `{"order":["[","^[.]"],"unsafeSortRuntimeImports":true}`,
+      src:     "import { b } from \"./local\";\nimport { a } from \"alpha\";\na;\nb;\n",
+      want:    "import { a } from \"alpha\";\nimport { b } from \"./local\";\na;\nb;\n",
+    },
+    {
+      name:    "invalid pattern of types",
+      options: `{"order":["<TYPES>[","<THIRD_PARTY_MODULES>"],"unsafeSortRuntimeImports":true}`,
+      src:     "import { b } from \"m\";\nimport { a } from \"m\";\na;\nb;\n",
+      want:    "import { a, b } from \"m\";\na;\nb;\n",
+    },
     {
       name:    "sorted block",
       options: unsafe,

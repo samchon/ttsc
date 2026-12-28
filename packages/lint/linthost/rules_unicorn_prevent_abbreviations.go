@@ -16,6 +16,7 @@ package linthost
 
 import (
   "encoding/json"
+  "errors"
   "fmt"
   "math"
   "path/filepath"
@@ -331,9 +332,9 @@ func decodeUnicornPreventAbbreviationsOptions(raw json.RawMessage) (unicornPreve
     },
     "extendDefaultAllowList": booleanOption(&extendAllowList),
     "allowList":              booleanMapOption(&allowList),
-    "ignore":                 uniquePatternListOption(&options.ignore),
+    "ignore":                 withoutNullEntries(uniquePatternListOption(&options.ignore)),
   }); err != nil {
-    return options, err
+    return options, describeUnicornPreventAbbreviationsError(err)
   }
 
   for _, pattern := range unicornPreventAbbreviationsDefaultIgnore {
@@ -356,6 +357,23 @@ func decodeUnicornPreventAbbreviationsOptions(raw json.RawMessage) (unicornPreve
   return options, nil
 }
 
+func describeUnicornPreventAbbreviationsError(err error) error {
+  refused := err.(*ruleOptionError)
+  switch refused.name {
+  case "replacements":
+    return fmt.Errorf(`option "replacements%w`, refused.cause)
+  case "ignore":
+    entry, isEntry := refused.cause.(*listEntryError)
+    switch {
+    case !isEntry || entry.problem == listEntryIsNoText:
+      return errors.New(`option "ignore" must be an array of regular-expression strings`)
+    case entry.problem == listEntryIsDuplicate:
+      return fmt.Errorf(`option "ignore"[%d] duplicates %q`, entry.index, entry.value)
+    }
+  }
+  return err
+}
+
 // unicornPreventAbbreviationsImportOption reads which imports are checked.
 func unicornPreventAbbreviationsImportOption(out *unicornPreventAbbreviationsImportMode) func(json.RawMessage) error {
   return func(raw json.RawMessage) error {
@@ -376,17 +394,25 @@ func unicornPreventAbbreviationsImportOption(out *unicornPreventAbbreviationsImp
 }
 
 // readUnicornPreventAbbreviationsReplacements reads what each abbreviation
-// becomes, where `false` allows it.
+// becomes, where `false` allows it. Its errors go on behind the name of the
+// option, which a wrong abbreviation joins before the closing quote.
 func readUnicornPreventAbbreviationsReplacements(raw json.RawMessage, out map[string]unicornPreventAbbreviationsReplacementPatch) error {
-  const expected = "an object whose values are false or an object with boolean values"
   var entries map[string]json.RawMessage
-  if err := ruleOptionValue(&entries, expected)(raw); err != nil {
-    return err
+  if ruleOptionValue(&entries, "")(raw) != nil {
+    return errors.New(`" must be an object`)
   }
   for name, value := range entries {
-    patch := unicornPreventAbbreviationsReplacementPatch{disabled: string(value) == "false"}
-    if !patch.disabled && booleanMapOption(&patch.values)(value) != nil {
-      return fmt.Errorf("%s, unlike that of %q", expected, name)
+    enabled := false
+    if booleanOption(&enabled)(value) == nil {
+      if enabled {
+        return fmt.Errorf(`.%s" must be false or an object`, name)
+      }
+      out[name] = unicornPreventAbbreviationsReplacementPatch{disabled: true}
+      continue
+    }
+    var patch unicornPreventAbbreviationsReplacementPatch
+    if booleanMapOption(&patch.values)(value) != nil {
+      return fmt.Errorf(`.%s" must be an object with boolean values`, name)
     }
     out[name] = patch
   }

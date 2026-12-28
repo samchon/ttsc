@@ -54,7 +54,7 @@ func TestCommandCheckRejectsInvalidNoParamReassignOptionsBeforeLinting(t *testin
           "[",
         },
       },
-      want: "@ttsc/lint: invalid options for rule \"no-param-reassign\": option \"ignorePropertyModificationsForRegex\" must be a list of valid Go regular expressions (RE2): error parsing regexp: missing closing ]: `[`\n",
+      want: "@ttsc/lint: invalid options for rule \"no-param-reassign\": option \"ignorePropertyModificationsForRegex\"[0] must be a valid regular expression: error parsing regexp: missing closing ]: `[`\n",
     },
   }
 

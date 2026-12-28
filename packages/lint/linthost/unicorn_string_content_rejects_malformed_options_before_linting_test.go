@@ -30,14 +30,14 @@ func TestUnicornStringContentRejectsMalformedOptionsBeforeLinting(t *testing.T) 
     options string
     want    string
   }{
-    {name: "array options", options: `[{"patterns":{}}]`, want: "must be an object"},
-    {name: "scalar options", options: `"patterns"`, want: "must be an object"},
-    {name: "unknown top-level key", options: `{"patternz":{}}`, want: `unknown option "patternz"`},
+    {name: "array options", options: `[{"patterns":{}}]`, want: "must be a single object"},
+    {name: "scalar options", options: `"patterns"`, want: "must be a single object"},
+    {name: "unknown top-level key", options: `{"patternz":{}}`, want: "unknown key"},
     {name: "patterns not an object", options: `{"patterns":["no"]}`, want: "must be an object"},
     {name: "pattern value number", options: `{"patterns":{"no":1}}`, want: "replacement string"},
     {name: "pattern value null", options: `{"patterns":{"no":null}}`, want: "replacement string"},
     {name: "pattern object missing suggest", options: `{"patterns":{"no":{"fix":false}}}`, want: `requires "suggest"`},
-    {name: "pattern object unknown key", options: `{"patterns":{"no":{"suggest":"yes","fixx":true}}}`, want: `unknown option "fixx"`},
+    {name: "pattern object unknown key", options: `{"patterns":{"no":{"suggest":"yes","fixx":true}}}`, want: "only suggest, fix, caseSensitive, and message"},
     {name: "suggest not a string", options: `{"patterns":{"no":{"suggest":1}}}`, want: `"suggest" must be a string`},
     {name: "fix not a boolean", options: `{"patterns":{"no":{"suggest":"yes","fix":"never"}}}`, want: `"fix" must be a boolean`},
     {name: "caseSensitive not a boolean", options: `{"patterns":{"no":{"suggest":"yes","caseSensitive":0}}}`, want: `"caseSensitive" must be a boolean`},

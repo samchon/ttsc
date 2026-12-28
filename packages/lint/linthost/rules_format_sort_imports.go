@@ -3,7 +3,6 @@ package linthost
 import (
   "cmp"
   "encoding/json"
-  "fmt"
   "regexp"
   "slices"
   "strings"
@@ -178,31 +177,20 @@ type sortImportsGroup struct {
 
 var formatSortImportsOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSortImportsOptions, error) {
   var raw formatSortImportsOptions
-  if len(rawPayload) > 0 {
-    if err := json.Unmarshal(rawPayload, &raw); err != nil {
-      return resolvedSortImportsOptions{}, err
-    }
-  }
+  // The decoder skips an option of a wrong type and reads the others.
+  _ = decodeRuleOptions(rawPayload, &raw)
   order := raw.Order
   if len(order) == 0 {
     order = defaultImportOrder
   }
-  groups, err := parseImportOrder(order)
-  if err != nil {
-    return resolvedSortImportsOptions{}, err
-  }
   return resolvedSortImportsOptions{
-    groups:                   groups,
+    groups:                   parseImportOrder(order),
     caseSensitive:            raw.CaseSensitive,
     combineTypeAndValue:      raw.CombineTypeAndValue,
     unsafeSortRuntimeImports: raw.UnsafeSortRuntimeImports,
     eol:                      lineBreakNamed(raw.EndOfLine),
   }, nil
 })
-
-func (formatSortImports) ValidateOptions(raw json.RawMessage) error {
-  return formatSortImportsOptionsCache.validate(raw)
-}
 
 func loadSortImportsOptions(ctx *Context) resolvedSortImportsOptions {
   opts, _ := formatSortImportsOptionsCache.getForContext(ctx)
@@ -213,8 +201,9 @@ func loadSortImportsOptions(ctx *Context) resolvedSortImportsOptions {
 // fold into the next group's sepBefore flag. A third-party catch-all is
 // injected at the front when the user omitted one so unmatched specifiers
 // always land in a real group rather than after every explicit one. An entry that
-// is no regular expression is an error.
-func parseImportOrder(order []string) ([]sortImportsGroup, error) {
+// is no regular expression is skipped, and the separator before it goes to the
+// next group.
+func parseImportOrder(order []string) []sortImportsGroup {
   groups := make([]sortImportsGroup, 0, len(order))
   pendingSep := false
   for _, pat := range order {
@@ -224,7 +213,7 @@ func parseImportOrder(order []string) ([]sortImportsGroup, error) {
     }
     group, err := compileImportOrderGroup(pat)
     if err != nil {
-      return nil, fmt.Errorf("the \"order\" entry %q must be a valid Go regular expression (RE2): %w", pat, err)
+      continue
     }
     group.sepBefore = pendingSep
     pendingSep = false
@@ -233,7 +222,7 @@ func parseImportOrder(order []string) ([]sortImportsGroup, error) {
   if !hasThirdPartyGroup(groups) {
     groups = append([]sortImportsGroup{{raw: thirdPartyModulesPlaceholder, thirdParty: true}}, groups...)
   }
-  return groups, nil
+  return groups
 }
 
 // compileImportOrderGroup resolves one non-separator `order` entry into a

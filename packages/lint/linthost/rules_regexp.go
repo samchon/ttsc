@@ -114,7 +114,7 @@ var regexpRuleMessages = map[string]string{
   "regexp/no-empty-character-class":           "Unexpected empty character class.",
   "regexp/no-empty-group":                     "Unexpected empty group.",
   "regexp/no-empty-lookarounds-assertion":     "Unexpected empty lookaround assertion.",
-  "regexp/no-useless-character-class":         "Unexpected character class with one member.",
+  "regexp/no-useless-character-class":         "Unexpected character class with one character.",
   "regexp/no-useless-flag":                    "Unexpected useless regular expression flag.",
   "regexp/no-useless-quantifier":              "Unexpected useless quantifier.",
   "regexp/no-useless-two-nums-quantifier":     "Unexpected quantifier with equal minimum and maximum.",

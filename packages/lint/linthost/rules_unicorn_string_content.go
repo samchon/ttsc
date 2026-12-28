@@ -18,6 +18,7 @@ package linthost
 
 import (
   "encoding/json"
+  "errors"
   "fmt"
   "regexp"
   "slices"
@@ -100,15 +101,30 @@ func (unicornStringContent) Check(ctx *Context, root *shimast.Node) {
 func parseUnicornStringContentOptions(raw json.RawMessage) (unicornStringContentOptions, error) {
   var options unicornStringContentOptions
   var patterns []ruleOptionMember
-  err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+  if err := readRuleObject(optionsUnlessNull(raw), map[string]func(json.RawMessage) error{
     "patterns":  memberListOption(&patterns),
-    "selectors": selectorListOption(&options.selectors),
-  })
-  // An error of a pattern names the pattern instead of the option around it.
-  if err == nil {
-    options.patterns, err = parseUnicornStringContentPatterns(patterns)
+    "selectors": withoutNullEntries(selectorListOption(&options.selectors)),
+  }); err != nil {
+    return options, describeUnicornStringContentError(err)
   }
+  // An error of a pattern names the pattern instead of the option around it.
+  var err error
+  options.patterns, err = parseUnicornStringContentPatterns(patterns)
   return options, err
+}
+
+func describeUnicornStringContentError(err error) error {
+  const rule = "unicorn/string-content"
+  refused := err.(*ruleOptionError)
+  switch {
+  case refused.unknown:
+    return fmt.Errorf("%s options contain unknown key %q (want patterns, selectors)", rule, refused.name)
+  case refused.name == "":
+    return errors.New(rule + ` options must be a single object with "patterns" and/or "selectors"`)
+  case refused.name == "patterns":
+    return errors.New(rule + ` option "patterns" must be an object mapping regex patterns to replacements`)
+  }
+  return describeUniqueList(rule, `option "selectors"`, refused.cause)
 }
 
 // parseUnicornStringContentPatterns decodes the `patterns` object in JS
@@ -140,19 +156,24 @@ func parseUnicornStringContentPattern(match string, raw json.RawMessage) (unicor
     }
   case '{':
     hasSuggest := false
-    if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
-      "suggest": func(raw json.RawMessage) error {
+    err := readRuleObjectInAnyCase(raw, map[string]func(json.RawMessage) error{
+      "suggest": nullIsAbsent(func(raw json.RawMessage) error {
         hasSuggest = true
         return textOption(&pattern.suggest)(raw)
-      },
-      "fix":           booleanOption(&pattern.fix),
-      "caseSensitive": booleanOption(&pattern.caseSensitive),
-      "message": func(raw json.RawMessage) error {
+      }),
+      "fix":           nullIsAbsent(booleanOption(&pattern.fix)),
+      "caseSensitive": nullIsAbsent(booleanOption(&pattern.caseSensitive)),
+      "message": nullIsAbsent(func(raw json.RawMessage) error {
         pattern.messageSet = true
         return textOption(&pattern.message)(raw)
-      },
-    }); err != nil {
-      return pattern, fmt.Errorf("unicorn/string-content pattern %q: %w", match, err)
+      }),
+    })
+    if refused, isOption := err.(*ruleOptionError); isOption {
+      subject := fmt.Sprintf("unicorn/string-content pattern %q", match)
+      if refused.unknown {
+        return pattern, fmt.Errorf("%s must contain only suggest, fix, caseSensitive, and message: json: unknown field %q", subject, refused.name)
+      }
+      return pattern, withDecoderCause(subject+" "+refused.Error(), refused.cause)
     }
     if !hasSuggest {
       return pattern, fmt.Errorf("unicorn/string-content pattern %q requires %q", match, "suggest")

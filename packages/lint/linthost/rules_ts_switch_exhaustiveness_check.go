@@ -8,7 +8,6 @@
 package linthost
 
 import (
-  "cmp"
   "encoding/json"
   "regexp"
   "strings"
@@ -60,14 +59,14 @@ func (switchExhaustivenessCheck) Visits() []shimast.Kind {
 
 var switchExhaustivenessCheckOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSwitchExhaustivenessCheckOptions, error) {
   var rawOptions switchExhaustivenessCheckOptions
-  if err := decodeRuleOptions(rawPayload, &rawOptions); err != nil {
-    return resolvedSwitchExhaustivenessCheckOptions{}, err
+  if decodeRuleOptions(rawPayload, &rawOptions) != nil {
+    rawOptions = switchExhaustivenessCheckOptions{}
   }
   return resolveSwitchExhaustivenessCheckOptions(rawOptions)
 })
 
 func (switchExhaustivenessCheck) ValidateOptions(raw json.RawMessage) error {
-  return cmp.Or(validatePatternOptions(raw, "defaultCaseCommentPattern"), switchExhaustivenessCheckOptionsCache.validate(raw))
+  return validatePatternOptions(raw, "defaultCaseCommentPattern")
 }
 
 func (switchExhaustivenessCheck) Check(ctx *Context, node *shimast.Node) {

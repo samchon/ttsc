@@ -65,13 +65,13 @@
   {
     "issue": 3593,
     "tests": [
-      "packages/lint/linthost/rules_refuse_options_they_cannot_use_test.go"
+      "packages/lint/linthost/rules_go_on_with_options_they_cannot_use_test.go"
+    ],
+    "with": [
+      "packages/lint/linthost/rules_accept_every_value_their_option_types_permit_test.go"
     ],
     "failures": [
-      "no-else-return accepted",
-      "boundaries/external accepted",
-      "typescript/ban-ts-comment accepted",
-      "format/sort-imports accepted"
+      "typescript/ban-ts-comment with {\"ts-ignore\":false,\"minimumDescriptionLength\":\"3\"} reports 0 times"
     ]
   },
   {
@@ -466,20 +466,18 @@
   {
     "issue": 4008,
     "tests": [
-      "packages/lint/linthost/rules_refuse_options_they_cannot_decode_test.go",
-      "packages/lint/linthost/rules_refuse_options_they_cannot_use_test.go",
-      "packages/lint/linthost/boundaries_dependencies_options_name_the_refused_place_test.go"
+      "packages/lint/linthost/rules_read_a_null_option_as_absent_test.go",
+      "packages/lint/linthost/rules_go_on_with_options_they_cannot_use_test.go"
+    ],
+    "with": [
+      "packages/lint/linthost/rules_accept_every_value_their_option_types_permit_test.go"
     ],
     "failures": [
-      "{\"message\":null} is refused with <nil>, want \"message must be a string\"",
-      "unicorn/filename-case accepted {\"multipleFileExtensions\":null}",
-      "unicorn/template-indent accepted {\"tags\":[null]}",
-      "unicorn/better-regex accepted null",
-      "unicorn/no-unnecessary-polyfills accepted null",
-      "testing-library/consistent-data-testid accepted {\"testIdPattern\":\"^a\",\"testIdAttribute\":[\"b\",null]}",
-      "react-perf/jsx-no-new-object-as-prop accepted {\"nativeAllowList\":[\"style\",null]}",
-      "functional/prefer-immutable-types accepted {\"ignoreCodePattern\":[\"A\",null]}",
-      "boundaries/external accepted {\"disallow\":[\"a\",null]}",
+      "unicorn/filename-case with {\"checkDirectories\":null} reports 0 times",
+      "unicorn/filename-case with {\"multipleFileExtensions\":null} reports 1 times",
+      "unicorn/filename-case with {\"ignore\":[null]} reports 0 times",
+      "unicorn/prevent-abbreviations with {\"ignore\":[null]} reports 0 times",
+      "unicorn/template-indent with {\"comments\":[null]} reports 1 times",
       "typescript/no-misused-promises with {\"checksVoidReturn\":null} reports 0 times, want 1"
     ]
   },

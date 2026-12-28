@@ -7,7 +7,6 @@ package linthost
 
 import (
   "encoding/json"
-  "errors"
   "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -43,10 +42,6 @@ type noMisusedPromisesOptions struct {
 }
 
 func init() { Register(noMisusedPromises{}) }
-
-func (noMisusedPromises) ValidateOptions(raw json.RawMessage) error {
-  return noMisusedPromisesOptionsCache.validate(raw)
-}
 
 func (noMisusedPromises) Name() string { return "typescript/no-misused-promises" }
 func (noMisusedPromises) NeedsTypeChecker() bool {
@@ -153,8 +148,8 @@ func parseNoMisusedPromisesOptions(rawPayload json.RawMessage) (noMisusedPromise
     variables:          true,
   }
   var raw noMisusedPromisesRawOptions
-  if err := decodeRuleOptions(rawPayload, &raw); err != nil {
-    return resolved, err
+  if decodeRuleOptions(rawPayload, &raw) != nil {
+    return resolved, nil
   }
   if raw.ChecksConditionals != nil {
     resolved.checksConditionals = *raw.ChecksConditionals
@@ -178,7 +173,7 @@ func parseNoMisusedPromisesOptions(rawPayload json.RawMessage) (noMisusedPromise
   // A `null` leaves every position at its default.
   var positions noMisusedPromisesVoidOptions
   if decodeRuleOptions(raw.ChecksVoidReturn, &positions) != nil {
-    return resolved, errors.New(`option "checksVoidReturn" must be a boolean or an object of booleans`)
+    return resolved, nil
   }
   noMisusedPromisesSetOption(&resolved.arguments, positions.Arguments)
   noMisusedPromisesSetOption(&resolved.attributes, positions.Attributes)

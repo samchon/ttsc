@@ -23,7 +23,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -42,10 +41,6 @@ var unicornTextEncodingIdentifierCaseOptionsCache = newJSONOptionsCache[unicornT
 // contexts.
 type unicornTextEncodingIdentifierCaseOptions struct {
   WithDash bool `json:"withDash"`
-}
-
-func (unicornTextEncodingIdentifierCase) ValidateOptions(raw json.RawMessage) error {
-  return unicornTextEncodingIdentifierCaseOptionsCache.validate(raw)
 }
 
 func (unicornTextEncodingIdentifierCase) Name() string {

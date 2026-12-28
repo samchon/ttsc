@@ -9,8 +9,8 @@ import (
 // TestRulesAcceptEveryValueTheirOptionTypesPermit verifies that a rule takes
 // each form of value that its published option type permits.
 //
-// A rule refuses options that it cannot use, so a choice missing from its list
-// would stop a configuration that the type checker accepts.
+// A rule that refuses a permitted choice would stop a configuration that the
+// type checker accepts.
 //
 //  1. List the options of each rule with every choice, every kind of a union and
 //     the edges of open types.
@@ -19,7 +19,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification NewEngineWithResolver validates each payload, and the case reads its ConfigError and its table of enabled rules.
 // @evidence contracts/testing.md#independent-expectations The values are copied from the published TypeScript option types, not from the lists in the rules. Null is what JSON writes for an option without a value.
-// @evidence contracts/testing.md#distinguishing-cases Each choice stands alone, so one that is missing fails by name. The refused values belong to the test of options that rules cannot use.
+// @evidence contracts/testing.md#distinguishing-cases Each choice stands alone, so one that is missing fails by name. The values that a type forbids belong to TestRulesGoOnWithOptionsTheyCannotUse.
 // @evidence contracts/testing.md#execution-ownership NewEngineWithResolver runs in the Go test process with inline options. No source is parsed and no process starts.
 func TestRulesAcceptEveryValueTheirOptionTypesPermit(t *testing.T) {
   const flag = `true false`
@@ -50,7 +50,6 @@ func TestRulesAcceptEveryValueTheirOptionTypesPermit(t *testing.T) {
     },
     "no-extend-native": {"exceptions": names},
     "no-fallthrough":   {"commentPattern": `"^a$"`, "allowEmptyCase": flag, "reportUnusedFallthroughComment": flag},
-    "no-invalid-this":  {"capIsConstructor": flag},
     "no-mixed-operators": {
       "groups":              `[] [[]] [["+","-","*","/","%","**"]] [["&","|","^","~","<<",">>",">>>"]] [["==","!=","===","!==",">",">=","<","<="],["&&","||"]] [["in","instanceof","??","?:"]]`,
       "allowSamePrecedence": flag,

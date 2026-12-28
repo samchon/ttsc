@@ -14,6 +14,7 @@ package linthost
 import (
   "encoding/json"
   "errors"
+  "fmt"
   "regexp"
   "slices"
 
@@ -52,6 +53,9 @@ var noParamReassignOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) 
     "ignorePropertyModificationsFor":      uniqueTextListOption(&names),
     "ignorePropertyModificationsForRegex": uniquePatternListOption(&patterns),
   }); err != nil {
+    if !json.Valid(raw) {
+      err = fmt.Errorf("options must be valid JSON: %w", errors.Unwrap(err))
+    }
     return noParamReassignOptions{}, err
   }
   if props != nil && !*props && (names != nil || patterns != nil) {

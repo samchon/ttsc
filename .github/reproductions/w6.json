@@ -76,11 +76,13 @@
   {
     "issue": 3618,
     "tests": [
-      "packages/lint/linthost/rules_refuse_options_they_cannot_decode_test.go"
+      "packages/lint/linthost/rules_go_on_with_options_they_cannot_use_test.go"
+    ],
+    "with": [
+      "packages/lint/linthost/rules_accept_every_value_their_option_types_permit_test.go"
     ],
     "failures": [
-      "prefer-const accepted",
-      "typescript/switch-exhaustiveness-check accepted"
+      "typescript/switch-exhaustiveness-check with {\"requireDefaultForNonUnion\":\"yes\"} reports 0 times"
     ]
   },
   {

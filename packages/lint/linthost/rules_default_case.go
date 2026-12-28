@@ -23,7 +23,6 @@
 package linthost
 
 import (
-  "cmp"
   "encoding/json"
   "regexp"
   "strings"
@@ -53,7 +52,7 @@ type defaultCase struct{ optionsRule }
 func (defaultCase) Name() string           { return "default-case" }
 func (defaultCase) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSwitchStatement} }
 func (defaultCase) ValidateOptions(raw json.RawMessage) error {
-  return cmp.Or(validatePatternOptions(raw, "commentPattern"), defaultCaseOptionsCache.validate(raw))
+  return validatePatternOptions(raw, "commentPattern")
 }
 func (defaultCase) Check(ctx *Context, node *shimast.Node) {
   sw := node.AsSwitchStatement()

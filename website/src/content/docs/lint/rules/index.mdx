@@ -16,8 +16,6 @@ Rule IDs use ESLint-style kebab-case with slash namespaces.
 
 The exported `ITtscLintRules` type is an intersection of family-specific interfaces, so a complete `rules` object and smaller family objects share the same checked property names and option tuples.
 
-The host checks options again when it reads the configuration, also for a JSON file. An option of the wrong type or outside its documented choices is a configuration error, and nothing is linted.
-
 | Family | Type | Rules | Namespace |
 | --- | --- | --- | --- |
 | [Core (ESLint-compatible)](./core) | `ITtscLintCoreRules` | 149 | none |

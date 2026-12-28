@@ -32,7 +32,7 @@ func TestNoParamReassignOptionsValidatorRejectsEveryInvalidSchemaBoundary(t *tes
     {
       name:    "malformed JSON",
       options: json.RawMessage(`{"props":`),
-      want:    "options must be an object",
+      want:    "options must be valid JSON",
     },
     {
       name:    "null",
@@ -67,27 +67,27 @@ func TestNoParamReassignOptionsValidatorRejectsEveryInvalidSchemaBoundary(t *tes
     {
       name:    "exact ignore array type",
       options: json.RawMessage(`{"ignorePropertyModificationsFor":"value"}`),
-      want:    `option "ignorePropertyModificationsFor" must be an array of unique strings`,
+      want:    `option "ignorePropertyModificationsFor" must be an array of strings`,
     },
     {
       name:    "exact ignore element type",
       options: json.RawMessage(`{"ignorePropertyModificationsFor":["value",1]}`),
-      want:    `option "ignorePropertyModificationsFor" must be an array of unique strings`,
+      want:    `option "ignorePropertyModificationsFor"[1] must be a string`,
     },
     {
       name:    "duplicate exact ignore",
       options: json.RawMessage(`{"ignorePropertyModificationsFor":["value","value"]}`),
-      want:    `option "ignorePropertyModificationsFor" must be an array of unique strings and must not contain duplicate "value"`,
+      want:    `option "ignorePropertyModificationsFor" contains duplicate value "value"`,
     },
     {
       name:    "duplicate regex ignore",
       options: json.RawMessage(`{"ignorePropertyModificationsForRegex":["^value$","^value$"]}`),
-      want:    `option "ignorePropertyModificationsForRegex" must be an array of unique strings and must not contain duplicate "^value$"`,
+      want:    `option "ignorePropertyModificationsForRegex" contains duplicate value "^value$"`,
     },
     {
       name:    "invalid regex",
       options: json.RawMessage(`{"ignorePropertyModificationsForRegex":["["]}`),
-      want:    `option "ignorePropertyModificationsForRegex" must be a list of valid Go regular expressions (RE2)`,
+      want:    `option "ignorePropertyModificationsForRegex"[0] must be a valid regular expression`,
     },
   }
 

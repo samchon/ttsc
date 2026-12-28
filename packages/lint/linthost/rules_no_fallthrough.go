@@ -22,7 +22,6 @@
 package linthost
 
 import (
-  "cmp"
   "encoding/json"
   "regexp"
   "strings"
@@ -68,7 +67,7 @@ var noFallthroughOptionsCache = newJSONOptionsCache[noFallthroughOptions](nil)
 func (noFallthrough) Name() string           { return "no-fallthrough" }
 func (noFallthrough) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSwitchStatement} }
 func (noFallthrough) ValidateOptions(raw json.RawMessage) error {
-  return cmp.Or(validatePatternOptions(raw, "commentPattern"), noFallthroughOptionsCache.validate(raw))
+  return validatePatternOptions(raw, "commentPattern")
 }
 func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
   opts, _ := noFallthroughOptionsCache.getForContext(ctx)

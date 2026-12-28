@@ -21,6 +21,7 @@ package linthost
 import (
   "bytes"
   "encoding/json"
+  "errors"
   "fmt"
   "regexp"
   "sort"
@@ -732,29 +733,15 @@ func compileUnicornIsolatedFunctionsOptions(raw json.RawMessage) (unicornIsolate
     functions: append([]string(nil), unicornIsolatedFunctionsDefaultFunctions...),
     comments:  append([]string(nil), unicornIsolatedFunctionsDefaultComments...),
   }
-  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
-    "functions": uniqueTextListOption(&options.functions),
-    "comments":  uniqueTextListOption(&options.comments),
-    "selectors": func(raw json.RawMessage) error {
-      var sources []string
-      var selectors []*astSelector
-      if err := selectorListOption(&selectors)(raw); err != nil {
-        return err
-      }
-      if err := textListOption(&sources)(raw); err != nil {
-        return err
-      }
-      options.selectors = make([]unicornIsolatedFunctionsSelector, len(sources))
-      for i, source := range sources {
-        options.selectors[i] = unicornIsolatedFunctionsSelector{source: source, selector: selectors[i]}
-      }
-      return nil
-    },
-    "overrideGlobals": func(raw json.RawMessage) error {
+  if err := readRuleObjectInAnyCase(optionsUnlessNull(raw), map[string]func(json.RawMessage) error{
+    "functions": nullIsAbsent(withoutNullEntries(uniqueTextListOption(&options.functions))),
+    "comments":  nullIsAbsent(withoutNullEntries(uniqueTextListOption(&options.comments))),
+    "selectors": nullIsAbsent(withoutNullEntries(compiledListOption(&options.selectors, parseUnicornIsolatedFunctionsSelector))),
+    "overrideGlobals": nullIsAbsent(func(raw json.RawMessage) error {
       return readUnicornIsolatedFunctionsGlobals(raw, &options.overrideGlobals)
-    },
+    }),
   }); err != nil {
-    return unicornIsolatedFunctionsOptions{}, err
+    return unicornIsolatedFunctionsOptions{}, describeUnicornIsolatedFunctionsError(err)
   }
   for index := range options.comments {
     options.comments[index] = strings.ToLower(options.comments[index])
@@ -762,12 +749,31 @@ func compileUnicornIsolatedFunctionsOptions(raw json.RawMessage) (unicornIsolate
   return options, nil
 }
 
+func parseUnicornIsolatedFunctionsSelector(source string) (unicornIsolatedFunctionsSelector, error) {
+  selector, err := parseASTSelector(source)
+  return unicornIsolatedFunctionsSelector{source: source, selector: selector}, err
+}
+
+func describeUnicornIsolatedFunctionsError(err error) error {
+  const rule = "unicorn/isolated-functions"
+  refused := err.(*ruleOptionError)
+  switch {
+  case refused.unknown:
+    return fmt.Errorf("%s options must contain only functions, selectors, comments, and overrideGlobals: json: unknown field %q", rule, refused.name)
+  case refused.name == "":
+    return errors.New(rule + " options must be an object")
+  case refused.name == "overrideGlobals":
+    return fmt.Errorf("%s overrideGlobals%w", rule, refused.cause)
+  }
+  return describeUniqueList(rule, refused.name, refused.cause)
+}
+
 // readUnicornIsolatedFunctionsGlobals reads how the function may use each global.
+// Its errors go on behind the name of the option.
 func readUnicornIsolatedFunctionsGlobals(raw json.RawMessage, out *map[string]unicornIsolatedFunctionsGlobalPolicy) error {
-  const expected = `an object that maps names to a boolean, "readonly", "writable", "writeable" or "off"`
   var entries map[string]json.RawMessage
-  if err := ruleOptionValue(&entries, expected)(raw); err != nil {
-    return err
+  if json.Unmarshal(raw, &entries) != nil {
+    return errors.New(" must be an object")
   }
   *out = make(map[string]unicornIsolatedFunctionsGlobalPolicy, len(entries))
   for name, value := range entries {
@@ -779,7 +785,7 @@ func readUnicornIsolatedFunctionsGlobals(raw json.RawMessage, out *map[string]un
     case `"off"`:
       (*out)[name] = unicornIsolatedFunctionsGlobalOff
     default:
-      return fmt.Errorf("%s, unlike that of %q", expected, name)
+      return fmt.Errorf(`[%q] must be a boolean, "readonly", "writable", "writeable", or "off"`, name)
     }
   }
   return nil

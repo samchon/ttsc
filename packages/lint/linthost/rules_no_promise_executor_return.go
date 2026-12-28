@@ -10,11 +10,7 @@
 // https://eslint.org/docs/latest/rules/no-promise-executor-return
 package linthost
 
-import (
-  "encoding/json"
-
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-)
+import shimast "github.com/microsoft/typescript-go/shim/ast"
 
 const noPromiseExecutorReturnMessage = "Return values from promise executor functions cannot be read."
 
@@ -25,10 +21,6 @@ type noPromiseExecutorReturnOptions struct {
 }
 
 var noPromiseExecutorReturnOptionsCache = newJSONOptionsCache[noPromiseExecutorReturnOptions](nil)
-
-func (noPromiseExecutorReturn) ValidateOptions(raw json.RawMessage) error {
-  return noPromiseExecutorReturnOptionsCache.validate(raw)
-}
 
 func (noPromiseExecutorReturn) Name() string { return "no-promise-executor-return" }
 func (noPromiseExecutorReturn) Visits() []shimast.Kind {

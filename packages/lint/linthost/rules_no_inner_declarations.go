@@ -20,11 +20,7 @@ type noInnerDeclarationsOptions struct {
 }
 
 type noInnerDeclarationsBlockOptions struct {
-  BlockScopedFunctions *string `json:"blockScopedFunctions"`
-}
-
-func (noInnerDeclarations) ValidateOptions(raw json.RawMessage) error {
-  return noInnerDeclarationsOptionsCache.validate(raw)
+  BlockScopedFunctions string `json:"blockScopedFunctions"`
 }
 
 func (noInnerDeclarations) Name() string { return "no-inner-declarations" }
@@ -78,31 +74,22 @@ func resolveNoInnerDeclarationsOptions(ctx *Context) noInnerDeclarationsOptions 
   return resolved
 }
 
+// parseNoInnerDeclarationsOptions keeps the default of each value that is
+// unknown or of a wrong type.
 func parseNoInnerDeclarationsOptions(rawPayload json.RawMessage) (noInnerDeclarationsOptions, error) {
   resolved := noInnerDeclarationsOptions{allowBlockScopedFunc: true}
   slots, err := positionalRuleOptions(rawPayload)
   if err != nil {
-    return resolved, err
+    return resolved, nil
   }
   if len(slots) > 0 {
-    var mode *string
-    if err := decodeRuleOptions(slots[0], &mode); err != nil {
-      return resolved, err
-    }
-    if err := validateOptionChoice("mode", mode, "functions", "both"); err != nil {
-      return resolved, err
-    }
-    resolved.both = mode != nil && *mode == "both"
+    var mode string
+    resolved.both = decodeRuleOptions(slots[0], &mode) == nil && mode == "both"
   }
   if len(slots) > 1 {
     var options noInnerDeclarationsBlockOptions
-    if err := decodeRuleOptions(slots[1], &options); err != nil {
-      return resolved, err
-    }
-    if err := validateOptionChoice("blockScopedFunctions", options.BlockScopedFunctions, "allow", "disallow"); err != nil {
-      return resolved, err
-    }
-    resolved.allowBlockScopedFunc = options.BlockScopedFunctions == nil || *options.BlockScopedFunctions != "disallow"
+    disallowed := decodeRuleOptions(slots[1], &options) == nil && options.BlockScopedFunctions == "disallow"
+    resolved.allowBlockScopedFunc = !disallowed
   }
   return resolved, nil
 }

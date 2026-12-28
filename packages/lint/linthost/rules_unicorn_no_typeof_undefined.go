@@ -45,6 +45,9 @@ func (unicornNoTypeofUndefined) Visits() []shimast.Kind {
 
 var unicornNoTypeofUndefinedOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (checkGlobalVariables bool, err error) {
   err = readRuleObject(raw, map[string]func(json.RawMessage) error{"checkGlobalVariables": booleanOption(&checkGlobalVariables)})
+  if refused, isRefused := err.(*ruleOptionError); isRefused {
+    err = withDecoderCause(refused.Error(), refused.cause)
+  }
   return checkGlobalVariables, err
 })
 

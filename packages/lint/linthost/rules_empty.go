@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -18,10 +17,6 @@ type noEmptyOptions struct {
 }
 
 var noEmptyOptionsCache = newJSONOptionsCache[noEmptyOptions](nil)
-
-func (noEmpty) ValidateOptions(raw json.RawMessage) error {
-  return noEmptyOptionsCache.validate(raw)
-}
 
 func (noEmpty) Name() string { return "no-empty" }
 func (noEmpty) Visits() []shimast.Kind {
@@ -72,22 +67,6 @@ type noEmptyFunctionOptions struct {
 }
 
 var noEmptyFunctionOptionsCache = newJSONOptionsCache[noEmptyFunctionOptions](nil)
-
-func (noEmptyFunction) ValidateOptions(raw json.RawMessage) error {
-  if err := noEmptyFunctionOptionsCache.validate(raw); err != nil {
-    return err
-  }
-  options, _ := noEmptyFunctionOptionsCache.get(raw)
-  for _, allowed := range options.Allow {
-    if err := validateOptionChoice(
-      "allow", allowed, "functions", "arrowFunctions", "generatorFunctions", "methods", "generatorMethods", "getters", "setters", "constructors",
-      "asyncFunctions", "asyncMethods", "privateConstructors", "protectedConstructors", "decoratedFunctions", "overrideMethods",
-    ); err != nil {
-      return err
-    }
-  }
-  return nil
-}
 
 func (noEmptyFunction) Name() string { return "no-empty-function" }
 func (noEmptyFunction) Visits() []shimast.Kind {

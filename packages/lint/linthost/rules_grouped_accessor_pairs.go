@@ -20,7 +20,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -127,24 +126,13 @@ func groupedAccessorMembers(node *shimast.Node) []*shimast.Node {
 
 // groupedAccessorOrder resolves the positional order option. A single
 // positional slot is transported as a bare JSON string (see
-// RuleOptionsMap). An absent value is `anyOrder`, which disables the ordering
-// check.
-var groupedAccessorOrderCache = newJSONOptionsCache[*string](nil)
-
-func (groupedAccessorPairs) ValidateOptions(raw json.RawMessage) error {
-  if err := groupedAccessorOrderCache.validate(raw); err != nil {
-    return err
-  }
-  order, _ := groupedAccessorOrderCache.get(raw)
-  return validateOptionChoice("order", order, "anyOrder", "getBeforeSet", "setBeforeGet")
-}
+// RuleOptionsMap). An absent or unknown value stands for `anyOrder`, which asks
+// for no order.
+var groupedAccessorOrderCache = newJSONOptionsCache[string](nil)
 
 func groupedAccessorOrder(ctx *Context) string {
   order, _ := groupedAccessorOrderCache.getForContext(ctx)
-  if order == nil {
-    return "anyOrder"
-  }
-  return *order
+  return order
 }
 
 // accessorRole names an accessor half for the `invalidOrder` message.

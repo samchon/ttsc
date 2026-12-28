@@ -755,16 +755,15 @@ type preferConstCandidate struct {
 }
 
 var preferConstOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (preferConstOptions, error) {
-  options := preferConstOptions{Destructuring: "any"}
-  if err := decodeRuleOptions(raw, &options); err != nil {
-    return options, err
+  var options preferConstOptions
+  if decodeRuleOptions(raw, &options) != nil {
+    options = preferConstOptions{}
   }
-  return options, validateOptionChoice("destructuring", options.Destructuring, "any", "all")
+  if options.Destructuring != "all" {
+    options.Destructuring = "any"
+  }
+  return options, nil
 })
-
-func (preferConst) ValidateOptions(raw json.RawMessage) error {
-  return preferConstOptionsCache.validate(raw)
-}
 
 func (preferConst) Name() string { return "prefer-const" }
 func (preferConst) NeedsTypeChecker() bool {

@@ -216,8 +216,13 @@ func (r *boundaryOptionReader) object(raw json.RawMessage, path string, known ..
     r.fail("%s must be an object", cmp.Or(path, "options"))
   }
   for _, name := range slices.Sorted(maps.Keys(fields)) {
-    if !slices.Contains(known, name) {
-      r.fail("%s: unknown option %q", cmp.Or(path, "options"), name)
+    if slices.Contains(known, name) {
+      continue
+    }
+    if path == "" {
+      r.fail("unknown option %q", name)
+    } else {
+      r.fail("%s: unknown option %q", path, name)
     }
   }
   return boundaryOptionObject{reader: r, path: path, fields: fields}
@@ -245,20 +250,25 @@ func (o boundaryOptionObject) read(field string, read func(json.RawMessage) erro
   }
 }
 
+// text returns an empty text for a field that is absent or null.
 func (o boundaryOptionObject) text(field string) (value string) {
-  o.read(field, textOption(&value))
+  o.read(field, nullIsAbsent(textOption(&value)))
   return value
 }
 
+// flag returns false for a field that is absent or null.
 func (o boundaryOptionObject) flag(field string) (value bool) {
-  o.read(field, booleanOption(&value))
+  o.read(field, nullIsAbsent(booleanOption(&value)))
   return value
 }
 
 // optionalFlag returns nil for an absent field.
-func (o boundaryOptionObject) optionalFlag(field string) (value *bool) {
-  o.read(field, ruleOptionValue(&value, "a boolean"))
-  return value
+func (o boundaryOptionObject) optionalFlag(field string) *bool {
+  if !o.has(field) {
+    return nil
+  }
+  value := o.flag(field)
+  return &value
 }
 
 func (o boundaryOptionObject) array(field string) (entries []json.RawMessage) {
@@ -266,18 +276,37 @@ func (o boundaryOptionObject) array(field string) (entries []json.RawMessage) {
   return entries
 }
 
+// list reads one text or several that all differ. None of them may be empty, and
+// a null among them counts as an empty one.
 func (o boundaryOptionObject) list(field string) boundaryStringList {
-  var values []string
-  o.read(field, textOrListOption(&values))
-  if len(values) == 0 && o.has(field) {
-    o.reader.fail("%s must not be empty", o.nameOf(field))
+  raw, present := o.fields[field]
+  if !present {
+    return nil
   }
-  for index, value := range values {
-    if value == "" {
-      o.reader.fail("%s must not hold an empty string", o.nameOf(field))
+  name, text := o.nameOf(field), ""
+  if textOption(&text)(raw) == nil {
+    if text == "" {
+      o.reader.fail("%s must not be empty", name)
     }
-    if slices.Contains(values[:index], value) {
-      o.reader.fail("%s contains duplicate value %q", o.nameOf(field), value)
+    return boundaryStringList{text}
+  }
+  var entries []json.RawMessage
+  if ruleOptionValue(&entries, "an array")(raw) != nil {
+    o.reader.fail("%s must be a string or array of strings", name)
+  }
+  if len(entries) == 0 {
+    o.reader.fail("%s must not be empty", name)
+  }
+  values := make(boundaryStringList, len(entries))
+  for index, entry := range entries {
+    if err := nullIsAbsent(textOption(&values[index]))(entry); err != nil {
+      o.reader.fail("%s[%d] must be %w", name, index, err)
+    }
+    if values[index] == "" {
+      o.reader.fail("%s[%d] must not be empty", name, index)
+    }
+    if slices.Contains(values[:index], values[index]) {
+      o.reader.fail("%s contains duplicate value %q", name, values[index])
     }
   }
   return values

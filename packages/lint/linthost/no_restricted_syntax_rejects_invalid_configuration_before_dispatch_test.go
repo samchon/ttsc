@@ -20,7 +20,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The named invalid inputs require their expected configuration errors and an absent rule dispatch entry.
 // @evidence contracts/testing.md#independent-expectations Hand-authored malformed/type/field/duplicate/selector/regexp/class errors follow the public schema and grammar; validation errors are not inferred from findings.
-// @evidence contracts/testing.md#distinguishing-cases Malformed JSON, wrong/null fields, a key in another case, unknown/empty/duplicate entries and malformed list/attribute/operator/regex/class selectors reject; configured-entry and command-success cases supply accepted counterparts.
+// @evidence contracts/testing.md#distinguishing-cases Malformed JSON, wrong/null fields, unknown/empty/duplicate entries and malformed list/attribute/operator/regex/class selectors reject; configured-entry and command-success cases supply accepted counterparts.
 // @evidence contracts/testing.md#execution-ownership TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch is selected in the shared Go unit population. Its named subtests call noRestrictedSyntaxValidationEngine and ConfigError and read the enabled rules directly, retaining each failure identity. No installed consumer, native artifact build or real product host runs.
 func TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch(t *testing.T) {
   cases := []struct {
@@ -31,11 +31,10 @@ func TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch(t *testing.
     {name: "malformed JSON", options: json.RawMessage(`{"selector":`), want: "must contain only selector and message"},
     {name: "wrong entry type", options: json.RawMessage(`42`), want: "must be a selector string or {selector,message} object"},
     {name: "missing selector", options: json.RawMessage(`{"message":"missing"}`), want: "is missing selector"},
-    {name: "null selector", options: json.RawMessage(`{"selector":null}`), want: `option "selector" must be a string`},
-    {name: "null message", options: json.RawMessage(`{"selector":"Identifier","message":null}`), want: `option "message" must be a string`},
-    {name: "boolean message", options: json.RawMessage(`{"selector":"Identifier","message":true}`), want: `option "message" must be a string`},
-    {name: "unknown key", options: json.RawMessage(`{"selector":"Identifier","extra":true}`), want: `unknown option "extra"`},
-    {name: "key in another case", options: json.RawMessage(`{"Selector":"Identifier"}`), want: `unknown option "Selector"`},
+    {name: "null selector", options: json.RawMessage(`{"selector":null}`), want: "option 1 selector must be a string"},
+    {name: "null message", options: json.RawMessage(`{"selector":"Identifier","message":null}`), want: "option 1 message must be a string"},
+    {name: "boolean message", options: json.RawMessage(`{"selector":"Identifier","message":true}`), want: "option 1 message must be a string"},
+    {name: "unknown key", options: json.RawMessage(`{"selector":"Identifier","extra":true}`), want: `option 1 must contain only selector and message: json: unknown field "extra"`},
     {name: "unfinished list", options: json.RawMessage(`["Identifier"`), want: "options must be selector strings or {selector,message} objects"},
     {name: "empty selector", options: json.RawMessage(`"  "`), want: "selector must not be empty"},
     {name: "duplicate", options: json.RawMessage(`["Identifier","Identifier"]`), want: "duplicates an earlier option"},

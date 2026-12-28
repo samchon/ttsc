@@ -14,6 +14,7 @@ package linthost
 
 import (
   "encoding/json"
+  "errors"
   "fmt"
   "slices"
   "sort"
@@ -171,17 +172,17 @@ func compileUnicornTemplateIndentOptions(raw json.RawMessage) (unicornTemplateIn
     functions: append([]string(nil), unicornTemplateIndentDefaultFunctions...),
     comments:  append([]string(nil), unicornTemplateIndentDefaultComments...),
   }
-  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+  if err := readRuleObjectInAnyCase(raw, map[string]func(json.RawMessage) error{
     "indent": func(raw json.RawMessage) error {
       options.indentSet = true
       return readUnicornTemplateIndent(raw, &options.indent)
     },
-    "tags":      uniqueTextListOption(&options.tags),
-    "functions": uniqueTextListOption(&options.functions),
-    "selectors": selectorListOption(&options.selectors),
-    "comments":  uniqueTextListOption(&options.comments),
+    "tags":      withoutNullEntries(uniqueTextListOption(&options.tags)),
+    "functions": withoutNullEntries(uniqueTextListOption(&options.functions)),
+    "selectors": withoutNullEntries(selectorListOption(&options.selectors)),
+    "comments":  withoutNullEntries(uniqueTextListOption(&options.comments)),
   }); err != nil {
-    return unicornTemplateIndentOptions{}, err
+    return unicornTemplateIndentOptions{}, describeUnicornTemplateIndentError(err)
   }
   for index := range options.comments {
     options.comments[index] = strings.ToLower(options.comments[index])
@@ -189,17 +190,43 @@ func compileUnicornTemplateIndentOptions(raw json.RawMessage) (unicornTemplateIn
   return options, nil
 }
 
+func describeUnicornTemplateIndentError(err error) error {
+  const rule = "unicorn/template-indent"
+  refused := err.(*ruleOptionError)
+  switch {
+  case refused.unknown:
+    return fmt.Errorf("%s options must contain only indent, tags, functions, selectors, and comments: json: unknown field %q", rule, refused.name)
+  case refused.name == "":
+    return errors.New(rule + " options must be an object")
+  case refused.name == "indent":
+    return fmt.Errorf("%s indent %w", rule, refused.cause)
+  }
+  return describeUniqueList(rule, refused.name, refused.cause)
+}
+
 // readUnicornTemplateIndent reads the text of one level of indentation, which
-// the option gives itself or as a number of spaces.
+// the option gives itself or as a number of spaces. Its errors go on behind the
+// name of the option.
 func readUnicornTemplateIndent(raw json.RawMessage, out *string) error {
-  count, isText := 0, textOption(out)(raw) == nil
-  if isText && *out != "" && !strings.ContainsFunc(*out, func(character rune) bool {
-    return !unicornTemplateIndentIsECMAScriptWhitespace(character)
-  }) {
+  if textOption(out)(raw) == nil {
+    if *out == "" {
+      return errors.New("string must not be empty")
+    }
+    if strings.ContainsFunc(*out, func(character rune) bool {
+      return !unicornTemplateIndentIsECMAScriptWhitespace(character)
+    }) {
+      return errors.New("string must contain only whitespace")
+    }
     return nil
   }
-  if isText || integerOption(&count, 1)(raw) != nil {
-    return fmt.Errorf("a positive integer or a non-empty string of only whitespace")
+  // A null is a number without a value, as the decoder has it.
+  var number json.Number
+  if err := json.Unmarshal(raw, &number); err != nil {
+    return fmt.Errorf("must be a positive integer or non-empty whitespace string: %w", err)
+  }
+  count := 0
+  if integerOption(&count, 1)(raw) != nil {
+    return errors.New("number must be a positive integer")
   }
   *out = strings.Repeat(" ", count)
   return nil

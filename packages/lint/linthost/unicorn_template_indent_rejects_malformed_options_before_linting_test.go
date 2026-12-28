@@ -24,8 +24,8 @@ func TestUnicornTemplateIndentRejectsMalformedOptionsBeforeLinting(t *testing.T)
     want    string
   }{
     {name: "not object", options: `[]`, want: "must be an object"},
-    {name: "unknown key", options: `{"tagz":[]}`, want: `unknown option "tagz"`},
-    {name: "empty indent", options: `{"indent":""}`, want: "non-empty"},
+    {name: "unknown key", options: `{"tagz":[]}`, want: "contain only indent"},
+    {name: "empty indent", options: `{"indent":""}`, want: "must not be empty"},
     {name: "non whitespace indent", options: `{"indent":" x"}`, want: "only whitespace"},
     {name: "non ECMAScript whitespace indent", options: `{"indent":"\u0085"}`, want: "only whitespace"},
     {name: "zero indent", options: `{"indent":0}`, want: "positive integer"},

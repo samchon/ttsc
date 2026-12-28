@@ -20,6 +20,7 @@ package linthost
 
 import (
   "encoding/json"
+  "errors"
   "fmt"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -32,11 +33,22 @@ type unicornBetterRegex struct{ optionsRule }
 // options turn off: the merge and sort of class ranges, or none.
 var unicornBetterRegexOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (blacklist map[string]bool, err error) {
   sorts := true
-  err = readRuleObject(raw, map[string]func(json.RawMessage) error{"sortCharacterClasses": booleanOption(&sorts)})
+  if err := readRuleObject(optionsUnlessNull(raw), map[string]func(json.RawMessage) error{
+    "sortCharacterClasses": nullIsAbsent(booleanOption(&sorts)),
+  }); err != nil {
+    refused := err.(*ruleOptionError)
+    switch {
+    case refused.unknown:
+      return nil, fmt.Errorf("unicorn/better-regex: %w", refused)
+    case refused.name == "":
+      return nil, fmt.Errorf("unicorn/better-regex options must be an object: %w", refused.cause)
+    }
+    return nil, errors.New("unicorn/better-regex: sortCharacterClasses must be a boolean")
+  }
   if !sorts {
     blacklist = map[string]bool{"charClassClassrangesMerge": true}
   }
-  return blacklist, err
+  return blacklist, nil
 })
 
 func (unicornBetterRegex) Name() string { return "unicorn/better-regex" }

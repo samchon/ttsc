@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "slices"
   "strings"
 
@@ -90,10 +89,6 @@ func (cypressNoDebug) Check(ctx *Context, node *shimast.Node) {
   if cypressCommandOf(ctx, node) == "debug" {
     ctx.Report(node, "Do not leave cy.debug() in committed Cypress specs.")
   }
-}
-
-func (cypressUnsafeToChainCommand) ValidateOptions(raw json.RawMessage) error {
-  return cypressUnsafeActionMethodsCache.validate(raw)
 }
 
 func (cypressUnsafeToChainCommand) Name() string { return "cypress/unsafe-to-chain-command" }

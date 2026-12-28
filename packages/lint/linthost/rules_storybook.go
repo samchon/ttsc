@@ -389,10 +389,6 @@ func (storybookNoUninstalledAddons) Visits() []shimast.Kind {
 
 var storybookNoUninstalledAddonsOptionsCache = newJSONOptionsCache[storybookNoUninstalledAddonsOptions](nil)
 
-func (storybookNoUninstalledAddons) ValidateOptions(raw json.RawMessage) error {
-  return storybookNoUninstalledAddonsOptionsCache.validate(raw)
-}
-
 type storybookInstalledPackagesCycleKey struct {
   dir      string
   explicit string

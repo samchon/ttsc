@@ -90,7 +90,7 @@ func (o resolvedBanTsCommentOptions) policy(directive string) tsDirectivePolicy 
 //
 // Absent keys keep their default; present keys replace it wholesale, the
 // same per-key merge ESLint applies to defaultOptions.
-func resolveBanTsCommentOptions(raw banTsCommentOptions) (resolvedBanTsCommentOptions, error) {
+func resolveBanTsCommentOptions(raw banTsCommentOptions) resolvedBanTsCommentOptions {
   resolved := resolvedBanTsCommentOptions{
     minimumDescriptionLength: 3,
     check:                    tsDirectivePolicy{},
@@ -101,74 +101,57 @@ func resolveBanTsCommentOptions(raw banTsCommentOptions) (resolvedBanTsCommentOp
   if raw.MinimumDescriptionLength != nil {
     resolved.minimumDescriptionLength = *raw.MinimumDescriptionLength
   }
-  for _, directive := range []struct {
-    option string
-    value  json.RawMessage
-    policy *tsDirectivePolicy
-  }{
-    {"ts-check", raw.TsCheck, &resolved.check},
-    {"ts-expect-error", raw.TsExpectError, &resolved.expectError},
-    {"ts-ignore", raw.TsIgnore, &resolved.ignore},
-    {"ts-nocheck", raw.TsNocheck, &resolved.nocheck},
-  } {
-    policy, err := normalizeTsDirectiveConfig(directive.option, directive.value, *directive.policy)
-    if err != nil {
-      return resolvedBanTsCommentOptions{}, err
-    }
-    *directive.policy = policy
-  }
-  return resolved, nil
+  resolved.check = normalizeTsDirectiveConfig(raw.TsCheck, resolved.check)
+  resolved.expectError = normalizeTsDirectiveConfig(raw.TsExpectError, resolved.expectError)
+  resolved.ignore = normalizeTsDirectiveConfig(raw.TsIgnore, resolved.ignore)
+  resolved.nocheck = normalizeTsDirectiveConfig(raw.TsNocheck, resolved.nocheck)
+  return resolved
 }
 
 // normalizeTsDirectiveConfig turns one raw DirectiveConfig value into a
-// policy. Like the JSON schema of the original, it refuses a value outside the
-// documented union, and a format that is no regular expression.
-func normalizeTsDirectiveConfig(option string, raw json.RawMessage, def tsDirectivePolicy) (tsDirectivePolicy, error) {
+// policy. A value outside the documented union keeps the documented default of
+// the directive.
+func normalizeTsDirectiveConfig(raw json.RawMessage, def tsDirectivePolicy) tsDirectivePolicy {
   if len(raw) == 0 || string(raw) == "null" {
-    return def, nil
+    return def
   }
   var flag bool
   if booleanOption(&flag)(raw) == nil {
-    return tsDirectivePolicy{ban: flag}, nil
+    return tsDirectivePolicy{ban: flag}
   }
   var literal string
   if textOption(&literal)(raw) == nil && literal == "allow-with-description" {
-    return tsDirectivePolicy{requireDescription: true}, nil
+    return tsDirectivePolicy{requireDescription: true}
   }
   var object struct {
     DescriptionFormat *string `json:"descriptionFormat"`
   }
   if decodeRuleOptions(raw, &object) != nil {
-    return def, fmt.Errorf(`option %q must be a boolean, "allow-with-description" or an object with a "descriptionFormat" string`, option)
+    return def
   }
   // Upstream treats an object without a truthy descriptionFormat as
   // plain allowance: it neither bans nor demands a description.
   if object.DescriptionFormat == nil || *object.DescriptionFormat == "" {
-    return tsDirectivePolicy{}, nil
+    return tsDirectivePolicy{}
   }
-  format, err := regexp.Compile(*object.DescriptionFormat)
-  if err != nil {
-    return def, fmt.Errorf(`the "descriptionFormat" of option %q must be a valid Go regular expression (RE2): %w`, option, err)
-  }
-  return tsDirectivePolicy{requireDescription: true, format: format}, nil
+  // A format that does not compile cannot be enforced. The object form still
+  // asks for a description of the minimum length.
+  format, _ := regexp.Compile(*object.DescriptionFormat)
+  return tsDirectivePolicy{requireDescription: true, format: format}
 }
 
 // banTsComment implements typescript/ban-ts-comment.
 type banTsComment struct{ optionsRule }
-
-func (banTsComment) ValidateOptions(raw json.RawMessage) error {
-  return banTsCommentOptionsCache.validate(raw)
-}
 
 func (banTsComment) Name() string           { return "typescript/ban-ts-comment" }
 func (banTsComment) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 
 var banTsCommentOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedBanTsCommentOptions, error) {
   var raw banTsCommentOptions
-  if err := decodeRuleOptions(rawPayload, &raw); err != nil {
-    return resolvedBanTsCommentOptions{}, err
+  if decodeRuleOptions(rawPayload, &raw) != nil {
+    raw = banTsCommentOptions{}
   }
-  return resolveBanTsCommentOptions(raw)
+  return resolveBanTsCommentOptions(raw), nil
 })
 
 func (banTsComment) Check(ctx *Context, node *shimast.Node) {
@@ -183,10 +166,7 @@ func (banTsComment) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  options, err := banTsCommentOptionsCache.getForContext(ctx)
-  if err != nil {
-    return
-  }
+  options, _ := banTsCommentOptionsCache.getForContext(ctx)
 
   // The compiler only honors `@ts-nocheck` before the first statement;
   // upstream compares source lines, so a directive on the same line as

@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -334,10 +333,6 @@ type floatingPromiseResult struct {
 }
 
 var noFloatingPromisesOptionsCache = newJSONOptionsCache[noFloatingPromisesOptions](nil)
-
-func (noFloatingPromises) ValidateOptions(raw json.RawMessage) error {
-  return noFloatingPromisesOptionsCache.validate(raw)
-}
 
 func (noFloatingPromises) Name() string { return "typescript/no-floating-promises" }
 func (noFloatingPromises) NeedsTypeChecker() bool {

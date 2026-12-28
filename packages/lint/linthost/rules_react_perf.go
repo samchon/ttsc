@@ -2,7 +2,6 @@ package linthost
 
 import (
   "encoding/json"
-  "errors"
   "path/filepath"
   "strings"
 
@@ -17,10 +16,6 @@ type reactPerfRule struct {
   name    string
   message string
   matcher reactPerfMatcher
-}
-
-func (reactPerfRule) ValidateOptions(raw json.RawMessage) error {
-  return reactPerfNativeAllowListCache.validate(raw)
 }
 
 func (r reactPerfRule) Name() string { return r.name }
@@ -103,23 +98,22 @@ func reactPerfLoadNativeAllowList(ctx *Context) reactPerfNativeAllowList {
   return allow
 }
 
+// parseReactPerfNativeAllowList allows nothing for a value that is neither "all"
+// nor an array of strings.
 func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeAllowList, error) {
   var raw reactPerfRuleOptions
-  if err := decodeRuleOptions(rawPayload, &raw); err != nil {
-    return reactPerfNativeAllowList{}, err
-  }
-  if len(raw.NativeAllowList) == 0 || string(raw.NativeAllowList) == "null" {
+  if decodeRuleOptions(rawPayload, &raw) != nil {
     return reactPerfNativeAllowList{}, nil
   }
 
   var mode string
   if textOption(&mode)(raw.NativeAllowList) == nil {
-    return reactPerfNativeAllowList{all: mode == "all"}, validateOptionChoice("nativeAllowList", mode, "all")
+    return reactPerfNativeAllowList{all: mode == "all"}, nil
   }
 
   var names []string
-  if textListOption(&names)(raw.NativeAllowList) != nil {
-    return reactPerfNativeAllowList{}, errors.New(`option "nativeAllowList" must be "all" or an array of strings`)
+  if withoutNullEntries(textListOption(&names))(raw.NativeAllowList) != nil {
+    return reactPerfNativeAllowList{}, nil
   }
   out := reactPerfNativeAllowList{names: make(map[string]struct{}, len(names))}
   for _, name := range names {

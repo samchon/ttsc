@@ -28,7 +28,7 @@ func TestUnicornNoUnnecessaryPolyfillsRejectsMalformedOptions(t *testing.T) {
   }{
     {name: "array", options: `[]`, want: "must be an object"},
     {name: "string", options: `"node 8"`, want: "must be an object"},
-    {name: "unknown key", options: `{"target":"node 8"}`, want: `unknown option "target"`},
+    {name: "unknown key", options: `{"target":"node 8"}`, want: "only `targets`"},
     {name: "targets number", options: `{"targets":1}`, want: "Browserslist query"},
     {name: "targets boolean", options: `{"targets":true}`, want: "Browserslist query"},
     {name: "targets null", options: `{"targets":null}`, want: "Browserslist query"},

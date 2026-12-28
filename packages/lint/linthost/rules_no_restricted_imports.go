@@ -115,8 +115,8 @@ func parseNoRestrictedImportsOptions(raw json.RawMessage) (noRestrictedImportsOp
   switch raw[0] {
   case '"':
     var name string
-    if err := textOption(&name)(raw); err != nil {
-      return options, fmt.Errorf(`option "path" must be %w`, err)
+    if textOption(&name)(raw) != nil {
+      return options, errors.New(`option "path" must be a string`)
     }
     options.paths = append(options.paths, noRestrictedImportsPath{name: name})
     return options, nil
@@ -140,8 +140,8 @@ func parseNoRestrictedImportsOptions(raw json.RawMessage) (noRestrictedImportsOp
       return options, err
     }
   case '[':
-    if err := ruleOptionValue(&paths, "an array")(raw); err != nil {
-      return options, fmt.Errorf(`option "paths" must be %w`, err)
+    if ruleOptionValue(&paths, "an array")(raw) != nil {
+      return options, errors.New(`option "paths" must be an array`)
     }
   default:
     return options, errors.New(`options must be path entries or an object with "paths" and/or "patterns"`)
@@ -188,7 +188,7 @@ func parseNoRestrictedImportsPathObject(raw json.RawMessage) (noRestrictedImport
     "allowImportNames": textListOption(&path.names.allowImportNames),
     "allowTypeImports": booleanOption(&path.allowTypeImports),
   }); err != nil {
-    return path, err
+    return path, describeNoRestrictedImportsError(err)
   }
   if name == nil {
     return path, errors.New(`path object requires "name"`)
@@ -216,6 +216,9 @@ func parseNoRestrictedImportsPatterns(entries []json.RawMessage) ([]noRestricted
       }
     }
     return []noRestrictedImportsPattern{{group: noRestrictedImportsCompileGlobGroup(group, false)}}, nil
+  }
+  if entries[0][0] != '{' {
+    return nil, errors.New("patterns[0] must be a string or object")
   }
 
   patterns := make([]noRestrictedImportsPattern, 0, len(entries))
@@ -248,7 +251,7 @@ func parseNoRestrictedImportsPatternObject(raw json.RawMessage) (noRestrictedImp
     "allowImportNamePattern": ruleOptionValue(&allowImportNamePattern, "a string"),
     "allowTypeImports":       booleanOption(&pattern.allowTypeImports),
   }); err != nil {
-    return pattern, err
+    return pattern, describeNoRestrictedImportsError(err)
   }
   if (group != nil) == (expression != nil) {
     return pattern, errors.New(`pattern object must contain exactly one of "group" or "regex"`)
@@ -288,6 +291,23 @@ func parseNoRestrictedImportsPatternObject(raw json.RawMessage) (noRestrictedImp
     }
   }
   return pattern, pattern.names.validateCombinations()
+}
+
+// describeNoRestrictedImportsError puts the place of a wrong entry of a list
+// between the quotes of its option.
+func describeNoRestrictedImportsError(err error) error {
+  refused := err.(*ruleOptionError)
+  switch cause := refused.cause.(type) {
+  case *optionMismatch:
+    if strings.HasPrefix(cause.expected, "an array") {
+      return fmt.Errorf("option %q must be an array", refused.name)
+    }
+  case *listEntryError:
+    if cause.problem == listEntryIsNoText {
+      return fmt.Errorf(`option "%s[%d]" must be a string`, refused.name, cause.index)
+    }
+  }
+  return err
 }
 
 // noRestrictedImportsMessageOf returns the message of an entry, which may be

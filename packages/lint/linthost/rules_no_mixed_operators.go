@@ -53,21 +53,8 @@ var noMixedOperatorsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage)
     allowSamePrecedence: true,
   }
   var opts noMixedOperatorsOptions
-  if err := decodeRuleOptions(raw, &opts); err != nil {
-    return resolved, err
-  }
-  operators := []any{"??", noMixedOperatorsTernarySymbol}
-  for _, group := range noMixedOperatorsDefaultGroups {
-    for _, operator := range group {
-      operators = append(operators, operator)
-    }
-  }
-  for _, group := range opts.Groups {
-    for _, operator := range group {
-      if err := validateOptionChoice("groups", operator, operators...); err != nil {
-        return resolved, err
-      }
-    }
+  if decodeRuleOptions(raw, &opts) != nil {
+    return resolved, nil
   }
   // ESLint's normalizeOptions treats a missing OR empty groups array as "use
   // the defaults"; a non-empty array replaces them wholesale.
@@ -95,10 +82,6 @@ type noMixedOperatorsOptions struct {
 }
 
 type noMixedOperators struct{ optionsRule }
-
-func (noMixedOperators) ValidateOptions(raw json.RawMessage) error {
-  return noMixedOperatorsOptionsCache.validate(raw)
-}
 
 func (noMixedOperators) Name() string           { return "no-mixed-operators" }
 func (noMixedOperators) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }

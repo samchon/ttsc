@@ -37,7 +37,7 @@ func TestBoundariesDependenciesValidatesCompleteOptionShape(t *testing.T) {
     {`{"default":"deny"}`, `must be "allow" or "disallow"`},
     {`{"policies":[],"rules":[]}`, `cannot be combined`},
     {`{"elements":[{"type":"app"}]}`, `requires non-empty "type" and "pattern"`},
-    {`{"elements":[{"type":"app","pattern":"src/**","entry":1}]}`, `entry must be a string or an array of strings`},
+    {`{"elements":[{"type":"app","pattern":"src/**","entry":1}]}`, `entry must be a string or array of strings`},
     {`{"policies":{}}`, `policies must be an array`},
     {`{"rules":{}}`, `rules must be an array`},
     {`{"rules":[{"from":"app"}]}`, `rules[0] requires at least one of "allow" or "disallow"`},

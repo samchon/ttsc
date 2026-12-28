@@ -131,11 +131,15 @@ func decodeNoRestrictedSyntaxOptions(raw json.RawMessage) ([]noRestrictedSyntaxO
     structured := item[0] == '{'
     if structured {
       var selector, message *string
-      if err := readRuleObject(item, map[string]func(json.RawMessage) error{
+      if err := readRuleObjectInAnyCase(item, map[string]func(json.RawMessage) error{
         "selector": ruleOptionValue(&selector, "a string"),
         "message":  ruleOptionValue(&message, "a string"),
       }); err != nil {
-        return nil, fmt.Errorf("no-restricted-syntax option %d must contain only selector and message: %w", index+1, err)
+        refused := err.(*ruleOptionError)
+        if refused.unknown {
+          return nil, fmt.Errorf("no-restricted-syntax option %d must contain only selector and message: json: unknown field %q", index+1, refused.name)
+        }
+        return nil, fmt.Errorf("no-restricted-syntax option %d %s must be a string: expected JSON string", index+1, refused.name)
       }
       if selector == nil {
         return nil, fmt.Errorf("no-restricted-syntax option %d is missing selector", index+1)

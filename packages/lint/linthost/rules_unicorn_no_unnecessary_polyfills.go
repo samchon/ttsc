@@ -29,6 +29,7 @@ package linthost
 import (
   "encoding/json"
   "errors"
+  "fmt"
   "path/filepath"
   "strings"
 
@@ -59,7 +60,7 @@ type unicornNoUnnecessaryPolyfillsOptions struct {
 }
 
 var unicornNoUnnecessaryPolyfillsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (options unicornNoUnnecessaryPolyfillsOptions, err error) {
-  err = readRuleObject(raw, map[string]func(json.RawMessage) error{
+  if err := readRuleObjectInAnyCase(optionsUnlessNull(raw), map[string]func(json.RawMessage) error{
     "targets": func(raw json.RawMessage) error {
       switch raw[0] {
       case '"', '[', '{':
@@ -68,8 +69,17 @@ var unicornNoUnnecessaryPolyfillsOptionsCache = newRuleOptionsCache(func(raw jso
       }
       return errors.New("a Browserslist query string, an array of queries, or a targets object")
     },
-  })
-  return options, err
+  }); err != nil {
+    refused := err.(*ruleOptionError)
+    switch {
+    case refused.unknown:
+      return options, fmt.Errorf("unicorn/no-unnecessary-polyfills options may contain only `targets`: json: unknown field %q", refused.name)
+    case refused.name == "":
+      return options, errors.New("unicorn/no-unnecessary-polyfills options must be an object")
+    }
+    return options, fmt.Errorf("unicorn/no-unnecessary-polyfills `targets` must be %w", refused.cause)
+  }
+  return options, nil
 })
 
 func (unicornNoUnnecessaryPolyfills) ValidateOptions(raw json.RawMessage) error {

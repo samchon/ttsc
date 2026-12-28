@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "path"
   "slices"
   "strings"
@@ -56,10 +55,6 @@ const (
   reactRefreshContextMessage     = "Fast refresh only works when a file only exports components. Move your React context(s) to a separate file."
 )
 
-func (onlyExportComponents) ValidateOptions(raw json.RawMessage) error {
-  return onlyExportComponentsOptionsCache.validate(raw)
-}
-
 func (onlyExportComponents) Name() string {
   return "react/only-export-components"
 }
@@ -71,10 +66,7 @@ func (onlyExportComponents) Visits() []shimast.Kind {
 var onlyExportComponentsOptionsCache = newJSONOptionsCache[onlyExportComponentsOptions](nil)
 
 func (onlyExportComponents) Check(ctx *Context, node *shimast.Node) {
-  options, err := onlyExportComponentsOptionsCache.getForContext(ctx)
-  if err != nil {
-    return
-  }
+  options, _ := onlyExportComponentsOptionsCache.getForContext(ctx)
   if !shouldScanReactRefreshFile(string(ctx.File.FileName()), options.CheckJS) {
     return
   }
