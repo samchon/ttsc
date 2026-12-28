@@ -1057,9 +1057,9 @@ func (p *program) decidesResolution(path string) bool {
 }
 
 // applyChangedSources resolves all notifications against the held Program.
-// A redirect, a lost source, an undeclared input or a change to resolution
-// needs a reload by the caller. No Program or physical index has changed on
-// that return.
+// A redirect, a lost or renamed source, an undeclared input or a change to
+// resolution needs a reload by the caller. No Program or physical index has
+// changed on that return.
 //
 // Count real changes before making any copies (samchon/ttsc#3146). When the
 // batch exceeds the budget, build directly from the same readings. A build
@@ -1067,6 +1067,7 @@ func (p *program) decidesResolution(path string) bool {
 func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
   batch := &sourceBatch{FS: p.sourceDisk(), readings: make(map[shimtspath.RootedFilePath]batchReading, len(paths))}
   defer func() { batch.readings = nil }()
+  respelled := newRespelledSources(p)
   named := make([]string, 0, len(paths))
   keys := make([]shimtspath.PathKey, 0, len(paths))
   changes := 0
@@ -1088,6 +1089,9 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
     name := file.FileName()
     if _, repeated := batch.readings[name]; repeated {
       continue
+    }
+    if respelled.has(file) {
+      return 0, 0, false
     }
     reading := batch.capture(file)
     if !reading.ok {

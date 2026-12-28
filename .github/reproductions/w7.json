@@ -109,5 +109,22 @@
       "tests/test-lint/src/features/config/test_lint_config_evaluator_request_and_every_answer.ts"
     ],
     "failures": ["project-only"]
+  },
+  {
+    "issue": 3689,
+    "tests": [
+      "packages/lint/linthost/changed_sources_follow_a_respelled_name_test.go"
+    ],
+    "failures": [
+      "a renamed file, reported as src/group/item.ts with recorded=false and resolves=false: the Program was kept=true"
+    ]
+  },
+  {
+    "issue": 3689,
+    "os": ["darwin", "win32"],
+    "tests": [
+      "packages/lint/linthost/resident_hosts_follow_a_changed_letter_case_test.go"
+    ],
+    "failures": ["renamed to src/api.ts: the resident check answers"]
   }
 ]
