@@ -47,7 +47,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`react/only-export-components`](#rule-react-only-export-components): Keep React Fast Refresh component modules from exporting non-component values.
 - [`react/refs`](#rule-react-refs): Reject reading or writing `ref.current` during render.
 - [`react/rules-of-hooks`](#rule-react-rules-of-hooks): Enforce the Rules of Hooks: only call Hooks at the top level of a component or custom Hook.
-- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject `setState` calls that the body of an effect makes itself.
+- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject `setState` calls that an effect makes before it returns.
 - [`react/set-state-in-render`](#rule-react-set-state-in-render): Reject calling `setState` during render.
 - [`react/style-prop-object`](#rule-react-style-prop-object): Reject a text, number or truth value as the `style` prop, as in `style="color: red"`.
 - [`react/use-memo`](#rule-react-use-memo): Reject `useMemo` callbacks that do not return a value.
@@ -548,7 +548,14 @@ function Component({ enabled }: { enabled: boolean }) {
 
 ### `react/set-state-in-effect`
 
-Reject `setState` calls that the body of `useEffect`, `useLayoutEffect` or `useInsertionEffect` makes itself, also under a condition. A call in a nested callback is accepted.
+Reject `setState` calls that `useEffect`, `useLayoutEffect` or `useInsertionEffect` makes before its function returns, also under a condition.
+
+A function of the component that sets state counts as a setter, so a call of it is reported too. It may stand behind other functions, `useCallback` or `useEffectEvent`. These calls are accepted:
+
+- A call in a function that the effect declares, such as a listener or the callback of a timer.
+- A call that every path reaches only after an `await`. A `catch` block may run before the first one.
+- A call that stores a value from a ref, such as a measured size, with the calls behind it. The rule does not follow a value that another call puts into an object.
+- A call whose nearest condition reads a ref.
 
 The state update schedules another render right after the first, and the renders loop when the effect depends on that state. The value almost always belongs in `useMemo` or derived state instead.
 

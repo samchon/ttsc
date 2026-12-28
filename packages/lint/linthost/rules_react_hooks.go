@@ -44,7 +44,7 @@ func (r reactHooksRule) Check(ctx *Context, node *shimast.Node) {
   case "react/set-state-in-render":
     analyzer.checkSetStateInRender(node)
   case "react/set-state-in-effect":
-    analyzer.checkSetStateInEffect(node)
+    analyzer.checkSetStateInEffect()
   case "react/immutability":
     analyzer.checkImmutability()
   case "react/refs":
@@ -295,20 +295,6 @@ func (a *reactHooksAnalyzer) checkSetStateInRender(root *shimast.Node) {
   })
 }
 
-func (a *reactHooksAnalyzer) checkSetStateInEffect(root *shimast.Node) {
-  forEachFileNode(a.ctx, shimast.KindCallExpression, func(node *shimast.Node) {
-    callback := a.nearestFunction(node)
-    if callback == nil || !isEffectCallback(callback.node) {
-      return
-    }
-    owner := a.nearestReactFunction(callback.node.Parent)
-    if owner == nil || !owner.setters[a.declaredName(node.Expression())] {
-      return
-    }
-    a.ctx.Report(node, "Do not synchronously call a state setter inside an effect.")
-  })
-}
-
 // checkImmutability looks at every write that the compiler behind the upstream
 // rule follows. That one gives up at a logical assignment and at `for await`.
 func (a *reactHooksAnalyzer) checkImmutability() {
@@ -373,7 +359,7 @@ func (a *reactHooksAnalyzer) reportImmutableWrite(target, write *shimast.Node) {
     return
   }
   root := a.declaredName(memberAccessRoot(target))
-  if (!fn.props[root] && !fn.stateValues[root]) || writesThroughRef(target) {
+  if (!fn.props[root] && !fn.stateValues[root]) || goesThroughRef(target) {
     return
   }
   a.ctx.Report(reported, "Do not mutate props or state directly.")
@@ -392,10 +378,10 @@ func (a *reactHooksAnalyzer) declaredName(node *shimast.Node) *shimast.Node {
   return nil
 }
 
-// writesThroughRef reports whether a member path goes through `current` of a
-// value named as a ref. A component or Hook that receives one may write to it.
-func writesThroughRef(target *shimast.Node) bool {
-  for node := unwrapReferenceExpression(target); ; {
+// goesThroughRef reports whether a member path goes through `current` of a value
+// named as a ref. A component or Hook that receives one may write to it.
+func goesThroughRef(path *shimast.Node) bool {
+  for node := unwrapReferenceExpression(path); ; {
     member, ok := referenceMemberParts(node)
     if !ok {
       return false
@@ -687,11 +673,7 @@ func firstConditionalHookAncestor(node *shimast.Node, stop *shimast.Node) *shima
       conditional = cur.Flags&shimast.NodeFlagsOptionalChain != 0 && cur.Expression() != child
     case shimast.KindBinaryExpression:
       expression := cur.AsBinaryExpression()
-      switch expression.OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken,
-        shimast.KindAmpersandAmpersandEqualsToken, shimast.KindBarBarEqualsToken, shimast.KindQuestionQuestionEqualsToken:
-        conditional = expression.Right == child
-      }
+      conditional = expression.Right == child && isShortCircuitOperator(expression.OperatorToken.Kind)
     }
     if conditional {
       return cur
@@ -700,28 +682,23 @@ func firstConditionalHookAncestor(node *shimast.Node, stop *shimast.Node) *shima
   return nil
 }
 
+// isShortCircuitOperator reports whether the left side of the operator may keep
+// the right side from running, also as an assignment.
+func isShortCircuitOperator(operator shimast.Kind) bool {
+  switch operator {
+  case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken,
+    shimast.KindAmpersandAmpersandEqualsToken, shimast.KindBarBarEqualsToken, shimast.KindQuestionQuestionEqualsToken:
+    return true
+  }
+  return false
+}
+
 func functionContainsReactHookCall(node *shimast.Node) bool {
   found := false
   walkDescendants(node.Body(), func(child *shimast.Node) {
     found = found || child.Kind == shimast.KindCallExpression && isReactHookCallee(child.Expression())
   })
   return found
-}
-
-func isEffectCallback(node *shimast.Node) bool {
-  child, parent := outsideWrappers(node)
-  if parent.Kind != shimast.KindCallExpression {
-    return false
-  }
-  arguments := parent.Arguments()
-  if len(arguments) == 0 || arguments[0] != child {
-    return false
-  }
-  switch reactCalleeName(parent.AsCallExpression().Expression) {
-  case "useEffect", "useLayoutEffect", "useInsertionEffect":
-    return true
-  }
-  return false
 }
 
 // missingReactHookDependencies returns the sorted values callback reads from its

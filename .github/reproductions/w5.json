@@ -326,5 +326,35 @@
       "packages/lint/linthost/reference_comparison_follows_the_property_key_test.go"
     ],
     "failures": ["(process).cwd reads process.cwd = false, want true"]
+  },
+  {
+    "issue": 3875,
+    "tests": [
+      "packages/lint/linthost/no_shadow_compares_types_members_and_function_names_as_upstream_test.go"
+    ],
+    "failures": [
+      "no-shadow on \"type A = 1; { type A = 2; }\" reports [], want [\"A\"]",
+      "no-shadow on \"var a = f(function a() {});\" reports [], want [\"a\"]"
+    ]
+  },
+  {
+    "issue": 3876,
+    "tests": [
+      "packages/lint/linthost/jsdoc_rules_read_javascript_files_test.go"
+    ],
+    "failures": [
+      "jsdoc/check-tag-names in main.js reports [], want \"@parm\"",
+      "jsdoc/require-returns-description in main.js reports [], want \"@returns\""
+    ]
+  },
+  {
+    "issue": 3886,
+    "tests": [
+      "packages/lint/linthost/set_state_in_effect_follows_functions_awaits_and_refs_test.go"
+    ],
+    "failures": [
+      "useEffect(() => { g(); }); }\" reports [], want [\"g()\"]",
+      "useEffect(() => { setA(r.current.width); }); }\" reports [\"setA(r.current.width)\"], want []"
+    ]
   }
 ]

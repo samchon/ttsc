@@ -296,11 +296,14 @@ export interface ITtscLintReactRules {
   "react/rules-of-hooks"?: TtscLintRuleSetting;
 
   /**
-   * Report calls to state setters that the callback of `useEffect`,
-   * `useLayoutEffect` or `useInsertionEffect` makes itself. A call in a branch
-   * counts, while one in a function inside the callback does not.
+   * Report calls that set state before the callback of `useEffect`,
+   * `useLayoutEffect` or `useInsertionEffect` returns, directly or through a
+   * function of the component.
    *
-   * @reference https://react.dev/learn/you-might-not-need-an-effect
+   * A call in a function inside the callback, one after an `await` and one that
+   * stores or depends on the value of a ref are accepted.
+   *
+   * @reference https://react.dev/reference/eslint-plugin-react-hooks/lints/set-state-in-effect
    */
   "react/set-state-in-effect"?: TtscLintRuleSetting;
 
