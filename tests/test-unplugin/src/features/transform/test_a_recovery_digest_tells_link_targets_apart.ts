@@ -65,7 +65,9 @@ export function test_a_recovery_digest_tells_link_targets_apart(): void {
         }
         const before = digestAt(first!);
         assert.ok(before, "a readable source has a digest");
-        assert.notEqual(digestAt(second!), before, "another target");
+        const after = digestAt(second!);
+        assert.ok(after, "the other target is readable too");
+        assert.notEqual(after, before, "another target");
         assert.equal(digestAt(first!), before, "the same target again");
       } finally {
         for (const directory of created) {

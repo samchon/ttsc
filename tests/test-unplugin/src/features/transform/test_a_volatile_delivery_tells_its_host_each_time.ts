@@ -41,6 +41,11 @@ export function test_a_volatile_delivery_tells_its_host_each_time(): void {
         },
       };
       run((hooks) => notifyVolatileDelivery(hooks, cached, fixture.file));
+      assert.deepEqual(
+        cached.result.volatile,
+        generation.volatile ? ["src/main.ts"] : [],
+        "a delivery leaves the declared list as it was",
+      );
     } finally {
       fixture.dispose();
     }
