@@ -25,7 +25,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The real decision asks the compiler's filesystem about an authored directory and compares it with each supplied answer.
 // @evidence contracts/testing.md#independent-expectations The members are the ones the test creates, and the physical place comes from the standard library.
-// @evidence contracts/testing.md#distinguishing-cases Files and folders move alone, and an answer about members counts only where the state depends on them. A moved place differs from both the captured and the current one, while a difference from one of them is a spelling. A byte order mark is no difference of a text.
+// @evidence contracts/testing.md#distinguishing-cases Files and folders move alone, and an answer about members counts only where the state depends on them. A folder that was a link moves while its name stays, and an answer that names no links says nothing about them. A moved place differs from both the captured and the current one, while a difference from one of them is a spelling. A byte order mark is no difference of a text.
 // @evidence contracts/testing.md#execution-ownership One temporary directory and in-process values; no compiler session or program.
 func TestLoadedInputsContradictOnlyMovedAnswers(t *testing.T) {
   directory, err := filepath.EvalSymlinks(t.TempDir())
@@ -38,6 +38,11 @@ func TestLoadedInputsContradictOnlyMovedAnswers(t *testing.T) {
     return driver.TransformInputObservation{AccessibleEntries: &driver.TransformInputEntriesObservation{
       Files: []string{files}, Directories: []string{directories},
     }}
+  }
+  linked := func(links ...string) driver.TransformInputObservation {
+    answer := members("a.txt", "folder")
+    answer.DirectoryLinks = append([]string{}, links...)
+    return answer
   }
   place := func(ok bool, path string) driver.TransformInputObservation {
     return driver.TransformInputObservation{Realpath: &driver.TransformInputRealpathObservation{OK: ok, Path: path}}
@@ -55,6 +60,8 @@ func TestLoadedInputsContradictOnlyMovedAnswers(t *testing.T) {
     {"the same members", members("a.txt", "folder"), listed, false},
     {"another file", members("b.txt", "folder"), listed, true},
     {"another folder", members("a.txt", "other"), listed, true},
+    {"the same members and no link", linked(), listed, false},
+    {"a folder that was a link", linked("folder"), listed, true},
     {"members nothing depends on", members("b.txt", "other"), diskState{Exists: true, Realpath: directory}, false},
     {"the same place", place(true, directory), listed, false},
     {"another place", place(true, elsewhere), listed, true},

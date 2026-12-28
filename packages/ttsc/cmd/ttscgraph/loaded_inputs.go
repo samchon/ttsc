@@ -134,9 +134,14 @@ func (l *loadedInputs) contradicts(path string, state diskState) bool {
     return true
   }
   if answer.AccessibleEntries != nil && state.DirectoryEntries {
-    entries := l.fs.GetAccessibleEntries(directory)
-    if !slices.Equal(entries.Files, answer.AccessibleEntries.Files) ||
-      !slices.Equal(entries.Directories, answer.AccessibleEntries.Directories) {
+    now := driver.ObserveListing(l.fs.GetAccessibleEntries(directory))
+    if !slices.Equal(now.AccessibleEntries.Files, answer.AccessibleEntries.Files) ||
+      !slices.Equal(now.AccessibleEntries.Directories, answer.AccessibleEntries.Directories) {
+      return true
+    }
+    // An answer without links says nothing about them. A directory that became
+    // a link keeps its name but moves what the compiler visits (#4007).
+    if answer.DirectoryLinks != nil && !slices.Equal(now.DirectoryLinks, answer.DirectoryLinks) {
       return true
     }
   }

@@ -273,6 +273,24 @@ func (fs *inputObservationFS) DirectoryExists(directory shimtspath.RootedDirecto
 
 func (fs *inputObservationFS) GetAccessibleEntries(directory shimtspath.RootedDirectoryPath) vfs.Entries {
   entries := fs.FS.GetAccessibleEntries(directory)
+  fs.observe(shimtspath.RootedPath(directory), observedInput{proof: ObserveListing(entries)})
+  return entries
+}
+
+// ObserveListing returns entries, the answer to one GetAccessibleEntries, as an
+// observation records it: the names of the files and of the directories, and
+// which of the directories are links. An adapter that says nothing about links
+// leaves DirectoryLinks nil.
+//
+// @evidence contracts/common.md#principled-implementation The compiler visits a physical directory once, so a directory that becomes a link moves its answer while every name stays.
+// @evidence contracts/common.md#clear-and-simple-design Whoever compares a listing of now with a recorded one takes both from here.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown links stay unknown and are not recorded as none.
+// @evidence contracts/common.md#meaningful-documentation The comment names the three parts of the answer and the unknown one.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The adapter decides what a link is on each system.
+// @evidence contracts/performance.md#efficient-algorithms It copies both lists and looks each directory up once, and only where the listing has a link.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The observer keeps the answer for its Program.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the copies, and nothing is opened.
+func ObserveListing(entries vfs.Entries) TransformInputObservation {
   var links []string
   if entries.Symlinks != nil {
     links = []string{}
@@ -284,16 +302,13 @@ func (fs *inputObservationFS) GetAccessibleEntries(directory shimtspath.RootedDi
       }
     }
   }
-  fs.observe(shimtspath.RootedPath(directory), observedInput{
-    proof: TransformInputObservation{
-      DirectoryLinks: links,
-      AccessibleEntries: &TransformInputEntriesObservation{
-        Directories: append([]string{}, entries.Directories...),
-        Files:       append([]string{}, entries.Files...),
-      },
+  return TransformInputObservation{
+    DirectoryLinks: links,
+    AccessibleEntries: &TransformInputEntriesObservation{
+      Directories: append([]string{}, entries.Directories...),
+      Files:       append([]string{}, entries.Files...),
     },
-  })
-  return entries
+  }
 }
 
 func (fs *inputObservationFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
