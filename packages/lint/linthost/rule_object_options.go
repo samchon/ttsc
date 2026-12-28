@@ -1,7 +1,9 @@
 package linthost
 
 import (
+  "bytes"
   "encoding/json"
+  "errors"
   "fmt"
   "maps"
   "regexp"
@@ -135,6 +137,41 @@ func booleanMapOption(out *map[string]bool) func(json.RawMessage) error {
       }
       (*out)[name] = *member
     }
+    return nil
+  }
+}
+
+// ruleOptionMember is one member of an option object.
+type ruleOptionMember struct {
+  name  string
+  value json.RawMessage
+}
+
+// memberListOption reads the members of an object in their written order, which a
+// map of Go does not keep. As with JSON.parse, a repeated name keeps its first
+// place and takes its last value.
+func memberListOption(out *[]ruleOptionMember) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    const expected = "an object"
+    decoder := json.NewDecoder(bytes.NewReader(raw))
+    if opening, _ := decoder.Token(); opening != json.Delim('{') {
+      return errors.New(expected)
+    }
+    members := []ruleOptionMember{}
+    for decoder.More() {
+      token, _ := decoder.Token()
+      name, _ := token.(string)
+      var value json.RawMessage
+      if decoder.Decode(&value) != nil {
+        return errors.New(expected)
+      }
+      if known := slices.IndexFunc(members, func(member ruleOptionMember) bool { return member.name == name }); known >= 0 {
+        members[known].value = value
+      } else {
+        members = append(members, ruleOptionMember{name, value})
+      }
+    }
+    *out = members
     return nil
   }
 }

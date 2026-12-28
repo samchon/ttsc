@@ -17,7 +17,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "fmt"
   "regexp"
@@ -100,16 +99,13 @@ func (unicornStringContent) Check(ctx *Context, root *shimast.Node) {
 // option slot.
 func parseUnicornStringContentOptions(raw json.RawMessage) (unicornStringContentOptions, error) {
   var options unicornStringContentOptions
-  var patterns json.RawMessage
+  var patterns []ruleOptionMember
   err := readRuleObject(raw, map[string]func(json.RawMessage) error{
-    "patterns": func(raw json.RawMessage) error {
-      patterns = raw
-      return nil
-    },
+    "patterns":  memberListOption(&patterns),
     "selectors": selectorListOption(&options.selectors),
   })
   // An error of a pattern names the pattern instead of the option around it.
-  if err == nil && patterns != nil {
+  if err == nil {
     options.patterns, err = parseUnicornStringContentPatterns(patterns)
   }
   return options, err
@@ -117,47 +113,17 @@ func parseUnicornStringContentOptions(raw json.RawMessage) (unicornStringContent
 
 // parseUnicornStringContentPatterns decodes the `patterns` object in JS
 // property-enumeration order: canonical array-index keys ascending first,
-// then string keys in insertion order (`Object.entries` semantics). A
-// duplicate JSON key keeps its first position with its last value, matching
-// `JSON.parse`. The object is decoded with a token stream so the configured
-// replacement order is preserved: upstream applies the FIRST matching pattern
-// per node, so ordering is behavior, not presentation.
-func parseUnicornStringContentPatterns(raw json.RawMessage) ([]unicornStringContentPattern, error) {
-  if raw[0] != '{' {
-    return nil, fmt.Errorf("unicorn/string-content option %q must be an object mapping regex patterns to replacements", "patterns")
-  }
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  if _, err := decoder.Token(); err != nil {
-    return nil, fmt.Errorf("unicorn/string-content option %q must be valid JSON: %w", "patterns", err)
-  }
-  patterns := make([]unicornStringContentPattern, 0)
-  indexes := make(map[string]int)
-  for decoder.More() {
-    keyToken, err := decoder.Token()
-    if err != nil {
-      return nil, fmt.Errorf("unicorn/string-content option %q must be valid JSON: %w", "patterns", err)
-    }
-    match, ok := keyToken.(string)
-    if !ok {
-      return nil, fmt.Errorf("unicorn/string-content option %q must be valid JSON", "patterns")
-    }
-    var value json.RawMessage
-    if err := decoder.Decode(&value); err != nil {
-      return nil, fmt.Errorf("unicorn/string-content pattern %q must be valid JSON: %w", match, err)
-    }
-    pattern, err := parseUnicornStringContentPattern(match, value)
+// then string keys in insertion order (`Object.entries` semantics). Upstream
+// applies the FIRST matching pattern per node, so ordering is behavior, not
+// presentation.
+func parseUnicornStringContentPatterns(members []ruleOptionMember) ([]unicornStringContentPattern, error) {
+  patterns := make([]unicornStringContentPattern, 0, len(members))
+  for _, member := range members {
+    pattern, err := parseUnicornStringContentPattern(member.name, member.value)
     if err != nil {
       return nil, err
     }
-    if index, duplicate := indexes[match]; duplicate {
-      patterns[index] = pattern
-      continue
-    }
-    indexes[match] = len(patterns)
     patterns = append(patterns, pattern)
-  }
-  if _, err := decoder.Token(); err != nil {
-    return nil, fmt.Errorf("unicorn/string-content option %q must be valid JSON: %w", "patterns", err)
   }
   return sortUnicornStringContentPatterns(patterns), nil
 }

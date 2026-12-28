@@ -23,19 +23,13 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
-  "fmt"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 type unicornConsistentFunctionScoping struct{ optionsRule }
-
-type unicornConsistentFunctionScopingOptions struct {
-  checkArrowFunctions bool
-}
 
 // unicornConsistentFunctionScopingAnalysis holds the references of one file.
 type unicornConsistentFunctionScopingAnalysis struct {
@@ -75,7 +69,11 @@ func (unicornConsistentFunctionScoping) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
-var unicornConsistentFunctionScopingOptionsCache = newRuleOptionsCache(decodeUnicornConsistentFunctionScopingOptions)
+var unicornConsistentFunctionScopingOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (checkArrowFunctions bool, err error) {
+  checkArrowFunctions = true
+  err = readRuleObject(raw, map[string]func(json.RawMessage) error{"checkArrowFunctions": booleanOption(&checkArrowFunctions)})
+  return checkArrowFunctions, err
+})
 
 func (unicornConsistentFunctionScoping) ValidateOptions(raw json.RawMessage) error {
   _, err := unicornConsistentFunctionScopingOptionsCache.get(raw)
@@ -86,7 +84,7 @@ func (unicornConsistentFunctionScoping) Check(ctx *Context, node *shimast.Node) 
   if ctx == nil || ctx.File == nil || ctx.Checker == nil || node == nil {
     return
   }
-  options, err := unicornConsistentFunctionScopingOptionsCache.getForContext(ctx)
+  checkArrowFunctions, err := unicornConsistentFunctionScopingOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }
@@ -96,7 +94,7 @@ func (unicornConsistentFunctionScoping) Check(ctx *Context, node *shimast.Node) 
   }
   analysis := newUnicornConsistentFunctionScopingAnalysis(ctx)
   forEachFileNodeOf(ctx, unicornConsistentFunctionScopingKinds, func(function *shimast.Node) {
-    if function.Kind == shimast.KindArrowFunction && !options.checkArrowFunctions {
+    if function.Kind == shimast.KindArrowFunction && !checkArrowFunctions {
       return
     }
     scopes, ok := unicornConsistentFunctionScopingParentScopes(function)
@@ -115,39 +113,6 @@ func (unicornConsistentFunctionScoping) Check(ctx *Context, node *shimast.Node) 
     }
     ctx.ReportRange(start, end, unicornConsistentFunctionScopingMessage(function))
   })
-}
-
-func decodeUnicornConsistentFunctionScopingOptions(
-  raw json.RawMessage,
-) (unicornConsistentFunctionScopingOptions, error) {
-  options := unicornConsistentFunctionScopingOptions{checkArrowFunctions: true}
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, fmt.Errorf("options must be an object")
-  }
-
-  var fields map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &fields); err != nil || fields == nil {
-    if err == nil {
-      err = fmt.Errorf("null object")
-    }
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  for name := range fields {
-    if name != "checkArrowFunctions" {
-      return options, fmt.Errorf("unknown option %q", name)
-    }
-  }
-  if value, exists := fields["checkArrowFunctions"]; exists {
-    if bytes.Equal(bytes.TrimSpace(value), []byte("null")) ||
-      json.Unmarshal(value, &options.checkArrowFunctions) != nil {
-      return options, fmt.Errorf("option %q must be a boolean", "checkArrowFunctions")
-    }
-  }
-  return options, nil
 }
 
 func newUnicornConsistentFunctionScopingAnalysis(ctx *Context) *unicornConsistentFunctionScopingAnalysis {

@@ -21,9 +21,7 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
-  "errors"
   "fmt"
   "slices"
   "strings"
@@ -140,117 +138,47 @@ func parseUnicornImportStyleOptions(raw json.RawMessage) (unicornImportStyleOpti
     checkRequire:       true,
   }
   extendDefaultStyles := true
-  var userStyles map[string]unicornImportStyleUserModule
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) != 0 {
-    if trimmed[0] != '{' {
-      return options, errors.New("options must be an object")
-    }
-    var fields map[string]json.RawMessage
-    if err := json.Unmarshal(trimmed, &fields); err != nil {
-      return options, fmt.Errorf("options must be an object: %w", err)
-    }
-    for name, value := range fields {
-      var err error
-      switch name {
-      case "checkImport":
-        options.checkImport, err = unicornImportStyleDecodeBool(value, name)
-      case "checkDynamicImport":
-        options.checkDynamicImport, err = unicornImportStyleDecodeBool(value, name)
-      case "checkExportFrom":
-        options.checkExportFrom, err = unicornImportStyleDecodeBool(value, name)
-      case "checkRequire":
-        options.checkRequire, err = unicornImportStyleDecodeBool(value, name)
-      case "extendDefaultStyles":
-        extendDefaultStyles, err = unicornImportStyleDecodeBool(value, name)
-      case "styles":
-        userStyles, err = parseUnicornImportStyleStyles(value)
-      default:
-        err = fmt.Errorf("unknown option %q", name)
-      }
-      if err != nil {
-        return options, err
-      }
-    }
+  var modules []ruleOptionMember
+  err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "checkImport":         booleanOption(&options.checkImport),
+    "checkDynamicImport":  booleanOption(&options.checkDynamicImport),
+    "checkExportFrom":     booleanOption(&options.checkExportFrom),
+    "checkRequire":        booleanOption(&options.checkRequire),
+    "extendDefaultStyles": booleanOption(&extendDefaultStyles),
+    "styles":              memberListOption(&modules),
+  })
+  if err != nil {
+    return options, err
   }
+  // An error of a module names the module instead of the option around it.
+  userStyles, err := parseUnicornImportStyleStyles(modules)
   options.styles = resolveUnicornImportStyleStyles(userStyles, extendDefaultStyles)
-  return options, nil
+  return options, err
 }
 
-func unicornImportStyleDecodeBool(raw json.RawMessage, name string) (bool, error) {
-  var decoded any
-  if err := json.Unmarshal(raw, &decoded); err != nil {
-    return false, fmt.Errorf("option %q must be a boolean", name)
-  }
-  value, ok := decoded.(bool)
-  if !ok {
-    return false, fmt.Errorf("option %q must be a boolean", name)
-  }
-  return value, nil
-}
-
-func parseUnicornImportStyleStyles(raw json.RawMessage) (map[string]unicornImportStyleUserModule, error) {
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 || trimmed[0] != '{' {
-    return nil, fmt.Errorf("option %q must be an object", "styles")
-  }
-  var modules map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &modules); err != nil {
-    return nil, fmt.Errorf("option %q must be an object", "styles")
-  }
+// parseUnicornImportStyleStyles keeps the styles of a module in their written
+// order, because the diagnostic lists them so.
+func parseUnicornImportStyleStyles(modules []ruleOptionMember) (map[string]unicornImportStyleUserModule, error) {
   parsed := make(map[string]unicornImportStyleUserModule, len(modules))
-  for name, rawModule := range modules {
-    value := bytes.TrimSpace(rawModule)
-    if bytes.Equal(value, []byte("false")) {
-      parsed[name] = unicornImportStyleUserModule{disabled: true}
+  for _, module := range modules {
+    if string(module.value) == "false" {
+      parsed[module.name] = unicornImportStyleUserModule{disabled: true}
       continue
     }
-    if len(value) == 0 || value[0] != '{' {
-      return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", name)
+    var styles []ruleOptionMember
+    if memberListOption(&styles)(module.value) != nil {
+      return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", module.name)
     }
-    pairs, err := unicornImportStyleDecodeOrderedBooleans(value, name)
-    if err != nil {
-      return nil, err
+    pairs := make([]unicornImportStyleStylePair, len(styles))
+    for i, style := range styles {
+      pairs[i].style = style.name
+      if err := booleanOption(&pairs[i].allowed)(style.value); err != nil {
+        return nil, fmt.Errorf("style %q of module %q must be %w", style.name, module.name, err)
+      }
     }
-    parsed[name] = unicornImportStyleUserModule{pairs: pairs}
+    parsed[module.name] = unicornImportStyleUserModule{pairs: pairs}
   }
   return parsed, nil
-}
-
-// unicornImportStyleDecodeOrderedBooleans reads one module's style
-// object while preserving key order. encoding/json maps are unordered,
-// but the diagnostic message lists allowed styles in declaration order,
-// so the pairs are decoded token by token. A duplicated key keeps its
-// first position and takes the last value, mirroring JSON.parse.
-func unicornImportStyleDecodeOrderedBooleans(raw []byte, moduleName string) ([]unicornImportStyleStylePair, error) {
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-    return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", moduleName)
-  }
-  var pairs []unicornImportStyleStylePair
-  for decoder.More() {
-    keyToken, err := decoder.Token()
-    if err != nil {
-      return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", moduleName)
-    }
-    key, ok := keyToken.(string)
-    if !ok {
-      return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", moduleName)
-    }
-    var decoded any
-    if err := decoder.Decode(&decoded); err != nil {
-      return nil, fmt.Errorf("style %q of module %q must be a boolean", key, moduleName)
-    }
-    value, isBool := decoded.(bool)
-    if !isBool {
-      return nil, fmt.Errorf("style %q of module %q must be a boolean", key, moduleName)
-    }
-    pairs = unicornImportStyleUpsertPair(pairs, key, value)
-  }
-  if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
-    return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", moduleName)
-  }
-  return pairs, nil
 }
 
 func unicornImportStyleUpsertPair(

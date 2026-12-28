@@ -6,12 +6,12 @@ import (
   "testing"
 )
 
-// TestRulesRefuseOptionsTheyCannotDecode verifies that thirteen rules refuse an
+// TestRulesRefuseOptionsTheyCannotDecode verifies that fifteen rules refuse an
 // option of the wrong type or outside its documented choices.
 //
 // Eight dropped the decoding error. `switch-exhaustiveness-check` then reported
-// nothing at all, and the others went on with their defaults. Five rules of
-// Unicorn read a null as false or as an empty text.
+// nothing at all, and the others went on with their defaults. Seven rules of
+// Unicorn read a null as false, as an empty text or as no options.
 //
 //  1. Build an engine for each rule with payloads that its public option type
 //     forbids.
@@ -49,6 +49,7 @@ func TestRulesRefuseOptionsTheyCannotDecode(t *testing.T) {
       `{"checksVoidReturn":{"arguments":"no"}}`: `"checksVoidReturn"`,
     }},
     {"typescript/switch-exhaustiveness-check", []string{`{"requireDefaultForNonUnion":true}`}, map[string]string{`{"requireDefaultForNonUnion":"yes"}`: `"requireDefaultForNonUnion"`}},
+    {"unicorn/better-regex", []string{`{"sortCharacterClasses":false}`}, map[string]string{`null`: "an object", `{"sortCharacterClasses":null}`: `"sortCharacterClasses"`}},
     {"unicorn/filename-case", []string{`{"case":"camelCase","ignore":["a"]}`, `{"cases":{"camelCase":true},"multipleFileExtensions":false,"checkDirectories":false}`}, map[string]string{
       `null`:                            "an object",
       `{"case":null}`:                   `"case"`,
@@ -68,6 +69,7 @@ func TestRulesRefuseOptionsTheyCannotDecode(t *testing.T) {
       `{"overrideGlobals":null}`:       `"overrideGlobals"`,
       `{"overrideGlobals":{"c":null}}`: `"c"`,
     }},
+    {"unicorn/no-unnecessary-polyfills", []string{`{"targets":"node 8"}`}, map[string]string{`null`: "an object"}},
     {"unicorn/prevent-abbreviations", []string{`{"checkProperties":true,"checkShorthandImports":"internal","replacements":{"a":false,"b":{"c":true}},"allowList":{"d":true},"ignore":["e"]}`}, map[string]string{
       `null`:                              "an object",
       `{"checkProperties":null}`:          `"checkProperties"`,

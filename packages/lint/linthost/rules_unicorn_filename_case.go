@@ -29,13 +29,11 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "errors"
   "fmt"
   "path/filepath"
   "regexp"
-  "slices"
   "strings"
   "unicode"
   "unicode/utf8"
@@ -133,29 +131,26 @@ func decodeUnicornFilenameCaseOptions(raw json.RawMessage) (unicornFilenameCaseO
 
 // decodeUnicornFilenameCaseCases reads the enabled keys of the `cases` object in
 // their configured order, which decides both the message's case-name list and the
-// rename samples. A map of Go has no order, so a token decoder tells it.
+// rename samples.
 func decodeUnicornFilenameCaseCases(raw json.RawMessage) ([]string, error) {
-  var enabled map[string]bool
-  if err := booleanMapOption(&enabled)(raw); err != nil {
+  var cases []ruleOptionMember
+  if err := memberListOption(&cases)(raw); err != nil {
     return nil, err
   }
-  for name := range enabled {
-    if unicornFilenameCaseNames[name] == "" {
-      return nil, fmt.Errorf("an object without the unknown case %q", name)
-    }
-  }
   chosen := []string{}
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  for {
-    token, err := decoder.Token()
-    if err != nil {
-      return chosen, nil
+  for _, member := range cases {
+    if unicornFilenameCaseNames[member.name] == "" {
+      return nil, fmt.Errorf("an object without the unknown case %q", member.name)
     }
-    // The other tokens are the braces and the booleans.
-    if name, isName := token.(string); isName && enabled[name] && !slices.Contains(chosen, name) {
-      chosen = append(chosen, name)
+    enabled := false
+    if booleanOption(&enabled)(member.value) != nil {
+      return nil, errors.New("an object with boolean values")
+    }
+    if enabled {
+      chosen = append(chosen, member.name)
     }
   }
+  return chosen, nil
 }
 
 func (unicornFilenameCase) Check(ctx *Context, _ *shimast.Node) {

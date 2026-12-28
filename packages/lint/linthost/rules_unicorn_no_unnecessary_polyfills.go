@@ -28,7 +28,7 @@ package linthost
 
 import (
   "encoding/json"
-  "fmt"
+  "errors"
   "path/filepath"
   "strings"
 
@@ -55,42 +55,26 @@ func (unicornNoUnnecessaryPolyfills) Visits() []shimast.Kind {
 func (unicornNoUnnecessaryPolyfills) ReadsExternalState() bool { return true }
 
 type unicornNoUnnecessaryPolyfillsOptions struct {
-  Targets json.RawMessage `json:"targets"`
+  Targets json.RawMessage
 }
 
-var unicornNoUnnecessaryPolyfillsOptionsCache = newRuleOptionsCache(unicornNoUnnecessaryPolyfillsDecodeOptions)
+var unicornNoUnnecessaryPolyfillsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (options unicornNoUnnecessaryPolyfillsOptions, err error) {
+  err = readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "targets": func(raw json.RawMessage) error {
+      switch raw[0] {
+      case '"', '[', '{':
+        options.Targets = raw
+        return nil
+      }
+      return errors.New("a Browserslist query string, an array of queries, or a targets object")
+    },
+  })
+  return options, err
+})
 
 func (unicornNoUnnecessaryPolyfills) ValidateOptions(raw json.RawMessage) error {
   _, err := unicornNoUnnecessaryPolyfillsOptionsCache.get(raw)
   return err
-}
-
-// unicornNoUnnecessaryPolyfillsDecodeOptions enforces the upstream JSON
-// schema: one object whose only property is `targets`, itself a string,
-// array, or object.
-func unicornNoUnnecessaryPolyfillsDecodeOptions(raw json.RawMessage) (unicornNoUnnecessaryPolyfillsOptions, error) {
-  options := unicornNoUnnecessaryPolyfillsOptions{}
-  trimmed := strings.TrimSpace(string(raw))
-  if trimmed == "" || trimmed == "null" {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, fmt.Errorf("unicorn/no-unnecessary-polyfills options must be an object")
-  }
-  if err := decodeStrictJSON(raw, &options); err != nil {
-    return options, fmt.Errorf(
-      "unicorn/no-unnecessary-polyfills options may contain only `targets`: %w", err)
-  }
-  targets := strings.TrimSpace(string(options.Targets))
-  if targets == "" {
-    return options, nil
-  }
-  switch targets[0] {
-  case '"', '[', '{':
-    return options, nil
-  }
-  return options, fmt.Errorf(
-    "unicorn/no-unnecessary-polyfills `targets` must be a Browserslist query string, an array of queries, or a targets object")
 }
 
 func (unicornNoUnnecessaryPolyfills) Check(ctx *Context, node *shimast.Node) {
