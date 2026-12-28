@@ -326,8 +326,7 @@ func solidImportSourceEdits(
   if clause.IsTypeOnly() {
     keyword = "import type "
   }
-  line := keyword + "{ " + text + " } from " + quote + correct + quote + ";" +
-    cmp.Or(unicornTemplateIndentFirstEOL(file.Text()), "\n")
+  line := keyword + "{ " + text + " } from " + quote + correct + quote + ";" + lineBreakOf(file.Text())
   return []TextEdit{{Pos: declaration, End: declaration, Text: line}, cut}
 }
 

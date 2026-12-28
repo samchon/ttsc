@@ -126,7 +126,7 @@ func typeArgumentsToConstructor(ctx *Context, node *shimast.Node, created *shima
   for _, comment := range slices.Concat(commentsWithin(source, annotation.Pos(), start), commentsWithin(source, end, annotation.End())) {
     text += comment
     if strings.HasPrefix(comment, "//") {
-      text += "\n"
+      text += lineBreakOf(source)
     }
   }
   text += source[start:end]

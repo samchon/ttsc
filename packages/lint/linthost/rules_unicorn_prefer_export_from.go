@@ -296,7 +296,7 @@ func unicornReExportEdits(ctx *Context, statements []*shimast.Node, names []unic
     if isWhole {
       edits = append(edits, TextEdit{Pos: statementStart, End: statementEnd, Text: declaration})
     } else {
-      edits = append(edits, TextEdit{Pos: statementEnd, End: statementEnd, Text: "\n" + declaration})
+      edits = append(edits, TextEdit{Pos: statementEnd, End: statementEnd, Text: lineBreakOf(source) + declaration})
     }
   }
 

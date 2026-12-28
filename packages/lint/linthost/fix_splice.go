@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "cmp"
   "strings"
   "unicode/utf8"
 
@@ -46,6 +47,12 @@ func tokensJoin(left, right rune) bool {
     return left == right
   }
   return shimscanner.IsIdentifierPart(left) && (shimscanner.IsIdentifierPart(right) || right == '\\')
+}
+
+// lineBreakOf returns the line break that a fix writes into source: the first
+// one it has, or `\n` in a text of one line.
+func lineBreakOf(source string) string {
+  return cmp.Or(unicornTemplateIndentFirstEOL(source), "\n")
 }
 
 // replaceExpression returns the edit that puts `text` over src[pos:end], from
