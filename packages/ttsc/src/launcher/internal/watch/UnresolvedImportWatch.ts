@@ -235,6 +235,23 @@ export class UnresolvedImportWatch {
   }
 
   /**
+   * Open again what failed and is not open.
+   *
+   * @returns Whether anything was closed.
+   * @evidence contracts/common.md#principled-implementation `PlaceWatch` knows which of its watches failed and stayed closed.
+   * @evidence contracts/common.md#clear-and-simple-design The topology asks its owners alike and keeps the delay itself.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is claimed open; the next question tells again.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the effect and the answer.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method passes a question on.
+   * @evidence contracts/performance.md#efficient-algorithms It visits the failed directories, normally none.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each attempt asks the system anew.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  public reopen(): boolean {
+    return this.places.reopen();
+  }
+
+  /**
    * Whether a watch failed and is not open, or the places are unknown because
    * the compiler has yet to answer for them. The next report of a build repairs
    * both.

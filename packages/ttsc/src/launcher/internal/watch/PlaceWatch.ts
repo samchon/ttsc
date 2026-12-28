@@ -87,6 +87,25 @@ export class PlaceWatch<
     return [...this.failed].some((directory) => !this.watchers.has(directory));
   }
 
+  /**
+   * Ask the places again if a watch failed and is not open, which opens it.
+   *
+   * @returns Whether one was closed.
+   * @evidence contracts/common.md#principled-implementation The next decision compares every place and registers what is missing, as after an event.
+   * @evidence contracts/common.md#clear-and-simple-design It joins `incomplete` with the one path that every decision takes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer tells what was closed and never that it opened.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when it acts and what it answers.
+   * @evidence contracts/portability.md#os-neutral-implementation The registry of watches answers on every system.
+   * @evidence contracts/performance.md#efficient-algorithms Failed directories are visited, normally none. A decision follows only when one is closed.
+   * @evidence contracts/performance.md#reuse-equivalent-work A decision already scheduled serves this question too.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources At most one decision waits, and close cancels it.
+   */
+  public reopen(): boolean {
+    if (this.closed || !this.incomplete) return false;
+    this.schedule();
+    return true;
+  }
+
   /** Whether an event still waits to be decided. */
   public get pending(): boolean {
     return this.scheduled !== undefined;

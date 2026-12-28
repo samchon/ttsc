@@ -18,9 +18,10 @@ import { AuthoredWatchLoop } from "../../internal/AuthoredWatchLoop";
  * 2. End it and write a source unheard: that source is built, and the watcher
  *    opened again hears its next edit. The edit after that builds as if nothing
  *    had failed (samchon/ttsc#3642).
- * 3. End it twice without an event between: it stays closed until the next build,
- *    which a delegated project starts and which reads the root project too. It
- *    hears again after that build, and the second edit is an ordinary one.
+ * 3. End it twice without an event between: it stays closed for the moment. The
+ *    next build, which a delegated project starts, reads the root project too.
+ *    It hears again after that build, and the second edit is an ordinary one.
+ *    The unit of ended watches opens them without a build (samchon/ttsc#3803).
  * 4. End it once more and let the last build that has to read everything fail: the
  *    next one selects the execution again, and only the one after that is
  *    ordinary.

@@ -48,5 +48,23 @@
       "a name changed in letter case alone was not followed",
       "a directory did not hear its new letter case"
     ]
+  },
+  {
+    "issue": 3802,
+    "os": ["linux", "darwin", "win32"],
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_watch_topology_searches_a_network_drive_again.ts"
+    ],
+    "failures": [
+      "a loss of names asks again where, and only where, an answer can be old"
+    ]
+  },
+  {
+    "issue": 3803,
+    "os": ["linux", "darwin", "win32"],
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_watch_topology_opens_an_ended_watch_later.ts"
+    ],
+    "failures": ["attempts of round 0"]
   }
 ]

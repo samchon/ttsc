@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 
-import { keepDrive } from "../../../../../packages/ttsc/src/internal/pathIdentity/keepDrive";
+import {
+  isNetworkFolder,
+  keepDrive,
+} from "../../../../../packages/ttsc/src/internal/pathIdentity/keepDrive";
 import { nativeRealpath } from "../../../../../packages/ttsc/src/internal/pathIdentity/nativeRealpath";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { AuthoredShares } from "../../internal/AuthoredShares";
@@ -18,6 +21,8 @@ import { AuthoredShares } from "../../internal/AuthoredShares";
  * 2. Name a path that was resolved without the native lookup.
  * 3. Judge the native answer alone, and require every file on a share that was
  *    asked by a drive to fail.
+ * 4. Tell the folders Windows reaches through a server, by a drive, a link or the
+ *    share, from a local one, one out of reach and one of another system.
  *
  * @evidence contracts/testing.md#behavioral-verification The production functions run over authored answers of Windows, and the resulting path and the lookups are what a caller gets and pays.
  * @evidence contracts/testing.md#independent-expectations Each expected path and count is a literal beside its layout.
@@ -153,6 +158,21 @@ export function test_a_file_on_a_mapped_drive_is_named_by_its_drive(): void {
         (error: { actual?: unknown }) => String(error.actual).startsWith(share),
       ),
     );
+
+  // 4.
+  for (const [name, leads, asked, closed, platform, expected] of [
+    ["a mapped drive", { "Z:\\": share }, "Z:\\app", [], "win32", true],
+    ["a link", { "C:\\work": share }, "C:\\work\\app", [], "win32", true],
+    ["a share", {}, `${share}\\app`, [], "win32", true],
+    ["a local folder", {}, "C:\\app", [], "win32", false],
+    ["out of reach", { "Z:\\": share }, "Z:\\", ["Z:\\"], "win32", false],
+    ["another system", { "Z:\\": share }, "Z:\\app", [], "linux", false],
+  ] as const)
+    ledger.row(`whether it lies on a server: ${name}`, () => {
+      const system = new AuthoredShares(leads, [...closed]);
+      assert.equal(isNetworkFolder(asked, system.realpath, platform), expected);
+      assert.equal(system.asked.length, platform === "win32" ? 1 : 0);
+    });
 
   ledger.throwIfFailed("A file on a share lost its drive");
 }

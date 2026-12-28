@@ -72,6 +72,37 @@ function belowShare(
 }
 
 /**
+ * Whether Windows reaches a folder through a server, under whatever name.
+ *
+ * Its answers about the files there can then be some seconds old. On another
+ * system the question is never asked, and a folder out of reach is none.
+ *
+ * @param location The folder, by its drive, through a link or on the share.
+ * @param realpath The native lookup; the system's own by default.
+ * @param platform The system the paths belong to; the running one by default.
+ * @evidence contracts/common.md#principled-implementation The physical path Windows itself answers names the server behind a drive or a link.
+ * @evidence contracts/common.md#clear-and-simple-design One lookup and the shared test for such paths decide.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No drive letter is taken for a share.
+ * @evidence contracts/common.md#meaningful-documentation The prose states why a caller asks and what the two other cases answer.
+ * @evidence contracts/portability.md#os-neutral-implementation The rule holds for Windows alone, and the platform is a parameter.
+ * @evidence contracts/performance.md#efficient-algorithms One native lookup, and none on another system.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work A drive can be mapped anew between two questions, so no answer is kept.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+ */
+export function isNetworkFolder(
+  location: string,
+  realpath: (location: string) => string = fs.realpathSync.native,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform !== "win32") return false;
+  try {
+    return isNetworkPath(realpath(location));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A path that begins with a server, or with a device name.
  *
  * @evidence contracts/common.md#principled-implementation Two leading separators are how Windows and the compiler tell such a path.
