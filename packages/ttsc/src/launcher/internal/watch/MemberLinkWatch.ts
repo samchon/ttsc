@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { appendItems } from "../../../internal/appendItems";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import type { DirectoryReadings } from "./DirectoryReadings";
@@ -831,7 +832,9 @@ function readDependencies(
   if (last?.changedAt === changedAt) return last;
   const names = new Set<string>();
   try {
-    const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const parsed = ConfigJsonText.parse(
+      fs.readFileSync(manifest, "utf8"),
+    ) as Record<string, object | null | undefined>;
     for (const field of [
       "dependencies",
       "optionalDependencies",

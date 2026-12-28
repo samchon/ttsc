@@ -5,6 +5,7 @@ import { isDeclarationFile } from "../../../compiler/internal/isDeclarationFile"
 import { LexicalResolverThread } from "../../../compiler/internal/project/LexicalResolverThread";
 import { projectReferenceConfig } from "../../../compiler/internal/project/projectReferenceConfig";
 import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { resolvePackageTarget } from "../../../internal/resolvePackageTarget";
 
@@ -157,7 +158,7 @@ function packageExportsTypeScriptSource(
   try {
     file = findNearestPackageJson(configDir);
     if (file === undefined) return false;
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    const parsed = ConfigJsonText.parse(fs.readFileSync(file, "utf8"));
     if (typeof parsed !== "object" || parsed === null) return false;
     manifest = parsed as { exports?: unknown; main?: unknown };
   } catch {

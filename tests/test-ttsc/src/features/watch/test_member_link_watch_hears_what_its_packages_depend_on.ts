@@ -19,10 +19,12 @@ import { authorMemberLinks } from "../../internal/authorMemberLinks";
  * 3. Follow a member of a package that is itself linked, as a workspace does. Once
  *    its manifest names a linked package that is not built, that one is given
  *    to be heard (samchon/ttsc#2626).
+ * 4. Name one more in a manifest that begins with a byte order mark, as Windows
+ *    PowerShell 5 writes it: that one is given to be heard as well.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner reads real manifests, directories and links; what it tells the topology is recorded.
  * @evidence contracts/testing.md#independent-expectations Which packages count follows from the authored manifests and from where Node's resolution finds each name.
- * @evidence contracts/testing.md#distinguishing-cases A linked, an installed, an absent and an unnamed package; a manifest of an installed and of a linked member, without and with the name.
+ * @evidence contracts/testing.md#distinguishing-cases A linked, an installed, an absent and an unnamed package; a manifest of an installed and of a linked member, without and with the name, and with a byte order mark.
  * @evidence contracts/testing.md#execution-ownership One in-process owner over a test-owned workspace; no process or native watch starts.
  */
 export async function test_member_link_watch_hears_what_its_packages_depend_on(): Promise<void> {
@@ -97,6 +99,23 @@ export async function test_member_link_watch_hears_what_its_packages_depend_on()
       workspace.stood,
       [standing, [late, path.join(late, "src")]],
       "a linked member's dependency is heard inside",
+    );
+
+    // 4.
+    const marked = path.join(packages, "marked");
+    create(at("packages", "marked", "src", "index.ts"));
+    point(marked, at("packages", "marked"));
+    fs.writeFileSync(
+      manifest,
+      `\uFEFF${JSON.stringify({ dependencies: { late: "1", marked: "1" } })}`,
+      "utf8",
+    );
+    files.push(create(at("app", "src", "last", "value.ts")));
+    workspace.watch.follow(members());
+    assert.deepEqual(
+      workspace.stood.slice(2),
+      [[marked, path.join(marked, "src")]],
+      "a manifest behind a byte order mark names its dependencies",
     );
   } finally {
     workspace.watch.close();
