@@ -3,10 +3,13 @@ package main
 import (
   "bytes"
   "encoding/json"
+  "errors"
   "fmt"
+  "io"
   "path/filepath"
   "strings"
   "testing"
+  "testing/iotest"
 )
 
 // TestServeRefusesOneRequestOrEndsTheStream verifies a request the server
@@ -17,15 +20,16 @@ import (
 // would leave it waiting, and ending the stream for an addressed one would
 // throw the warm program away.
 //
-//  1. Name an unknown protocol, unreadable artifacts and another protocol within
-//     one stream, with served requests between them.
-//  2. Send a line that is not JSON and one longer than the limit, each before a
-//     request that must not be served.
+//  1. Name an unknown protocol, unreadable artifacts, another protocol and a
+//     name of 1 MiB within one stream, with served requests between them and
+//     no line break after the last one.
+//  2. Send a line that is not JSON before a request that must not be served, and
+//     lose the stream.
 //  3. Start the server with artifacts it cannot decode.
 //
 // @evidence contracts/testing.md#behavioral-verification The request loop and the serve command run whole over supplied streams; every reply, the exit status and the diagnostics are read.
 // @evidence contracts/testing.md#independent-expectations Ids, modes and messages are written out. A line without an id has nobody to answer, so its expected output is empty.
-// @evidence contracts/testing.md#distinguishing-cases A missing file, a malformed one, an unknown protocol and a changed one contrast with served requests before and after them, and with the two lines that end the stream.
+// @evidence contracts/testing.md#distinguishing-cases A missing file, a malformed one, an unknown protocol, a changed one and a very long line contrast with served requests before and after them, and with the line and the read error that end the stream.
 // @evidence contracts/testing.md#execution-ownership Runs in this process without Git. Each command has streams of its own, and the files belong to the test's temporary directory.
 func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
   root := graphSessionFixture(t)
@@ -50,11 +54,13 @@ func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
     {`{"id":4,"graphSnapshotVersion":1}`, serveModeInitial, ""},
     {`{"id":5}`, serveModeError, "ttscgraph: graphSnapshotVersion cannot change within one resident session"},
     {`{"id":6,"graphSnapshotVersion":1}`, serveModeUnchanged, ""},
+    {naming(7, strings.Repeat("a", 1024*1024)), serveModeError, "ttscgraph: could not read the published artifacts: "},
+    {`{"id":8,"graphSnapshotVersion":1}`, serveModeUnchanged, ""},
   }
   requests := ""
   for _, step := range exchange {
     // A blank line asks nothing.
-    requests += step.request + "\n\n"
+    requests += "\n\n" + step.request
   }
   if code := serveSourceCommand(reading(requests), root, "tsconfig.json", nil); code != 0 || diagnostics.Len() != 0 {
     t.Fatalf("refusals ended the stream with %d: %s", code, diagnostics.String())
@@ -71,19 +77,24 @@ func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
     if reply.ID != index+1 || reply.Mode != step.mode ||
       !strings.HasPrefix(reply.Error, step.message) || (reply.Error == "") != (step.message == "") ||
       (reply.Snapshot != nil) != (step.mode == serveModeInitial) {
-      t.Errorf("%s was answered id=%d mode=%s error=%q", step.request, reply.ID, reply.Mode, reply.Error)
+      t.Errorf("%.80s was answered id=%d mode=%s error=%.80q", step.request, reply.ID, reply.Mode, reply.Error)
     }
   }
 
-  for _, scene := range []struct{ line, message string }{
-    {"not-json", "ttscgraph: unaddressable serve request: "},
-    {`{"id":1,"artifacts":"` + strings.Repeat("a", 1024*1024) + `"}`, "ttscgraph: read serve request: "},
+  for _, scene := range []struct {
+    name    string
+    stream  io.Reader
+    message string
+  }{
+    {"a line that is not JSON", strings.NewReader("not-json\n" + `{"id":1}` + "\n"), "ttscgraph: unaddressable serve request: "},
+    {"a lost stream", iotest.ErrReader(errors.New("lost")), "ttscgraph: read serve request: lost"},
   } {
     output.Reset()
     diagnostics.Reset()
-    code := serveSourceCommand(reading(scene.line+"\n"+`{"id":1}`+"\n"), root, "tsconfig.json", nil)
+    server := command{stdin: scene.stream, stdout: &output, stderr: &diagnostics}
+    code := serveSourceCommand(server, root, "tsconfig.json", nil)
     if code != 1 || output.Len() != 0 || !strings.HasPrefix(diagnostics.String(), scene.message) {
-      t.Errorf("%.20s ended with %d, %q and %q", scene.line, code, output.String(), diagnostics.String())
+      t.Errorf("%s ended with %d, %q and %q", scene.name, code, output.String(), diagnostics.String())
     }
   }
 

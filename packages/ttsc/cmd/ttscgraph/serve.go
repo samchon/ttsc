@@ -1343,8 +1343,9 @@ func (c command) runServe(args []string, host serveHost) int {
 // memory returns the garbage of the answers once the server idles
 // (samchon/ttsc#2329).
 func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
-  scanner := bufio.NewScanner(c.stdin)
-  scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+  // ReadString imposes no line-length limit. A cap would end the session of a
+  // client whose request is long, such as one that names a deep path.
+  reader := bufio.NewReader(c.stdin)
   server := snapshotServer{
     cwd:       cwd,
     tsconfig:  tsconfig,
@@ -1359,15 +1360,19 @@ func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.A
     }
   }()
 
+  var readErr error
   // The end of the input cancels a release too, since exit returns the memory.
-  nextRequest := func() bool {
-    scanned := scanner.Scan()
+  // It can follow a last request without a line break.
+  nextRequest := func() (line string, more bool) {
+    if readErr == nil {
+      line, readErr = reader.ReadString('\n')
+    }
     memory.BeforeRequest()
-    return scanned
+    return strings.TrimSpace(line), readErr == nil || line != ""
   }
-  for ; nextRequest(); memory.AfterAnswer() {
-    line := strings.TrimSpace(scanner.Text())
+  for line, more := nextRequest(); more; line, more = nextRequest() {
     if line == "" {
+      memory.AfterAnswer()
       continue
     }
     var request serveRequest
@@ -1394,9 +1399,10 @@ func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.A
     if response.Snapshot != nil {
       server.answers.record(server.session, response.Snapshot)
     }
+    memory.AfterAnswer()
   }
-  if err := scanner.Err(); err != nil {
-    fmt.Fprintf(c.stderr, "ttscgraph: read serve request: %v\n", err)
+  if readErr != io.EOF {
+    fmt.Fprintf(c.stderr, "ttscgraph: read serve request: %v\n", readErr)
     return 1
   }
   return 0
