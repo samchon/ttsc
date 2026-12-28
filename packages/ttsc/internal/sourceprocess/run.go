@@ -206,10 +206,7 @@ func commandResult(pid int, exit *commandExit, err error) result {
 }
 
 func writeResult(location string, value result) error {
-  data, err := json.Marshal(value)
-  if err != nil {
-    return err
-  }
+  data, _ := json.Marshal(value)
   file, err := os.CreateTemp(filepath.Dir(location), ".source-process-result-*")
   if err != nil {
     return err

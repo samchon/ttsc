@@ -41,25 +41,12 @@ func run(stdin io.Reader, stdout io.Writer, stderr io.Writer) int {
   defer unix.Close(wake[0])
   requests := make(chan Request, 256)
   done := make(chan struct{})
-  var wakeMu sync.Mutex
-  notify := func() {
-    wakeMu.Lock()
-    defer wakeMu.Unlock()
-    select {
-    case <-done:
-      return
-    default:
-      // A full nonblocking pipe already holds a wake-up.
-      _, _ = unix.Write(wake[1], []byte{0})
-    }
-  }
+  loop := &waker{fd: wake[1]}
   defer func() {
-    wakeMu.Lock()
     close(done)
-    _ = unix.Close(wake[1])
-    wakeMu.Unlock()
+    loop.close()
   }()
-  go readRequests(stdin, requests, done, notify)
+  go readRequests(stdin, requests, done, loop.wake)
 
   h := newHelper(fd, stdout)
   fds := []unix.PollFd{
@@ -104,6 +91,30 @@ func run(stdin io.Reader, stdout io.Writer, stderr io.Writer) int {
       return 0
     }
   }
+}
+
+// waker wakes the poll loop through a nonblocking pipe. The reader of stdin can
+// outlive the loop, and the descriptor may belong to another file by then.
+type waker struct {
+  mu     sync.Mutex
+  fd     int
+  closed bool
+}
+
+func (w *waker) wake() {
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  if !w.closed {
+    // A full pipe already holds a wake-up.
+    _, _ = unix.Write(w.fd, []byte{0})
+  }
+}
+
+func (w *waker) close() {
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  w.closed = true
+  _ = unix.Close(w.fd)
 }
 
 // readRequests decodes stdin into requests, waking the loop after each, and

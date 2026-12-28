@@ -132,8 +132,12 @@ func (observation *Command) Result(err error) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This observation does not coordinate Program reuse.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous bounded sink retains only writer identity/counters; compiler ownership is unchanged.
 func Program(event, origin, outcome string, reusedData bool, generation any) {
+  writer.program(event, origin, outcome, reusedData, generation)
+}
+
+func (w *traceWriter) program(event, origin, outcome string, reusedData bool, generation any) {
   defer func() { _ = recover() }()
-  invocation := writer.nextInvocation()
+  invocation := w.nextInvocation()
   if invocation == "" {
     return
   }
@@ -142,7 +146,7 @@ func Program(event, origin, outcome string, reusedData bool, generation any) {
   if err != nil {
     data["cwdError"] = err.Error()
   }
-  writer.writeEvent(event, invocation, os.Getpid(), os.Args, cwd, data)
+  w.writeEvent(event, invocation, os.Getpid(), os.Args, cwd, data)
 }
 
 func (observation *Command) emit(event string, err error, upper time.Time) {

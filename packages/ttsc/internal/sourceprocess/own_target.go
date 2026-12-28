@@ -160,10 +160,7 @@ func publishTarget(dir string, target *suspendedTarget) error {
   if err != nil {
     return err
   }
-  data, err := json.Marshal(startedTarget{Version: 1, Pid: uint32(target.pid), Created: created})
-  if err != nil {
-    return err
-  }
+  data, _ := json.Marshal(startedTarget{Version: 1, Pid: uint32(target.pid), Created: created})
   pending := filepath.Join(dir, "started.pending")
   if err := os.WriteFile(pending, data, 0600); err != nil {
     return err
