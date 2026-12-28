@@ -153,11 +153,19 @@ export namespace AuthoredWatchLoop {
     const failing = new Map<(error: Error) => void, () => boolean>();
     let listings = 0;
     let located = 0;
+    let comparisons = 0;
+    /** The real topology, whose whole comparisons are counted. */
+    class CountedTopology extends WatchTopology {
+      public override compareInputs(): Promise<boolean> {
+        ++comparisons;
+        return super.compareInputs();
+      }
+    }
     const create = (
       options: WatchTopologyWorkerProtocol.Options,
       callbacks: ConstructorParameters<typeof WatchTopology>[1],
     ) =>
-      new WatchTopology(
+      new CountedTopology(
         options,
         rewrites === undefined
           ? callbacks
@@ -309,6 +317,8 @@ export namespace AuthoredWatchLoop {
       /** What each build of the project was told. */
       builds,
       closed,
+      /** How often every input was compared because a watch was missing. */
+      comparisons: () => comparisons,
       config: path.join(root, "tsconfig.json"),
       /** The callbacks of the delegated projects' watch. */
       delegate,
