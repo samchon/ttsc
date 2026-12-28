@@ -12,7 +12,7 @@ import (
 // The order is TAGS_ORDER of prettier-plugin-jsdoc 1.8.0, with its synonyms, by
 // Hossein Mohammadi under the MIT license. That plugin merges a `@description`
 // into the text above the tags, so the tag comes first here.
-// https://github.com/hosseinmd/prettier-plugin-jsdoc/blob/master/src/roles.ts
+// https://github.com/hosseinmd/prettier-plugin-jsdoc/blob/666338444c400a3f88cdbf84bf0b85128017cebe/src/roles.ts
 var jsdocTagRanks = map[string]int{
   "description": -1, "desc": -1,
   "import":         0,

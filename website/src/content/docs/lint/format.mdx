@@ -168,7 +168,7 @@ Both sorters move comments directly above statements and on the same line after 
 | `tagSynonyms` | Adds renames. An entry wins over a built-in one that would undo it. |
 | `sortTags` (default `false`) | Sorts the tags of each comment. |
 
-`sortTags` uses the [tag order](https://github.com/hosseinmd/prettier-plugin-jsdoc/blob/master/src/roles.ts) of prettier-plugin-jsdoc 1.8.0. Tags of the same kind keep their order, and each tag keeps its lines. A later `@typedef`, `@callback` or `@overload` in a comment starts a group that is sorted on its own.
+`sortTags` uses the [tag order](https://github.com/hosseinmd/prettier-plugin-jsdoc/blob/666338444c400a3f88cdbf84bf0b85128017cebe/src/roles.ts) of prettier-plugin-jsdoc 1.8.0. Tags of the same kind keep their order, and each tag keeps its lines. A later `@typedef`, `@callback` or `@overload` in a comment starts a group that is sorted on its own.
 
 These comments keep their order, because moving a tag could change what they say:
 
