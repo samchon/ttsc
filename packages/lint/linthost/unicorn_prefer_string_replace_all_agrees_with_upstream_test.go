@@ -58,6 +58,7 @@ func TestUnicornPreferStringReplaceAllAgreesWithUpstream(t *testing.T) {
 
   assertUnicornRuleRows(t, "main.ts", []unicornRuleRow{
     {rule, "a.replace(/a/, b); a.replaceAll(/a/, b); a.replace('a', b); a.replaceAll('a', b); a.replace(c, b); a.replaceAll(/a/gi, b); a.replaceAll(new RegExp('a', 'g'), b);", nil},
+    {rule, "a.replace(/ag, b);", nil},
     {rule, "a.replace(/a/g); a.replace(/a/g, b, c); a.replace(/a/g, ...b); a.replace(...b, c); new a.replace(/a/g, b); replace(/a/g, b); a.replace?.(/a/g, b); a[replace](/a/g, b); a['replace'](/a/g, b); a.replaced(/a/g, b);", nil},
     {rule, "const c = new RegExp('a', 'g'); a.replace(c, b); const d = /a/gi; a.replace(d, b); const e = d; a.replace(e, b); function f() { a.replace(g, b); } const g = /a/g;", []string{"replace", "replace", "replace", "replace"}},
     {rule, "const c = new RegExp('a', d); a.replace(c, b); let e = /a/g; a.replace(e, b); a.replace(new B('a', 'g'), b); const f = g, g = f; a.replace(f, b); a.replace(new RegExp(), b); a.replace(new RegExp(...b), b); { const RegExp = b; a.replace(new RegExp('a', 'g'), b); }", nil},

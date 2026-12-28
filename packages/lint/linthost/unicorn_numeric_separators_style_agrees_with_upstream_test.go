@@ -13,7 +13,8 @@ import (
 // option nor a fix existed.
 //
 //  1. Rewrite the literals of each kind, with every part of a number.
-//  2. Pass the canonical literals and the legacy octals.
+//  2. Pass the canonical literals, the legacy ones with a leading zero, and
+//     those that the scanner refuses.
 //  3. Set each option, alone and against the one above it.
 //  4. Refuse options of another shape.
 //
@@ -57,7 +58,16 @@ func TestUnicornNumericSeparatorsStyleAgreesWithUpstream(t *testing.T) {
     assertRuleSkipsSourceWithOptions(t, rule, "f("+row.want+");", row.options)
   }
   for _, row := range [][2]string{
-    {"", "0; 1234; 0xe; 0o01; 0b10; 0n; 9807n; 9807.123; .1; 1e10_000; 0777777; 0999999; NaN; '1234567';"},
+    {"", "0; 1234; 0xe; 0o01; 0b10; 0n; 9807n; 9807.123; .1; 1e10_000; 0777777; 0999999; 0999999.5; NaN; '1234567';"},
+    // The scanner keeps these literals and reports an error in each.
+    {"", "f(1e);"},
+    {"", "f(1e+);"},
+    {"", "f(123456e, 0);"},
+    {"", "f(0x);"},
+    {"", "f(0b);"},
+    {"", "f(1__000);"},
+    {"", "f(123456_);"},
+    {"", "f(1e"},
     {`{"number":{"minimumDigits":6}}`, "10000;"},
     {`{"onlyIfContainsSeparator":true}`, "0b10101010; 0o76543210; 0xfedcba97; 12345678.12345678e12345678;"},
     {`{"onlyIfContainsSeparator":true,"binary":{"onlyIfContainsSeparator":false}}`, "0o76543210;"},

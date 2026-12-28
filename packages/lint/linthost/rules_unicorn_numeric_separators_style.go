@@ -8,7 +8,9 @@
 // four, and a hexadecimal one groups of two, the bytes. The digits of an
 // integer and of an exponent group from the right, those of a fraction from the
 // left. Options set each length and each minimum of digits, and leave literals
-// without a separator alone. A legacy octal, `0777`, may hold no separator.
+// without a separator alone. A number that starts with a zero before another
+// digit, as `0777`, may hold no separator. A literal that is no number, as `1e`,
+// has no groups.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/numeric-separators-style.md
 package linthost
 
@@ -82,7 +84,7 @@ func (unicornNumericSeparatorsStyle) Visits() []shimast.Kind {
 }
 func (unicornNumericSeparatorsStyle) Check(ctx *Context, node *shimast.Node) {
   options, err := unicornNumericSeparatorsStyleOptionsCache.getForContext(ctx)
-  if err != nil {
+  if err != nil || touchesSyntaxError(ctx.File, node) {
     return
   }
   start, end := tokenRange(ctx.File, node)
@@ -104,10 +106,8 @@ func (options unicornNumericSeparatorsStyleOptions) write(source string) string 
       groups, prefix = options.octal, digits[:2]
     case 'x', 'X':
       groups, prefix = options.hexadecimal, digits[:2]
-    default:
-      if strings.Trim(source, "0123456789") == "" {
-        return source
-      }
+    case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+      return source
     }
   }
   if groups.onlySeparated && digits == source {

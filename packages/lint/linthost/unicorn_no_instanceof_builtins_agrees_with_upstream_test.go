@@ -81,6 +81,8 @@ func TestUnicornNoInstanceofBuiltinsAgreesWithUpstream(t *testing.T) {
   assertFixSnapshotWithOptions(t, rule, "(a) instanceof (Error);", `{"useErrorIsError":true}`, "Error.isError((a));")
   assertSuggestionSnapshot(t, rule, "a instanceof String;", "Switch to `typeof … === 'string'`.", "typeof a === 'string';")
   assertNoFixSnapshot(t, rule, "a instanceof (/* c */ Array);")
+  // The parser puts an empty name before the operator.
+  assertReportOnlySnapshot(t, rule, "if ( instanceof Array) {}")
 
   for _, options := range []string{
     `[]`, `null`, `{"strategy":"other"}`, `{"strategy":null}`, `{"include":"A"}`, `{"include":[null]}`, `{"exclude":[1]}`,
