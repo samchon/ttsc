@@ -240,6 +240,10 @@ func printAssignedMember(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool
   if node.Kind != shimast.KindPropertyAssignment || ctx.inBody {
     return Doc{}, false, false
   }
+  // `{ .a }` is a property without a name and a colon.
+  if name := node.Name(); name.Pos() == name.End() {
+    return Doc{}, false, false
+  }
   value := withoutParens(ctx.Source, node.Initializer())
   start := shimscanner.SkipTrivia(ctx.Source, node.Initializer().Pos())
   head := ctx.Source[shimscanner.SkipTrivia(ctx.Source, node.Pos()):node.Initializer().Pos()]

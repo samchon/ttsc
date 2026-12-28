@@ -14,7 +14,8 @@ import (
 //  2. Print what holds a comment or an unknown part over several lines, below
 //     every kind that has children, and require that it is reported as uncovered,
 //     also to a caller that stops at the first uncovered part.
-//  3. Take a part away from a parsed node, and require its source text.
+//  3. Take a part away from a parsed node, and require its source text. A
+//     property that has no name yet keeps its text, too.
 //  4. Hand each printer no node, and nodes that stand in no source.
 //
 // @evidence contracts/testing.md#behavioral-verification The whole printed text and the coverage flag are compared, on which the format rule bases its edits.
@@ -60,6 +61,9 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "x = { a: 1 };", kind: object, want: "{ a: 1 }"},
     {source: "x = { m() };", kind: object, want: "{ m() }"},
     {source: "x = { a: /* note */ b };", kind: object},
+    {source: "x = {.a};", kind: object, want: "{ .a }"},
+    {source: "x = { .a };", kind: object, want: "{ .a }"},
+    {source: "x = {\n  .a\n};", kind: object, want: "{\n  .a,\n}"},
     {source: "x = { aa: 1, bb: 2, cc: 3 };", kind: object, width: 20, want: "{\n  aa: 1,\n  bb: 2,\n  cc: 3,\n}"},
     {source: "x = ({ aa: 1, bb: 2, cc: 3 });", kind: paren, width: 20, want: "({\n  aa: 1,\n  bb: 2,\n  cc: 3,\n})"},
 
