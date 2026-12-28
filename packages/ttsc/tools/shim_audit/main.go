@@ -1132,18 +1132,19 @@ func audit(options auditOptions, bridges bridgeLoader, inners innerLoader) error
   if err != nil {
     return err
   }
-  familyExports, authored := r.enumExports()
-  enumExports := familyExports
-  if options.fix {
-    enumExports = authored
-  }
+  public, authored := r.enumExports()
   r.producers = &producers
-  findings, pool := analyze(r, inner, enumExports, familyExports)
+  // Generation closes the families that the authored exports leave open. What
+  // its output already publishes is no gap for the other modes.
+  unclosed, pool := analyze(r, inner, authored, public)
+  findings := slices.DeleteFunc(slices.Clone(unclosed), func(f finding) bool {
+    return f.kind == "ENUM" && public.has(f.pkg, f.symbol)
+  })
   producers = canonicalizeProducerSurface(producers, typeGraph)
 
   switch {
   case options.fix:
-    return runFix(findings, options.shimRoot)
+    return runFix(unclosed, options.shimRoot)
   case options.writeBaseline:
     return runWriteBaseline(findings, options.baseline)
   case options.check:
@@ -1151,6 +1152,7 @@ func audit(options auditOptions, bridges bridgeLoader, inners innerLoader) error
     for _, note := range notes {
       fmt.Fprintln(os.Stderr, "shim_audit:", note)
     }
+    err = errors.Join(err, checkGeneratedEnums(unclosed, r, options.shimRoot))
     if err == nil {
       fmt.Println("shim_audit: OK — exposed enums, reachable symbols, and compiler-object producers are closed")
     }
@@ -1519,7 +1521,9 @@ func collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike 
 }
 
 // analyze runs the upstream closure checks plus the unexported demand-pool scan and
-// returns the deduped findings and pool.
+// returns the deduped findings and pool. familyExports holds every public
+// constant and decides which families are exposed. A member is a gap unless
+// enumExports, which holds all or some of them, has it.
 func analyze(surface shimSurface, inner map[string]*packages.Package, enumExports, familyExports reachable) (findings, unexportedPool []finding) {
   surface.resolveExports(inner)
   r := surface.reachable
@@ -1597,33 +1601,24 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
       // (e.g. SignatureKindCall present, SignatureKindConstruct absent).
       // An enum with zero members exposed is a deliberate type-only
       // aliasing choice — report it, but at INFO.
-      var exposed, missing int
+      exposed := 0
       for _, n := range names {
-        if enumExports.has(suffix, n) {
+        if familyExports.has(suffix, n) {
           exposed++
-        } else {
-          missing++
         }
       }
       kind := "ENUM"
       detail := "member of exposed enum " + tk[1]
-      previouslyExposed := false
-      for _, name := range names {
-        if familyExports.has(suffix, name) {
-          previouslyExposed = true
-          break
-        }
-      }
       // A bridge can expose members without publishing the type itself.
       // Generation must still preserve every sibling of that family.
-      if !r.has(tk[0], tk[1]) && exposed == 0 && !previouslyExposed {
+      if !r.has(tk[0], tk[1]) && exposed == 0 {
         continue
       }
-      if exposed == 0 && !previouslyExposed {
+      if exposed == 0 {
         kind = "ENUM?"
         detail += " (type-only: NO members exposed — likely intentional)"
       } else {
-        detail += fmt.Sprintf(" (PARTIAL: %d/%d members exposed — missing siblings)", exposed, exposed+missing)
+        detail += fmt.Sprintf(" (PARTIAL: %d/%d members exposed — missing siblings)", exposed, len(names))
       }
       for _, n := range names {
         if !enumExports.has(suffix, n) {
@@ -1934,70 +1929,58 @@ func (s shimSurface) packageName(suffix string) string {
   return path.Base(suffix)
 }
 
-// runFix writes shim/<pkg>/enums_gen.go for every package carrying TIER-1 enum
-// gaps, re-exporting each missing member so the family is complete. Const
+// generatedFile is one enum output. A nil source removes the file.
+type generatedFile struct {
+  path    string
+  source  []byte
+  members int
+}
+
+// renderEnums renders shim/<pkg>/enums_gen.go for every package carrying TIER-1
+// enum gaps, re-exporting each missing member so the family is complete. Const
 // re-exports carry no behavior and no ABI risk, so closing the whole family is
 // always safe — and makes a partially re-exported enum family structurally impossible.
+// The findings compare the families with the authored exports alone.
 //
-// A generated member handed over to an authored export no longer belongs in
-// the output. Remove an obsolete file only when all of its members remain
-// authored exports; an upstream removal is not silently accepted here.
-func runFix(findings []finding, shimRoot string) error {
+// A package whose authored exports close every family needs no output. A
+// generated constant that no family asks for would lose its only export, and so
+// would one that upstream removed. Both refuse the rendering.
+func renderEnums(findings []finding, surface shimSurface, shimRoot string) ([]generatedFile, error) {
   var removed []string
+  missing := reachable{}
   for _, f := range findings {
-    if f.kind == "ENUM_REMOVED" {
+    switch f.kind {
+    case "ENUM_REMOVED":
       removed = append(removed, f.pkg+"."+f.symbol)
+    case "ENUM":
+      missing.add(f.pkg, f.symbol)
     }
   }
   if len(removed) != 0 {
     sort.Strings(removed)
-    return fmt.Errorf("refusing enum generation: previous public constants absent from upstream: %s; resolve their migration first", strings.Join(removed, ", "))
-  }
-  byPkg := map[string][]string{}
-  for _, f := range findings {
-    if f.kind == "ENUM" {
-      byPkg[f.pkg] = append(byPkg[f.pkg], f.symbol)
-    }
-  }
-  surface, err := scanShimReachable(shimRoot)
-  if err != nil {
-    return err
+    return nil, fmt.Errorf("refusing enum generation: previous public constants absent from upstream: %s; resolve their migration first", strings.Join(removed, ", "))
   }
   public, authored := surface.enumExports()
-  for dir, suffix := range shimDirs {
-    if len(byPkg[suffix]) != 0 {
-      continue
-    }
-    complete := len(public[suffix]) != 0
-    for member := range public[suffix] {
-      if !authored[suffix][member] {
-        complete = false
-        break
+  var orphans []string
+  for suffix, members := range public {
+    for member := range members {
+      if !authored.has(suffix, member) && !missing.has(suffix, member) {
+        orphans = append(orphans, suffix+"."+member)
       }
     }
-    if !complete {
-      continue
+  }
+  if len(orphans) != 0 {
+    sort.Strings(orphans)
+    return nil, fmt.Errorf("refusing enum generation: %s holds constants of no exposed enum family: %s; declare them in another file of the shim", generatedEnums, strings.Join(orphans, ", "))
+  }
+  var outputs []generatedFile
+  for dir, suffix := range shimDirs {
+    if len(missing[suffix]) == 0 {
+      outputs = append(outputs, generatedFile{path: filepath.Join(shimRoot, dir, generatedEnums)})
     }
-    filename := filepath.Join(shimRoot, dir, generatedEnums)
-    if err := os.Remove(filename); err == nil {
-      fmt.Printf("shim_audit: removed obsolete %s\n", filename)
-    } else if !os.IsNotExist(err) {
-      return err
-    }
   }
-  if len(byPkg) == 0 {
-    fmt.Println("shim_audit: no enum-family gaps remain")
-    return nil
-  }
-  pkgs := make([]string, 0, len(byPkg))
-  for p := range byPkg {
-    pkgs = append(pkgs, p)
-  }
-  sort.Strings(pkgs)
-  for _, pkg := range pkgs {
-    names := byPkg[pkg]
-    sort.Strings(names)
-    dir := filepath.Join(shimRoot, pkg)
+  for _, pkg := range slices.Sorted(maps.Keys(missing)) {
+    names := slices.Sorted(maps.Keys(missing[pkg]))
     pkgName := surface.packageName(pkg)
     alias := "inner" + pkgName
     var b strings.Builder
@@ -2014,18 +1997,67 @@ func runFix(findings []finding, shimRoot string) error {
       fmt.Fprintf(&b, "\t%s = %s.%s\n", n, alias, n)
     }
     b.WriteString(")\n")
-    out := filepath.Join(dir, generatedEnums)
+    out := filepath.Join(shimRoot, filepath.FromSlash(pkg), generatedEnums)
     formatted, err := format.Source([]byte(b.String()))
     if err != nil {
-      return fmt.Errorf("format %s: %w", out, err)
+      return nil, fmt.Errorf("format %s: %w", out, err)
     }
     // Match the repo's gofmt-2spaces convention (see .vscode/gofmt-2spaces.sh)
     // so a later `pnpm format` does not churn these generated files.
     formatted = bytes.ReplaceAll(formatted, []byte("\t"), []byte("  "))
-    if err := os.WriteFile(out, formatted, 0o644); err != nil {
+    outputs = append(outputs, generatedFile{path: out, source: formatted, members: len(names)})
+  }
+  return outputs, nil
+}
+
+// runFix brings the enum output of every shim to its rendering.
+func runFix(findings []finding, shimRoot string) error {
+  surface, err := scanShimReachable(shimRoot)
+  if err != nil {
+    return err
+  }
+  outputs, err := renderEnums(findings, surface, shimRoot)
+  if err != nil {
+    return err
+  }
+  for _, output := range outputs {
+    if output.source == nil {
+      if err := os.Remove(output.path); err == nil {
+        fmt.Printf("shim_audit: removed obsolete %s\n", output.path)
+      } else if !os.IsNotExist(err) {
+        return err
+      }
+      continue
+    }
+    if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
       return err
     }
-    fmt.Printf("shim_audit: wrote %s (%d members)\n", out, len(names))
+    fmt.Printf("shim_audit: wrote %s (%d members)\n", output.path, output.members)
+  }
+  return nil
+}
+
+// checkGeneratedEnums fails when a committed enum output differs from its
+// rendering. The closure alone accepts a hand edit: a member that carries the
+// value of another, a changed comment or a file that nothing needs any more.
+func checkGeneratedEnums(findings []finding, surface shimSurface, shimRoot string) error {
+  outputs, err := renderEnums(findings, surface, shimRoot)
+  if err != nil {
+    return err
+  }
+  var stale []string
+  for _, output := range outputs {
+    current, err := os.ReadFile(output.path)
+    if output.source == nil && errors.Is(err, fs.ErrNotExist) {
+      continue
+    }
+    if output.source == nil || err != nil || !bytes.Equal(current, output.source) {
+      stale = append(stale, output.path)
+    }
+  }
+  if len(stale) != 0 {
+    sort.Strings(stale)
+    return fmt.Errorf("stale generated files (run `pnpm --filter ttsc shim:audit -fix`):\n  %s", strings.Join(stale, "\n  "))
   }
   return nil
 }
