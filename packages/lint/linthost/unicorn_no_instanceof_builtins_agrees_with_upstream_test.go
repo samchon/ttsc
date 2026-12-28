@@ -15,7 +15,8 @@ import (
 //
 //  1. Run every built-in constructor under each strategy.
 //  2. Pass a name of the browser, a member and a name that the file declares.
-//  3. Refuse options of another shape.
+//  3. Report a constructor in parentheses, and one without an operand before it.
+//  4. Refuse options of another shape.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the rule on parsed TypeScript with each strategy, and its findings are compared.
 // @evidence contracts/testing.md#independent-expectations The document and the test file of eslint-plugin-unicorn 64.0.0 decide the names.
@@ -38,6 +39,10 @@ func TestUnicornNoInstanceofBuiltinsAgreesWithUpstream(t *testing.T) {
   }
   for _, source := range []string{"a instanceof HTMLElement;", "a instanceof b.Map;", "class Map {} a instanceof Map;"} {
     assertRuleSkipsSourceWithOptions(t, rule, source, isStrict)
+  }
+  // The parser puts an empty name before the operator of the second one.
+  for _, source := range []string{"b = (0, a) instanceof (Array);", "if ( instanceof Array) {}"} {
+    assertReportOnlySnapshot(t, rule, source)
   }
 
   for _, options := range []string{`[]`, `null`, `{"strategy":"other"}`, `{"strategy":null}`, `{"Strategy":"strict"}`, `{"include":["A"]}`} {

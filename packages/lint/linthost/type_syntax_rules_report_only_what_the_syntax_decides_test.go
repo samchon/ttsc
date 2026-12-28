@@ -135,6 +135,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     // An alias looks for a namespace, which a constant does not hide.
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace C { const A = 1; export import d = A; }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace C { namespace A { export const c = 1; } export import d = A; }", []string{"import { A } from 'a';"}},
+    // An alias of a member hides the import from the types that its scope reads.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; namespace B { import A = c.d; let e: A; }", nil},
     // A decorator and a computed name stand outside what they belong to, and
     // their types are no part of a signature.
     {"typescript/consistent-type-imports", "import { A } from 'a'; @b<A>() class C<A> {}", []string{"import { A } from 'a';"}},

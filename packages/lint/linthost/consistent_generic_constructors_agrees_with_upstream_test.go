@@ -40,6 +40,8 @@ func TestConsistentGenericConstructorsAgreesWithUpstream(t *testing.T) {
       []string{"a: Foo<1> = new Foo();", "[b]: Foo<1> = new Foo();", "accessor c: Foo<1> = new Foo();", "e: Foo<1> = new Foo()"}},
     {"function f({ a }: Foo<1> = new Foo()) {} const b = function ([c]: Foo<1> = new Foo()) {};",
       []string{"{ a }: Foo<1> = new Foo()", "[c]: Foo<1> = new Foo()"}},
+    // The parser had to repair the end of this one.
+    {"const a: Foo<1> = new Foo(", []string{"a: Foo<1> = new Foo("}},
   } {
     _, _, findings := runRuleFindingsSnapshot(t, rule, row.source, nil)
     var got []string

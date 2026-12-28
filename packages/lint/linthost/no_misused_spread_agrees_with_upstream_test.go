@@ -72,6 +72,8 @@ func TestNoMisusedSpreadAgreesWithUpstream(t *testing.T) {
 
     {"class C {} declare const m: Map<string, 1>, o: { a: 1 }; <div {...o} />; <div {...[1]} />; <div {...C} />; <div {...new Date()} />; <div {...m} />;",
       [][2]string{{"{...[1]}", list}, {"{...C}", itsClass}, {"{...new Date()}", instance}, {"{...m}", mapped}}},
+    // The parser had to repair the end of this one.
+    {"declare const c: Map<string, 1>; const o = { ...c", [][2]string{{"...c", mapped}}},
   } {
     _, _, findings := runRuleFindingsSnapshotFile(t, rule, "main.tsx", row.source, nil)
     var got [][2]string
