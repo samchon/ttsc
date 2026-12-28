@@ -1006,6 +1006,9 @@ export namespace SourcePluginWorkspace {
    * Discover the installed native compiler/shim module overlays of a compiler
    * target. Include the ttsc module, its bridges and their public facades.
    *
+   * @param root Folder of the ttsc package.
+   * @throws The error of the filesystem when a folder of these modules cannot
+   *   be listed.
    * @evidence contracts/common.md#principled-implementation Every go.mod below ttsc's own module, shims and bridges enters the selection. A folder that cannot be listed is refused, since its modules would be missing without a word.
    * @evidence contracts/common.md#clear-and-simple-design One recursive walker gathers modules and one sort stabilizes ordering.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No guessed list of shim modules replaces current filesystem discovery.
@@ -1015,14 +1018,14 @@ export namespace SourcePluginWorkspace {
    * @evidence contracts/performance.md#reuse-equivalent-work Each call observes installed layout afresh; contextual module readers separately reuse manifest content observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Directory arrays/path strings live only for this call/result; synchronous fs calls retain no open handle.
    */
-  export function findTtscOverlayDirs(): readonly string[] {
+  export function findTtscOverlayDirs(
+    root: string = ttscRoot,
+  ): readonly string[] {
     const dirs: string[] = [];
-    if (fs.existsSync(path.join(ttscRoot, "go.mod"))) {
-      dirs.push(ttscRoot);
-    }
-    for (const tree of ["shim", "bridge"]) {
-      const root = path.join(ttscRoot, tree);
-      if (fs.existsSync(root)) walkForGoMod(root, dirs);
+    if (fs.existsSync(path.join(root, "go.mod"))) dirs.push(root);
+    for (const name of ["shim", "bridge"]) {
+      const tree = path.join(root, name);
+      if (fs.existsSync(tree)) walkForGoMod(tree, dirs);
     }
     dirs.sort();
     return dirs;
