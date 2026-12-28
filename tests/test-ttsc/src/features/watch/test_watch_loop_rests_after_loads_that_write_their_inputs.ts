@@ -20,7 +20,9 @@ import { AuthoredWatchLoop } from "../../internal/AuthoredWatchLoop";
  *    twice as long. Repeat it.
  * 3. Edit the same file between two builds: one build starts at once.
  *
- * Each kind of file is followed by loads that fail and by loads that succeed.
+ * Each kind of file is followed by loads that fail and by loads that succeed. A
+ * wrong count fails with the time of each change and the start and end of the
+ * build it was compared with, because two clocks decide that comparison.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop runs with the real topology over a real project. The case observes how many builds end and which builds wait.
  * @evidence contracts/testing.md#independent-expectations The authored load writes a new number each time. Every count follows from the builds the steps ask for.
@@ -120,6 +122,11 @@ async function watch(
     loop.deliver(made, "change");
     assert.equal(await loop.settle(), 6);
     assert.equal(waits.length, 1, "the next build waits again");
+  } catch (cause) {
+    throw new Error(
+      `${String(cause)}\nThe changes and the builds they were compared with:\n${loop.told.join("\n")}`,
+      { cause },
+    );
   } finally {
     await loop.stop();
   }

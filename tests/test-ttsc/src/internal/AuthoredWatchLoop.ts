@@ -227,6 +227,31 @@ export namespace AuthoredWatchLoop {
     const shared = new SharedWatchTopologyThread(
       () => thread as unknown as Worker,
     );
+    const told: string[] = [];
+    const connect: typeof shared.connect = (selected) => {
+      const endpoint = shared.connect(selected);
+      // It listens first, so the build is the one the change is compared with.
+      endpoint.on("message", (reply) => {
+        if (!("event" in reply)) return;
+        if (reply.event !== "input" && reply.event !== "rewrite") return;
+        const { change, changedAt, seenAt } = reply;
+        const build = topology["build"];
+        told.push(
+          JSON.stringify({
+            file: change.path,
+            changedAt,
+            seenAt,
+            toldAt: Date.now(),
+            build,
+            afterItsEnd:
+              changedAt === undefined || build?.endedAt === undefined
+                ? undefined
+                : Math.min(changedAt, seenAt ?? changedAt) - build.endedAt,
+          }),
+        );
+      });
+      return endpoint;
+    };
 
     // The builds.
     const builds: ResidentCheckWatchChange[] = [];
@@ -290,7 +315,7 @@ export namespace AuthoredWatchLoop {
         (topology = new AsyncWatchTopology(
           options,
           callbacks,
-          shared.connect,
+          connect,
           later,
         )),
       waited: () => 0,
@@ -378,6 +403,12 @@ export namespace AuthoredWatchLoop {
         await ended;
       },
       thread,
+      /**
+       * Each change the launcher heard of, with the times it decides by and the
+       * build it compares them with. A case that counts builds reports them when
+       * the count is wrong.
+       */
+      told,
     };
   }
 }
