@@ -89,20 +89,18 @@ func (graphRule) Hints(ctx *rule.HintContext) []rule.Hint {
   }
   corpus := cycle.Corpus
   hints := []rule.Hint{}
-  for _, trigger := range evidenceHintTriggers {
-    exclusion := trigger.After == "@evidenceExclude "
-    units := selectedCompletionUnits(
+  for _, position := range evidenceHintPositions {
+    trigger := rule.HintTrigger{Scope: rule.HintScopeJSDoc, After: position.after}
+    if selectsTypeScriptReference(corpus.Config, position.exclusion) {
+      hints = append(hints, typeScriptRouteHint(trigger))
+    }
+    for _, unit := range selectedCompletionUnits(
       corpus.Config,
       corpus.Markdown,
       corpus.Prisma,
       corpus.Swagger,
-      exclusion,
-    )
-    routes := selectsTypeScriptReference(corpus.Config, exclusion)
-    if routes {
-      hints = append(hints, typeScriptRouteHint(trigger))
-    }
-    for _, unit := range units {
+      position.exclusion,
+    ) {
       hints = append(hints, rule.Hint{
         Insert:  unit.Target,
         Detail:  unit.Readable,
@@ -113,15 +111,19 @@ func (graphRule) Hints(ctx *rule.HintContext) []rule.Hint {
   return hints
 }
 
-// evidenceHintTriggers names both tag positions a target can be written in.
+// evidenceHintPositions names both tag positions a target can be written in, and
+// which of them withdraws the target.
 //
-// Each `After` ends where the target begins, which is what makes the text the
+// Each text ends where the target begins, which is what makes the text the
 // author has typed so far the editor's filter. The trailing space also keeps
 // the two apart: `"@evidence "` cannot occur inside `"@evidenceExclude "`,
 // because the character following `@evidence` there is `E`.
-var evidenceHintTriggers = []rule.HintTrigger{
-  {Scope: rule.HintScopeJSDoc, After: "@evidence "},
-  {Scope: rule.HintScopeJSDoc, After: "@evidenceExclude "},
+var evidenceHintPositions = []struct {
+  after     string
+  exclusion bool
+}{
+  {after: "@evidence "},
+  {after: "@evidenceExclude ", exclusion: true},
 }
 
 // typeScriptRouteHint routes the author into TypeScript's own completion.
