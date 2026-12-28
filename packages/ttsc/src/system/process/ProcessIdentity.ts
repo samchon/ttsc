@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 
@@ -208,6 +209,76 @@ export namespace ProcessIdentity {
   }
 
   /**
+   * A process as text that fits a file name: `<pid>-<table>[-<start>]`. A file
+   * or folder that carries it tells its owner without being opened.
+   *
+   * The table is a short hash. A Linux without a readable `/proc` cannot name
+   * its table, and its host name stands in. No table is called `host/…`, so
+   * that never equals a named one.
+   *
+   * @param owner The process, this one by default. All its threads share it.
+   * @evidence contracts/common.md#principled-implementation The text holds every member that `gone` compares later.
+   * @evidence contracts/common.md#clear-and-simple-design One expression owns the layout for the temporary folders of ttsc and the records of its adapters.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing start is left out and never invented, and a missing table does not read as an earlier record.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the layout, its use and what stands in for a table.
+   * @evidence contracts/portability.md#os-neutral-implementation The text uses digits, lowercase letters and hyphens only.
+   * @evidence contracts/performance.md#efficient-algorithms One short hash.
+   * @evidence contracts/performance.md#reuse-equivalent-work The own name never changes while the process runs, so it is kept.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources One short string stays for the process's lifetime.
+   */
+  export function name(owner?: IOwner): string {
+    if (owner === undefined) return (ownName ??= name(of()));
+    const start = owner.start === undefined ? "" : `-${owner.start}`;
+    return `${owner.pid}-${tableDigest(owner)}${start}`;
+  }
+
+  /**
+   * Whether the process of a {@link name} has ended, so what carries the name
+   * may be taken or removed.
+   *
+   * A wrong `true` takes the storage of a live process. A text that is no name
+   * and an inconclusive answer of the system therefore keep the owner. An
+   * earlier version wrote the pid alone, which stands for a process of this
+   * table.
+   *
+   * @param text The recorded name.
+   * @param foreign Decides for a process of another table, which nobody here
+   *   can ask. By default it is never gone.
+   * @param ask What the system says about a process of this table.
+   * @param here The process that asks, this one by default.
+   * @evidence contracts/common.md#principled-implementation The table decides whether the process can be asked. Within it only its proven absence counts.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate serves every owner that reclaims by name. How long a silent process of another table is kept stays with each caller.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No age decides for a process that can be asked, and one of another table is never probed.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the harmful error and what an earlier record means.
+   * @evidence contracts/portability.md#os-neutral-implementation The observation carries the platform differences.
+   * @evidence contracts/performance.md#efficient-algorithms One match, then one probe or one call of `foreign`.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness is a current observation.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function gone(
+    text: string,
+    foreign: () => boolean = () => false,
+    ask: (owner: IOwner) => {
+      result: ReturnType<typeof observe>["result"];
+    } = observe,
+    here: IOwner = of(),
+  ): boolean {
+    const match = NAME.exec(text);
+    if (match === null) return false;
+    const [, pid, table, start] = match;
+    if (table !== undefined && table !== tableDigest(here)) return foreign();
+    const { hostname, scope } = here;
+    return (
+      ask({
+        hostname,
+        pid: Number(pid),
+        ...(table === undefined || scope === undefined ? {} : { scope }),
+        ...(start === undefined ? {} : { start }),
+      }).result === "absent"
+    );
+  }
+
+  /**
    * Name the process table this process sees. On Linux it is one boot's pid
    * namespace; the time namespace belongs to it because start times are read
    * through it. A kernel without time namespaces has one time for all. Without
@@ -259,11 +330,26 @@ export namespace ProcessIdentity {
 /** {@link ProcessIdentity.outlived}'s limit. */
 const REMOTE_HISTORY_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** What {@link ProcessIdentity.name} gives, or an earlier version's pid. */
+const NAME = /^([1-9]\d*)(?:-([0-9a-f]{8})(?:-(\d+))?)?$/;
+
+/** This process's {@link ProcessIdentity.name}. */
+let ownName: string | undefined;
+
 /** This process's table, `""` once it proved unavailable. */
 let ownScope: string | undefined;
 
 /** This process's start, `""` where the system does not tell it. */
 let ownStart: string | undefined;
+
+/** An owner's process table, short enough for a file name. */
+function tableDigest(owner: ProcessIdentity.IOwner): string {
+  return crypto
+    .createHash("sha256")
+    .update(owner.scope ?? `host/${owner.hostname.toLowerCase()}`)
+    .digest("hex")
+    .slice(0, 8);
+}
 
 /** This process's host name and process table. */
 function here(): { hostname: string; scope: string } {

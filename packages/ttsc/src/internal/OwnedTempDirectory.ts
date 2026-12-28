@@ -1,6 +1,4 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { isMainThread } from "node:worker_threads";
 
@@ -13,10 +11,9 @@ import { createCanonicalTempDirectory } from "./createCanonicalTempDirectory";
  *
  * Every owner removes its directory when it is done, but a killed process
  * removes nothing. The name `<prefix>p<pid>-<table>-[<start>-]XXXXXX` holds the
- * owner's {@link ProcessIdentity}, with the process table as a short hash, so a
- * later process can tell which directories nobody owns any more without opening
- * them. A process without a named table keeps the plain prefix, and nobody
- * collects its directories.
+ * owner's `ProcessIdentity.name`, so a later process can tell which directories
+ * nobody owns any more without opening them. A process without a named table
+ * keeps the plain prefix, and nobody collects its directories.
  *
  * A pid of another process table cannot be asked. A Linux machine has a new
  * table after every boot, and so has every container, so what a power loss or a
@@ -54,14 +51,12 @@ export namespace OwnedTempDirectory {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory; its path stays at most a day after its removal, for one shared timer that never keeps the process alive. The path of each collected parent stays for the process's lifetime, and a process allocates below few of them.
    */
   export function create(prefix: string, parent: string): string {
-    const { pid, scope, start } = ProcessIdentity.of();
+    const owned = ProcessIdentity.of().scope !== undefined;
     const directory = createCanonicalTempDirectory(
-      scope === undefined
-        ? prefix
-        : `${prefix}p${pid}-${digest(scope)}-${start === undefined ? "" : `${start}-`}`,
+      owned ? `${prefix}p${ProcessIdentity.name()}-` : prefix,
       parent,
     );
-    if (scope !== undefined) RenewedClaim.add(directory);
+    if (owned) RenewedClaim.add(directory);
     const physicalParent = path.dirname(directory);
     if (isMainThread && !collected.has(physicalParent)) {
       collected.add(physicalParent);
@@ -110,11 +105,11 @@ export namespace OwnedTempDirectory {
    * @param account The account whose directories may go, `undefined` where
    *   accounts have no ids.
    * @evidence contracts/common.md#principled-implementation Within this process table only the certain absence of the owner selects a directory. For another table the unanswered suspicion of a silent owner does (`RenewedClaim.abandoned`).
-   * @evidence contracts/common.md#clear-and-simple-design One pass checks the name, the owner and the directory, cheapest first.
+   * @evidence contracts/common.md#clear-and-simple-design One pass checks the name, the directory and its owner. `ProcessIdentity.gone` reads the owner, and this pass only decides about one of another table.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts For an owner that can be asked, age only delays a removal and never decides one.
    * @evidence contracts/common.md#meaningful-documentation The prose states what stays and why.
    * @evidence contracts/portability.md#os-neutral-implementation A link, a junction and, where accounts have ids, a directory of another account are never entered.
-   * @evidence contracts/performance.md#efficient-algorithms One listing, one name match for each entry, one probe for each name with an owner of this table and one stat for each of another; the removals end at the limit or after a second.
+   * @evidence contracts/performance.md#efficient-algorithms One listing, one name match for each entry and one stat for each name with an owner. Only a directory that is old enough costs a probe of its owner. The removals end at the limit or after a second.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness and the listing are current observations.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The pass keeps no handle and no state.
    */
@@ -123,40 +118,27 @@ export namespace OwnedTempDirectory {
     limit: number = 16,
     account: number | undefined = process.getuid?.(),
   ): void {
-    const { scope } = ProcessIdentity.of();
-    if (scope === undefined) return;
+    if (ProcessIdentity.of().scope === undefined) return;
     let names: string[];
     try {
       names = fs.readdirSync(parent);
     } catch {
       return;
     }
-    const table = digest(scope);
     const deadline = performance.now() + TIME_LIMIT_MS;
     let removed = 0;
     for (const name of names) {
-      const owner = OWNED.exec(name);
-      if (owner === null) continue;
+      const owner = OWNED.exec(name)?.[1];
+      if (owner === undefined) continue;
       const directory = path.join(parent, name);
-      const remote = owner[2] !== table;
-      if (
-        !remote &&
-        ProcessIdentity.observe({
-          hostname: os.hostname(),
-          pid: Number(owner[1]),
-          scope,
-          ...(owner[3] === undefined ? {} : { start: owner[3] }),
-        }).result !== "absent"
-      )
-        continue;
       try {
         const stats = fs.lstatSync(directory);
         if (
           !stats.isDirectory() ||
           Date.now() - stats.mtimeMs < SETTLED_AGE_MS ||
           (account !== undefined && stats.uid !== account) ||
-          // Last, because its first answer marks the directory.
-          (remote && !RenewedClaim.abandoned(directory))
+          // Last, because the first answer of a claim marks the directory.
+          !ProcessIdentity.gone(owner, () => RenewedClaim.abandoned(directory))
         )
           continue;
         fs.rmSync(directory, { force: true, recursive: true });
@@ -170,13 +152,14 @@ export namespace OwnedTempDirectory {
 }
 
 /**
- * The name {@link OwnedTempDirectory.create} gives: pid, table and start. Node
- * ends it with six letters and digits. The Go hosts name their directories
- * alike (`configloaderscratch.CreateOwnedTempDir`), and Go ends them with a
- * number of up to ten digits.
+ * The name {@link OwnedTempDirectory.create} gives, with the owner's
+ * `ProcessIdentity.name` in it. Node ends it with six letters and digits. The
+ * Go hosts name their directories alike
+ * (`configloaderscratch.CreateOwnedTempDir`), and Go ends them with a number of
+ * up to ten digits.
  */
 const OWNED =
-  /^\.?tts[cx]-(?:.*-)?p([1-9]\d*)-([0-9a-f]{8})-(?:(\d+)-)?[0-9A-Za-z]{1,10}$/;
+  /^\.?tts[cx]-(?:.*-)?p([1-9]\d*-[0-9a-f]{8}(?:-\d+)?)-[0-9A-Za-z]{1,10}$/;
 
 /** How long a child of a killed process may still use the directory. */
 const SETTLED_AGE_MS = 10 * 60 * 1000;
@@ -186,8 +169,3 @@ const TIME_LIMIT_MS = 1000;
 
 /** The physical parents this process has collected. */
 const collected = new Set<string>();
-
-/** A process table's name, short enough for a path. */
-function digest(scope: string): string {
-  return crypto.createHash("sha256").update(scope).digest("hex").slice(0, 8);
-}
