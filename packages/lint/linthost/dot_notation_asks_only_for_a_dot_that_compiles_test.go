@@ -38,19 +38,19 @@ class Safe extends Vault {
 interface Loose { [key: string]: string }
 interface Mixed { known: string; [key: string]: string }
 interface Pattern { [key: ` + "`data_${string}`" + `]: string }
-interface Known { free: string }
+interface Known { free: string; line2: string }
 declare const vault: Vault, written: Vault;
 declare const loose: Loose, mixed: Mixed, pattern: Pattern, plain: Known;
 declare const both: Loose | Known, maybe: Loose | undefined, anything: any;
 vault["code"]; vault["door"]; vault["#code"]; vault["open"]; vault["level"];
 written["level"] = 2;
 loose["free"]; mixed["known"]; mixed["other"]; pattern["data_id"]; pattern["id"];
-both["free"]; maybe?.["free"]; anything["free"]; plain["free"]; plain["late"];
+both["free"]; maybe?.["free"]; anything["free"]; plain["free"]; plain["line2"]; plain["late"];
 export {};
 `
   always := []string{
     `this["code"]`, `other["door"]`, `this["door"]`, `vault["open"]`, `vault["level"]`,
-    `mixed["known"]`, `both["free"]`, `anything["free"]`, `plain["free"]`, `script["late"]`,
+    `mixed["known"]`, `both["free"]`, `anything["free"]`, `plain["free"]`, `plain["line2"]`, `script["late"]`,
   }
   fromIndexSignature := []string{`loose["free"]`, `mixed["other"]`, `pattern["data_id"]`, `maybe?.["free"]`}
   for _, row := range []struct {

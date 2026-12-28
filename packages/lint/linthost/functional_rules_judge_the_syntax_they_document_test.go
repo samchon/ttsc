@@ -121,6 +121,17 @@ func TestFunctionalRulesJudgeTheSyntaxTheyDocument(t *testing.T) {
       []string{"interface A { [a: string]: 1; }", "type B = { [a: string]: 1 };", "interface C { readonly [a: string]: D[]; }"}},
     {"type-declaration-immutability", `{"ignoreInterfaces":true}`, "interface A { a: 1; } type B = { a: 1 };", []string{"type B = { a: 1 };"}},
     {"type-declaration-immutability", `{"rules":[{"identifiers":"^I"},{"identifiers":["^X","^T"]}]}`, "type IA = { a: 1 }; type TB = [1]; type C = { a: 1 };", []string{"type IA = { a: 1 };", "type TB = [1];"}},
+
+    {"functional-parameters", `{"ignoreIdentifierPattern":"^arguments$"}`, "function f(...a) { arguments; }", []string{"...a"}},
+    {"functional-parameters", `{"enforceParameterCount":true,"ignoreIdentifierPattern":"^f$"}`, "function f() {} class A { f() {} g() {} }", []string{"g() {}"}},
+    {"functional-parameters", `{"enforceParameterCount":true,"ignoreIdentifierPattern":"^"}`, "function f() {} const g = () => 1;", []string{"() => 1"}},
+    {"immutable-data", `{"ignoreIdentifierPattern":"^draft$"}`, "draft.a++; --draft.a; delete draft.a; draft.a.push(1); a.b++; --a.c; delete a.d; a.e.push(1);", []string{"a.b", "a.c", "a.d", "a.e.push"}},
+    {"immutable-data", `{"ignoreCodePattern":"a[0]"}`, "a[0] = 1; a[1] = 1;", []string{"a[1]"}},
+    {"prefer-readonly-type", `{"ignoreCodePattern":"^.1"}`, "type A = [1]; type B = [2];", []string{"[2]"}},
+    {"prefer-readonly-type", `{"ignoreIdentifierPattern":"^Draft$"}`, "type A = Set<Draft>; type B = Set<C>;", []string{"Set<C>"}},
+    {"prefer-readonly-type", `{"ignoreIdentifierPattern":"^draft"}`, "class A { draftA = 1; b = 2; }", []string{"b = 2;"}},
+    {"prefer-readonly-type", `{"ignoreCollections":true}`, "type A = Map<B, C>; interface D { a: Set<1>; }", []string{"a: Set<1>;"}},
+    {"prefer-readonly-type", `{"allowMutableReturnType":true}`, "type A = new () => B[]; type C = new (a: D[]) => 1;", []string{"D[]"}},
   } {
     var findings []*Finding
     if row.options == "" {

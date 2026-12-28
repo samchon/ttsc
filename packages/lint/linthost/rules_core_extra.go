@@ -25,7 +25,7 @@ func (noAwaitInLoop) Visits() []shimast.Kind {
   }
 }
 func (noAwaitInLoop) Check(ctx *Context, node *shimast.Node) {
-  if node == nil || !isAwaitInLoopCandidate(node) {
+  if !isAwaitInLoopCandidate(node) {
     return
   }
   child := node
@@ -43,13 +43,9 @@ func isAwaitInLoopCandidate(node *shimast.Node) bool {
   case shimast.KindAwaitExpression:
     return true
   case shimast.KindForOfStatement:
-    statement := node.AsForInOrOfStatement()
-    return statement != nil && statement.AwaitModifier != nil
-  case shimast.KindVariableDeclarationList:
-    return isAwaitUsingDeclarationList(node)
-  default:
-    return false
+    return node.AsForInOrOfStatement().AwaitModifier != nil
   }
+  return isAwaitUsingDeclarationList(node)
 }
 
 func isAwaitInLoopBoundary(node *shimast.Node) bool {
@@ -117,9 +113,6 @@ func (noDupeClassMembers) Check(ctx *Context, node *shimast.Node) {
   }
   seen := map[slot]map[string]bool{}
   for _, member := range members {
-    if member == nil {
-      continue
-    }
     // A bodiless method is an overload signature (or an abstract or ambient
     // declaration). Overload sets legitimately repeat one name before their
     // single implementation, so only members with a body take part.
@@ -143,21 +136,9 @@ func (noDupeClassMembers) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// classMembers returns the member list of a class declaration or
-// expression. Returns nil for any other kind so the helper is safe to
-// call from a multi-visit rule.
-func classMembers(node *shimast.Node) []*shimast.Node {
-  switch node.Kind {
-  case shimast.KindClassDeclaration:
-    if decl := node.AsClassDeclaration(); decl != nil && decl.Members != nil {
-      return decl.Members.Nodes
-    }
-  case shimast.KindClassExpression:
-    if expr := node.AsClassExpression(); expr != nil && expr.Members != nil {
-      return expr.Members.Nodes
-    }
-  }
-  return nil
+// classMembers returns the member list of a class declaration or expression.
+func classMembers(class *shimast.Node) []*shimast.Node {
+  return class.ClassLikeData().Members.Nodes
 }
 
 // classMemberSlot extracts the (name, kind) identity for a class
@@ -166,9 +147,6 @@ func classMembers(node *shimast.Node) []*shimast.Node {
 // getter/setter pairs from regular method/property declarations so a
 // getter+setter on the same name does not trip the dupe check.
 func classMemberSlot(member *shimast.Node) (string, string, bool) {
-  if member == nil {
-    return "", "", false
-  }
   switch member.Kind {
   case shimast.KindMethodDeclaration,
     shimast.KindPropertyDeclaration,
@@ -280,9 +258,6 @@ func superclassExpression(class *shimast.Node) *shimast.Node {
 // static block of a nested class have a `this` of their own, too, while the
 // computed name of any member runs in the constructor.
 func walkConstructorBody(body *shimast.Node, visit func(*shimast.Node)) {
-  if body == nil {
-    return
-  }
   var walk func(*shimast.Node)
   walk = func(n *shimast.Node) {
     if n == nil {
@@ -317,9 +292,6 @@ func (preferObjectSpread) Visits() []shimast.Kind {
 }
 func (preferObjectSpread) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Arguments == nil {
-    return
-  }
   obj, method, ok := promisePropertyAccessParts(call.Expression)
   if !ok || method != "assign" {
     return
@@ -360,14 +332,7 @@ func objectLiteralHasAccessor(node *shimast.Node) bool {
 // objectLiteralIsEmpty reports whether node is the literal `{}` (no
 // properties, no shorthand assignments, no spreads).
 func objectLiteralIsEmpty(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindObjectLiteralExpression {
-    return false
-  }
-  lit := node.AsObjectLiteralExpression()
-  if lit == nil || lit.Properties == nil {
-    return true
-  }
-  return len(lit.Properties.Nodes) == 0
+  return node != nil && node.Kind == shimast.KindObjectLiteralExpression && len(node.Properties()) == 0
 }
 
 // getterReturn reports a `get` accessor whose body completes without
@@ -457,11 +422,7 @@ func (noNewSymbol) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression}
 }
 func (noNewSymbol) Check(ctx *Context, node *shimast.Node) {
-  ne := node.AsNewExpression()
-  if ne == nil {
-    return
-  }
-  if callee := stripParens(ne.Expression); identifierText(callee) == "Symbol" && namesGlobal(ctx, callee) {
+  if callee := stripParens(node.Expression()); identifierText(callee) == "Symbol" && namesGlobal(ctx, callee) {
     ctx.Report(node, "`Symbol` cannot be called with `new`.")
   }
 }
@@ -530,34 +491,8 @@ func (noUnsafeOptionalChaining) Check(ctx *Context, node *shimast.Node) {
   }
   var receiver *shimast.Node
   switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return
-    }
-    // If this access is itself optional, the chain continues — safe.
-    if access.QuestionDotToken != nil {
-      return
-    }
-    receiver = access.Expression
-  case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    if access == nil {
-      return
-    }
-    if access.QuestionDotToken != nil {
-      return
-    }
-    receiver = access.Expression
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    if call.QuestionDotToken != nil {
-      return
-    }
-    receiver = call.Expression
+  case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression, shimast.KindCallExpression:
+    receiver = node.Expression()
   default:
     if value := optionalChainForbiddenOperand(node); receiverEndsWithOptionalChain(value) {
       ctx.Report(value, "Unsafe use of an optional chain, which throws when the chain ends in undefined.")
@@ -622,15 +557,8 @@ func receiverEndsWithOptionalChain(node *shimast.Node) bool {
     return false
   }
   switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    return access != nil && node.Flags&shimast.NodeFlagsOptionalChain != 0
-  case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    return access != nil && node.Flags&shimast.NodeFlagsOptionalChain != 0
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    return call != nil && node.Flags&shimast.NodeFlagsOptionalChain != 0
+  case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression, shimast.KindCallExpression:
+    return node.Flags&shimast.NodeFlagsOptionalChain != 0
   case shimast.KindAwaitExpression:
     return receiverEndsWithOptionalChain(node.AsAwaitExpression().Expression)
   case shimast.KindConditionalExpression:
@@ -663,9 +591,6 @@ func (preferObjectHasOwn) Visits() []shimast.Kind {
 }
 func (preferObjectHasOwn) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
-  }
   // Pattern: Object.prototype.hasOwnProperty.call(obj, key), where `Object` and
   // `{}` inherit the same method.
   outer, method, ok := promisePropertyAccessParts(call.Expression)

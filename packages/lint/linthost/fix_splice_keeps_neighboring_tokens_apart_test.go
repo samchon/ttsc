@@ -70,6 +70,9 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
     {cast, "foo\n!!(a || b) ? f() : g()", "", ""},
     {cast, "foo\n!![a].b ? f() : g()", "", ""},
     {cast, "foo;\n!!(a || b) ? f() : g()", "foo;\n(a || b) ? f() : g()", ""},
+    // The operand is missing, so nothing can take the place of the cast.
+    {cast, "if (!! ) {}", "", ""},
+    {cast, "if (Boolean( , )) {}", "", ""},
     {cast, "{ !!(a || b) ? f() : g() }", "{ (a || b) ? f() : g() }", ""},
     {cast, "if (x) !!(a || b) ? f() : g()", "if (x) (a || b) ? f() : g()", ""},
     {cast, "foo\n!!`a`.b ? f() : g()", "", ""},
@@ -109,6 +112,7 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
 
     {solid, "import Solid,{render}from\"solid-js\";\n", "import { render } from \"solid-js/web\";\nimport Solid from\"solid-js\";\n", ""},
     {solid, "import { createEffect, render } from \"solid-js\";\r\n", "import { render } from \"solid-js/web\";\r\nimport { createEffect } from \"solid-js\";\r\n", ""},
+    {solid, "import { render } from \"solid-js\";\r\nimport { hydrate } from \"solid-js/web\";\r\n", "import { hydrate, render } from \"solid-js/web\";\r\n", ""},
     {solid, "import { createEffect, /* why */ render } from \"solid-js\";\n", "", ""},
     {solid, "import { render /* why */, createEffect } from \"solid-js\";\n", "", ""},
     {solid, "import Solid, { /* why */ render } from \"solid-js\";\n", "", ""},

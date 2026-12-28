@@ -155,6 +155,7 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"security/detect-child-process", "import a from 'child_process'; function f(a, exec) { a.exec(x); exec(x); } const { [b]: c } = a; c(x); const [d] = a; d.exec(x); const e = e; e.exec(x); g.exec(x); /a/.exec(x);", nil},
 
     {"security/detect-eval-with-expression", "eval(a); eval('b'); eval(); c.eval(a); eval(`b${1}`); eval(`b${a}`);", []string{"eval(a)", "eval(`b${a}`)"}},
+    {"security/detect-eval-with-expression", "import { sep, posix } from 'path'; import * as path from 'path'; eval(sep); eval(posix.sep); eval(path); eval(path.sep.length); eval([1]); eval(() => 1);", []string{"eval(path)", "eval(path.sep.length)", "eval([1])", "eval(() => 1)"}},
     {"security/detect-new-buffer", "new Buffer(a); new Buffer('b'); new Buffer(); new Other(a); Buffer(a);", []string{"new Buffer(a)"}},
     {"security/detect-non-literal-require", "require(a); require('b'); require(); require('b' + a); require('b' + 'c'); c.require(a);", []string{"require(a)", "require('b' + a)"}},
 

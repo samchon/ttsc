@@ -51,6 +51,18 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"getter-return", "class A { get b() { a: for (;;) { d: for (;;) { if (c) return 1; continue a; } } } }", nil},
     {"getter-return", "class A { get b() { a: { if (c) break a; return 1; } } }", []string{"get b() { a: { if (c) break a; return 1; } }"}},
     {"getter-return", "class A { get b() { a: do { if (c) continue a; return 1; } while (d); } }", []string{"get b() { a: do { if (c) continue a; return 1; } while (d); }"}},
+    {"getter-return", "class A { get b() { a: do { d: { if (c) break d; if (e) continue a; } return 1; } while (true); } }", nil},
+    {"getter-return", "class A { get b() { a: return 1; } get c() { a: d(); } }", []string{"get c() { a: d(); }"}},
+    {"getter-return", "class A { get b() { if (true) { return 1; } } get c() { if ((true)) { d(); } else { return 1; } } }", []string{"get c() { if ((true)) { d(); } else { return 1; } }"}},
+    {"getter-return", "class A { get b() { if (false) { d(); } else { return 1; } } get c() { if (false) { return 1; } } }", []string{"get c() { if (false) { return 1; } }"}},
+    {"getter-return", "class A { get b() { switch (c) { case 1: d(); default: return 1; } } }", nil},
+    {"getter-return", "class A { get b() { switch (c) { case 1: return 1; default: d(); } } }", []string{"get b() { switch (c) { case 1: return 1; default: d(); } }"}},
+
+    {"no-else-return", "function f() { if (a) { if (b) return 1; else return 2; } else { c(); } }", []string{"{ c(); }", "return 2;"}},
+    {"no-else-return", "function f() { if (a) { if (b) { c(); return 1; } else { return 2; } } else { d(); } }", []string{"{ d(); }", "{ return 2; }"}},
+    {"no-else-return", "function f() { if (a) { if (b) { c(); } else { return 2; } } else { d(); } }", nil},
+    {"no-else-return", "function f() { if (a) { if (b) {} else return 2; if (c) return 3; } else { d(); } }", nil},
+
     {"getter-return", "Object.defineProperty(a, 'b', { get() { c(); } }); Object.defineProperty(a, 'b', { get: function () { c(); } }); Reflect['defineProperty'](a, 'b', ({ 'get': () => { c(); } } as D));", []string{"get() { c(); }", "get: function () { c(); }", "'get': () => { c(); }"}},
     {"getter-return", "Object.defineProperties(a, { b: { get() { c(); } } }); Object.create(a, { b: { get() { d(); } } });", []string{"get() { c(); }", "get() { d(); }"}},
     {"getter-return", "Object.defineProperty(a, 'b', { get() { return 1; }, set() {} }); Object.defineProperty(a, 'b', { get: () => c }); Object.defineProperty(a, 'b', { get: c });", nil},

@@ -52,6 +52,8 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"function C() { let n = 1; const x = /a/; useEffect(() => { n; x; }, []); }", `"n", "x"`},
     {"function C(p) { const T = p.t; const div = p.d; return useMemo(() => <T><div /></T>, []); }", `"T"`},
     {"useEffect(() => { a; }, []);", ""},
+    {"function C(p) { const x = f(); useEffect(() => { x; }, []); }", `"x"`},
+    {"function C(p) { useEffect(() => { p; }, p.deps); useEffect(p.run, []); }", ""},
     // An entry covers its own member and what lies below it.
     {"function C(p) { useEffect(() => { p.a; p.b; }, [p.a]); }", `"p.b"`},
     {"function C(p) { useEffect(() => { p.a.b; p?.c!.d; p['e']; p.r.current; }, [p.a, p.c.d, p.e, p.r]); }", ""},
@@ -65,6 +67,9 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"function C(p) { useEffect(() => { const { a, ...c } = p; }, [p.a]); }", `"p"`},
     {"function C(p, i) { useEffect(() => { p[i]; p.a; }, [p[i]]); }", ""},
     {"function C(p, i) { useEffect(() => { p[i]; }, [p.a, i]); }", `"p"`},
+    // A key that only the running code knows stands for every member.
+    {"function C(p, i) { useEffect(() => { p.a; i; }, [f(), f().a, p[i].b]); }", ""},
+    {"function C(p) { useEffect(() => { const {} = p; }, []); }", `"p"`},
     // A read of `current` depends on its object, which may be a ref. An entry
     // that lists it covers that member alone.
     {"function C(p) { useEffect(() => { p.current; p.size; }, [p.current]); }", `"p.size"`},
@@ -115,6 +120,9 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"react/rules-of-hooks", "const useA = ((a) => useB(a)) as UseA; UI.useC = () => useD(0); function f({ useE = () => useF() }) {} UI.c = () => useG();", []string{"useG()"}},
     {"react/rules-of-hooks", "function setup(app) { app.useGlobalPipes(a); React.useState(0); useState(0); }", []string{"React.useState(0)", "useState(0)"}},
 
+    // A function that is no callback and returns an element is a component.
+    {"react/component-hook-factories", "function C() { const row = () => { useA(); return <li />; }; return a.map((b) => { useB(); return <li />; }); }", []string{"() => { useA(); return <li />; }"}},
+
     // A method does not run while the component around it renders.
     {"react/set-state-in-render", "function C() { const [, setA] = useState(0); const o = { reset() { setA(0); } }; setA(1); }", []string{"setA(1)"}},
     {"react/refs", "function C() { const r = useRef(null); useImperativeHandle(ref, () => ({ focus() { r.current.focus(); } })); const o = { get a() { return r.current; } }; r.current; }", []string{"r.current"}},
@@ -130,9 +138,11 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"react/refs", "function C() { const r = useRef(null), s = useRef(null); if (r.current === null) r.current = f(); if (null != s.current) {} else { s.current = 1; } }", nil},
     {"react/refs", "function C() { const r = useRef(null), s = useRef(null); if (r.current == undefined) { r.current = 1; (r.current) = 2; s.current = 3; r.current.x = 4; r.current += 5; } }", []string{"r.current", "s.current", "r.current", "r.current"}},
     {"react/refs", "function C() { const r = useRef(null); if (!r.current) r.current = 1; if (r.current === 0) {} if (r.current === null && a) {} const e = r.current === null; while (r.current === null) {} if (-r.current) r.current = 2; }", []string{"r.current", "r.current", "r.current", "r.current", "r.current", "r.current", "r.current"}},
+    {"react/refs", "function C(a) { const r = useRef(null); if (a) r.current = 1; }", []string{"r.current"}},
+    {"react/immutability", "function C(p) { f().x = 1; this.x = 2; p = 3; }", nil},
     {"react/immutability", "function C(p) { const [{ x }, setX] = useState(f); const s = useState(g); x.y = 1; s.a = 2; p.b++; --p.c; setX.d = 3; }", []string{"x.y = 1", "s.a = 2", "p.b++", "--p.c"}},
     {"react/refs", "function C() { const r = useRef(0); (r as any).current; r!.current = 1; f(() => r.current); q.current; }", []string{"(r as any).current", "r!.current"}},
-    {"react/use-memo", "function C() { useMemo(() => { f({ a() { return 1; } }); }, []); useMemo(() => { return 1; }, []); useMemo(() => 1, []); }", []string{"() => { f({ a() { return 1; } }); }"}},
+    {"react/use-memo", "function C() { useMemo(() => { f({ a() { return 1; } }); }, []); useMemo(() => { return 1; }, []); useMemo(() => 1, []); useMemo(f, []); }", []string{"() => { f({ a() { return 1; } }); }"}},
   } {
     var got []string
     for _, finding := range run(row.rule, row.source) {

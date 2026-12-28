@@ -17,6 +17,7 @@
 package linthost
 
 import (
+  "slices"
   "unicode"
   "unicode/utf8"
 
@@ -44,11 +45,7 @@ func (consistentReturn) Check(ctx *Context, node *shimast.Node) {
   withValue := false
   withoutValue := false
   walkConsistentReturnBody(body, func(ret *shimast.Node) {
-    stmt := ret.AsReturnStatement()
-    if stmt == nil {
-      return
-    }
-    if stmt.Expression != nil {
+    if ret.Expression() != nil {
       withValue = true
     } else {
       withoutValue = true
@@ -80,27 +77,11 @@ func isConstructorFunction(node *shimast.Node) bool {
 // `root` without crossing nested function-like scopes. Nested
 // function-likes report their own returns through their own visit.
 func walkConsistentReturnBody(root *shimast.Node, visit func(*shimast.Node)) {
-  if root == nil {
-    return
-  }
-  var walk func(*shimast.Node)
-  walk = func(n *shimast.Node) {
-    if n == nil {
-      return
+  walkFunctionBody(root, func(node *shimast.Node) {
+    if node.Kind == shimast.KindReturnStatement {
+      visit(node)
     }
-    if n != root && isFunctionLikeKind(n) {
-      return
-    }
-    if n.Kind == shimast.KindReturnStatement {
-      visit(n)
-      return
-    }
-    n.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
-  }
-  walk(root)
+  })
 }
 
 // getterMayReturnUndefined reports whether a getter body has a path that yields
@@ -162,39 +143,24 @@ func getterStatementCompletion(stmt *shimast.Node) getterCompletion {
   case shimast.KindBlock:
     return getterSequenceCompletion(stmt.Statements())
   case shimast.KindLabeledStatement:
-    if label := stmt.AsLabeledStatement(); label != nil {
-      return getterLabeledCompletion(label)
-    }
-    return getterNormal
+    return getterLabeledCompletion(stmt.AsLabeledStatement())
   case shimast.KindIfStatement:
     branch := stmt.AsIfStatement()
-    if branch == nil {
-      return getterNormal
-    }
-    if condition := stripParens(branch.Expression); condition != nil {
-      if condition.Kind == shimast.KindTrueKeyword {
-        return getterStatementCompletion(branch.ThenStatement)
-      }
-      if condition.Kind == shimast.KindFalseKeyword {
-        return getterStatementCompletion(branch.ElseStatement)
-      }
+    switch stripParens(branch.Expression).Kind {
+    case shimast.KindTrueKeyword:
+      return getterStatementCompletion(branch.ThenStatement)
+    case shimast.KindFalseKeyword:
+      return getterStatementCompletion(branch.ElseStatement)
     }
     return getterStatementCompletion(branch.ThenStatement) | getterStatementCompletion(branch.ElseStatement)
   case shimast.KindSwitchStatement:
     return getterSwitchCompletion(stmt)
   case shimast.KindTryStatement:
     block := stmt.AsTryStatement()
-    if block == nil {
-      return getterNormal
-    }
     result := getterStatementCompletion(block.TryBlock)
     if block.CatchClause != nil {
-      clause := block.CatchClause.AsCatchClause()
-      if clause == nil {
-        return getterNormal
-      }
       // Calls and expressions can throw even without an explicit throw node.
-      result = result&^getterThrow | getterStatementCompletion(clause.Block)
+      result = result&^getterThrow | getterStatementCompletion(block.CatchClause.AsCatchClause().Block)
     }
     if block.FinallyBlock != nil && result != 0 {
       final := getterStatementCompletion(block.FinallyBlock)
@@ -271,10 +237,10 @@ func getterLabeledCompletion(labeled *shimast.LabeledStatement) getterCompletion
   return result
 }
 
-// labeledWithin reports whether a statement between node and root, root
-// included, carries the label.
+// labeledWithin reports whether a statement between node and the root around it,
+// root included, carries the label.
 func labeledWithin(node, root *shimast.Node, label string) bool {
-  for ; node != nil; node = node.Parent {
+  for ; ; node = node.Parent {
     if node.Kind == shimast.KindLabeledStatement && identifierText(node.AsLabeledStatement().Label) == label {
       return true
     }
@@ -282,7 +248,6 @@ func labeledWithin(node, root *shimast.Node, label string) bool {
       return false
     }
   }
-  return false
 }
 
 func getterLoopCompletion(body *shimast.Node, endless, executesOnce bool) getterCompletion {
@@ -299,30 +264,12 @@ func getterLoopCompletion(body *shimast.Node, endless, executesOnce bool) getter
 }
 
 func getterSwitchCompletion(stmt *shimast.Node) getterCompletion {
-  sw := stmt.AsSwitchStatement()
-  if sw == nil || sw.CaseBlock == nil {
-    return getterNormal
-  }
-  block := sw.CaseBlock.AsCaseBlock()
-  if block == nil || block.Clauses == nil {
-    return getterNormal
-  }
+  clauses := stmt.AsSwitchStatement().CaseBlock.AsCaseBlock().Clauses.Nodes
   result, suffix := getterCompletion(0), getterNormal
   hasDefault := false
-  for index := len(block.Clauses.Nodes) - 1; index >= 0; index-- {
-    node := block.Clauses.Nodes[index]
-    if node == nil {
-      return getterNormal
-    }
-    clause := node.CaseOrDefaultClauseData()
-    if clause == nil {
-      return getterNormal
-    }
-    hasDefault = hasDefault || node.Kind == shimast.KindDefaultClause
-    own := getterNormal
-    if clause.Statements != nil {
-      own = getterSequenceCompletion(clause.Statements.Nodes)
-    }
+  for _, clause := range slices.Backward(clauses) {
+    hasDefault = hasDefault || clause.Kind == shimast.KindDefaultClause
+    own := getterSequenceCompletion(clause.Statements())
     if own&getterNormal != 0 {
       own = own&^getterNormal | suffix
     }

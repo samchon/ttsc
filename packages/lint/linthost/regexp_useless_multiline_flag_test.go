@@ -31,11 +31,14 @@ func TestRegexpUselessMultilineFlag(t *testing.T) {
     {`/\d+/m`, true, "no anchor at all"},
     {`/[$^]/m`, true, "inside a class, $ and ^ are literal characters"},
     {`/[[a]^]/vm`, true, "and they stay literal inside a v-mode nested class"},
+    {`/a|b/m`, true, "no alternative holds an anchor"},
     {`/a\^b\$c/m`, true, "escaped anchors match the characters themselves"},
 
     // Live `m`: an anchor changes meaning per line.
     {`/^\d+$/m`, false, "both anchors"},
     {`/\d$/m`, false, "a trailing anchor is enough"},
+    {`/^a|b/m`, false, "an anchor in the first alternative is enough"},
+    {`/a|b$/m`, false, "so is one in the last"},
     {`/(?:^a)/m`, false, "an anchor nested in a group counts"},
     {`/(?=^\d)/m`, false, "so does one inside a lookahead"},
     {`/\[^a]/m`, false, "the class never opens: [ is escaped, so ^ asserts"},

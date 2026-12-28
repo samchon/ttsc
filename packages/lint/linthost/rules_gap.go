@@ -28,16 +28,9 @@ func (noEmptyStaticBlock) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindClassStaticBlockDeclaration}
 }
 func (noEmptyStaticBlock) Check(ctx *Context, node *shimast.Node) {
-  block := node.AsClassStaticBlockDeclaration()
-  if block == nil || block.Body == nil {
-    return
-  }
-  body := block.Body.AsBlock()
-  if body == nil || body.Statements != nil && len(body.Statements.Nodes) != 0 {
-    return
-  }
-  if !emptyBracedBodyHasComment(ctx.File, block.Body) {
-    ctx.Report(block.Body, "Unexpected empty static block.")
+  body := node.Body()
+  if len(body.Statements()) == 0 && !emptyBracedBodyHasComment(ctx.File, body) {
+    ctx.Report(body, "Unexpected empty static block.")
   }
 }
 
@@ -95,9 +88,6 @@ func (noUnusedLabels) Name() string           { return "no-unused-labels" }
 func (noUnusedLabels) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindLabeledStatement} }
 func (noUnusedLabels) Check(ctx *Context, node *shimast.Node) {
   stmt := node.AsLabeledStatement()
-  if stmt == nil || stmt.Label == nil {
-    return
-  }
   label := identifierText(stmt.Label)
   if label == "" {
     return
@@ -132,16 +122,9 @@ type noDynamicDelete struct{}
 func (noDynamicDelete) Name() string           { return "typescript/no-dynamic-delete" }
 func (noDynamicDelete) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindDeleteExpression} }
 func (noDynamicDelete) Check(ctx *Context, node *shimast.Node) {
-  del := node.AsDeleteExpression()
-  if del == nil {
-    return
-  }
-  target := stripParens(del.Expression)
-  if target == nil || target.Kind != shimast.KindElementAccessExpression {
-    return
-  }
-  access := target.AsElementAccessExpression()
-  if access == nil || isStaticPropertyKey(access.ArgumentExpression) {
+  target := stripParens(node.Expression())
+  if target.Kind != shimast.KindElementAccessExpression ||
+    isStaticPropertyKey(target.AsElementAccessExpression().ArgumentExpression) {
     return
   }
   ctx.Report(node, "Do not delete dynamically computed property keys.")
@@ -153,9 +136,6 @@ func (noDynamicDelete) Check(ctx *Context, node *shimast.Node) {
 // also negative ones.
 func isStaticPropertyKey(node *shimast.Node) bool {
   node = stripParens(node)
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindStringLiteral,
     shimast.KindNoSubstitutionTemplateLiteral,
@@ -164,8 +144,7 @@ func isStaticPropertyKey(node *shimast.Node) bool {
   case shimast.KindPrefixUnaryExpression:
     prefix := node.AsPrefixUnaryExpression()
     operand := stripParens(prefix.Operand)
-    return prefix.Operator == shimast.KindMinusToken && operand != nil &&
-      operand.Kind == shimast.KindNumericLiteral
+    return prefix.Operator == shimast.KindMinusToken && operand.Kind == shimast.KindNumericLiteral
   }
   return false
 }
@@ -238,10 +217,6 @@ func (noUnnecessaryTypeConstraint) Check(ctx *Context, node *shimast.Node) {
   // Delete the entire ` extends any|unknown` clause by spanning from the
   // end of the parameter's name to the end of the constraint node.
   name := param.Name()
-  if name == nil {
-    ctx.Report(param.Constraint, message)
-    return
-  }
   replacement := ""
   if requiresGenericArrowDisambiguation(ctx, node, param) {
     replacement = ","
@@ -359,10 +334,6 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
     return
   }
   pos, end := tokenRange(ctx.File, typeName)
-  if pos < 0 {
-    ctx.Report(node, message)
-    return
-  }
   ctx.ReportFix(
     node,
     message,
@@ -468,106 +439,23 @@ func typeInfersName(node *shimast.Node, name string) bool {
 //     aliased `{ X as String }`, where the LOCAL name is what binds), or
 //   - an `import X = require(...)` / `import X = A.B` binding.
 func statementsBindName(statements []*shimast.Node, name string) bool {
-  for _, stmt := range statements {
-    if stmt == nil {
-      continue
-    }
-    switch stmt.Kind {
-    case shimast.KindTypeAliasDeclaration:
-      if alias := stmt.AsTypeAliasDeclaration(); alias != nil &&
-        identifierText(alias.Name()) == name {
-        return true
-      }
-    case shimast.KindInterfaceDeclaration:
-      if iface := stmt.AsInterfaceDeclaration(); iface != nil &&
-        identifierText(iface.Name()) == name {
-        return true
-      }
-    case shimast.KindClassDeclaration:
-      if cls := stmt.AsClassDeclaration(); cls != nil &&
-        identifierText(cls.Name()) == name {
-        return true
-      }
-    case shimast.KindEnumDeclaration:
-      if enm := stmt.AsEnumDeclaration(); enm != nil &&
-        identifierText(enm.Name()) == name {
-        return true
-      }
-    case shimast.KindFunctionDeclaration:
-      if fn := stmt.AsFunctionDeclaration(); fn != nil &&
-        identifierText(fn.Name()) == name {
-        return true
-      }
-    case shimast.KindModuleDeclaration:
-      if mod := stmt.AsModuleDeclaration(); mod != nil &&
-        identifierText(mod.Name()) == name {
-        return true
-      }
+  bindsName := func(node *shimast.Node) bool { return identifierText(node) == name }
+  return slices.ContainsFunc(statements, func(statement *shimast.Node) bool {
+    switch statement.Kind {
+    case shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration, shimast.KindClassDeclaration,
+      shimast.KindEnumDeclaration, shimast.KindFunctionDeclaration, shimast.KindModuleDeclaration,
+      shimast.KindImportEqualsDeclaration:
+      return bindsName(statement.Name())
     case shimast.KindVariableStatement:
-      if variableStatementBindsName(stmt, name) {
-        return true
-      }
+      list := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
+      return slices.ContainsFunc(list.Declarations.Nodes, func(declaration *shimast.Node) bool {
+        return slices.ContainsFunc(bindingIdentifierNodes(declaration.Name()), bindsName)
+      })
     case shimast.KindImportDeclaration:
-      if importDeclarationBindsName(stmt, name) {
-        return true
-      }
-    case shimast.KindImportEqualsDeclaration:
-      if imp := stmt.AsImportEqualsDeclaration(); imp != nil &&
-        identifierText(imp.Name()) == name {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-// variableStatementBindsName reports whether a top-level `let`/`const`/`var`
-// statement binds `name` through a (possibly destructured) declaration.
-func variableStatementBindsName(stmt *shimast.Node, name string) bool {
-  vs := stmt.AsVariableStatement()
-  if vs == nil || vs.DeclarationList == nil {
-    return false
-  }
-  list := vs.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return false
-  }
-  for _, declNode := range list.Declarations.Nodes {
-    if declNode == nil {
-      continue
-    }
-    decl := declNode.AsVariableDeclaration()
-    if decl != nil && bindingNameContains(decl.Name(), name) {
-      return true
-    }
-  }
-  return false
-}
-
-// bindingNameContains reports whether a binding name (a plain identifier or
-// an object/array binding pattern) introduces `name`.
-func bindingNameContains(binding *shimast.Node, name string) bool {
-  if binding == nil {
-    return false
-  }
-  if binding.Kind == shimast.KindIdentifier {
-    return identifierText(binding) == name
-  }
-  found := false
-  binding.ForEachChild(func(child *shimast.Node) bool {
-    if child == nil {
-      return false
-    }
-    if child.Kind == shimast.KindBindingElement {
-      if elem := child.AsBindingElement(); elem != nil &&
-        bindingNameContains(elem.Name(), name) {
-        found = true
-        return true
-      }
+      return importDeclarationBindsName(statement, name)
     }
     return false
   })
-  return found
 }
 
 // importDeclarationBindsName reports whether a top-level import statement
@@ -575,43 +463,23 @@ func bindingNameContains(binding *shimast.Node, name string) bool {
 // import, or a named import (using the LOCAL name, so `{ X as String }`
 // binds `String`).
 func importDeclarationBindsName(stmt *shimast.Node, name string) bool {
-  decl := stmt.AsImportDeclaration()
-  if decl == nil || decl.ImportClause == nil {
+  clauseNode := stmt.AsImportDeclaration().ImportClause
+  if clauseNode == nil {
     return false
   }
-  clause := decl.ImportClause.AsImportClause()
-  if clause == nil {
-    return false
-  }
-  if identifierText(clause.Name()) == name {
+  if identifierText(clauseNode.Name()) == name {
     return true
   }
-  bindings := clause.NamedBindings
+  bindings := clauseNode.AsImportClause().NamedBindings
   if bindings == nil {
     return false
   }
-  switch bindings.Kind {
-  case shimast.KindNamespaceImport:
-    if ns := bindings.AsNamespaceImport(); ns != nil &&
-      identifierText(ns.Name()) == name {
-      return true
-    }
-  case shimast.KindNamedImports:
-    named := bindings.AsNamedImports()
-    if named == nil || named.Elements == nil {
-      return false
-    }
-    for _, specNode := range named.Elements.Nodes {
-      if specNode == nil {
-        continue
-      }
-      if spec := specNode.AsImportSpecifier(); spec != nil &&
-        identifierText(spec.Name()) == name {
-        return true
-      }
-    }
+  if bindings.Kind == shimast.KindNamespaceImport {
+    return identifierText(bindings.Name()) == name
   }
-  return false
+  return slices.ContainsFunc(bindings.AsNamedImports().Elements.Nodes, func(specifier *shimast.Node) bool {
+    return identifierText(specifier.Name()) == name
+  })
 }
 
 // wrapperPrimitive maps a boxed object type name (e.g. "String") to its
@@ -693,9 +561,6 @@ func (dotNotation) Visits() []shimast.Kind {
 }
 func (dotNotation) Check(ctx *Context, node *shimast.Node) {
   access := node.AsElementAccessExpression()
-  if access == nil || access.Expression == nil || access.ArgumentExpression == nil {
-    return
-  }
   key := stringLiteralText(access.ArgumentExpression)
   // The types come last, so a file without such a key asks for none.
   if key == "" || !isSimpleIdentifierName(key) || !dotReadsKey(ctx, node, key) {
@@ -725,10 +590,6 @@ func (dotNotation) Check(ctx *Context, node *shimast.Node) {
       isDecimalIntegerLiteralText(nodeText(ctx.File, access.Expression)) {
       replacement = " " + replacement
     }
-  }
-  if replaceFrom < 0 || replaceFrom >= node.End() {
-    ctx.Report(node, message)
-    return
   }
   edit := TextEdit{Pos: replaceFrom, End: node.End(), Text: spliceText(src, replaceFrom, node.End(), replacement)}
   switch {
@@ -761,18 +622,14 @@ func (dotNotation) Check(ctx *Context, node *shimast.Node) {
 }
 
 // dotReadsKey reports whether the compiler accepts key behind a dot where the
-// element access node has it in brackets. Without a checker nothing speaks
-// against it.
+// element access node has it in brackets.
 //
 // Unlike ESLint, which knows no types, and typescript-eslint, whose default
 // options ask for a dot that does not compile, the rule stays silent there.
 func dotReadsKey(ctx *Context, node *shimast.Node, key string) bool {
-  if ctx.Checker == nil {
-    return true
-  }
   access := node.AsElementAccessExpression()
   object := ctx.Checker.GetApparentType(ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(access.Expression)))
-  if object == nil || object.Flags()&shimchecker.TypeFlagsAny != 0 {
+  if object.Flags()&shimchecker.TypeFlagsAny != 0 {
     return true
   }
   // A union has the property when each part has it or an index signature for it.
@@ -805,9 +662,6 @@ func dotReadsKey(ctx *Context, node *shimast.Node, key string) bool {
 // point (`5["x"]` → `5.x` is a SyntaxError), so dot-notation inserts a
 // separating space. Mirrors ESLint astUtils.isDecimalInteger.
 func isDecimalIntegerLiteralText(raw string) bool {
-  if raw == "" {
-    return false
-  }
   for i := 0; i < len(raw); i++ {
     if c := raw[i]; (c < '0' || c > '9') && c != '_' {
       return false
@@ -837,11 +691,9 @@ func isReservedWord(value string) bool {
 
 // isSimpleIdentifierName reports whether value is a valid bare identifier
 // (ASCII letters, digits, underscore, dollar sign; digits not first). Used
-// by dotNotation to decide whether bracket access can become dot access.
+// by dotNotation to decide whether bracket access can become dot access. The
+// caller has no empty key.
 func isSimpleIdentifierName(value string) bool {
-  if value == "" {
-    return false
-  }
   for i, r := range value {
     if r == '_' || r == '$' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
       continue

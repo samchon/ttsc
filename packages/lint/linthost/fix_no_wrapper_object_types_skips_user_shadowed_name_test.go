@@ -85,11 +85,19 @@ func TestFixNoWrapperObjectTypesSkipsUserShadowedName(t *testing.T) {
     "nested condition": func(n string) string {
       return "type A<T> = T extends (T extends [infer Function, infer String] ? 1 : 2) ? " + n + " : 3;"
     },
+    "other imports": func(n string) string {
+      return "import \"./m\"; import a from \"./m\"; import * as b from \"./m\"; import { String as c, Function as d } from \"./m\"; let v: " + n + ";"
+    },
     "other names": func(n string) string { return "type Strings = 1; function f<T>() { let v: " + n + "; }" },
   } {
     t.Run("reported beside "+name, func(t *testing.T) {
       assertFixSnapshot(t, wrapper, source("String"), source("string"))
       assertReportOnlySnapshot(t, function, source("Function"))
     })
+  }
+
+  // Each of the other wrappers has its own primitive.
+  for wrapped, primitive := range map[string]string{"Number": "number", "Boolean": "boolean", "Symbol": "symbol", "BigInt": "bigint"} {
+    assertFixSnapshot(t, wrapper, "let v: "+wrapped+";", "let v: "+primitive+";")
   }
 }

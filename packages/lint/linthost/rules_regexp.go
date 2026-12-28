@@ -64,7 +64,7 @@ func (parts regexpLiteralParts) flagsOffset() int { return len(parts.pattern) + 
 // Its edits are relative to the literal's own text, so a rule never handles
 // file coordinates; `Check` validates and lifts the whole repair in one place.
 type regexpRepair struct {
-  // message replaces regexpRuleMessage when non-empty, for a rule whose
+  // message replaces that of regexpRuleMessages when non-empty, for a rule whose
   // finding can name the exact thing it located.
   message string
   // fix is the one correct rewrite, applied by `ttsc fix`.
@@ -82,7 +82,7 @@ func (r regexpSourceRule) Check(ctx *Context, node *shimast.Node) {
   if !ok || r.check == nil || !r.check(parts) {
     return
   }
-  message := regexpRuleMessage(r.name)
+  message := regexpRuleMessages[r.name]
   if r.repair == nil {
     ctx.Report(node, message)
     return
@@ -116,11 +116,8 @@ func (r regexpSourceRule) Check(ctx *Context, node *shimast.Node) {
 // whether it matches the same strings, so preserving semantics remains each
 // rule's own burden -- this only keeps a syntactically broken edit off disk.
 func (parts regexpLiteralParts) acceptEdits(edits []TextEdit) []TextEdit {
-  rewritten, ok := applyRegexpLiteralEdits(parts.raw, edits)
-  if !ok || rewritten == parts.raw {
-    return nil
-  }
-  if !shimscanner.IsValidRegularExpressionLiteral(rewritten) {
+  rewritten := applyRegexpLiteralEdits(parts.raw, edits)
+  if rewritten == parts.raw || !shimscanner.IsValidRegularExpressionLiteral(rewritten) {
     return nil
   }
   shifted := make([]TextEdit, 0, len(edits))
@@ -134,28 +131,13 @@ func (parts regexpLiteralParts) acceptEdits(edits []TextEdit) []TextEdit {
   return shifted
 }
 
-// applyRegexpLiteralEdits splices literal-relative edits into `raw`. It reports
-// false for an empty, out-of-bounds, or overlapping edit set rather than
-// producing text from a half-applied rewrite.
-func applyRegexpLiteralEdits(raw string, edits []TextEdit) (string, bool) {
-  if len(edits) == 0 {
-    return "", false
+// applyRegexpLiteralEdits splices literal-relative edits into `raw`. A repair
+// writes them from left to right, and no two of them overlap.
+func applyRegexpLiteralEdits(raw string, edits []TextEdit) string {
+  for _, edit := range slices.Backward(edits) {
+    raw = raw[:edit.Pos] + edit.Text + raw[edit.End:]
   }
-  ordered := make([]TextEdit, len(edits))
-  copy(ordered, edits)
-  sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Pos < ordered[j].Pos })
-  boundary := 0
-  for _, edit := range ordered {
-    if edit.Pos < boundary || edit.End < edit.Pos || edit.End > len(raw) {
-      return "", false
-    }
-    boundary = edit.End
-  }
-  out := raw
-  for i := len(ordered) - 1; i >= 0; i-- {
-    out = out[:ordered[i].Pos] + ordered[i].Text + out[ordered[i].End:]
-  }
-  return out, true
+  return raw
 }
 
 type regexpNoUselessEscapeAlias struct{}
@@ -166,9 +148,6 @@ func (regexpNoUselessEscapeAlias) Visits() []shimast.Kind {
 }
 func (regexpNoUselessEscapeAlias) Check(ctx *Context, node *shimast.Node) {
   pos, end := tokenRange(ctx.File, node)
-  if pos < 0 {
-    return
-  }
   reportRegexEscapes(ctx, ctx.File.Text()[pos:end], pos)
 }
 
@@ -215,51 +194,28 @@ func splitRegexpLiteral(ctx *Context, node *shimast.Node) (regexpLiteralParts, b
   }, true
 }
 
-func regexpRuleMessage(name string) string {
-  switch name {
-  case "regexp/no-control-character":
-    return "Unexpected control character in regular expression."
-  case "regexp/no-dupe-characters-character-class":
-    return "Unexpected duplicate character in character class."
-  case "regexp/no-empty-alternative":
-    return "Unexpected empty alternative."
-  case "regexp/no-empty-capturing-group":
-    return "Unexpected empty capturing group."
-  case "regexp/no-empty-character-class":
-    return "Unexpected empty character class."
-  case "regexp/no-empty-group":
-    return "Unexpected empty group."
-  case "regexp/no-empty-lookarounds-assertion":
-    return "Unexpected empty lookaround assertion."
-  case "regexp/no-useless-character-class":
-    return "Unexpected character class with one member."
-  case "regexp/no-useless-flag":
-    return "Unexpected useless regular expression flag."
-  case "regexp/no-useless-quantifier":
-    return "Unexpected useless quantifier."
-  case "regexp/no-useless-two-nums-quantifier":
-    return "Unexpected quantifier with equal minimum and maximum."
-  case "regexp/no-zero-quantifier":
-    return "Unexpected quantifier that repeats zero times."
-  case "regexp/prefer-d":
-    return "Prefer \\d over [0-9]."
-  case "regexp/prefer-plus-quantifier":
-    return "Prefer + over {1,}."
-  case "regexp/prefer-question-quantifier":
-    return "Prefer ? over {0,1}."
-  case "regexp/prefer-star-quantifier":
-    return "Prefer * over {0,}."
-  case "regexp/prefer-w":
-    return "Prefer \\w over [A-Za-z0-9_]."
-  case "regexp/require-unicode-regexp":
-    return "Regular expression should use the u or v flag."
-  case "regexp/require-unicode-sets-regexp":
-    return "Regular expression should use the v flag."
-  case "regexp/sort-flags":
-    return "Regular expression flags should be sorted."
-  default:
-    return "Unexpected regular expression pattern."
-  }
+// regexpRuleMessages holds the message of each regexpSourceRule.
+var regexpRuleMessages = map[string]string{
+  "regexp/no-control-character":               "Unexpected control character in regular expression.",
+  "regexp/no-dupe-characters-character-class": "Unexpected duplicate character in character class.",
+  "regexp/no-empty-alternative":               "Unexpected empty alternative.",
+  "regexp/no-empty-capturing-group":           "Unexpected empty capturing group.",
+  "regexp/no-empty-character-class":           "Unexpected empty character class.",
+  "regexp/no-empty-group":                     "Unexpected empty group.",
+  "regexp/no-empty-lookarounds-assertion":     "Unexpected empty lookaround assertion.",
+  "regexp/no-useless-character-class":         "Unexpected character class with one member.",
+  "regexp/no-useless-flag":                    "Unexpected useless regular expression flag.",
+  "regexp/no-useless-quantifier":              "Unexpected useless quantifier.",
+  "regexp/no-useless-two-nums-quantifier":     "Unexpected quantifier with equal minimum and maximum.",
+  "regexp/no-zero-quantifier":                 "Unexpected quantifier that repeats zero times.",
+  "regexp/prefer-d":                           "Prefer \\d over [0-9].",
+  "regexp/prefer-plus-quantifier":             "Prefer + over {1,}.",
+  "regexp/prefer-question-quantifier":         "Prefer ? over {0,1}.",
+  "regexp/prefer-star-quantifier":             "Prefer * over {0,}.",
+  "regexp/prefer-w":                           "Prefer \\w over [A-Za-z0-9_].",
+  "regexp/require-unicode-regexp":             "Regular expression should use the u or v flag.",
+  "regexp/require-unicode-sets-regexp":        "Regular expression should use the v flag.",
+  "regexp/sort-flags":                         "Regular expression flags should be sorted.",
 }
 
 // regexpHasNode accepts a literal whose syntax tree holds a matching node. The
@@ -496,11 +452,8 @@ func (parts regexpLiteralParts) flagEdit(flags string) TextEdit {
 
 // regexpFlagsWith inserts `flag` at its canonical `dgimsuvy` position without
 // reordering the flags already present, so adding one flag never silently does
-// `regexp/sort-flags`' job on an unsorted literal.
+// `regexp/sort-flags`' job on an unsorted literal. The literal lacks the flag.
 func regexpFlagsWith(flags string, flag byte) string {
-  if strings.IndexByte(flags, flag) >= 0 {
-    return flags
-  }
   order := regexpFlagOrder(flag)
   for i := 0; i < len(flags); i++ {
     if regexpFlagOrder(flags[i]) > order {
@@ -590,9 +543,6 @@ func regexpUselessFlags(parts regexpLiteralParts) string {
 // pattern analysis does not establish equivalence for every object consumer.
 func regexpUselessFlagRepair(parts regexpLiteralParts) regexpRepair {
   useless := regexpUselessFlags(parts)
-  if useless == "" {
-    return regexpRepair{}
-  }
   var edits []TextEdit
   for i := 0; i < len(parts.flags); i++ {
     if strings.IndexByte(useless, parts.flags[i]) < 0 {
@@ -1101,19 +1051,14 @@ func regexpNodeIsCaseVariant(node regexNode, unicodeMode bool) bool {
       return unicodeMode
     }
     return regexpNodeIsCaseVariant(n.Assertion, unicodeMode)
-  case *regexBackreferenceNode:
-    // `i` canonicalizes the backreference comparison itself.
-    return true
-  case *regexUnicodePropertyNode:
-    // Whether `\p{...}` is closed under case folding needs the Unicode property
-    // tables, not the source text: `\p{Lu}` moves under `i`, `\p{Nd}` does not.
-    return true
-  case *regexClassSetNode:
-    // A `v`-mode set-notation class is kept verbatim by the parser, so its
-    // members are not available to judge.
-    return true
   }
-  // An unmodeled node keeps the flag: silence beats a wrong deletion.
+  // The others keep the flag: silence beats a wrong deletion.
+  //
+  //   - `i` canonicalizes the comparison of a backreference itself.
+  //   - Whether `\p{...}` is closed under case folding needs the Unicode property
+  //     tables, not the source text: `\p{Lu}` moves under `i`, `\p{Nd}` does not.
+  //   - The parser keeps a `v`-mode set-notation class verbatim, so its members
+  //     are not available to judge.
   return true
 }
 
@@ -1123,26 +1068,20 @@ func regexpCharIsCaseVariant(char *regexCharNode, unicodeMode bool) bool {
   if !char.codePointIsNaN() {
     return regexpRuneIsCaseVariant(rune(char.CodePoint))
   }
-  switch char.Kind {
-  case "meta":
-    switch char.Value {
-    case "\\w", "\\W":
-      // `\w` is the one character set the flag moves: in Unicode mode
-      // Canonicalize folds U+017F and U+212A onto `s` and `k`, so they join the
-      // word characters (and leave `\W`).
-      return unicodeMode
-    case "\\d", "\\D", "\\s", "\\S", ".", "\\b":
-      return false
-    }
-  case "decimal":
-    // Annex B `\8` and `\9` match the bare digits.
-    return false
-  case "control":
-    // `\cX` is a control code point, but a dangling `\c` matches the two
-    // characters `\` and `c`, and that `c` re-cases.
-    return char.Value == "\\c"
+  switch char.Value {
+  case "\\w", "\\W":
+    // `\w` is the one character set the flag moves: in Unicode mode
+    // Canonicalize folds U+017F and U+212A onto `s` and `k`, so they join the
+    // word characters (and leave `\W`).
+    return unicodeMode
+  case "\\c":
+    // A dangling `\c` matches the two characters `\` and `c`, and that `c`
+    // re-cases.
+    return true
   }
-  return true
+  // The other sets, a control code point `\cX`, and `\8` and `\9`, which match
+  // the bare digits under Annex B, have no case.
+  return false
 }
 
 // regexpClassRangeIsCaseVariant reports whether the `i` flag widens a character
@@ -1150,9 +1089,6 @@ func regexpCharIsCaseVariant(char *regexCharNode, unicodeMode bool) bool {
 // with a case-folded counterpart, because that counterpart may sit outside the
 // range.
 func regexpClassRangeIsCaseVariant(node *regexClassRangeNode, unicodeMode bool) bool {
-  if node.From == nil || node.To == nil {
-    return true
-  }
   if node.From.codePointIsNaN() || node.To.codePointIsNaN() {
     // Annex B reads `[\d-z]` as three independent members while the AST still
     // models it as a range, so judge the two ends on their own.

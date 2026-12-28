@@ -23,6 +23,7 @@ package linthost
 
 import (
   "encoding/json"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -50,9 +51,6 @@ func (noElseReturn) Visits() []shimast.Kind {
 }
 
 func (noElseReturn) Check(ctx *Context, node *shimast.Node) {
-  if node == nil || node.AsIfStatement() == nil {
-    return
-  }
   // Only analyze a chain head: an `if` whose parent is a statement list.
   // A nested `else if` (parent is the outer `if`) is folded into its head's
   // walk, and a bare loop/label body `if` is left alone — both match
@@ -82,9 +80,9 @@ func (noElseReturn) Check(ctx *Context, node *shimast.Node) {
 func noElseReturnCheckWithoutElse(ctx *Context, node *shimast.Node) {
   consequents := make([]*shimast.Node, 0)
   var alternate *shimast.Node
-  for current := node; current != nil && current.Kind == shimast.KindIfStatement; {
+  for current := node; current.Kind == shimast.KindIfStatement; {
     ifStmt := current.AsIfStatement()
-    if ifStmt == nil || ifStmt.ElseStatement == nil {
+    if ifStmt.ElseStatement == nil {
       return
     }
     consequents = append(consequents, ifStmt.ThenStatement)
@@ -104,10 +102,7 @@ func noElseReturnCheckWithoutElse(ctx *Context, node *shimast.Node) {
 // an `else if`) reports when its consequent always returns.
 func noElseReturnCheckWithElse(ctx *Context, node *shimast.Node) {
   ifStmt := node.AsIfStatement()
-  if ifStmt == nil || ifStmt.ElseStatement == nil {
-    return
-  }
-  if noElseReturnAlwaysReturns(ifStmt.ThenStatement) {
+  if ifStmt.ElseStatement != nil && noElseReturnAlwaysReturns(ifStmt.ThenStatement) {
     ctx.Report(ifStmt.ElseStatement, noElseReturnMessage)
   }
 }
@@ -116,20 +111,8 @@ func noElseReturnCheckWithElse(ctx *Context, node *shimast.Node) {
 // when ANY of its statements returns (or is an `if/else` that returns on both
 // paths); a non-block returns when it is itself such a statement.
 func noElseReturnAlwaysReturns(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   if node.Kind == shimast.KindBlock {
-    block := node.AsBlock()
-    if block == nil || block.Statements == nil {
-      return false
-    }
-    for _, stmt := range block.Statements.Nodes {
-      if noElseReturnCheckForReturnOrIf(stmt) {
-        return true
-      }
-    }
-    return false
+    return slices.ContainsFunc(node.Statements(), noElseReturnCheckForReturnOrIf)
   }
   return noElseReturnCheckForReturnOrIf(node)
 }
@@ -142,20 +125,17 @@ func noElseReturnCheckForReturnOrIf(node *shimast.Node) bool {
 // noElseReturnCheckForReturn ports upstream `checkForReturn`: the terminator
 // is a `return`, and only a `return`.
 func noElseReturnCheckForReturn(node *shimast.Node) bool {
-  return node != nil && node.Kind == shimast.KindReturnStatement
+  return node.Kind == shimast.KindReturnStatement
 }
 
 // noElseReturnCheckForIf ports upstream `checkForIf`: an `if` with an `else`
 // whose then AND else branches each naively return (chained early returns).
 func noElseReturnCheckForIf(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindIfStatement {
+  if node.Kind != shimast.KindIfStatement {
     return false
   }
   ifStmt := node.AsIfStatement()
-  if ifStmt == nil || ifStmt.ThenStatement == nil || ifStmt.ElseStatement == nil {
-    return false
-  }
-  return noElseReturnNaiveHasReturn(ifStmt.ElseStatement) &&
+  return ifStmt.ElseStatement != nil && noElseReturnNaiveHasReturn(ifStmt.ElseStatement) &&
     noElseReturnNaiveHasReturn(ifStmt.ThenStatement)
 }
 
@@ -163,16 +143,9 @@ func noElseReturnCheckForIf(node *shimast.Node) bool {
 // when its LAST statement is a `return`; a non-block returns when it is itself
 // a `return`.
 func noElseReturnNaiveHasReturn(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   if node.Kind == shimast.KindBlock {
-    block := node.AsBlock()
-    if block == nil || block.Statements == nil || len(block.Statements.Nodes) == 0 {
-      return false
-    }
-    stmts := block.Statements.Nodes
-    return noElseReturnCheckForReturn(stmts[len(stmts)-1])
+    statements := node.Statements()
+    return len(statements) != 0 && noElseReturnCheckForReturn(statements[len(statements)-1])
   }
   return noElseReturnCheckForReturn(node)
 }
@@ -181,9 +154,6 @@ func noElseReturnNaiveHasReturn(node *shimast.Node) bool {
 // body is a statement list, the TypeScript-AST equivalents of upstream's
 // STATEMENT_LIST_PARENTS (Program, BlockStatement, StaticBlock, SwitchCase).
 func noElseReturnStatementListParent(parent *shimast.Node) bool {
-  if parent == nil {
-    return false
-  }
   switch parent.Kind {
   case shimast.KindSourceFile,
     shimast.KindBlock,

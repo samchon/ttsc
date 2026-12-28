@@ -117,14 +117,10 @@ func (groupedAccessorPairs) Check(ctx *Context, node *shimast.Node) {
 }
 
 // groupedAccessorMembers returns the ordered member list the rule scans for
-// a class body (its members) or an object literal (its properties). Any
-// other node kind yields nil so the multi-visit rule can bail cheaply.
+// a class body (its members) or an object literal (its properties).
 func groupedAccessorMembers(node *shimast.Node) []*shimast.Node {
-  if node != nil && node.Kind == shimast.KindObjectLiteralExpression {
-    if obj := node.AsObjectLiteralExpression(); obj != nil && obj.Properties != nil {
-      return obj.Properties.Nodes
-    }
-    return nil
+  if node.Kind == shimast.KindObjectLiteralExpression {
+    return node.Properties()
   }
   return classMembers(node)
 }
