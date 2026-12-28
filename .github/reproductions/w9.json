@@ -128,5 +128,12 @@
       "tests/test-ttsc/src/features/utility/test_benchmark_verification_starts_each_cell_clean.ts"
     ],
     "failures": ["a cell sees what the one before it left"]
+  },
+  {
+    "issue": 3699,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_folders_resolve_relative_values.ts"
+    ],
+    "failures": ["a relative folder stays unresolved"]
   }
 ]

@@ -147,11 +147,13 @@ Per-project commands, install/prepare overrides, and prerequisites live in `src/
 
 ## Environment overrides
 
+A relative path resolves against the working directory of the command. `pnpm --dir` makes that the package folder.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TTSC_BENCH_WORK` | `benchmarks/performance/.work` | Working directory for this run: clones, report, and checkpoint. `<WORK>` below is its resolved value. Each benchmark package resolves its own root, so this package never writes into a sibling's. |
 | `TTSC_BENCH_TGZ` | `<tmpdir>/ttsc-tgz-<pid>` (`<tmpdir>/ttsc-tgz` with `--no-pack`) | Tarball staging directory. |
-| `TTSC_BENCH_OUT` | `<WORK>/report.md` | Report destination; sibling `.json` is written alongside. |
+| `TTSC_BENCH_OUT` | `<WORK>/report.md` | Markdown report destination. The JSON report is written beside it, with `.json` in place of `.md`. |
 | `TTSC_BENCH_CHECKPOINT` | `<WORK>/benchmark.checkpoint.json` | Intermediate snapshot rewritten after each cell so an interrupted run is resumable. |
 | `TTSC_BENCH_RUNS` | `5` | Measured runs per cell. |
 | `TTSC_BENCH_WARMUP` | `1` | Warmup runs per cell (excluded from reported samples). |

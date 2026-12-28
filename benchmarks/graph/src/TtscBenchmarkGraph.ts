@@ -66,11 +66,19 @@ export namespace TtscBenchmarkGraph {
     ),
   } satisfies Record<ProjectName, ITtscBenchmarkGraphRepository>;
 
-  /** Resolves the graph fixture root outside the measured repository. */
-  export function resolveWorkDir(repositoryRoot: string): string {
-    return (
-      process.env.TTSC_GRAPH_BENCH_WORK ??
-      path.resolve(repositoryRoot, "..", "graph-benchmark-work")
+  /**
+   * Resolves the graph fixture root outside the measured repository.
+   *
+   * Git and the agents use it from other working directories, so a relative
+   * value resolves here, once (#3699). An empty value counts as unset.
+   */
+  export function resolveWorkDir(
+    repositoryRoot: string,
+    environment: NodeJS.ProcessEnv = process.env,
+  ): string {
+    return path.resolve(
+      environment.TTSC_GRAPH_BENCH_WORK ||
+        path.join(repositoryRoot, "..", "graph-benchmark-work"),
     );
   }
 

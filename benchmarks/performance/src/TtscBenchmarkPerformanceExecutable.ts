@@ -35,20 +35,25 @@ export namespace TtscBenchmarkPerformanceExecutable {
     const { cellFilters, flags, projectArgs, positional } =
       TtscBenchmarkPerformanceOption.parse(process.argv.slice(2));
     const repositoryRoot = TtscBenchmarkConstant.REPOSITORY_ROOT;
-    const workRoot =
-      process.env.TTSC_BENCH_WORK ?? TtscBenchmarkConstant.WORK_ROOT;
-    const tarballRoot =
-      process.env.TTSC_BENCH_TGZ ??
+    const workRoot = TtscBenchmarkPerformanceOption.location(
+      "TTSC_BENCH_WORK",
+      TtscBenchmarkConstant.WORK_ROOT,
+    );
+    const tarballRoot = TtscBenchmarkPerformanceOption.location(
+      "TTSC_BENCH_TGZ",
       path.join(
         os.tmpdir(),
         flags.has("--no-pack") ? "ttsc-tgz" : `ttsc-tgz-${process.pid}`,
-      );
+      ),
+    );
     // Anchored to the root this run resolved, not to the package constant.
     // `TTSC_BENCH_WORK` exists so a sweep can put its clones on another volume;
     // leaving the report behind splits one run's state across two roots and
     // lets two runs isolated by that variable overwrite each other's report.
-    const outputMarkdown =
-      process.env.TTSC_BENCH_OUT ?? path.resolve(workRoot, "report.md");
+    const outputMarkdown = TtscBenchmarkPerformanceOption.location(
+      "TTSC_BENCH_OUT",
+      path.join(workRoot, "report.md"),
+    );
     const websiteJson = path.resolve(
       repositoryRoot,
       "website",
@@ -56,10 +61,12 @@ export namespace TtscBenchmarkPerformanceExecutable {
       "benchmark",
       "performance.json",
     );
-    const reportJson = outputMarkdown.replace(/\.md$/, ".json");
-    const checkpointJson =
-      process.env.TTSC_BENCH_CHECKPOINT ??
-      path.resolve(workRoot, "benchmark.checkpoint.json");
+    const reportJson =
+      TtscBenchmarkPerformanceOption.reportJson(outputMarkdown);
+    const checkpointJson = TtscBenchmarkPerformanceOption.location(
+      "TTSC_BENCH_CHECKPOINT",
+      path.join(workRoot, "benchmark.checkpoint.json"),
+    );
     const tsconfigFiles = path.join(executableDirectory, "tsconfig-files.ts");
 
     const runs = TtscBenchmarkPerformanceOption.number("TTSC_BENCH_RUNS", 5);

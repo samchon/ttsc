@@ -129,7 +129,7 @@ A command refuses an option or argument that it does not know, before it does an
 
 ## Environment overrides
 
-Every environment variable this package consults, `PATH` aside, is here.
+Every environment variable this package consults, `PATH` aside, is here. A relative folder resolves against the working directory of the command.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

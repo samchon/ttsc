@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import type { ITtscBenchmarkPerformanceArguments } from "./structures/ITtscBenchmarkPerformanceArguments.ts";
 
 /** Command-line and environment parsing for the performance benchmark. */
@@ -86,6 +88,29 @@ export namespace TtscBenchmarkPerformanceOption {
           : `${name} must be positive`,
       );
     return value;
+  }
+
+  /**
+   * Reads a file or folder from the environment as an absolute path.
+   *
+   * The benchmark uses it from several working directories, so a relative value
+   * resolves here, once (#3699). An empty value counts as unset.
+   *
+   * @param name Environment variable.
+   * @param fallback Path without the variable.
+   * @param environment Variables of this command.
+   */
+  export function location(
+    name: string,
+    fallback: string,
+    environment: NodeJS.ProcessEnv = process.env,
+  ): string {
+    return path.resolve(environment[name] || fallback);
+  }
+
+  /** Names the JSON report beside a Markdown report of any name (#3699). */
+  export function reportJson(outputMarkdown: string): string {
+    return `${outputMarkdown.replace(/\.md$/i, "")}.json`;
   }
 
   function splitProjectList(value: string): string[] {
