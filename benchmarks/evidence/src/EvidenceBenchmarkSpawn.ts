@@ -1,8 +1,11 @@
 import type { ChildProcess } from "node:child_process";
 import { StartedChild } from "ttsc/internal/process";
 
-/** Turns a process start that the system refuses into an ordinary error. */
+/** Starts a process, and waits for its end without waiting for good. */
 export namespace EvidenceBenchmarkSpawn {
+  /** How long a process may take to end once it was told to. */
+  export const GRACE_MS = 5_000;
+
   /**
    * Starts a process and returns it once the system accepted it.
    *
@@ -18,5 +21,23 @@ export namespace EvidenceBenchmarkSpawn {
     const child: StartedChild = StartedChild.start(create);
     if (child.refused) throw (await child.exited).error;
     return child;
+  }
+
+  /** Waits for a promise, and tells whether it settled within the period. */
+  export async function waitFor(
+    promise: Promise<unknown>,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        promise.then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 }

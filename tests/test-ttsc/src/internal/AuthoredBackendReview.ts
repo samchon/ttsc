@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EvidenceBenchmarkReviewLedger } from "../../../../benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts";
+import type { EvidenceBenchmarkReviewProcess } from "../../../../benchmarks/evidence/src/EvidenceBenchmarkReviewProcess.ts";
 import type { ITtscEvidenceBenchmarkGoalRecord } from "../../../../benchmarks/evidence/src/structures/ITtscEvidenceBenchmarkGoalRecord.ts";
 import type { ITtscEvidenceBenchmarkReviewLedger } from "../../../../benchmarks/evidence/src/structures/ITtscEvidenceBenchmarkReviewLedger.ts";
 import type { ITtscEvidenceBenchmarkRunState } from "../../../../benchmarks/evidence/src/structures/ITtscEvidenceBenchmarkRunState.ts";
@@ -50,6 +51,12 @@ export class AuthoredBackendReview {
   /** What the runner does when the ledger asks it to save the run. */
   public onChange?: () => Promise<void>;
 
+  /** What starts and ends the commands. A case that runs one must supply it. */
+  public host?: EvidenceBenchmarkReviewProcess.IHost;
+
+  /** Ends the running command together with the run. */
+  public signal?: AbortSignal;
+
   /** @param name Name of the Goal that sends the requests. */
   public constructor(name: string = "backend-review") {
     this.goal = { index: 0, name } as ITtscEvidenceBenchmarkGoalRecord;
@@ -90,6 +97,8 @@ export class AuthoredBackendReview {
         goal: this.goal,
         call: { tool, arguments: input, callId: "call", turnId: "turn" },
         onChange: () => this.onChange?.() ?? Promise.resolve(),
+        host: this.host,
+        signal: this.signal,
       });
     return { success, texts: contentItems.map(({ text }) => text) };
   }

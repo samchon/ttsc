@@ -468,5 +468,13 @@
       "the sums of the run",
       "docs/a.md"
     ]
+  },
+  {
+    "issue": 3947,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_backend_review_needs_its_final_gates.ts"
+    ],
+    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
+    "failures": ["native: a command that a killed runner left"]
   }
 ]

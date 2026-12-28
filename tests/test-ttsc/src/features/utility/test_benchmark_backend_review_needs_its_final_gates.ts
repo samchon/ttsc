@@ -11,7 +11,8 @@ import { AuthoredBackendReview } from "../../internal/AuthoredBackendReview";
  *
  * After the dry round the runner runs `check-watch` and then `test`, both on
  * the sealed workspace. A generator or gate in the shell of the agent would run
- * beside the runner's own, so it ends the run.
+ * beside the runner's own, so it ends the run. A command that only the saved
+ * state calls running does not run (#3947).
  *
  * 1. Request commands in the phases and states that do not allow them.
  * 2. Complete a dry review with the two gates, and with one of them wrong.
@@ -219,6 +220,7 @@ async function gates(failures: TestFailureLedger): Promise<void> {
     ["the wrong order", [test, watch]],
     ["a failed watch", [{ ...watch, status: "failed" }, test]],
     ["a failed test", [watch, { ...test, status: "failed" }]],
+    ["an interrupted test", [watch, { ...test, status: "interrupted" }]],
     ["a watch before the round", [{ ...watch, startedAt: early }, test]],
     ["a test of another phase", [watch, { ...test, phase: "correction" }]],
     ["a test of other files", [watch, { ...test, manifestSha256: "0" }]],
@@ -229,6 +231,15 @@ async function gates(failures: TestFailureLedger): Promise<void> {
     });
   failures.row("gates: both", () => {
     review.ledger.commands = [watch, test];
+    complete();
+  });
+  failures.row("gates: both after interrupted ones", () => {
+    review.ledger.commands = [
+      { ...watch, status: "interrupted" },
+      watch,
+      { ...test, status: "interrupted" },
+      test,
+    ];
     complete();
   });
   failures.row("gates: a change after both", () => {
@@ -306,13 +317,11 @@ async function nativeCommands(failures: TestFailureLedger): Promise<void> {
     observe(review, { id: "two", command: "git diff" }, active);
     assert.deepEqual([...active], ["two"]);
   });
-  failures.row("native: a command beside the runner's own", () => {
+  // The state is a file, so the command of a killed runner still runs in it.
+  failures.row("native: a command that a killed runner left", () => {
     review.ledger.commands = [ran(review, "lint", { status: "running" })];
     try {
-      assert.throws(() => observe(review, { command: "git status" }), {
-        message:
-          "Codex started native command one while runner-owned backend command 1 remained active.",
-      });
+      assert.deepEqual([...observe(review, { command: "git status" })], ["one"]);
     } finally {
       review.ledger.commands = [];
     }

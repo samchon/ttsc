@@ -1,11 +1,8 @@
-import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { ProcessTree } from "ttsc/internal/process";
 
-import { EvidenceBenchmarkSpawn } from "./EvidenceBenchmarkSpawn";
-import { EvidenceBenchmarkToolchain } from "./EvidenceBenchmarkToolchain";
+import { EvidenceBenchmarkReviewProcess } from "./EvidenceBenchmarkReviewProcess";
 import type { ITtscEvidenceBenchmarkGoalRecord } from "./structures/ITtscEvidenceBenchmarkGoalRecord";
 import type {
   ITtscEvidenceBenchmarkReviewCalibration,
@@ -38,17 +35,13 @@ interface IReviewReplacement {
   newText: string;
 }
 
-interface ICommandResult {
-  exitCode: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: Buffer;
-  stderr: Buffer;
-  timedOut: boolean;
-  outputLimited: boolean;
-  cleanupForced: boolean;
-  watchClean: boolean;
-  watchErrors: boolean;
-}
+/**
+ * The backend commands that this process runs now.
+ *
+ * The saved state cannot tell, because a killed runner leaves a command there
+ * that says it runs (#3947).
+ */
+const ACTIVE: WeakSet<ITtscEvidenceBenchmarkReviewCommand> = new WeakSet();
 
 const CONFIGURATION_PATHS = [
   ".node-version",
@@ -209,6 +202,8 @@ export namespace EvidenceBenchmarkReviewLedger {
     call: IToolCall;
     onChange?: () => Promise<void>;
     signal?: AbortSignal;
+    /** Starts and ends the backend commands; the system by default. */
+    host?: EvidenceBenchmarkReviewProcess.IHost;
   }): Promise<IToolResult> {
     if (
       props.goal.name !== "backend-review" &&
@@ -226,6 +221,17 @@ export namespace EvidenceBenchmarkReviewLedger {
     if (props.call.tool === "review_run_backend_command")
       return runBackendCommand(props);
     return failure(`Unknown review ledger tool: ${props.call.tool}`);
+  }
+
+  /**
+   * Closes the commands that a killed runner left open in the saved state.
+   *
+   * They ended without a witness, so they prove nothing (#3947).
+   */
+  export function resume(state: ITtscEvidenceBenchmarkRunState): void {
+    for (const ledger of state.reviewLedgers ?? [])
+      for (const entry of ledger.commands ?? [])
+        if (entry.status === "running") entry.status = "interrupted";
   }
 
   /** Rejects native shell concurrency and lifecycle commands during review. */
@@ -253,7 +259,7 @@ export namespace EvidenceBenchmarkReviewLedger {
     const runnerCommand: ITtscEvidenceBenchmarkReviewCommand | undefined =
       props.state.reviewLedgers
         ?.find((ledger) => ledger.goalIndex === props.goal.index)
-        ?.commands?.findLast((entry) => entry.status === "running");
+        ?.commands?.findLast((entry) => ACTIVE.has(entry));
     if (runnerCommand !== undefined)
       throw new Error(
         `Codex started native command ${id} while runner-owned backend command ${runnerCommand.index} remained active.`,
@@ -307,13 +313,10 @@ export namespace EvidenceBenchmarkReviewLedger {
       );
     const ledgerCommands: ITtscEvidenceBenchmarkReviewCommand[] =
       ledger?.commands ?? [];
-    const finalCommands: ITtscEvidenceBenchmarkReviewCommand[] =
-      ledgerCommands.filter(
-        (command) =>
-          command.phase === "final" &&
-          command.startedAt >= (round.finishedAt ?? "") &&
-          command.manifestSha256 === round.manifestSha256,
-      );
+    const finalCommands: ITtscEvidenceBenchmarkReviewCommand[] = gatesOf(
+      ledgerCommands,
+      round,
+    ).filter((command) => command.manifestSha256 === round.manifestSha256);
     const watcher: ITtscEvidenceBenchmarkReviewCommand | undefined =
       finalCommands.at(-2);
     const test: ITtscEvidenceBenchmarkReviewCommand | undefined =
@@ -782,6 +785,7 @@ export namespace EvidenceBenchmarkReviewLedger {
     call: IToolCall;
     onChange?: () => Promise<void>;
     signal?: AbortSignal;
+    host?: EvidenceBenchmarkReviewProcess.IHost;
   }): Promise<IToolResult> => {
     const values: Record<string, unknown> | undefined = record(
       props.call.arguments,
@@ -832,16 +836,26 @@ export namespace EvidenceBenchmarkReviewLedger {
       status: "running",
     };
     ledger.commands!.push(entry);
-    await props.onChange?.();
-    const outcome: ICommandResult = await executeBackendCommand(
-      props.cwd,
-      command,
-      (processId) => {
-        entry.processId = processId;
-        return props.onChange?.();
-      },
-      props.signal,
-    );
+    let outcome: EvidenceBenchmarkReviewProcess.IResult;
+    ACTIVE.add(entry);
+    try {
+      await props.onChange?.();
+      outcome = await EvidenceBenchmarkReviewProcess.run({
+        cwd: props.cwd,
+        command,
+        onStarted: (processId) => {
+          entry.processId = processId;
+          return props.onChange?.();
+        },
+        signal: props.signal,
+        host: props.host,
+      });
+    } catch (error) {
+      entry.status = "interrupted";
+      throw error;
+    } finally {
+      ACTIVE.delete(entry);
+    }
     const combined: Buffer = Buffer.concat([
       Buffer.from("stdout\n", "utf8"),
       outcome.stdout,
@@ -853,33 +867,14 @@ export namespace EvidenceBenchmarkReviewLedger {
     entry.signal = outcome.signal;
     entry.outputBytes = combined.length;
     entry.outputSha256 = sha256(combined);
-    entry.outputLimited = outcome.outputLimited;
-    entry.cleanupForced = outcome.cleanupForced;
-    const expectedFailure: boolean = phase === "calibration-fail";
-    const actualSuccess: boolean =
-      command === "check-watch"
-        ? outcome.watchClean &&
-          !outcome.watchErrors &&
-          !outcome.timedOut &&
-          !outcome.outputLimited
-        : outcome.exitCode === 0 && !outcome.timedOut && !outcome.outputLimited;
-    const normalExpectedFailure: boolean =
-      !outcome.timedOut &&
-      !outcome.outputLimited &&
-      outcome.signal === null &&
-      outcome.exitCode !== null &&
-      outcome.exitCode !== 0;
-    const accepted: boolean = expectedFailure
-      ? normalExpectedFailure
-      : actualSuccess;
-    entry.status = outcome.timedOut
-      ? "timed-out"
-      : accepted
-        ? expectedFailure
-          ? "expected-failure"
-          : "succeeded"
-        : "failed";
-    if (phase === "calibration-fail" && calibration !== undefined) {
+    entry.outputLimited = outcome.stopped === "output";
+    entry.cleanupForced = outcome.stopped !== undefined;
+    entry.status = statusOf(command, phase, outcome);
+    const accepted: boolean =
+      entry.status === "succeeded" || entry.status === "expected-failure";
+    if (entry.status === "interrupted") {
+      // The calibration and the round stay as they were for a resumed run.
+    } else if (phase === "calibration-fail" && calibration !== undefined) {
       if (entry.status === "expected-failure") {
         calibration.status = "failure-proven";
         calibration.failureCommandIndex = entry.index;
@@ -924,7 +919,7 @@ export namespace EvidenceBenchmarkReviewLedger {
       `status: ${entry.status}`,
       `exit-code: ${String(entry.exitCode)}`,
       `signal: ${String(entry.signal)}`,
-      `output-limited: ${outcome.outputLimited}`,
+      `output-limited: ${entry.outputLimited}`,
       `output-bytes: ${entry.outputBytes}`,
       `output-sha256: ${entry.outputSha256}`,
       ...(phase === "calibration-fail" && calibration?.status === "invalid"
@@ -942,6 +937,31 @@ export namespace EvidenceBenchmarkReviewLedger {
       success: accepted,
       contentItems: [{ type: "inputText", text: transcript }],
     };
+  };
+
+  /**
+   * What the end of a command proves.
+   *
+   * A test that the runner ended did not fail by itself, whatever exit code the
+   * system gave it (#3946). The watcher is the exception. It is ended when it has
+   * told its result, and one that ends by itself told none.
+   */
+  const statusOf = (
+    command: ReviewCommand,
+    phase: ReviewCommandPhase,
+    outcome: EvidenceBenchmarkReviewProcess.IResult,
+  ): ITtscEvidenceBenchmarkReviewCommand["status"] => {
+    if (outcome.stopped === "aborted") return "interrupted";
+    if (outcome.stopped === "time") return "timed-out";
+    if (command === "check-watch")
+      return outcome.stopped === "watched" && outcome.watch === "clean"
+        ? "succeeded"
+        : "failed";
+    if (outcome.stopped !== undefined || outcome.exitCode === null)
+      return "failed";
+    if (phase === "calibration-fail")
+      return outcome.exitCode === 0 ? "failed" : "expected-failure";
+    return outcome.exitCode === 0 ? "succeeded" : "failed";
   };
 
   const getLedger = (
@@ -1174,6 +1194,18 @@ export namespace EvidenceBenchmarkReviewLedger {
     recordCalibrationRestore(calibration, restored.sha256, owner);
   };
 
+  /** The final gates that ran to their own end after a round. */
+  const gatesOf = (
+    commands: readonly ITtscEvidenceBenchmarkReviewCommand[],
+    round: ITtscEvidenceBenchmarkReviewRound,
+  ): ITtscEvidenceBenchmarkReviewCommand[] =>
+    commands.filter(
+      (entry) =>
+        entry.phase === "final" &&
+        entry.status !== "interrupted" &&
+        entry.startedAt >= (round.finishedAt ?? ""),
+    );
+
   const validateCommandPhase = (props: {
     command: ReviewCommand;
     phase: ReviewCommandPhase;
@@ -1213,12 +1245,10 @@ export namespace EvidenceBenchmarkReviewLedger {
       return "Final gates require a current runner-owned dry round.";
     if (props.round.manifestSha256 !== props.currentManifestSha256)
       return "The workspace changed after the dry round.";
-    const finalCommands: ITtscEvidenceBenchmarkReviewCommand[] =
-      props.commands.filter(
-        (entry) =>
-          entry.phase === "final" &&
-          entry.startedAt >= (props.round?.finishedAt ?? ""),
-      );
+    const finalCommands: ITtscEvidenceBenchmarkReviewCommand[] = gatesOf(
+      props.commands,
+      props.round,
+    );
     if (finalCommands.length === 0 && props.command !== "check-watch")
       return "The first final gate must be command=check-watch.";
     if (
@@ -1341,124 +1371,6 @@ export namespace EvidenceBenchmarkReviewLedger {
       ? undefined
       : "Replacement payload exceeds the 1 MiB limit.";
   };
-
-  const executeBackendCommand = async (
-    cwd: string,
-    command: ReviewCommand,
-    onStarted: (processId: number) => void | Promise<void>,
-    signal?: AbortSignal,
-  ): Promise<ICommandResult> => {
-    const invocation = EvidenceBenchmarkToolchain.pnpmInvocation([
-      "run",
-      commandScript(command),
-    ]);
-    const backend: string = path.join(cwd, "packages", "backend");
-    const timeoutMs: number =
-      command === "build-sdk" ? 10 * 60_000 : 5 * 60_000;
-    const outputLimit: number = 4 * 1024 * 1024;
-    const child = await EvidenceBenchmarkSpawn.start(() =>
-      spawn(invocation.binary, invocation.args, {
-        cwd: backend,
-        env: process.env,
-        detached: process.platform !== "win32",
-        shell: false,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      }),
-    );
-    const processId: number = child.pid!;
-    return new Promise<ICommandResult>((resolve, reject) => {
-      const stdout: Buffer[] = [];
-      const stderr: Buffer[] = [];
-      let outputBytes = 0;
-      let timedOut = false;
-      let outputLimited = false;
-      let cleanupForced = false;
-      let watchClean = false;
-      let watchErrors = false;
-      let watchOutput = "";
-      const stop = (): void => {
-        if (cleanupForced) return;
-        cleanupForced = true;
-        // The agent reads the output of the command, and this line with it.
-        const refusal: Error | undefined = ProcessTree.end(child);
-        if (refusal !== undefined)
-          stderr.push(Buffer.from(`\n${refusal.message}\n`, "utf8"));
-      };
-      signal?.addEventListener("abort", stop, { once: true });
-      if (signal?.aborted === true) stop();
-      const append = (target: Buffer[], chunk: Buffer | string): void => {
-        const value: Buffer = Buffer.isBuffer(chunk)
-          ? chunk
-          : Buffer.from(chunk, "utf8");
-        target.push(value);
-        outputBytes += value.length;
-        if (command === "check-watch") {
-          watchOutput = `${watchOutput}${value.toString("utf8")}`.slice(
-            -65_536,
-          );
-          if (
-            /(?:^|\r?\n)(?:\d{1,2}:\d{2}:\d{2}(?:\s+[AP]M)?\s+-\s+)?Found\s+0\s+errors?\.\s+Watching for file changes\.(?:\r?\n|$)/iu.test(
-              watchOutput,
-            )
-          ) {
-            watchClean = true;
-            stop();
-          } else if (
-            /(?:^|\r?\n)(?:\d{1,2}:\d{2}:\d{2}(?:\s+[AP]M)?\s+-\s+)?Found\s+[1-9][0-9]*\s+errors?\.\s+Watching for file changes\.(?:\r?\n|$)/iu.test(
-              watchOutput,
-            )
-          ) {
-            watchErrors = true;
-            stop();
-          }
-        }
-        if (outputBytes > outputLimit) {
-          outputLimited = true;
-          stop();
-        }
-      };
-      child.stdout.on("data", (chunk: Buffer) => append(stdout, chunk));
-      child.stderr.on("data", (chunk: Buffer) => append(stderr, chunk));
-      child.process!.once("error", reject);
-      void Promise.resolve(onStarted(processId)).catch((error: unknown) => {
-        stop();
-        reject(error);
-      });
-      const timer: NodeJS.Timeout = setTimeout(() => {
-        timedOut = true;
-        stop();
-      }, timeoutMs);
-      child.process!.once("close", (exitCode, exitSignal) => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", stop);
-        resolve({
-          exitCode,
-          signal: exitSignal,
-          stdout: Buffer.concat(stdout),
-          stderr: Buffer.concat(stderr),
-          timedOut,
-          outputLimited,
-          cleanupForced,
-          watchClean,
-          watchErrors,
-        });
-      });
-    });
-  };
-
-  const commandScript = (command: ReviewCommand): string =>
-    command === "build-prisma"
-      ? "build:prisma"
-      : command === "build-main"
-        ? "build:main"
-        : command === "build-sdk"
-          ? "build:sdk"
-          : command === "build-test"
-            ? "build:test"
-            : command === "check-watch"
-              ? "check:watch"
-              : command;
 
   const isReviewCommand = (value: unknown): value is ReviewCommand =>
     value === "build-prisma" ||

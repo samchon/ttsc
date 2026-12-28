@@ -38,8 +38,7 @@ export namespace EvidenceBenchmarkRunner {
   const PROCESS_CLEANUP_ERROR =
     "Codex app-server survived forced process-tree cleanup.";
 
-  /** How long the app-server may take to exit once its input is closed. */
-  const SHUTDOWN_GRACE_MS = 5_000;
+  const { GRACE_MS: SHUTDOWN_GRACE_MS, waitFor } = EvidenceBenchmarkSpawn;
 
   /**
    * How long one review inspection may take.
@@ -100,6 +99,7 @@ export namespace EvidenceBenchmarkRunner {
     const entries: ITtscEvidenceBenchmarkInstructionPlanEntry[] =
       state.instructionPlan;
     InstructionPlan.assertResumable(state, entries);
+    EvidenceBenchmarkReviewLedger.resume(state);
     const undecidedPause = state.supervisionPauses?.at(-1);
     if (
       state.arm === "plain" &&
@@ -1918,22 +1918,5 @@ export namespace EvidenceBenchmarkRunner {
     );
     monitor.once("error", onError);
     monitor.unref();
-  }
-
-  async function waitFor(
-    promise: Promise<void>,
-    timeoutMs: number,
-  ): Promise<boolean> {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      return await Promise.race([
-        promise.then(() => true),
-        new Promise<false>((resolve) => {
-          timer = setTimeout(() => resolve(false), timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
   }
 }
