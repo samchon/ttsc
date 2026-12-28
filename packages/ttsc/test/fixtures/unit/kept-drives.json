@@ -1,5 +1,6 @@
 {
   "answers": {
+    "//server/team/work/a.ts": "\\\\server\\team\\work\\a.ts",
     "C:\\": "C:\\",
     "C:\\links": "C:\\links",
     "C:\\links\\a.ts": "\\\\server\\team\\work\\b.ts",
@@ -143,6 +144,12 @@
       "path": "\\\\server\\team\\work\\a.ts",
       "expected": "\\\\server\\team\\work\\a.ts",
       "asked": ["\\\\server\\team\\work\\a.ts"]
+    },
+    {
+      "name": "the share in slashes",
+      "path": "//server/team/work/a.ts",
+      "expected": "\\\\server\\team\\work\\a.ts",
+      "asked": ["//server/team/work/a.ts"]
     },
     {
       "name": "the extended share",
