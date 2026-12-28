@@ -78,12 +78,20 @@ export class TtscBenchmarkPerformanceVerifier {
       cell.branch,
     );
     process.stdout.write(`\nVERIFY ${cell.id}\n`);
-    const result = this.options.process.run(cell.steps, root);
-    if (!result.ok) {
-      failures.push(`${cell.id} failed (${result.status})`);
-      process.stderr.write(result.log);
-    } else {
-      process.stdout.write(`  ok ${result.ms.toFixed(0)} ms\n`);
+    // A build writes output and the formatter rewrites sources, so each cell
+    // starts and ends with a clean clone as a measured one does (#3700).
+    this.options.worktree.assertClean(root, cell.id, cell.project);
+    this.options.worktree.cleanup(root, cell.project);
+    try {
+      const result = this.options.process.run(cell.steps, root);
+      if (!result.ok) {
+        failures.push(`${cell.id} failed (${result.outcome})`);
+        process.stderr.write(result.log);
+      } else {
+        process.stdout.write(`  ok ${result.ms.toFixed(0)} ms\n`);
+      }
+    } finally {
+      this.options.worktree.cleanup(root, cell.project);
     }
   }
 }

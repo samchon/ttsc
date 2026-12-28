@@ -121,5 +121,12 @@
     ],
     "with": ["tests/test-ttsc/src/internal/createBenchmarkReport.ts"],
     "failures": ["the run forgot the published metadata"]
+  },
+  {
+    "issue": 3700,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_verification_starts_each_cell_clean.ts"
+    ],
+    "failures": ["a cell sees what the one before it left"]
   }
 ]
