@@ -13,25 +13,30 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers";
 
 /**
- * Verifies a watch on a network drive that lost names finds an edit although
- * the system still answers the former size and time (samchon/ttsc#3802).
+ * Verifies a watch on a network drive looks a second time where the system can
+ * still answer the former state (samchon/ttsc#3802).
  *
- * Windows keeps such an answer for ten seconds. The search that follows the
- * loss then sees nothing, and no event would ask again.
+ * Windows keeps such an answer for ten seconds. A first look then sees nothing,
+ * and no event would ask again.
  *
- * 1. Edit a source by name on a local disk and on a network drive: both report it
- *    with the same reads, and nothing waits.
- * 2. Edit a source and a declared input, and lose their names. On the disk both
+ * 1. Open a watch on a local disk and on a network drive. Only the drive is
+ *    searched once more, which reads nothing when nothing moved.
+ * 2. Edit a source by name: both report it with the same reads, and nothing waits.
+ * 3. Edit a source and a declared input, and lose their names. On the disk both
  *    are found at once and nothing waits. On the drive the old answers hide
- *    them and one search waits for eleven seconds.
- * 3. Let the answers expire and the time pass: both edits are reported, only they
- *    are read, and nothing waits any more.
- * 4. Lose names twice in a row: one search waits. Lose them again just as it
- *    begins: another one waits. Close the watch: none does.
+ *    them, and the second search finds them and reads only them.
+ * 4. Lose names twice in a row, and again just as a second search begins: each
+ *    loss is searched twice.
+ * 5. Lose the names of the directory where a missing import would appear. A file
+ *    the first answer hides there is found by the second one.
+ * 6. Name a source, a declared input, a plugin source, a missing import and a new
+ *    source before the answer shows any change. On the drive each is asked
+ *    again by itself and found. A log file and an output are not asked again.
+ * 7. Close the watch while a search waits: none does any more.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded events over real files. The case observes what it reports, looks up, reads and waits for.
- * @evidence contracts/testing.md#independent-expectations The case makes each edit and supplies the old answers, so it knows what each search can see. Microsoft documents the ten seconds.
- * @evidence contracts/testing.md#distinguishing-cases The same steps run on both kinds of place. A search that asks once misses both edits on the drive, one that always asks twice waits on the disk, and one that reads everything reads the unmoved source.
+ * @evidence contracts/testing.md#independent-expectations The case makes each edit and decides when an answer shows it, so it knows what each look can see. Microsoft documents the ten seconds.
+ * @evidence contracts/testing.md#distinguishing-cases The same steps run on both kinds of place. A topology that looks once misses every hidden edit on the drive, one that always looks twice waits on the disk, and one that reads everything reads the unmoved source.
  * @evidence contracts/testing.md#execution-ownership A source unit with its own temporary projects, recorded watchers and supplied lookups. It ends the timer itself and starts no process.
  */
 export async function test_watch_topology_searches_a_network_drive_again(): Promise<void> {
@@ -45,21 +50,30 @@ async function watch(network: boolean) {
   const main = path.join(root, "main.ts");
   const peer = path.join(root, "peer.ts");
   const notes = path.join(root, "notes.txt");
+  const missing = path.join(root, "vendor", "missing.ts");
+  const other = path.join(root, "vendor", "other.ts");
+  const late = path.join(root, "late.ts");
+  const plugin = path.join(root, "tools", "plugin");
+  const go = path.join(plugin, "main.go");
   const tsconfig = path.join(root, "tsconfig.json");
   TestProject.writeFiles(root, {
     "main.ts": "export const a = 1;\n",
     "notes.txt": "one\n",
     "peer.ts": "export {};\n",
+    "tools/plugin/main.go": "package main\n",
     "tsconfig.json": JSON.stringify({
-      compilerOptions: { noEmit: true },
       include: ["*.ts"],
     }),
   });
+  fs.mkdirSync(path.dirname(missing));
   /** What the system goes on answering for a file, by name. */
   const old = new Map<string, fs.BigIntStats | undefined>();
   let looks: string[] = [];
   let reads: string[] = [];
   const changes: string[] = [];
+  /** The files the host is asked about, by name. */
+  const asked: string[] = [];
+  let questions = 0;
   const stat = (file: string): fs.BigIntStats | undefined => {
     const name = path.basename(file);
     looks.push(name);
@@ -67,7 +81,10 @@ async function watch(network: boolean) {
   };
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const backend = {
-    network: () => network,
+    network: () => {
+      ++questions;
+      return network;
+    },
     platform: "linux" as const,
     streams: () => false,
   };
@@ -80,7 +97,10 @@ async function watch(network: boolean) {
       },
       onInputChange: ({ kind, path: file }) =>
         changes.push(`${kind} ${file && path.basename(file)}`),
-      onMembershipCandidates: async () => "same",
+      onMembershipCandidates: async (files) => {
+        asked.push(...files.map((file) => path.basename(file)));
+        return "same";
+      },
       onTopologyChange: () => undefined,
     },
     recorder.openDirectoryWatch,
@@ -102,7 +122,13 @@ async function watch(network: boolean) {
       statAsync: async (file) => stat(file),
     },
     async () => members,
-    async () => ({ files: [], places: [] }),
+    async () => ({
+      files: [],
+      places: [
+        { kind: "file", path: missing },
+        { kind: "file", path: other },
+      ],
+    }),
     backend,
   );
   /** What happened since the last call, once the topology is idle. */
@@ -118,6 +144,19 @@ async function watch(network: boolean) {
     seen.looks.sort();
     return seen;
   };
+  /** Let the ten seconds pass until nothing waits, and settle after each. */
+  const pass = async () => {
+    const seen = { changes: [] as string[], periods: [] as number[] };
+    const reads: string[] = [];
+    for (;;) {
+      const periods = expireAllTimers();
+      if (periods.length === 0) return { ...seen, reads };
+      seen.periods.push(...periods);
+      const { changes, reads: read } = await settled();
+      seen.changes.push(...changes);
+      reads.push(...read);
+    }
+  };
   /** Every open watch tells that something changed, and not what. */
   const lose = (): void => {
     for (const watcher of [...recorder.watchers])
@@ -132,17 +171,29 @@ async function watch(network: boolean) {
   try {
     topology.refresh(false, members, undefined, Number.MAX_SAFE_INTEGER);
     topology.setProjectInputs({ files: [notes], globs: [], root });
+    topology.followUnresolvedImports("./vendor/missing");
+    topology.setExtraInputs([plugin]);
     await settled();
-    assert.deepEqual(expireAllTimers(), [], "a watch that lost nothing waits");
 
     // 1.
+    const opened = await pass();
+    assert.equal(
+      opened.periods.length !== 0,
+      network,
+      "a watch that opened is looked at again where, and only where, an answer can be old",
+    );
+    assert.ok(opened.periods.every((period) => period === 11_000));
+    assert.deepEqual([opened.changes, opened.reads], [[], []]);
+    questions = 0;
+
+    // 2.
     fs.writeFileSync(main, "export const a = 22;\n");
     deliverWatchEvent(recorder.watchers, main, "change");
     const named = await settled();
     assert.deepEqual(named.changes, ["compiler main.ts"]);
     assert.deepEqual(expireAllTimers(), [], "an edit told by name waits");
 
-    // 2.
+    // 3.
     if (network)
       for (const file of [main, notes])
         old.set(path.basename(file), WatchFileSnapshot.stat(file));
@@ -151,7 +202,6 @@ async function watch(network: boolean) {
     lose();
     assert.deepEqual(await settled(), network ? nothing : found);
 
-    // 3.
     old.clear();
     assert.deepEqual(
       expireAllTimers(),
@@ -166,16 +216,64 @@ async function watch(network: boolean) {
       lose();
       assert.deepEqual(await settled(), nothing);
     }
-    if (network) {
-      // Names are lost in the very turn of the second search.
-      assert.deepEqual(expireAllTimers(), [11_000]);
-      lose();
-      assert.deepEqual(await settled(), nothing);
-      assert.deepEqual(expireAllTimers(), [11_000]);
-      assert.deepEqual(await settled(), nothing);
-      lose();
-      await settled();
+    // Names are lost in the very turn of the second search.
+    assert.equal(expireAllTimers().length !== 0, network);
+    lose();
+    await settled();
+    const twice = await pass();
+    assert.equal(twice.periods.length !== 0, network);
+    assert.deepEqual([twice.changes, twice.reads], [[], []]);
+
+    // 5.
+    const places = recorder.watchers.filter(
+      ({ active, location }) => active && location === path.dirname(missing),
+    );
+    assert.equal(places.length, 1, "the place has no watch of its own");
+    places[0]!.listener("rename", null);
+    assert.deepEqual((await settled()).changes, []);
+    // Nothing tells of it, as where the first answer was old.
+    if (network) fs.writeFileSync(missing, "export {};\n");
+    assert.deepEqual(expireAllTimers(), network ? [11_000] : []);
+    assert.deepEqual(
+      (await settled()).changes,
+      network ? ["compiler missing.ts"] : [],
+    );
+
+    // 6.
+    for (const [file, event, change] of [
+      [main, "change", "compiler main.ts"],
+      [notes, "change", "project notes.txt"],
+      [go, "change", "plugin plugin"],
+      [other, "rename", "compiler other.ts"],
+      [late, "rename", undefined],
+    ] as const) {
+      const name = path.basename(file);
+      deliverWatchEvent(recorder.watchers, file, event);
+      assert.deepEqual((await settled()).changes, [], name);
+      asked.length = 0;
+      if (network) fs.writeFileSync(file, `// ${name} was written before\n`);
+      const again = await pass();
+      assert.deepEqual(
+        [again.changes, asked.splice(0), again.periods],
+        network
+          ? [
+              change === undefined ? [] : [change],
+              change === undefined ? [name] : [],
+              [11_000],
+            ]
+          : [[], [], []],
+        name,
+      );
     }
+    for (const name of ["build.log", "main.js"])
+      deliverWatchEvent(recorder.watchers, path.join(root, name), "rename");
+    await settled();
+    assert.deepEqual(expireAllTimers(), [], "a name nothing reads waits");
+    assert.equal(questions, 0, "an event asks where its watch lies");
+
+    // 7.
+    lose();
+    await settled();
     return { named };
   } finally {
     topology.close();

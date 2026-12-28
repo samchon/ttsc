@@ -56,7 +56,7 @@
       "tests/test-ttsc/src/features/watch/test_watch_topology_searches_a_network_drive_again.ts"
     ],
     "failures": [
-      "a loss of names asks again where, and only where, an answer can be old"
+      "a watch that opened is looked at again where, and only where, an answer can be old"
     ]
   },
   {

@@ -75,6 +75,8 @@ export class UnresolvedImportWatch {
         return true;
       },
       onError: topology.onError,
+      lookAgain: topology.lookAgain,
+      network: topology.network,
       onMoved: (moved, renew) => {
         this.named = undefined;
         const told: Place[] = [];
@@ -151,7 +153,7 @@ export class UnresolvedImportWatch {
    * @evidence contracts/performance.md#reuse-equivalent-work Every event shares one index until the places are replaced.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One index belongs to the present places, and close drops it.
    */
-  public hear(location?: string): boolean {
+  public hear(location?: string, network?: boolean): boolean {
     if (this.places.places.length === 0) return false;
     if (location === undefined) {
       if (
@@ -169,7 +171,7 @@ export class UnresolvedImportWatch {
     const key = PlaceWatch.candidateKey(resolved);
     const { above, ends } = this.namedPlaces();
     if (!ends.has(key) && !above.has(key)) return false;
-    this.places.hear(resolved);
+    this.places.hear(resolved, network);
     return ends.get(resolved) === true && !this.topology.holds(resolved);
   }
 
@@ -464,5 +466,8 @@ type Owner = {
   ) => void;
   /** The compiler or a watch failed. */
   onError: (error: unknown) => void;
+  /** What `PlaceWatch` needs where an answer of the system can be old. */
+  lookAgain?: (directory: string, look: () => void) => void;
+  network?: (directory: string) => boolean;
   openDirectoryWatch: typeof watchDirectory;
 };

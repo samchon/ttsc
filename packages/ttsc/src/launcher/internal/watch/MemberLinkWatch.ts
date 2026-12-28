@@ -111,6 +111,8 @@ export class MemberLinkWatch {
         return stateOf(place, realpath) !== place.target;
       },
       onError: topology.onError,
+      lookAgain: topology.lookAgain,
+      network: topology.network,
       onMoved: (moved) => {
         const led: Link[] = [];
         const next: Link[] = [];
@@ -397,6 +399,7 @@ export class MemberLinkWatch {
    * Take an event of a directory the topology hears itself.
    *
    * @param location The entry it names, or none when the names were lost.
+   * @param network Whether the entry lies on a network drive (`PlaceWatch`).
    * @returns Whether the entry is one of the links; where it leads is then
    *   compared once the present batch of events is decided. What a nearer
    *   package or `node_modules` holds is left to the topology.
@@ -409,9 +412,9 @@ export class MemberLinkWatch {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A link is asked about its present target.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
-  public hear(location?: string): boolean {
+  public hear(location?: string, network?: boolean): boolean {
     return (
-      this.places.hear(location) &&
+      this.places.hear(location, network) &&
       !this.places.places.some(
         (place) =>
           place.nearer === true && path.relative(place.path, location!) === "",
@@ -736,6 +739,9 @@ type Owner = {
   onArrived: (location: string) => void;
   /** A watch failed. */
   onError: (error: unknown) => void;
+  /** What `PlaceWatch` needs where an answer of the system can be old. */
+  lookAgain?: (directory: string, look: () => void) => void;
+  network?: (directory: string) => boolean;
   /**
    * Links lead elsewhere than the last build found them; none is named when one
    * that led to no member then may have moved.

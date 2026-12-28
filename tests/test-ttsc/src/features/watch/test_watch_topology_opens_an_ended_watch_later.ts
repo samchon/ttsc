@@ -11,6 +11,7 @@ import {
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers";
+import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 
 /**
  * Verifies a watch that ended and cannot be opened at once is opened later,
@@ -22,13 +23,15 @@ import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers"
  * 1. Watch one project. Nothing waits while no watch ended.
  * 2. End the watch of one lane and refuse every attempt to open it. The delay
  *    doubles from a second to a minute, each round tries once, and each failure
- *    is told once.
+ *    is told once. No delay runs while an attempt is made.
  * 3. Edit what the lane watches and accept the next attempt: that edit is
  *    reported, and the rounds end.
  * 4. Edit it again: the watch that was opened hears it. End the watch once more:
  *    the delay begins with a second again.
  * 5. Remove a watched directory while its watch is closed: no attempt is made
  *    until it is there again.
+ * 6. On a network drive, write the edit only after the watch was opened later and
+ *    compared. The second look of the new watch finds it.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology registers, loses and opens recorded watches over real files. The case observes attempts, delays, messages and reported changes.
  * @evidence contracts/testing.md#independent-expectations The case ends and refuses each watch and makes each edit, so it knows what is closed and what changed meanwhile.
@@ -39,6 +42,8 @@ export async function test_watch_topology_opens_an_ended_watch_later(): Promise<
   const failures = new TestFailureLedger();
   for (const lane of LANES)
     await failures.rowAsync(lane.name, () => reopen(lane));
+  for (const lane of LANES)
+    await failures.rowAsync(`${lane.name} on a network`, () => lookTwice(lane));
   await failures.rowAsync("a directory that is missing", waitForDirectory);
   failures.throwIfFailed("a watch that ended was not opened later");
 }
@@ -67,6 +72,8 @@ interface Lane {
   told: string[];
   /** Whether the place is given up once the file is there. */
   arrives?: true;
+  /** The delays of the looks after the one that opened the watch. */
+  rests?: number[];
 }
 
 const LANES: readonly Lane[] = [
@@ -94,6 +101,8 @@ const LANES: readonly Lane[] = [
     edits: ({ plugin }) => path.join(plugin, "main.go"),
     // The input, and what its directory holds once it is watched again.
     reports: ["plugin ../plugin", "plugin ../plugin/main.go"],
+    // The next look lists what came before the watch, and only then it rests.
+    rests: [2_000, 4_000],
     told: ["ended", "refused"],
   },
   {
@@ -122,6 +131,7 @@ const LANES: readonly Lane[] = [
 async function open(
   platform: Lane["platform"],
   watches: (places: Places, asked: Asked) => boolean,
+  network = false,
 ) {
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-watch-end-"));
   const cwd = path.join(root, "project");
@@ -142,7 +152,14 @@ async function open(
     "project/tsconfig.json": '{"files":["src/main.ts"]}',
   });
 
-  const state = { attempts: 0, refusing: false };
+  const state = {
+    attempts: 0,
+    /** The delays that ran while an attempt was made. */
+    early: [] as number[],
+    refusing: false,
+    trying: false,
+  };
+  const backend = { network: () => network, platform, streams: () => false };
   const changes: string[] = [];
   const told: string[] = [];
   let fail: ((error: Error) => void) | undefined;
@@ -155,6 +172,7 @@ async function open(
     const mine = watches(places, asked);
     if (mine) {
       ++state.attempts;
+      if (state.trying) state.early.push(...expireAllTimers());
       if (state.refusing) throw new Error("refused");
     }
     const watcher = register();
@@ -189,13 +207,15 @@ async function open(
     undefined,
     async () => [main],
     async () => ({ files: [], places: [{ kind: "file", path: missing }] }),
-    { platform, streams: () => false },
+    backend,
   );
   topology.refresh(false, [main], undefined, Number.MAX_SAFE_INTEGER);
   topology.setExtraInputs([plugin]);
   topology.setProjectInputs({ files: [schema], globs: [], root: cwd });
   topology.followUnresolvedImports("../vendor/missing");
   await topology.whenIdle();
+  // Each new watch of a network drive is looked at once more.
+  while (network && expireAllTimers().length !== 0) await topology.whenIdle();
   assert.deepEqual([changes.splice(0), told], [[], []]);
   return {
     changes,
@@ -209,8 +229,10 @@ async function open(
     recorder,
     /** Let the waiting time pass once, and return how long it was. */
     round: async (): Promise<number[]> => {
+      state.trying = !network;
       const waited = expireAllTimers();
       await topology.whenIdle();
+      state.trying = false;
       return waited;
     },
     state,
@@ -246,6 +268,7 @@ async function reopen(lane: Lane): Promise<void> {
       waited,
       [1, 2, 4, 8, 16, 32, 60, 60].map((seconds) => seconds * 1_000),
     );
+    assert.deepEqual(state.early, [], "a delay ran during an attempt");
     assert.deepEqual(told.splice(0).sort(), lane.told);
     assert.deepEqual(changes, []);
 
@@ -270,6 +293,32 @@ async function reopen(lane: Lane): Promise<void> {
   } finally {
     topology.close();
     assert.deepEqual(expireAllTimers(), [], "a closed topology waits");
+  }
+}
+
+/** Open a watch of a network drive later, and let the first answers be old. */
+async function lookTwice(lane: Lane): Promise<void> {
+  const watch = await open(lane.platform, lane.watches, true);
+  const { changes, places, state, topology } = watch;
+  try {
+    // 6.
+    state.refusing = true;
+    await watch.end();
+    changes.length = 0;
+    state.refusing = false;
+    for (const delay of [1_000, ...(lane.rests ?? [2_000])]) {
+      await expireTimer(delay);
+      await topology.whenIdle();
+    }
+    assert.deepEqual(changes, []);
+    fs.writeFileSync(lane.edits(places), "hidden from the first look\n");
+    const waited = await watch.round();
+    assert.ok(waited.length !== 0, "the new watch is looked at only once");
+    assert.ok(waited.every((delay) => delay === 11_000));
+    while ((await watch.round()).length !== 0);
+    assert.deepEqual(changes, lane.reports.slice(0, 1));
+  } finally {
+    topology.close();
   }
 }
 
