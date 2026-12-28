@@ -76,6 +76,23 @@ func (fixture *fileLinkFixture) source(relative string, content string) *shimast
   return parseTestSource(filepath.Join(fixture.root, relative), content)
 }
 
+// rerun checks the fixture under config with files in place of its own ones, and
+// leaves them there. A file joins the Program only where it replaces a source.
+func (fixture *fileLinkFixture) rerun(t *testing.T, files map[string]string, config string) []string {
+  t.Helper()
+  for relative, content := range files {
+    fixture.write(relative, content)
+    source := fixture.source(relative, content)
+    for index, held := range fixture.sources {
+      if held.FileName() == source.FileName() {
+        fixture.sources[index] = source
+      }
+    }
+  }
+  fixture.options = json.RawMessage(config)
+  return fixture.check()
+}
+
 func (fixture *fileLinkFixture) check() []string {
   fixture.t.Helper()
   if fixture.inputs != nil {

@@ -2,6 +2,7 @@ package evidence
 
 import (
   "encoding/json"
+  "maps"
   "os"
   "path/filepath"
   "runtime"
@@ -268,6 +269,21 @@ func runDocumentedRule(
   return reporter.messages
 }
 
+// assertDocumentedBy requires that the documented rule accepts source, and that
+// it reports exactly the listed identity once block is taken out of it.
+//
+// A rule that selects no declaration is as silent as a satisfied one. The
+// identity is written out as a diagnostic spells it, such as "type 'ISale'".
+func assertDocumentedBy(t *testing.T, path string, source string, block string, identity string) {
+  t.Helper()
+  assertNoProblems(t, runDocumentedRule(t, path, source, ""))
+  bare := strings.Replace(source, block+"\n", "", 1)
+  if block == "" || bare == source {
+    t.Fatalf("the source holds no line %q to take away", block)
+  }
+  assertReported(t, runDocumentedRule(t, path, bare, ""), "Missing JSDoc on exported "+identity+". ")
+}
+
 // runTodoRule drives the todo rule with no options, the only form the host
 // ever delivers: the rule declares `AcceptsTtscLintOptions() false`, so a
 // configured options object is refused at engine construction and Check never
@@ -387,6 +403,62 @@ func assertOwed[T string | graphDiagnostic](t *testing.T, problems []T, targets 
       t.Fatalf("%q is owed %d times, want %d:\n%s", target, owed, count, strings.Join(messages, "\n"))
     }
   }
+}
+
+// owedUnit is one unit that a case expects to lack an acknowledgement: its kind
+// as a diagnostic spells it, such as "Markdown H2", and its target.
+type owedUnit struct {
+  kind   string
+  target string
+}
+
+// assertSatisfied requires that the citations of files answer for exactly the
+// listed units and leave nothing else to report.
+//
+// A claim without a selected host and a reference that selects nothing are as
+// silent as a satisfied claim. The same files without their citation tags must
+// therefore report one missing acknowledgement for each listed unit.
+func assertSatisfied(
+  t *testing.T,
+  run func(t *testing.T, files map[string]string, config string) []string,
+  files map[string]string,
+  config string,
+  units ...owedUnit,
+) {
+  t.Helper()
+  if len(units) == 0 {
+    t.Fatal("a satisfied claim must name the units that its citations answer for")
+  }
+  assertNoProblems(t, run(t, files, config))
+  assertUnacknowledged(t, run(t, withoutCitations(t, files), config), units...)
+}
+
+// assertUnacknowledged is assertOwed for a case that also states the kinds.
+func assertUnacknowledged(t *testing.T, problems []string, units ...owedUnit) {
+  t.Helper()
+  targets := make([]string, 0, len(units))
+  for _, unit := range units {
+    targets = append(targets, unit.target)
+    if countProblemsContaining(problems, "Missing acknowledgement for '"+unit.target+"' ("+unit.kind+" '") == 0 {
+      t.Fatalf("no %s %q is owed, got:\n%s", unit.kind, unit.target, strings.Join(problems, "\n"))
+    }
+  }
+  assertOwed(t, problems, targets...)
+}
+
+// withoutCitations takes the citation tags out of files and leaves the text
+// behind them, so that every declaration and heading stays where it was.
+func withoutCitations(t *testing.T, files map[string]string) map[string]string {
+  t.Helper()
+  tags := strings.NewReplacer("@evidenceExclude ", "", "@evidence ", "", "@link ", "")
+  bare := make(map[string]string, len(files))
+  for path, content := range files {
+    bare[path] = tags.Replace(content)
+  }
+  if maps.Equal(files, bare) {
+    t.Fatal("no file holds a citation to take away")
+  }
+  return bare
 }
 
 func countProblemsContaining[T string | graphDiagnostic](problems []T, expected string) int {

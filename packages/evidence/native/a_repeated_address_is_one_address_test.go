@@ -16,7 +16,7 @@ import (
  * 2. Name one Swagger source in two claims.
  * 3. Cite one section through three spellings of its file.
  *
- * @evidence contracts/testing.md#behavioral-verification The export traversal lists the aliases of a unit, the configuration lists its Swagger sources, and the graph rule settles each citation.
+ * @evidence contracts/testing.md#behavioral-verification The export traversal lists the aliases of a unit, the configuration lists its Swagger sources, and the graph rule settles each citation of a section that it owes without one.
  * @evidence contracts/testing.md#independent-expectations One declaration, one document and one section exist, whatever the number of places that name them.
  * @evidence contracts/testing.md#distinguishing-cases The first module publishes the name of the declaration, and the other two the same alias. The section is cited by its path, behind `./`, and with the separator of Windows.
  * @evidence contracts/testing.md#execution-ownership TestARepeatedAddressIsOneAddress is a Go unit entry over files in memory.
@@ -43,12 +43,11 @@ func TestARepeatedAddressIsOneAddress(t *testing.T) {
   }
 
   for _, target := range []string{"docs/spec.md#contract", "./docs/spec.md#contract", `docs\spec.md#contract`} {
-    messages := runIndexRule(t, map[string]string{
-      "docs/spec.md": "## Contract {#contract}\n",
-      "src/view.ts":  "/** @evidence " + target + " Shows the contract. */\nexport function view(): void {}\n",
-    }, `{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`)
-    if len(messages) != 0 {
-      t.Errorf("%s: %q", target, messages)
-    }
+    t.Run(target, func(t *testing.T) {
+      assertSatisfied(t, runIndexRule, map[string]string{
+        "docs/spec.md": "## Contract {#contract}\n",
+        "src/view.ts":  "/** @evidence " + target + " Shows the contract. */\nexport function view(): void {}\n",
+      }, `{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`, owedUnit{"Markdown H2", "docs/spec.md#contract"})
+    })
   }
 }
