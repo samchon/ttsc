@@ -36,7 +36,7 @@ let cacheTurnedOff = false;
 process.on("warning", (warning) => {
   if (
     warning.code === "TTSC_PROJECT_RECORD_UNWRITABLE" &&
-    /persistent cache is turned off/.test(warning.message)
+    /persistent cache is off/.test(warning.message)
   ) {
     cacheTurnedOff = true;
   }

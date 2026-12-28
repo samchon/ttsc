@@ -1,3 +1,7 @@
+import {
+  PROJECT_RECORD_DIRECTORY,
+  hostToolDirectory,
+} from "@ttsc/unplugin/api";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -7,11 +11,10 @@ import { test_host_persistent_cache_restart } from "./scenarios/test_host_persis
 
 /**
  * The restart contract where the host's record directory cannot be written: a
- * file stands where `.ttsc/records` would be in the host's root, which makes
- * the record's write fail on every platform without relying on permissions
- * (samchon/ttsc#1480). The rest of `.ttsc` stays a directory: the fixture's
- * plugin counts its compiles in `.ttsc/contract-runs`, and a file standing for
- * all of `.ttsc` failed every compile before any record was written.
+ * file stands where the adapter keeps the records of the host's root, which
+ * makes the record's write fail on every platform without relying on
+ * permissions (samchon/ttsc#1480). The adapter names the place itself, so the
+ * contract cannot block a folder that no record goes to.
  *
  * A module handed to a host without its project's record depends on its own
  * bytes alone, so the adapter keeps one elsewhere, by what the host accepts:
@@ -35,9 +38,10 @@ import { test_host_persistent_cache_restart } from "./scenarios/test_host_persis
  */
 export async function unwritableContract(host) {
   const project = fixture(`${host}-unwritable`, { plugin: "linked" });
-  fs.mkdirSync(path.join(project.root, ".ttsc"), { recursive: true });
+  const tools = hostToolDirectory(project.root);
+  fs.mkdirSync(tools, { recursive: true });
   fs.writeFileSync(
-    path.join(project.root, ".ttsc", "records"),
+    path.join(tools, PROJECT_RECORD_DIRECTORY),
     "not a directory\n",
   );
   if (host === "next-turbopack") {
