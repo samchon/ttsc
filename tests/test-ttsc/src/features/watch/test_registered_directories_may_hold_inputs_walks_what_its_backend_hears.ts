@@ -29,10 +29,13 @@ import { crowdDirectory } from "../../internal/crowdDirectory";
  *    beside them after the read: assert a listing.
  * 4. Register a directory holding an older link to a directory of sources: assert
  *    no listing under either backend; add a link after the read: assert one.
+ * 5. Let the reading of a registered directory fail: one that is gone holds
+ *    nothing, and one that cannot be read may hold anything. So may every one
+ *    while the time of the read is unknown.
  *
  * @evidence contracts/testing.md#behavioral-verification The inspection walks temporary trees with observer-owned directory listings and native entry times. Its boolean answer is the observed behavior.
  * @evidence contracts/testing.md#independent-expectations Which entries were created after the read, which names are readable, how many entries lie below each subdirectory and which backend is asked are authored, so each answer follows from the fixture alone.
- * @evidence contracts/testing.md#distinguishing-cases The same unchanged tree answers differently by backend reach; a readable versus an unreadable file and an over-cap readable versus unreadable crowd separate a needed listing from none; an older versus a newer link separates a link read as it is from one that may name anything.
+ * @evidence contracts/testing.md#distinguishing-cases The same unchanged tree answers differently by backend reach; a readable versus an unreadable file and an over-cap readable versus unreadable crowd separate a needed listing from none; an older versus a newer link separates a link read as it is from one that may name anything; a vanished directory stands against an unreadable one.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary trees and supplies the membership, readability, settledness and backend reach the topology would; no watcher or compiler starts.
  */
 export function test_registered_directories_may_hold_inputs_walks_what_its_backend_hears(): void {
@@ -165,4 +168,22 @@ export function test_registered_directories_may_hold_inputs_walks_what_its_backe
     true,
     "a link added after the read may name anything",
   );
+
+  // 5. A directory that gives no listing.
+  const refused = (code: string, since: number | undefined): boolean =>
+    registeredDirectoriesMayHoldInputs({
+      changedAt: () => 0,
+      directories: [linked],
+      known: () => false,
+      readEntries: () => {
+        throw Object.assign(new Error(code), { code });
+      },
+      readable: () => true,
+      recursive: true,
+      settled: () => false,
+      since,
+    });
+  assert.equal(refused("ENOENT", since4), false);
+  assert.equal(refused("EACCES", since4), true);
+  assert.equal(refused("ENOENT", undefined), true);
 }
