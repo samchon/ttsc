@@ -7,8 +7,8 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestRulesReportTheFormsTheirGuidesName verifies that eight rules read every form
-// of a page, an element, an assertion and a pattern that their guides name.
+// TestRulesReportTheFormsTheirGuidesName verifies that each rule reads every form of
+// a page, an element, an assertion and a pattern that its guide names.
 //
 // The rules once knew a page only as `page`, props only as JSX attributes, and an
 // assertion anywhere in the chain. A second tab, `createElement` and an action
