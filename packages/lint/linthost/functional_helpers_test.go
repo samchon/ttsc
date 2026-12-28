@@ -21,7 +21,7 @@ func runFunctionalRuleWithOptions(t *testing.T, ruleName, source, optsJSON strin
     t.Fatalf("%s: %v", ruleName, err)
   }
   findings := engine.Run([]*shimast.SourceFile{file}, nil)
-  if err := validateSemanticRuleFindings(engine.EnabledRules(), findings); err != nil {
+  if err := validateSemanticRuleFindings(engine.enabled, findings); err != nil {
     t.Fatalf("invalid functional findings: %v", err)
   }
   kind := behavioralWitnessEngine

@@ -97,7 +97,7 @@ func assertOptionsAccepted(t *testing.T, rule string, payloads ...string) {
       Rules:   RuleConfig{rule: SeverityError},
       Options: RuleOptionsMap{rule: json.RawMessage(options)},
     })
-    if err := engine.ConfigError(); err != nil || engine.EnabledRules()[rule] != SeverityError {
+    if err := engine.ConfigError(); err != nil || engine.enabled[rule] != SeverityError {
       t.Errorf("%s refused %s: %v", rule, options, err)
     }
   }

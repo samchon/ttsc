@@ -32,7 +32,7 @@ func TestEngineDispatchesOnlyToInterestedRules(t *testing.T) {
     "no-var":      SeverityError,
     "no-debugger": SeverityWarn,
   })
-  if got := engine.EnabledRules(); len(got) != 2 {
+  if got := engine.enabled; len(got) != 2 {
     t.Fatalf("want 2 enabled rules, got %d", len(got))
   }
   source := `

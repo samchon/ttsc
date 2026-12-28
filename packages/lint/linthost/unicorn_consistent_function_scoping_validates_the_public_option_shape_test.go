@@ -51,8 +51,8 @@ func TestUnicornConsistentFunctionScopingValidatesThePublicOptionShape(t *testin
     if err == nil || !strings.Contains(err.Error(), test.want) {
       t.Fatalf("invalid options %s mismatch: want %q, got %v", test.options, test.want, err)
     }
-    if _, active := engine.EnabledRules()[unicornConsistentFunctionScopingRuleName]; active {
-      t.Fatalf("invalid options entered the dispatch table: %v", engine.EnabledRules())
+    if _, active := engine.enabled[unicornConsistentFunctionScopingRuleName]; active {
+      t.Fatalf("invalid options entered the dispatch table: %v", engine.enabled)
     }
   }
 }

@@ -46,8 +46,8 @@ func TestNoRestrictedTypesOptionsValidatorAcceptsTheCompleteOfficialRuntimeSchem
       if err := engine.ConfigError(); err != nil {
         t.Fatalf("valid no-restricted-types options were rejected: %v", err)
       }
-      if engine.EnabledRules()[noRestrictedTypesRuleName] != SeverityError {
-        t.Fatalf("valid options did not activate the rule: %v", engine.EnabledRules())
+      if engine.enabled[noRestrictedTypesRuleName] != SeverityError {
+        t.Fatalf("valid options did not activate the rule: %v", engine.enabled)
       }
     })
   }

@@ -26,8 +26,8 @@ func TestNoUselessEmptyExportAllowsModuleMarker(t *testing.T) {
   if err := engine.ConfigError(); err != nil {
     t.Fatalf("engine configuration: %v", err)
   }
-  if engine.EnabledRules()["typescript/no-useless-empty-export"] != SeverityError {
-    t.Fatalf("typescript/no-useless-empty-export is not enabled at error severity: %v", engine.EnabledRules())
+  if engine.enabled["typescript/no-useless-empty-export"] != SeverityError {
+    t.Fatalf("typescript/no-useless-empty-export is not enabled at error severity: %v", engine.enabled)
   }
   findings := engine.Run([]*shimast.SourceFile{file}, nil)
   if len(findings) != 0 {

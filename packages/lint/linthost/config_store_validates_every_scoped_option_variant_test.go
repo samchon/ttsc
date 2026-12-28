@@ -18,7 +18,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification NewEngineWithResolver reports invalid-selector options from the earlier tests scope even when the later src scope has a valid selector and excludes the rule from dispatch; the valid-only scope has no ConfigError and remains enabled.
 // @evidence contracts/testing.md#independent-expectations Every declared variant must validate before execution; independently authored unterminated VariableDeclaration[ and valid VariableDeclaration distinguish whole-population validation from last-value masking.
 // @evidence contracts/testing.md#distinguishing-cases Invalid-first/valid-last disjoint scopes and fail-closed dispatch contrast a valid-only accepted engine, ruling out both last-value masking and unconditional rejection without visiting a source.
-// @evidence contracts/testing.md#execution-ownership This discoverable Go entry owns the case described above. NewEngineWithResolver binds two authored scoped selector payloads in the shared Go process; ConfigError and EnabledRules observe validation before any source walk, without compiling a native contributor.
+// @evidence contracts/testing.md#execution-ownership This discoverable Go entry owns the case described above. NewEngineWithResolver binds two authored scoped selector payloads in the shared Go process; ConfigError and the enabled rules show the validation before any source walk, without compiling a native contributor.
 func TestConfigStoreValidatesEveryScopedOptionVariant(t *testing.T) {
   store := &ConfigStore{entries: []ConfigEntry{
     {
@@ -41,15 +41,15 @@ func TestConfigStoreValidatesEveryScopedOptionVariant(t *testing.T) {
     !strings.Contains(err.Error(), "invalid selector") {
     t.Fatalf("scoped invalid options were not rejected: %v", err)
   }
-  if _, active := engine.EnabledRules()["no-restricted-syntax"]; active {
-    t.Fatalf("rule with an invalid scoped variant entered dispatch: %v", engine.EnabledRules())
+  if _, active := engine.enabled["no-restricted-syntax"]; active {
+    t.Fatalf("rule with an invalid scoped variant entered dispatch: %v", engine.enabled)
   }
 
   valid := NewEngineWithResolver(&ConfigStore{entries: store.entries[1:]})
   if err := valid.ConfigError(); err != nil {
     t.Fatalf("valid-only scoped selector was rejected: %v", err)
   }
-  if valid.EnabledRules()["no-restricted-syntax"] != SeverityError {
-    t.Fatalf("valid-only scoped selector did not enter dispatch: %v", valid.EnabledRules())
+  if valid.enabled["no-restricted-syntax"] != SeverityError {
+    t.Fatalf("valid-only scoped selector did not enter dispatch: %v", valid.enabled)
   }
 }

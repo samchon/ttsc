@@ -33,7 +33,7 @@ func TestNoRestrictedTypesExternalConfigIsValidatedWhenTheEngineBindsIt(t *testi
   if err := engine.ConfigError(); err == nil || !strings.Contains(err.Error(), "fixWith must be a string") {
     t.Fatalf("engine ConfigError = %v", err)
   }
-  if _, active := engine.EnabledRules()[noRestrictedTypesRuleName]; active {
-    t.Fatalf("invalid external options entered the dispatch table: %v", engine.EnabledRules())
+  if _, active := engine.enabled[noRestrictedTypesRuleName]; active {
+    t.Fatalf("invalid external options entered the dispatch table: %v", engine.enabled)
   }
 }

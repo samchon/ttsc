@@ -54,7 +54,7 @@ func TestRulesRefuseOptionsTheyCannotDecode(t *testing.T) {
         Rules:   RuleConfig{c.rule: SeverityError},
         Options: RuleOptionsMap{c.rule: json.RawMessage(options)},
       })
-      return engine, engine.EnabledRules()[c.rule] == SeverityError
+      return engine, engine.enabled[c.rule] == SeverityError
     }
     for options, want := range c.refused {
       engine, enabled := build(options)

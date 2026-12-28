@@ -123,12 +123,12 @@ func TestRulesRefuseOptionsTheyCannotUse(t *testing.T) {
       } else if !strings.Contains(err.Error(), c.rule) || !strings.Contains(err.Error(), want) {
         t.Errorf("%s with %s: the error does not name %s: %v", c.rule, options, want, err)
       }
-      if _, enabled := engine.EnabledRules()[c.rule]; enabled {
+      if _, enabled := engine.enabled[c.rule]; enabled {
         t.Errorf("%s was enabled with %s", c.rule, options)
       }
     }
     engine := build(c.rule, c.valid)
-    if err := engine.ConfigError(); err != nil || engine.EnabledRules()[c.rule] != SeverityError {
+    if err := engine.ConfigError(); err != nil || engine.enabled[c.rule] != SeverityError {
       t.Errorf("%s refused %s: %v", c.rule, c.valid, err)
     }
   }

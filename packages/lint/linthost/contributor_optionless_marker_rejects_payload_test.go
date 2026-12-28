@@ -40,12 +40,12 @@ func TestContributorOptionlessMarkerRejectsPayload(t *testing.T) {
   if err == nil || !strings.Contains(err.Error(), `rule does not accept options`) {
     t.Fatalf("optionless contributor payload was not rejected: %v", err)
   }
-  if _, enabled := engine.EnabledRules()[name]; enabled {
-    t.Fatalf("optionless contributor entered dispatch: %v", engine.EnabledRules())
+  if _, enabled := engine.enabled[name]; enabled {
+    t.Fatalf("optionless contributor entered dispatch: %v", engine.enabled)
   }
   valid := registry.newEngine(InlineRuleResolver{Rules: RuleConfig{name: SeverityError}}, false)
-  if err := valid.ConfigError(); err != nil || valid.EnabledRules()[name] != SeverityError {
-    t.Fatalf("optionless contributor without payload should remain enabled: %v / %v", err, valid.EnabledRules())
+  if err := valid.ConfigError(); err != nil || valid.enabled[name] != SeverityError {
+    t.Fatalf("optionless contributor without payload should remain enabled: %v / %v", err, valid.enabled)
   }
 }
 

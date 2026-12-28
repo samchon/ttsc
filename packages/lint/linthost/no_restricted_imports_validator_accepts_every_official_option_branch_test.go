@@ -16,12 +16,12 @@ import (
 // allowImportNamePattern.
 //
 // 1. Build an engine through noRestrictedImportsValidationEngine for each value.
-// 2. Require no ConfigError, error severity in EnabledRules and no type-checker need.
+// 2. Require no ConfigError, the rule enabled at error severity and no type-checker need.
 //
 // @evidence contracts/testing.md#behavioral-verification NewEngineWithResolver, driven through noRestrictedImportsValidationEngine, reports no ConfigError for each of the eight option values, lists no-restricted-imports as enabled at error severity, and reports that no type checker is required.
 // @evidence contracts/testing.md#independent-expectations The official path and pattern option contract admits missing, positional, object, empty, grouped and regex forms; the acceptance, activation and checker-free requirements are literal expectations rather than derived from decoder output.
 // @evidence contracts/testing.md#distinguishing-cases The eight values exercise distinct valid branches: empty importNames and allowImportNames arrays, allowTypeImports, group and regex patterns, name patterns and caseSensitive. Rejection of malformed values belongs to the sibling validator Test.
-// @evidence contracts/testing.md#execution-ownership noRestrictedImportsValidationEngine calls NewEngineWithResolver with an InlineRuleResolver in the Go test process; the Test body asserts ConfigError, EnabledRules and NeedsTypeChecker for each of the eight values in a loop. No source file is parsed.
+// @evidence contracts/testing.md#execution-ownership noRestrictedImportsValidationEngine calls NewEngineWithResolver with an InlineRuleResolver in the Go test process; the Test body asserts ConfigError, the enabled rules and NeedsTypeChecker for each of the eight values in a loop. No source file is parsed.
 func TestNoRestrictedImportsValidatorAcceptsEveryOfficialOptionBranch(t *testing.T) {
   valid := []json.RawMessage{
     nil,
@@ -38,8 +38,8 @@ func TestNoRestrictedImportsValidatorAcceptsEveryOfficialOptionBranch(t *testing
     if err := engine.ConfigError(); err != nil {
       t.Fatalf("valid no-restricted-imports options %s were rejected: %v", options, err)
     }
-    if engine.EnabledRules()["no-restricted-imports"] != SeverityError {
-      t.Fatalf("valid no-restricted-imports options did not activate the rule: %v", engine.EnabledRules())
+    if engine.enabled["no-restricted-imports"] != SeverityError {
+      t.Fatalf("valid no-restricted-imports options did not activate the rule: %v", engine.enabled)
     }
     if engine.NeedsTypeChecker() {
       t.Fatal("no-restricted-imports unexpectedly requested a type checker")

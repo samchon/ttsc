@@ -26,7 +26,7 @@ func TestEngineSkipsTypeCheckerForAstOnlyRule(t *testing.T) {
   if unknown := engine.UnknownRules(); len(unknown) != 0 {
     t.Fatalf("unexpected unknown rules: %v", unknown)
   }
-  if enabled := engine.EnabledRules(); len(enabled) != 1 || enabled["no-var"] != SeverityError {
+  if enabled := engine.enabled; len(enabled) != 1 || enabled["no-var"] != SeverityError {
     t.Fatalf("requested rule was not bound at error severity: %v", enabled)
   }
   if engine.NeedsTypeChecker() {

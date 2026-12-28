@@ -98,8 +98,8 @@ func TestNoParamReassignOptionsValidatorRejectsEveryInvalidSchemaBoundary(t *tes
       if err == nil || !strings.Contains(err.Error(), tc.want) {
         t.Fatalf("invalid no-param-reassign options mismatch: want=%q got=%v", tc.want, err)
       }
-      if _, active := engine.EnabledRules()["no-param-reassign"]; active {
-        t.Fatalf("invalid no-param-reassign options entered the dispatch table: %v", engine.EnabledRules())
+      if _, active := engine.enabled["no-param-reassign"]; active {
+        t.Fatalf("invalid no-param-reassign options entered the dispatch table: %v", engine.enabled)
       }
       if engine.NeedsTypeChecker() {
         t.Fatal("an invalid no-param-reassign configuration requested a checker")

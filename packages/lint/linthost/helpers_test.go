@@ -861,7 +861,7 @@ func newRuleSnapshotEngine(ruleName string, options json.RawMessage) (*Engine, e
   if unknown := engine.UnknownRules(); len(unknown) != 0 {
     return nil, fmt.Errorf("unknown snapshot rule identities: %v", unknown)
   }
-  if severity, enabled := engine.EnabledRules()[ruleName]; !enabled || severity != SeverityError {
+  if severity, enabled := engine.enabled[ruleName]; !enabled || severity != SeverityError {
     return nil, fmt.Errorf("snapshot file rule %q did not bind at error severity", ruleName)
   }
   return engine, nil

@@ -19,7 +19,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification LoadConfigResolver discovers the lint.config.json written into a temporary project, decodes its `["error", {allowSeparateTypeImports: true}]` tuple, and NewEngineWithResolver.Run executes the rule over the parsed source. The same-module value/type import pair on lines 1-2 stays clean while the two mergeable named imports on lines 3-4 report once, at line 4.
 // @evidence contracts/testing.md#independent-expectations The expected single no-duplicate-imports finding at error severity on line 4 is a literal derived from the rule contract: allowSeparateTypeImports exempts a value import beside a clause-level type import, and does not exempt two value-named imports of one module.
-// @evidence contracts/testing.md#distinguishing-cases One source holds the option-dependent negative (lines 1-2) and the rule-active positive (lines 3-4). The ConfigError check and the EnabledRules severity check prevent a missing or disabled rule from passing as a false zero, and requiring exactly one finding rejects a lost options object, which would also flag line 2.
+// @evidence contracts/testing.md#distinguishing-cases One source holds the option-dependent negative (lines 1-2) and the rule-active positive (lines 3-4). The ConfigError check and the check of the enabled severity prevent a missing or disabled rule from passing as a false zero, and requiring exactly one finding rejects a lost options object, which would also flag line 2.
 // @evidence contracts/testing.md#execution-ownership The Test writes tsconfig.json and lint.config.json into t.TempDir, calls LoadConfigResolver, then runs NewEngineWithResolver.Run over a parseTSFile result in the Go test process. It starts no native host or installed consumer.
 func TestNoDuplicateImportsPreservesMigratedJSONTupleOptions(t *testing.T) {
   root := t.TempDir()
@@ -34,7 +34,7 @@ func TestNoDuplicateImportsPreservesMigratedJSONTupleOptions(t *testing.T) {
   if err := engine.ConfigError(); err != nil {
     t.Fatalf("NewEngineWithResolver: %v", err)
   }
-  if engine.EnabledRules()["no-duplicate-imports"] != SeverityError {
+  if engine.enabled["no-duplicate-imports"] != SeverityError {
     t.Fatal("JSON tuple did not enable no-duplicate-imports at error severity")
   }
   file := parseTSFile(t, filepath.Join(root, "src", "main.ts"), source)

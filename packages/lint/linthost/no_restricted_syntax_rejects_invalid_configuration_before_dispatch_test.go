@@ -21,7 +21,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The named invalid inputs require their expected configuration errors and an absent rule dispatch entry.
 // @evidence contracts/testing.md#independent-expectations Hand-authored malformed/type/field/duplicate/selector/regexp/class errors follow the public schema and grammar; validation errors are not inferred from findings.
 // @evidence contracts/testing.md#distinguishing-cases Malformed JSON, wrong/null fields, unknown/empty/duplicate entries and malformed list/attribute/operator/regex/class selectors reject; configured-entry and command-success cases supply accepted counterparts.
-// @evidence contracts/testing.md#execution-ownership TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch is selected in the shared Go unit population. Its named subtests call noRestrictedSyntaxValidationEngine, ConfigError and EnabledRules directly, retaining each failure identity. No installed consumer, native artifact build or real product host runs.
+// @evidence contracts/testing.md#execution-ownership TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch is selected in the shared Go unit population. Its named subtests call noRestrictedSyntaxValidationEngine and ConfigError and read the enabled rules directly, retaining each failure identity. No installed consumer, native artifact build or real product host runs.
 func TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch(t *testing.T) {
   cases := []struct {
     name    string
@@ -55,8 +55,8 @@ func TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch(t *testing.
       if err == nil || !strings.Contains(err.Error(), tc.want) {
         t.Fatalf("invalid no-restricted-syntax config mismatch: want=%q got=%v", tc.want, err)
       }
-      if _, active := engine.EnabledRules()["no-restricted-syntax"]; active {
-        t.Fatalf("invalid rule entered dispatch: %v", engine.EnabledRules())
+      if _, active := engine.enabled["no-restricted-syntax"]; active {
+        t.Fatalf("invalid rule entered dispatch: %v", engine.enabled)
       }
     })
   }

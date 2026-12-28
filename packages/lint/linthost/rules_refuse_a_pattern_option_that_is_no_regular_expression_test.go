@@ -53,12 +53,12 @@ func TestRulesRefuseAPatternOptionThatIsNoRegularExpression(t *testing.T) {
       if err == nil || !strings.Contains(err.Error(), `option "`+option+`" `+want) {
         t.Errorf("%s with %s: got error %v", rule, value, err)
       }
-      if _, enabled := engine.EnabledRules()[rule]; enabled {
+      if _, enabled := engine.enabled[rule]; enabled {
         t.Errorf("%s with %s was enabled", rule, value)
       }
     }
     engine := build(rule, option, `"^skip\\s+this$"`)
-    if err := engine.ConfigError(); err != nil || engine.EnabledRules()[rule] != SeverityError {
+    if err := engine.ConfigError(); err != nil || engine.enabled[rule] != SeverityError {
       t.Errorf("%s refused a valid pattern: %v", rule, err)
     }
   }

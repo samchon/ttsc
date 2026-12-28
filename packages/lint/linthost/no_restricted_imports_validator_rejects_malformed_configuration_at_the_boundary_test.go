@@ -17,12 +17,12 @@ import (
 //
 // 1. Build an engine through noRestrictedImportsValidationEngine for each case.
 // 2. Require a ConfigError containing the case fragment.
-// 3. Require no-restricted-imports to be absent from EnabledRules.
+// 3. Require no-restricted-imports to be absent from the enabled rules.
 //
 // @evidence contracts/testing.md#behavioral-verification For each of the 46 malformed option values NewEngineWithResolver reports a ConfigError containing the authored reason fragment, and no-restricted-imports is not in the enabled rule table.
 // @evidence contracts/testing.md#independent-expectations Each option value and its error fragment are authored literals taken from the option schema, independent of the decoder, and the Test also requires the rule to be inactive rather than accepting any error.
 // @evidence contracts/testing.md#distinguishing-cases The table covers null, truncated JSON, an unknown field, a non-array paths, a wrong-typed name, a missing name, an empty message, a null allowTypeImports, conflicting importNames and allowImportNames, duplicate paths, mixed string and object patterns, a pattern without group or regex, both group and regex, empty and duplicate groups, an invalid regex, an empty importNames, conflicting allow options, unknown pattern keys, a null caseSensitive, an empty pattern message, duplicate pattern objects, each remaining option with a value of another type, both name expressions that do not compile and every pair of name policies that exclude each other. Accepted shapes belong to the sibling validator Test.
-// @evidence contracts/testing.md#execution-ownership noRestrictedImportsValidationEngine calls NewEngineWithResolver with an InlineRuleResolver in the Go test process; the Test body asserts ConfigError text and EnabledRules for each case in a loop. No source file is parsed.
+// @evidence contracts/testing.md#execution-ownership noRestrictedImportsValidationEngine calls NewEngineWithResolver with an InlineRuleResolver in the Go test process; the Test body asserts ConfigError text and the enabled rules for each case in a loop. No source file is parsed.
 func TestNoRestrictedImportsValidatorRejectsMalformedConfigurationAtTheBoundary(t *testing.T) {
   cases := []struct {
     options json.RawMessage
@@ -81,8 +81,8 @@ func TestNoRestrictedImportsValidatorRejectsMalformedConfigurationAtTheBoundary(
     if err == nil || !strings.Contains(err.Error(), tc.want) {
       t.Fatalf("invalid options %s mismatch: want=%q got=%v", tc.options, tc.want, err)
     }
-    if _, active := engine.EnabledRules()["no-restricted-imports"]; active {
-      t.Fatalf("invalid options entered the dispatch table: %v", engine.EnabledRules())
+    if _, active := engine.enabled["no-restricted-imports"]; active {
+      t.Fatalf("invalid options entered the dispatch table: %v", engine.enabled)
     }
   }
 }
