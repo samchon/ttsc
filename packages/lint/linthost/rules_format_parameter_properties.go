@@ -54,16 +54,10 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   // The constructor must be the first token on its line so its leading
   // whitespace is a sound base indent; otherwise abstain.
   ctorStart := shimscanner.SkipTrivia(src, node.Pos())
-  if ctorStart < 0 || ctorStart > len(src) {
+  if ctorStart < 0 || ctorStart > len(src) || !beginsLine(ctx.File, ctorStart) {
     return
   }
-  lineStart := lineStartOffset(ctx.File, ctorStart)
-  for i := lineStart; i < ctorStart; i++ {
-    if src[i] != ' ' && src[i] != '\t' {
-      return
-    }
-  }
-  indent := src[lineStart:ctorStart]
+  indent := src[lineStartOffset(ctx.File, ctorStart):ctorStart]
 
   // A node starts where the token before it ends, so the `(` stands right
   // before the first parameter.
@@ -73,17 +67,14 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
     return
   }
   if hasLineBreak(src[openPos : closePos+1]) {
-    ownLine := func(pos int) bool {
-      return isIndentation(src[lineStartOffset(ctx.File, pos):pos])
-    }
-    broken := ownLine(closePos)
+    broken := beginsLine(ctx.File, closePos)
     for _, param := range params {
       start := shimscanner.SkipTrivia(src, param.Pos())
       // Moving a parameter over several lines would leave its inner lines behind.
       if sliceContainsNewline(src, start, param.End()) {
         return
       }
-      broken = broken && ownLine(start)
+      broken = broken && beginsLine(ctx.File, start)
     }
     if broken {
       return

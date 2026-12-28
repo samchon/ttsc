@@ -400,11 +400,7 @@ func sliceContainsNewline(src string, start, end int) bool {
 // two-byte prefix is a heuristic, and a rare false positive only shifts
 // a broken continuation by two columns, it never corrupts bytes.
 func ternaryArmIndentBonus(file *shimast.SourceFile, pos int) int {
-  src := file.Text()
-  i := lineStartOffset(file, pos)
-  for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
-    i++
-  }
+  src, i := file.Text(), lineFirstNonSpace(file, pos)
   if i+1 < len(src) && (src[i] == '?' || src[i] == ':') && src[i+1] == ' ' {
     return 2
   }
