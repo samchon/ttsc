@@ -1,38 +1,33 @@
-declare const x: unknown;
+declare function log(text: string): void;
+declare function take(value: unknown): number;
+declare const ready: boolean;
 
-// Positive: void in a variable initializer.
+// Positive: a value is expected.
 // expect: typescript/no-confusing-void-expression error
-const a = void x;
-
-// Positive: void as a call argument.
-function take(value: unknown): void {
-  JSON.stringify(value);
-}
+const a = log("a");
 // expect: typescript/no-confusing-void-expression error
-take(void x);
+take(log("b"));
 
-// Positive: void in a return statement.
-function wrapped(): unknown {
+// Positive: the operator reads it too.
+// expect: typescript/no-confusing-void-expression error
+void log("c");
+
+// Positive: a `return` promises a value, and so does a short arrow function.
+function wrapped() {
   // expect: typescript/no-confusing-void-expression error
-  return void x;
+  return log("d");
 }
-
-// Positive: void in a binary expression.
 // expect: typescript/no-confusing-void-expression error
-const sum = (void x) + 1;
+const short = () => log("e");
 
-// Positive: void in a ternary.
-// expect: typescript/no-confusing-void-expression error
-const picked = (void x) ? 1 : 2;
+// Negative: a statement, also behind a condition.
+log("f");
+ready && log("g");
+ready ? log("h") : log("i");
+log("j"), take(1);
 
-// Negative: void as an expression statement.
-void x;
+// Negative: the call gives a value.
+const b = take(1);
+void take(2);
 
-// Negative: void as an arrow function concise body.
-const noop = () => void x;
-
-// Negative: nested void void — only the outer is checked; the inner
-// is acceptable as the operand of another `void`.
-void void x;
-
-JSON.stringify({ a, take, wrapped, sum, picked, noop });
+take([a, b, wrapped, short]);

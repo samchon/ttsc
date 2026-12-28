@@ -25,7 +25,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-base-to-string`](#rule-typescript-no-base-to-string): Reject the conversion of a value to a string when its type prints `"[object Object]"`.
 - [`typescript/no-extraneous-class`](#rule-typescript-no-extraneous-class): Reject classes without an instance member.
 - [`typescript/no-confusing-non-null-assertion`](#rule-typescript-no-confusing-non-null-assertion): Reject non-null assertions placed where they visually merge with a following operator.
-- [`typescript/no-confusing-void-expression`](#rule-typescript-no-confusing-void-expression): Reject `void X` expressions where the context expects a value.
+- [`typescript/no-confusing-void-expression`](#rule-typescript-no-confusing-void-expression): Reject an expression of type `void` where its value is taken.
 - [`typescript/no-deprecated`](#rule-typescript-no-deprecated): Reject references to declarations marked `@deprecated` in their JSDoc.
 - [`typescript/no-duplicate-enum-values`](#rule-typescript-no-duplicate-enum-values): Reject `enum` declarations whose members share the same literal value.
 - [`typescript/no-dynamic-delete`](#rule-typescript-no-dynamic-delete): Reject computed bracket-key `delete` expressions.
@@ -510,11 +510,13 @@ function f(x: number | null, y: number) {
 
 ### `typescript/no-confusing-void-expression`
 
-Reject `void X` expressions used in any position where the surrounding context expects a value, initializer, call argument, `return` operand, conditional, binary, or ternary subexpression.
+Reject a call, a tagged template or an `await` of type `void` or `undefined` where its value is taken: an initializer, an argument, the operand of `void`, a `return`, the body of a short arrow function.
 
-The acceptable positions discard the value: an expression statement (`void x;`), an arrow function's concise body (`() => void x`), the operand of an enclosing `void` operator (`void void x`), the initializer or incrementor of a `for`, and an operand of a comma before the last.
+Such an expression may stand as a statement and before a comma, and there also behind `&&`, `||` or `??` and in a branch of a ternary (`ready && log("a");`).
 
-A ternary branch and the right operand of `&&`, `||` or `??` are accepted when the whole expression stands in such a position (`ready && void run();`).
+Type-aware via the Checker.
+
+The fix gives a short arrow function a block and takes the value out of a `return`. It is withheld when another value may be returned and when it would lose a comment.
 
 Example:
 
@@ -522,7 +524,23 @@ Example:
 function writeAuditLog(): void {}
 
 // reports: typescript/no-confusing-void-expression (error)
-const a = void writeAuditLog();
+const a = writeAuditLog();
+```
+
+Options:
+
+- `ignoreArrowShorthand`: accept the body of a short arrow function, as in `() => log()`. The default is `false`.
+- `ignoreVoidOperator`: accept the operand of `void`, as in `take(void log())`. The fixes then mark the expression with `void` instead of moving it. The default is `false`.
+- `ignoreVoidReturningFunctions`: accept `return log()` and `() => log()` in a function whose declared or expected return type holds `void`. The default is `false`.
+
+```jsonc
+// lint.config.json rule entry
+{
+  "typescript/no-confusing-void-expression": [
+    "error",
+    { "ignoreVoidOperator": true }
+  ]
+}
 ```
 
 <a id="rule-typescript-no-deprecated"></a>

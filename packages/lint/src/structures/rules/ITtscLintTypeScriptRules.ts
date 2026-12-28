@@ -4,6 +4,7 @@ import type {
 } from "../TtscLintRuleSetting";
 import type {
   ITtscLintTypeScriptBanTsCommentRuleOptions,
+  ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions,
   ITtscLintTypeScriptNoFloatingPromisesRuleOptions,
   ITtscLintTypeScriptNoMisusedPromisesRuleOptions,
   ITtscLintTypeScriptNoRestrictedTypesRuleOptions,
@@ -28,7 +29,7 @@ import type {
  *
  * @reference https://typescript-eslint.io/rules/
  *
- * @evidence contracts/common.md#principled-implementation Explicit typescript keys preserve severity-only settings and the five dedicated object-option shapes, so checker-oriented policies remain distinct from bare core identities.
+ * @evidence contracts/common.md#principled-implementation Explicit typescript keys preserve severity-only settings and dedicated object-option shapes, so checker-oriented policies remain distinct from bare core identities.
  * @evidence contracts/common.md#clear-and-simple-design One namespace groups TypeScript-specific policies while shared setting aliases and separate options interfaces avoid duplicating configuration representation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Supported typescript identities are declared directly; legacy aliases and arbitrary built-in option payloads are not added to satisfy individual consumers.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains namespace and checker boundaries, while member comments state implemented subsets and fix effects; paragraphs and member spacing follow documentation guidance.
@@ -280,20 +281,20 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-confusing-non-null-assertion"?: TtscLintRuleSetting;
 
   /**
-   * Reject `void X` expressions used in any position where the surrounding
-   * context expects a value — initializer, call argument, `return` operand,
-   * conditional, binary, or ternary subexpression.
+   * Reject a call, a tagged template or an `await` of type `void` or
+   * `undefined` where its value is taken: an initializer, an argument, the
+   * operand of `void`, a `return`, the body of a short arrow function.
    *
-   * The acceptable positions discard the value: an expression statement (`void
-   * x;`), an arrow function's concise body (`() => void x`), the operand of an
-   * enclosing `void` operator (`void void x`), the initializer or incrementor
-   * of a `for`, and an operand of a comma before the last. A ternary branch and
-   * the right operand of `&&`, `||` or `??` are accepted when the whole
-   * expression stands in such a position (`ready && void run();`).
+   * Such an expression may stand as a statement and before a comma, and there
+   * also behind `&&`, `||` or `??` and in a branch of a ternary.
+   *
+   * Type-aware via the Checker. The fix gives a short arrow function a block
+   * and takes the value out of a `return`. It is withheld when another value
+   * may be returned and when it would lose a comment.
    *
    * @reference https://typescript-eslint.io/rules/no-confusing-void-expression
    */
-  "typescript/no-confusing-void-expression"?: TtscLintRuleSetting;
+  "typescript/no-confusing-void-expression"?: TtscLintRuleOptionsSetting<ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions>;
 
   /**
    * Reject references to declarations marked `@deprecated` in their JSDoc.

@@ -82,7 +82,9 @@ func (unicornPreferSpread) Check(ctx *Context, node *shimast.Node) {
 
 // unicornIsMissing reports whether argument is the gap in `f(, a)`, which the
 // parser accepts.
-func unicornIsMissing(argument *shimast.Node) bool { return argument.Kind == shimast.KindOmittedExpression }
+func unicornIsMissing(argument *shimast.Node) bool {
+  return argument.Kind == shimast.KindOmittedExpression
+}
 
 func unicornIsSpread(argument *shimast.Node) bool { return argument.Kind == shimast.KindSpreadElement }
 
@@ -155,14 +157,7 @@ func unicornBracketGuard(ctx *Context, node *shimast.Node) string {
       return ""
     }
   }
-  if !node.Parent.CanHaveStatements() {
-    return ""
-  }
-  statements := node.Parent.Statements()
-  if index := slices.Index(statements, node); index > 0 && lacksSemicolon(ctx.File.Text(), statements[index-1]) {
-    return ";"
-  }
-  return ""
+  return statementGuard(ctx.File.Text(), node)
 }
 
 // unicornConcatForm is how a new array takes an argument of `concat`.

@@ -360,5 +360,12 @@
       "packages/lint/linthost/unicorn_prefer_export_from_agrees_with_upstream_test.go"
     ],
     "failures": ["settles as"]
+  },
+  {
+    "issue": 3793,
+    "tests": [
+      "packages/lint/linthost/no_confusing_void_expression_agrees_with_upstream_test.go"
+    ],
+    "failures": ["reports [], want"]
   }
 ]

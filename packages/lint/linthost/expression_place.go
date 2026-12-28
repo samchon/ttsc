@@ -1,6 +1,10 @@
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "slices"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 // needsParensAt reports whether an expression of the given precedence, written
 // in the place of node, needs parentheses to stay the one operand that node is.
@@ -38,4 +42,18 @@ func needsParensAt(node *shimast.Node, precedence shimast.OperatorPrecedence) bo
     return parent.AsConditionalExpression().Condition == node && precedence <= shimast.OperatorPrecedenceConditional
   }
   return false
+}
+
+// statementGuard returns the `;` that statement needs before it when a fix
+// makes it begin with a token that the one above, which has no semicolon, would
+// take, such as `[` or `(`. It returns "" when none is needed.
+func statementGuard(source string, statement *shimast.Node) string {
+  if !statement.Parent.CanHaveStatements() {
+    return ""
+  }
+  statements := statement.Parent.Statements()
+  if index := slices.Index(statements, statement); index > 0 && lacksSemicolon(source, statements[index-1]) {
+    return ";"
+  }
+  return ""
 }

@@ -44,6 +44,7 @@ import type { ITtscLintStorybookNoUninstalledAddonsRuleOptions } from "./ITtscLi
 import type { ITtscLintTestingLibraryConsistentDataTestIdRuleOptions } from "./ITtscLintTestingLibraryRuleOptions";
 import type {
   ITtscLintTypeScriptBanTsCommentRuleOptions,
+  ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions,
   ITtscLintTypeScriptNoFloatingPromisesRuleOptions,
   ITtscLintTypeScriptNoMisusedPromisesRuleOptions,
   ITtscLintTypeScriptNoRestrictedTypesRuleOptions,
@@ -257,6 +258,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Default-clause treatment in finite discriminant coverage. */
   "typescript/switch-exhaustiveness-check": ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions;
+
+  /** `typescript/no-confusing-void-expression` rule options. */
+  "typescript/no-confusing-void-expression": ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions;
 
   /** Arrow-function participation in function-hoisting suggestions. */
   "unicorn/consistent-function-scoping": ITtscLintUnicornConsistentFunctionScopingRuleOptions;

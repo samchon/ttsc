@@ -356,3 +356,36 @@ export interface ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions {
    */
   requireDefaultForNonUnion?: boolean;
 }
+
+/**
+ * Options for `typescript/no-confusing-void-expression`.
+ *
+ * @evidence contracts/common.md#principled-implementation Three independent booleans accept one place each: the body of a short arrow function, the operand of `void`, and a return of a function that promises `void`.
+ * @evidence contracts/common.md#clear-and-simple-design One flat object holds the three switches, because none of them depends on another.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The switches name places in the syntax and declared types, not functions of a particular consumer.
+ * @evidence contracts/common.md#meaningful-documentation Each member states what it accepts with an example and its default, and the operator switch states how it changes the fix.
+ */
+export interface ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions {
+  /**
+   * Accept the body of a short arrow function, as in `() => log()`.
+   *
+   * @default false
+   */
+  ignoreArrowShorthand?: boolean;
+
+  /**
+   * Accept the operand of `void`, as in `take(void log())`. The fixes then mark
+   * the expression with `void` instead of moving it.
+   *
+   * @default false
+   */
+  ignoreVoidOperator?: boolean;
+
+  /**
+   * Accept `return log()` and `() => log()` in a function whose declared or
+   * expected return type holds `void`.
+   *
+   * @default false
+   */
+  ignoreVoidReturningFunctions?: boolean;
+}
