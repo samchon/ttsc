@@ -7,10 +7,7 @@ import (
   "testing"
 
   "github.com/microsoft/TypeScript/tsc/internal/ast"
-  innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
-  "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
-  "github.com/microsoft/TypeScript/tsc/internal/vfs"
   "github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
 )
 
@@ -36,18 +33,6 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Sources stand beside outputs, a link beside a relative path, a mapped source beside a plain one, a missing import beside a present one, and a missing reference beside a real one.
 // @evidence contracts/testing.md#execution-ownership This Go unit uses the compiler's map filesystem. It runs no mapper and starts no process.
 func TestReplayProgramResolutionsReadsReferencedProjects(t *testing.T) {
-  open := func(disk vfs.FS, config tspath.RootedFilePath, useSource bool) *Program {
-    t.Helper()
-    parsed, _ := tsoptions.GetParsedCommandLineOfConfigFile(config, nil, nil, tsoptions.NewDefaultParseConfigHost(disk), nil)
-    if parsed == nil {
-      t.Fatalf("no config at %s", config)
-    }
-    program, err := innercompiler.NewProgram(t.Context(), NewProgramOptions(parsed, innercompiler.NewCompilerHost(disk, "/compiler", nil, nil, nil), useSource))
-    if err != nil {
-      t.Fatal(err)
-    }
-    return program
-  }
   key := func(task ProgramResolutionTask) string { return string(task.ContainingFile) + " " + task.Name }
 
   const main, other = "/repo/app/main.ts ", "/repo/app/other.ts "
@@ -117,7 +102,7 @@ func TestReplayProgramResolutionsReadsReferencedProjects(t *testing.T) {
       files["/repo/lib/dist/query.d.foo.ts"] = "export declare const query: number;\n"
     }
     disk := vfstest.FromMap(files, tspath.CaseSensitive)
-    program := open(disk, "/repo/app/tsconfig.json", row.useSource)
+    program := loadMemoryProgram(t, disk, "/repo/app/tsconfig.json", row.useSource)
     tasks := ProgramResolutionTasks(program)
     got := map[string][2]string{}
     for _, task := range tasks {
@@ -169,7 +154,7 @@ func TestReplayProgramResolutionsReadsReferencedProjects(t *testing.T) {
     "/Repo/node_modules/@typescript/lib-es5/index.d.ts": "interface Array<T> {}\n",
     "/compiler/lib.es5.d.ts":                            "interface Array<T> {}\n",
   }, tspath.CaseInsensitive)
-  tasks := ProgramResolutionTasks(open(disk, "/Repo/App/tsconfig.json", false))
+  tasks := ProgramResolutionTasks(loadMemoryProgram(t, disk, "/Repo/App/tsconfig.json", false))
   if len(tasks) != 1 || tasks[0].Name != "@typescript/lib-es5" || !strings.HasPrefix(string(tasks[0].ContainingFile), "/Repo/App/__lib_node_modules_lookup_") ||
     tasks[0].ResolvedFile != "/Repo/node_modules/@typescript/lib-es5/index.d.ts" || !ReplayProgramResolutions(tasks, disk) {
     t.Fatalf("a replaced library: %+v", tasks)
