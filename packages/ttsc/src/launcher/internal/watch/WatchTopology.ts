@@ -209,13 +209,7 @@ export class WatchTopology {
    */
   private readonly watchedDirectories = new WeakMap<
     DirectoryWatcher,
-    {
-      identity: string | undefined;
-      location: string;
-      parent?: { identity: string | undefined; location: string };
-      /** The physical path a directory's own watch was opened under. */
-      registration?: string;
-    }
+    WatchedDirectory
   >();
 
   /**
@@ -3982,82 +3976,136 @@ export class WatchTopology {
     return { complete, registered: created.some((key) => watchers.has(key)) };
   }
 
-  /** The event listener belongs to one registration, even during setup. */
+  /**
+   * Open the watch of one folder. What must hold for every folder is decided
+   * here, whatever the watch is for (samchon/ttsc#4027).
+   *
+   * The folder's identity is read before its physical path and before the watch
+   * opens. A folder replaced in between then differs from the recorded one, and
+   * its watch is renewed.
+   *
+   * An event belongs to one registration, even during setup, and one that comes
+   * after its registration was replaced is dropped. Any other event proves that
+   * a watch the system had ended is open again.
+   *
+   * Whether a server holds the folder is asked after the watch opened. The
+   * place answered just then, so the question cannot wait for a lost drive.
+   *
+   * @param lane What the watch is for.
+   * @param recursive Whether the watch hears what lies deeper.
+   * @param place The folder, and the parent whose end is its end too. A caller
+   *   that names no `registration` has the folder watched under its physical
+   *   path, and the live watch keeps that path.
+   * @param listener `current` tells whether this registration still holds, and
+   *   `hear` takes each event of one that does. `told` takes every event first,
+   *   for the log.
+   * @param served Whether a server holds the folder.
+   */
+  private openFolderWatch(
+    lane: PendingNotification["lane"] | "plugin",
+    recursive: boolean,
+    { location, parent, registration }: Omit<WatchedDirectory, "identity">,
+    listener: {
+      current: () => boolean;
+      hear: (event: FolderEvent, folder: OpenedFolder) => void;
+      told?: (event: FolderEvent, current: boolean) => void;
+    },
+    served: () => boolean,
+  ): OpenedFolder & { watcher: DirectoryWatcher } {
+    const folder: OpenedFolder = {
+      identity: directoryIdentity(location),
+      network: false,
+      registration: registration ?? watcherRegistrationPath(location),
+    };
+    const watcher = this.openDirectoryWatch(
+      folder.registration,
+      recursive,
+      (event, filename, gap = false) => {
+        const told: FolderEvent = { event, filename, gap };
+        const current = listener.current();
+        listener.told?.(told, current);
+        if (!current) return;
+        this.endedWatches[lane].delete(location);
+        listener.hear(told, folder);
+      },
+    );
+    this.watchedDirectories.set(watcher, {
+      identity: folder.identity,
+      location,
+      parent,
+      registration:
+        registration === undefined ? folder.registration : undefined,
+    });
+    folder.network = served();
+    return { ...folder, watcher };
+  }
+
   private openInputDirectory(
     location: string,
     lane: PendingNotification["lane"],
     recursive: boolean,
     active: () => boolean,
   ): DirectoryWatcher {
-    // Read before the watch opens: a directory replaced in between then
-    // differs from the recorded one, and its watcher is renewed.
-    const identity = directoryIdentity(location);
-    const registration = watcherRegistrationPath(location);
-    let network = false;
-    const watcher = this.openDirectoryWatch(
-      registration,
+    const { identity, network, registration, watcher } = this.openFolderWatch(
+      lane,
       recursive,
-      (event, filename, gap) => {
-        const current = active();
-        // Before anything passes over it, so the log tells an event that was
-        // left out from one that never came.
-        if (this.debugs)
-          this.reportWatch("told", {
-            current,
-            event,
-            filename,
-            gap: gap === true,
+      { location },
+      {
+        current: active,
+        hear: (
+          { event, filename, gap },
+          { identity, network, registration },
+        ) => {
+          // Inotify and FSEvents can report loss of the directory itself
+          // by its own name, or its target's name behind a link. A real
+          // child can have that name too. Compare the opened directory
+          // before routing the event to any cache or member (#2906, #3226).
+          // A Windows watch hears its own name only when the directory was
+          // renamed in letter case alone (`endWatchWithDirectory`).
+          if (
+            lane === "compiler" &&
+            event === "rename" &&
+            filename !== null &&
+            (this.backend.platform === "win32"
+              ? filename.toLowerCase() ===
+                path.basename(registration).toLowerCase()
+              : filename === path.basename(location) ||
+                filename === path.basename(registration))
+          ) {
+            const current = directoryIdentity(location);
+            if (identity !== undefined && current === identity)
+              this.deferOwnRename(location, filename, network);
+            else if (this.backend.platform !== "win32") {
+              this.deferNotification({
+                changed: location,
+                gap,
+                lane,
+                location,
+                network,
+                rename: true,
+              });
+              // Without both identities keep both interpretations.
+              if (identity !== undefined && current !== undefined) return;
+            }
+          }
+          this.deferNotification({
+            gap,
             lane,
             location,
+            network,
+            changed:
+              filename === null ? undefined : path.resolve(location, filename),
+            rename: event === "rename",
           });
-        if (!current) return;
-        this.endedWatches[lane].delete(location);
-        // Inotify and FSEvents can report loss of the directory itself
-        // by its own name, or its target's name behind a link. A real
-        // child can have that name too. Compare the opened directory
-        // before routing the event to any cache or member (#2906, #3226).
-        // A Windows watch hears its own name only when the directory was
-        // renamed in letter case alone (`endWatchWithDirectory`).
-        if (
-          lane === "compiler" &&
-          event === "rename" &&
-          filename !== null &&
-          (this.backend.platform === "win32"
-            ? filename.toLowerCase() ===
-              path.basename(registration).toLowerCase()
-            : filename === path.basename(location) ||
-              filename === path.basename(registration))
-        ) {
-          const current = directoryIdentity(location);
-          if (identity !== undefined && current === identity)
-            this.deferOwnRename(location, filename, network);
-          else if (this.backend.platform !== "win32") {
-            this.deferNotification({
-              changed: location,
-              gap: gap === true,
-              lane,
-              location,
-              network,
-              rename: true,
-            });
-            // Without both identities keep both interpretations.
-            if (identity !== undefined && current !== undefined) return;
-          }
-        }
-        this.deferNotification({
-          gap: gap === true,
-          lane,
-          location,
-          network,
-          changed:
-            filename === null ? undefined : path.resolve(location, filename),
-          rename: event === "rename",
-        });
+        },
+        // The log tells an event that was left out from one that never came.
+        told: this.debugs
+          ? (event, current) =>
+              this.reportWatch("told", { current, ...event, lane, location })
+          : undefined,
       },
+      () => this.isServed(location),
     );
-    this.watchedDirectories.set(watcher, { identity, location, registration });
-    // The place answered just now, so this lookup cannot wait for a lost drive.
-    network = this.isServed(location);
     // Nothing told what came before the watch, and it can look absent.
     this.askAgain({
       changed: undefined,
@@ -6159,53 +6207,55 @@ export class WatchTopology {
         },
       );
     const { target: registration, entry: topologyEntry } = plan;
-    // The input also leaves when the directory that holds it does.
-    const identity = directoryIdentity(location);
-    // An entry is watched through its parent, which can go after it.
+    // An entry is watched through its parent, which can go after it. The input
+    // itself also leaves when the directory that holds it does.
     const parent =
       topologyEntry === undefined
         ? undefined
         : { location: registration, identity: directoryIdentity(registration) };
-    let network = false;
     const lookAgain = () =>
       this.lookAgain("plugin", location, () =>
         this.notePluginNotification(location),
       );
-    const watcher = this.openDirectoryWatch(
-      registration,
+    const { network, watcher } = this.openFolderWatch(
+      "plugin",
       false,
-      (_event, filename) => {
-        if (!current()) return;
-        this.endedWatches.plugin.delete(location);
-        this.beginLexicalTransaction();
-        if (filename === null) {
-          this.notePluginNotification(location);
-          if (network) lookAgain();
-          return;
-        }
-        if (topologyEntry !== undefined) {
-          if (
-            this.lexicalIdentities.lexicalMatches(
-              path.join(registration, topologyEntry),
-              path.join(registration, filename),
+      { location, parent, registration },
+      {
+        current,
+        hear: ({ filename }, { network }) => {
+          this.beginLexicalTransaction();
+          if (filename === null) {
+            this.notePluginNotification(location);
+            if (network) lookAgain();
+            return;
+          }
+          if (topologyEntry !== undefined) {
+            if (
+              this.lexicalIdentities.lexicalMatches(
+                path.join(registration, topologyEntry),
+                path.join(registration, filename),
+              )
             )
-          )
-            this.notePluginNotification(location, network);
-          return;
-        }
-        const changed = path.resolve(location, filename);
-        // The one decision every watcher that hears a plugin path shares;
-        // here it drops the entry of a directory the build passes over.
-        if (this.isPluginInput(changed))
-          this.notePluginNotification(changed, network);
+              this.notePluginNotification(location, network);
+            return;
+          }
+          const changed = path.resolve(location, filename);
+          // The one decision every watcher that hears a plugin path shares;
+          // here it drops the entry of a directory the build passes over.
+          if (this.isPluginInput(changed))
+            this.notePluginNotification(changed, network);
+        },
+      },
+      () => {
+        // No link is followed below the top of a tree, so one question answers
+        // for all of it. A drive can hold a folder of another computer.
+        const served = networks.get(plan.tree) ?? this.isServed(plan.tree);
+        networks.set(plan.tree, served);
+        return served;
       },
     );
-    // No link is followed below the top of a tree, so one question answers for
-    // all of it. A drive can hold a folder that is served by another computer.
-    network = networks.get(plan.tree) ?? this.isServed(plan.tree);
-    networks.set(plan.tree, network);
     if (network) lookAgain();
-    this.watchedDirectories.set(watcher, { identity, location, parent });
     return watcher;
   }
 
@@ -8304,6 +8354,32 @@ function listingSelection(project: ITtscParsedProjectConfig): string {
 type PluginRegistration =
   | { target: string; tree: string; entry?: string }
   | { directory: Buffer; name?: Buffer };
+
+/** What a live watch keeps of the directory it was opened on. */
+type WatchedDirectory = {
+  identity: string | undefined;
+  location: string;
+  parent?: { identity: string | undefined; location: string };
+  /** The physical path a directory's own watch was opened under. */
+  registration?: string;
+};
+
+/** What the system tells of a watched folder; `gap` tells that names were lost. */
+type FolderEvent = {
+  event: "change" | "rename";
+  filename: string | null;
+  gap: boolean;
+};
+
+/**
+ * A folder as its watch found it, the path the system watches, and whether a
+ * server holds it.
+ */
+type OpenedFolder = {
+  identity: string | undefined;
+  network: boolean;
+  registration: string;
+};
 
 /**
  * A watch limit leaves several places uncovered, so no single key applies.
