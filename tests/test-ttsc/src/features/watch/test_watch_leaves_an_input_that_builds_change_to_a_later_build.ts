@@ -13,8 +13,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * The load of a build can write a file that the watch follows. A build at once
  * for each such change never lets the watch rest.
  *
- * 1. Change an input during a build, twice: both ask at once. Change it during
- *    the next builds: each asks once, after 1, 2 and 4 seconds.
+ * 1. Change an input during a build, twice: both ask at once. Change it during the
+ *    next builds: each asks once, after 1, 2 and 4 seconds.
  * 2. Change it before a build, after one, or without a time, and during builds
  *    that do not follow each other: each asks at once. A drive whose clock is
  *    behind tells two times, and the later one decides.
