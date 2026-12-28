@@ -167,6 +167,10 @@ type DumpNode struct {
   // Missing text or an unusable boundary leaves this field empty.
   Signature string `json:"signature,omitempty"`
 
+  // Doc is the prose of the declaration's documentation comment before its
+  // first tag, in one line and uncapped. A declaration without prose omits it.
+  Doc string `json:"doc,omitempty"`
+
   File          string             `json:"file"`
   External      bool               `json:"external"`
   Ignored       bool               `json:"ignored,omitempty"`
@@ -419,6 +423,7 @@ func newDumpFacts(g *Graph, paths *dumpPathMapper, ignored map[string]bool, sour
       EnumMembers:    dumpEnumMembers(n.EnumMembers),
       ObjectMembers:  ctx.objectMembers(n),
       Signature:      ctx.declarationSignature(n),
+      Doc:            n.Doc,
       Evidence:       withoutFile(ctx.evidence(n.File, n.Pos, n.End)),
       Implementation: ctx.evidence(n.ImplementationFile, n.ImplementationPos, n.ImplementationEnd),
       Decorators:     decByNode[n.ID],

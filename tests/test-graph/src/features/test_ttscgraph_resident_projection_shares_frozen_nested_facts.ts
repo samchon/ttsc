@@ -32,7 +32,7 @@ export async function test_ttscgraph_resident_projection_shares_frozen_nested_fa
     project: "/authored",
     tsconfig: "tsconfig.json",
     provenance: {
-      schemaVersion: 8,
+      schemaVersion: 9,
       capabilities: ["docTags"],
       producer: { tool: "authored", version: "1", typescript: "none" },
       universe: { configs: [], roots: [] },

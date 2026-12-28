@@ -7,7 +7,7 @@ import type { ITtscGraphSnapshot } from "../../../../../packages/graph/src/struc
 const fixtures = {
   initial: {
     protocolVersion: 1,
-    schemaVersion: 8,
+    schemaVersion: 9,
     project: "/fixture",
     tsconfig: "tsconfig.json",
     producer: {
@@ -46,7 +46,7 @@ const fixtures = {
   },
   unicode: {
     protocolVersion: 1,
-    schemaVersion: 8,
+    schemaVersion: 9,
     project: "/fixture",
     tsconfig: "tsconfig.json",
     producer: {
@@ -100,7 +100,7 @@ const fixtures = {
   },
   duplicateConfig: {
     protocolVersion: 1,
-    schemaVersion: 8,
+    schemaVersion: 9,
     project: "/fixture",
     tsconfig: "tsconfig.json",
     producer: {
@@ -186,7 +186,7 @@ const fixtures = {
   },
   duplicateManifest: {
     protocolVersion: 1,
-    schemaVersion: 8,
+    schemaVersion: 9,
     project: "/fixture",
     tsconfig: "tsconfig.json",
     producer: {

@@ -68,6 +68,7 @@ export function test_ttscgraph_wire_guard_checks_every_declared_field(): void {
         decorators: [{ name: "Get", arguments: [{ literal: "/" }] }],
         docTags: [{ name: "evidence", text: "docs.md" }],
         signature: "class A",
+        doc: "The first letter.",
         evidence: span,
         implementation: span,
       },

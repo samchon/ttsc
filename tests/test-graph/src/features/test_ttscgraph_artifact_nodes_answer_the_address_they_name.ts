@@ -12,7 +12,7 @@ const dump = (): ITtscGraphDump => ({
   project: "/fixture",
   tsconfig: "tsconfig.json",
   provenance: {
-    schemaVersion: 8,
+    schemaVersion: 9,
     capabilities: ["docTags", "artifactNodes"],
     producer: { tool: "fixture", version: "", typescript: "7.0.0-dev" },
     artifactProducer: { tool: "fixture lint", version: "", typescript: "" },

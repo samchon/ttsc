@@ -153,7 +153,7 @@ export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): 
     ],
     [
       "dump of an older schema",
-      /sends dump schema v5, this client reads v8\. Reinstall @ttsc\/graph/,
+      /sends dump schema v5, this client reads v9\. Reinstall @ttsc\/graph/,
       ({ port, id, receive }) => {
         const response = emptyResponse(id);
         response.dump!.provenance.schemaVersion = 5;
@@ -162,11 +162,11 @@ export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): 
     ],
     [
       "snapshot of a newer schema",
-      /sends dump schema v9, this client reads v8\. Reinstall @ttsc\/graph/,
+      /sends dump schema v10, this client reads v9\. Reinstall @ttsc\/graph/,
       answers(() => ({
         mode: "initial",
         changed: true,
-        snapshot: { ...sessionTransaction(), schemaVersion: 9 },
+        snapshot: { ...sessionTransaction(), schemaVersion: 10 },
       })),
     ],
     [

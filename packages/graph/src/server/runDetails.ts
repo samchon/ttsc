@@ -47,9 +47,9 @@ const CONTAINER_KINDS = new Set<ITtscGraphNode["kind"]>([
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown and ambiguous handles are not converted to guessed declarations; capped members withdraw the corresponding completeness audit.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes declared shape from implementation bodies; helper documentation explains member, reference and citation limits.
  * @evidence contracts/performance.md#efficient-algorithms Each handle uses the shared resolver, whose dotted-suffix fallback may scan V nodes; resolved relationships inspect D incident edges and retain only K ranked references in O(DK) time and O(K) temporary space, where K is at most four, while member/literal output scales with the declaration's own members.
- * @evidence contracts/performance.md#reuse-equivalent-work The graph shares generation indexes and source-line adjudications across handles and requests; this call builds fresh caller-owned projections because request limits and selected handles differ.
+ * @evidence contracts/performance.md#reuse-equivalent-work The graph shares generation indexes across handles and requests; this call builds fresh caller-owned projections because request limits and selected handles differ.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Detail, ambiguity and unknown arrays live for this request and transfer to its caller; no query history or native handle is retained by this operation.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation reads in-memory facts; source lines arrive through graph.source, the reader that owns file access.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation reads in-memory facts; no file, path or process.
  */
 export function runDetails(
   graph: TtscGraphMemory,
@@ -115,7 +115,7 @@ export function runDetails(
     if (node.evidence?.startLine) detail.line = node.evidence.startLine;
     const sig = signatureOf(graph, node);
     if (sig !== undefined) detail.signature = sig;
-    const doc = docOf(graph, node);
+    const doc = docOf(node);
     if (doc !== undefined) detail.doc = doc;
     const decorators = decoratorsOf(node);
     if (decorators !== undefined) detail.decorators = decorators;
@@ -539,8 +539,8 @@ function evidenceCoordinatesOf(
 }
 
 /**
- * What the declaration says it is: the first sentence of the doc comment
- * written above it.
+ * What the declaration says it is: the first sentence of its documentation
+ * comment, as the producer read it from the compiler.
  *
  * A tour hands back names, edges, spans, and signatures, and a model given them
  * still opens the files — "let me read the actual source at the key hops to
@@ -550,53 +550,20 @@ function evidenceCoordinatesOf(
  * declaration's documentation, not the body of the work: an index that lists a
  * symbol with what it is for is doing an index's job.
  *
- * @evidence contracts/common.md#principled-implementation Provenance-gated lines are scanned immediately above the declaration for JSDoc prose, stopping before tags and returning its first sentence.
- * @evidence contracts/common.md#clear-and-simple-design This helper owns a short documentation projection; the source reader owns immutable generation validation and caching.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing or mismatched source yields absence rather than an inferred purpose from names or implementation text.
+ * @evidence contracts/common.md#principled-implementation The compiler decides which comment documents the declaration and where its tags begin; a period ends the sentence only before whitespace or the end.
+ * @evidence contracts/common.md#clear-and-simple-design The producer owns the text and this helper owns its display length, as with signatures.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A declaration without prose yields absence rather than an inferred purpose from names or implementation text.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain first-sentence purpose and distinguish declaration prose from implementation bodies.
- * @evidence contracts/performance.md#efficient-algorithms The source reader supplies indexed, cached lines; this helper scans only the adjacent comment and joins its prose, costing the comment's lines and characters.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Source-byte validation and line splitting are shared by the reader; this pure projection does not coordinate a separate result cache.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Comment and prose arrays are local to this call and no history or handle is retained.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation reads lines through graph.source, the reader that owns file access, and adds none of its own.
+ * @evidence contracts/performance.md#efficient-algorithms One search and one cut over the prose of one declaration.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work The graph node already shares the prose; this pure projection coordinates no result cache.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned text transfers to its caller and no history or handle is retained.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation cuts in-memory text; no file, path or process.
  */
-export function docOf(
-  graph: TtscGraphMemory,
-  node: ITtscGraphNode,
-): string | undefined {
-  const evidence = node.evidence;
-  const lines =
-    evidence === undefined ? undefined : graph.source.lines(evidence.file);
-  if (lines === undefined || evidence === undefined) return undefined;
-  let index = evidence.startLine - 2;
-  while (index >= 0 && (lines[index] ?? "").trim() === "") index--;
-  if (index < 0 || !(lines[index] ?? "").trim().endsWith("*/"))
-    return undefined;
-  const block: string[] = [];
-  for (; index >= 0; index--) {
-    const line = (lines[index] ?? "").trim();
-    // An earlier comment ends here, so code stands between it and the end of
-    // the one this began with.
-    if ((block.length === 0 ? line.slice(0, -2) : line).includes("*/"))
-      return undefined;
-    block.unshift(line);
-    if (line.startsWith("/**")) break;
-    if (line.startsWith("/*")) return undefined;
-  }
-  if (index < 0) return undefined;
-  const prose: string[] = [];
-  for (const line of block) {
-    const text = line
-      .replace(/^\/\*\*+/, "")
-      .replace(/\*\/$/, "")
-      .replace(/^\*+ ?/, "")
-      .trim();
-    if (text.startsWith("@")) break;
-    if (text !== "") prose.push(text);
-  }
-  const joined = prose.join(" ").trim();
-  if (joined === "") return undefined;
-  const stop = joined.search(/\.(\s|$)/);
-  const sentence = stop > 0 ? joined.slice(0, stop + 1) : joined;
+export function docOf(node: ITtscGraphNode): string | undefined {
+  const prose = node.doc;
+  if (prose === undefined || prose === "") return undefined;
+  const stop = prose.search(/\.(\s|$)/);
+  const sentence = stop > 0 ? prose.slice(0, stop + 1) : prose;
   return sentence.length > MAX_DOC_CHARS
     ? sentence.slice(0, MAX_DOC_CHARS).trimEnd() + "…"
     : sentence;

@@ -502,14 +502,21 @@ func collectMembers(g *Graph, path string, statement *shimast.Node) {
 
 func putDeclaredNode(g *Graph, path, name string, kind NodeKind, declaration *shimast.Node) {
   id := nodeID(path, name, kind)
-  // Tags belong to the identity, not to whichever declaration of it wins the
-  // display span below. An overload run documented on its first signature and
-  // implemented underneath returns early from the node branch, so collecting
-  // there would drop exactly the declaration authors write documentation on.
-  collectDocTags(g, id, declaration)
+  // Documentation belongs to the identity, not to whichever declaration of it
+  // wins the display span below. An overload run documented on its first
+  // signature and implemented underneath returns early from the node branch, so
+  // collecting there would drop exactly the declaration authors write it on.
+  file := shimast.GetSourceFileOfNode(declaration)
+  docs := documentationOf(declaration, file)
+  collectDocTags(g, id, declaration, file, docs)
+  doc := docProse(docs)
   hasBody := declarationHasImplementation(declaration, kind)
-  if _, exists := g.Nodes[id]; exists {
+  if known, exists := g.Nodes[id]; exists {
+    if known.Doc != "" {
+      doc = known.Doc
+    }
     if !hasBody || g.bodyNodes[id] {
+      known.Doc = doc
       return
     }
   }
@@ -517,6 +524,7 @@ func putDeclaredNode(g *Graph, path, name string, kind NodeKind, declaration *sh
     ID:           id,
     Name:         name,
     Simple:       simpleName(declaration.Symbol()),
+    Doc:          doc,
     Kind:         kind,
     File:         path,
     Pos:          declaration.Pos(),

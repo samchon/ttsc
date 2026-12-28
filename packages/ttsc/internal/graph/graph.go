@@ -72,6 +72,11 @@ type Node struct {
   // split exact instead of guessing.
   Simple string
 
+  // Doc is the prose of the documentation comment the parser attached to the
+  // declaration, up to its first tag, in one line. Of several declarations with
+  // this identity the first documented one speaks. Empty when none has prose.
+  Doc string
+
   Kind NodeKind
   File string
 

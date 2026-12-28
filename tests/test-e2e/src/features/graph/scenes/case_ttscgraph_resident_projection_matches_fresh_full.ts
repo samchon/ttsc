@@ -42,14 +42,14 @@ const { TtscGraphProtocol } = require_(
  *    the answer the first one stored, and a later edit to reach it.
  * 4. Join the resident owner before restoring any shared source bytes.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual resident-state graph and public loadGraph calls compare complete nodes/edges, every exact id/name/symbol/relation/citation query, exported facts and source authority. Native validated frames establish initial/unchanged/incremental/reload and the shard set their upserts and deletes build, without a repeated manifest; unchanged file facts/buckets retain identity during small edits. The native query of a real Git worktree marks exactly the ignored source.
+ * @evidence contracts/testing.md#behavioral-verification Actual resident-state graph and public loadGraph calls compare complete nodes/edges, every exact id/name/symbol/relation/citation query and exported facts. Native validated frames establish initial/unchanged/incremental/reload and the shard set their upserts and deletes build, without a repeated manifest; unchanged file facts/buckets retain identity during small edits. The native query of a real Git worktree marks exactly the ignored source.
  * @evidence contracts/testing.md#independent-expectations Literal authored class/member, cross-file barrel/import, deletion/rename and independent-root controls define expected presence and signatures. A separately executed native dump and cold model provide the complete semantic oracle; explicit reference assertions distinguish allocation without timing thresholds.
- * @evidence contracts/testing.md#distinguishing-cases Initial/no-op, body versus API edit, deleted source, renamed source with barrel update, config reload, root membership change, retained old models and independently adjudicated current source bytes. The ignored source and an unignored one are told apart in the initial and every incremental frame.
+ * @evidence contracts/testing.md#distinguishing-cases Initial/no-op, body versus API edit, deleted source, renamed source with barrel update, config reload, root membership change and retained old models. The ignored source and an unignored one are told apart in the initial and every incremental frame.
  * @evidence contracts/testing.md#execution-ownership The Graph batch explicitly calls this scene. Workspace-built resident state, LinePeer, argv builder and generated decoder use the installed target's actual unmodified binary through the existing Host injection boundary. Its decoder callback retains each actual validated frame without replacing foreign exports or internals or fabricating producer responses. The no-publisher Host owns no SDK sidecars; the existing batch covers facade discovery separately.
  * @evidence contracts/e2e.md#necessary-boundary Only real serve/dump processes connect native shard deltas, generated decoding, resident projection and cold full construction, and only a real worktree connects the producer to git check-ignore; native units own the decision over a given membership. Authored source units separately own malformed transactions and artifact-only dependency cases.
  * @evidence contracts/e2e.md#shared-execution One upfront small fixture population borrows the existing installed target and binary. One resident producer spans the edits and a second one the restart, which only another process can show; one fresh dump per phase is necessary for the independent full oracle, with no additional install, Go build, packed SDK or compiler modification.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A dedicated config selects only upfront fixture sources, independent of the target's original profile. Each mutation follows the preceding completed graph/full observations. Finally awaits session close and verifies its original peer is no longer alive before restoring original bytes and removing the worktree it made; unknown closure retains inputs and withdraws target reuse. Assertion, close and restoration failures remain aggregate members.
- * @evidence contracts/e2e.md#preserved-coverage Adds the actual native oracle for four resident-projection source units without removing any existing Graph batch assertions. No-op identity, old frozen snapshots, real source authority and wider reload distinctions remain explicit here.
+ * @evidence contracts/e2e.md#preserved-coverage Adds the actual native oracle for the resident-projection source units without removing any existing Graph batch assertions. No-op identity, old frozen snapshots and wider reload distinctions remain explicit here. The client reads no source text, so there is no source authority left to compare.
  */
 export async function case_ttscgraph_resident_projection_matches_fresh_full(): Promise<void> {
   const target = installedTargetBoundary();
@@ -112,7 +112,6 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
   const retained: Array<{
     model: Model;
     facts: string;
-    lines: readonly string[] | undefined;
   }> = [];
   // Every shard key the native transactions hold so far.
   const shards = new Set<string>();
@@ -166,18 +165,9 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
       tsconfig,
       binary: target.binary,
     });
-    equalModel(
-      graph,
-      full,
-      Object.keys(originals).map((file) => `projection-oracle/${file}`),
-    );
-    for (const old of retained) {
+    equalModel(graph, full);
+    for (const old of retained)
       assert.equal(JSON.stringify(answers(old.model)), old.facts);
-      assert.equal(
-        old.model.source.lines("projection-oracle/model.ts"),
-        old.lines,
-      );
-    }
     if (mode === "initial" || mode === "incremental") {
       assert.deepEqual(ignoredStates(graph, "stable.ts"), [true], phase);
       const model = config.files.includes("model.ts")
@@ -227,7 +217,6 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
     retained.push({
       model: graph,
       facts: JSON.stringify(answers(graph)),
-      lines: graph.source.lines("projection-oracle/model.ts"),
     });
     previous = graph;
     return graph;
@@ -478,12 +467,8 @@ function ignoredStates(model: Model, file: string): boolean[] {
   ];
 }
 
-/** Compare complete current answers and independently derived source witnesses. */
-function equalModel(
-  actual: Model,
-  full: Model,
-  sources: readonly string[],
-): void {
+/** Compare complete current answers. */
+function equalModel(actual: Model, full: Model): void {
   assert.deepEqual(actual.nodes, full.nodes);
   assert.deepEqual(actual.edges, full.edges);
   assert.deepEqual(actual.exported(), full.exported());
@@ -503,23 +488,6 @@ function equalModel(
     "docs/stable.md#control",
   ])
     assert.deepEqual(actual.citing(target), full.citing(target));
-  const witness = (model: Model, file: string) =>
-    (
-      model.source as unknown as {
-        digests: { get(file: string): unknown } | undefined;
-      }
-    ).digests?.get(file);
-  // The fixture's own names include the sources a phase took away, whose
-  // witness must be gone.
-  const files = new Set([...full.nodes.map((node) => node.file), ...sources]);
-  assert.ok(
-    [...files].some((file) => witness(full, file) !== undefined),
-    "the native producer must witness its sources",
-  );
-  for (const file of files) {
-    assert.deepEqual(witness(actual, file), witness(full, file), file);
-    assert.deepEqual(actual.source.lines(file), full.source.lines(file), file);
-  }
 }
 
 /**

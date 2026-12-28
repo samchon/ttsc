@@ -72,9 +72,7 @@ type DocTag struct {
 //
 // Positions deduplicate, because `var a = 1, a = 2` declares one name twice
 // below one documentation block, and a tag is a property of where it is written.
-func collectDocTags(g *Graph, targetID string, declaration *shimast.Node) {
-  file := shimast.GetSourceFileOfNode(declaration)
-  docs := documentationOf(declaration, file)
+func collectDocTags(g *Graph, targetID string, declaration *shimast.Node, file *shimast.SourceFile, docs []*shimast.Node) {
   if len(docs) == 0 {
     return
   }
@@ -139,6 +137,16 @@ func documentationOf(declaration *shimast.Node, file *shimast.SourceFile) []*shi
   return statement.JSDoc(file)
 }
 
+// docProse renders what the documentation says before its first tag as one
+// line. Of several blocks above one declaration the nearest speaks for it, as
+// it does in the language service, even when it holds only tags.
+func docProse(docs []*shimast.Node) string {
+  if len(docs) == 0 {
+    return ""
+  }
+  return docTagText(docs[len(docs)-1].AsJSDoc().Comment)
+}
+
 // docTagKey identifies one written tag on one target.
 type docTagKey struct {
   target string
@@ -165,9 +173,10 @@ func docTagFact(tag *shimast.Node) *DocTag {
   }
 }
 
-// docTagText renders a tag's comment list as one line.
+// docTagText renders the comment list of a tag, or of a whole block, as one
+// line.
 //
-// A tag's text is a list of comment nodes: plain text runs, and link nodes for
+// The text is a list of comment nodes: plain text runs, and link nodes for
 // `{@link Foo}` and its two variants. The link nodes are rendered back to the
 // braced form they were written in, because a consumer matching a citation
 // target has to see the target as the author wrote it — and because the same

@@ -15,14 +15,13 @@ const dump = (): ITtscGraphDump => ({
   project: "/fixture",
   tsconfig: "tsconfig.json",
   provenance: {
-    schemaVersion: 8,
+    schemaVersion: 9,
     capabilities: ["artifactNodes", "sourceDigests"],
     producer: { tool: "fixture", version: "", typescript: "7.0.0-dev" },
     artifactProducer: { tool: "fixture lint", version: "", typescript: "" },
     universe: { configs: [], roots: [] },
-    // The document is deliberately absent from the manifest: a plugin read it,
-    // this Program did not, so the reader has no digest to trust and must fail
-    // closed rather than reach for the file.
+    // A plugin read the document and this Program did not, so no digest vouches
+    // for its text.
     sources: [],
   },
   diagnostics: [],
@@ -57,9 +56,9 @@ const dump = (): ITtscGraphDump => ({
  * prose from its heading to the next one, so "return the span, not the text" is
  * the only thing standing between an index and a document dump.
  *
- * It holds today because the source reader is fail-closed: a file the compiler
- * never loaded has no digest, so nothing can be sliced out of it. That is a
- * property of a different module, which is why it is asserted here.
+ * It holds because the dump carries no text of an artifact and `details` opens
+ * no file. The document exists here, so that an answer which read it would be
+ * found.
  *
  * 1. Write a Markdown file containing the heading and a body sentence, and build a
  *    memory over a dump whose section node points at it with no source digest.
@@ -69,7 +68,7 @@ const dump = (): ITtscGraphDump => ({
  *
  * @evidence contracts/testing.md#behavioral-verification runDetails over a TtscGraphMemory whose project is a temporary directory holding docs/discount.md must answer the handle "docs/discount.md#coupon-stacking" with name "Coupon stacking" and sourceSpan.startLine 12, with the JSON of the whole answer not containing the body sentence and with no members.
  * @evidence contracts/testing.md#independent-expectations The heading text, the line 12 (eleven preamble lines precede the heading in the file the test writes) and the body sentence are literals authored by the test; the check searches the serialized answer, so a body leaking through any field would be found.
- * @evidence contracts/testing.md#distinguishing-cases The document exists on disk and contains the body, but the dump's source manifest is empty so the reader has no digest to trust; the heading and span must be returned while the prose and any invented members must not. A dump that does list the document's digest is not exercised.
+ * @evidence contracts/testing.md#distinguishing-cases The document exists on disk and contains the body, and the dump names its path and line; the heading and span must be returned while the prose and any invented members must not. A dump that does list the document's digest is not exercised.
  * @evidence contracts/testing.md#execution-ownership Calls TtscGraphMemory.from and runDetails in the test process over a real temporary directory holding the Markdown file; no consumer is installed and no native producer or host is started.
  */
 export function test_ttscgraph_details_never_returns_an_artifact_body(): void {
