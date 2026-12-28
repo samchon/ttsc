@@ -52,6 +52,9 @@ func TestPrismaUnitsCarryTheirParsedDigests(t *testing.T) {
     Name:   "Bare",
     Fields: []prismaField{{Name: "id", Symbol: "column"}},
   })
+  if len(bare) != 2 {
+    t.Fatalf("materialized %d units of the bare model, want 2", len(bare))
+  }
   for _, unit := range bare {
     if unit.Digest != "" {
       t.Fatalf("%s invented digest %q for a parse that carried none", unit.Target, unit.Digest)

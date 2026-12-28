@@ -22,11 +22,11 @@ import (
  *
  *  1. Cite a Markdown section from an ordinary project source.
  *  2. Parse another source through a project link to an external directory.
- *  3. Assert the external source adds no host obligation.
+ *  3. Assert the uncited section is owed and the external source owes nothing.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check exercises the authored fixture. Assert the external source adds no host obligation.
- * @evidence contracts/testing.md#independent-expectations A Program can spell an external file through a link below the project. A lexical containment check admitted it to a source glob below `src`, even though the physical source is outside the declared base. A host with no citation then acquired an obligation the population did not own. The authored scenario requires this outcome: Assert the external source adds no host obligation.
- * @evidence contracts/testing.md#distinguishing-cases The Program holds an in-project source that cites the only section and a second source reached through a link to a directory outside the project. The reference sets singleEvidencePerSymbol, so a selected uncited host such as IExternal would be reported; the expected result is zero reported messages. No contrasting case with an uncited in-project source or a link that stays inside the root is run here, so the silence also fits a claim that selected nothing.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check judges an in-project source and one behind a link that leads out of the project. The uncited section must be the only finding.
+ * @evidence contracts/testing.md#independent-expectations The physical source of a linked file decides whether the declared base holds it. The reference sets singleEvidencePerSymbol, so a selected IExternal would be reported for its missing citation.
+ * @evidence contracts/testing.md#distinguishing-cases The in-project source cites one section. The other section shows that the claim is active, so the silence about IExternal is not that of a claim that selected nothing.
  * @evidence contracts/testing.md#execution-ownership TestTypeScriptPopulationExcludesAProgramSourceLinkedOutsideItsRoot runs as a Go unit entry in the native package. graphRule.Check executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestTypeScriptPopulationExcludesAProgramSourceLinkedOutsideItsRoot(t *testing.T) {
@@ -42,7 +42,7 @@ func TestTypeScriptPopulationExcludesAProgramSourceLinkedOutsideItsRoot(t *testi
       t.Fatal(err)
     }
   }
-  if err := os.WriteFile(filepath.Join(root, "docs", "spec.md"), []byte("# Spec\n\n## Sale\n"), 0o644); err != nil {
+  if err := os.WriteFile(filepath.Join(root, "docs", "spec.md"), []byte("# Spec\n\n## Sale\n\n## Owed {#owed}\n"), 0o644); err != nil {
     t.Fatal(err)
   }
   if err := os.WriteFile(filepath.Join(outside, "External.ts"), []byte("export interface IExternal {}\n"), 0o644); err != nil {
@@ -86,7 +86,5 @@ func TestTypeScriptPopulationExcludesAProgramSourceLinkedOutsideItsRoot(t *testi
     }]}`),
     reporter,
   ))
-  if len(reporter.messages) != 0 {
-    t.Fatalf("a source outside the base became a claim host: %q", reporter.messages)
-  }
+  assertOwed(t, reporter.messages, "docs/spec.md#owed")
 }

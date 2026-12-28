@@ -13,10 +13,11 @@ import (
  *  1. Supply a selected host and one retained unit under an unhealthy reference state.
  *  2. Enable both cardinality options with no positive evidence.
  *  3. Assert the evaluator derives neither cardinality nor missing coverage.
+ *  4. Call the same reference healthy and require both.
  *
- * @evidence contracts/testing.md#behavioral-verification evaluateEvidenceGraph receives a healthy host and an unhealthy reference retaining one selected unit with both cardinality policies; it must return no findings.
+ * @evidence contracts/testing.md#behavioral-verification evaluateEvidenceGraph receives a healthy host and an unhealthy reference that retains one selected unit under both cardinality policies, and must return no finding. The same reference called healthy must report the missing coverage and the cardinality.
  * @evidence contracts/testing.md#independent-expectations Partial unavailable data cannot establish missing coverage or cardinality even when its retained subset has one unit.
- * @evidence contracts/testing.md#distinguishing-cases The only case is the unhealthy reference (Healthy false, supplied directly without a loader) with a zero-evidence host and both policies on, asserted to yield no findings; the healthy twin that would report is not executed here, so the test detects a regression that derives findings from an unhealthy reference but not one that stops deriving them for healthy ones.
+ * @evidence contracts/testing.md#distinguishing-cases The two runs differ in the health of the reference alone, so the silence of the first belongs to that health.
  * @evidence contracts/testing.md#execution-ownership TestReferencePolicyDerivesNothingFromAnUnhealthyReference is a selectable native Go unit entry exercising the owning operations named in its behavioral answer in-process. Its direct fixture values and local comparisons require no installed artifact or product process.
  */
 func TestReferencePolicyDerivesNothingFromAnUnhealthyReference(t *testing.T) {
@@ -38,33 +39,38 @@ func TestReferencePolicyDerivesNothingFromAnUnhealthyReference(t *testing.T) {
     Line:     1,
     Readable: "Markdown H2 'Contract'",
   }
-  messages := evaluateEvidenceGraph([]claimState{{
-    Spec: claimSpec{
-      Index:   0,
-      Type:    artifactTypeScript,
-      Symbols: symbolSet{"function": true},
-    },
-    Paths:   []string{"src/test.ts"},
-    Hosts:   []*evidenceUnit{host},
-    Healthy: true,
-    References: []referenceState{{
-      Spec: referenceSpec{
-        Index: 0,
-        Type:  artifactMarkdown,
-        Policy: referencePolicy{
-          UniqueEvidence:          true,
-          SingleEvidencePerSymbol: true,
-        },
-        Symbols: symbolSet{"h2": true},
+  evaluate := func(healthy bool) graphDiagnostics {
+    return evaluateEvidenceGraph([]claimState{{
+      Spec: claimSpec{
+        Index:   0,
+        Type:    artifactTypeScript,
+        Symbols: symbolSet{"function": true},
       },
-      Paths:        []string{"docs/spec.md"},
-      Units:        []*evidenceUnit{unit},
-      Scopes:       []*evidenceUnit{unit},
-      UnitsByScope: map[string][]*evidenceUnit{unit.ID: {unit}},
-      Healthy:      false,
-    }},
-  }}, nil)
-  if len(messages) != 0 {
+      Paths:   []string{"src/test.ts"},
+      Hosts:   []*evidenceUnit{host},
+      Healthy: true,
+      References: []referenceState{{
+        Spec: referenceSpec{
+          Index: 0,
+          Type:  artifactMarkdown,
+          Policy: referencePolicy{
+            UniqueEvidence:          true,
+            SingleEvidencePerSymbol: true,
+          },
+          Symbols: symbolSet{"h2": true},
+        },
+        Paths:        []string{"docs/spec.md"},
+        Units:        []*evidenceUnit{unit},
+        Scopes:       []*evidenceUnit{unit},
+        UnitsByScope: map[string][]*evidenceUnit{unit.ID: {unit}},
+        Healthy:      healthy,
+      }},
+    }}, nil)
+  }
+  if messages := evaluate(false); len(messages) != 0 {
     t.Fatalf("partial reference produced derived diagnostics instead of deferring to its loader failure:\n%s", strings.Join(problemMessages(messages), "\n"))
   }
+  healthy := evaluate(true)
+  assertProblemContains(t, healthy, "Missing acknowledgement for 'docs/spec.md#contract'")
+  assertProblemContains(t, healthy, "singleEvidencePerSymbol requires exactly")
 }

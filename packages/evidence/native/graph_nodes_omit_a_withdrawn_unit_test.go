@@ -100,14 +100,6 @@ func TestGraphNodesOmitAWithdrawnUnit(t *testing.T) {
       )
     }
   }
-  for _, unit := range withdrawn {
-    if published[unit.Target] {
-      t.Fatalf(
-        "the withdrawn unit %s was published; the rule says it is not part of the surface",
-        unit.Target,
-      )
-    }
-  }
   for _, target := range []string{"prisma:Ledger", "prisma:Ledger.amount", "prisma:Ledger.sale"} {
     if published[target] {
       t.Fatalf("the literal withdrawn address %s was published", target)

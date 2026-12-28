@@ -21,19 +21,3 @@ func generalRelativeProjectPath(root string, absolute string) (string, bool) {
   }
   return strings.TrimPrefix(relative, "./"), true
 }
-
-func generalProjectPath(root string, relative string) string {
-  local := filepath.FromSlash(relative)
-  absolute := local
-  if !filepath.IsAbs(local) {
-    absolute = filepath.Join(filepath.FromSlash(root), local)
-  }
-  projectRelative, err := filepath.Rel(
-    filepath.FromSlash(root),
-    filepath.Clean(absolute),
-  )
-  if err != nil {
-    return filepath.ToSlash(filepath.Clean(absolute))
-  }
-  return strings.TrimPrefix(filepath.ToSlash(projectRelative), "./")
-}

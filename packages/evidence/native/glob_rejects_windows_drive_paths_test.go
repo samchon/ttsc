@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "strings"
   "testing"
 )
 
@@ -16,9 +17,9 @@ import (
  *  2. Compile drive-absolute and drive-relative patterns.
  *  3. Assert only the project-relative form is accepted.
  *
- * @evidence contracts/testing.md#behavioral-verification newGlobSet must accept `docs/**\/*.md` and must return an error for `C:\docs\**\*.md` and `C:docs\**\*.md`.
+ * @evidence contracts/testing.md#behavioral-verification newGlobSet must accept `docs/**\/*.md` and must refuse `C:\docs\**\*.md` and `C:docs\**\*.md` as absolute patterns, with the repair.
  * @evidence contracts/testing.md#independent-expectations The expectations are authored from the project-relative contract: a drive-letter path, including the drive-relative `C:docs`, resolves against a drive rather than the project root and must be refused wherever the test runs.
- * @evidence contracts/testing.md#distinguishing-cases A drive-absolute and a drive-relative spelling against an ordinary relative pattern; only the presence of an error is asserted, not its wording.
+ * @evidence contracts/testing.md#distinguishing-cases A drive-absolute and a drive-relative spelling against an ordinary relative pattern. The reason is required, so a refusal of the pattern for its backslashes does not pass.
  * @evidence contracts/testing.md#execution-ownership TestGlobRejectsWindowsDrivePaths is a Go unit entry in the native test process; it calls newGlobSet on in-memory strings with no filesystem, consumer install or product host.
  */
 func TestGlobRejectsWindowsDrivePaths(t *testing.T) {
@@ -26,8 +27,8 @@ func TestGlobRejectsWindowsDrivePaths(t *testing.T) {
     t.Fatalf("project-relative glob was rejected: %v", err)
   }
   for _, pattern := range []string{`C:\docs\**\*.md`, `C:docs\**\*.md`} {
-    if _, err := newGlobSet([]string{pattern}); err == nil {
-      t.Fatalf("drive path %q was accepted", pattern)
+    if _, err := newGlobSet([]string{pattern}); err == nil || !strings.Contains(err.Error(), "is absolute; every files pattern must be project-relative") {
+      t.Errorf("drive path %q must be refused as absolute, got %v", pattern, err)
     }
   }
 }

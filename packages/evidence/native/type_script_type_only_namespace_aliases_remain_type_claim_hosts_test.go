@@ -17,7 +17,7 @@ import (
  *  3. Assert a type-only claim accepts the host and an imported Public ancestor covers the original type/property population.
  *  4. Require the original uncited interface alone, then remove only the import and require unimported Public evidence and its uncovered obligations.
  *
- * @evidence contracts/testing.md#behavioral-verification runIndexRule accepts the local namespace host and the original imported Public ancestor citation. Appending BoundaryNamespaceUncited produces exactly its missing acknowledgement without unresolved targets; removing only the Public import produces the unimported Public diagnostic and exactly the five original type/property obligations.
+ * @evidence contracts/testing.md#behavioral-verification runIndexRule accepts the local namespace host, leaving only the uncited section owed, and the original imported Public ancestor citation. Appending BoundaryNamespaceUncited produces exactly its missing acknowledgement without unresolved targets; removing only the Public import produces the unimported Public diagnostic and exactly the five original type/property obligations.
  * @evidence contracts/testing.md#independent-expectations The alias changes public resolution, not JSDoc ownership. A source inventory fix that omits the declaration host would leave the new type target one-way. The local Markdown heading and imported Public declarations prescribe coverage independently. BoundaryNamespaceUncited is deliberately outside that ancestor; the missing-import contrast must refuse Public rather than infer an unrelated global target.
  * @evidence contracts/testing.md#distinguishing-cases The original local host and imported contracts/claim/use modules preserve type-only namespace resolution. An uncited interface activates one independent obligation; the missing-import twin keeps the declarations but removes the claimant's resolution authority.
  * @evidence contracts/testing.md#execution-ownership TestTypeScriptTypeOnlyNamespaceAliasesRemainTypeClaimHosts runs as a Go unit entry in the native package. runIndexRule executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, and independent named subcases survive another subcase failure without installing a consumer or launching a product host.
@@ -25,7 +25,7 @@ import (
 func TestTypeScriptTypeOnlyNamespaceAliasesRemainTypeClaimHosts(t *testing.T) {
   t.Run("local_namespace_host", func(t *testing.T) {
     messages := runIndexRule(t, map[string]string{
-      "docs/spec.md": "## Contract\n",
+      "docs/spec.md": "## Contract\n\n## Owed\n",
       "src/contracts.ts": `
 /** @evidence docs/spec.md#contract This namespace defines the imported contract. */
 namespace Local {
@@ -39,7 +39,7 @@ export type { Local as Public };
       "symbol":"type",
       "reference":{"type":"markdown","files":["docs/spec.md"],"symbol":"h2"}
     }]}`)
-    assertNoProblems(t, messages)
+    assertOwed(t, messages, "docs/spec.md#owed")
   })
   files := map[string]string{
     "src/contracts.ts": "namespace Local {\n  export interface Input { id: string; }\n  export type Options = { enabled: boolean };\n  export function execute(): void {}\n  export const state = 1;\n}\nexport type { Local as Public };\n",
@@ -53,13 +53,7 @@ export type { Local as Public };
   originalContracts := files["src/contracts.ts"]
   files["src/contracts.ts"] += "\nexport interface BoundaryNamespaceUncited {}\n"
   t.Run("uncited_control", func(t *testing.T) {
-    control := runIndexRule(t, files, config)
-    if len(control) != 1 || !strings.Contains(control[0], "Missing acknowledgement for 'BoundaryNamespaceUncited'") {
-      t.Fatalf("the original uncited namespace control must be the only finding: %v", control)
-    }
-    if strings.Contains(strings.Join(control, "\n"), "Unresolved evidence target") {
-      t.Fatalf("the imported Public ancestor must remain resolved: %v", control)
-    }
+    assertOwed(t, runIndexRule(t, files, config), "BoundaryNamespaceUncited")
   })
   files["src/contracts.ts"] = originalContracts
   files["src/claim.ts"] = strings.Replace(files["src/claim.ts"], "import type { Public } from \"./contracts.js\";\n", "", 1)

@@ -42,6 +42,9 @@ func TestEvidenceSemanticAbsentExclusionCarriersSelectNothing(t *testing.T) {
   if len(problems) != 0 {
     t.Fatalf("an omitted carrier selection must decode: %v", problems)
   }
+  if len(config.Claims) != 3 {
+    t.Fatalf("decoded %d claims, want 3", len(config.Claims))
+  }
   for index, claim := range config.Claims {
     if len(claim.ExclusionCarriers.Patterns) != 0 {
       t.Fatalf(

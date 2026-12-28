@@ -41,6 +41,9 @@ func TestEvidenceSemanticReferencePolicyDefaultsPreserveReferenceBehavior(t *tes
   if len(problems) != 0 {
     t.Fatalf("unexpected decode diagnostics: %v", problems)
   }
+  if references := config.Claims[0].References; len(references) != 2 {
+    t.Fatalf("decoded %d references, want 2", len(references))
+  }
   for index, reference := range config.Claims[0].References {
     policy := reference.Policy
     if policy.NoExclude ||

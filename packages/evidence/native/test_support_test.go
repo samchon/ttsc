@@ -403,6 +403,27 @@ func assertProblemContains[T string | graphDiagnostic](t *testing.T, problems []
   )
 }
 
+// assertOwed requires one missing acknowledgement per target and nothing else.
+//
+// A claim without a selected host reports nothing, so silence cannot show that
+// a host exists. A case about a host leaves one unit uncited and requires it.
+func assertOwed[T string | graphDiagnostic](t *testing.T, problems []T, targets ...string) {
+  t.Helper()
+  messages := problemMessages(problems)
+  if len(messages) != len(targets) {
+    t.Fatalf("expected missing acknowledgements for %q only, got:\n%s", targets, strings.Join(messages, "\n"))
+  }
+  expected := map[string]int{}
+  for _, target := range targets {
+    expected[target]++
+  }
+  for target, count := range expected {
+    if owed := countProblemsContaining(messages, "Missing acknowledgement for '"+target+"'"); owed != count {
+      t.Fatalf("%q is owed %d times, want %d:\n%s", target, owed, count, strings.Join(messages, "\n"))
+    }
+  }
+}
+
 func countProblemsContaining[T string | graphDiagnostic](problems []T, expected string) int {
   messages := problemMessages(problems)
   count := 0

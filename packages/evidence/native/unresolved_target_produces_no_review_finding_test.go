@@ -16,10 +16,11 @@ import (
  *  1. Cite a heading no document declares, under a reference requiring review.
  *  2. Assert the unresolved-target diagnostic is reported and no review
  *     diagnostic accompanies it.
+ *  3. Assert the resolved citation beside it is still judged.
  *
- * @evidence contracts/testing.md#behavioral-verification runIndexRule reports unresolved Refunds beside a Pricing citation carrying an unfingerprinted review; messages naming Refunds must not also name an evidence-review derivative.
+ * @evidence contracts/testing.md#behavioral-verification runIndexRule reports unresolved Refunds beside a Pricing citation whose review has no fingerprint. Messages naming Refunds must not also name a review, and the review of Pricing must be reported.
  * @evidence contracts/testing.md#independent-expectations Resolution failure cannot establish a review obligation for a nonexistent target.
- * @evidence contracts/testing.md#distinguishing-cases The invalid Refunds citation shares a host with Pricing and its review tag. Only Refunds derivative suppression is asserted; this case does not independently establish that Pricing review processing still acts.
+ * @evidence contracts/testing.md#distinguishing-cases The invalid Refunds citation shares a host with Pricing and its review tag. The finding about Pricing shows that reviews are judged in the same run.
  * @evidence contracts/testing.md#execution-ownership TestUnresolvedTargetProducesNoReviewFinding is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestUnresolvedTargetProducesNoReviewFinding(t *testing.T) {
@@ -36,6 +37,7 @@ export interface ISale {
 `,
   }, requireReviewConfig)
   assertProblemContains(t, messages, "Unresolved evidence target 'docs/spec.md#refunds'")
+  assertProblemContains(t, messages, "Unfingerprinted @evidenceReview for 'docs/spec.md#pricing'")
   // The property is that no *review* finding is derived from the unresolved
   // citation, so both halves are matched: the review tag and the target. The
   // resolution diagnostic spells the target `target '<target>'`, so matching on

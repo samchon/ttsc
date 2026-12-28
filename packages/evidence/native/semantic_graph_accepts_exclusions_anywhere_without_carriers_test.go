@@ -25,16 +25,7 @@ func TestEvidenceSemanticGraphAcceptsExclusionsAnywhereWithoutCarriers(t *testin
     "src/service.ts": "/** @evidence docs/spec.md#implemented Implements the section. */\nexport function implement(): void {}\n\n/** @evidenceExclude docs/spec.md#deferred No carrier is declared, so any host may hold this. */\nexport function deferOperation(): void {}\n",
   }
   messages := runIndexRule(t, files, "{\"claims\":[{\"name\":\"operations\",\"type\":\"typescript\",\"files\":[\"src/**/*.ts\"],\"symbol\":\"function\",\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/spec.md\"],\"symbol\":\"h2\"}}]}")
-  output := strings.Join(messages, "\n")
-  if len(messages) != 0 {
-    t.Fatalf("unexpected findings: %s", output)
-  }
-  if strings.Contains(output, "Misplaced @evidenceExclude") {
-    t.Fatalf("unexpected %q in %s", "Misplaced @evidenceExclude", output)
-  }
-  if strings.Contains(output, "Missing acknowledgement") {
-    t.Fatalf("unexpected %q in %s", "Missing acknowledgement", output)
-  }
+  assertNoProblems(t, messages)
   withoutExclusion := make(map[string]string, len(files))
   for name, content := range files {
     withoutExclusion[name] = content

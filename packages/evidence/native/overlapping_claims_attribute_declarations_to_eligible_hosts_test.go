@@ -12,16 +12,16 @@ import "testing"
  *
  *  1. Select one file with separate type and property claims.
  *  2. Cite an H2 from the type and its selected H3 from the property.
- *  3. Assert both independent obligations pass without a false scope error.
+ *  3. Assert that each claim owes its uncited section alone.
  *
- * @evidence contracts/testing.md#behavioral-verification runIndexRule selects Entity's type and id property through two claims and requires no diagnostics after H2/H3 citations.
+ * @evidence contracts/testing.md#behavioral-verification runIndexRule selects Entity's type and its id property through two claims. After the H2 and H3 citations exactly the uncited H2 and the uncited H3 are owed.
  * @evidence contracts/testing.md#independent-expectations Each declaration belongs only to claims admitting its actual host kind; shared file inventory does not make both tags eligible everywhere.
- * @evidence contracts/testing.md#distinguishing-cases Different selectors and reference ranks detect indiscriminate copying, but the clean-only assertion does not independently establish activation of both claims.
+ * @evidence contracts/testing.md#distinguishing-cases Different selectors and reference ranks detect indiscriminate copying. Each claim owes one section of its own rank, which shows that both are active.
  * @evidence contracts/testing.md#execution-ownership TestOverlappingClaimsAttributeDeclarationsToEligibleHosts is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestOverlappingClaimsAttributeDeclarationsToEligibleHosts(t *testing.T) {
   messages := runIndexRule(t, map[string]string{
-    "docs/spec.md": "## Entity\n### Identifier\n",
+    "docs/spec.md": "## Entity\n### Identifier\n## Owed Type\n### Owed Field\n",
     "src/entity.ts": `
 /** @evidence docs/spec.md#entity The type implements the entity contract. */
 export interface Entity {
@@ -45,5 +45,5 @@ export interface Entity {
       "reference":{"type":"markdown","files":["docs/spec.md"],"symbol":"h3"}
     }
   ]}`)
-  assertNoProblems(t, messages)
+  assertOwed(t, messages, "docs/spec.md#owed-type", "docs/spec.md#owed-field")
 }
