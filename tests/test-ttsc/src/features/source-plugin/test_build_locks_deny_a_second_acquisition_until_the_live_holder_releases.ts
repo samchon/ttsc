@@ -5,16 +5,14 @@ import path from "node:path";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
 import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
-import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
-import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
-import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/reclaimDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
 import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { expireTimer } from "../../../../utils/src/internal/expireTimer";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies lock admission: a live generation denies a second acquisition until
@@ -22,8 +20,8 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  * test_plugin_lock_protocol_initialization_preserves_existing_layouts.
  *
  * 1. Acquire each protocol's lease and assert a second acquisition is denied.
- *    Release each holder in finally. Assert each protocol admits a new lease
- *    and release those controls.
+ *    Release each holder. Assert each protocol admits a new lease and release
+ *    those controls.
  * 2. Retire a plugin generation, then reject its stale release/reclaim and a
  *    vanished legacy fence while a successor remains active.
  * 3. Let a successor take the lock between the two looks of one observation, and
@@ -40,10 +38,10 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  *    agree on its fence, the key must be free after one reclamation, and the
  *    other must not touch the successor (samchon/ttsc#2297).
  *
- * @evidence contracts/testing.md#behavioral-verification Actual plugin and dependency lock admission return null while a live generation occupies current, then admit post-release leases. Plugin-only reclamation retires one observed generation; its delayed release and second captured fence cannot retire the successor. A removed legacy path's fence likewise leaves a v3 successor active.
+ * @evidence contracts/testing.md#behavioral-verification Actual plugin and dependency lock admission refuse while a live generation occupies current, then admit post-release leases. Plugin-only reclamation retires one observed generation; its delayed release and second captured fence cannot retire the successor. A removed legacy path's fence likewise leaves a v3 successor active.
  * @evidence contracts/testing.md#independent-expectations Owning leases establish current occupancy. Literal true/false retirement results, exact successor fence, released classification and both retained generation paths distinguish ownership from pathname reuse. A real current-PID legacy record establishes the separate namespace input; no filesystem errors are injected.
  * @evidence contracts/testing.md#distinguishing-cases Both protocols cover occupied and released current. Plugin-only rows cover two captured fences, stale finalizer/reclaimer denial, normal successor release and legacy disappearance before v3 acquisition. A holder file that is held, missing or free, with one live pid, separates the holder from a later process. Either record or both are emptied, without contents or with NUL bytes. These ordered same-process rows do not prove two-process contention, departed-owner classification, worker barriers/close or single artifact publication/reuse. The source classifier unit separately owns errno distinctions.
- * @evidence contracts/testing.md#execution-ownership This named source unit imports the authored plugin/dependency lock owners and exercises admission/release directly over distinct temporary paths. No child process, native producer or consumer installation runs; both initial and control leases are released in finally.
+ * @evidence contracts/testing.md#execution-ownership This named source unit imports the authored plugin/dependency lock owners and exercises admission/release directly over distinct temporary paths. No child process, native producer or consumer installation runs; both initial and control leases are released.
  */
 export async function test_build_locks_deny_a_second_acquisition_until_the_live_holder_releases(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-lock-contended-rename-");
@@ -53,8 +51,7 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
   const idle = (["plugin", "dependency"] as const).map((protocol) => {
     const lock = path.join(root, `idle-${protocol}.lock`);
     const plugin = protocol === "plugin" ? acquirePluginBuildLock(lock) : null;
-    const lease = plugin ?? acquireDependencyBuildLock(lock);
-    assert.ok(lease);
+    const lease = plugin ?? AuthoredLock.acquire(ttsxLock(lock));
     return { lease, lock, plugin, protocol };
   });
   for (const { lease, lock, plugin, protocol } of idle) {
@@ -71,46 +68,26 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
     assert.equal(threads, 1, "no thread renewed the lock before");
     assert.equal(
       plugin === null
-        ? releaseDependencyBuildLock(lock, lease)
+        ? ttsxLock(lock).release(lease)
         : releasePluginBuildLock(lock, plugin),
       true,
     );
   }
 
   const pluginLock = path.join(root, "plugin.lock");
-  const dependencyLock = path.join(root, "dependency.lock");
   const pluginHolder = acquirePluginBuildLock(pluginLock);
-  let dependencyHolder: ReturnType<typeof acquireDependencyBuildLock> = null;
-  try {
-    assert.notEqual(pluginHolder, null);
-    dependencyHolder = acquireDependencyBuildLock(dependencyLock);
-    assert.notEqual(dependencyHolder, null);
-    assert.equal(acquirePluginBuildLock(pluginLock), null);
-    assert.equal(acquireDependencyBuildLock(dependencyLock), null);
-  } finally {
-    try {
-      if (pluginHolder !== null)
-        releasePluginBuildLock(pluginLock, pluginHolder);
-    } finally {
-      if (dependencyHolder !== null)
-        releaseDependencyBuildLock(dependencyLock, dependencyHolder);
-    }
-  }
+  assert.ok(pluginHolder);
+  assert.equal(acquirePluginBuildLock(pluginLock), null);
+  releasePluginBuildLock(pluginLock, pluginHolder);
   const pluginControl = acquirePluginBuildLock(pluginLock);
-  let dependencyControl: ReturnType<typeof acquireDependencyBuildLock> = null;
-  try {
-    assert.notEqual(pluginControl, null);
-    dependencyControl = acquireDependencyBuildLock(dependencyLock);
-    assert.notEqual(dependencyControl, null);
-  } finally {
-    try {
-      if (pluginControl !== null)
-        releasePluginBuildLock(pluginLock, pluginControl);
-    } finally {
-      if (dependencyControl !== null)
-        releaseDependencyBuildLock(dependencyLock, dependencyControl);
-    }
-  }
+  assert.ok(pluginControl);
+  releasePluginBuildLock(pluginLock, pluginControl);
+
+  const dependencyLock = ttsxLock(path.join(root, "dependency.lock"));
+  const dependencyHolder = AuthoredLock.acquire(dependencyLock);
+  assert.equal(dependencyLock.acquire(), "held");
+  dependencyLock.release(dependencyHolder);
+  dependencyLock.release(AuthoredLock.acquire(dependencyLock));
 
   const fencedLock = path.join(root, "fenced-plugin.lock");
   const original = acquirePluginBuildLock(fencedLock);
@@ -243,12 +220,11 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
   for (const protocol of ["plugin", "dependency"] as const) {
     const lock = path.join(root, `reused-${protocol}.lock`);
     const plugin = protocol === "plugin" ? acquirePluginBuildLock(lock) : null;
-    const lease = plugin ?? acquireDependencyBuildLock(lock);
-    assert.ok(lease);
+    const lease = plugin ?? AuthoredLock.acquire(ttsxLock(lock));
     const directory = plugin === null ? lock : `${lock}.v3`;
     const inspect = (): string =>
       (plugin === null
-        ? inspectDependencyBuildLock(lock, Date.now())
+        ? ttsxLock(lock).inspect()
         : inspectPluginBuildLock(lock)
       ).state;
     assert.equal(inspect(), "active");
@@ -286,7 +262,7 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
       );
     assert.equal(
       plugin === null
-        ? releaseDependencyBuildLock(lock, lease)
+        ? ttsxLock(lock).release(lease)
         : releasePluginBuildLock(lock, plugin),
       true,
     );
@@ -295,14 +271,13 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
 
   // Without a thread nobody renews the signs, so the file promises none.
   const threadless = path.join(root, "threadless.lock");
-  const unrenewed = acquireDependencyBuildLock(threadless);
-  assert.ok(unrenewed);
+  const unrenewed = AuthoredLock.acquire(ttsxLock(threadless));
   const promise = (): number =>
     fs.statSync(path.join(threadless, `holder-${unrenewed.generation}`)).size;
   assert.notEqual(promise(), 0);
   LockHolder.sustain(threadless, unrenewed.generation, () => undefined);
   assert.equal(promise(), 0);
-  assert.equal(releaseDependencyBuildLock(threadless, unrenewed), true);
+  assert.equal(ttsxLock(threadless).release(unrenewed), true);
 
   // A power loss keeps the published names and loses what was in the files.
   for (const protocol of ["plugin", "dependency"] as const)
@@ -318,15 +293,19 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
       const acquire = (): { generation: string } | null =>
         plugin
           ? acquirePluginBuildLock(lock)
-          : acquireDependencyBuildLock(lock);
-      const inspect = () =>
-        plugin
-          ? inspectPluginBuildLock(lock)
-          : inspectDependencyBuildLock(lock, Date.now());
+          : AuthoredLock.acquire(ttsxLock(lock));
+      /** The state, and the generation that an abandoned one may free. */
+      const inspect = (): { state: string; generation?: string } => {
+        if (!plugin) return ttsxLock(lock).inspect();
+        const seen = inspectPluginBuildLock(lock);
+        return seen.state !== "abandoned" || seen.fence.protocol !== "v3"
+          ? { state: seen.state }
+          : { state: seen.state, generation: seen.fence.generation };
+      };
       const reclaim = (generation: string): boolean =>
         plugin
           ? reclaimPluginBuildLock(lock, { protocol: "v3", generation })
-          : reclaimDependencyBuildLock(lock, { generation });
+          : ttsxLock(lock).reclaim(generation) === "retired";
 
       const crashed = acquire();
       assert.ok(crashed);
@@ -336,12 +315,13 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
       if (plugin) fs.writeFileSync(path.join(directory, "protocol-v3"), "");
       const first = inspect();
       const second = inspect();
-      assert.ok(first.state === "abandoned", label);
+      assert.equal(first.state, "abandoned", label);
+      assert.ok(first.generation, label);
       assert.deepEqual(second, first, label);
-      assert.equal(reclaim(first.fence.generation), true, label);
+      assert.equal(reclaim(first.generation), true, label);
       const next = acquire();
       assert.ok(next, label);
-      assert.equal(reclaim(first.fence.generation), false, label);
+      assert.equal(reclaim(first.generation), false, label);
       assert.equal(inspect().state, "active", label);
       assert.equal(reclaim(next.generation), true, label);
     }

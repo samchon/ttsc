@@ -146,7 +146,6 @@ export function test_runtime_serve_path_loads_no_build_chain(): void {
       "plugin/internal/source/pruneCacheFileRoot.ts",
       "plugin/internal/source/prunePluginCacheRoot.ts",
       "plugin/internal/source/pruneGoBuildCacheRoot.ts",
-      "launcher/internal/runtime/collectIdleDependencyBuildLock.ts",
       ...nativeHost,
     ].filter((module) => plain.has(module)),
     [],

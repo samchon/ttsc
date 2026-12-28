@@ -6,11 +6,10 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { workerModuleUrl } from "../../../../../packages/ttsc/src/internal/workerModuleUrl";
-import type { DependencyBuildLockFence } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildLockFence";
-import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
-import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/reclaimDependencyBuildLock";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 import type {
   IRuntimeBuildJob,
   IRuntimeBuildReport,
@@ -115,14 +114,11 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
         const current = locked("current");
         return current !== undefined && fs.existsSync(current);
       },
-      holder: () => {
-        const seen = inspectDependencyBuildLock(locked()!, Date.now());
-        return seen.state === "active" ? seen.fence : undefined;
-      },
+      holder: () => AuthoredLock.holder(ttsxLock(locked()!)),
       take: () =>
         assert.equal(
-          reclaimDependencyBuildLock(locked()!, context.holder()!),
-          true,
+          ttsxLock(locked()!).reclaim(context.holder()!),
+          "retired",
         ),
       waiting: (count = 1) => {
         const waiters = locked("current", "waiters");
@@ -277,7 +273,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
           const runs = { a, b };
           c.open(`${first}-finish`, `${first}-publish`);
           assert.deepEqual(await runs[first], built(first));
-          assert.deepEqual(
+          assert.equal(
             c.holder(),
             first === "a" ? successor : undefined,
             "only b frees the lock b holds",
@@ -308,8 +304,8 @@ interface IContext {
   has(name: string): boolean;
   wait(predicate: () => boolean, label: string): Promise<void>;
   held(): boolean;
-  /** The fence of the generation that holds the request. */
-  holder(): DependencyBuildLockFence | undefined;
+  /** The generation that holds the request. */
+  holder(): string | undefined;
   /** Take the lock from its live holder. */
   take(): void;
   waiting(count?: number): boolean;

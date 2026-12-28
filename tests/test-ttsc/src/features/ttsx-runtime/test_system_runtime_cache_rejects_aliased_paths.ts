@@ -79,7 +79,7 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
         if (location.startsWith(`${fallback}.lock`))
           assert.throws(
             () => withRuntimeDirectoryLock(fallback, () => assert.fail()),
-            /unsafe dependency lock directory/,
+            /ttsx lock is no ordinary directory/,
           );
         assert.deepEqual(fs.readdirSync(source), ["keep.ts"]);
         assert.equal(

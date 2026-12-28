@@ -5,8 +5,7 @@ import path from "node:path";
 import type { Worker } from "node:worker_threads";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
-import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
 import type { PluginBuildLockLease } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockLease";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { buildUnderPluginLock } from "../../../../../packages/ttsc/src/plugin/internal/source/buildUnderPluginLock";
@@ -16,6 +15,7 @@ import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/
 import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a build that found its key locked continues from exactly what the
@@ -58,18 +58,19 @@ export async function test_a_waiting_build_continues_from_what_its_holder_left()
     );
 
     // 4. The unit guard lets no time pass between two renewals of the thread.
-    const lock = path.join(TestProject.tmpdir("ttsc-renewed-lock-"), "lock");
-    const lease = acquireDependencyBuildLock(lock);
-    assert.ok(lease);
-    const signs = path.join(lock, `holder-${lease.generation}`);
+    const lock = ttsxLock(
+      path.join(TestProject.tmpdir("ttsc-renewed-lock-"), "lock"),
+    );
+    const lease = AuthoredLock.acquire(lock);
+    const signs = path.join(lock.directory, `holder-${lease.generation}`);
     fs.utimesSync(signs, new Date(0), new Date(0));
-    LockHolder.sustain(lock, lease.generation);
+    lease.sustain();
     await waitFor(() => fs.statSync(signs).mtimeMs > 1_000, "a renewal");
     const thread = threads.at(-1)!;
     const exited = new Promise((resolve) => thread.once("exit", resolve));
     // The thread of a lock keeps no process alive, and the case waits for it.
     thread.ref();
-    assert.equal(releaseDependencyBuildLock(lock, lease), true);
+    assert.equal(lock.release(lease), true);
     // Nothing but the release wakes the thread, so the case hangs without it.
     await exited;
   } finally {

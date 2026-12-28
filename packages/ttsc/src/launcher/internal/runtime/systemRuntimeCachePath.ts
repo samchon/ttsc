@@ -5,7 +5,7 @@ import path from "node:path";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
-import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
+import { DirectoryLock } from "../../../system/lock/DirectoryLock";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
@@ -36,10 +36,7 @@ export function systemRuntimeCachePath(
     .slice(0, 16);
   const fallback = path.join(parent, key);
   const lock = `${fallback}.lock`;
-  const retired = path.join(
-    lock,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
-  );
+  const retired = path.join(lock, DirectoryLock.RETIRED);
   for (const candidate of [
     parent,
     fallback,
@@ -90,10 +87,7 @@ export function pinSystemRuntimeCachePath(
     fallback,
     SourceBuildCacheLayout.RUNTIME_PROJECT_DIRNAME,
   );
-  const retired = path.join(
-    lock,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
-  );
+  const retired = path.join(lock, DirectoryLock.RETIRED);
   const roots = [root, ...projectRoots];
   const eligible = () =>
     [fallback, index, lock, retired, ...trashPaths(fallback)].every(

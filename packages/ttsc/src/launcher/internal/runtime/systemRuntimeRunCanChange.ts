@@ -4,15 +4,16 @@ import path from "node:path";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
-import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
+import { DirectoryLock } from "../../../system/lock/DirectoryLock";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
+import { ttsxLock } from "./ttsxLock";
 
 /**
  * Requalify runtime runs, build storage and trash before mutation. Existing
  * directories must keep their ordinary physical spelling and remain outside
  * current project boundaries.
  *
- * @evidence contracts/common.md#principled-implementation Only a request digest names a producer lock. The protocol selects its current and retired directories and the two registration directories under current. Existing paths must keep their physical spelling outside project boundaries.
+ * @evidence contracts/common.md#principled-implementation Only a request digest names a producer lock. The lock names its current and retired directories and the two registration directories under current. Existing paths must keep their physical spelling outside project boundaries.
  * @evidence contracts/common.md#clear-and-simple-design System callers share one optional mutation guard across claim and cleanup. Explicit cache callers retain their own policy.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A former owner record cannot authorize an alias, a project tree or an unobservable run.
  * @evidence contracts/common.md#meaningful-documentation Describes current qualification and the absent-run claim case.
@@ -81,14 +82,11 @@ export function systemRuntimeRunCanChange(
 /** Only the coordinates that runtime admission can request (#3514). */
 function lockDirectory(parts: string[]): boolean {
   if (parts.length === 0) return true;
-  if (parts[0] === DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR)
-    return parts.length === 1;
-  if (parts[0] !== DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR)
-    return false;
+  if (parts[0] === DirectoryLock.RETIRED) return parts.length === 1;
+  if (parts[0] !== DirectoryLock.CURRENT) return false;
   return (
     parts.length === 1 ||
     (parts.length === 2 &&
-      (parts[1] === DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAITERS_DIR ||
-        parts[1] === DependencyBuildLockProtocol.DEP_BUILD_LOCK_OBSERVERS_DIR))
+      (parts[1] === ttsxLock.WAITERS || parts[1] === DirectoryLock.OBSERVERS))
   );
 }

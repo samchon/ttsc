@@ -4,13 +4,12 @@ import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 
 /**
- * Native filesystem observations shared by descriptor checks, runtime hooks and
- * dependency locks.
+ * Native filesystem observations shared by descriptor checks and runtime hooks.
  *
  * Missing-component errno classification and followed regular-file stat share
- * one meaning across lock recovery and the serve lanes. A code-shaped caller
- * value is not authenticated native evidence, and file kind is not proof of
- * readable contents or a pinned path identity.
+ * one meaning across the serve lanes. A code-shaped caller value is not
+ * authenticated native evidence, and file kind is not proof of readable
+ * contents or a pinned path identity.
  *
  * @evidence contracts/common.md#principled-implementation Missing-component code classification and followed regular-file stat are distinct predicates; they do not authenticate arbitrary error-shaped inputs or certify readable contents.
  * @evidence contracts/common.md#clear-and-simple-design Shared code owns native file-kind classification, guarded reads and physical identity encoding without retaining an alternate filesystem model.
@@ -183,7 +182,7 @@ export namespace RuntimeFilesystem {
    * stat calls return false, including missing and unreadable paths.
    *
    * @evidence contracts/common.md#principled-implementation Native stat follows links and classifies regular files rather than directories or special files; failure returns false, while success certifies only observed kind, not readable contents or stable identity.
-   * @evidence contracts/common.md#clear-and-simple-design A single fs query and boolean failure boundary make the serve predicate independent of lock-error classification.
+   * @evidence contracts/common.md#clear-and-simple-design A single fs query and boolean failure boundary answer for the serve lanes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer comes from the actual filesystem type rather than filename extension or fixture path.
    * @evidence contracts/common.md#meaningful-documentation The native comment explains link following and failed-stat behavior so callers know false does not distinguish missing from denied access.
    * @evidence contracts/portability.md#os-neutral-implementation fs.statSync exposes the native file type and link behavior; native spelling is preserved without separator or case rewriting.

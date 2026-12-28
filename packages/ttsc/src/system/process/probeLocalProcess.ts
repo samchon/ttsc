@@ -25,7 +25,7 @@ import fs from "node:fs";
  *   refused, and the text of the `/proc` stat record where the platform has
  *   one.
  * @evidence contracts/common.md#principled-implementation ESRCH, or a Linux /proc state of zombie or dead with no other thread, proves the process exited; success with any other state is presence, and every other failure stays unknown.
- * @evidence contracts/common.md#clear-and-simple-design One probe gives the ttsx run, dependency-lock and plugin-lock owners the same exit decision, and one kernel record carries the state, the thread count and the start time.
+ * @evidence contracts/common.md#clear-and-simple-design One probe gives the owners of ttsx runs and of every directory lock the same exit decision, and one kernel record carries the state, the thread count and the start time.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The native signal-zero probe and the kernel's own process record decide; no PID list, timeout or error-to-absent fallback substitutes for them.
  * @evidence contracts/common.md#meaningful-documentation The paragraphs explain why a zombie answers signal zero, which parents leave one behind, why a zombie leader with running threads is not one, why its id cannot name a live process and what the start time is for.
  * @evidence contracts/portability.md#os-neutral-implementation Node's signal-zero probe works on every platform; only Linux exposes zombies and start times through /proc, and elsewhere the probe's answer stands.

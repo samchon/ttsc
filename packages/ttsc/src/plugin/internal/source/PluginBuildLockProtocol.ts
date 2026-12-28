@@ -157,7 +157,12 @@ export namespace PluginBuildLockProtocol {
     directory: string,
     look: (directory: string) => string | null = LockRecord.generation,
   ): string | null {
-    return LockRecord.current(directory, "plugin", look);
+    return LockRecord.current(
+      directory,
+      "ttsc plugin build lock",
+      undefined,
+      look,
+    );
   }
 
   /**

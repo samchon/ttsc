@@ -5,10 +5,9 @@ import path from "node:path";
 import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
 import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
-import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
-import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies every way a run ends its wait for the producer of a build.
@@ -33,18 +32,12 @@ export function test_runtime_build_admission_declines_or_retries_but_never_steal
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsx-admission-"));
   let count = 0;
   const lock = (): string => path.join(root, `${count++}.lock`);
-  const acquire = (lockDir: string) => {
-    const lease = acquireDependencyBuildLock(lockDir);
-    assert.ok(lease !== null, "the lock is free");
-    return lease;
-  };
+  const acquire = (lockDir: string) => AuthoredLock.acquire(ttsxLock(lockDir));
+  const release = (lockDir: string, generation: string): void =>
+    assert.equal(ttsxLock(lockDir).release({ generation }), true);
   /** The generation holding a lock, or nothing. */
-  const holder = (lockDir: string): string | undefined => {
-    const observed = inspectDependencyBuildLock(lockDir, Date.now());
-    return observed.state === "released"
-      ? undefined
-      : observed.fence.generation;
-  };
+  const holder = (lockDir: string): string | undefined =>
+    AuthoredLock.holder(ttsxLock(lockDir));
   const waiters = (lockDir: string): string =>
     path.join(lockDir, "current", "waiters");
   const never = (): void => assert.fail("nothing is left to wait for");
@@ -85,7 +78,7 @@ export function test_runtime_build_admission_declines_or_retries_but_never_steal
     RuntimeBuildAdmission.enter(own, undefined, {
       pause: () => {
         if (++looks !== 2) return;
-        releaseDependencyBuildLock(own, successor);
+        release(own, successor.generation);
         next = acquire(own);
       },
     }),
@@ -101,7 +94,7 @@ export function test_runtime_build_admission_declines_or_retries_but_never_steal
   );
   assert.equal(
     RuntimeBuildAdmission.enter(own, undefined, {
-      pause: () => releaseDependencyBuildLock(own, next!),
+      pause: () => release(own, next!.generation),
     }),
     "retry",
     "the producer finished",
@@ -113,15 +106,7 @@ export function test_runtime_build_admission_declines_or_retries_but_never_steal
   /** A lock whose producer ended without releasing it. */
   const orphaned = (): string => {
     const lockDir = lock();
-    acquire(lockDir);
-    const owner = path.join(lockDir, "current", "owner.json");
-    fs.writeFileSync(
-      owner,
-      JSON.stringify({
-        ...JSON.parse(fs.readFileSync(owner, "utf8")),
-        pid: 2_147_483_646,
-      }),
-    );
+    AuthoredLock.abandon(ttsxLock(lockDir));
     return lockDir;
   };
   const dead = orphaned();
@@ -151,7 +136,7 @@ export function test_runtime_build_admission_declines_or_retries_but_never_steal
     undefined,
   );
   assert.equal(fs.existsSync(waiters(busy)), false);
-  releaseDependencyBuildLock(busy, lease);
+  release(busy, lease.generation);
 
   // The boundary may close while the run looks: then the dead lock stays.
   const closed = orphaned();
@@ -181,7 +166,7 @@ export function test_runtime_build_admission_declines_or_retries_but_never_steal
     );
     assert.ok(fs.existsSync(path.join(guarded, `holder-${generation}`)));
   } finally {
-    assert.equal(releaseDependencyBuildLock(guarded, { generation }), true);
+    release(guarded, generation);
   }
 
   const file = lock();

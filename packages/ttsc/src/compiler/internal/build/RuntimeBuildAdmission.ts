@@ -3,29 +3,25 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createLockPause } from "../../../internal/createLockPause";
-import { DependencyBuildLockProtocol } from "../../../launcher/internal/runtime/DependencyBuildLockProtocol";
-import { acquireDependencyBuildLock } from "../../../launcher/internal/runtime/acquireDependencyBuildLock";
-import { inspectDependencyBuildLock } from "../../../launcher/internal/runtime/inspectDependencyBuildLock";
-import { reclaimDependencyBuildLock } from "../../../launcher/internal/runtime/reclaimDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../launcher/internal/runtime/releaseDependencyBuildLock";
+import { ttsxLock } from "../../../launcher/internal/runtime/ttsxLock";
+import { DirectoryLock } from "../../../system/lock/DirectoryLock";
 import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 
 /**
  * One producer at a time for each runtime build request in a store.
  *
  * Two runs that miss the same request at once would each compile it. The first
- * to miss takes the request's fenced lock (the dependency-build lock protocol)
- * and keeps it until its build is visible in the store, recorded or parked; a
- * run that misses meanwhile waits for that and looks again, so it reuses the
- * build instead of compiling it a second time. A waiter records itself in the
- * held generation, which tells a producer that cannot keep the lock while its
- * program runs to publish at once instead.
+ * to miss takes the lock of the request and keeps it until its build is visible
+ * in the store, recorded or parked; a run that misses meanwhile waits for that
+ * and looks again, so it reuses the build instead of compiling it a second
+ * time. A waiter records itself in the held generation, which tells a producer
+ * that cannot keep the lock while its program runs to publish at once instead.
  *
  * Admission only saves work. An unusable lock, a refused change or a wait past
- * the protocol's budget leaves the run to build as it would without one, and a
- * producer that dies leaves its generation to the protocol's recovery. A
- * process never waits for a lock it holds itself: a second request of the same
- * build before its publication settled builds without admission.
+ * `ttsxLock.WAIT_MS` leaves the run to build as it would without one, and the
+ * next waiter takes the lock of a producer that died. A process never waits for
+ * a lock it holds itself: a second request of the same build before its
+ * publication settled builds without admission.
  *
  * A compile blocks its process and shows no sign of life meanwhile, because the
  * thread for it would take about 14 MiB in every run that compiles. When two
@@ -117,73 +113,65 @@ export namespace RuntimeBuildAdmission {
     } = {},
   ): Held | "retry" | undefined {
     if (HELD.has(lockDir) || !changeable(lockDir, canChange)) return undefined;
-    let lease;
+    const lock = ttsxLock(lockDir);
+    let lease: ReturnType<DirectoryLock["acquire"]>;
     try {
-      lease = acquireDependencyBuildLock(lockDir);
+      lease = lock.acquire();
     } catch {
       return undefined;
     }
-    if (lease !== null) return hold(lockDir, lease, canChange);
+    if (typeof lease !== "string") return hold(lock, lease, canChange);
     // The wait blocks the event loop, so a launcher's termination listeners
     // could not run before it ends; without them a signal ends it at once. They
     // are set aside before the waiter is recorded, so no signal is caught
     // between that record and the first sleep.
     return HeldTerminationSignals.whileBlocked(() =>
-      wait(lockDir, canChange, patience),
+      wait(lock, canChange, patience),
     );
   }
 
-  /** {@link enter}'s wait for the producer holding `lockDir`. */
+  /** {@link enter}'s wait for the producer that holds `lock`. */
   function wait(
-    lockDir: string,
+    lock: DirectoryLock,
     canChange: ((directory: string) => boolean) | undefined,
     patience: NonNullable<Parameters<typeof enter>[2]>,
   ): "retry" | undefined {
     const startedAt = performance.now();
     let registered: string | undefined;
-    const budgetMs =
-      patience.budgetMs ?? DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAIT_MS;
+    const budgetMs = patience.budgetMs ?? ttsxLock.WAIT_MS;
     const pause = createLockPause(patience.pause);
     for (;;) {
-      let observed;
-      try {
-        // Inspection registers a fence before reporting abandonment.
-        // Never let that write follow a redirected observer path (#3514).
+      const observed = lock.inspect();
+      if (observed.state === "invalid") return undefined;
+      if (observed.state === "released") return "retry";
+      if (observed.state === "abandoned") {
+        // Taking the lock writes a record below `current`. Never let that write
+        // follow a redirected path (#3514).
         if (
+          !changeable(lock.directory, canChange) ||
           canChange?.(
             path.join(
-              lockDir,
-              DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
-              DependencyBuildLockProtocol.DEP_BUILD_LOCK_OBSERVERS_DIR,
+              lock.directory,
+              DirectoryLock.CURRENT,
+              DirectoryLock.OBSERVERS,
             ),
           ) === false
         )
           return undefined;
-        observed = inspectDependencyBuildLock(lockDir, Date.now());
-      } catch {
-        return undefined;
-      }
-      if (observed.state === "released") return "retry";
-      if (observed.state === "abandoned") {
-        if (!changeable(lockDir, canChange)) return undefined;
         try {
-          reclaimDependencyBuildLock(lockDir, observed.fence);
+          return lock.reclaim(observed.generation) === "busy"
+            ? undefined
+            : "retry";
         } catch {
           return undefined;
         }
-        return "retry";
       }
-      // Another generation holding the lock means the producer this run waited
-      // for is done, even when this run never saw the lock free between them.
-      if (
-        registered !== undefined &&
-        registered !== "" &&
-        registered !== observed.fence.generation
-      )
-        return "retry";
-      if (registered !== observed.fence.generation) {
-        registered = observed.fence.generation;
-        recordWaiter(lockDir, canChange);
+      if (registered !== observed.generation) {
+        // Another generation holding the lock means the producer this run waited
+        // for is done, even when this run never saw the lock free between them.
+        if (registered !== undefined) return "retry";
+        registered = observed.generation;
+        recordWaiter(lock.directory, canChange);
       }
       if (performance.now() - startedAt >= budgetMs) return undefined;
       pause();
@@ -214,8 +202,11 @@ export namespace RuntimeBuildAdmission {
   ): Held | undefined {
     if (HELD.has(lockDir) || !changeable(lockDir, canChange)) return undefined;
     try {
-      const lease = acquireDependencyBuildLock(lockDir);
-      return lease === null ? undefined : hold(lockDir, lease, canChange);
+      const lock = ttsxLock(lockDir);
+      const lease = lock.acquire();
+      return typeof lease === "string"
+        ? undefined
+        : hold(lock, lease, canChange);
     } catch {
       return undefined;
     }
@@ -230,16 +221,16 @@ const HELD = new Set<string>();
 const WAITER_TOKEN = crypto.randomBytes(16).toString("hex");
 
 function hold(
-  lockDir: string,
-  lease: { generation: string },
+  lock: DirectoryLock,
+  lease: DirectoryLock.Lease,
   canChange?: (directory: string) => boolean,
 ): RuntimeBuildAdmission.Held {
   let released = false;
-  HELD.add(lockDir);
+  HELD.add(lock.directory);
   return {
     waited: () => {
       try {
-        const waiters = waiterDirectory(lockDir);
+        const waiters = waiterDirectory(lock.directory);
         return (
           canChange?.(waiters) !== false && fs.readdirSync(waiters).length !== 0
         );
@@ -250,11 +241,10 @@ function hold(
     release: () => {
       if (released) return;
       released = true;
-      HELD.delete(lockDir);
+      HELD.delete(lock.directory);
       try {
-        releaseDependencyBuildLock(lockDir, lease, () =>
-          changeable(lockDir, canChange),
-        );
+        if (changeable(lock.directory, canChange)) lock.release(lease);
+        else lease.abandon();
       } catch {
         // The generation stays for recovery.
       }
@@ -264,11 +254,7 @@ function hold(
 
 /** Where this producer can see requests for its build. */
 function waiterDirectory(lockDir: string): string {
-  return path.join(
-    lockDir,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAITERS_DIR,
-  );
+  return path.join(lockDir, DirectoryLock.CURRENT, ttsxLock.WAITERS);
 }
 
 /**
@@ -295,7 +281,7 @@ function recordWaiter(
   }
 }
 
-/** Whether every coordinate the lock protocol changes is inside the store. */
+/** Whether every directory that the lock changes is inside the store. */
 function changeable(
   lockDir: string,
   canChange?: (directory: string) => boolean,
@@ -304,14 +290,8 @@ function changeable(
     canChange === undefined ||
     [
       lockDir,
-      path.join(
-        lockDir,
-        DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
-      ),
-      path.join(
-        lockDir,
-        DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
-      ),
+      path.join(lockDir, DirectoryLock.CURRENT),
+      path.join(lockDir, DirectoryLock.RETIRED),
     ].every((directory) => canChange(directory))
   );
 }

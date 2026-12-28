@@ -66,7 +66,7 @@ try {
         TTSC_E2E_REGISTER_MARKER: registerMarker,
         TTSC_E2E_REGISTER_DIAGNOSTICS: registerDiagnostics,
         TTSC_E2E_MISSING_OWNED_SOURCE: missingSource,
-        TTSC_E2E_LOCK_IMPLEMENTATION: path.join(launcher, "internal/runtime/acquireDependencyBuildLock.js") },
+        TTSC_E2E_LOCK_IMPLEMENTATION: path.join(launcher, "internal/runtime/ttsxLock.js") },
     });
     Object.assign(actorFacts.actors.seed, { pid: seed.pid, status: seed.status, signal: seed.signal, error: seed.error ? String(seed.error) : null,
       closed: !seed.error && seed.pid > 0 && (seed.status !== null || seed.signal !== null) });
