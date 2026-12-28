@@ -1,7 +1,7 @@
 name: go-cache
 
-# Keeps one Go snapshot per system on master, and the compiled sources of the
-# TypeScript units beside it. A pull request can read master's caches and its
+# Keeps one Go snapshot per system on master, one of all platform packages, and
+# the compiled sources of the TypeScript units. A pull request can read master's caches and its
 # own, never another pull request's, so without these its first test run
 # compiles the whole compiler and every test source on every system.
 #
@@ -31,6 +31,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # What build.yml and release.yml compile: every platform package. Its objects
+  # for six foreign targets are in no other snapshot.
+  platforms:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        id: go-objects
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+          snapshot: ttsc-go-platforms-v1
+      - run: pnpm install --frozen-lockfile
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+      - run: pnpm run build
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+      - uses: actions/cache/save@v4
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+        with:
+          path: |
+            ${{ steps.go-objects.outputs.modules }}
+            ${{ steps.go-objects.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.primary-key }}
+
   snapshot:
     name: snapshot (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}

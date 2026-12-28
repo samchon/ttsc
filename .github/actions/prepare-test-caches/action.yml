@@ -1,9 +1,12 @@
-name: Prepare test dependency caches
+name: Prepare Go caches
 description: Locate Go caches and restore matching objects.
 inputs:
   go-version:
     description: Version reported by the Go setup action.
     required: true
+  snapshot:
+    description: Snapshot of the objects, named by who compiles them.
+    default: ttsc-go-test-v4
 outputs:
   modules:
     description: Go module cache directory.
@@ -50,11 +53,11 @@ runs:
         path: |
           ${{ steps.paths.outputs.modules }}
           ${{ steps.paths.outputs.objects }}
-        # First-party test jobs own this snapshot. The shared build caches hold the
-        # objects of six foreign targets, so they do not seed it.
-        # Its version moves when config/test-go.mjs compiles with other settings
-        # or the jobs stop needing a large part of it.
-        key: ttsc-go-test-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.paths.outputs.epoch }}
+        # The first-party test jobs own the default snapshot. The one of build.yml
+        # holds the objects of six foreign targets, so neither seeds the other.
+        # A version moves when its owner compiles with other settings or stops
+        # needing a large part of the snapshot.
+        key: ${{ inputs.snapshot }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.paths.outputs.epoch }}
         restore-keys: |
-          ttsc-go-test-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
-          ttsc-go-test-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-
+          ${{ inputs.snapshot }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
+          ${{ inputs.snapshot }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.image }}-${{ inputs.go-version }}-
