@@ -131,6 +131,7 @@ export function test_native_graph_proof_loss_survives_decoding(): void {
       ...broken,
       { inputHashes: hashes },
       { inputRealpaths: realpaths },
+      { ...projected, inputRealpaths: { [file]: file } },
       { ...projected, inputObservations: { [root]: answers[root] } },
       { ...projected, inputHashes: { ...hashes, [file]: hash("older") } },
       { ...projected, inputHashes: { ...hashes, [root]: hash(text) } },

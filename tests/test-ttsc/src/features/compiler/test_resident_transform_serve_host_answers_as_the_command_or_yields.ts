@@ -174,6 +174,9 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
     "a signal": ending((host) => host.exit("SIGKILL")),
     "a failed start": ending((host) => host.emit("error", new Error("ENOENT"))),
     "a broken input": ending((host) => host.stdin.destroy(new Error("EPIPE"))),
+    "a refused write": AuthoredHostProcess.starter({
+      refuse: () => new Error("write EPIPE"),
+    }),
     "a broken output": ending((host) =>
       host.stdout.destroy(new Error("ECONNRESET")),
     ),
@@ -195,6 +198,13 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
         client.dispose();
       }
     });
+  await ledger.rowAsync("an input that closed before the request", async () => {
+    const { client, host } = open(silent());
+    host.stdin.destroy();
+    assert.equal(await client.run([], {}), undefined);
+    assert.equal(client.alive, false);
+    assert.deepEqual(host.signals, ["SIGTERM"]);
+  });
   ledger.throwIfFailed("a host that ended was still believed");
   const { client, host } = open(silent());
   const pending = client.run([], {});

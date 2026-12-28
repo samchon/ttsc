@@ -66,6 +66,14 @@ export function test_ttsc_helpers_run_with_the_node_options_ttsx_received(): voi
     "a descendant's own value reaches its helpers",
   );
   assert.equal(TtsxNodeOptions.received(descendant), "--descendant");
+  for (const record of ["[", "{}", '["--user"]', '["--user", 1]']) {
+    const torn = { ...given, [TtsxNodeOptions.RECORD]: record };
+    assert.equal(
+      TtsxNodeOptions.forHelpers(torn),
+      torn,
+      `a record of ${record} tells nothing`,
+    );
+  }
   const outside = { NODE_OPTIONS: "--user" };
   assert.equal(
     TtsxNodeOptions.forHelpers(outside),

@@ -153,12 +153,8 @@ export function test_compilertraceobservations_track_literal_include_membership(
   assert.ok(identity);
   const { format } = JSON.parse(identity);
   assert.ok(
-    format > 5,
-    "a request could replay an incomplete native graph proof",
-  );
-  assert.ok(
-    format > 7,
-    "a request could replay an incomplete project reference proof",
+    format > 11,
+    "a request could replay a proof that omits sibling directory identities",
   );
   fs.writeFileSync(config, JSON.stringify({ include: ["*.ts"] }));
   assert.equal(observe(false), undefined);

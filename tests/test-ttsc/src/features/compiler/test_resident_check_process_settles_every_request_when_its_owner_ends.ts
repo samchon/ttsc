@@ -15,9 +15,12 @@ import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
  *
  * 1. End the thread in each way while two requests wait: with a receipt of a clean
  *    end, a failed shutdown or an unjoined host, without a receipt, with an
- *    error, and by a channel that takes no message.
+ *    error, and by a channel that takes no message. Let an answer and an error
+ *    arrive too late.
  * 2. Require the cause in both requests and in a later one, then the outcome of
  *    the wait for the exit and of the close.
+ * 3. Refuse a request that has no JSON text, and require the next one to be
+ *    answered.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against the thread it is given; its settled requests, waits and commands are observed.
  * @evidence contracts/testing.md#independent-expectations Each row states the events of the thread and the three literal outcomes they must have.
@@ -77,6 +80,38 @@ export async function test_resident_check_process_settles_every_request_when_its
         receipt(thread);
       },
       /panic: boom/,
+      undefined,
+      undefined,
+    ],
+    [
+      "a failed request, then the answer to another",
+      (thread) => {
+        for (const reply of [
+          { error: crashed, id: 1, kind: "error" },
+          { error: unjoined, id: 2, kind: "error" },
+        ] satisfies ResidentCheckProcessProtocol.Reply[])
+          thread.emit("message", reply);
+        receipt(thread);
+      },
+      /panic: boom/,
+      undefined,
+      undefined,
+    ],
+    [
+      "a clean end, then an error and an answer",
+      (thread) => {
+        thread.emit("message", {
+          kind: "terminal",
+        } satisfies ResidentCheckProcessProtocol.Reply);
+        thread.emit("error", crashed);
+        thread.emit("message", {
+          error: crashed,
+          id: 1,
+          kind: "error",
+        } satisfies ResidentCheckProcessProtocol.Reply);
+        thread.emit("exit", 1);
+      },
+      /host exited$/,
       undefined,
       undefined,
     ],
@@ -159,5 +194,27 @@ export async function test_resident_check_process_settles_every_request_when_its
       const cause = /cannot be cloned/;
       await settles(client, [client.request({})], [cause, cause, cause]);
     });
+
+  await ledger.rowAsync("a request without JSON text", async () => {
+    const thread = new AuthoredOwnerThread();
+    const client = open(thread);
+    const unwritable = { changed: [1n] } as unknown as Parameters<
+      typeof client.request
+    >[0];
+    await assert.rejects(client.request(unwritable), /BigInt/);
+    const next = client.request({});
+    thread.emit("message", {
+      error: crashed,
+      id: 1,
+      kind: "error",
+    } satisfies ResidentCheckProcessProtocol.Reply);
+    await assert.rejects(next, /panic: boom/);
+    assert.deepEqual(
+      thread.commands.map(({ kind }) => kind),
+      ["start", "request"],
+    );
+    receipt(thread);
+    await client.close();
+  });
   ledger.throwIfFailed("an ended owner left a wrong outcome");
 }

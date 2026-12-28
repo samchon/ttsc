@@ -14,7 +14,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * config re-checks only what moved.
  *
  * 1. Ask two sessions for their files: each has one directory of its own, outside
- *    the project, and nothing appears in the project.
+ *    the project, and nothing appears in the project. One whose project is gone
+ *    has no files.
  * 2. Discard the emit state: the check state stays. Asking again names the same
  *    paths.
  * 3. Remove the first directory and put someone else's in place of the second:
@@ -31,6 +32,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
 export function test_watch_build_info_stays_private_until_its_session_ends(): void {
   const project = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-build-info-"),
+  );
+  assert.equal(
+    new WatchBuildInfo().file(
+      path.join(project, "absent"),
+      [],
+      "check.tsbuildinfo",
+    ),
+    undefined,
   );
   const sessions = [new WatchBuildInfo(), new WatchBuildInfo()] as const;
   const [check, emit, other] = [

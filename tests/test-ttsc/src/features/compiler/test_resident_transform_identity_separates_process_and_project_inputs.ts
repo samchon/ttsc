@@ -13,7 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Prepare two generated commands with different owners and snapshots.
  * 2. Check the stable key and the distinct per-request inputs.
- * 3. Change a process input and compare ordinary executable identities.
+ * 3. Change a process input and compare ordinary executable identities. A call
+ *    whose directory is missing has none.
  *
  * @evidence contracts/testing.md#behavioral-verification Preparation exposes the exact process key and environments consumed by dispatch. Both caller manifests remain intact in argv.
  * @evidence contracts/testing.md#independent-expectations Authored policy names and config paths identify each request. The ordinary host needs its original environment.
@@ -69,6 +70,13 @@ export function test_resident_transform_identity_separates_process_and_project_i
   assert.notEqual(a, prepare("a", true, path.resolve("other")));
   assert.notEqual(a, prepare("a", true, process.cwd(), "production"));
   assert.notEqual(prepare("a", false), prepare("b", false));
+  const incomplete = { args: [], binary, env: {} };
+  assert.equal(
+    ResidentTransformServeHosts.prepare(
+      incomplete as unknown as ResidentTransformServeHosts.ICall,
+    ),
+    undefined,
+  );
 
   // Windows hands a child these variables of its parent when the environment
   // omits them, and compares names without case. No other system does either.

@@ -16,9 +16,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * never read (samchon/ttsc#3660).
  *
  * 1. Let a host report its inputs and require them with their witnesses.
- * 2. Replace the directory, or leave a second file in it, and require a check to
- *    fail and a build to keep its result without a proof.
- * 3. Damage one part of the report at a time.
+ * 2. Replace the directory, leave a second file in it, or put a folder in the
+ *    place of the report, and require a check to fail and a build to keep its
+ *    result without a proof.
+ * 3. Leave no report, or have no place for one. Only a failed check may do without
+ *    it.
+ * 4. Damage one part of the report at a time.
  *
  * @evidence contracts/testing.md#behavioral-verification The production adapter makes the directory, reads the report and cleans up; the case only stands for the host that writes it.
  * @evidence contracts/testing.md#independent-expectations Hashes, places and the kept file are literals, and each damaged report states its refusal beside it.
@@ -52,6 +55,7 @@ export function test_native_check_report_is_read_only_from_its_own_directory(): 
     command: "build" | "check",
     text: string,
     meanwhile: () => void = () => {},
+    { result = passed, root = project } = {},
   ): TtscBuildResult =>
     runNativeCheckWithObservations(
       { capabilities: { checkObservations: true, emitObservations: true } },
@@ -60,10 +64,10 @@ export function test_native_check_report_is_read_only_from_its_own_directory(): 
         directory = path.dirname(file);
         fs.writeFileSync(file, text);
         meanwhile();
-        return passed;
+        return result;
       },
       command,
-      project,
+      root,
     );
   const ledger = new TestFailureLedger();
 
@@ -88,9 +92,15 @@ export function test_native_check_report_is_read_only_from_its_own_directory(): 
   };
   const add = (): void =>
     fs.writeFileSync(path.join(directory, "other.txt"), "other");
+  const drop = (): void => fs.rmSync(path.join(directory, "observations.json"));
+  const occupy = (): void => {
+    drop();
+    fs.mkdirSync(path.join(directory, "observations.json"));
+  };
   for (const [name, meanwhile, kept] of [
     ["a replaced directory", replace, "observations.json"],
     ["a second file", add, "other.txt"],
+    ["a folder in the place of the report", occupy, "observations.json"],
   ] as const)
     for (const command of ["check", "build"] as const)
       ledger.row(`${name} after a ${command}`, () => {
@@ -110,7 +120,44 @@ export function test_native_check_report_is_read_only_from_its_own_directory(): 
         fs.rmSync(`${directory}-kept`, { force: true, recursive: true });
       });
 
-  // 3. One damaged part at a time.
+  // 3. No report, and no place for one.
+  const failed = { ...passed, status: 2 };
+  ledger.row("a passing check without a report", () => {
+    assert.throws(() => run("check", "", drop), /metadata is unavailable/);
+    assert.equal(fs.existsSync(directory), false);
+  });
+  for (const [name, command, result] of [
+    ["a failed check without a report", "check", failed],
+    ["a passing build without a report", "build", passed],
+  ] as const)
+    ledger.row(name, () => {
+      assert.deepEqual(run(command, "", drop, { result }), {
+        ...result,
+        observationsComplete: false,
+      });
+      assert.equal(fs.existsSync(directory), false);
+    });
+  ledger.row("a project that is gone", () => {
+    const root = path.join(project, "absent");
+    assert.throws(() => run("check", "", undefined, { root }), {
+      code: "ENOENT",
+    });
+    const plugin = { capabilities: { emitObservations: true } } as const;
+    const given: (readonly string[])[] = [];
+    const built = runNativeCheckWithObservations(
+      plugin,
+      (extra) => {
+        given.push(extra);
+        return passed;
+      },
+      "build",
+      root,
+    );
+    assert.deepEqual(built, { ...passed, observationsComplete: false });
+    assert.deepEqual(given, [[]], "the build runs without a report");
+  });
+
+  // 4. One damaged part at a time.
   const respelled = path.join(project, "folder") + path.sep + "..";
   const damaged: [string, Record<string, unknown>, RegExp][] = [
     [

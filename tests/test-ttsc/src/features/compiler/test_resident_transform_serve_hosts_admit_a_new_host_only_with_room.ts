@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -16,8 +17,10 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  *
  * 1. Fill the population and require the least recently used idle host to make
  *    room, a busy one never, and no start at all when every host is busy.
- * 2. Hold one host by two owners, and retire idle hosts after each release.
- * 3. Move an owner to another invocation, and to one no host can answer.
+ * 2. Hold one host by two owners, one of them twice, and retire idle hosts after
+ *    each release.
+ * 3. Move an owner to another invocation, and to one no host can answer. End a
+ *    host while it is idle, and require a new one for the next call.
  * 4. Count environment scans when a single call leases and runs a host.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production registry's run, lease, release, retireIdle and dispose with hosts that live in this process, and observes which are started and which are ended.
@@ -93,7 +96,7 @@ export async function test_resident_transform_serve_hosts_admit_a_new_host_only_
     // 2. Two owners of one host, which also outlives a full population.
     const owners = [{}, {}] as const;
     const leased = await host("leased");
-    for (const owner of owners)
+    for (const owner of [owners[0], ...owners])
       ResidentTransformServeHosts.lease(call("leased"), owner);
     for (const index of range(0, limit + 1)) await host(`pressure-${index}`);
     assert.equal(running().length, limit + 1);
@@ -138,6 +141,13 @@ export async function test_resident_transform_serve_hosts_admit_a_new_host_only_
     const early = await host("early");
     ResidentTransformServeHosts.retireIdle();
     assert.deepEqual(running(), [early]);
+    const ended = once(program.hosts[early]!, "close");
+    program.hosts[early]!.exit(1);
+    await ended;
+    const next = await host("early");
+    assert.notEqual(next, early);
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), [next], "the lease covers the new host");
     ResidentTransformServeHosts.release(owners[1]);
     ResidentTransformServeHosts.retireIdle();
     assert.deepEqual(running(), []);

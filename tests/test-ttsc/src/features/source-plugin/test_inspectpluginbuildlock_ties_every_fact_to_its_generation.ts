@@ -235,6 +235,11 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
       );
     });
 
+  // A folder in the place of the id tells no generation.
+  const unnamed = path.join(root, "unnamed");
+  fs.mkdirSync(path.join(unnamed, "generation"), { recursive: true });
+  assert.equal(LockRecord.generation(unnamed), null);
+
   // The fence of the oldest protocol.
   const oldest = path.join(root, "oldest.lock");
   fs.mkdirSync(oldest);

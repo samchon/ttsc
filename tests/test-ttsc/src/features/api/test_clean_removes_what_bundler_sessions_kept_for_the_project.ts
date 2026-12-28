@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    live processes.
  * 2. Clean the project through each spelling of its root, and assert every
  *    remaining file.
- * 3. Clean with a store that is missing, linked elsewhere, and unnamed.
+ * 3. Clean with a store that is missing, linked elsewhere, a file, and unnamed.
  *
  * @evidence contracts/testing.md#behavioral-verification The operation behind the command and the API runs over real directories, and every surviving file is asserted.
  * @evidence contracts/testing.md#independent-expectations The rows state the owner of each file, from which its fate follows.
@@ -115,8 +115,10 @@ export function test_clean_removes_what_bundler_sessions_kept_for_the_project():
   TestProject.writeFiles(path.join(user, "shared"), { [removed[0]!]: "{}" });
   const linked = path.join(root, "linked");
   fs.symlinkSync(user, linked, "junction");
+  TestProject.writeFiles(root, { "occupied/shared": "a file, no store" });
   for (const userDirectory of [
     () => path.join(root, "absent"),
+    () => path.join(root, "occupied"),
     () => linked,
     () => {
       throw new Error("no temporary directory");

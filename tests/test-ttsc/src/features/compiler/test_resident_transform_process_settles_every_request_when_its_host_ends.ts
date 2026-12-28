@@ -20,7 +20,8 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *    and after its cause is known, and require the cause in both errors and in
  *    the error of a later request. Do the same for a stdin that was closed
  *    before, and for one that refuses a write.
- * 3. Cancel before and after a request is written.
+ * 3. Cancel before and after a request is written, with a reason that has text and
+ *    with one that has none.
  * 4. Stop hosts that obey, ignore a cooperative signal or already ended.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against a host that lives in this process behind the start function the client takes; its start request, written lines, results, signals and listeners are observed.
@@ -261,6 +262,12 @@ export async function test_resident_transform_process_settles_every_request_when
       signal: early.signal,
     }),
     { name: "AbortError", message: /cancelled: closed$/ },
+  );
+  await assert.rejects(
+    echo.client.request({ file: "x.ts" }, "transform", {
+      signal: AbortSignal.abort(Object.create(null)),
+    }),
+    { name: "AbortError", message: /request cancelled$/ },
   );
   assert.equal(lines.includes('{"file":"x.ts"}'), false);
   const slow = open({});

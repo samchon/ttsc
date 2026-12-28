@@ -148,6 +148,11 @@ export function test_plugin_lock_protocol_initialization_preserves_existing_layo
   const below = path.join(foreign, "sentinel", "current");
   assert.equal(cacheEntryExists(path.dirname(below)), true);
   assert.equal(cacheEntryExists(below), false);
+  assert.throws(
+    () => cacheEntryExists(path.join(root, "a\0b")),
+    { code: "ERR_INVALID_ARG_VALUE" },
+    "a place nobody can look at is not absent",
+  );
   assert.equal(
     retireLockDirectory(below, path.join(root, "retired"), () =>
       assert.fail("an absent generation is not waited for"),

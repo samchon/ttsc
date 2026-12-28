@@ -19,7 +19,7 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
  *    mark keeps the existing marker.
  * 2. Prepare a store under a guard that admits it, one that refuses it and one
  *    that is a link, and observe the guard's argument and each answer.
- * 3. Mark a refused store, a linked one one below a file and one under a name too
+ * 3. Mark a refused store, a linked one, one below a file and one under a name too
  *    long: none is written, and each refusal names its reason.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production markPretrace and prepareDirectory on owned stores and asserts the created entries, the answers and the reported reasons.
