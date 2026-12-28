@@ -64,7 +64,9 @@ function answer(node: object): object {
         content: [
           {
             type: "text",
-            text: JSON.stringify({ result: { type: "details", nodes: [node] } }),
+            text: JSON.stringify({
+              result: { type: "details", nodes: [node] },
+            }),
           },
         ],
       },

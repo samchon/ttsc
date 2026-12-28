@@ -66,11 +66,7 @@ export const test_collect_external_package_names_tells_a_block_from_an_object =
       "f(class {}); if (x) {}",
       "switch (x) { case 1: {} }",
     ])
-      expect(
-        JSON.stringify(block),
-        `${block} /require("ghost")/.test(x);`,
-        [],
-      );
+      expect(JSON.stringify(block), `${block} /require("ghost")/.test(x);`, []);
     for (const clause of ["case 1:", "case a ? b : c:", "default:"])
       expect(
         JSON.stringify(`${clause} {}`),
