@@ -211,7 +211,11 @@ func readsBeforeValue(ctx *Context, node *shimast.Node) bool {
   return true
 }
 
-// noUnnecessaryTypeConstraint: `<T extends any>` / `<T extends unknown>`.
+// noUnnecessaryTypeConstraint: `<T extends any>` / `<T extends unknown>` in a
+// type parameter list. The parser makes two more type parameters, and neither
+// has a constraint to spare. `any` in `{ [K in any]: X }` is the set of keys.
+// `unknown` in `Box<infer U extends unknown>` keeps the constraint of `Box`
+// from `U`.
 // typescript-eslint recommended: https://typescript-eslint.io/rules/no-unnecessary-type-constraint/
 type noUnnecessaryTypeConstraint struct{}
 
@@ -222,6 +226,9 @@ func (noUnnecessaryTypeConstraint) Visits() []shimast.Kind {
 func (noUnnecessaryTypeConstraint) Check(ctx *Context, node *shimast.Node) {
   param := node.AsTypeParameterDeclaration()
   if param == nil || param.Constraint == nil {
+    return
+  }
+  if node.Parent.Kind == shimast.KindMappedType || node.Parent.Kind == shimast.KindInferType {
     return
   }
   if param.Constraint.Kind != shimast.KindAnyKeyword && param.Constraint.Kind != shimast.KindUnknownKeyword {

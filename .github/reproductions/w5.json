@@ -153,5 +153,16 @@
       "3.2.0:keys-beside-reference:selected-edit:selected",
       "3.2.0:keys-beside-mutual-reference:selected-edit:selected"
     ]
+  },
+  {
+    "issue": 3724,
+    "tests": [
+      "packages/lint/linthost/no_unnecessary_type_constraint_leaves_mapped_keys_and_inferred_types_test.go"
+    ],
+    "failures": [
+      "TestNoUnnecessaryTypeConstraintLeavesMappedKeysAndInferredTypes/mapped",
+      "TestNoUnnecessaryTypeConstraintLeavesMappedKeysAndInferredTypes/inferred",
+      "typescript/no-unnecessary-type-constraint: expected zero findings, got 1"
+    ]
   }
 ]
