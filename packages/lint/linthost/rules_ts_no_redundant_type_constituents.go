@@ -8,8 +8,8 @@
 // cannot be resolved acts as `any`. `never` is accepted in the union that a
 // function returns, because it tells that the function may throw.
 //
-// Unlike upstream, an alias of `boolean` counts as `boolean` in an intersection
-// too.
+// In an intersection, only the keyword `boolean` counts as that type, and an alias
+// of it passes, as upstream does.
 // https://typescript-eslint.io/rules/no-redundant-type-constituents
 package linthost
 
@@ -32,7 +32,7 @@ func (noRedundantTypeConstituents) Visits() []shimast.Kind {
 }
 func (noRedundantTypeConstituents) Check(ctx *Context, node *shimast.Node) {
   written := unionOrIntersectionTypes(node)
-  members, parts := make([]*shimast.Node, len(written)), make([][]*shimchecker.Type, len(written))
+  members, parts := make([]*shimast.Node, len(written)), make([][]constituentPart, len(written))
   for i, member := range written {
     members[i] = withoutTypeParens(member)
     parts[i] = typeNodeParts(ctx.Checker, members[i])
@@ -59,22 +59,37 @@ var primitiveNames = []struct {
   {shimchecker.TypeFlagsString, shimchecker.TypeFlagsStringLiteral | shimchecker.TypeFlagsTemplateLiteral, "string"},
 }
 
+// constituentPart is one type of a member. Its flags are those of the type, but
+// the keyword `boolean` has its own flag alone. The type itself is a union of
+// `false` and `true` and has that flag too.
+type constituentPart struct {
+  *shimchecker.Type
+  flags shimchecker.TypeFlags
+}
+
 // typeNodeParts returns the types whose union node is. A union that is written
 // out keeps its repeated members, and `boolean` stays whole.
-func typeNodeParts(checker *shimchecker.Checker, node *shimast.Node) []*shimchecker.Type {
+func typeNodeParts(checker *shimchecker.Checker, node *shimast.Node) []constituentPart {
   node = withoutTypeParens(node)
   if node.Kind == shimast.KindUnionType {
-    var parts []*shimchecker.Type
+    var parts []constituentPart
     for _, member := range unionOrIntersectionTypes(node) {
       parts = append(parts, typeNodeParts(checker, member)...)
     }
     return parts
   }
   t := checker.GetTypeAtLocation(node)
-  if t.Flags()&shimchecker.TypeFlagsBoolean != 0 {
-    return []*shimchecker.Type{t}
+  if node.Kind == shimast.KindBooleanKeyword {
+    return []constituentPart{{t, shimchecker.TypeFlagsBoolean}}
   }
-  return promiseUnionParts(t)
+  if t.Flags()&shimchecker.TypeFlagsBoolean != 0 {
+    return []constituentPart{{t, t.Flags()}}
+  }
+  var parts []constituentPart
+  for _, part := range promiseUnionParts(t) {
+    parts = append(parts, constituentPart{part, part.Flags()})
+  }
+  return parts
 }
 
 func withoutTypeParens(node *shimast.Node) *shimast.Node {
@@ -117,15 +132,15 @@ func reportOverridden(ctx *Context, member *shimast.Node, name, container string
   ctx.Report(member, "'"+name+"' is overridden by other types in this "+container+" type.")
 }
 
-func reportRedundantInUnion(ctx *Context, node *shimast.Node, members []*shimast.Node, parts [][]*shimchecker.Type) {
+func reportRedundantInUnion(ctx *Context, node *shimast.Node, members []*shimast.Node, parts [][]constituentPart) {
   place := typeNodePlace(node)
   isReturned := shimast.IsFunctionLike(place) && place.Kind != shimast.KindIndexSignature
   var primitives shimchecker.TypeFlags
   for i, member := range members {
     for _, part := range parts[i] {
-      switch flags := part.Flags(); {
+      switch flags := part.flags; {
       case flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown) != 0:
-        reportOverriding(ctx, member, part, "union")
+        reportOverriding(ctx, member, part.Type, "union")
       case flags&shimchecker.TypeFlagsNever != 0:
         if !isReturned {
           reportOverridden(ctx, member, "never", "union")
@@ -149,29 +164,29 @@ func reportRedundantInUnion(ctx *Context, node *shimast.Node, members []*shimast
 
 // literalNames returns the names of the parts that are literals of wanted. A
 // member of an `enum` is none, because its type has more than its value.
-func literalNames(checker *shimchecker.Checker, parts []*shimchecker.Type, wanted shimchecker.TypeFlags) []string {
+func literalNames(checker *shimchecker.Checker, parts []constituentPart, wanted shimchecker.TypeFlags) []string {
   var names []string
   for _, part := range parts {
-    if flags := part.Flags(); flags&wanted != 0 && flags&shimchecker.TypeFlagsEnumLiteral == 0 {
-      name, _ := constituentName(checker, part)
+    if part.flags&wanted != 0 && part.flags&shimchecker.TypeFlagsEnumLiteral == 0 {
+      name, _ := constituentName(checker, part.Type)
       names = append(names, name)
     }
   }
   return names
 }
 
-func reportRedundantInIntersection(ctx *Context, members []*shimast.Node, parts [][]*shimchecker.Type) {
+func reportRedundantInIntersection(ctx *Context, members []*shimast.Node, parts [][]constituentPart) {
   var primitives shimchecker.TypeFlags
   hasUnion := false
   for i, member := range members {
     hasUnion = hasUnion || len(parts[i]) > 1
     for _, part := range parts[i] {
-      switch flags := part.Flags(); {
+      switch flags := part.flags; {
       case flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsNever) != 0:
-        reportOverriding(ctx, member, part, "intersection")
+        reportOverriding(ctx, member, part.Type, "intersection")
       case flags&shimchecker.TypeFlagsUnknown != 0:
         reportOverridden(ctx, member, "unknown", "intersection")
-      default:
+      case flags&shimchecker.TypeFlagsUnion == 0:
         primitives |= flags
       }
     }
@@ -183,7 +198,7 @@ func reportRedundantInIntersection(ctx *Context, members []*shimast.Node, parts 
       case primitives&primitive.flag == 0:
       case !hasUnion:
         // Each primitive type is reported beside the literals of all members.
-        if len(parts[i]) == 1 && parts[i][0].Flags()&primitive.flag != 0 {
+        if len(parts[i]) == 1 && parts[i][0].flags == primitive.flag {
           literals = literalNames(ctx.Checker, slices.Concat(parts...), primitive.literals)
         }
       case len(parts[i]) > 1:

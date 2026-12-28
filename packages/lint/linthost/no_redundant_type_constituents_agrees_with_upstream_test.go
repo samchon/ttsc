@@ -20,7 +20,7 @@ import (
 //  3. Accept `never` in a returned union and tuples in a constraint.
 //
 // @evidence contracts/testing.md#behavioral-verification The production cycle runs the rule over a checked Program, and its reported texts and whole messages are compared.
-// @evidence contracts/testing.md#independent-expectations The test file of typescript-eslint 8.77.0 decides the rows and the wording. One row about an alias of boolean follows its documentation.
+// @evidence contracts/testing.md#independent-expectations The test file of typescript-eslint 8.77.0 decides the rows and the wording. The row about an alias of boolean follows its source, which compares the flags of a whole type.
 // @evidence contracts/testing.md#distinguishing-cases Each redundant member stands beside a neighbor that differs in one type, in its container or in its place.
 // @evidence contracts/testing.md#execution-ownership Every row checks one file of a project that exists in memory, in the lint Go process.
 func TestNoRedundantTypeConstituentsAgreesWithUpstream(t *testing.T) {
@@ -72,9 +72,9 @@ func TestNoRedundantTypeConstituentsAgreesWithUpstream(t *testing.T) {
       {"string", "string is overridden by the \"\" in this intersection type."},
       {"bigint", "bigint is overridden by the 0n in this intersection type."},
     }},
-    {"type A = boolean & true; type B = boolean; type C = false & B;", [][2]string{
+    {"type A = boolean & true; type B = boolean; type C = false & B; type D = true & (boolean);", [][2]string{
       {"boolean", "boolean is overridden by the true in this intersection type."},
-      {"B", "boolean is overridden by the false in this intersection type."},
+      {"boolean", "boolean is overridden by the true in this intersection type."},
     }},
     {"type A = 'a' | 'b'; type B = A & string; type C = 1 | 2; type D = C & A & string & number; type E = 'a' | 1; type F = E & string;", [][2]string{
       {"A", "string is overridden by the \"a\" | \"b\" in this intersection type."},
