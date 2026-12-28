@@ -5874,7 +5874,9 @@ export class WatchTopology {
         directories.set(key, directory);
         registrations.set(
           key,
-          byteTarget === undefined ? { target } : { directory: byteTarget },
+          byteTarget === undefined
+            ? { target, tree: physical }
+            : { directory: byteTarget },
         );
         if (watchedBefore && !this.extraWatchers.has(key)) {
           appeared.push([key, directory]);
@@ -5894,7 +5896,7 @@ export class WatchTopology {
           name,
         ]);
         directories.set(key, input);
-        registrations.set(key, { target: parent, entry: name });
+        registrations.set(key, { target: parent, tree: parent, entry: name });
       }
     }
     retainWatchRetries(this.endedWatches.plugin, directories);
@@ -6008,10 +6010,10 @@ export class WatchTopology {
           this.notePluginNotification(changed, network);
       },
     );
-    // A registration is physical, so one question answers for its whole drive.
-    const drive = path.parse(registration).root;
-    network = networks.get(drive) ?? this.isServed(registration);
-    networks.set(drive, network);
+    // No link is followed below the top of a tree, so one question answers for
+    // all of it. A drive can hold a folder that is served by another computer.
+    network = networks.get(plan.tree) ?? this.isServed(plan.tree);
+    networks.set(plan.tree, network);
     if (network) lookAgain();
     this.watchedDirectories.set(watcher, { identity, location, parent });
     return watcher;
@@ -8076,9 +8078,12 @@ function listingSelection(project: ITtscParsedProjectConfig): string {
   return JSON.stringify([project, [...(project.configFiles ?? [])]]);
 }
 
-/** One plugin tree or entry, with raw names where decoding loses bytes. */
+/**
+ * One folder of a plugin or the entry that names it, with raw names where
+ * decoding loses bytes. `tree` is the folder that tells where all of it lies.
+ */
 type PluginRegistration =
-  | { target: string; entry?: string }
+  | { target: string; tree: string; entry?: string }
   | { directory: Buffer; name?: Buffer };
 
 /**
