@@ -5,10 +5,11 @@ import { SidecarEnvironment } from "../../../../../../packages/ttsc/lib/compiler
 import { OpenWork } from "../../../../../utils/src/OpenWork";
 import { WatchBuildObservation } from "../../../../../utils/src/WatchBuildObservation";
 import { WatchSettleReceipt } from "../../../../../utils/src/WatchSettleReceipt";
-import { waitFor } from "../../../../../utils/src/internal/waitFor";
+import { openWatchRecord } from "./openWatchRecord";
 import {
   assert,
   child_process,
+  fs,
   nativeBinary,
   tsgoBinary,
   ttscBin,
@@ -30,12 +31,16 @@ import {
  * is still pending, waitForIdle correlates its actual IPC idle receipt with
  * every stdout marker already observed, including a newer pending start.
  *
+ * Under `TTSC_E2E_TRACE` a session writes its output and waits to a file as
+ * they come (`openWatchRecord`), so a run that is killed still tells what it
+ * saw.
+ *
  * @evidence contracts/common.md#principled-implementation Native build markers distinguish completed cycles from starts. Shutdown requires the supported launcher nonce receipt plus actual close and matching exit status, rather than assuming signal termination joined native descendants.
  * @evidence contracts/common.md#clear-and-simple-design One live child forwards original output/error/close events to its concrete observation owner; one memoized close operation supplies all callers with the same join result, and exitResult exposes only the real close event.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Real native watch and public launcher execution remain intact. No method is replaced, timeout increased, failure converted to quiet success or killed launcher treated as descendant closure.
  * @evidence contracts/common.md#meaningful-documentation Describes the IPC join authority, actual stdio close and caller-owned tracked workspace/external-input lifetime; observation methods describe their build-count and idle-window meanings.
  * @evidence contracts/portability.md#os-neutral-implementation Executable plus argv and the supported Node IPC protocol work on Windows and POSIX without requiring Windows SIGTERM to invoke JavaScript signal handlers. Forced termination remains a failed join.
- * @evidence contracts/performance.md#efficient-algorithms The concrete observation owner scans accumulated stream bytes for markers; this process owner routes each original chunk once and retains no second transcript.
+ * @evidence contracts/performance.md#efficient-algorithms The concrete observation owner scans each chunk once for markers; this process owner routes each original chunk once and retains no second transcript.
  * @evidence contracts/performance.md#reuse-equivalent-work All cycle and quiet assertions reuse the same immutable launcher/native session until their caller changes inputs; concurrent close callers share one nonce and one closure.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The concrete observation owner releases observation handles; close removes its message listener after actual closure. Missing/invalid join retains caller-declared tracked inputs and an already allocated shared plugin cache; callers must declare every separately owned input, and transcript bytes remain unbounded until this session is discarded.
  */
@@ -44,6 +49,7 @@ export class WatchSession {
   /** The session as its failures name it: the command line it runs. */
   private readonly label: string;
   private readonly observation: WatchBuildObservation;
+  private readonly record: ((entry: object) => void) | undefined;
   private readonly ownedInputRoots: readonly string[];
   private readonly retainInstallation?: (reason: string) => void;
   private closed = false;
@@ -75,7 +81,12 @@ export class WatchSession {
       "--cwd",
       root,
     ].join(" ");
-    this.observation = new WatchBuildObservation(this.label);
+    this.record = openWatchRecord(this.label);
+    this.observation = new WatchBuildObservation(
+      this.label,
+      undefined,
+      this.record,
+    );
     const child = child_process.spawn(
       process.execPath,
       [
@@ -125,6 +136,26 @@ export class WatchSession {
     stderr.on("error", (error) => this.observation.fail(error));
   }
 
+  /**
+   * Record that the caller has just changed `location`, with the size and the
+   * modification time it has now, in nanoseconds as the watch reports them. The
+   * caller names the path it wrote through, so the answer is the state on the
+   * disk and not what a network drive remembers. Nothing is read without a
+   * record.
+   */
+  public recordEdit(location: string): void {
+    if (this.record === undefined) return;
+    const stats = fs.statSync(location, {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    this.record({
+      edit: location,
+      size: stats === undefined ? null : Number(stats.size),
+      mtimeNs: stats === undefined ? null : String(stats.mtimeNs),
+    });
+  }
+
   /** Wait for actual complete or failed build markers, or for a long silence. */
   public waitForBuilds(count: number): Promise<void> {
     return this.observation.waitForBuilds(count);
@@ -160,7 +191,9 @@ export class WatchSession {
     this.child.on("message", onMessage);
     try {
       request();
-      await waitFor(
+      await this.observation.observe(
+        "idle",
+        `${this.label} did not acknowledge idle work`,
         () => {
           if (failure !== undefined) throw failure;
           const state = receipt.evaluate(
@@ -170,8 +203,6 @@ export class WatchSession {
           if (state === "renew") request();
           return state === "idle";
         },
-        `${this.label} did not acknowledge idle work`,
-        { check: this.observation.patience() },
       );
     } finally {
       this.child.removeListener("message", onMessage);

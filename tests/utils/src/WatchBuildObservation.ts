@@ -11,21 +11,30 @@ import { waitFor } from "./internal/waitFor";
  *
  * An idle watch never ends by itself, so an awaited build that no edit started
  * would hold its whole run. Such a wait fails with the transcript after
- * `silence` inspections in a row without output. Each follows a turn of this
- * process, so a stalled runner uses none up. The default is about ten minutes.
+ * `silence` inspections in a row in which no build started or ended. Other
+ * output does not count, because a watch can print forever without building.
+ * Each inspection follows a turn of this process, so a stalled runner uses none
+ * up. The default is about ten minutes.
+ *
+ * `record` receives each chunk as it arrives and the state of each wait: at its
+ * begin, at its end and after every tenth of `silence`, which is about once a
+ * minute. The transcript here dies with its process, so an owner that must
+ * explain a killed run writes the records down.
  *
  * @evidence contracts/common.md#principled-implementation Complete and failed markers both retire a started cycle; starts remain separate. Actual error or close rejects unmet observations, while a finite quiet window asserts only absence during that interval.
  * @evidence contracts/common.md#clear-and-simple-design One concrete transcript owner serves the real WatchSession and direct units. The existing waitFor owns positive polling; listeners own finite quiet assertions.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Original stream chunks and terminal callbacks supply every result, without synthetic markers or replaced process methods. Silence only ends a wait as failed; it never stands for a build.
- * @evidence contracts/common.md#meaningful-documentation Explains stream and terminal handoff, finite quiet meaning and the separate native cancellation/join owner; public members describe their observations.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Original stream chunks and terminal callbacks supply every result, without synthetic markers or replaced process methods. A record repeats a chunk or the counters and decides nothing. Silence only ends a wait as failed; it never stands for a build.
+ * @evidence contracts/common.md#meaningful-documentation Explains stream and terminal handoff, what silence counts, when a record is made, finite quiet meaning and the separate native cancellation/join owner; public members describe their observations.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation This class observes strings and callbacks; WatchSession owns native process arguments and stream connections.
- * @evidence contracts/performance.md#efficient-algorithms Each chunk rescans both accumulated output streams, with time proportional to their bytes and active quiet observers. Incremental transcript parsing is not claimed.
+ * @evidence contracts/performance.md#efficient-algorithms Each chunk is scanned with the unfinished line before it, whatever the transcript already holds, and visits the active quiet observers.
  * @evidence contracts/performance.md#reuse-equivalent-work All observations share one original session transcript and current counters; unrelated sessions have independent instances.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Positive observations release waitFor timers on completion or terminal failure. Quiet observers clear their timer and listener on every outcome. Transcript bytes remain unbounded for the session lifetime, and native process retirement remains the containing owner's responsibility.
  */
 export class WatchBuildObservation {
   private output = "";
-  private readonly streams = { stdout: "", stderr: "" };
+  /** The unfinished last line of each stream, whose markers are counted. */
+  private readonly rest = { stdout: "", stderr: "" };
+  private bytes = 0;
   private builds = 0;
   private starts = 0;
   private closed = false;
@@ -35,35 +44,30 @@ export class WatchBuildObservation {
   public constructor(
     private readonly label: string,
     private readonly silence: number = 6_000,
+    private readonly record: (entry: object) => void = () => {},
   ) {}
 
   /**
    * Append bytes decoded from either original output stream, in arrival order.
    *
-   * @evidence contracts/common.md#principled-implementation Each stream is accumulated independently before marker matching, so split chunks join within their original stream and fragments from different streams cannot manufacture a cycle.
-   * @evidence contracts/common.md#clear-and-simple-design One append operation updates the arrival transcript and the two marker counts before notifying finite quiet observers.
+   * @evidence contracts/common.md#principled-implementation A chunk joins the unfinished line of its own stream before marker matching, so a split marker counts once it is whole and fragments from different streams cannot manufacture a cycle.
+   * @evidence contracts/common.md#clear-and-simple-design One append operation updates the arrival transcript and the two marker counts, records the chunk and notifies finite quiet observers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Counts come from actual supplied stream chunks and the launcher marker grammar, without expected-count substitutions.
    * @evidence contracts/common.md#meaningful-documentation The member identifies the original-stream handoff and arrival-order transcript meaning.
-   * @evidence contracts/performance.md#efficient-algorithms Rescanning both accumulated streams costs their total bytes per chunk, plus active observer callbacks; the combined transcript is retained separately for arrival-order diagnostics.
+   * @evidence contracts/performance.md#efficient-algorithms A chunk costs its own bytes and those of the unfinished line before it, plus active observer callbacks. No finished line is read again.
    * @evidence contracts/performance.md#reuse-equivalent-work Every observation reads these same counters instead of independently reparsing the transcript.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Stream and transcript bytes remain for this session lifetime without a byte cap; notification borrows the currently active quiet listeners.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Transcript bytes remain for this session lifetime without a byte cap, and each stream keeps only its unfinished line; notification borrows the currently active quiet listeners.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation This operation observes JavaScript state; the caller owns native process and stream boundaries.
    */
   public append(chunk: string, stream: "stdout" | "stderr"): void {
     this.output += chunk;
-    this.streams[stream] += chunk;
-    this.builds = Object.values(this.streams).reduce(
-      (count, output) =>
-        count +
-        (output.match(/\[ttsc\] watch build (?:complete|failed)/g) ?? [])
-          .length,
-      0,
-    );
-    this.starts = Object.values(this.streams).reduce(
-      (count, output) =>
-        count + (output.match(/\[ttsc\] rebuilding at /g) ?? []).length,
-      0,
-    );
+    this.bytes += Buffer.byteLength(chunk);
+    const counted = this.rest[stream];
+    const text = counted + chunk;
+    this.builds += markers(text, BUILD_ENDS) - markers(counted, BUILD_ENDS);
+    this.starts += markers(text, BUILD_STARTS) - markers(counted, BUILD_STARTS);
+    this.rest[stream] = text.slice(text.lastIndexOf("\n") + 1);
+    this.record({ stream, text: chunk });
     this.notify();
   }
 
@@ -153,7 +157,7 @@ export class WatchBuildObservation {
    * Await a real completion marker or an actual terminal failure.
    *
    * @evidence contracts/common.md#principled-implementation A qualified actual completion count wins; an unmet count remains pending until actual owner error, close or a long silence.
-   * @evidence contracts/common.md#clear-and-simple-design The existing waitFor owns polling and terminal failure routing; this operation supplies only the concrete marker predicate and owner check.
+   * @evidence contracts/common.md#clear-and-simple-design The shared `observe` owns the wait; this operation supplies only the concrete marker predicate.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Silence rejects the wait and manufactures no marker; no synthetic cycle satisfies the predicate.
    * @evidence contracts/common.md#meaningful-documentation The headline names real markers and actual terminal failure as the observation authority.
    * @evidence contracts/performance.md#efficient-algorithms Each poll reads one counter; the shared waitFor retains one scheduled inspection per active caller.
@@ -162,41 +166,69 @@ export class WatchBuildObservation {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation This operation observes JavaScript state; the caller owns native process and stream boundaries.
    */
   public waitForBuilds(count: number): Promise<void> {
-    return waitFor(
-      () => this.builds >= count,
+    return this.observe(
+      count,
       `${this.label} did not reach ${count} builds`,
-      { check: this.patience() },
+      () => this.builds >= count,
     );
   }
 
   /**
-   * The check of one wait: the session runs, and it was heard lately.
+   * Await a condition of this session while it runs and builds.
    *
-   * Each call counts one unmet inspection, and output of either stream starts
-   * the count again.
+   * Every unmet inspection in which no build started or ended is a silent one,
+   * and a start or an end begins their count again. The wait fails with
+   * `failure`, and its cause is the original error, the close or the silence.
    *
-   * @evidence contracts/common.md#principled-implementation Output proves that the session still works, so only consecutive inspections without any reject the wait.
-   * @evidence contracts/common.md#clear-and-simple-design Every wait on the session shares this one check instead of a limit of its own.
+   * @param awaited What the records call the condition: a count of builds, or
+   *   the name of another state.
+   * @param failure Message of a failed wait.
+   * @param met Whether the condition holds, asked once per inspection.
+   * @evidence contracts/common.md#principled-implementation Only a started or ended build proves progress toward a build. Consecutive inspections without either reject the wait even if the watch keeps printing.
+   * @evidence contracts/common.md#clear-and-simple-design Every wait on the session shares this one operation, its limit and its records. The existing waitFor owns polling and terminal failure routing.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The rejection carries the original transcript and turns no missing build into a result.
-   * @evidence contracts/common.md#meaningful-documentation States what a call counts and what starts the count again.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation It compares lengths of JavaScript strings; the containing session owns native streams and processes.
-   * @evidence contracts/performance.md#efficient-algorithms Each call compares one length in constant time.
+   * @evidence contracts/common.md#meaningful-documentation States what a silent inspection is, what begins their count again and what a failed wait holds.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It compares JavaScript counters; the containing session owns native streams and processes.
+   * @evidence contracts/performance.md#efficient-algorithms Each inspection compares one sum in constant time, and only every tenth of the silence makes a record.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every wait counts its own inspections, so two waits have nothing to share.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The closure holds two numbers and goes with its wait.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The closure holds three numbers and goes with its wait, whose timer waitFor clears on every outcome.
    */
-  public patience(): () => void {
-    let heard = this.output.length;
+  public async observe(
+    awaited: number | string,
+    failure: string,
+    met: () => boolean,
+  ): Promise<void> {
+    let seen = this.builds + this.starts;
+    let inspections = 0;
     let silent = 0;
-    return () => {
+    const tell = (wait: "begun" | "unmet" | "met" | "failed"): void =>
+      this.record({
+        wait,
+        awaited,
+        builds: this.builds,
+        starts: this.starts,
+        silent,
+        bytes: this.bytes,
+      });
+    const check = (): void => {
       this.assertRunning();
-      if (this.output.length !== heard) {
-        heard = this.output.length;
-        silent = 0;
-      } else if (++silent >= this.silence)
+      const now = this.builds + this.starts;
+      silent = now === seen ? silent + 1 : 0;
+      seen = now;
+      if (++inspections % Math.ceil(this.silence / 10) === 0) tell("unmet");
+      if (silent >= this.silence)
         throw new Error(
-          `${this.label} said nothing in ${silent} inspections:\n${this.output}`,
+          `${this.label} started and ended no build in ${silent} inspections:\n${this.output}`,
         );
     };
+    tell("begun");
+    try {
+      await waitFor(met, failure, { check });
+    } catch (error) {
+      tell("failed");
+      throw error;
+    }
+    tell("met");
   }
 
   /**
@@ -269,4 +301,11 @@ export class WatchBuildObservation {
   private notify(): void {
     for (const listener of this.listeners) listener();
   }
+}
+
+const BUILD_ENDS = /\[ttsc\] watch build (?:complete|failed)/g;
+const BUILD_STARTS = /\[ttsc\] rebuilding at /g;
+
+function markers(text: string, marker: RegExp): number {
+  return text.match(marker)?.length ?? 0;
 }

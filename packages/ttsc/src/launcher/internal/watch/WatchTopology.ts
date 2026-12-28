@@ -129,9 +129,10 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
  *
  * `TTSC_WATCH_DEBUG_INPUTS` reports every directory watch it opens, loses or is
  * refused, every event as the system told it and again when it is decided, what
- * the search after lost names found, the observed population deltas, the reload
- * decision and every compiler listing it starts. These diagnostics reuse the
- * decision's existing inputs; they perform no extra filesystem observations.
+ * the search after lost names compared and found, the observed population
+ * deltas, the reload decision and every compiler listing it starts. These
+ * diagnostics reuse the decision's existing inputs; they perform no extra
+ * filesystem observations.
  *
  * @evidence contracts/common.md#principled-implementation The compiler-input operation's membership, published rule inputs and actual content fingerprints qualify notifications; its native default obtains the real compiler list. Post-registration reconciliation compares baselines to recover observed handoff changes, not an atomic guarantee against every transient mutation. Explicit operations preserve native defaults without replacing global filesystem or compiler methods. Project-input attribution: Observed member deltas establish attribution; stale selected names cannot override them, while directory names retain supported population causality and unrelated multiple members remain unnamed.
  * @evidence contracts/common.md#clear-and-simple-design Compiler, plugin and project-input watch populations keep their own baselines and callbacks under one topology owner; small classifiers separate membership, selection and handle replacement. Distinct operations own directory subscriptions, file subscriptions, immediate reload-directory reads, compiler membership with its background form, each decision's case-policy observations and tracked-file snapshots; existing callers need no new argument. Project-input attribution: One private reconciliation separates member deltas from immediate resolution-directory digests before choosing a supported event name or an observed single member.
@@ -139,7 +140,7 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain membership authority, plugin fingerprinting, publication races, physical registration and public lifecycle operations following the documentation skill. Parameters identify each supplied operation and native default beside the constructor. Project-input attribution: Native paragraphs explain stale attention, directory causality, accompanying resolution digests and unselected immediate entries.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node APIs and registration uses realpath; compiler/plugin maps preserve lexical aliases and fold only measured insensitive ASCII components. Project inputs use physical identities, while unknown/native Unicode relations remain conservative event candidates rather than identity proof. Registration paths and read options are passed unchanged; compiler-input readers supply absolute membership paths without replacing the topology's native identity policy. Project-input attribution: The supplied filesystem identity transaction establishes selected names and ancestry without an OS-wide case assumption or lexical alias guess.
  *
- * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. An applied frozen report shares its rooted spellings by identity. Other reports compare ordered names. Stable reported membership and settled includes skip the directory snapshot. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. A watch that lost its names compares metadata on 32 lanes and reads only moved files on four (#2147). Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction. A scan indexes glob roots by parent once and sorts the counted entries in two disjoint groups only at those parents. Each group retains one digest.
+ * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. An applied frozen report shares its rooted spellings by identity. Other reports compare ordered names. Stable reported membership and settled includes skip the directory snapshot. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. A watch that lost its names compares metadata on 32 lanes and reads only moved files on four (#2147). It keeps the compared stamps for its report only while diagnostics are asked for. Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction. A scan indexes glob roots by parent once and sorts the counted entries in two disjoint groups only at those parents. Each group retains one digest.
  * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Consecutive unrelated project events share one matcher and identity transaction until a scan, callback, compiler event or batch boundary. A resident host's answer about the named paths replaces a listing, and a listing no host can replace runs on another thread (#2145).
  * @evidence contracts/performance.md#bound-retention-and-release-resources The topology owns its current and pending maps and live subscriptions. Each live registration checks its own handle and directory identities after setup. Its listeners retain no pass-wide plans. A change of member directories invalidates the ancestor index immediately. Each resolution replaces the compiler listing. Each failed replacement close queues one report until the next microtask or shutdown. Shutdown attempts every handle without awaiting backend closure. Retained snapshots remain until the facade is released.
  */
@@ -4532,6 +4533,17 @@ export class WatchTopology {
       key: string;
     }[] = [];
     const names = new Set<string>();
+    // A network drive can answer a stamp from before an edit. Only the two
+    // stamps then tell that the edit was missed (#3717). The report adds `age`,
+    // the milliseconds since the answer came.
+    const compared:
+      | {
+          answeredAt: number;
+          file: string;
+          read: WatchFileSnapshot.Stamp;
+          stored: WatchFileSnapshot.Stamp | undefined;
+        }[]
+      | undefined = this.debugs ? [] : undefined;
     await this.scanEach(
       [...this.files].filter(([, file]) => below(path.dirname(file))),
       SCAN_LANES,
@@ -4539,6 +4551,12 @@ export class WatchTopology {
         const before = this.compilerFileSnapshots.get(key);
         const stats = await this.snapshots.statAsync(file);
         if (this.closed) return;
+        compared?.push({
+          answeredAt: Date.now(),
+          file,
+          read: WatchFileSnapshot.stamp(stats, ""),
+          stored: before,
+        });
         const readable = stats?.isFile() === true;
         if (!readable || !WatchFileSnapshot.holds(before, stats))
           suspects.push({ before, file, key, readable });
@@ -4610,14 +4628,22 @@ export class WatchTopology {
         edits.push(file);
       }
     }
-    if (this.debugs)
+    if (compared !== undefined) {
+      const now = Date.now();
       this.reportWatch("searched", {
+        compared: compared.map(({ answeredAt, file, read, stored }) => ({
+          age: now - answeredAt,
+          file,
+          read: read.content,
+          stored: stored?.content,
+        })),
         edits,
         locations,
         moved: suspects.length,
         named,
         names: names.size,
       });
+    }
     if (this.closed) return;
     this.rearmFileWatchers(rearm, true);
     for (const file of edits) {

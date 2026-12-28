@@ -233,8 +233,13 @@ async function emitUnderName(
     assert.ok(fs.existsSync(edited), session.transcript());
     return fs.readFileSync(edited, "utf8");
   };
+  // A lost edit is told from a watch that decided against it by these records.
+  const edit = (file: string, change: () => void): void => {
+    change();
+    session.recordEdit(file);
+  };
   const save = async (text: string, builds: number): Promise<string> => {
-    fs.writeFileSync(source, text);
+    edit(source, () => fs.writeFileSync(source, text));
     await session.waitForBuilds(builds);
     await session.waitForIdle();
     return emitted();
@@ -245,7 +250,7 @@ async function emitUnderName(
     assert.match(emitted(), /exports\.value = 1;/);
     startup = compilerReplies(session.transcript());
     const old = new Date(Date.now() - 60_000);
-    fs.utimesSync(untouched, old, old);
+    edit(untouched, () => fs.utimesSync(untouched, old, old));
     const kept = fs.statSync(untouched).mtimeMs;
     assert.match(
       await save("export const value: number = 2;\n", 2),
@@ -263,17 +268,17 @@ async function emitUnderName(
     assert.equal(fs.statSync(untouched).mtimeMs, kept, session.transcript());
     // No system writes a file over a folder. The build that follows owes the
     // refused output, although only another source changed.
-    fs.unlinkSync(edited);
-    fs.mkdirSync(edited);
-    fs.writeFileSync(source, "export const value: number = 4;\n");
+    edit(edited, () => fs.unlinkSync(edited));
+    edit(edited, () => fs.mkdirSync(edited));
+    edit(source, () =>
+      fs.writeFileSync(source, "export const value: number = 4;\n"),
+    );
     await session.waitForBuilds(5);
     await session.waitForIdle();
     assert.match(session.transcript(), /TS5033/);
-    fs.rmdirSync(edited);
-    fs.writeFileSync(
-      path.join(root, "src", "other.ts"),
-      "export const other = 2;\n",
-    );
+    edit(edited, () => fs.rmdirSync(edited));
+    const other = path.join(root, "src", "other.ts");
+    edit(other, () => fs.writeFileSync(other, "export const other = 2;\n"));
     await session.waitForBuilds(6);
     await session.waitForIdle();
     assert.match(emitted(), /exports\.value = 4;/);

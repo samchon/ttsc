@@ -26,11 +26,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Let the system end the watch of the project with an error, and refuse to open
  *    it again.
  * 5. Compare what both reported, and read the lines of the first. The event in the
- *    cache was told and never decided on.
+ *    cache was told and never decided on, and the search holds the stamps that
+ *    it compared for each member.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded events over real files. The case reads the lines it hands to its owner and the changes it reports.
- * @evidence contracts/testing.md#independent-expectations The case itself makes each edit and supplies the error, so it knows each path, lane and message that a line has to hold.
- * @evidence contracts/testing.md#distinguishing-cases The same steps run with and without the variable. Both report the same changes and errors, and only the first writes lines. The edit, the declared input, the new source, the search and the ended and the refused watch each have a line of their own. Only the event in the cache has a line of what was told and none of what was heard.
+ * @evidence contracts/testing.md#independent-expectations The case itself makes each edit and supplies the error, so it knows each path, lane and message that a line has to hold. The stamps of the search are checked against the sizes it wrote and the time the system gives.
+ * @evidence contracts/testing.md#distinguishing-cases The same steps run with and without the variable. Both report the same changes and errors, and only the first writes lines. The edit, the declared input, the new source, the search and the ended and the refused watch each have a line of their own. Only the event in the cache has a line of what was told and none of what was heard. The search compared an edited member, whose two stamps differ, and an unedited one, whose stamps are equal.
  * @evidence contracts/testing.md#execution-ownership A source unit with its own temporary projects, recorded watchers and a supplied compiler listing. It starts no compiler and no watcher of the system.
  */
 export async function test_a_watch_that_is_asked_tells_what_it_heard_and_decided(): Promise<void> {
@@ -107,7 +108,28 @@ export async function test_a_watch_that_is_asked_tells_what_it_heard_and_decided
   );
   const [searched] = told("watch searched");
   assert.deepEqual(searched?.locations, [source]);
-  assert.deepEqual(searched?.edits, [path.join(source, "main.ts")]);
+  const main = path.join(source, "main.ts");
+  assert.deepEqual(searched?.edits, [main]);
+  const compared = searched?.compared as {
+    age: number;
+    file: string;
+    read: string;
+    stored: string;
+  }[];
+  assert.deepEqual(compared.map(({ file }) => file).sort(), [
+    path.join(source, "added.ts"),
+    main,
+  ]);
+  for (const { age, file, read, stored } of compared) {
+    assert.equal(typeof age, "number", file);
+    const { mtimeNs } = fs.statSync(file, { bigint: true });
+    assert.ok(read.startsWith(`${mtimeNs}:`), file);
+    // `a = 22;` had one byte less than `a = 333;`.
+    if (file === main) {
+      assert.match(stored, /:21$/);
+      assert.match(read, /:22$/);
+    } else assert.equal(stored, read);
+  }
   assert.ok(
     told("project-input decision").some(
       ({ contentChanged, namedChange, notify }) =>
