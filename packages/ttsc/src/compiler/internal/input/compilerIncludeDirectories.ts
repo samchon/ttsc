@@ -54,6 +54,12 @@ export function compilerIncludeDirectories(
        * `src/*.ts`. Another base above one can still reach what lies below.
        */
       flat: ReadonlySet<string>;
+      /**
+       * Whether a pattern from this base enters a directory below it. For a
+       * `flat` base it does not, although `recursive` is set there: builds
+       * record their inputs by that mark.
+       */
+      enters: (base: string) => boolean;
       /** Recursive bases that also have a literal file pattern (#3287). */
       mixedLiterals?: ReadonlySet<string>;
       descends: {
@@ -167,6 +173,7 @@ export function compilerIncludeDirectories(
         : strings(files.entries).map((spec) => resolve(spec, files.directory)),
     includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
     flat,
+    enters: (base) => bases.get(base) === true && !flat.has(base),
     mixedLiterals,
     descends: Object.assign(
       (directory: string, name: string) =>

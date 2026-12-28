@@ -165,7 +165,8 @@ export namespace ProjectRootFiles {
    * Everything the root list of `config` depends on, or undefined when that
    * cannot be named: the compiler's bytes, the text of each config and each
    * candidate its `extends` could select, and the names in each directory its
-   * include patterns reach that its extensions can select.
+   * include patterns reach that its extensions can select. The directories
+   * below the base of `src/*.ts` are no part of it (samchon/ttsc#4049).
    *
    * {@link configTextPremises} says which chains have no such list.
    */
@@ -198,10 +199,11 @@ export namespace ProjectRootFiles {
         project.rootSelection,
       );
       const directories: unknown[][] = [];
-      for (const { base, recursive } of groups.includes)
+      for (const { base } of groups.includes) {
+        const enters = groups.enters(base);
         for (const { directory, entries, physical } of walkCompilerDirectories(
           base,
-          recursive ? groups.descends : undefined,
+          enters ? groups.descends : undefined,
         )) {
           if (directories.length === DIRECTORY_LIMIT) return undefined;
           directories.push(
@@ -211,11 +213,12 @@ export namespace ProjectRootFiles {
               : [
                   directory,
                   physical,
-                  entries.directories,
+                  enters ? entries.directories : [],
                   CompilerRootNames.select(entries.files, extensions),
                 ],
           );
         }
+      }
       return [compiler, config, texts, directories];
     } catch {
       return undefined;

@@ -202,5 +202,18 @@
       "linux: one folder and an imported member",
       "linux: one folder outside"
     ]
+  },
+  {
+    "issue": 4049,
+    "tests": [
+      "tests/test-ttsc/src/features/project/test_project_root_lists_rest_on_the_folders_a_pattern_reaches.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/countCalls.ts"],
+    "failures": [
+      "the folders of src/*.ts alone",
+      "the folders below a recursive one",
+      "a new file below a folder of src/*.ts",
+      "a new folder of src/*.ts"
+    ]
   }
 ]
