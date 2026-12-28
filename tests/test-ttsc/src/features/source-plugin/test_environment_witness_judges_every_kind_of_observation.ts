@@ -19,13 +19,15 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * 2. Mark a witness as unproven: neither its watch inputs nor its retry baseline
  *    treat the mark as a file.
  * 3. Settle a listing by its folder's stamp only while the folder stands still,
- *    and a content only beside the stamp of its file.
+ *    and a content only beside the stamp of its file. An entry that arrived
+ *    within one tick of the clock leaves the stamp as it was
+ *    (samchon/ttsc#3838).
  * 4. Move the change time of a file by a hard link, and carry the records over an
  *    equal reading. Leave them after a reading that does not cover the file.
  *
  * @evidence contracts/testing.md#behavioral-verification PluginBuildEnvironmentWitness runs over real files, folders and links.
  * @evidence contracts/testing.md#independent-expectations The verdicts follow from what each row removes or links. The clock reference lies an hour ahead, so every stamp is settled.
- * @evidence contracts/testing.md#distinguishing-cases Every observation holds before its removal. A moved folder stands beside a still one, and a reading without the file beside an equal one.
+ * @evidence contracts/testing.md#distinguishing-cases Every observation holds before its removal. A folder that moved, and one whose stamp hides that it did, stand beside a still one, and a reading without the file beside an equal one.
  * @evidence contracts/testing.md#execution-ownership One unit with its own folder that starts nothing.
  */
 export function test_environment_witness_judges_every_kind_of_observation(): void {
@@ -97,17 +99,32 @@ export function test_environment_witness_judges_every_kind_of_observation(): voi
     [dev, BigInt(Date.now() + 3_600_000) * 1_000_000n],
   ]);
   const store = { listings: new Set([dev]), references };
-  for (const moves of [false, true]) {
+  for (const moves of ["not", "later", "within one tick"]) {
     const directory = folder(`listed-${moves}`);
     const witness: PluginBuildEnvironmentWitness.Record = new Map();
     PluginBuildEnvironmentWitness.sdkEntries(directory, witness);
     const before = [...witness.keys()];
-    if (moves) fs.writeFileSync(path.join(directory, "another"), "");
+    if (moves !== "not") fs.writeFileSync(path.join(directory, "another"), "");
+    if (moves === "within one tick") {
+      // The names from before stand beside the stamp of the folder as it is.
+      const [[key, listing]] = [...witness] as [[string, string]];
+      const stamp: PluginBuildEnvironmentWitness.Record = new Map();
+      PluginBuildEnvironmentWitness.add(stamp, directory);
+      witness.set(
+        key,
+        stamp.get(directory)! + listing.slice(listing.indexOf("\0")),
+      );
+    }
     assert.equal(
       PluginBuildEnvironmentWitness.promoteListings(witness, store),
-      !moves,
+      moves === "not",
+      moves,
     );
-    assert.deepEqual([...witness.keys()], moves ? before : [directory]);
+    assert.deepEqual(
+      [...witness.keys()],
+      moves === "not" ? [directory] : before,
+      moves,
+    );
   }
   const program = path.join(kept, "entry");
   for (const stamped of [true, false]) {

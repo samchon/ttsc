@@ -318,13 +318,18 @@ export namespace PluginBuildEnvironmentWitness {
    * Replace verified fallback listings with their now settled stamps. Call only
    * after validating the record under this store's clock.
    *
-   * @evidence contracts/common.md#principled-implementation Validation checked the entries after a stat that matches the recorded stamp. The same stamp must still hold and precede the current device reference.
+   * The names are read once more. An entry that arrived between the listing and
+   * the reference can share the stamp of the listing, because the clock of a
+   * filesystem is coarse (samchon/ttsc#3838). Once the reference is later, no
+   * further entry can.
+   *
+   * @evidence contracts/common.md#principled-implementation The names read after the reference must equal the listing, and the same stamp must hold before and after that read. Any later entry gets a later stamp.
    * @evidence contracts/common.md#clear-and-simple-design The record owner can persist an upgrade without running the Go command again. The return value reports whether any row changed.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing device proof, changed directory or conflicting ordinary row keeps the listing.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing device proof, a changed directory, another set of names or a conflicting ordinary row keeps the listing.
    * @evidence contracts/common.md#meaningful-documentation States the validation precondition and upgrade rule.
    * @evidence contracts/portability.md#os-neutral-implementation Native metadata including raw POSIX paths and the measured device capability decide eligibility.
-   * @evidence contracts/performance.md#efficient-algorithms A key scan adds a stat only for each retained fallback listing.
-   * @evidence contracts/performance.md#reuse-equivalent-work The prior validation already checked the entries. No second enumeration or byte read is required.
+   * @evidence contracts/performance.md#efficient-algorithms A key scan adds a stat for each retained fallback listing. Only one whose stamp settled is enumerated and asked for its stamp again.
+   * @evidence contracts/performance.md#reuse-equivalent-work One last enumeration replaces those of every later use, which compares the stamp alone.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Updates the caller's record in place and owns no resource.
    */
   export function promoteListings(
@@ -343,9 +348,13 @@ export namespace PluginBuildEnvironmentWitness {
         )
           continue;
         const current = signature(directory, stat);
+        const listing = witness.get(key)!;
         if (
-          !witness.get(key)!.startsWith(current + "\0") ||
-          (witness.has(directory) && witness.get(directory) !== current)
+          !listing.startsWith(current + "\0") ||
+          (witness.has(directory) && witness.get(directory) !== current) ||
+          // Read after the reference was taken, between two equal stamps.
+          listing !== listingSignature(current, readEntries(directory)) ||
+          signature(directory, directoryStat(directory)) !== current
         )
           continue;
         witness.set(directory, current);
