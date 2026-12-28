@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 /**
  * Return the linked directory components between `root` and `file`.
@@ -42,8 +43,7 @@ export function linkedComponents(
       try {
         linked = fs.lstatSync(current).isSymbolicLink();
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
+        if (!isMissingPathError(error)) return undefined;
         linked = null;
       }
       cached.set(current, linked);

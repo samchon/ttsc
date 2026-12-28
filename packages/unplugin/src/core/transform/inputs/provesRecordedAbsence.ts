@@ -1,4 +1,5 @@
 import type { ITtscCompilerTransformation } from "ttsc";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 
@@ -55,7 +56,6 @@ export function provesRecordedAbsence(
     filesystem.lstat(file);
     return false;
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    return code === "ENOENT" || code === "ENOTDIR";
+    return isMissingPathError(error);
   }
 }

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import { refreshProcessClockReference } from "../clock/refreshProcessClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
@@ -152,8 +153,7 @@ export class WatchInputWitnesses {
       this.filesystem.lstat(file);
       return false;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      return code === "ENOENT" || code === "ENOTDIR";
+      return isMissingPathError(error);
     }
   }
 }

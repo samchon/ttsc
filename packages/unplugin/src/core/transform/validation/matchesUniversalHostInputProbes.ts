@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
@@ -79,10 +80,4 @@ export function matchesUniversalHostInputProbes(
   }
   if (proof?.frontier !== undefined) proof.frontier.probes = true;
   return true;
-}
-
-/** True only for errors that prove a path cannot currently be traversed. */
-function isMissingPathError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
 }

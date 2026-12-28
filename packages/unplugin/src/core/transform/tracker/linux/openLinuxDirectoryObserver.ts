@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CallbackScope } from "ttsc/internal/callback-scope";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import { pathIsWithin } from "../../filesystem/pathIsWithin";
 import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
@@ -189,8 +190,7 @@ export function openLinuxDirectoryObserver(
             try {
               filesystem.lstat(directory);
             } catch (error) {
-              const code = (error as NodeJS.ErrnoException | undefined)?.code;
-              if (code === "ENOENT" || code === "ENOTDIR") {
+              if (isMissingPathError(error)) {
                 release(directory);
                 return;
               }
@@ -265,8 +265,7 @@ export function openLinuxDirectoryObserver(
       try {
         directoryNow = filesystem.lstat(changed).isDirectory();
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException | undefined)?.code;
-        if (code === "ENOENT" || code === "ENOTDIR") release(changed);
+        if (isMissingPathError(error)) release(changed);
         else fail();
       }
       listener(eventType, path.relative(base, changed));

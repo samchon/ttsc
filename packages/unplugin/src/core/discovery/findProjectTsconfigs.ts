@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 import { filesystemPathIdentityKey } from "ttsc/path-identity";
 
 import type { TtscProjectTreeDiscoveryFilesystem } from "./TtscProjectTreeDiscoveryFilesystem";
@@ -124,8 +125,7 @@ export function findProjectTsconfigs(
         try {
           directoryEntry = filesystem.stat(child).isDirectory?.() === true;
         } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== "ENOENT" && code !== "ENOTDIR") complete = false;
+          if (!isMissingPathError(error)) complete = false;
           continue;
         }
       }
@@ -157,8 +157,7 @@ export function findProjectTsconfigs(
         files.push(candidate);
       }
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") {
+      if (!isMissingPathError(error)) {
         complete = false;
       }
     }

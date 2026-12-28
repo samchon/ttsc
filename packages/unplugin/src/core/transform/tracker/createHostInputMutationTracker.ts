@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 import { pluginSourceCovers } from "ttsc/plugin-source";
 
 import type { TtscProjectSpellings } from "../filesystem/TtscProjectSpellings";
@@ -190,12 +191,7 @@ export async function createHostInputMutationTracker(
           )
             return false;
         } catch (error) {
-          let missing = false;
-          try {
-            const code = (error as NodeJS.ErrnoException | undefined)?.code;
-            missing = code === "ENOENT" || code === "ENOTDIR";
-          } catch {}
-          if (!missing) return false;
+          if (!isMissingPathError(error)) return false;
           // A genuinely absent lexical path is covered by its nearest existing
           // ancestor and remains eligible for notification proof.
         }

@@ -46,6 +46,10 @@
       "types": "./src/system/lock/DirectoryLock.ts",
       "default": "./lib/system/lock/DirectoryLock.js"
     },
+    "./internal/missing-path": {
+      "types": "./src/system/path/isMissingPathError.ts",
+      "default": "./lib/system/path/isMissingPathError.js"
+    },
     "./internal/process": {
       "types": "./src/system/process/index.ts",
       "default": "./lib/system/process/index.js"
@@ -107,6 +111,10 @@
       "./internal/lock": {
         "types": "./lib/system/lock/DirectoryLock.d.ts",
         "default": "./lib/system/lock/DirectoryLock.js"
+      },
+      "./internal/missing-path": {
+        "types": "./lib/system/path/isMissingPathError.d.ts",
+        "default": "./lib/system/path/isMissingPathError.js"
       },
       "./internal/process": {
         "types": "./lib/system/process/index.d.ts",

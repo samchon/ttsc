@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../transform/filesystem/TtscTransformFilesystemOperations";
@@ -87,8 +88,7 @@ export function refreshProjectRecordFiles(
   try {
     names = fs.readdirSync(directory);
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (privateStorage || (required && code !== "ENOENT" && code !== "ENOTDIR"))
+    if (privateStorage || (required && !isMissingPathError(error)))
       throw new Error(
         `@ttsc/unplugin: cannot inspect ${privateStorage ? "private " : ""}project records before cache restoration: ${directory}`,
         { cause: error },

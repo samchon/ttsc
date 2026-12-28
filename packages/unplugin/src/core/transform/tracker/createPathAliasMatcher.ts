@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
@@ -179,7 +180,6 @@ function objectIdentity(
     const stats = filesystem.lstat(location);
     return stats.ino === 0n ? undefined : `${stats.dev}:${stats.ino}`;
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    return code === "ENOENT" || code === "ENOTDIR" ? null : undefined;
+    return isMissingPathError(error) ? null : undefined;
   }
 }
