@@ -211,9 +211,9 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   Registration shares a temporary identity context through the current batch.
  *   Named events add no directories to the retained observations.
  *   Dispose clears registrations/timers but retains the opened root and permits
- *   later delivery to reacquire scopes. Callback/proof/poll-construction
- *   exceptions can escape; this operation provides no general rollback of
- *   effects already performed.
+ *   later delivery to reacquire scopes. A registration that fails is withdrawn
+ *   and leaves the owner's earlier one in force. Callback/proof/poll-construction
+ *   exceptions can escape without a rollback of effects already performed.
  */
 export function createInputObserver(
   onChanged: (change: InputObserverChange) => void,
@@ -1533,7 +1533,6 @@ export function createInputObserver(
       for (const scope of scopes.values())
         if (!scope.failed && !scopeLocationHolds(scope)) failScope(scope);
       owner = path.resolve(owner);
-      ownerRegistrations.set(owner, {});
       const previous = ownerInputs.get(owner);
       if (failed && previous !== undefined) {
         // An exception can omit the dependency whose deletion caused it.
@@ -1633,23 +1632,37 @@ export function createInputObserver(
         }
         condition.owners.add(owner);
       };
-      for (const input of inputs) {
-        const recoveryTree = RECOVERY_TREE_DIGEST.get(input);
-        if (input.evidence?.workspace !== undefined) {
-          const { workspace, ...evidence } = input.evidence;
-          if (evidence.state !== undefined)
-            register({ file: input.file, evidence });
-          register(input, undefined, workspace);
-        } else if (recoveryTree === undefined || input.evidence !== undefined) {
-          register(input);
+      try {
+        for (const input of inputs) {
+          const recoveryTree = RECOVERY_TREE_DIGEST.get(input);
+          if (input.evidence?.workspace !== undefined) {
+            const { workspace, ...evidence } = input.evidence;
+            if (evidence.state !== undefined)
+              register({ file: input.file, evidence });
+            register(input, undefined, workspace);
+          } else if (
+            recoveryTree === undefined ||
+            input.evidence !== undefined
+          ) {
+            register(input);
+          }
+          if (recoveryTree !== undefined) register(input, recoveryTree);
         }
-        if (recoveryTree !== undefined) register(input, recoveryTree);
+      } catch (error) {
+        // The owner's list still names the earlier inputs. An input it does not
+        // name would outlive the owner and report it after `forget` (#3832).
+        withdraw(owner, current, previous);
+        updatePoller();
+        throw error;
       }
       if (previous !== undefined) withdraw(owner, previous, current);
       if (current.size === 0) {
         ownerInputs.delete(owner);
         ownerRegistrations.delete(owner);
-      } else ownerInputs.set(owner, current);
+      } else {
+        ownerInputs.set(owner, current);
+        ownerRegistrations.set(owner, {});
+      }
       // Registration and removal can each touch thousands of compiler inputs.
       // Decide the one shared poller's state once per atomic replacement,
       // rather than rescanning the whole graph once per input.

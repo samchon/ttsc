@@ -171,6 +171,16 @@
     ]
   },
   {
+    "issue": 3832,
+    "tests": [
+      "tests/test-unplugin/src/features/adapters/test_a_failed_registration_leaves_the_earlier_one_in_force.ts"
+    ],
+    "failures": [
+      "an input of a failed registration",
+      "a module that is gone is not reported"
+    ]
+  },
+  {
     "issue": 3840,
     "tests": [
       "tests/test-unplugin/src/features/transform/test_a_jsconfig_project_compiles_once_on_a_cold_start.ts"
