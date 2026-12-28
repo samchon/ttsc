@@ -219,5 +219,12 @@
     ],
     "with": ["tests/test-unplugin/src/internal/openSignalHost.ts"],
     "failures": ["no error leaves a retry"]
+  },
+  {
+    "issue": 3885,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_a_shortage_at_its_start_refuses_no_linux_helper.ts"
+    ],
+    "failures": ["only a shortage is tried again"]
   }
 ]

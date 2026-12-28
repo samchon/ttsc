@@ -71,14 +71,20 @@ export function getLinuxWatchHelper(
   if (binary === null || LINUX_WATCH_HELPER.refused.has(binary)) {
     return undefined;
   }
+  // Node throws some errors of a start and reports the others at the child.
+  const refuse = (cause: unknown): void => {
+    const code = (cause as NodeJS.ErrnoException | null | undefined)?.code;
+    if (code === undefined || !SHORTAGES.has(code))
+      LINUX_WATCH_HELPER.refused.add(binary);
+  };
   let child;
   try {
     child = host.spawn(binary, ["__watch"], {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
     });
-  } catch {
-    LINUX_WATCH_HELPER.refused.add(binary);
+  } catch (error) {
+    refuse(error);
     return undefined;
   }
   const helper: LinuxWatchHelper = {
@@ -93,9 +99,7 @@ export function getLinuxWatchHelper(
     if (LINUX_WATCH_HELPER.current === helper) {
       LINUX_WATCH_HELPER.current = undefined;
     }
-    const code = (cause as NodeJS.ErrnoException | null | undefined)?.code;
-    if (!helper.answered && (code === undefined || !SHORTAGES.has(code)))
-      LINUX_WATCH_HELPER.refused.add(binary);
+    if (!helper.answered) refuse(cause);
     const subscriptions = [...helper.subscriptions.values()];
     helper.subscriptions.clear();
     for (const release of [...helper.syncs.values()]) release(false);
