@@ -1,3 +1,4 @@
+import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -587,34 +588,16 @@ function formatUnknown(value: unknown): string {
  * encode the absolute path themselves.
  */
 export function ttscPackageRoot(): string {
-  return path.join(findWorkspaceRoot(process.cwd()), "packages", "ttsc");
+  return path.join(TestProject.WORKSPACE_ROOT, "packages", "ttsc");
 }
 
 function ttscNativeBinary(): string {
-  const binary = path.join(
-    findWorkspaceRoot(process.cwd()),
-    "packages",
-    `ttsc-${process.platform}-${process.arch}`,
-    "bin",
-    process.platform === "win32" ? "ttsc.exe" : "ttsc",
-  );
+  const binary = TestProject.NATIVE_BINARY;
   assert.ok(
     fs.existsSync(binary),
     `ttsc native binary does not exist: ${binary}`,
   );
   return binary;
-}
-
-function findWorkspaceRoot(start: string): string {
-  let dir = path.resolve(start);
-  for (;;) {
-    if (fs.existsSync(path.join(dir, "pnpm-workspace.yaml"))) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      throw new Error(`Unable to find workspace root from ${start}`);
-    }
-    dir = parent;
-  }
 }
 
 function prependGoToPath(): string | undefined {

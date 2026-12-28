@@ -10,7 +10,6 @@ import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import nodeChildProcess from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
@@ -18,32 +17,11 @@ import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
 // This test-owned facade leaves Node's original module exports untouched.
 const child_process = { ...nodeChildProcess, ...E2eProcessTrace };
 
-const workspaceRoot = findWorkspaceRoot(process.cwd());
-const requireFromTest = createRequire(path.join(workspaceRoot, "package.json"));
-const ttscBin = path.join(
-  workspaceRoot,
-  "packages",
-  "ttsc",
-  "lib",
-  "launcher",
-  "ttsc.js",
-);
-const ttsxBin = path.join(
-  workspaceRoot,
-  "packages",
-  "ttsc",
-  "lib",
-  "launcher",
-  "ttsx.js",
-);
-const nativeBinary = path.join(
-  workspaceRoot,
-  "packages",
-  `ttsc-${process.platform}-${process.arch}`,
-  "bin",
-  process.platform === "win32" ? "ttsc.exe" : "ttsc",
-);
-const tsgoBinary = resolveTsgoBinary();
+const workspaceRoot = TestProject.WORKSPACE_ROOT;
+const ttscBin = TestProject.TTSC_BIN;
+const ttsxBin = TestProject.TTSX_BIN;
+const nativeBinary = TestProject.NATIVE_BINARY;
+const tsgoBinary = TestProject.TSGO_BINARY;
 
 /** Creates a temp project directory and writes `files` into it. */
 function createProject(files: Record<string, string>) {
@@ -285,26 +263,6 @@ function goBinary(): string {
 }
 
 /**
- * Resolves the absolute path to the native `tsc` binary shipped by the
- * workspace's `typescript` install. Uses `createRequire` so the resolution
- * follows the same package-graph path the launcher takes at runtime.
- */
-function resolveTsgoBinary() {
-  const packageJson = requireFromTest.resolve("typescript/package.json", {
-    paths: [workspaceRoot],
-  });
-  const requireFromTypeScript = createRequire(packageJson);
-  const platformPackageJson = requireFromTypeScript.resolve(
-    `@typescript/typescript-${process.platform}-${process.arch}/package.json`,
-  );
-  return path.join(
-    path.dirname(platformPackageJson),
-    "lib",
-    process.platform === "win32" ? "tsc.exe" : "tsc",
-  );
-}
-
-/**
  * Asserts that no `tsconfig.json` / `jsconfig.json` exists in `root` or any of
  * its ancestors.
  *
@@ -326,25 +284,6 @@ function assertNoProjectAbove(root: string): void {
     const parent = path.dirname(current);
     if (parent === current) return;
     current = parent;
-  }
-}
-
-/**
- * Walks up from `start` until a directory containing `pnpm-workspace.yaml` is
- * found. Throws if no workspace root is found before reaching the filesystem
- * root.
- */
-function findWorkspaceRoot(start: string): string {
-  let dir = path.resolve(start);
-  while (true) {
-    if (fs.existsSync(path.join(dir, "pnpm-workspace.yaml"))) {
-      return dir;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      throw new Error(`Unable to find workspace root from ${start}`);
-    }
-    dir = parent;
   }
 }
 
