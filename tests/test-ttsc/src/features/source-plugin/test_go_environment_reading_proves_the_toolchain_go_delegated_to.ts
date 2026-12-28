@@ -24,12 +24,11 @@ import { answerCommands } from "../../internal/answerCommands";
  *    answer served without Go lends its observations to the caller.
  * 2. Give a second answer that names another version.
  * 3. Look the launcher itself up through `PATH`.
- * 4. On POSIX, report a GOROOT whose bytes JSON cannot carry.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls GoEnvironmentReading.recorded with a fresh record store per call and GoToolResolution.resolveGoToolForBuild with a witness, over tool files on disk.
  * @evidence contracts/testing.md#independent-expectations The selected SDK, version and PATH order are authored; whether Go is asked and whether a witness holds are literals that follow from them.
- * @evidence contracts/testing.md#distinguishing-cases A delegated against a launcher-local answer, agreeing against disagreeing answers, an absent, a non-executable and an executable earlier candidate, and a confirmed against an unconfirmed GOROOT spelling.
- * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers as the selected version. It passes the variables in.
+ * @evidence contracts/testing.md#distinguishing-cases A delegated against a launcher-local answer, agreeing against disagreeing answers, and an absent, a non-executable and an executable earlier candidate.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers as the selected version. It passes the variables in. A GOROOT that JSON may have altered belongs to test_a_goroot_with_a_replacement_character_is_confirmed_by_its_bytes.
  */
 export function test_go_environment_reading_proves_the_toolchain_go_delegated_to(): void {
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-go-select-"));
@@ -154,22 +153,4 @@ export function test_go_environment_reading_proves_the_toolchain_go_delegated_to
     assert.equal(PluginBuildEnvironmentWitness.holds(found.witness), false);
   }
   assert.equal(locate().file, earlier);
-
-  // 4. JSON shows U+FFFD for a byte that is not UTF-8, and for U+FFFD itself.
-  if (process.platform === "win32") return;
-  const spelled = `${root}/sdk-\ufffd`;
-  for (const [bytes, confirmed] of [
-    [Buffer.from(`${spelled}\n`), true],
-    [Buffer.from(`${root}/sdk-\xff\n`, "latin1"), false],
-  ] as const) {
-    selected = { GOROOT: spelled, GOVERSION: "go1.27.0" };
-    go.reply = (query) =>
-      query.args[1] === "GOROOT" ? { stdout: bytes } : delegate(query);
-    const witness: PluginBuildEnvironmentWitness.Record = new Map();
-    const reading = go.run(() =>
-      GoEnvironmentReading.read(go.binary, module, env, [], witness),
-    );
-    assert.equal(reading?.values.GOROOT, confirmed ? spelled : undefined);
-    assert.equal(PluginBuildEnvironmentWitness.holds(witness), confirmed);
-  }
 }
