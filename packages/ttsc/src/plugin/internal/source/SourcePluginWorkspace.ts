@@ -1006,12 +1006,12 @@ export namespace SourcePluginWorkspace {
    * Discover the installed native compiler/shim module overlays of a compiler
    * target. Include the ttsc module, its bridges and their public facades.
    *
-   * @evidence contracts/common.md#principled-implementation Existing ttsc and target shim go.mod files enter overlay selection under shared directory pruning policy; each line's tree is a separate directory, so one target's modules never enter another's workspace.
+   * @evidence contracts/common.md#principled-implementation Every go.mod below ttsc's own module, shims and bridges enters the selection. A folder that cannot be listed is refused, since its modules would be missing without a word.
    * @evidence contracts/common.md#clear-and-simple-design One recursive walker gathers modules and one sort stabilizes ordering.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No guessed list of shim modules replaces current filesystem discovery.
    * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
    * @evidence contracts/portability.md#os-neutral-implementation Native fs/path operations retain platform spelling and directory kinds.
-   * @evidence contracts/performance.md#efficient-algorithms Visits admitted directory entries recursively and sorts discovered module paths; lookup and path-byte costs remain delegated.
+   * @evidence contracts/performance.md#efficient-algorithms Visits each directory once and sorts discovered module paths; lookup and path-byte costs remain delegated.
    * @evidence contracts/performance.md#reuse-equivalent-work Each call observes installed layout afresh; contextual module readers separately reuse manifest content observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Directory arrays/path strings live only for this call/result; synchronous fs calls retain no open handle.
    */

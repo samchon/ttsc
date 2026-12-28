@@ -747,10 +747,6 @@ function collectGoRootIdentitySnapshot(
       if (raw !== undefined && !canReadRawFiles) state.complete = false;
       const stats = fs.statSync(raw ?? file, { bigint: true });
       PluginBuildEnvironmentWitness.add(witness, file, stats);
-      if (!stats.isFile()) {
-        state.complete = false;
-        continue;
-      }
       if (
         references !== undefined &&
         !PluginContentIdentities.separable(references, stats)
@@ -863,24 +859,13 @@ function walkGoRootIdentity(
           topology.push(JSON.stringify([rel, sdkRelative(root, linkTarget)]));
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code;
-          if (code !== "ENOENT" && code !== "ENOTDIR") state.complete = false;
-          else {
-            // A stable dangling target is an observed absence, not unreadable
-            // environment state. Go can build packages that do not use it;
-            // following-target and link witnesses reject later appearances
-            // and retargeting before publication or environment reuse.
-            try {
-              if (
-                !fs
-                  .lstatSync(RuntimeFilesystem.rawRealpath(file) ?? file)
-                  .isSymbolicLink()
-              )
-                state.complete = false;
-              else topology.push(JSON.stringify([rel, "missing-target"]));
-            } catch {
-              state.complete = false;
-            }
-          }
+          // A stable dangling target is an observed absence, not unreadable
+          // environment state. Go can build packages that do not use it;
+          // following-target and link witnesses reject later appearances
+          // and retargeting before publication or environment reuse.
+          if (code === "ENOENT" || code === "ENOTDIR")
+            topology.push(JSON.stringify([rel, "missing-target"]));
+          else state.complete = false;
           continue;
         }
       }
@@ -924,12 +909,8 @@ function sdkPathSpelling(bytes: Buffer): string {
 }
 
 function shouldHashGoRootPath(rel: string, isDir: boolean): boolean {
-  if (rel === "") return true;
-  const parts = rel.split("/");
-  const first = parts[0]!;
-  if (parts.length === 1) {
-    if (isDir) return ["bin", "pkg", "src", "lib"].includes(first);
-    return ["VERSION", "go.env"].includes(first);
-  }
-  return ["bin", "pkg", "src", "lib"].includes(first);
+  const [first, ...below] = rel.split("/");
+  return isDir || below.length !== 0
+    ? ["bin", "pkg", "src", "lib"].includes(first!)
+    : ["VERSION", "go.env"].includes(first!);
 }

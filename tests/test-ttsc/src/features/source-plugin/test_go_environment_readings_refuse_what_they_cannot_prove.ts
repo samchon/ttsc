@@ -246,4 +246,7 @@ export function test_go_environment_readings_refuse_what_they_cannot_prove(): vo
     `${root}/link/../../spelling/authored-tool`,
     "only the link reaches it",
   );
+  // The cleanup of the folder spells its names as text.
+  fs.unlinkSync(Buffer.concat([raw, Buffer.from("/authored-tool")]));
+  fs.rmdirSync(raw);
 }
