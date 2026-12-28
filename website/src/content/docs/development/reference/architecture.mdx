@@ -135,7 +135,7 @@ When the resolved Go binary is the bundled SDK shipped by `@ttsc/{platform}-{arc
 1. `TTSC_GO_BINARY`, when set to a non-empty path.
 2. The installed `@ttsc/{platform}-{arch}` package's bundled Go SDK, resolved via `createRequire` against `@ttsc/{platform}-{arch}/bin/go/bin/go`.
 3. The workspace-development fallback `<repo>/packages/ttsc-{platform}-{arch}/bin/go/bin/go`.
-4. `$HOME/go-sdk/go/bin/go`: the convention used by `scripts/build-platform-package.cjs` and by maintainers who bootstrap a bundled-Go layout without going through the platform package.
+4. `$HOME/go-sdk/go/bin/go`: a Go SDK that a maintainer unpacked there to work without the platform package.
 5. Literal `"go"`: a `$PATH` lookup; the development fallback.
 
 Published consumer installs should land on step 2. Steps 3 and 4 exist for development workflows; step 5 should only fire when none of the above are present.

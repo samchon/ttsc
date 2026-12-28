@@ -48,19 +48,7 @@ export function resolveGoCompiler(
   }
 
   const executable = process.platform === "win32" ? "go.exe" : "go";
-  const platformPackage = path.resolve(
-    path.dirname(from),
-    "..",
-    "..",
-    "..",
-    "..",
-    "..",
-    `ttsc-${process.platform}-${process.arch}`,
-    "bin",
-    "go",
-    "bin",
-    executable,
-  );
+  const checkout = checkoutCompiler(from, executable);
   try {
     const binary = resolveNativePackagePath(
       createRequire(from),
@@ -70,10 +58,11 @@ export function resolveGoCompiler(
     );
     if (process.platform !== "win32")
       resolvePhysicalProjectPath(binary, "bundled Go executable");
-    const checkout = fs.existsSync(platformPackage)
-      ? RuntimeFilesystem.realpathWitness(platformPackage)
-      : undefined;
-    if (binary === platformPackage || binary === checkout)
+    if (
+      checkout !== undefined &&
+      (binary === checkout ||
+        binary === RuntimeFilesystem.realpathWitness(checkout))
+    )
       return { binary, bundled: true };
     return {
       binary,
@@ -88,9 +77,7 @@ export function resolveGoCompiler(
       throw error;
     /* fall through */
   }
-  if (fs.existsSync(platformPackage)) {
-    return { binary: platformPackage, bundled: true };
-  }
+  if (checkout !== undefined) return { binary: checkout, bundled: true };
 
   const homeSdk = path.join(
     env.HOME || env.USERPROFILE || os.homedir(),
@@ -102,4 +89,25 @@ export function resolveGoCompiler(
   if (fs.existsSync(homeSdk)) return { binary: homeSdk, bundled: false };
 
   return { binary: "go", bundled: false };
+}
+
+/**
+ * The compiler built into the platform package beside ttsc in its checkout.
+ *
+ * An installed ttsc lies in `node_modules`. A folder of the same name there
+ * belongs to an unrelated package (samchon/ttsc#3810).
+ */
+function checkoutCompiler(
+  from: string,
+  executable: string,
+): string | undefined {
+  const packages = path.resolve(path.dirname(from), "../../../../..");
+  if (path.basename(packages) === "node_modules") return undefined;
+  const binary = path.join(
+    packages,
+    `ttsc-${process.platform}-${process.arch}`,
+    "bin/go/bin",
+    executable,
+  );
+  return fs.existsSync(binary) ? binary : undefined;
 }

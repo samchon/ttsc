@@ -9,20 +9,21 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies ttsc finds its Go compiler in the order its documentation gives, and
  * runs no file outside that order.
  *
- * An installed ttsc that cannot find its platform package once ran
- * `node_modules/native/go/bin/go`, a file of an unrelated package
- * (samchon/ttsc#3810).
+ * An installed ttsc that cannot find its platform package once ran a file of
+ * `node_modules/native` or `node_modules/ttsc-<platform>-<arch>`, which are
+ * unrelated packages (samchon/ttsc#3810).
  *
  * 1. Lay out ttsc with every place a compiler can lie in, and a package named
  *    `native`. Leave out the first place of each earlier row.
- * 2. Link the platform package to the folder of the checkout, which has no
+ * 2. Install ttsc beside a package that has the name of the checkout's folder.
+ * 3. Link the platform package to the folder of the checkout, which has no
  *    released version. Only an installed package names its manifest.
- * 3. On Linux, link the platform package to a path that is no text: the search
+ * 4. On Linux, link the platform package to a path that is no text: the search
  *    ends there instead of taking another compiler.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveGoCompiler searches real folders and links below the file it is given as its own.
  * @evidence contracts/testing.md#independent-expectations The order is the list "Go Toolchain Resolution" of the architecture page.
- * @evidence contracts/testing.md#distinguishing-cases Each place is found only where the earlier ones are absent, and `native` is never found. A linked checkout stands beside an installed package, and an unreadable name beside a missing package.
+ * @evidence contracts/testing.md#distinguishing-cases Each place is found only where the earlier ones are absent, and `native` is never found. The folder of the checkout is found beside a checkout and not beside an installed ttsc. A linked checkout stands beside an installed package, and an unreadable name beside a missing package.
  * @evidence contracts/testing.md#execution-ownership One unit that passes its variables in and starts nothing. Node keeps the path of a package it found, so each row has a folder of its own.
  */
 export function test_go_compiler_is_found_in_the_documented_order(): void {
@@ -32,10 +33,13 @@ export function test_go_compiler_is_found_in_the_documented_order(): void {
   const installed = `node_modules/@ttsc/${name}`;
   const checkout = `packages/ttsc-${name}`;
   const sdk = "home/go-sdk/go";
-  const layout = (label: string, ...places: string[]) => {
+  const layout = (label: string, ...places: string[]) =>
+    install("packages", label, ...places);
+  const install = (parent: string, label: string, ...places: string[]) => {
     const at = (...parts: string[]): string => path.join(root, label, ...parts);
     const own = at(
-      "packages/ttsc/lib/plugin/internal/source/resolveGoCompiler.js",
+      parent,
+      "ttsc/lib/plugin/internal/source/resolveGoCompiler.js",
     );
     fs.mkdirSync(path.dirname(own), { recursive: true });
     fs.mkdirSync(at("node_modules/@ttsc"), { recursive: true });
@@ -82,7 +86,15 @@ export function test_go_compiler_is_found_in_the_documented_order(): void {
     );
   assert.deepEqual(layout("none").search(), { binary: "go", bundled: false });
 
-  // 2. A workspace links the package of its own checkout.
+  // 2. A stranger beside an installed ttsc.
+  const stranger = install(
+    "node_modules",
+    "stranger",
+    `node_modules/ttsc-${name}/bin/go`,
+  );
+  assert.deepEqual(stranger.search(), { binary: "go", bundled: false });
+
+  // 3. A workspace links the package of its own checkout.
   const linked = layout("linked", `${checkout}/bin/go`, sdk);
   fs.symlinkSync(
     linked.at(checkout),
@@ -94,7 +106,7 @@ export function test_go_compiler_is_found_in_the_documented_order(): void {
     bundled: true,
   });
 
-  // 3. Only Linux keeps a name that is no text.
+  // 4. Only Linux keeps a name that is no text.
   if (process.platform !== "linux") return;
   const lossy = layout("lossy", `${checkout}/bin/go`, sdk);
   const raw = Buffer.from(`${root}/raw-\xff`, "latin1");
