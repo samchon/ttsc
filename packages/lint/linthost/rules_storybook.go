@@ -1304,7 +1304,8 @@ func storybookInstalledPackages(inputs ruleInputs, file *shimast.SourceFile, exp
 }
 
 // storybookFindPackageJSON returns the nearest package.json above the file. Each
-// nearer folder without one is part of the answer too.
+// nearer folder without one is part of the answer too. One that cannot be looked
+// at is still the nearest: a farther manifest says nothing about its package.
 func storybookFindPackageJSON(inputs ruleInputs, file *shimast.SourceFile) string {
   if file == nil {
     return ""
@@ -1312,7 +1313,7 @@ func storybookFindPackageJSON(inputs ruleInputs, file *shimast.SourceFile) strin
   dir := filepath.Dir(string(file.FileName()))
   for {
     candidate := filepath.Join(dir, "package.json")
-    if _, err := inputs.Stat(candidate); err == nil {
+    if info, err := inputs.Stat(candidate); err != nil && !absentInput(err) || err == nil && !info.IsDir() {
       return candidate
     }
     parent := filepath.Dir(dir)

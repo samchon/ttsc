@@ -35,7 +35,7 @@ func TestUnicornRulesReadJSXTagsAndAttributeTexts(t *testing.T) {
   assertFixSnapshotFile(t, "no-var", "main.tsx", intrinsic, "function f() { const a = <div />; let div = 1; return [a, div]; }\nexport {};\n")
   const attribute = "function f() { const a = <b x={1} />; var x = 1; return [a, x]; }\nexport {};\n"
   assertFixSnapshotFile(t, "no-var", "main.tsx", attribute, "function f() { const a = <b x={1} />; let x = 1; return [a, x]; }\nexport {};\n")
-  const component ="function f() { const a = <Div />; var Div = 1; return [a, Div]; }\nexport {};\n"
+  const component = "function f() { const a = <Div />; var Div = 1; return [a, Div]; }\nexport {};\n"
   if got, applied := runFixSnapshotFile(t, "no-var", "main.tsx", component); applied != 0 {
     t.Errorf("a `var` that a component tag reads earlier became %q", got)
   }

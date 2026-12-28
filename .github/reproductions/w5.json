@@ -456,5 +456,15 @@
       "packages/lint/linthost/react_refresh_reads_every_kind_of_export_test.go"
     ],
     "failures": ["/virtual/App.TSX", "/virtual/App.JSX", "/virtual/App.JS {\"checkJS\":true} on \"import R from 'react';"]
+  },
+  {
+    "issue": 3969,
+    "tests": [
+      "packages/lint/linthost/storybook_addons_are_missing_from_an_empty_manifest_test.go"
+    ],
+    "failures": [
+      "below \"folder\" the rule gives 0 reports, want 1",
+      "below \"un\\x00known\" the rule gives 1 reports, want 0"
+    ]
   }
 ]

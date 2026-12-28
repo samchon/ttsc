@@ -284,7 +284,7 @@ Options:
 
 - `packageJsonLocation?: string`
 
-  Explicit `package.json` path used to validate configured Storybook addons. A relative path starts at the project directory. When omitted, the rule walks upward from the linted config file.
+  Explicit `package.json` path used to validate configured Storybook addons. A relative path starts at the project directory. When omitted, the rule walks upward from the linted config file and takes the nearest `package.json`, also when it cannot read that one.
 
 - `ignore?: readonly string[]`
 
