@@ -19,6 +19,7 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // lspResidency is what the lsp-serve daemon keeps between its requests: the
@@ -265,8 +266,8 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
   want := make(map[string]string, len(overlays)+len(held))
   complete := true
   for _, uri := range held {
-    path, err := filePathFromURI(uri)
-    if err != nil || path == "" {
+    path, err := pathidentity.FromURI(uri)
+    if err != nil {
       continue
     }
     buffer, known := s.overlaid[path]
@@ -277,8 +278,8 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
     want[path] = buffer.text
   }
   for _, item := range overlays {
-    path, err := filePathFromURI(item.URI)
-    if err != nil || path == "" {
+    path, err := pathidentity.FromURI(item.URI)
+    if err != nil {
       continue
     }
     want[path] = item.Text
@@ -318,7 +319,7 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
 // heldText returns the unsaved text of the document at uri, and false when the
 // daemon holds none.
 func (s *editorLintState) heldText(uri string) (string, bool) {
-  path, err := filePathFromURI(uri)
+  path, err := pathidentity.FromURI(uri)
   if s == nil || err != nil {
     return "", false
   }

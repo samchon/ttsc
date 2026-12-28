@@ -8,7 +8,6 @@ import (
   "flag"
   "fmt"
   "io"
-  "net/url"
   "os"
   "path/filepath"
   "sort"
@@ -24,6 +23,7 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 const (
@@ -596,9 +596,9 @@ func lspFindings(opts *lspCommandOptions, lint bool, format bool) (lspDocumentFi
     fmt.Fprintln(stderr, "@ttsc/lint: lsp command requires --uri")
     return found, nil, nil, 2
   }
-  target, err := filePathFromURI(opts.uri)
+  target, err := pathidentity.FromURI(opts.uri)
   if err != nil {
-    fmt.Fprintln(stderr, err)
+    fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return found, nil, nil, 2
   }
   found.target = target
@@ -902,9 +902,9 @@ func lspSuggestionFingerprint(finding *Finding, suggestion Suggestion) string {
 // the project use for a link inside the project (samchon/ttsc#614).
 func lspCommandTarget(opts *lspCommandOptions) (target string, code int, ok bool) {
   stderr := opts.stderrWriter()
-  target, err := filePathFromURI(opts.uri)
+  target, err := pathidentity.FromURI(opts.uri)
   if err != nil {
-    fmt.Fprintln(stderr, err)
+    fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return "", 2, false
   }
   if lspProjectTargetHasSegment(opts, "node_modules") {
@@ -1187,7 +1187,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
 func lspFormatText(opts *lspCommandOptions, target string, content string, engine *Engine) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
   // The parser takes a rooted file name: the normalized, forward-slash form of
-  // `target`, which filePathFromURI made absolute.
+  // `target`, which pathidentity.FromURI made absolute.
   name, ok := shimtspath.TryRootedFilePathFromAbsolute(target)
   if !ok {
     fmt.Fprintf(stderr, "@ttsc/lint: LSP format target is not a rooted path: %s\n", target)
@@ -1290,7 +1290,7 @@ func projectPathHasSegment(cwd string, file string, segment string) bool {
 }
 
 func lspProjectTargetHasSegment(opts *lspCommandOptions, segment string) bool {
-  target, err := filePathFromURI(opts.uri)
+  target, err := pathidentity.FromURI(opts.uri)
   if err != nil {
     return false
   }
@@ -1302,7 +1302,7 @@ func lspProjectTargetHasSegment(opts *lspCommandOptions, segment string) bool {
 }
 
 func lspProjectTargetOutsideCwd(opts *lspCommandOptions) bool {
-  target, err := filePathFromURI(opts.uri)
+  target, err := pathidentity.FromURI(opts.uri)
   if err != nil {
     return false
   }
@@ -1349,32 +1349,6 @@ func firstURIArgument(raw string) (string, error) {
     return "", errors.New("@ttsc/lint lsp-execute-command: first argument must be a document URI")
   }
   return uri, nil
-}
-
-func filePathFromURI(raw string) (string, error) {
-  parsed, err := url.Parse(raw)
-  if err != nil {
-    return "", fmt.Errorf("@ttsc/lint: invalid file URI %q: %w", raw, err)
-  }
-  if parsed.Scheme != "file" {
-    return "", fmt.Errorf("@ttsc/lint: expected file URI, got %q", raw)
-  }
-  path := parsed.Path
-  // RFC 8089 gives localhost the same local meaning as an absent authority.
-  if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
-    path = "//" + parsed.Host + path
-  }
-  if path == "" {
-    return "", fmt.Errorf("@ttsc/lint: empty file URI path: %q", raw)
-  }
-  if os.PathSeparator == '\\' && strings.HasPrefix(path, "/") && len(path) >= 3 && path[2] == ':' {
-    path = path[1:]
-  }
-  abs, err := filepath.Abs(path)
-  if err != nil {
-    return "", err
-  }
-  return abs, nil
 }
 
 // byteOffsetToLSPPosition converts a byte offset in the linted file into the LSP

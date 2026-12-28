@@ -15,6 +15,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
@@ -285,7 +286,7 @@ func externalPaths(locations []string) map[string]struct{} {
 // path itself.
 func residentCheckPath(location string) (string, bool) {
   if strings.HasPrefix(strings.ToLower(location), "file:") {
-    resolved, err := filePathFromURI(location)
+    resolved, err := pathidentity.FromURI(location)
     return resolved, err == nil
   }
   if strings.TrimSpace(location) == "" {
