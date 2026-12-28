@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Leave the marker unset or empty, then supply missing and relative roots.
  * 2. Append literal observations across two invocations in one enabled root.
- * 3. Supply unencodable data and an event beyond the budget. Require an
- *    integrity event for each, and append again.
+ * 3. Supply unencodable data and an event beyond the budget. Require an integrity
+ *    event for each, and append again.
  * 4. Disable the marker, and require unchanged bytes.
  *
  * @evidence contracts/testing.md#behavioral-verification Direct beginLintTrace calls refuse disabled or initially invalid roots and write actual JSONL with preserved literal data, subject PID, invocation and sequence. An unencodable BigInt produces an integrity event without throwing, and a following observation is retained.
