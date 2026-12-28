@@ -769,21 +769,34 @@ func readTsconfigPlugins(
     return result, nil
   }
 
-  var base tsconfigPluginsResult
-  targets, unread := siblingTsconfigBases(configPath, rootObj["extends"], consulted)
-  for _, target := range targets {
-    inherited, err := readTsconfigPlugins(target, consulted, active, completed)
-    if err != nil {
-      return tsconfigPluginsResult{}, err
-    }
-    if inherited.pluginsDeclared {
-      base = inherited
-    } else if base.unread == nil {
-      base.unread = inherited.unread
-    }
+  entries, isList := rootObj["extends"].([]any)
+  if !isList {
+    entries = []any{rootObj["extends"]}
   }
-  if base.unread == nil {
-    base.unread = unread
+  var base tsconfigPluginsResult
+  for _, entry := range entries {
+    name, ok := entry.(string)
+    if !ok {
+      continue
+    }
+    target, unread := siblingTsconfigBase(configPath, name, consulted)
+    if target != "" {
+      inherited, err := readTsconfigPlugins(target, consulted, active, completed)
+      if err != nil {
+        return tsconfigPluginsResult{}, err
+      }
+      // A later list replaces an earlier one, and with it whatever an unread
+      // base before it could have declared.
+      if inherited.pluginsDeclared {
+        base = inherited
+      } else if base.unread == nil {
+        base.unread = inherited.unread
+      }
+    }
+    // A path refused on the way to target would have been taken instead of it.
+    if base.unread == nil {
+      base.unread = unread
+    }
   }
 
   result := base
@@ -810,41 +823,39 @@ func readTsconfigPlugins(
   return result, nil
 }
 
-// siblingTsconfigBases returns the existing files an extends value names, in
-// its order. TypeScript-Go's own config parser selects them, and hands each to
-// the extended config cache instead of reading it.
+// siblingTsconfigBase returns the existing file that one entry of an extends
+// value names, or "" without one. TypeScript-Go's own config parser selects it,
+// and hands it to the extended config cache instead of reading it.
 //
 // The parser gets no config name. With one, it would answer a config that
 // extends itself without asking the cache, and hide the cycle. The empty files
 // list keeps it from listing a directory.
 //
 // The parser takes a path that the system refuses for a missing one, and unread
-// is the first such path.
-func siblingTsconfigBases(configPath string, extends any, consulted *consultedWorkspaceInputs) (files []string, unread error) {
-  if extends == nil {
-    return nil, nil
-  }
-  bases := &siblingBaseCollector{}
+// is the first such path. It gets one entry at a time, because it resolves a
+// whole list before it asks for a base, and a refusal would lose its place.
+func siblingTsconfigBase(configPath string, entry string, consulted *consultedWorkspaceInputs) (file string, unread error) {
+  base := &siblingBaseCollector{}
   disk := &consultedWorkspaceFS{FS: osvfs.FS(), consulted: consulted}
   tsoptions.ParseJsonConfigFileContent(
-    map[string]any{"extends": extends, "files": []any{}},
+    map[string]any{"extends": []any{entry}, "files": []any{}},
     tsoptions.NewDefaultParseConfigHost(disk),
     shimtspath.RootedFilePath(shimtspath.NormalizePath(configPath)).Directory(),
-    nil, "", nil, bases,
+    nil, "", nil, base,
   )
-  return bases.files, disk.unread
+  return base.file, disk.unread
 }
 
-// siblingBaseCollector keeps the bases the compiler resolved and gives it an
-// empty config for each.
+// siblingBaseCollector keeps the base the compiler resolved and gives it an
+// empty config for it.
 type siblingBaseCollector struct {
-  files []string
+  file string
 }
 
 func (c *siblingBaseCollector) GetExtendedConfig(file shimtspath.RootedFilePath, _ shimtspath.PathKey, _ []shimtspath.PathKey, fs vfs.FS) *tsoptions.ExtendedConfigCacheEntry {
   // A path that ends in .json is resolved without a look at the disk.
   if fs.FileExists(file) {
-    c.files = append(c.files, filepath.FromSlash(string(file)))
+    c.file = filepath.FromSlash(string(file))
   }
   return &tsoptions.ExtendedConfigCacheEntry{}
 }

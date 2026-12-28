@@ -18,8 +18,8 @@ import (
 //  4. Require the name of the unread file, and no error, for a broken manifest of
 //     a plugin and for plugins and bases that no system looks up. A later entry,
 //     another base or a dependency on @ttsc/lint still answers beside it. No
-//     other package names a file, and neither does one with an own list, which
-//     replaces whatever the unread base declares.
+//     other package names a file, and neither does one with an own list or a
+//     later base's, which replaces whatever the unread base declares.
 //
 // @evidence contracts/testing.md#behavioral-verification The resolver reads real files and returns the entry the sibling's rules load from.
 // @evidence contracts/testing.md#independent-expectations Each declaration carries its own configFile, so the answer names the config that won.
@@ -154,6 +154,12 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     }},
     {name: "a last base that no system looks up", want: "first", unread: "read ", files: map[string]string{
       "tsconfig.json": `{"extends":["./first.json","./gone\u0000.json"]}`, "first.json": declares("first"),
+    }},
+    {name: "such a base before the one with a list", want: "first", files: map[string]string{
+      "tsconfig.json": `{"extends":["./gone\u0000.json","./first.json"]}`, "first.json": declares("first"),
+    }},
+    {name: "such a base before one without a list", want: "none", unread: "read ", files: map[string]string{
+      "tsconfig.json": `{"extends":["./gone\u0000.json","./first.json"]}`, "first.json": `{}`, "package.json": depends,
     }},
     {name: "such a base of a base", want: "none", unread: "read ", files: map[string]string{
       "tsconfig.json": `{"extends":"./first.json"}`, "first.json": `{"extends":"./gone\u0000.json"}`, "package.json": depends,
