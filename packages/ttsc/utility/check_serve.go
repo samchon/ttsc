@@ -493,9 +493,6 @@ func (s *checkServeState) check(reused bool) (response checkServeResponse) {
 
 // programFileNames lists a Program's files as the compiler names them.
 func programFileNames(prog *driver.Program) []string {
-  if prog == nil || prog.TSProgram == nil {
-    return nil
-  }
   files := prog.TSProgram.SourceFiles()
   names := make([]string, 0, len(files))
   for _, file := range files {

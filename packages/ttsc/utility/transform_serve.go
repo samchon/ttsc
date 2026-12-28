@@ -448,9 +448,6 @@ func setSnapshotPublish(publish *bool) func() {
 func (s *transformServeState) commit(project string, prog *driver.Program, next *transformGeneration) error {
   old := s.committed[project]
   if !prog.CanLend() {
-    if old == prog {
-      return s.release(project)
-    }
     if err := prog.Close(); err != nil {
       return err
     }
@@ -458,10 +455,10 @@ func (s *transformServeState) commit(project string, prog *driver.Program, next 
   }
   err := errors.Join(prog.PublishCompilationSnapshot(), prog.ReleaseContentMappers())
   if old != prog {
-    if err != nil {
-      return errors.Join(err, prog.Close())
+    if err == nil {
+      err = s.release(project)
     }
-    if err := s.release(project); err != nil {
+    if err != nil {
       return errors.Join(err, prog.Close())
     }
   }
