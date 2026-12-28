@@ -31,7 +31,8 @@ import { answerCommands } from "../../internal/answerCommands";
  *    references before a retry, a new file and a former positive match.
  * 4. Look up a later module of the same process under a narrow and a wide solution
  *    whose found configs are gone, and count its filesystem requests: they do
- *    not depend on the width (samchon/ttsc#2499).
+ *    not depend on the width (samchon/ttsc#2499). The first lookup makes each
+ *    kind of request, so none of the counted names is gone.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual lookup runs over real configs and files; the launch owner answers the compiler's `--showConfig` and records it.
  * @evidence contracts/testing.md#independent-expectations The authored configs and listed roots fix the owner, and the command is a literal.
@@ -335,6 +336,29 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
   // 4. Every later module of the process, whatever the solution's width.
   const session = new Session();
   session.connect();
+  /** The calls of each function that asks the filesystem, since the last take. */
+  const requests = async (): Promise<Record<string, number>> => {
+    const { result } = await session.post("Profiler.takePreciseCoverage");
+    return Object.fromEntries(
+      (
+        [
+          ["resolveOwningProjectConfig", "configSignature"],
+          ["resolveOwningProjectConfig", "isFile"],
+          ["ProjectRootFiles", "changedAt"],
+          ["createFilesystemPathIdentityContext", "physicalRealpath"],
+        ] as const
+      ).map(([file, name]) => [
+        name,
+        result
+          .filter(({ url }) =>
+            url.replaceAll("\\", "/").endsWith(`/${file}.ts`),
+          )
+          .flatMap(({ functions }) => functions)
+          .filter(({ functionName }) => functionName === name)
+          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
+      ]),
+    );
+  };
   try {
     await session.post("Profiler.enable");
     await session.post("Profiler.startPreciseCoverage", {
@@ -372,36 +396,17 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
         ...others.map((other) => other.path),
       ])
         fs.rmSync(file);
-      await session.post("Profiler.takePreciseCoverage");
+      // A name that the product no longer has would count zero for ever.
+      for (const [name, count] of Object.entries(await requests()))
+        assert.ok(count > 0, `the first lookup never calls ${name}`);
       const later = lookup({ ...run, file: created });
-      const { result } = await session.post("Profiler.takePreciseCoverage");
+      const calls = await requests();
       assert.equal(later.owner, library);
       assert.deepEqual(later.asked, []);
-      const calls = Object.fromEntries(
-        (
-          [
-            ["resolveOwningProjectConfig", "configSignature"],
-            ["resolveOwningProjectConfig", "isDirectory"],
-            ["resolveOwningProjectConfig", "isFile"],
-            ["ProjectRootFiles", "changedAt"],
-            ["createFilesystemPathIdentityContext", "physicalRealpath"],
-          ] as const
-        ).map(([file, name]) => [
-          name,
-          result
-            .filter(({ url }) =>
-              url.replaceAll("\\", "/").endsWith(`/${file}.ts`),
-            )
-            .flatMap(({ functions }) => functions)
-            .filter(({ functionName }) => functionName === name)
-            .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
-        ]),
-      );
       assert.deepEqual(
         calls,
         {
           configSignature: 1,
-          isDirectory: 0,
           isFile: 0,
           changedAt: 1,
           physicalRealpath: 1,
