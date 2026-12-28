@@ -3,10 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ArtifactFileStates } from "../../../../packages/graph/src/model/ArtifactFileStates";
-import {
-  fingerprintInputs,
-  watchedBy,
-} from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactInputs } from "../../../../packages/graph/src/model/ArtifactInputs";
+import { ArtifactPattern } from "../../../../packages/graph/src/model/ArtifactPattern";
 import { projectClockReferences } from "../../../../packages/ttsc/src/plugin/internal/source/projectClockReferences";
 import { TestProject } from "../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
@@ -46,7 +44,7 @@ export function test_ttscgraph_artifact_inputs_are_read_only_when_their_metadata
     fs.utimesSync(file, new Date(0), new Date(0));
   }
   const inputs = {
-    directories: [watchedBy("docs/**/*.md", root)!],
+    directories: [ArtifactPattern.watched("docs/**/*.md", root)!],
     files: [path.join(root, "missing.md")],
   };
   const reads: string[] = [];
@@ -62,12 +60,12 @@ export function test_ttscgraph_artifact_inputs_are_read_only_when_their_metadata
   const compare = (label: string, expected: string[]) => {
     reads.length = 0;
     assert.equal(
-      fingerprintInputs(inputs, states),
-      fingerprintInputs(inputs),
+      ArtifactInputs.fingerprint(inputs, states),
+      ArtifactInputs.fingerprint(inputs),
       label,
     );
     assert.deepEqual(reads.sort(), expected.sort(), label);
-    return fingerprintInputs(inputs);
+    return ArtifactInputs.fingerprint(inputs);
   };
 
   // 1. The first comparison reads, and the next one does not.

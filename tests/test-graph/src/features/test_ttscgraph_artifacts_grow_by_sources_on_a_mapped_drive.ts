@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { artifactsMayGrow } from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactFreshness } from "../../../../packages/graph/src/model/ArtifactFreshness";
 
 /**
  * Verifies a changed source on a mapped network drive still completes the
@@ -17,7 +17,7 @@ import { artifactsMayGrow } from "../../../../packages/graph/src/model/published
  *    with the pattern of its real folder.
  * 3. Compare the same source with the pattern of another folder.
  *
- * @evidence contracts/testing.md#behavioral-verification The real artifactsMayGrow must match a pattern on the drive although the lookup answers with a share, and must refuse the pattern of another folder.
+ * @evidence contracts/testing.md#behavioral-verification The real ArtifactFreshness.mayGrow must match a pattern on the drive although the lookup answers with a share, and must refuse the pattern of another folder.
  * @evidence contracts/testing.md#independent-expectations The share names are authored after the documented answer of Windows, and the glob's meaning decides each verdict.
  * @evidence contracts/testing.md#distinguishing-cases A direct source needs the drive kept, a source behind a link needs the link resolved as well, and another folder stays unmatched.
  * @evidence contracts/testing.md#execution-ownership Runs the predicate in the test process with an authored lookup; no file, drive, sidecar or session is opened.
@@ -33,7 +33,7 @@ export function test_ttscgraph_artifacts_grow_by_sources_on_a_mapped_drive(): vo
     return `\\\\server\\share\\${below.replace("linked", "src\\events")}`;
   };
   const grows = (folder: string, source: string): boolean =>
-    artifactsMayGrow(
+    ArtifactFreshness.mayGrow(
       { pending: { sources: [pattern(folder)], since: 0 } },
       [{ project, sources: [source], complete: false }],
       share,

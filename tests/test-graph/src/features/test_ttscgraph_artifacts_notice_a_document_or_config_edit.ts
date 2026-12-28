@@ -2,12 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ArtifactFreshness } from "../../../../packages/graph/src/model/ArtifactFreshness";
+import { ArtifactInputs } from "../../../../packages/graph/src/model/ArtifactInputs";
 import type { IArtifactInputs } from "../../../../packages/graph/src/model/IArtifactInputs";
 import type { IPublishedArtifacts } from "../../../../packages/graph/src/model/IPublishedArtifacts";
-import {
-  artifactsAreStale,
-  fingerprintInputs,
-} from "../../../../packages/graph/src/model/publishedArtifacts";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -39,8 +37,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 3. Require a non-recursive directory to ignore what lies below it.
  * 4. Delete the published file itself and require that to read stale too.
  *
- * @evidence contracts/testing.md#behavioral-verification artifactsAreStale checks the actual published-input fingerprint and discovery authority; document/config changes withdraw reuse while unrelated source edits and nested edits below a shallow scope retain reuse.
- * @evidence contracts/testing.md#independent-expectations Independently authored filesystem edits and declared recursive/shallow inputs define expected freshness transitions. fingerprintInputs establishes each baseline; the test does not independently certify its hash encoding, but stale/fresh differences distinguish omitted or overbroad inputs.
+ * @evidence contracts/testing.md#behavioral-verification ArtifactFreshness.isStale checks the actual published-input fingerprint and discovery authority; document/config changes withdraw reuse while unrelated source edits and nested edits below a shallow scope retain reuse.
+ * @evidence contracts/testing.md#independent-expectations Independently authored filesystem edits and declared recursive/shallow inputs define expected freshness transitions. ArtifactInputs.fingerprint establishes each baseline; the test does not independently certify its hash encoding, but stale/fresh differences distinguish omitted or overbroad inputs.
  * @evidence contracts/testing.md#distinguishing-cases Fresh baseline, stale discovery/unavailable legacy authority, edited/added/deleted docs, changed config, missing/restored publication, unrelated source edits and shallow-versus-recursive directories retain separate failure identities.
  * @evidence contracts/testing.md#execution-ownership test_ttscgraph_artifacts_notice_a_document_or_config_edit directly invokes graph model owners in the shared source-unit process using isolated fixture files; it spawns no publisher, compiler or native host.
  */
@@ -73,30 +71,30 @@ export const test_ttscgraph_artifacts_notice_a_document_or_config_edit =
     const published: IPublishedArtifacts = {
       discovery,
       file: artifacts,
-      fingerprint: fingerprintInputs(inputs),
+      fingerprint: ArtifactInputs.fingerprint(inputs),
       inputs,
     };
 
     assert.equal(
-      artifactsAreStale(published),
+      ArtifactFreshness.isStale(published),
       false,
       "an answer read stale against the very state it was published from; every request would republish it",
     );
 
     discoveryCurrent = false;
     assert.equal(
-      artifactsAreStale(published),
+      ArtifactFreshness.isStale(published),
       true,
       "changed discovery withdraws publication reuse",
     );
     discoveryCurrent = true;
     assert.equal(
-      artifactsAreStale({ ...published, discovery: undefined }),
+      ArtifactFreshness.isStale({ ...published, discovery: undefined }),
       true,
       "legacy publication has no discovery authority",
     );
     assert.equal(
-      artifactsAreStale({
+      ArtifactFreshness.isStale({
         ...published,
         discovery: { ...discovery, status: "unavailable" },
       }),
@@ -109,7 +107,7 @@ export const test_ttscgraph_artifacts_notice_a_document_or_config_edit =
     // designed to stay out of.
     write(unrelated, "export const value = 2;\n");
     assert.equal(
-      artifactsAreStale(published),
+      ArtifactFreshness.isStale(published),
       false,
       "a source edit outside the declared inputs was treated as a document change",
     );
@@ -132,13 +130,13 @@ export const test_ttscgraph_artifacts_notice_a_document_or_config_edit =
     // next request writes it again and the session repairs itself.
     fs.rmSync(published.file!);
     assert.equal(
-      artifactsAreStale(published),
+      ArtifactFreshness.isStale(published),
       true,
       "the published file was deleted and the answer still read fresh; the session would go on naming a path the server cannot read and fail every request until it was restarted",
     );
     write(published.file!, "[]");
     assert.equal(
-      artifactsAreStale(published),
+      ArtifactFreshness.isStale(published),
       false,
       "the answer stayed stale after the file it names was written again, so the repair would republish on every request forever",
     );
@@ -154,12 +152,12 @@ export const test_ttscgraph_artifacts_notice_a_document_or_config_edit =
     const shallow: IPublishedArtifacts = {
       discovery,
       file: null,
-      fingerprint: fingerprintInputs(shallowInputs),
+      fingerprint: ArtifactInputs.fingerprint(shallowInputs),
       inputs: shallowInputs,
     };
     write(path.join(docs, "nested", "voucher.md"), "# Voucher\n");
     assert.equal(
-      artifactsAreStale(shallow),
+      ArtifactFreshness.isStale(shallow),
       false,
       "a non-recursive directory reported a change from a file below it, which means it walked a tree its pattern never named",
     );
@@ -180,11 +178,11 @@ function verifyStale(
 ): void {
   edit();
   assert.equal(
-    artifactsAreStale(published),
+    ArtifactFreshness.isStale(published),
     true,
     `${what} left the published artifacts reading fresh`,
   );
-  published.fingerprint = fingerprintInputs(published.inputs);
+  published.fingerprint = ArtifactInputs.fingerprint(published.inputs);
 }
 
 function write(file: string, contents: string): void {

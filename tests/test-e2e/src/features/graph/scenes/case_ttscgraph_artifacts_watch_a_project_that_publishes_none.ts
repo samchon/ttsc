@@ -8,11 +8,17 @@ import { installedTargetBoundary } from "../../../internal/graph/internal/instal
 
 const require = createRequire(import.meta.url);
 const graphLib = path.dirname(require.resolve("@ttsc/graph"));
-const { artifactsAreStale, publishArtifacts } = require(
-  path.join(graphLib, "model", "publishedArtifacts.js"),
+const { ArtifactFreshness } = require(
+  path.join(graphLib, "model", "ArtifactFreshness.js"),
 ) as {
-  artifactsAreStale(published: IPublished): boolean;
-  publishArtifacts(options: { cwd: string; tsconfig: string }): IPublished;
+  ArtifactFreshness: { isStale(published: IPublished): boolean };
+};
+const { ArtifactPublication } = require(
+  path.join(graphLib, "model", "ArtifactPublication.js"),
+) as {
+  ArtifactPublication: {
+    publish(options: { cwd: string; tsconfig: string }): IPublished;
+  };
 };
 
 interface IPublished {
@@ -42,11 +48,11 @@ interface IPublished {
  * 3. Assert it reads fresh against itself.
  * 4. Edit the tsconfig, and require it to read stale.
  *
- * @evidence contracts/testing.md#behavioral-verification The compiled publishArtifacts API returns null for a no-publisher project, watches its tsconfig and package.json, reads fresh unchanged and stale after configuring @ttsc/lint.
+ * @evidence contracts/testing.md#behavioral-verification The compiled ArtifactPublication.publish API returns null for a no-publisher project, watches its tsconfig and package.json, reads fresh unchanged and stale after configuring @ttsc/lint.
  * @evidence contracts/testing.md#independent-expectations Literal watched paths and the independent config edit define empty/fresh/stale expectations; resolved-empty requires a current capability discovery result, not merely an empty plugin array.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged resolved-empty contrasts a config edit that reopens discovery. Binary-unavailable discovery is not a substitute baseline: the freshness contract treats unavailable discovery as stale. This declaration does not certify a historical unit CI outcome.
  * @evidence contracts/testing.md#execution-ownership Called by test_e2e_graph_native_lifetimes under graph.native-lifetimes (via runCandidateBoundaries), this exported scene loads the compiled publication API with real installed capability discovery; it remains in the E2E runner/Evidence population, with the per-case assertions above rather than source-unit execution.
- * @evidence contracts/e2e.md#necessary-boundary publishArtifacts resolves runtime capabilities through resolveBinary/loadProjectPlugins and artifactsAreStale consults discovery.isCurrent; a fingerprint-only source unit cannot certify installed native availability.
+ * @evidence contracts/e2e.md#necessary-boundary ArtifactPublication.publish resolves runtime capabilities through resolveBinary/loadProjectPlugins and ArtifactFreshness.isStale consults discovery.isCurrent; a fingerprint-only source unit cannot certify installed native availability.
  * @evidence contracts/e2e.md#shared-execution The installed-consumer resolution, no-publisher, resident lifetime and HTTP viewer consumers share one real project and installed binary copy. This scene starts no graph-node publisher sidecar; capability discovery still consults installed runtime inputs.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The original no-publisher config is temporarily applied to the shared project; its fresh/changed discovery assertions run before original shared config bytes restore finally. Consumers run serially, no cache is deleted, and TestProject owns final project cleanup.
  * @evidence contracts/e2e.md#preserved-coverage No-artifact, required watch paths, unchanged-fresh and config-edit-stale assertions remain. Direct freshness source units cover constructed input transitions without replacing this discovery boundary.
@@ -65,7 +71,10 @@ export function case_ttscgraph_artifacts_watch_a_project_that_publishes_none(): 
       )["tsconfig.json"]!,
     );
 
-    const published = publishArtifacts({ cwd, tsconfig: "tsconfig.json" });
+    const published = ArtifactPublication.publish({
+      cwd,
+      tsconfig: "tsconfig.json",
+    });
     assert.equal(
       published.file,
       null,
@@ -81,7 +90,7 @@ export function case_ttscgraph_artifacts_watch_a_project_that_publishes_none(): 
       );
 
     assert.equal(
-      artifactsAreStale(published),
+      ArtifactFreshness.isStale(published),
       false,
       "the answer read stale against the state it was produced from; every request would re-run plugin discovery",
     );
@@ -101,7 +110,7 @@ export function case_ttscgraph_artifacts_watch_a_project_that_publishes_none(): 
       "utf8",
     );
     assert.equal(
-      artifactsAreStale(published),
+      ArtifactFreshness.isStale(published),
       true,
       "configuring a plugin left the answer reading fresh, so a running session would never reconsider it",
     );

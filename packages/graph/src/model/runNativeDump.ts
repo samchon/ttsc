@@ -2,8 +2,8 @@ import { HeldTerminationSignals } from "ttsc/internal/process";
 
 import type { IGraphHost } from "../internal/IGraphHost";
 import { captureProcessOutput, ensureExecutable } from "../nativeExecutable";
+import { ArtifactPublication } from "./ArtifactPublication";
 import { TtscGraphNativeArguments } from "./TtscGraphNativeArguments";
-import { publishArtifacts } from "./publishedArtifacts";
 
 /**
  * Run `ttscgraph dump` for a project once and return what it printed.
@@ -48,7 +48,10 @@ export function runNativeDump(
   const { binary, cwd, tsconfig, runExternalCode } = project;
   const permission = TtscGraphNativeArguments.permission(runExternalCode);
   ensureExecutable(binary, host.platform);
-  const artifacts = publishArtifacts({ cwd, tsconfig, runExternalCode }, host);
+  const artifacts = ArtifactPublication.publish(
+    { cwd, tsconfig, runExternalCode },
+    host,
+  );
   // The dump goes to a file rather than a pipe, so no output ceiling applies:
   // a graph is as large as the repository is, and any limit named here would
   // be a guess about someone else's monorepo. See `captureProcessOutput`.

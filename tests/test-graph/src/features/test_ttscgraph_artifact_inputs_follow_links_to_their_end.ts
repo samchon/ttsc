@@ -3,10 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ArtifactFileStates } from "../../../../packages/graph/src/model/ArtifactFileStates";
-import {
-  artifactsMayGrow,
-  fingerprintInputs,
-} from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactFreshness } from "../../../../packages/graph/src/model/ArtifactFreshness";
+import { ArtifactInputs } from "../../../../packages/graph/src/model/ArtifactInputs";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -42,7 +40,7 @@ export function test_ttscgraph_artifact_inputs_follow_links_to_their_end(): void
     // 1. The link ends the walk, and the document is read once.
     const read: string[] = [];
     const state = () =>
-      fingerprintInputs(
+      ArtifactInputs.fingerprint(
         {
           files: [document],
           directories: [{ path: at("docs"), recursive: true }],
@@ -70,11 +68,13 @@ export function test_ttscgraph_artifact_inputs_follow_links_to_their_end(): void
       { files: [], directories: [{ path: loop, recursive: true }] },
       { files: [], directories: [{ path: at("broken"), recursive: true }] },
     ])
-      assert.throws(() => fingerprintInputs(inputs), { code: "ELOOP" });
+      assert.throws(() => ArtifactInputs.fingerprint(inputs), {
+        code: "ELOOP",
+      });
 
     // 3. A source whose physical path the system does not tell.
     const grows = (code: string): boolean =>
-      artifactsMayGrow(
+      ArtifactFreshness.mayGrow(
         {
           pending: {
             sources: [`${root.replaceAll("\\", "/")}/src/*.ts`],

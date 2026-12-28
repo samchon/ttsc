@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { watchedBy } from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactPattern } from "../../../../packages/graph/src/model/ArtifactPattern";
 
 /** The project root every pattern below is resolved against. */
 const CWD = path.resolve("/workspace/project");
@@ -30,7 +30,7 @@ const CWD = path.resolve("/workspace/project");
  *    and globs whose end is fixed in part or not at all.
  * 2. Assert each names the directory, the depth and the end its own syntax states.
  *
- * @evidence contracts/testing.md#behavioral-verification watchedBy returns the literal expected directory, recursion depth and fixed end for each declared pattern.
+ * @evidence contracts/testing.md#behavioral-verification ArtifactPattern.watched returns the literal expected directory, recursion depth and fixed end for each declared pattern.
  * @evidence contracts/testing.md#independent-expectations Glob syntax makes double-star recursive, single-star shallow and an exact file a non-directory watch, and fixes the text after the last wildcard; expected paths use native path operations.
  * @evidence contracts/testing.md#distinguishing-cases Recursive, shallow, rootless, trailing double-star and exact-file patterns distinguish breadth and traversal depth. Alternatives, a class, a closing slash and a backslash each leave no fixed end.
  * @evidence contracts/testing.md#execution-ownership The named exported src/features entry calls authored operations through the unit loader; fixtures are in-memory and no installed artifact, native build or product process is needed.
@@ -105,7 +105,7 @@ export function test_ttscgraph_artifacts_watch_what_a_pattern_actually_names(): 
   ];
 
   for (const item of cases) {
-    const actual = watchedBy(item.pattern, CWD);
+    const actual = ArtifactPattern.watched(item.pattern, CWD);
     assert.deepEqual(
       actual,
       item.expected,

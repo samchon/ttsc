@@ -6,6 +6,8 @@ import type { IGraphHost } from "../internal/IGraphHost";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { ensureExecutable } from "../nativeExecutable";
 import { resolveGraphBinary } from "../resolveGraphBinary";
+import { ArtifactFreshness } from "./ArtifactFreshness";
+import { ArtifactPublication } from "./ArtifactPublication";
 import type { IPublishedArtifactsResident } from "./IPublishedArtifactsResident";
 import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
 import { TtscGraphMemory } from "./TtscGraphMemory";
@@ -15,11 +17,6 @@ import type { TtscGraphRequestOptions } from "./TtscGraphRequestOptions";
 import type { TtscGraphSessionOptions } from "./TtscGraphSessionOptions";
 import { TtscGraphSessionState } from "./TtscGraphSessionState";
 import { TtscLintDaemon } from "./TtscLintDaemon";
-import {
-  artifactsAreStaleResident,
-  artifactsMayGrow,
-  publishArtifactsResident,
-} from "./publishedArtifacts";
 
 /**
  * Resident bridge to `ttscgraph serve`.
@@ -197,7 +194,9 @@ export class TtscGraphSession {
     const active = this.admitPublication(signal);
     if (
       this.artifacts !== undefined &&
-      !(await artifactsAreStaleResident(this.artifacts, { signal: active }))
+      !(await ArtifactFreshness.isStaleResident(this.artifacts, {
+        signal: active,
+      }))
     )
       return;
     await this.publish(active);
@@ -216,7 +215,7 @@ export class TtscGraphSession {
   ): Promise<boolean> {
     if (
       this.artifacts === undefined ||
-      !artifactsMayGrow(this.artifacts, changes)
+      !ArtifactFreshness.mayGrow(this.artifacts, changes)
     )
       return false;
     const partial = this.artifacts.file !== null;
@@ -244,7 +243,7 @@ export class TtscGraphSession {
     let next: IPublishedArtifactsResident | undefined;
     let failure: unknown;
     try {
-      next = await publishArtifactsResident(
+      next = await ArtifactPublication.publishResident(
         {
           cwd: this.cwd,
           tsconfig: this.tsconfig,

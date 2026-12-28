@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { watchedBy } from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactPattern } from "../../../../packages/graph/src/model/ArtifactPattern";
 
 /**
  * Verifies a wildcard immediately below a native filesystem root watches that
@@ -15,10 +15,10 @@ import { watchedBy } from "../../../../packages/graph/src/model/publishedArtifac
  *    directory below it.
  * 2. Describe six patterns: root shallow and recursive, an explicit directory,
  *    bare and project-relative wildcards, and an exact file.
- * 3. Compare each watchedBy result with its literal directory and depth,
- *    collecting every mismatch before failing.
+ * 3. Compare each described directory with its literal path and depth, collecting
+ *    every mismatch before failing.
  *
- * @evidence contracts/testing.md#behavioral-verification All six pattern descriptors call watchedBy and compare literal directory/depth contracts.
+ * @evidence contracts/testing.md#behavioral-verification All six pattern descriptors call ArtifactPattern.watched and compare literal directory/depth contracts.
  * @evidence contracts/testing.md#independent-expectations Native path.parse supplies the actual filesystem root; expected fixed prefixes are authored independently of the glob parser.
  * @evidence contracts/testing.md#distinguishing-cases Root shallow/recursive, explicit directory, bare/project-relative and exact-file forms distinguish a root separator from a drive-relative prefix.
  * @evidence contracts/testing.md#execution-ownership This exported src/features entry executes the owning source operations in this test process, without installing a consumer, building a native producer or fabricating process protocol replies.
@@ -40,7 +40,7 @@ export function test_artifact_globs_preserve_the_native_absolute_root(): void {
   const failures: unknown[] = [];
   for (const [pattern, expected] of rows) {
     try {
-      const watched = watchedBy(pattern, cwd);
+      const watched = ArtifactPattern.watched(pattern, cwd);
       assert.deepEqual(
         watched && { path: watched.path, recursive: watched.recursive },
         expected,
