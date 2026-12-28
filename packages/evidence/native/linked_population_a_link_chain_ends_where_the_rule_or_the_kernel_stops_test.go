@@ -138,9 +138,7 @@ func TestALinkChainEndsWhereTheRuleOrTheKernelStops(t *testing.T) {
       inputs.chain(workspace, filepath.Join(workspace, "shared"), 35)
       config := decodeInventoryConfig(t, tree.root, `{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"type",
         "reference":{"type":"prisma","root":"../hop34","files":["models/**/*.prisma"],"symbol":"model"}}]}`)
-      config.inputs = evidenceInputReader{host: inputs}
-      resolveGraphBases(tree.root, &config)
-      addresses, failed, problems := configuredPrismaAddresses(config, newPrismaCapture(config.inputs))
+      addresses, failed, problems := configuredPrismaAddresses(config, newPrismaCapture(evidenceSession{inputs: evidenceInputReader{host: inputs}}))
       assertLinkRefusal(t, problems, "prisma root '../hop34'", 35 > kernel.follows)
       if len(addresses) != 0 || len(failed) != 1 {
         t.Fatalf("a refused root selected %d schemas and failed %d populations", len(addresses), len(failed))

@@ -69,7 +69,7 @@ func TestPrismaReadsALineByItsMarks(t *testing.T) {
     "a.prisma": "\nmodel Sale {\n  id Int @id\n}\n",
     "b.prisma": "model Sale {\n  id Int @id\n}\n",
   })
-  locations, _ := locatePrismaDeclarations(project.root, []string{"a.prisma", "absent.prisma", "b.prisma"}, newPrismaCapture(project.inputReader()))
+  locations, _ := locatePrismaDeclarations(project.root, []string{"a.prisma", "absent.prisma", "b.prisma"}, newPrismaCapture(project.session()))
   if len(locations) != 2 || locations["Sale"] != (prismaLocation{Path: "a.prisma", Line: 2}) || locations["Sale.id"] != (prismaLocation{Path: "a.prisma", Line: 3}) {
     t.Errorf("a repeated name moved: %+v", locations)
   }

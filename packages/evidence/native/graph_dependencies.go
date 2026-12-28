@@ -179,8 +179,8 @@ type typeScriptPopulation struct {
 }
 
 // include adds the Program populations that config selects.
-func (dependencies *graphDependencies) include(config graphConfig, root string, paths *typeScriptSourcePaths) {
-  for _, entry := range typeScriptMatchBases(config, root, paths) {
+func (dependencies *graphDependencies) include(config graphConfig, paths *typeScriptSourcePaths) {
+  for _, entry := range typeScriptMatchBases(config, paths) {
     dependencies.populations = append(dependencies.populations, typeScriptPopulation{
       globs: entry.globs, resolved: entry.resolved,
     })

@@ -23,7 +23,7 @@ func extendTypeScriptInventoriesMatched(
   governed map[string]bool,
   paths *typeScriptSourcePaths,
 ) {
-  bases := typeScriptMatchBases(config, root, paths)
+  bases := typeScriptMatchBases(config, paths)
   if len(bases) == 0 {
     return
   }
@@ -69,11 +69,12 @@ func extendTypeScriptInventoriesMatched(
 // directories after claim activation in materializeRootedTypeScriptReference.
 func typeScriptBaseProblems(
   config graphConfig,
+  inputs evidenceInputReader,
   inventories map[string]*artifactInventory,
 ) graphDiagnostics {
   problems := graphDiagnostics{}
   for _, base := range configuredBases(config, artifactTypeScript) {
-    problem := baseDirectoryProblem(base, artifactTypeScript)
+    problem := baseDirectoryProblem(base, artifactTypeScript, inputs)
     // The stat accepts a chain of links the resolver will not finish, and this
     // kind has no walk to notice it afterwards, so the gate asks here. Without
     // it the population came back empty and the claim deactivated in silence,
@@ -94,7 +95,7 @@ func typeScriptBaseProblems(
     // longer than the platform follows, so this is the residue of a shape
     // production does not reach rather than a hole in what it does.
     if problem == "" && !base.Default {
-      if _, resolved := resolvedBaseDirectory(base); !resolved {
+      if _, resolved := resolvedBaseDirectory(base, inputs); !resolved {
         problem = unresolvedBaseProblem(base, artifactTypeScript)
       }
     }
@@ -160,22 +161,18 @@ func newTypeScriptSourcePaths(root string, inputs evidenceInputReader) *typeScri
 
 func typeScriptMatchBases(
   config graphConfig,
-  root string,
   paths *typeScriptSourcePaths,
 ) []typeScriptMatchBase {
   bases := configuredBases(config, artifactTypeScript)
   if len(bases) == 0 {
     return nil
   }
-  if paths == nil {
-    paths = newTypeScriptSourcePaths(root, config.inputs)
-  }
   entries := make([]typeScriptMatchBase, 0, len(bases))
   for _, base := range bases {
     // The declared-root gate reports a chain it cannot finish. A partial
     // resolution is not a comparison base, so keep the declared spelling when
     // the resolver stops short.
-    resolved, ok := resolvedBaseDirectory(base)
+    resolved, ok := resolvedBaseDirectory(base, paths.inputs)
     if !ok {
       resolved = base.Absolute
     }

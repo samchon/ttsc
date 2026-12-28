@@ -498,7 +498,6 @@ func markdownTemplateEnd(content string, from int) int {
 // between them. Two populations sharing a base share one walk, so the cost
 // tracks the roots an author declared rather than the populations they wrote.
 func loadMarkdownInventories(
-  root string,
   config graphConfig,
   capture *markdownCapture,
 ) (map[string]*artifactInventory, graphDiagnostics) {

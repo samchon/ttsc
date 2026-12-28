@@ -38,7 +38,7 @@ func mustGlobSet(t *testing.T, patterns []string) globSet {
 // loader instead of passing on other models.
 func rememberDecodedPrismaSchema(t *testing.T, project memoryProject, sources []string, models ...prismaModel) {
   t.Helper()
-  digest := prismaContentDigest(project.root, sources, newPrismaCapture(project.inputReader()))
+  digest := prismaContentDigest(project.root, sources, newPrismaCapture(project.session()))
   if digest == "" {
     t.Fatal("the schema set must have a readable cache identity")
   }

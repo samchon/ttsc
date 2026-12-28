@@ -50,7 +50,7 @@ func TestPrismaSharedDecodedClaimsKeepRootedDiagnostics(t *testing.T) {
         t.Fatal(err)
       }
       config := decodeInventoryConfig(t, root, scenario.config)
-      capture := newPrismaCapture(config.inputs)
+      capture := newPrismaCapture(evidenceSession{})
       addresses, _, problems := configuredPrismaAddresses(config, capture)
       if len(problems) != 0 || len(addresses) != 2 {
         t.Fatalf("expected two healthy rooted addresses: %d, %v", len(addresses), problems)
@@ -59,7 +59,7 @@ func TestPrismaSharedDecodedClaimsKeepRootedDiagnostics(t *testing.T) {
       for _, address := range addresses {
         inventories[address.Key] = &artifactInventory{Path: address.Display, Type: artifactPrisma}
       }
-      problems = prismaUnitsFromOutcome(root, distinctPrismaSources(root, addresses), inventories,
+      problems = prismaUnitsFromOutcome(root, distinctPrismaSources(root, addresses, capture.inputs), inventories,
         prismaSetOutcome{Models: []prismaModel{{Name: "sale", Fields: []prismaField{{Name: "id", Symbol: "column"}}}}}, config, capture)
       if len(problems) != 0 {
         t.Fatalf("decoded scan must attach cleanly: %v", problems)

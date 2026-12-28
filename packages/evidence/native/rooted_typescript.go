@@ -20,7 +20,7 @@ func materializeRootedTypeScriptReference(claim claimSpec, reference referenceSp
     }
     return state, []string{context + " could not read TypeScript reference root '" + populationRootLabel(base) + "': " + cause + ". Select an existing readable directory containing the reference files."}
   }
-  from, resolved := resolvedBaseDirectory(base)
+  from, resolved := resolvedBaseDirectory(base, loader.inputs)
   if !resolved {
     return state, []string{unresolvedBaseProblem(base, artifactTypeScript)}
   }

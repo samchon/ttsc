@@ -47,7 +47,7 @@ func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
       "symbol":"model",
       "reference":{"type":"markdown","root":"missing-docs","files":["**/*.md"],"symbol":"h2"}
     }]}`)
-    inventories, problems := loadPrismaInventories(project.root, config, newPrismaCapture(config.inputs))
+    inventories, problems := loadPrismaInventories(project.root, config, newPrismaCapture(project.session()))
     if len(problems) != 0 {
       t.Fatalf("the schema must load cleanly: %v", problems)
     }

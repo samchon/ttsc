@@ -55,15 +55,13 @@ func TestEvidenceBridge(t *testing.T) {
   // load runs both loaders over one bridge and returns their diagnostics.
   load := func(kind string, bridge evidenceBridgeEdge) (map[string]*artifactInventory, []string) {
     t.Helper()
+    session := evidenceSession{bridge: bridge, memory: memory}
     if kind == "prisma" {
       config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
-      config.bridge, config.memory = bridge, memory
-      inventories, problems := loadPrismaInventories(root, config, newPrismaCapture(config.inputs))
+      inventories, problems := loadPrismaInventories(root, config, newPrismaCapture(session))
       return inventories, problemMessages(problems)
     }
-    config := swaggerCacheConfig(t, "a.json", "b.json")
-    config.bridge, config.memory = bridge, memory
-    inventories, problems := loadSwaggerInventories(root, config)
+    inventories, problems := loadSwaggerInventories(root, swaggerCacheConfig(t, "a.json", "b.json"), session)
     return inventories, problemMessages(problems)
   }
 
@@ -75,7 +73,7 @@ func TestEvidenceBridge(t *testing.T) {
       kind:    "prisma",
       loader:  "loadPrismaModels",
       request: `{"root":` + string(quoted) + `,"sets":[{"id":"schema","files":["prisma/a.prisma","prisma/b.prisma"]}]}`,
-      answer:  `{"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma", "prisma/b.prisma"}, newPrismaCapture(evidenceInputReader{})) + `","models":[]}],"problems":[]}`,
+      answer:  `{"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma", "prisma/b.prisma"}, newPrismaCapture(evidenceSession{})) + `","models":[]}],"problems":[]}`,
       prefix:  "Evidence graph could not run its Prisma schema loader: ",
       suffix:  ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm.",
       bridge:  prismaBridge,
@@ -183,9 +181,8 @@ func TestEvidenceBridge(t *testing.T) {
 
   // Zero edges cannot be asked: neither loader may reach one.
   markdown := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"markdown","files":["docs/**/*.md"],"symbol":"h2"}}]}`)
-  markdown.bridge = evidenceBridgeEdge{}
-  prisma, prismaProblems := loadPrismaInventories(root, markdown, newPrismaCapture(markdown.inputs))
-  swagger, swaggerProblems := loadSwaggerInventories(root, markdown)
+  prisma, prismaProblems := loadPrismaInventories(root, markdown, newPrismaCapture(evidenceSession{}))
+  swagger, swaggerProblems := loadSwaggerInventories(root, markdown, evidenceSession{})
   if len(prisma)+len(swagger)+len(prismaProblems)+len(swaggerProblems) != 0 {
     t.Errorf("a graph of Markdown alone: %v %v %v %v", prisma, swagger, prismaProblems, swaggerProblems)
   }

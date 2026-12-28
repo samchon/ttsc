@@ -26,14 +26,14 @@ func TestPrismaDecodedOutcomesPreserveLocationsAndRejection(t *testing.T) {
         outcome = prismaSetOutcome{Rejected: true, Problem: "The authored schema was rejected."}
       }
       project := newMemoryProject("", map[string]string{"prisma/schema.prisma": schema})
-      config := anchoredGraph(project.root, graphConfig{inputs: project.inputReader(), Claims: []claimSpec{{
+      config := anchoredGraph(project.root, graphConfig{Claims: []claimSpec{{
         Type: artifactTypeScript, Files: mustGlobSet(t, []string{"src/**/*.ts"}), Symbols: symbolSet{"type": true},
         References: []referenceSpec{{Type: artifactPrisma, Files: mustGlobSet(t, []string{"prisma/**/*.prisma"}), Symbols: symbolSet{"model": true}}},
       }}})
       inventory := &artifactInventory{Path: "prisma/schema.prisma", Type: artifactPrisma}
       inventories := map[string]*artifactInventory{"prisma/schema.prisma": inventory}
       set := prismaSourceSet{Sources: []string{"prisma/schema.prisma"}, Spellings: map[string][]string{"prisma/schema.prisma": {"prisma/schema.prisma"}}}
-      problems := prismaUnitsFromOutcome(project.root, set, inventories, outcome, config, newPrismaCapture(config.inputs))
+      problems := prismaUnitsFromOutcome(project.root, set, inventories, outcome, config, newPrismaCapture(project.session()))
       if name == "rejected" {
         assertReported(t, problems, "The authored schema was rejected.")
         if len(inventory.Units) != 0 || !inventory.LoadFailed || len(inventory.Problems) == 0 {

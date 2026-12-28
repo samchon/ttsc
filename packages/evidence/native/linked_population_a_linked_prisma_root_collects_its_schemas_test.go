@@ -43,7 +43,7 @@ func TestALinkedPrismaRootCollectsItsSchemas(t *testing.T) {
       "symbol":"model"
     }
   }]}`)
-  addresses, failed, problems := configuredPrismaAddresses(config, newPrismaCapture(config.inputs))
+  addresses, failed, problems := configuredPrismaAddresses(config, newPrismaCapture(evidenceSession{}))
   assertNoProblems(t, problems)
   if len(failed) != 0 {
     t.Fatalf("a linked root that resolves is healthy, got %d failed", len(failed))

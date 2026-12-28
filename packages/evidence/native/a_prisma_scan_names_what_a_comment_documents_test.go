@@ -59,7 +59,7 @@ model Sale {
     t.Errorf("a refusal without words says %q", message)
   }
 
-  capture := newPrismaCapture(evidenceInputReader{host: memoryInputs{}})
+  capture := newPrismaCapture(evidenceSession{inputs: evidenceInputReader{host: memoryInputs{}}})
   capture.accept([]string{source}, prismaSetOutcome{})
   if !capture.covers([]string{source}) || capture.covers([]string{source, "prisma/user.prisma"}) {
     t.Error("a capture covers other files than those it parsed")

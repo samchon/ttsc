@@ -27,7 +27,6 @@ import (
 // does: moving the base moves the address space with it (`graph.go`,
 // `materializePackageGlobReference`).
 type populationBase struct {
-  inputs evidenceInputReader
   // Absolute is the canonical directory, and the identity two populations are
   // judged the same base by.
   Absolute string
@@ -226,11 +225,9 @@ func resolveGraphBases(root string, config *graphConfig) {
   for claimIndex := range config.Claims {
     claim := &config.Claims[claimIndex]
     claim.Base = resolvePopulationBase(root, claim.Root)
-    claim.Base.inputs = config.inputs
     for referenceIndex := range claim.References {
       reference := &claim.References[referenceIndex]
       reference.Base = resolvePopulationBase(root, reference.Root)
-      reference.Base.inputs = config.inputs
     }
   }
 }
@@ -321,11 +318,11 @@ func populationRootLabel(base populationBase) string {
 // The default base is excluded because `Check` already validated the project
 // root, and its diagnostic names the ttsc project identity as the repair rather
 // than a configuration property that does not exist there.
-func baseDirectoryProblem(base populationBase, kind artifactKind) string {
+func baseDirectoryProblem(base populationBase, kind artifactKind, inputs evidenceInputReader) string {
   if base.Default {
     return ""
   }
-  info, err := base.inputs.Stat(base.Absolute)
+  info, err := inputs.Stat(base.Absolute)
   if err == nil && info.IsDir() {
     return ""
   }
@@ -352,7 +349,7 @@ func baseDirectoryProblem(base populationBase, kind artifactKind) string {
   // is that a path means the same thing on both.
   occupied := err == nil
   if errors.Is(err, fs.ErrNotExist) {
-    if _, linkErr := base.inputs.Lstat(base.Absolute); linkErr == nil {
+    if _, linkErr := inputs.Lstat(base.Absolute); linkErr == nil {
       occupied = true
     }
   }
@@ -533,12 +530,12 @@ func describeBaseDirectoryProblem(
 // several times for one base and share the ancestors of every base, but the
 // reader of a Check answers a repeated question itself (`checkInputs`), so each
 // component costs the host one `os.Lstat` per Check.
-func resolvedBaseDirectory(base populationBase) (string, bool) {
-  from, resolved := resolveLinkedPath(base.Absolute, base.inputs)
+func resolvedBaseDirectory(base populationBase, inputs evidenceInputReader) (string, bool) {
+  from, resolved := resolveLinkedPath(base.Absolute, inputs)
   if !resolved {
     return from, false
   }
-  info, err := base.inputs.Lstat(from)
+  info, err := inputs.Lstat(from)
   return from, err == nil && info.IsDir()
 }
 

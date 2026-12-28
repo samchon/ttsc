@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestTypeScriptClaimRootDoesNotScanFilesOutsideTheProgram runs as a Go unit entry in the native package. loadTypeScriptInventories executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestTypeScriptClaimRootDoesNotScanFilesOutsideTheProgram(t *testing.T) {
-  root, config, sources := rootedTypeScriptProgram(
+  project, config := rootedTypeScriptProgram(
     t,
     map[string]string{
       "packages/api/src/structures/ISale.ts": "export interface ISale {}",
@@ -35,10 +35,10 @@ func TestTypeScriptClaimRootDoesNotScanFilesOutsideTheProgram(t *testing.T) {
       "reference":{"type":"markdown","files":["docs/**/*.md"]}
     }]}`,
   )
-  if inventories := loadTypeScriptInventories(root, nil, config); len(inventories) != 0 {
+  if inventories := loadTypeScriptInventories(project.root, nil, config, project.inputReader()); len(inventories) != 0 {
     t.Fatalf("an on-disk source outside ctx.Sources was materialized: %v", inventories)
   }
-  if inventories := loadTypeScriptInventories(root, sources, config); len(inventories) != 1 {
+  if inventories := loadTypeScriptInventories(project.root, project.sources, config, project.inputReader()); len(inventories) != 1 {
     t.Fatalf("the same source in the Program must be materialized: %v", inventories)
   }
 }

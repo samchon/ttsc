@@ -53,9 +53,11 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   }
   inputs := newGraphInputs(ctx.Inputs)
   defer inputs.base.release()
-  config.inputs = evidenceInputReader{host: inputs}
-  config.bridge = graph.bridge
-  config.memory = graph.memory
+  session := evidenceSession{
+    inputs: evidenceInputReader{host: inputs},
+    bridge: graph.bridge,
+    memory: graph.memory,
+  }
   resolveGraphSeverities(&config, ctx.Severity)
   config = enabledGraphConfig(config)
   if len(config.Claims) == 0 {
@@ -67,7 +69,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     ctx.Report("Evidence graph could not resolve the project root. Run ttsc with a project config or explicit project root so project-relative evidence globs have one stable base.")
     return
   }
-  info, err := config.inputs.Stat(root)
+  info, err := session.inputs.Stat(root)
   if err != nil || !info.IsDir() {
     ctx.Report("Evidence graph project root '" + root + "' is not a readable directory. Fix the ttsc project identity before evaluating evidence globs.")
     return
@@ -84,12 +86,12 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   // acknowledgement. Materialize only claim-side populations first, so an
   // inactive claim cannot make its reference loaders perform work or report
   // diagnostics.
-  sourcePaths := newTypeScriptSourcePaths(root, config.inputs)
+  sourcePaths := newTypeScriptSourcePaths(root, session.inputs)
   sourcePaths.physical = ctx.PhysicalSource
   typescript := map[string]*artifactInventory{}
   governed := map[string]bool{}
   tsClaimConfig := claimPopulationConfig(config, artifactTypeScript)
-  cycle.Dependencies.include(tsClaimConfig, root, sourcePaths)
+  cycle.Dependencies.include(tsClaimConfig, sourcePaths)
   extendTypeScriptInventoriesMatched(
     root,
     ctx.Sources,
@@ -98,9 +100,8 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     governed,
     sourcePaths,
   )
-  markdownSnapshot := &markdownCapture{}
+  markdownSnapshot := &markdownCapture{inputs: session.inputs}
   markdownClaims, markdownClaimProblems := loadMarkdownInventories(
-    root,
     claimPopulationConfig(config, artifactMarkdown),
     markdownSnapshot,
   )
@@ -109,8 +110,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   // whether it is active.
   settled := activeGraphConfig(withoutPrismaClaims(config), graphInventories{Markdown: markdownClaims, TypeScript: typescript})
   prismaConfig := prismaPopulationConfig(config, settled)
-  prismaSnapshot := newPrismaCapture(config.inputs)
-  prismaSnapshot.scans = config.memory.scans
+  prismaSnapshot := newPrismaCapture(session)
   prisma, prismaProblems := loadPrismaInventories(root, prismaConfig, prismaSnapshot)
   // A reference that failed may belong to a claim that turns out inactive, so
   // the claims are then judged by their own files. A refused schema costs a
@@ -126,6 +126,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     diagnostics,
     typeScriptBaseProblems(
       tsClaimConfig,
+      session.inputs,
       typescript,
     )...,
   )
@@ -143,10 +144,10 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   config = withActivePrismaClaims(config, settled, prismaClaims)
   cycle.Pending = pendingGraphInputs(declared, config)
   if tsRefConfig := localTypeScriptReferenceConfig(config); len(tsRefConfig.Claims) != 0 {
-    cycle.Dependencies.include(tsRefConfig, root, sourcePaths)
+    cycle.Dependencies.include(tsRefConfig, sourcePaths)
     extendTypeScriptInventoriesMatched(root, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)
   }
-  markdown, markdownProblems := loadMarkdownInventories(root, config, markdownSnapshot)
+  markdown, markdownProblems := loadMarkdownInventories(config, markdownSnapshot)
   if !samePrismaPopulations(prismaConfig, config) {
     // Only here did the claims' own load decide anything. When every
     // population stays, the first load has judged them all, and a relation the
@@ -154,7 +155,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     diagnostics = append(diagnostics, prismaClaimProblems...)
     prisma, prismaProblems = loadPrismaInventories(root, config, prismaSnapshot)
   }
-  swagger, swaggerProblems := loadSwaggerInventories(root, config)
+  swagger, swaggerProblems := loadSwaggerInventories(root, config, session)
   diagnostics = append(diagnostics, markdownProblems...)
   diagnostics = append(diagnostics, prismaProblems...)
   diagnostics = append(diagnostics, swaggerProblems...)
@@ -165,7 +166,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   evalDiagnostics, proof, hit := graphEvaluations.lookup(root, evalDigest)
   if !hit || !proof.stands(root, ctx, inputs.base) {
     graphEvaluations.count()
-    loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, config.inputs)
+    loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, session.inputs)
     loader.physical = ctx.PhysicalSource
     loader.target = ctx.ResolvedModule
     evalDiagnostics = nil
@@ -234,7 +235,7 @@ func claimPopulationConfig(
     claim.References = nil
     claims = append(claims, claim)
   }
-  return graphConfig{Claims: claims, inputs: config.inputs, bridge: config.bridge, memory: config.memory}
+  return graphConfig{Claims: claims}
 }
 
 // localTypeScriptReferenceConfig extracts only non-package TypeScript
@@ -258,7 +259,7 @@ func localTypeScriptReferenceConfig(config graphConfig) graphConfig {
       References: refs,
     })
   }
-  return graphConfig{Claims: claims, inputs: config.inputs}
+  return graphConfig{Claims: claims}
 }
 
 // withoutPrismaClaims keeps the claims whose own population needs no schema.

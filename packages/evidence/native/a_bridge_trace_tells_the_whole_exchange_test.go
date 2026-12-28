@@ -37,11 +37,11 @@ func TestABridgeTraceTellsTheWholeExchange(t *testing.T) {
     "b.json":          `{"openapi":"3.1.0","paths":{"/b":{"get":{}}}}`,
   })
   answers := map[string]string{
-    "loadPrismaModels": ` {"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceInputReader{})) + `","models":[]}],"problems":[]} `,
+    "loadPrismaModels": ` {"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceSession{})) + `","models":[]}],"problems":[]} `,
     "loadSwaggerOperations": `{"documents":[{"source":"a.json","digest":"` + swaggerContentDigest(root, "a.json") + `","operations":[]}],` +
       `"problems":[{"source":"b.json","message":"refused","digest":"` + swaggerContentDigest(root, "b.json") + `"}]}`,
   }
-  bridge := evidenceBridgeEdge{
+  session := evidenceSession{memory: newEvidenceMemory(), bridge: evidenceBridgeEdge{
     lookPath: noProcess.lookPath,
     trace:    &evidenceTraceSink{},
     run: func(command *exec.Cmd) error {
@@ -49,19 +49,15 @@ func TestABridgeTraceTellsTheWholeExchange(t *testing.T) {
       _, err := io.WriteString(command.Stdout, answers[command.Args[len(command.Args)-1]])
       return err
     },
-  }
-  memory := newEvidenceMemory()
+  }}
   for range 2 {
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
-    config.bridge, config.memory = bridge, memory
-    if _, problems := loadPrismaInventories(root, config, newPrismaCapture(config.inputs)); len(problems) != 0 {
+    if _, problems := loadPrismaInventories(root, config, newPrismaCapture(session)); len(problems) != 0 {
       t.Fatalf("the schema was refused: %v", problems)
     }
   }
   for _, sources := range [][]string{{"a.json", "b.json"}, {"a.json"}} {
-    config := swaggerCacheConfig(t, sources...)
-    config.bridge, config.memory = bridge, memory
-    loadSwaggerInventories(root, config)
+    loadSwaggerInventories(root, swaggerCacheConfig(t, sources...), session)
   }
 
   events := readTrace(t, directory)

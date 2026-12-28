@@ -130,7 +130,7 @@ func loadPrismaInventories(
   // listed twice is a duplicate declaration to its own parser, so two
   // populations that reach one file through different roots contribute it
   // once and are both served by that one parse.
-  set := distinctPrismaSources(root, addresses)
+  set := distinctPrismaSources(root, addresses, capture.inputs)
   if len(set.Sources) == 0 {
     return inventories, problems
   }
@@ -142,7 +142,7 @@ func loadPrismaInventories(
   severity := prismaSetSeverity(config, inventories)
   // The bridge owns additional module/file reads outside this native reader.
   // Neither a memo hit nor a later disk hash proves those producer inputs.
-  config.inputs.Unavailable()
+  capture.inputs.Unavailable()
   if capture.failure != "" {
     return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
   }
@@ -157,28 +157,28 @@ func loadPrismaInventories(
   // another while its text stays.
   for _, spellings := range set.Spellings {
     if len(spellings) != 1 {
-      config.inputs.unrepeatable()
+      capture.inputs.unrepeatable()
     }
   }
-  trace := config.bridge.trace.open("prisma")
+  trace := capture.bridge.trace.open("prisma")
   if trace != nil {
     trace.record("bridge-lookup", os.Getpid(), map[string]any{
       "bridge": "prisma", "root": root, "requestId": prismaSetID,
       "sources": set.Sources, "nativeDigest": digest, "nativeLookup": true,
     })
   }
-  outcome, hit := config.memory.schemas.lookup(digest)
+  outcome, hit := capture.memory.schemas.lookup(digest)
   var kept *bridgeAnswers
   if !hit {
-    kept = openBridgeAnswers(config.bridge, prismaBridge, root)
+    kept = openBridgeAnswers(capture.bridge, prismaBridge, root)
     if hit = kept.find(digest, &outcome); hit {
       outcome.digest = digest
-      config.memory.schemas.store(digest, outcome)
+      capture.memory.schemas.store(digest, outcome)
     }
   }
   if hit {
     if outcome.Rejected && len(set.Sources) != 1 {
-      config.inputs.unrepeatable()
+      capture.inputs.unrepeatable()
     }
     if trace != nil {
       trace.record("bridge-cache-hit", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
@@ -193,9 +193,9 @@ func loadPrismaInventories(
   if trace != nil {
     trace.record("bridge-cache-miss", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
   }
-  result, err := normalizePrismaSet(config.bridge, root, set.Sources, trace)
+  result, err := normalizePrismaSet(capture.bridge, root, set.Sources, trace)
   if err != nil {
-    config.inputs.unrepeatable()
+    capture.inputs.unrepeatable()
     capture.failure = "Evidence graph could not run its Prisma schema loader: " + causeText(err) + ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm."
     return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
   }
@@ -203,7 +203,7 @@ func loadPrismaInventories(
   var problem string
   outcome, problem = prismaOutcomeOf(result)
   if problem != "" {
-    config.inputs.unrepeatable()
+    capture.inputs.unrepeatable()
     capture.failure = problem
     return inventories, problems.add(severity, failPrismaSet(inventories, set, problem))
   }
@@ -216,13 +216,13 @@ func loadPrismaInventories(
     problems,
     prismaUnitsFromOutcome(root, set, inventories, outcome, config, capture)...,
   )
-  config.memory.schemas.store(outcome.digest, outcome)
+  capture.memory.schemas.store(outcome.digest, outcome)
   // A refusal is not kept: one that came from a failing parser would outlive it.
   if !outcome.Rejected && outcome.digest != "" {
     kept.keep(result.Observed, map[string]any{outcome.digest: outcome})
   }
   if outcome.digest != digest || outcome.Rejected && len(set.Sources) != 1 {
-    config.inputs.unrepeatable()
+    capture.inputs.unrepeatable()
   }
   return inventories, problems
 }
@@ -315,17 +315,17 @@ type unreadablePrismaEntry struct {
   problem  string
 }
 
-func listPrismaBase(base populationBase, globs populationGlobs) prismaListing {
+func listPrismaBase(base populationBase, globs populationGlobs, inputs evidenceInputReader) prismaListing {
   listing := prismaListing{}
-  if listing.refusal = baseDirectoryProblem(base, artifactPrisma); listing.refusal != "" {
+  if listing.refusal = baseDirectoryProblem(base, artifactPrisma, inputs); listing.refusal != "" {
     return listing
   }
-  from, resolved := resolvedBaseDirectory(base)
+  from, resolved := resolvedBaseDirectory(base, inputs)
   if !resolved {
     listing.refusal = unresolvedBaseProblem(base, artifactPrisma)
     return listing
   }
-  err := base.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
+  err := inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
     if walkErr != nil {
       // The walk root belongs to its population by construction, so a
       // failure to list it is a failure of the population. The relevance test
@@ -413,7 +413,7 @@ type prismaSourceSet struct {
 // per address, so in the very layout this exists for the reads go down as the
 // stats go up. A Check loads this artifact kind once, and again only when a
 // load reported a problem or left a claim inactive.
-func distinctPrismaSources(root string, addresses []artifactAddress) prismaSourceSet {
+func distinctPrismaSources(root string, addresses []artifactAddress, inputs evidenceInputReader) prismaSourceSet {
   type physicalSchema struct {
     identity  os.FileInfo
     spellings []string
@@ -425,7 +425,7 @@ func distinctPrismaSources(root string, addresses []artifactAddress) prismaSourc
       continue
     }
     seen[address.Display] = true
-    identity, err := address.Base.inputs.Stat(resolveProjectPath(root, address.Display))
+    identity, err := inputs.Stat(resolveProjectPath(root, address.Display))
     var host *physicalSchema
     if err == nil {
       for _, file := range files {

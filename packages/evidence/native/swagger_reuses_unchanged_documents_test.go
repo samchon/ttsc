@@ -59,7 +59,8 @@ func TestSwaggerReusesUnchangedDocuments(t *testing.T) {
   }
 
   asked, served, opening := []string{}, "", func() {}
-  bridge := evidenceBridgeEdge{lookPath: noProcess.lookPath, run: func(command *exec.Cmd) error {
+  session := project.session()
+  session.bridge = evidenceBridgeEdge{lookPath: noProcess.lookPath, run: func(command *exec.Cmd) error {
     var request swaggerNormalizationRequest
     if err := json.NewDecoder(command.Stdin).Decode(&request); err != nil {
       return err
@@ -140,9 +141,8 @@ func TestSwaggerReusesUnchangedDocuments(t *testing.T) {
     }
     config := swaggerCacheConfig(t, step.sources...)
     resolveGraphSeverities(&config, step.level)
-    config.inputs, config.bridge, config.memory = project.inputReader(), bridge, project.memory
     asked = asked[:0]
-    inventories, problems := loadSwaggerInventories(project.root, config)
+    inventories, problems := loadSwaggerInventories(project.root, config, session)
     if !slices.Equal(asked, step.asked) {
       t.Errorf("%s: the process was asked for %q, want %q", step.name, asked, step.asked)
     }

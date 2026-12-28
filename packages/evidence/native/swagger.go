@@ -88,6 +88,7 @@ type swaggerOperation struct {
 func loadSwaggerInventories(
   root string,
   config graphConfig,
+  session evidenceSession,
 ) (map[string]*artifactInventory, graphDiagnostics) {
   sources := configuredSwaggerSources(config)
   inventories := map[string]*artifactInventory{}
@@ -106,11 +107,11 @@ func loadSwaggerInventories(
   // two-hundred-operation one pay nearly the same. A resident host repeats
   // this every cycle, so an unchanged document is re-normalized on every
   // TypeScript keystroke that triggers a rebuild.
-  config.inputs.Unavailable()
+  session.inputs.Unavailable()
   digests := map[string]string{}
   refusals := map[string]string{}
   for _, source := range sources {
-    digest, refusal := readSwaggerSource(root, source, config.inputs)
+    digest, refusal := readSwaggerSource(root, source, session.inputs)
     if digest != "" {
       digests[source] = digest
     }
@@ -118,7 +119,7 @@ func loadSwaggerInventories(
       refusals[source] = refusal
     }
   }
-  trace := config.bridge.trace.open("swagger")
+  trace := session.bridge.trace.open("swagger")
   if trace != nil {
     trace.record("bridge-lookup", os.Getpid(), map[string]any{
       "bridge": "swagger", "root": root, "sources": sources,
@@ -129,12 +130,12 @@ func loadSwaggerInventories(
   problems := graphDiagnostics{}
   // Opened by the first document that memory does not hold.
   kept := sync.OnceValue(func() *bridgeAnswers {
-    return openBridgeAnswers(config.bridge, swaggerBridge, root)
+    return openBridgeAnswers(session.bridge, swaggerBridge, root)
   })
   for _, source := range sources {
     // A remote answer expires with time, which no read shows.
     if isRemoteSwaggerSource(source) {
-      config.inputs.unrepeatable()
+      session.inputs.unrepeatable()
     }
     if refusal, refused := refusals[source]; refused {
       problems = problems.add(
@@ -146,9 +147,9 @@ func loadSwaggerInventories(
       )
       continue
     }
-    outcome, hit := config.memory.lookupSwaggerDocument(root, source, digests[source], config.inputs)
-    if !hit && digests[source] != "" && config.memory.recallSwaggerDocument(kept(), root, source, digests[source]) {
-      outcome, hit = config.memory.lookupSwaggerDocument(root, source, digests[source], config.inputs)
+    outcome, hit := session.memory.lookupSwaggerDocument(root, source, digests[source], session.inputs)
+    if !hit && digests[source] != "" && session.memory.recallSwaggerDocument(kept(), root, source, digests[source]) {
+      outcome, hit = session.memory.lookupSwaggerDocument(root, source, digests[source], session.inputs)
     }
     if !hit {
       if trace != nil {
@@ -176,9 +177,9 @@ func loadSwaggerInventories(
   }
   // The answers below are final once the next cycle finds them in the cache. A
   // loader that failed is asked again.
-  config.inputs.unrepeatable()
+  session.inputs.unrepeatable()
 
-  result, err := normalizeSwaggerSources(config.bridge, root, pending, trace)
+  result, err := normalizeSwaggerSources(session.bridge, root, pending, trace)
   if err != nil {
     reason := causeText(err)
     for _, source := range pending {
@@ -203,7 +204,7 @@ func loadSwaggerInventories(
     standing = append(standing, digest, locatedSwaggerDigest(root, source, digest))
   }
   kept().keep(result.Observed, lastingSwaggerOutcomes(root, result), standing...)
-  return inventories, append(problems, settleSwaggerAnswer(root, config, inventories, pending, result)...)
+  return inventories, append(problems, settleSwaggerAnswer(root, config, session.memory, inventories, pending, result)...)
 }
 
 // settleSwaggerAnswer files one normalizer answer under the sources that were
@@ -216,6 +217,7 @@ func loadSwaggerInventories(
 func settleSwaggerAnswer(
   root string,
   config graphConfig,
+  memory evidenceMemory,
   inventories map[string]*artifactInventory,
   pending []string,
   result swaggerNormalizationResult,
@@ -248,7 +250,7 @@ func settleSwaggerAnswer(
       swaggerSeverity(config, document.Source),
       swaggerUnitsFromOutcome(document.Source, inventory, outcome)...,
     )
-    config.memory.rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
+    memory.rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
   }
   for _, problem := range result.Problems {
     inventory := inventories[problem.Source]
@@ -269,7 +271,7 @@ func settleSwaggerAnswer(
       swaggerSeverity(config, problem.Source),
       swaggerUnitsFromOutcome(problem.Source, inventory, outcome)...,
     )
-    config.memory.rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
+    memory.rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
   }
   for _, source := range pending {
     if seen[source] {

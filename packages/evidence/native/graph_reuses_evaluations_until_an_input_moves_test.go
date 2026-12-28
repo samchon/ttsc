@@ -59,7 +59,7 @@ func (g *residentGraph) reader() evidenceInputReader {
 }
 
 func (g *residentGraph) schemaDigest(files []string) string {
-  return prismaContentDigest(g.root, files, newPrismaCapture(g.reader()))
+  return prismaContentDigest(g.root, files, newPrismaCapture(evidenceSession{inputs: g.reader()}))
 }
 
 func (g *residentGraph) documentDigest(source string) string {

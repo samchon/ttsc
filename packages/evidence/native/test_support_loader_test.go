@@ -12,9 +12,9 @@ func newTypeScriptLoader(root string, program map[string]*artifactInventory, rea
 
 // loadTypeScriptInventories collects what the TypeScript globs of config select
 // among sources.
-func loadTypeScriptInventories(root string, sources []*shimast.SourceFile, config graphConfig) map[string]*artifactInventory {
+func loadTypeScriptInventories(root string, sources []*shimast.SourceFile, config graphConfig, inputs evidenceInputReader) map[string]*artifactInventory {
   inventories := map[string]*artifactInventory{}
-  extendTypeScriptInventoriesMatched(root, sources, config, inventories, nil, nil)
+  extendTypeScriptInventoriesMatched(root, sources, config, inventories, nil, newTypeScriptSourcePaths(root, inputs))
   return inventories
 }
 

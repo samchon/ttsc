@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestTypeScriptClaimRootMaterializesAnExplicitSiblingProgramSource runs as a Go unit entry in the native package. loadTypeScriptInventories executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestTypeScriptClaimRootMaterializesAnExplicitSiblingProgramSource(t *testing.T) {
-  root, config, sources := rootedTypeScriptProgram(
+  project, config := rootedTypeScriptProgram(
     t,
     map[string]string{
       "packages/api/src/structures/ISale.ts": "/** @evidence docs/spec.md#sale Required contract. */\nexport interface ISale {}",
@@ -35,7 +35,7 @@ func TestTypeScriptClaimRootMaterializesAnExplicitSiblingProgramSource(t *testin
       "reference":{"type":"markdown","files":["docs/**/*.md"]}
     }]}`,
   )
-  inventories := loadTypeScriptInventories(root, sources, config)
+  inventories := loadTypeScriptInventories(project.root, project.sources, config, project.inputReader())
   base := config.Claims[0].Base
   key := base.address("src/structures/ISale.ts")
   inventory := inventories[key]

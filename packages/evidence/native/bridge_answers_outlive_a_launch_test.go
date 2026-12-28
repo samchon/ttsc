@@ -73,7 +73,7 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     return observed
   }
   orders := func() string { return swaggerContentDigest(root, "orders.yaml") }
-  schemaDigest := func() string { return prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceInputReader{})) }
+  schemaDigest := func() string { return prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceSession{})) }
   // operationDigest is what the process says of a document's one operation.
   operationDigest := func(source string) string {
     if source == "b.json" {
@@ -126,14 +126,11 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
 
   launch := func(step string, want ...string) {
     t.Helper()
-    memory := newEvidenceMemory()
+    session := evidenceSession{bridge: bridge, memory: newEvidenceMemory()}
     asked = []string{}
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
-    config.bridge, config.memory = bridge, memory
-    schemas, schemaProblems := loadPrismaInventories(root, config, newPrismaCapture(config.inputs))
-    config = swaggerCacheConfig(t, "a.json", "b.json")
-    config.bridge, config.memory = bridge, memory
-    documents, documentProblems := loadSwaggerInventories(root, config)
+    schemas, schemaProblems := loadPrismaInventories(root, config, newPrismaCapture(session))
+    documents, documentProblems := loadSwaggerInventories(root, swaggerCacheConfig(t, "a.json", "b.json"), session)
     if !slices.Equal(asked, want) {
       t.Errorf("%s: asked for %q, want %q", step, asked, want)
     }
