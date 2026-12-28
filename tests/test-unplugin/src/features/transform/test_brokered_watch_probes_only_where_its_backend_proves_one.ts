@@ -130,6 +130,11 @@ export async function test_brokered_watch_probes_only_where_its_backend_proves_o
         ),
       JSON.stringify(probe),
     );
+    assert.deepEqual(
+      await open(true, macos),
+      probe,
+      "every watch of a project shares its probe directory",
+    );
   } finally {
     WATCH_BROKER.current = previous;
   }
