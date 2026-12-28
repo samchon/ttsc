@@ -16,6 +16,8 @@ import (
   "strings"
 
   "go.yaml.in/yaml/v3"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
 )
 
 // workspaceProjects maps imported physical source directories to owning
@@ -220,7 +222,7 @@ type pnpmDiscoveryInputs struct {
 func (d *pnpmDiscovery) acquire(config, root string, manifest []byte, reader *projectInputReader) (*pnpmMembership, error) {
   var helper string
   list := func(root string, manifest []byte) (*pnpmPackageDiscovery, error) {
-    return runPnpmWorkspaceHelper(helper, root, manifest, (*exec.Cmd).Output)
+    return runPnpmWorkspaceHelper(helper, root, manifest, pnpmHelperOutput)
   }
   if d != nil && d.list != nil {
     list = d.list
@@ -319,6 +321,10 @@ func pnpmWorkspaceHelper(config string) (string, error) {
   return "", fmt.Errorf("@ttsc/lint: cannot locate ttsc's pnpm workspace helper")
 }
 
+// pnpmHelperOutput executes the command of the helper. Its answer ends with the
+// helper, even while a process that it left behind holds the output open.
+var pnpmHelperOutput = childprocess.Output
+
 // runPnpmWorkspaceHelper parses the already observed manifest bytes with the
 // helper, which matches the packages below root. A manifest that names no
 // workspace is answered by null. output executes the finished command.
@@ -327,11 +333,7 @@ func runPnpmWorkspaceHelper(
   manifest []byte,
   output func(*exec.Cmd) ([]byte, error),
 ) (*pnpmPackageDiscovery, error) {
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node = "node"
-  }
-  command := exec.Command(node, helper, root)
+  command := exec.Command(childprocess.NodeBinary(), helper, root)
   command.Stdin = bytes.NewReader(manifest)
   answer, err := output(command)
   if err != nil {
