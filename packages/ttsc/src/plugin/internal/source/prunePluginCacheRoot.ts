@@ -337,7 +337,13 @@ function collectPluginCacheEntries(
   return entries;
 }
 
-/** Read usage metadata, falling back to binary or directory timestamps. */
+/**
+ * Read usage metadata, falling back to binary or directory timestamps.
+ *
+ * An entry whose directory cannot be looked up counts as used now, so this pass
+ * leaves it alone and goes on with the others. Windows refuses the lookup while
+ * another process deletes the directory (samchon/ttsc#3983).
+ */
 function readCacheEntryLastUsedAt(dir: string, now: number): number {
   const touched = SourceBuildCacheLayout.readTimestamp(
     path.join(dir, SourceBuildCacheLayout.CACHE_LAST_USED_FILE),
@@ -350,7 +356,11 @@ function readCacheEntryLastUsedAt(dir: string, now: number): number {
       return fs.statSync(path.join(dir, name)).mtimeMs;
     } catch {}
   }
-  return fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? now;
+  try {
+    return fs.statSync(dir).mtimeMs;
+  } catch {
+    return now;
+  }
 }
 
 /**
