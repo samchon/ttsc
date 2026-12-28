@@ -3,6 +3,8 @@
 package lspserver
 
 import (
+  "errors"
+  "io/fs"
   "path/filepath"
   "strings"
   "unsafe"
@@ -30,12 +32,19 @@ func projectInputPathKey(location string) string {
     strings.TrimPrefix(normalized, volume),
   )
   current := windowsProjectInputVolumeRoot(volume)
+  folded, missing := false, false
   for index, segment := range segments {
-    sensitive, known := tryQueryProjectInputDirectoryCaseSensitivity(current)
-    // A failed native query establishes no permission to merge spellings.
-    // Preserve this segment instead of inheriting another directory's flag.
-    if known && !sensitive {
-      segments[index] = strings.ToLower(segments[index])
+    if !missing {
+      sensitive, err := queryProjectInputDirectoryCase(current)
+      // A missing directory would be made in its parent and take the parent's
+      // flag, so the parent's answer holds for it. Any other failure gives no
+      // permission to merge spellings.
+      if missing = projectInputDirectoryIsMissing(err); !missing {
+        folded = err == nil && !sensitive
+      }
+    }
+    if folded {
+      segments[index] = strings.ToLower(segment)
     }
     current = filepath.Join(current, segment)
   }
@@ -161,9 +170,23 @@ func queryProjectInputDirectoryCaseSensitivity(directory string) bool {
 func tryQueryProjectInputDirectoryCaseSensitivity(
   directory string,
 ) (bool, bool) {
+  sensitive, err := queryProjectInputDirectoryCase(directory)
+  return sensitive, err == nil
+}
+
+// projectInputDirectoryIsMissing reports whether err says that no directory of
+// the name exists. Windows refuses the name of a pattern such as `**`, which
+// can name none.
+func projectInputDirectoryIsMissing(err error) bool {
+  return errors.Is(err, fs.ErrNotExist) || errors.Is(err, windows.ERROR_INVALID_NAME)
+}
+
+// queryProjectInputDirectoryCase reports whether directory tells names apart by
+// the case of their letters.
+func queryProjectInputDirectoryCase(directory string) (bool, error) {
   pointer, err := windows.UTF16PtrFromString(directory)
   if err != nil {
-    return false, false
+    return false, err
   }
   handle, err := windows.CreateFile(
     pointer,
@@ -175,7 +198,7 @@ func tryQueryProjectInputDirectoryCaseSensitivity(
     0,
   )
   if err != nil {
-    return false, false
+    return false, err
   }
   defer windows.CloseHandle(handle)
 
@@ -186,7 +209,7 @@ func tryQueryProjectInputDirectoryCaseSensitivity(
     (*byte)(unsafe.Pointer(&flags)),
     uint32(unsafe.Sizeof(flags)),
   ); err != nil {
-    return false, false
+    return false, err
   }
-  return flags&windows.FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0, true
+  return flags&windows.FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0, nil
 }
