@@ -38,7 +38,7 @@
     "tests": [
       "tests/test-ttsc/src/features/watch/test_watch_loop_opens_a_watcher_the_system_ended_again.ts"
     ],
-    "failures": ["a watch that was opened again kept its loss"]
+    "failures": ["a build after a watch error was not told of every change"]
   },
   {
     "issue": 3598,

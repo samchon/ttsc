@@ -25,8 +25,8 @@ import { AuthoredWatchLoop } from "../../internal/AuthoredWatchLoop";
  *    opens them without a build (samchon/ttsc#3803).
  * 4. End it once more and let the last build that is compared fail: the next one
  *    selects the execution again, and the one after that is ordinary.
- * 5. End it twice and write the config unheard: the build that a delegated
- *    project starts selects the execution again.
+ * 5. End it twice and write the config unheard: the build that a delegated project
+ *    starts selects the execution again.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop runs with the real topology over a real project; the builds it starts, their change records, the comparisons and the printed errors are observed.
  * @evidence contracts/testing.md#independent-expectations The unit writes each file itself, so it knows which name a complete list has to hold. Nothing announces the unheard ones.
@@ -57,7 +57,11 @@ async function recover(
     const before = watch.comparisons();
     watch.edit(file);
     assert.equal(await watch.settle(), ++count);
-    assert.deepEqual(builds.splice(0), [named(file)], platform);
+    assert.deepEqual(
+      builds.splice(0),
+      [named(file)],
+      `${platform}: a build after a watch error was not told of every change`,
+    );
     assert.equal(
       watch.comparisons() !== before,
       compared,
