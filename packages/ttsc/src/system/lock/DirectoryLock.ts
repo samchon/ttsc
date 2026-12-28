@@ -367,53 +367,98 @@ export class DirectoryLock {
   /**
    * Remove the directory of a lock that nobody needs any more.
    *
-   * The lock is taken as for work, and its directory is moved aside whole by one
-   * rename and deleted there. A contender meanwhile finds it held, or finds no
-   * directory and creates a new one. What a process killed after the rename
-   * leaves has the name of an unpublished candidate and ends as one
-   * (`removeLockLeftovers`).
+   * The lock is taken as for work and given up by {@link discard}, so a
+   * contender meanwhile finds it held.
    *
-   * Two checks follow the acquisition. The first sees a user that came and went
-   * since the look before it. The second sees that this process lost the lock.
+   * @param unused Whether what the lock protects is gone. It is asked before the
+   *   lock is taken, and again after it, since a user can have come and gone in
+   *   between.
+   * @returns Whether the directory was removed. A refusal of any kind leaves it
+   *   to a later pass.
+   * @evidence contracts/common.md#principled-implementation The directory goes only while this process holds it and nobody needs its key, so nobody loses a lock.
+   * @evidence contracts/common.md#clear-and-simple-design Admission and the end of a held lock are the two operations that it joins with the question of the caller.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Idleness proves nothing here. The caller chooses which locks to ask about.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what a contender meets and why the question is asked twice.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The operations it joins own the differences.
+   * @evidence contracts/performance.md#efficient-algorithms Two collections, one acquisition, one rename and one removal.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Removal is an effect.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Bounds the locks of keys that are never requested again.
+   */
+  public remove(unused: () => boolean = () => true): boolean {
+    try {
+      if (
+        !this.system.files.existsSync(this.directory) ||
+        !unused() ||
+        this.collect() !== "empty"
+      )
+        return false;
+      const lease = this.take();
+      if (lease === undefined) return false;
+      let needed = true;
+      try {
+        needed = !unused();
+      } finally {
+        if (needed) this.release(lease);
+      }
+      return !needed && this.discard(lease);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Give the lock back and remove its directory with it, for a lock that serves
+   * one piece of work alone. Call it instead of {@link release}.
+   *
+   * The directory is moved aside whole by one rename and deleted there. A
+   * contender then finds no directory and creates a new one. What a process
+   * killed after the rename leaves has the name of an unpublished candidate and
+   * ends as one (`removeLockLeftovers`).
+   *
+   * The directory stays when somebody can still act on a former generation, when
+   * this holder lost the lock, or when the system refuses the move. The lock is
+   * then released as usual.
    *
    * The file that proves this holder alive stays open until the directory is
    * aside (samchon/ttsc#2909). Windows moves no directory with an open file in
    * it. There the file is removed first, and its absence proves nothing to a
    * waiter.
    *
-   * @param unused Whether what the lock protects is gone. It is asked before and
-   *   after the lock is taken.
-   * @returns Whether the directory was removed. A refusal of any kind leaves it
-   *   to a later pass.
-   * @evidence contracts/common.md#principled-implementation The directory moves only while this process holds it and its history is empty, so nobody loses a lock and no late rename finds a successor.
+   * @param lease What {@link acquire} returned.
+   * @returns Whether the directory was removed. The lock is free in both cases.
+   * @throws What {@link release} throws, when the lock remains held.
+   * @evidence contracts/common.md#principled-implementation The directory moves only while this lease holds it and its history is empty, so nobody loses a lock and no late rename finds a successor.
    * @evidence contracts/common.md#clear-and-simple-design One rename takes the directory away as a whole, so no contender ever sees a part of it.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Idleness proves nothing here. The caller chooses which locks to ask about.
-   * @evidence contracts/common.md#meaningful-documentation The prose states what a contender meets, why both checks are needed and where the order differs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every doubt ends in an ordinary release, and a release that fails is thrown.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what a contender meets, when the directory stays and where the order differs.
    * @evidence contracts/portability.md#os-neutral-implementation The open file is closed before the rename only where the system would refuse it otherwise.
-   * @evidence contracts/performance.md#efficient-algorithms Two collections, one acquisition, one rename and one removal.
+   * @evidence contracts/performance.md#efficient-algorithms One collection, one rename and one removal, without a second acquisition.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Removal is an effect.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Bounds the locks of keys that are never requested again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing of the lock stays for a later collection.
    */
-  public remove(unused: () => boolean = () => true): boolean {
+  public discard(
+    lease: Pick<DirectoryLock.Lease, "generation" | "owns">,
+  ): boolean {
     const { files, platform } = this.system;
-    const removable = (): boolean => unused() && this.collect() === "empty";
+    const { generation } = lease;
+    const aside = `${this.directory}.candidate-${generation}`;
+    let moved = false;
     try {
-      if (!files.existsSync(this.directory) || !removable()) return false;
-      const lease = this.take();
-      if (lease === undefined) return false;
-      const { generation } = lease;
-      const aside = `${this.directory}.candidate-${generation}`;
-      let moved = false;
-      try {
-        if (!removable() || !lease.owns()) return false;
+      if (this.collect() === "empty" && lease.owns()) {
         if (platform === "win32")
           LockHolder.drop(this.directory, generation, files);
         files.renameSync(this.directory, aside);
         moved = true;
-      } finally {
-        if (moved) LockHolder.drop(aside, generation, files);
-        else this.release(lease);
       }
+    } catch {
+      // The system refused the move, and the lock is released instead.
+    }
+    if (!moved) {
+      this.release(lease);
+      return false;
+    }
+    LockHolder.drop(aside, generation, files);
+    try {
       files.rmSync(aside, { force: true, recursive: true });
       return true;
     } catch {

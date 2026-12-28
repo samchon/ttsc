@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
 import { DirectoryLock } from "../../../../../packages/ttsc/src/system/lock/DirectoryLock";
 import type { LockFiles } from "../../../../../packages/ttsc/src/system/lock/LockFiles";
 import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
@@ -31,10 +32,14 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * 6. Follow the file that proves the holder alive. On POSIX it is open until the
  *    directory has moved (samchon/ttsc#2909). Windows would refuse to move an
  *    open file, so it is closed and removed before.
+ * 7. Let a holder give its lock back together with the directory. It takes the
+ *    lock no second time. The directory stays when a former generation is in
+ *    use, when a successor holds the lock, and when the move is refused, and only
+ *    the successor keeps the lock then. A lock that remains held is an error.
  *
  * @evidence contracts/testing.md#behavioral-verification The production removal runs over real directories. The other process acts in the check or the operation that the case names.
  * @evidence contracts/testing.md#independent-expectations The case holds or frees each lock itself, so it knows who needs the directory.
- * @evidence contracts/testing.md#distinguishing-cases Four reasons to stay stand beside two locks that go. Another process acts before the second check, after it and after the move. Each system of step 6 fails with the order of the other one.
+ * @evidence contracts/testing.md#distinguishing-cases Four reasons to stay stand beside two locks that go. Another process acts before the second check, after it and after the move. Each system of step 6 fails with the order of the other one. Step 7 meets every reason to stay from the side of the holder.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary folder and starts no process.
  */
 export function test_directory_lock_goes_only_while_nobody_needs_it(): void {
@@ -183,6 +188,61 @@ export function test_directory_lock_goes_only_while_nobody_needs_it(): void {
           : ["move", "close", "remove"],
       );
     });
+
+  row("a holder that needs it no more", (directory) => {
+    const renames: string[] = [];
+    const lock = lockOf(directory, {
+      renameSync: (from, to) => {
+        renames.push(path.basename(String(from)));
+        fs.renameSync(from, to);
+      },
+    });
+    const lease = acquire(lock);
+    renames.length = 0;
+    assert.equal(lock.discard(lease), true);
+    assert.deepEqual(renames, ["entry.lock"]);
+    assert.deepEqual(siblings(directory), []);
+  });
+  row("a holder whose predecessor may act", (directory, lock) => {
+    const former = acquire(lock);
+    assert.equal(lock.reclaim(former.generation), "retired");
+    assert.equal(lock.discard(acquire(lock)), false);
+    assert.deepEqual(lock.inspect(), { state: "released" });
+    assert.deepEqual(fs.readdirSync(path.join(directory, "retired")), [
+      former.generation,
+    ]);
+  });
+  row("a holder that lost the lock", (directory, lock) => {
+    const former = acquire(lock);
+    assert.equal(lock.reclaim(former.generation), "retired");
+    const successor = acquire(lock);
+    assert.equal(lock.discard(former), false);
+    assert.equal(holder(lock), successor.generation);
+    assert.equal(lock.release(successor), true);
+  });
+  row("a holder whose directory cannot move", (directory) => {
+    const lock = lockOf(directory, {
+      renameSync: (from, to) => {
+        if (from === directory) throw AuthoredLock.refusal("EBUSY");
+        fs.renameSync(from, to);
+      },
+    });
+    assert.equal(lock.discard(acquire(lock)), false);
+    assert.deepEqual(lock.inspect(), { state: "released" });
+    assert.deepEqual(siblings(directory), ["entry.lock"]);
+  });
+  row("a holder whose lock remains held", (directory, lock) => {
+    const lease = acquire(lock);
+    const occupied = path.join(directory, "retired", lease.generation);
+    TestProject.writeFiles(occupied, { note: "of somebody else" });
+    assert.throws(
+      () => lock.discard(lease),
+      /^Error: unit lock remains held: /,
+    );
+    assert.equal(LockRecord.generation(lease.directory), lease.generation);
+    fs.rmSync(occupied, { recursive: true });
+    assert.equal(lock.release(lease), true);
+  });
   failures.throwIfFailed("a lock went or stayed against its use");
 }
 
