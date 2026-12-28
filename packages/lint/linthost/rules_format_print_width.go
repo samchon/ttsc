@@ -69,6 +69,7 @@ func (formatPrintWidth) Visits() []shimast.Kind {
     shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern, shimast.KindImportAttributes,
     shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindReturnStatement,
     shimast.KindThrowStatement, shimast.KindDoStatement, shimast.KindSwitchStatement,
+    shimast.KindWithStatement,
   }
 }
 
@@ -505,21 +506,13 @@ func hasUnbracedControlFlowAncestor(node *shimast.Node) bool {
     if parent.Kind == shimast.KindBlock {
       return false
     }
-    var body *shimast.Node
-    switch parent.Kind {
-    case shimast.KindIfStatement:
+    if parent.Kind == shimast.KindIfStatement {
       if _, supported := printableIfChildren(parent); !supported {
         return true
       }
-    case shimast.KindForStatement, shimast.KindForInStatement,
-      shimast.KindForOfStatement, shimast.KindWhileStatement:
-      body = singleControlFlowBody(parent)
-    case shimast.KindDoStatement:
-      body = parent.AsDoStatement().Statement
-    case shimast.KindWithStatement:
-      body = parent.AsWithStatement().Statement
+      continue
     }
-    if body != nil && body.Kind != shimast.KindBlock {
+    if body, _ := controlledBodies(parent); body != nil && body.Kind != shimast.KindBlock {
       return true
     }
   }

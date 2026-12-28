@@ -64,27 +64,33 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
     before(c.WhenTrue, " ")
     before(c.ColonToken, " ")
     before(c.WhenFalse, " ")
-  case shimast.KindForStatement, shimast.KindForOfStatement, shimast.KindForInStatement, shimast.KindIfStatement, shimast.KindWhileStatement:
+  case shimast.KindForStatement, shimast.KindForOfStatement, shimast.KindForInStatement, shimast.KindIfStatement,
+    shimast.KindWhileStatement, shimast.KindDoStatement, shimast.KindWithStatement:
     start := shimscanner.SkipTrivia(src, node.Pos())
     keyword := "for"
-    body := singleControlFlowBody(node)
     switch node.Kind {
     case shimast.KindIfStatement:
       keyword = "if"
-      body = node.AsIfStatement().ThenStatement
     case shimast.KindWhileStatement:
       keyword = "while"
+    case shimast.KindWithStatement:
+      keyword = "with"
+    case shimast.KindDoStatement:
+      keyword = "" // The body follows it at once.
     case shimast.KindForStatement:
       loop := node.AsForStatement()
       separator(loop.Condition, ';')
       separator(loop.Incrementor, ';')
     }
     end := start + len(keyword)
-    if end < len(src) && src[start:end] == keyword {
+    if keyword != "" && end < len(src) && src[start:end] == keyword {
       gap(end, shimscanner.SkipTrivia(src, end), " ")
     }
-    if body != nil && body.Kind != shimast.KindEmptyStatement {
-      before(body, " ")
+    body, other := controlledBodies(node)
+    for _, statement := range []*shimast.Node{body, other} {
+      if statement != nil && statement.Kind != shimast.KindEmptyStatement {
+        before(statement, " ")
+      }
     }
   case shimast.KindCallExpression, shimast.KindNewExpression:
     var args *shimast.NodeList
@@ -145,7 +151,11 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
   case shimast.KindImportAttributes:
     line.splitAttributes(node)
   case shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindReturnStatement,
-    shimast.KindThrowStatement, shimast.KindDoStatement, shimast.KindSwitchStatement:
+    shimast.KindThrowStatement, shimast.KindSwitchStatement:
+    line.add(layouts.region(node))
+  case shimast.KindDoStatement:
+    body, _ := controlledBodies(node)
+    line.splitBody(body)
     line.add(layouts.region(node))
   case shimast.KindBinaryExpression:
     if node.Parent.Kind == shimast.KindBinaryExpression && assignedValue(node) == nil && assignedValue(node.Parent) != node {
@@ -198,28 +208,23 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
       }
       current = b.Left
     }
-  case shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement:
-    body := singleControlFlowBody(node)
-    if node.Kind == shimast.KindIfStatement {
-      branch := node.AsIfStatement()
-      body = branch.ThenStatement
-      if other := branch.ElseStatement; other != nil && other.Kind != shimast.KindBlock && other.Kind != shimast.KindIfStatement && line.overflows(other.End()) {
-        line.split(other.Pos(), true)
-      }
+  case shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindForStatement, shimast.KindForInStatement,
+    shimast.KindForOfStatement, shimast.KindWithStatement:
+    body, other := controlledBodies(node)
+    if other != nil && other.Kind != shimast.KindIfStatement {
+      line.splitBody(other)
     }
     if body == nil || body.Pos() <= start || body.Pos() > len(src) || src[body.Pos()-1] != ')' {
       return
     }
-    if body.Kind != shimast.KindBlock && body.Kind != shimast.KindEmptyStatement && line.overflows(body.End()) {
-      line.split(body.Pos(), true)
-    }
+    line.splitBody(body)
     if edit := layouts.region(node); edit != nil {
       line.add(edit)
     } else if line.overflows(body.Pos()) {
       switch node.Kind {
-      case shimast.KindForInStatement, shimast.KindForOfStatement:
-        // Prettier keeps this head on one line. The pattern in front of the
-        // keyword and the value behind it break by themselves.
+      case shimast.KindForInStatement, shimast.KindForOfStatement, shimast.KindWithStatement:
+        // Prettier keeps this head on one line. The pattern of a loop and the
+        // value break by themselves.
       case shimast.KindForStatement:
         loop := node.AsForStatement()
         for _, clause := range []*shimast.Node{loop.Initializer, loop.Condition, loop.Incrementor} {

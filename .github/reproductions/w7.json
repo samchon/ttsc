@@ -384,5 +384,18 @@
       "--- FAIL: TestFormatRulesMeasureATabToItsStop/clause_that_fits (",
       "--- FAIL: TestFormatRulesMeasureATabToItsStop/type_parameter_that_fits ("
     ]
+  },
+  {
+    "issue": 3999,
+    "tests": [
+      "packages/lint/linthost/format_rules_lay_out_every_controlled_body_test.go"
+    ],
+    "failures": [
+      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/block_below_do (",
+      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/block_below_with (",
+      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/blanks_behind_else (",
+      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_do (",
+      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_with ("
+    ]
   }
 ]

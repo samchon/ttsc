@@ -352,6 +352,7 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       name:    "call under do and with without braces",
       options: `{"printWidth":36}`,
       src:     "do run(alphaValue, bravoValue, charlie); while (x);\nwith (scope) run(alphaValue, bravoValue, charlie);\n",
+      want:    "do\n  run(alphaValue, bravoValue, charlie); while (x);\nwith (scope)\n  run(alphaValue, bravoValue, charlie);\n",
     },
     {
       name:    "signature inside a parameter",

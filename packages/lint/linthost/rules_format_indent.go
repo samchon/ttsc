@@ -371,7 +371,8 @@ func typeLiteralIndentCeded(file *shimast.SourceFile, owner *shimast.Node, owner
 }
 
 // cededUnderBracelessBody reports whether `node` sits inside the braceless
-// body of a control-flow statement (`for (...) stmt;`, `if (c) stmt;`).
+// body of a control-flow statement (`for (...) stmt;`, `if (c) stmt;`). The
+// `if` of an `else if` chain is no such body.
 // Prettier indents a braceless body one level past the header line, layout
 // the block-depth model has no frame for, so it would de-indent the body and
 // any block nested inside it (a `for (...) try { … }` loses a level on the
@@ -395,47 +396,11 @@ func cededUnderBracelessBody(node *shimast.Node) bool {
       shimast.KindGetAccessor,
       shimast.KindSetAccessor:
       return false
-    case shimast.KindIfStatement,
-      shimast.KindForStatement,
-      shimast.KindForInStatement,
-      shimast.KindForOfStatement,
-      shimast.KindWhileStatement:
-      if bracelessControlBody(p, n) {
-        return true
-      }
     }
-  }
-  return false
-}
-
-// bracelessControlBody reports whether `child` is the controlled body of
-// control-flow `parent` and is not itself a Block, the `then`/`else` branch
-// of an `if` (an `else if` chain's nested `if` is excluded) or the loop body
-// of an iteration statement.
-func bracelessControlBody(parent, child *shimast.Node) bool {
-  switch parent.Kind {
-  case shimast.KindIfStatement:
-    ifs := parent.AsIfStatement()
-    if ifs.ThenStatement == child && child.Kind != shimast.KindBlock {
-      return true
+    if n.Kind == shimast.KindBlock {
+      continue
     }
-    if ifs.ElseStatement == child && child.Kind != shimast.KindBlock &&
-      child.Kind != shimast.KindIfStatement {
-      return true
-    }
-  case shimast.KindWhileStatement:
-    if parent.AsWhileStatement().Statement == child &&
-      child.Kind != shimast.KindBlock {
-      return true
-    }
-  case shimast.KindForStatement:
-    if parent.AsForStatement().Statement == child &&
-      child.Kind != shimast.KindBlock {
-      return true
-    }
-  case shimast.KindForInStatement, shimast.KindForOfStatement:
-    if parent.AsForInOrOfStatement().Statement == child &&
-      child.Kind != shimast.KindBlock {
+    if body, other := controlledBodies(p); n == body || n == other && n.Kind != shimast.KindIfStatement {
       return true
     }
   }

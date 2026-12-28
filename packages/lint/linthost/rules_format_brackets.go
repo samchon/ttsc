@@ -203,6 +203,14 @@ func (s *lineSplitter) split(pos int, indent bool) {
   s.insert(pos, end, indent)
 }
 
+// splitBody moves a body without braces below its head when it does not fit
+// behind it. An empty statement stays beside its keyword.
+func (s *lineSplitter) splitBody(body *shimast.Node) {
+  if body.Kind != shimast.KindBlock && body.Kind != shimast.KindEmptyStatement && s.overflows(body.End()) {
+    s.split(body.Pos(), true)
+  }
+}
+
 // splitMember breaks the line in front of a list member or a closing bracket. A
 // block comment moves with the member behind it, and a line comment stays.
 func (s *lineSplitter) splitMember(pos int, indent bool) {

@@ -42,6 +42,7 @@ func (formatWhitespace) Visits() []shimast.Kind {
     shimast.KindConstructSignature, shimast.KindConditionalExpression,
     shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindForOfStatement,
     shimast.KindForInStatement, shimast.KindCallExpression, shimast.KindNewExpression,
+    shimast.KindDoStatement, shimast.KindWithStatement,
   }
 }
 

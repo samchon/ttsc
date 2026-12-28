@@ -27,7 +27,7 @@ func printControlFlowStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool
     shimast.KindForOfStatement,
     shimast.KindForInStatement,
     shimast.KindWhileStatement:
-    body := singleControlFlowBody(node)
+    body, _ := controlledBodies(node)
     if body.Kind != shimast.KindBlock {
       return verbatimNode(ctx, node)
     }
@@ -45,23 +45,26 @@ func printControlFlowStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool
   }
 }
 
-// singleControlFlowBody returns the one statement a loop controls.
-func singleControlFlowBody(node *shimast.Node) *shimast.Node {
+// controlledBodies returns the statement that node controls, and the one behind
+// its `else`. Either is nil when node has none. A label is left out, because
+// Prettier neither moves nor indents what stands behind it.
+func controlledBodies(node *shimast.Node) (body, other *shimast.Node) {
   switch node.Kind {
+  case shimast.KindIfStatement:
+    branch := node.AsIfStatement()
+    return branch.ThenStatement, branch.ElseStatement
   case shimast.KindForStatement:
-    if stmt := node.AsForStatement(); stmt != nil {
-      return stmt.Statement
-    }
+    return node.AsForStatement().Statement, nil
   case shimast.KindForOfStatement, shimast.KindForInStatement:
-    if stmt := node.AsForInOrOfStatement(); stmt != nil {
-      return stmt.Statement
-    }
+    return node.AsForInOrOfStatement().Statement, nil
   case shimast.KindWhileStatement:
-    if stmt := node.AsWhileStatement(); stmt != nil {
-      return stmt.Statement
-    }
+    return node.AsWhileStatement().Statement, nil
+  case shimast.KindDoStatement:
+    return node.AsDoStatement().Statement, nil
+  case shimast.KindWithStatement:
+    return node.AsWithStatement().Statement, nil
   }
-  return nil
+  return nil, nil
 }
 
 // printableIfChildren returns the branches an if-printer may lay out. Every

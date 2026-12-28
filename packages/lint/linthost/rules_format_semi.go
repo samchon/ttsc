@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "cmp"
   "slices"
   "strings"
 
@@ -289,22 +290,19 @@ func leadingParenthesis(src string, node *shimast.Node, start int, semi bool) st
 }
 
 // lacksSemicolon reports whether statement ends in one that `format/semi` has yet
-// to terminate, itself or the body it controls.
+// to terminate, itself or the body it controls. A `do` ends behind its body, in
+// the condition.
 func lacksSemicolon(src string, statement *shimast.Node) bool {
   for body := statement; body != nil; {
     statement = body
     switch statement.Kind {
-    case shimast.KindIfStatement:
-      branch := statement.AsIfStatement()
-      if body = branch.ElseStatement; body == nil {
-        body = branch.ThenStatement
-      }
     case shimast.KindLabeledStatement:
       body = statement.AsLabeledStatement().Statement
-    case shimast.KindWithStatement:
-      body = statement.AsWithStatement().Statement
+    case shimast.KindDoStatement:
+      body = nil
     default:
-      body = singleControlFlowBody(statement)
+      then, other := controlledBodies(statement)
+      body = cmp.Or(other, then)
     }
   }
   return src[statement.End()-1] != ';' && statement.Body() == nil &&
