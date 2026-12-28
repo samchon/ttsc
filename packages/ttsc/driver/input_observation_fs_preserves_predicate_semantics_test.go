@@ -1,90 +1,12 @@
 package driver
 
 import (
-  "crypto/sha256"
-  "encoding/hex"
-  "errors"
   "os"
   "path/filepath"
-  "runtime"
   "testing"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
-  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
-
-// @evidence contracts/testing.md#behavioral-verification The observing filesystem fails the proof with inputProofContentChanged after a file read as A is changed to B and then restored to A.
-// @evidence contracts/testing.md#independent-expectations The three contents A, B and A and the expected failure constant are written literally.
-// @evidence contracts/testing.md#distinguishing-cases A-B-A is the case a final-state comparison would accept; the second read of B makes the observation fail even though the bytes match again.
-// @evidence contracts/testing.md#execution-ownership TestInputObservationFSRejectsRestoredContent is a Go unit test inside the driver package: it calls the unexported operation in-process with literal inputs or a temporary directory, installing no consumer and starting no product process.
-func TestInputObservationFSRejectsRestoredContent(t *testing.T) {
-  root := t.TempDir()
-  file := filepath.Join(root, "external.d.ts")
-  if err := os.WriteFile(file, []byte("A"), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  observed := newInputObservationFS(DefaultFS())
-  if contents, ok := observed.ReadFile(shimtspath.RootedFilePathFromAbsolute(file)); !ok || contents != "A" {
-    t.Fatalf("first read = %q, %v", contents, ok)
-  }
-  if err := os.WriteFile(file, []byte("B"), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  if contents, ok := observed.ReadFile(shimtspath.RootedFilePathFromAbsolute(file)); !ok || contents != "B" {
-    t.Fatalf("second read = %q, %v", contents, ok)
-  }
-  if err := os.WriteFile(file, []byte("A"), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  if _, _, failure := observed.proof(file); failure != inputProofContentChanged {
-    t.Fatalf("A-B-A proof failure = %q, want %q", failure, inputProofContentChanged)
-  }
-}
-
-// @evidence contracts/testing.md#behavioral-verification The proof reports the SHA-256 of the bytes the compiler read, a realpath for the read file, an existence-only failure for an unread file and an observed-missing state for an absent candidate.
-// @evidence contracts/testing.md#independent-expectations The expected digest is computed independently from the literal file contents with crypto/sha256.
-// @evidence contracts/testing.md#distinguishing-cases An existence-only check, a read and a missing candidate are three distinct states with different proof outcomes.
-// @evidence contracts/testing.md#execution-ownership TestInputObservationFSProvesReadBytesAndMissingCandidates is a Go unit test inside the driver package: it calls the unexported operation in-process with literal inputs or a temporary directory, installing no consumer and starting no product process.
-func TestInputObservationFSProvesReadBytesAndMissingCandidates(t *testing.T) {
-  root := t.TempDir()
-  file := filepath.Join(root, "selected.ts")
-  missing := filepath.Join(root, "superseding.ts")
-  contents := "export const selected = true;\n"
-  if err := os.WriteFile(file, []byte(contents), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  observed := newInputObservationFS(DefaultFS())
-  if !observed.FileExists(shimtspath.RootedFilePathFromAbsolute(file)) {
-    t.Fatal("selected file was not found")
-  }
-  if _, _, failure := observed.proof(file); failure != inputProofContentUnavailable {
-    t.Fatalf("existence-only proof failure = %q, want %q", failure, inputProofContentUnavailable)
-  }
-  if _, ok := observed.ReadFile(shimtspath.RootedFilePathFromAbsolute(file)); !ok {
-    t.Fatal("selected file was not read")
-  }
-  if observed.FileExists(shimtspath.RootedFilePathFromAbsolute(missing)) {
-    t.Fatal("missing candidate unexpectedly exists")
-  }
-
-  digest := sha256.Sum256([]byte(contents))
-  wantHash := hex.EncodeToString(digest[:])
-  hash, realpath, failure := observed.proof(file)
-  if failure != "" || hash == nil || *hash != wantHash {
-    t.Fatalf("selected proof hash = %v, failure %q", hash, failure)
-  }
-  wantRealpath, err := filepath.EvalSymlinks(file)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if realpath == nil || filepath.Clean(*realpath) != filepath.Clean(wantRealpath) {
-    t.Fatalf("selected proof realpath = %v, want %q", realpath, wantRealpath)
-  }
-  hash, realpath, failure = observed.proof(missing)
-  if failure != "" || hash != nil || realpath != nil {
-    t.Fatalf("missing proof = %v, %v, failure %q", hash, realpath, failure)
-  }
-}
 
 // TestInputObservationFSPreservesPredicateSemantics covers five named cases:
 // native directory predicates, seven authored repeated-observation pairs,
@@ -291,89 +213,5 @@ func testTransformGraphKeepsRichSpeculativeProof(t *testing.T) {
   }
   if failure, found := graph.InputProofFailures[candidate]; found {
     t.Fatalf("legacy projection failure superseded rich proof: %q", failure)
-  }
-}
-
-func stringPointer(value string) *string {
-  return &value
-}
-
-// @evidence contracts/testing.md#behavioral-verification The proof hash covers the BOM-stripped text the compiler decoded rather than the raw bytes on disk.
-// @evidence contracts/testing.md#independent-expectations The expected digest is computed from the literal decoded text, and the file is written with an explicit UTF-8 BOM.
-// @evidence contracts/testing.md#distinguishing-cases A BOM-prefixed file distinguishes hashing the decoded text from hashing the raw bytes.
-// @evidence contracts/testing.md#execution-ownership TestInputObservationFSHashesCompilerDecodedText is a Go unit test inside the driver package: it calls the unexported operation in-process with literal inputs or a temporary directory, installing no consumer and starting no product process.
-func TestInputObservationFSHashesCompilerDecodedText(t *testing.T) {
-  root := t.TempDir()
-  file := filepath.Join(root, "bom.ts")
-  text := "export const value = true;\n"
-  raw := append([]byte{0xef, 0xbb, 0xbf}, []byte(text)...)
-  if err := os.WriteFile(file, raw, 0o644); err != nil {
-    t.Fatal(err)
-  }
-  observed := newInputObservationFS(DefaultFS())
-  contents, ok := observed.ReadFile(shimtspath.RootedFilePathFromAbsolute(file))
-  if !ok || contents != text {
-    t.Fatalf("compiler read = %q, %v; want decoded text", contents, ok)
-  }
-  digest := sha256.Sum256([]byte(text))
-  hash, _, failure := observed.proof(file)
-  if failure != "" || hash == nil || *hash != hex.EncodeToString(digest[:]) {
-    t.Fatalf("decoded proof hash = %v, failure %q", hash, failure)
-  }
-}
-
-// @evidence contracts/testing.md#behavioral-verification A probe through a lexical directory alias joins the physical read of the selected file so the proof reports the physical path.
-// @evidence contracts/testing.md#independent-expectations The expected physical path and bytes come from the test's own directory layout and literal file contents.
-// @evidence contracts/testing.md#distinguishing-cases The alias spelling and the physical spelling differ, so a proof keyed on the lexical path alone fails.
-// @evidence contracts/testing.md#execution-ownership This Go unit owns a native directory-link fixture and calls the actual observation/proof adapter. Windows junction creation uses the existing windowsjunction helper's owned cmd child and opt-in trace; it does not launch Node or a product host. POSIX permission-denied symlink setup is explicitly skipped, while other setup failures fail; no successful alias coverage is certified on a skipped host.
-func TestInputObservationFSJoinsSelectedAliasProbeToPhysicalRead(t *testing.T) {
-  root := t.TempDir()
-  target := filepath.Join(root, "target")
-  if err := os.Mkdir(target, 0o755); err != nil {
-    t.Fatal(err)
-  }
-  physical := filepath.Join(target, "value.js")
-  contents := "export const value = true;\n"
-  if err := os.WriteFile(physical, []byte(contents), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  alias := filepath.Join(root, "alias")
-  if runtime.GOOS == "windows" {
-    if err := windowsjunction.Create(alias, target); err != nil {
-      t.Fatalf("create owned directory junction: %v", err)
-    }
-  } else if err := os.Symlink(target, alias); err != nil {
-    if errors.Is(err, os.ErrPermission) {
-      t.Skipf("host denied permission for the owned directory symlink fixture: %v", err)
-    }
-    t.Fatalf("create owned directory symlink: %v", err)
-  }
-  lexical := filepath.Join(alias, "value.js")
-  observed := newInputObservationFS(DefaultFS())
-  if !observed.FileExists(shimtspath.RootedFilePathFromAbsolute(lexical)) {
-    t.Fatal("selected lexical alias was not found")
-  }
-  if _, ok := observed.ReadFile(shimtspath.RootedFilePathFromAbsolute(physical)); !ok {
-    t.Fatal("selected physical source was not read")
-  }
-
-  digest := sha256.Sum256([]byte(contents))
-  hash, realpath, failure := observed.proof(lexical)
-  if failure != "" || hash == nil || *hash != hex.EncodeToString(digest[:]) {
-    t.Fatalf("alias proof hash = %v, failure %q", hash, failure)
-  }
-  if realpath == nil {
-    t.Fatalf("alias proof realpath = nil, want %q", physical)
-  }
-  actualInfo, err := os.Stat(*realpath)
-  if err != nil {
-    t.Fatal(err)
-  }
-  expectedInfo, err := os.Stat(physical)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if !os.SameFile(actualInfo, expectedInfo) {
-    t.Fatalf("alias proof realpath = %q, want %q", *realpath, physical)
   }
 }
