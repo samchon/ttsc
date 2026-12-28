@@ -104,6 +104,15 @@ export async function createProjectMutationTracker(
   covered: ReadonlySet<string>,
   filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,
   policy: ITtscProjectMembershipPolicy = PERMISSIVE_PROJECT_MEMBERSHIP_POLICY,
+  /**
+   * Registers the watches with the isolated broker, on a system whose own
+   * watches run there (`usesWatchBroker`).
+   */
+  register:
+    | typeof registerBrokeredMutationTracker
+    | undefined = usesWatchBroker(filesystem)
+    ? registerBrokeredMutationTracker
+    : undefined,
 ): Promise<TtscProjectMutationTracker> {
   const paths =
     (filesystem.platform ?? process.platform) === "win32"
@@ -302,8 +311,8 @@ export async function createProjectMutationTracker(
       !knownDirectories.has(changed) && tracker.covered?.has(changed) !== true
     );
   };
-  if (usesWatchBroker(filesystem)) {
-    await registerBrokeredMutationTracker(
+  if (register !== undefined) {
+    await register(
       tracker,
       [{ directory: root, recursive: true }],
       false,

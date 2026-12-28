@@ -125,6 +125,15 @@ export async function createHostInputMutationTracker(
    * An event's re-check always observes afresh.
    */
   caseSensitive?: TtscTransformFilesystemOperations["caseSensitive"],
+  /**
+   * Registers the watches with the isolated broker, on a system whose own
+   * watches run there (`usesWatchBroker`).
+   */
+  register:
+    | typeof registerBrokeredMutationTracker
+    | undefined = usesWatchBroker(filesystem)
+    ? registerBrokeredMutationTracker
+    : undefined,
 ): Promise<TtscProjectMutationTracker> {
   const paths =
     (filesystem.platform ?? process.platform) === "win32"
@@ -554,8 +563,8 @@ export async function createHostInputMutationTracker(
     tracker.unverified = true;
     return undefined;
   };
-  if (usesWatchBroker(filesystem)) {
-    await registerBrokeredMutationTracker(
+  if (register !== undefined) {
+    await register(
       tracker,
       locations.map((location) => ({
         directory: location.directory,
