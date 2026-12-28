@@ -11,12 +11,14 @@ import { withRuntimeDirectoryLock } from "../../../../../packages/ttsc/src/launc
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies the system runtime cache refuses links and projects before it writes.
+ * Verifies the system runtime cache refuses links and projects before it
+ * writes.
  *
  * Every user may write to the system temporary directory, and the names of a
  * cache there follow from the path of its project. A link can therefore wait
  * where the cache or its lock would go, and a run that followed it would write
- * into a foreign directory. A cache inside a project would become a part of it.
+ * into a foreign directory. A cache inside a project would become a part of
+ * it.
  *
  * 1. Select a missing cache under existing private temp without creating it.
  * 2. Redirect each cache and lock component to a visible source directory. Each
