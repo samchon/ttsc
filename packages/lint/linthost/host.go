@@ -223,7 +223,10 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if base == nil {
     base = osvfs.FS()
   }
-  cwdDir := shimtspath.RootedDirectoryPathFromAbsolute(cwd)
+  cwdDir, ok := rootedDirectory(cwd)
+  if !ok {
+    return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
+  }
   // A one-shot check never updates its Program.
   disk := base
   var recorder *shimcompiler.MissedLookupRecorder
@@ -236,7 +239,10 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if err != nil {
     return nil, nil, err
   }
-  configFile := shimtspath.RootedFilePathFromAbsolute(resolved)
+  configFile, ok := shimtspath.TryRootedFilePathFromAbsolute(resolved)
+  if !ok {
+    return nil, nil, fmt.Errorf("loadProgram: tsconfig path is not absolute: %s", resolved)
+  }
 
   var observer *inputObservationFS
   var reader *projectInputReader
@@ -419,7 +425,10 @@ func parseSemanticConfig(wrapper *tsoptions.ParsedCommandLine, semanticConfigPat
   if !filepath.IsAbs(configured) {
     return nil, nil, fmt.Errorf("linthost: semantic config path must be absolute: %s", configured)
   }
-  semanticConfig := shimtspath.RootedFilePathFromAbsolute(configured)
+  semanticConfig, ok := shimtspath.TryRootedFilePathFromAbsolute(configured)
+  if !ok {
+    return nil, nil, fmt.Errorf("linthost: semantic config path cannot be rooted: %s", configured)
+  }
   wrapperConfig := wrapper.CompilerOptions().ConfigFilePath
   if shimtspath.CompareFilePaths(vfs.CaseSensitivityOf(fs), wrapperConfig, semanticConfig) == 0 {
     return wrapper, nil, nil
@@ -964,11 +973,14 @@ func (b *sourceBatch) capture(file *shimast.SourceFile) batchReading {
 
 // decidesResolution reports whether the Program resolved modules or took its
 // options from the content of the file at path, including package manifests,
-// referenced configs, their bases and nested response files. The path is
-// absolute, as the hosts resolve every one they are told of. Any source
-// name can link to one of those files (#3450).
+// referenced configs, their bases and nested response files. Any source
+// name can link to one of those files (#3450). For a path the compiler cannot
+// root, only its file name can tell a package manifest.
 func (p *program) decidesResolution(path string) bool {
-  name := shimtspath.RootedFilePathFromAbsolute(path)
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
+  if !ok {
+    return strings.EqualFold(filepath.Base(path), "package.json")
+  }
   return p.manifestAliases.IsResolutionInput(p.tsProgram, p.parsed, p.sourceDisk(), name)
 }
 
@@ -1228,6 +1240,15 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
   // re-evaluates its rules over the updated ASTs.
   p.projectCycle = nil
   return reused
+}
+
+// rootedDirectory gives an absolute native directory the compiler's rooted
+// identity, and false where the compiler finds no root. filepath.IsAbs accepts
+// any character as a Windows drive, such as `1:\x`, and the compiler only a
+// letter.
+func rootedDirectory(absolute string) (shimtspath.RootedDirectoryPath, bool) {
+  path, ok := shimtspath.TryRootedPathFromAbsolute(absolute)
+  return shimtspath.RootedDirectoryPathFromPath(path), ok
 }
 
 // userSourceFiles returns the source files the lint engine reads for one cycle:

@@ -4,6 +4,7 @@ import (
   "crypto/sha256"
   "encoding/binary"
   "encoding/hex"
+  "fmt"
   "path/filepath"
   "strconv"
 
@@ -70,7 +71,10 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
       directory = filepath.Join(cwd, directory)
     }
   }
-  rooted := shimtspath.RootedDirectoryPathFromAbsolute(directory)
+  rooted, ok := rootedDirectory(directory)
+  if !ok {
+    return nil, fmt.Errorf("loadProgram: tsgo args cwd is not absolute: %s", directory)
+  }
   observer := &argumentObservationFS{inputObservationFS: newInputObservationFS(fs), seen: map[string]struct{}{}}
   if len(args) != 0 {
     observer.record(string(rooted))

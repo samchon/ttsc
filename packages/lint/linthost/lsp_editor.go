@@ -590,9 +590,13 @@ func (fs editorDocumentFS) ReadFile(path shimtspath.RootedFilePath) (string, boo
 }
 
 // changedEditorDocument checks only this changed name. A presence probe in
-// one phase cannot stand for a content read in the other.
+// one phase cannot stand for a content read in the other. The compiler asked for
+// no name that it cannot root.
 func (p *program) changedEditorDocument(path string) bool {
-  name := shimtspath.RootedFilePathFromAbsolute(path)
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
+  if !ok {
+    return false
+  }
   key := p.editorConfig.key(path)
   for _, queries := range []*editorDocuments{p.editorConfig, p.editorModules} {
     before, known := queries.files.Load(key)

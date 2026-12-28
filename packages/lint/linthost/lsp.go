@@ -1181,8 +1181,12 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
 func lspFormatText(opts *lspCommandOptions, target string, content string, engine *Engine) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
   // The parser takes a rooted file name: the normalized, forward-slash form of
-  // `target`. filePathFromURI made it absolute, so it always has one.
-  name, _ := shimtspath.TryRootedFilePathFromAbsolute(target)
+  // `target`, which filePathFromURI made absolute.
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(target)
+  if !ok {
+    fmt.Fprintf(stderr, "@ttsc/lint: LSP format target is not a rooted path: %s\n", target)
+    return nil, 2
+  }
   formatter := fileFormatter{engine: engine, currentDirectory: opts.cwd, cycle: &cycleMemo{}}
   if opts.resident.editor != nil {
     formatter.settled = opts.resident.editor.settledFormats
