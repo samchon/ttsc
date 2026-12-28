@@ -145,6 +145,12 @@ export function test_runtimebuildinputs_store_only_native_graph_questions(): voi
     const empty = { inputHashes: {}, inputRealpaths: {} };
     assert.equal(accepts({ ...empty, inputObservations: {} }), true);
     assert.equal(accepts({ ...empty, inputObservations: undefined }), false);
+    // An input that the graph names without an observation proves nothing.
+    for (const stated of [
+      { inputHashes: { "ghost.ts": null }, inputRealpaths: {} },
+      { inputHashes: {}, inputRealpaths: { "ghost.ts": null } },
+    ] as Partial<typeof graph>[])
+      assert.equal(accepts(stated), false, JSON.stringify(stated));
     assert.equal(accepts({ inputProofFailures: { bad: "changed" } }), false);
     assert.equal(
       accepts({

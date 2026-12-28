@@ -126,6 +126,12 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
       host("transform", { emitObservations: true }),
     ],
     ["no store", false, { runtimeCacheDir: undefined }],
+    [
+      "a store below a file",
+      false,
+      { runtimeCacheDir: at("descriptor.json/runtime-builds") },
+      { identities: undefined },
+    ],
     ["public outputs", false, { isolateOutputsTo: undefined }],
     ["a check only", false, { emit: false }],
     ["an unstated emit", false, { emit: undefined }],
@@ -277,6 +283,29 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
         undefined,
       named,
       `a descriptor load: ${value}`,
+    );
+
+  // A host runs in Node. An untrusted option keeps the answer of an earlier
+  // probe out, so each name asks the Node it is given.
+  const inNode = create(
+    { env: { NODE_OPTIONS: "--import ./preload.mjs" } },
+    host("check", { checkObservations: true }),
+  )!;
+  for (const registerHooks of [true, false])
+    assert.equal(
+      answerCommands(
+        ({ binary }) => assert.fail(`an unexpected command: ${binary}`),
+        inNode.identity,
+        () => ({
+          stdout: JSON.stringify({
+            bun: false,
+            executable: at("arguments.txt"),
+            registerHooks,
+          }),
+        }),
+      ) !== undefined,
+      registerHooks,
+      `a Node that takes hooks: ${registerHooks}`,
     );
 
   // No Go command is answered here, so the state of a source is not proven.
@@ -471,6 +500,11 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
   const replayed = (result: TtscBuildResult): string | undefined =>
     checked.replay(result, at("private/first"));
   assert.equal(replayed(passed), "", "a result without observations");
+  assert.deepEqual(
+    checked.replaySteps!(passed, at("private/first")).next(),
+    { done: true, value: "" },
+    "nor does it have a step",
+  );
   const proven = create()!.recordParked(passed, state);
   assert.equal(proven.compilerObservations?.[source]?.readFile?.ok, true);
   assert.equal(replayed(proven), undefined, "nothing moved");
@@ -532,6 +566,10 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
     answerCommands(() => reply, clocked.beforeBuild);
     assert.equal(clocked.record(passed), passed, "no answer, no observations");
   }
+  answerCommands(() => {
+    throw new Error("the command could not be set up");
+  }, clocked.beforeBuild);
+  assert.equal(clocked.record(passed), passed, "nor after a failed setup");
   fs.writeFileSync(source, "export const value = 2;\n");
   assert.equal(replayed(asked), source, "the source moved");
 
