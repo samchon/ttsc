@@ -49,8 +49,8 @@ export interface ITtscLintJsdocRules {
   /**
    * Reject JSDoc type braces in TypeScript sources, since the surrounding
    * TypeScript already carries the type. `@throws` may keep its type, which no
-   * signature carries. A JavaScript file is left out, because its braces are the
-   * only place of a type.
+   * signature carries. A JavaScript file is left out, because its braces are
+   * the only place of a type.
    *
    * @reference https://github.com/gajus/eslint-plugin-jsdoc/blob/main/docs/rules/no-types.md
    */
@@ -77,8 +77,9 @@ export interface ITtscLintJsdocRules {
   /**
    * Require JSDoc blocks to include a leading block-level description — every
    * documented identifier should explain itself. `@description` counts as one,
-   * and a block with `@inheritDoc` needs none. Neither does one that only speaks
-   * to the compiler, by `@type`, `@satisfies`, `@import` or a JSX pragma.
+   * and a block with `@inheritDoc` needs none. Neither does one that only
+   * speaks to the compiler, by `@type`, `@satisfies`, `@import` or a JSX
+   * pragma.
    *
    * @reference https://github.com/gajus/eslint-plugin-jsdoc/blob/main/docs/rules/require-description.md
    */
