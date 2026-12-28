@@ -27,6 +27,7 @@ import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.t
 import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
 import { TtscBenchmarkGraphStep } from "./TtscBenchmarkGraphStep.ts";
 import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
+import { TtscBenchmarkGraphToolIndex } from "./TtscBenchmarkGraphToolIndex.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkGraphWebsiteReport } from "./TtscBenchmarkGraphWebsiteReport.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
@@ -47,14 +48,6 @@ import type { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenc
  */
 export namespace TtscBenchmarkGraphRunner {
   const { median } = TtscBenchmarkNumber;
-  const { ignore, removeInside } = TtscBenchmarkGraphFixture;
-  const {
-    SERENA_ANSWERS,
-    codebaseMemory,
-    codebaseMemoryBinary,
-    codegraph,
-    serena,
-  } = TtscBenchmarkGraphToolCommand;
 
   /**
    * Parses the current process arguments and executes one graph benchmark
@@ -126,7 +119,7 @@ export namespace TtscBenchmarkGraphRunner {
     interface IRunAgentCellOptions {
       arm: BenchmarkArm;
       branch: string;
-      codebaseMemoryCacheDir: string | null;
+      codebaseMemoryCacheDir: string | undefined;
       codexModel: string;
       model: string;
       outDir: string;
@@ -136,7 +129,7 @@ export namespace TtscBenchmarkGraphRunner {
       runs: string;
       spec: ITtscBenchmarkGraphProject;
       tool: BenchmarkTool;
-      toolSetupMs: number | null;
+      toolSetupMs: number | undefined;
     }
 
     interface IRunAgentCellResult {
@@ -249,6 +242,7 @@ export namespace TtscBenchmarkGraphRunner {
           directory: TtscBenchmarkGraph.projectDir(workDir, project),
           logDirectory: outDir,
           install: !parsed.flags.has("--no-install"),
+          spare: TtscBenchmarkGraphToolIndex.spared(tools, parsed.flags),
           step,
         });
       }
@@ -258,6 +252,14 @@ export namespace TtscBenchmarkGraphRunner {
       process.stdout.write(`Graph benchmark setup complete in ${workDir}\n`);
       process.exit(0);
     }
+
+    // Every index that shall be reused must exist before the first paid run.
+    for (const project of selected)
+      for (const tool of tools) {
+        const request = indexRequest(project, tool);
+        if (request !== undefined)
+          TtscBenchmarkGraphToolIndex.reusable(request, parsed.flags);
+      }
 
     const report: IGraphReport = {
       date: new Date().toISOString(),
@@ -283,21 +285,12 @@ export namespace TtscBenchmarkGraphRunner {
         );
 
       for (const tool of tools) {
-        let toolSetupMs = null;
-        let codebaseMemoryCacheDir = null;
+        const request = indexRequest(project, tool);
+        const index =
+          request === undefined
+            ? undefined
+            : TtscBenchmarkGraphToolIndex.open(request, parsed.flags);
         try {
-          if (arm !== "baseline") {
-            if (tool === TOOL_CODEGRAPH) {
-              toolSetupMs = ensureCodegraphIndex(project, repoDir);
-            } else if (tool === TOOL_CODEBASE_MEMORY) {
-              const setup = ensureCodebaseMemoryIndex(project, repoDir);
-              toolSetupMs = setup?.ms ?? null;
-              codebaseMemoryCacheDir = setup?.cacheDir ?? null;
-            } else if (tool === TOOL_SERENA) {
-              toolSetupMs = ensureSerenaIndex(project, repoDir);
-            }
-          }
-
           for (const promptFamily of promptFamilies) {
             for (const model of models) {
               const { cell, websiteCell } = runAgentCell({
@@ -305,8 +298,8 @@ export namespace TtscBenchmarkGraphRunner {
                 spec,
                 repoDir,
                 tool,
-                toolSetupMs,
-                codebaseMemoryCacheDir,
+                toolSetupMs: index?.setupMs,
+                codebaseMemoryCacheDir: index?.cacheDirectory,
                 model,
                 branch: branchLabel,
                 promptFamily,
@@ -329,10 +322,7 @@ export namespace TtscBenchmarkGraphRunner {
             }
           }
         } finally {
-          if (tool === TOOL_CODEGRAPH) cleanupCodegraphIndex(repoDir);
-          if (tool === TOOL_CODEBASE_MEMORY)
-            cleanupCodebaseMemoryIndex(repoDir, codebaseMemoryCacheDir);
-          if (tool === TOOL_SERENA) cleanupSerenaProject(repoDir);
+          index?.close();
         }
       }
     }
@@ -444,7 +434,9 @@ export namespace TtscBenchmarkGraphRunner {
       if (tool === TOOL_CODEGRAPH) args.push("--cg=1");
       if (tool === TOOL_CODEBASE_MEMORY) {
         args.push("--cbm=1");
-        args.push(`--cbm-binary=${codebaseMemoryBinary(parsed.values)}`);
+        args.push(
+          `--cbm-binary=${TtscBenchmarkGraphToolCommand.codebaseMemoryBinary(parsed.values)}`,
+        );
         if (codebaseMemoryCacheDir)
           args.push(`--cbm-cache-dir=${codebaseMemoryCacheDir}`);
       }
@@ -479,7 +471,7 @@ export namespace TtscBenchmarkGraphRunner {
       const websiteCell = TtscBenchmarkGraphWebsiteCell.of(data, {
         harness,
         tool,
-        ...(toolSetupMs !== null ? { toolSetupMs } : {}),
+        ...(toolSetupMs !== undefined ? { toolSetupMs } : {}),
         repo: project,
         fixtureBranch: branch,
         promptFamily,
@@ -490,7 +482,7 @@ export namespace TtscBenchmarkGraphRunner {
           project,
           branch,
           tool,
-          ...(toolSetupMs !== null ? { toolSetupMs } : {}),
+          ...(toolSetupMs !== undefined ? { toolSetupMs } : {}),
           harness,
           model: websiteCell.model,
           ...(websiteCell.modelVersion !== undefined
@@ -529,129 +521,21 @@ export namespace TtscBenchmarkGraphRunner {
       TtscBenchmarkGraphWebsiteReport.write(websiteJson, out);
     }
 
-    function ensureCodegraphIndex(
+    /** Describes the index that a tool needs for the arms of this run, if any. */
+    function indexRequest(
       project: string,
-      repoDir: string,
-    ): number | null {
-      if (parsed.flags.has("--no-codegraph-index")) return null;
-      ignore(repoDir, ".codegraph/");
-      cleanupCodegraphIndex(repoDir);
-      return step.time(...codegraph(["init", repoDir]), {
-        label: `codegraph index ${project}`,
-        logBase: path.join(outDir, `codegraph-index-${project}`),
-      });
-    }
-
-    function cleanupCodegraphIndex(repoDir: string): void {
-      if (parsed.flags.has("--keep-codegraph-index")) return;
-      removeInside(repoDir, ".codegraph");
-    }
-
-    function ensureCodebaseMemoryIndex(
-      project: string,
-      repoDir: string,
-    ): { cacheDir: string; ms: number | null } {
-      if (parsed.flags.has("--no-codebase-memory-index")) {
-        return {
-          ms: null,
-          cacheDir: codebaseMemoryCacheDir(project),
-        };
-      }
-      ignore(repoDir, ".codebase-memory/");
-      const cacheDir = codebaseMemoryCacheDir(project);
-      cleanupCodebaseMemoryIndex(repoDir, cacheDir);
-      fs.mkdirSync(cacheDir, { recursive: true });
-      const ms = step.time(
-        ...codebaseMemory(parsed.values, [
-          "cli",
-          "index_repository",
-          JSON.stringify({
-            repo_path: repoDir,
-            // codebase-memory-mcp index mode: full (default) | moderate | fast.
-            // `fast` skips semantic/similarity extraction, so its index "dump" fits
-            // in far less memory — the only mode that can index large repos (vscode)
-            // on this host without the full mode's ~30GB blowup.
-            ...(process.env.TTSC_BENCH_CBM_MODE
-              ? { mode: process.env.TTSC_BENCH_CBM_MODE }
-              : {}),
-          }),
-        ]),
-        {
-          label: `codebase-memory index ${project}`,
-          logBase: path.join(outDir, `codebase-memory-index-${project}`),
-          env: codebaseMemoryEnv(cacheDir),
-        },
-      );
-      return { ms, cacheDir };
-    }
-
-    function codebaseMemoryCacheDir(project: string): string {
-      return path.join(outDir, "codebase-memory-cache", filenamePart(project));
-    }
-
-    function cleanupCodebaseMemoryIndex(
-      repoDir: string,
-      cacheDir: string | null,
-    ): void {
-      if (parsed.flags.has("--keep-codebase-memory-index")) return;
-      removeInside(repoDir, ".codebase-memory");
-      if (cacheDir) removeInside(outDir, cacheDir);
-    }
-
-    /**
-     * Build serena's own index before its agent cells run.
-     *
-     * Serena ships `serena project index` — its docs recommend it for larger
-     * projects — and this harness had never run it, so every serena cell
-     * answered from an unindexed language server. A benchmark that withholds a
-     * tool's own prescribed setup measures the withholding, not the tool.
-     *
-     * `project create` comes first because `index` needs a project config, and
-     * it interviews the operator about every language it detects (VS Code
-     * detects twenty-two); headless, an unanswered prompt aborts on EOF, so
-     * each is declined on stdin. The index build is timed and reported as
-     * `toolSetupMs`, the same field `codegraph` and `codebase-memory` already
-     * carry.
-     */
-    function ensureSerenaIndex(
-      project: string,
-      repoDir: string,
-    ): number | null {
-      ignore(repoDir, ".serena/");
-      if (parsed.flags.has("--no-serena-index")) return null;
-
-      // An index already on disk is reused. serena's cache is keyed by a content
-      // hash of each file and re-checked at every lookup, so a cache built from this
-      // fixture's unedited source is exactly the cache a fresh build would produce —
-      // and building it again costs what the index-time axis says it costs: four and
-      // a half minutes on VS Code, once per cell, four models and two prompt
-      // families over. It is the same index; measure the questions, not the rebuild.
-      if (
-        parsed.flags.has("--keep-serena-project") &&
-        fs.existsSync(path.join(repoDir, ".serena", "cache"))
-      ) {
-        step.say(`serena index ${project}: reused`);
-        return null;
-      }
-
-      cleanupSerenaProject(repoDir);
-      step.run(...serena(parsed.values, ["project", "create", repoDir]), {
-        label: `serena project create ${project}`,
-        logBase: path.join(outDir, `serena-create-${project}`),
-        cwd: repoDir,
-        input: SERENA_ANSWERS,
-      });
-      return step.time(...serena(parsed.values, ["project", "index"]), {
-        label: `serena project index ${project}`,
-        logBase: path.join(outDir, `serena-index-${project}`),
-        cwd: repoDir,
-        input: SERENA_ANSWERS,
-      });
-    }
-
-    function cleanupSerenaProject(repoDir: string): void {
-      if (parsed.flags.has("--keep-serena-project")) return;
-      removeInside(repoDir, ".serena");
+      tool: BenchmarkTool,
+    ): TtscBenchmarkGraphToolIndex.IRequest | undefined {
+      if (arm === "baseline" || tool === TOOL_BASELINE || tool === TOOL_TTSC)
+        return undefined;
+      return {
+        tool,
+        project,
+        directory: TtscBenchmarkGraph.projectDir(workDir, projectSpec(project)),
+        outDirectory: outDir,
+        options: parsed.values,
+        step,
+      };
     }
 
     function selectArm(value: string): BenchmarkArm {
@@ -729,15 +613,6 @@ export namespace TtscBenchmarkGraphRunner {
       void promptFamily;
       if (parsed.values.question) return parsed.values.question;
       return null;
-    }
-
-    function codebaseMemoryEnv(
-      cacheDir: string,
-    ): Readonly<Record<string, string | undefined>> {
-      return {
-        CBM_CACHE_DIR: cacheDir,
-        CBM_LOG_LEVEL: process.env.CBM_LOG_LEVEL ?? "warn",
-      };
     }
 
     function filenamePart(value: string): string {

@@ -8,12 +8,13 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies how a checkout becomes a graph benchmark fixture (#3853).
+ * Verifies how a checkout becomes a graph benchmark fixture (#3918).
  *
  * The runner and the index benchmark measure the same checkouts. One that is
  * prepared in another way gives numbers of another program.
  *
- * 1. Prepare a missing checkout, an existing one, and one without an install.
+ * 1. Prepare a missing checkout, an existing one, one without an install, and
+ *    one whose directory of a tool shall stay (#3919).
  * 2. Choose the install of every lockfile on both kinds of system.
  * 3. Hide a directory of a tool from git, twice.
  * 4. Remove a directory inside a checkout, and name three that lie outside.
@@ -37,6 +38,7 @@ export function test_benchmark_fixtures_are_prepared_by_one_rule(): void {
     directory: string,
     install: boolean,
     onRun: () => void = () => {},
+    spare?: string[],
   ) => {
     const steps: unknown[] = [];
     TtscBenchmarkGraphFixture.prepare({
@@ -45,6 +47,7 @@ export function test_benchmark_fixtures_are_prepared_by_one_rule(): void {
       directory,
       logDirectory: root,
       install,
+      spare,
       step: {
         say: (text) => void steps.push(text),
         run: (command, args, options: TtscBenchmarkGraphStep.IOptions) => {
@@ -66,7 +69,7 @@ export function test_benchmark_fixtures_are_prepared_by_one_rule(): void {
     [manager, ...install].join(" "),
     options("install graph fixture vue (pnpm)", "install", directory),
   ];
-  const refreshed = (directory: string) => [
+  const refreshed = (directory: string, spared: string = "") => [
     "reusing fixture vue",
     [
       "git fetch --depth=1 origin graph",
@@ -77,7 +80,7 @@ export function test_benchmark_fixtures_are_prepared_by_one_rule(): void {
       options("reset graph fixture vue", "reset", directory),
     ],
     [
-      "git clean -fdx -e node_modules -e **/node_modules",
+      `git clean -fdx -e node_modules -e **/node_modules${spared}`,
       options("clean graph fixture vue", "clean", directory),
     ],
   ];
@@ -100,6 +103,10 @@ export function test_benchmark_fixtures_are_prepared_by_one_rule(): void {
       installed(directory),
     ]);
     assert.deepEqual(prepare(directory, false), refreshed(directory));
+    assert.deepEqual(
+      prepare(directory, false, undefined, [".serena"]),
+      refreshed(directory, " -e .serena"),
+    );
   });
   failures.row("a folder that is no checkout", () => {
     const directory = path.join(root, "plain");

@@ -25,6 +25,9 @@ export namespace TtscBenchmarkGraphFixture {
     /** Whether to install the dependencies. */
     install: boolean;
 
+    /** Names of directories that a refresh leaves alone; none by default. */
+    spare?: readonly string[];
+
     /** Runs the commands. */
     step: Pick<TtscBenchmarkGraphStep, "run" | "say">;
   }
@@ -146,10 +149,9 @@ export namespace TtscBenchmarkGraphFixture {
     git("clean", "clean", [
       "clean",
       "-fdx",
-      "-e",
-      "node_modules",
-      "-e",
-      "**/node_modules",
+      ...["node_modules", "**/node_modules", ...(fixture.spare ?? [])].flatMap(
+        (name) => ["-e", name],
+      ),
     ]);
   }
 

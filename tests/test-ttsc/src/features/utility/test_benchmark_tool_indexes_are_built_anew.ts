@@ -96,6 +96,7 @@ export function test_benchmark_tool_indexes_are_built_anew(): void {
         options: {},
         host: { env: { TTSC_BENCH_CBM_MODE: "fast" }, platform: "linux" },
         step: {
+          say: () => {},
           run: start,
           time: (...step) => {
             start(...step);

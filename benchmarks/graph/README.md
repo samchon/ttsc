@@ -111,12 +111,12 @@ A command refuses an option or argument that it does not know, before it does an
 | `--no-website` | Do not publish into `website/public/benchmark/graph.json`. |
 | `--reset` | Discard the current website cell set instead of upserting into it. |
 | `--setup-only` / `--no-setup` / `--no-install` | Control fixture cloning and dependency installation. |
-| `--no-codegraph-index` | Reuse an existing `.codegraph/` index instead of running `codegraph init`. |
+| `--no-codegraph-index` | Reuse an existing `.codegraph/` index instead of running `codegraph init`. The run fails if there is none, and leaves it in place. |
 | `--keep-codegraph-index` | Keep `.codegraph/` after the run for inspection or reuse. |
 | `--codebase-memory-binary PATH` / `--cbm-binary PATH` | Use a specific `codebase-memory-mcp` binary instead of resolving it from `PATH`. |
-| `--no-codebase-memory-index` | Reuse the configured `CBM_CACHE_DIR` instead of running `codebase-memory-mcp cli index_repository`. |
+| `--no-codebase-memory-index` | Reuse the configured `CBM_CACHE_DIR` instead of running `codebase-memory-mcp cli index_repository`. The run fails if there is none, and leaves it in place. |
 | `--keep-codebase-memory-index` | Keep `.codebase-memory/` and the isolated `CBM_CACHE_DIR` after the run for inspection or reuse. |
-| `--no-serena-index` | Skip Serena's project indexing and reuse an existing `.serena/`. |
+| `--no-serena-index` | Skip Serena's project indexing and reuse an existing `.serena/`. The run fails if there is none, and leaves it in place. |
 | `--serena-command CMD` | Use a specific Serena launcher instead of the default `uvx`. |
 | `--serena-args JSON_OR_TEXT` | Override Serena MCP args. Prefer a JSON string array; `{repo}` and `{cwd}` expand to the measured checkout. |
 | `--keep-serena-project` | Keep `.serena/` after the run for inspection or reuse. |
@@ -145,6 +145,7 @@ Every environment variable this package consults, `PATH` aside, is here. A relat
 | `CODEX_MCP_TOOL_TIMEOUT_SEC` | Codex's own | MCP tool-call timeout written into the generated Codex config, when `--mcp-tool-timeout-sec` is not passed. |
 | `CODEBASE_MEMORY_MCP_BINARY` | `codebase-memory-mcp` | Binary used by the `codebase-memory` comparator when `--codebase-memory-binary` is not passed. |
 | `TTSC_BENCH_CBM_MODE` | codebase-memory's own (`full`) | Index mode passed to `codebase-memory-mcp` (`full`, `moderate`, `fast`). `fast` is the only mode that indexes `vscode` without the full mode's memory blowup, and the mode is recorded on the cell. |
+| `CBM_CACHE_DIR` | `<out>/codebase-memory-cache/<project>` | Index of the `codebase-memory` comparator that `--no-codebase-memory-index` reuses. A run that builds the index keeps it in the default folder. |
 | `CBM_LOG_LEVEL` | `warn` | Log level of the `codebase-memory` comparator's index build. |
 | `SERENA_MCP_COMMAND` | `uvx` | Command used to launch Serena when `--serena-command` is not passed. |
 | `SERENA_MCP_ARGS` | Serena's `uvx --from git+https://github.com/oraios/serena ...` args | Argument list used to launch Serena when `--serena-args` is not passed. |
