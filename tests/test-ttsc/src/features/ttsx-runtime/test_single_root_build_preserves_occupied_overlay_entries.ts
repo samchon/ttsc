@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { buildSingleRootProject } from "../../../../../packages/ttsc/src/launcher/internal/buildSingleRootProject";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a single-root build leaves an occupied overlay name alone.
@@ -22,17 +23,10 @@ import { buildSingleRootProject } from "../../../../../packages/ttsc/src/launche
  */
 export function test_single_root_build_preserves_occupied_overlay_entries(): void {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-occupied-overlay-"));
-  const failures: Error[] = [];
-  const observe = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   try {
     for (const kind of ["file", "directory"] as const) {
-      observe(`${kind} collision input and observations`, () => {
+      ledger.row(`${kind} collision input and observations`, () => {
         const projectRoot = path.join(root, kind);
         fs.mkdirSync(projectRoot);
         const tsconfig = path.join(projectRoot, "tsconfig.json");
@@ -59,7 +53,7 @@ export function test_single_root_build_preserves_occupied_overlay_entries(): voi
         assert.equal(path.isAbsolute(binary), true);
         assert.equal(fs.existsSync(binary), false);
         assert.equal(fs.existsSync(emitDir), false);
-        observe(`${kind} collision refuses exclusive acquisition`, () => {
+        ledger.row(`${kind} collision refuses exclusive acquisition`, () => {
           assert.throws(
             () =>
               buildSingleRootProject({
@@ -75,17 +69,17 @@ export function test_single_root_build_preserves_occupied_overlay_entries(): voi
             { code: "EEXIST" },
           );
         });
-        observe(`${kind} occupied entry kind survives`, () => {
+        ledger.row(`${kind} occupied entry kind survives`, () => {
           const stat = fs.lstatSync(overlay);
           assert.equal(stat.isFile(), kind === "file");
           assert.equal(stat.isDirectory(), kind === "directory");
         });
-        observe(`${kind} sentinel bytes survive`, () => {
+        ledger.row(`${kind} sentinel bytes survive`, () => {
           assert.equal(fs.readFileSync(sentinel, "utf8"), sentinelBytes);
           if (kind === "directory")
             assert.deepEqual(fs.readdirSync(overlay), ["keep.txt"]);
         });
-        observe(`${kind} owned project inputs survive`, () => {
+        ledger.row(`${kind} owned project inputs survive`, () => {
           assert.equal(fs.readFileSync(tsconfig, "utf8"), configBytes);
           assert.equal(fs.readFileSync(source, "utf8"), sourceBytes);
           assert.equal(
@@ -93,16 +87,15 @@ export function test_single_root_build_preserves_occupied_overlay_entries(): voi
             false,
           );
         });
-        observe(`${kind} collision produces no emit directory`, () => {
+        ledger.row(`${kind} collision produces no emit directory`, () => {
           assert.equal(fs.existsSync(emitDir), false);
         });
       });
     }
   } finally {
-    observe("private root cleanup", () => {
+    ledger.row("private root cleanup", () => {
       fs.rmSync(root, { recursive: true, force: true });
     });
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "occupied overlay observations failed");
+  ledger.throwIfFailed("occupied overlay observations failed");
 }

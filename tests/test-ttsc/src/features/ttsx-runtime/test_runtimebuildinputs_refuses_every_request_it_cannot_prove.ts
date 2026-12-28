@@ -133,6 +133,7 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
       { identities: undefined },
     ],
     ["public outputs", false, { isolateOutputsTo: undefined }],
+    ["outputs without sources", false, { forceEmitProvenance: undefined }],
     ["a check only", false, { emit: false }],
     ["an unstated emit", false, { emit: undefined }],
     ["a format", false, { format: true }],
