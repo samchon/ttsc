@@ -6,22 +6,24 @@ import (
   "testing"
 )
 
-// TestRulesRefuseOptionsTheyCannotDecode verifies that eight rules refuse an
+// TestRulesRefuseOptionsTheyCannotDecode verifies that thirteen rules refuse an
 // option of the wrong type or outside its documented choices.
 //
-// They dropped the decoding error. `switch-exhaustiveness-check` then reported
-// nothing at all, and the others went on with their defaults.
+// Eight dropped the decoding error. `switch-exhaustiveness-check` then reported
+// nothing at all, and the others went on with their defaults. Five rules of
+// Unicorn read a null as false or as an empty text.
 //
 //  1. Build an engine for each rule with payloads that its public option type
 //     forbids.
 //  2. Require a configuration error that names the option, and no dispatch.
 //  3. Require the payloads that the option type permits to enable the rule. An
-//     option that is null counts as absent.
+//     option of the first eight rules that is null counts as absent.
+//  4. Run `no-misused-promises` with a null, which must keep its default checks.
 //
 // @evidence contracts/testing.md#behavioral-verification An unusable payload yields a ConfigError that names the option and keeps the rule out of the enabled table, and a usable one enables the rule.
 // @evidence contracts/testing.md#independent-expectations Every refused and accepted payload follows from the published TypeScript option types.
 // @evidence contracts/testing.md#distinguishing-cases Each rule has refused payloads beside accepted ones, and both forms of `checksVoidReturn`, `testIdAttribute` and the mode of `no-return-assign` pass.
-// @evidence contracts/testing.md#execution-ownership NewEngineWithResolver runs in the Go test process with inline options. No source is parsed and no process starts.
+// @evidence contracts/testing.md#execution-ownership Inline options reach the engine in the Go test process, and one short source is checked in memory. No process starts.
 func TestRulesRefuseOptionsTheyCannotDecode(t *testing.T) {
   for _, c := range []struct {
     rule    string
@@ -41,12 +43,56 @@ func TestRulesRefuseOptionsTheyCannotDecode(t *testing.T) {
       `{"testIdPattern":"^a","testIdAttribute":[1]}`: `"testIdAttribute"`,
       `{"testIdPattern":"^a","customMessage":1}`:     `"customMessage"`,
     }},
-    {"typescript/no-misused-promises", []string{`{"checksConditionals":false,"checksVoidReturn":false}`, `{"checksVoidReturn":{"arguments":false}}`}, map[string]string{
+    {"typescript/no-misused-promises", []string{`{"checksConditionals":false,"checksVoidReturn":false}`, `{"checksVoidReturn":{"arguments":false}}`, `{"checksVoidReturn":null}`}, map[string]string{
       `{"checksConditionals":"no"}`:             `"checksConditionals"`,
       `{"checksVoidReturn":"no"}`:               `"checksVoidReturn"`,
       `{"checksVoidReturn":{"arguments":"no"}}`: `"checksVoidReturn"`,
     }},
     {"typescript/switch-exhaustiveness-check", []string{`{"requireDefaultForNonUnion":true}`}, map[string]string{`{"requireDefaultForNonUnion":"yes"}`: `"requireDefaultForNonUnion"`}},
+    {"unicorn/filename-case", []string{`{"case":"camelCase","ignore":["a"]}`, `{"cases":{"camelCase":true},"multipleFileExtensions":false,"checkDirectories":false}`}, map[string]string{
+      `null`:                            "an object",
+      `{"case":null}`:                   `"case"`,
+      `{"cases":null}`:                  `"cases"`,
+      `{"cases":{"camelCase":null}}`:    `"cases"`,
+      `{"ignore":null}`:                 `"ignore"`,
+      `{"ignore":[null]}`:               `"ignore"`,
+      `{"multipleFileExtensions":null}`: `"multipleFileExtensions"`,
+      `{"checkDirectories":null}`:       `"checkDirectories"`,
+    }},
+    {"unicorn/isolated-functions", []string{`{"functions":["a"],"selectors":["Identifier"],"comments":["b"],"overrideGlobals":{"c":true,"d":"off"}}`}, map[string]string{
+      `null`:                           "an object",
+      `{"functions":null}`:             `"functions"`,
+      `{"functions":[null]}`:           `"functions"`,
+      `{"selectors":[null]}`:           `"selectors"`,
+      `{"comments":[null]}`:            `"comments"`,
+      `{"overrideGlobals":null}`:       `"overrideGlobals"`,
+      `{"overrideGlobals":{"c":null}}`: `"c"`,
+    }},
+    {"unicorn/prevent-abbreviations", []string{`{"checkProperties":true,"checkShorthandImports":"internal","replacements":{"a":false,"b":{"c":true}},"allowList":{"d":true},"ignore":["e"]}`}, map[string]string{
+      `null`:                              "an object",
+      `{"checkProperties":null}`:          `"checkProperties"`,
+      `{"checkShorthandImports":null}`:    `"checkShorthandImports"`,
+      `{"replacements":{"a":null}}`:       `"a"`,
+      `{"replacements":{"a":{"b":null}}}`: `"a"`,
+      `{"allowList":{"a":null}}`:          `"allowList"`,
+      `{"ignore":[null]}`:                 `"ignore"`,
+    }},
+    {"unicorn/string-content", []string{`{"patterns":{"a":"b","c":{"suggest":"","fix":false,"caseSensitive":false,"message":"d"}},"selectors":["Literal"]}`}, map[string]string{
+      `null`:                                "an object",
+      `{"patterns":{"a":{"suggest":null}}}`: `"suggest"`,
+      `{"patterns":{"a":{"suggest":"b","fix":null}}}`:           `"fix"`,
+      `{"patterns":{"a":{"suggest":"b","caseSensitive":null}}}`: `"caseSensitive"`,
+      `{"patterns":{"a":{"suggest":"b","message":null}}}`:       `"message"`,
+      `{"selectors":[null]}`:                                    `"selectors"`,
+    }},
+    {"unicorn/template-indent", []string{`{"indent":2,"tags":["a"],"functions":[],"selectors":["TemplateLiteral"],"comments":["b"]}`, `{"indent":"\t"}`}, map[string]string{
+      `null`:                 "an object",
+      `{"indent":null}`:      `"indent"`,
+      `{"tags":[null]}`:      `"tags"`,
+      `{"functions":[null]}`: `"functions"`,
+      `{"selectors":[null]}`: `"selectors"`,
+      `{"comments":[null]}`:  `"comments"`,
+    }},
     {"unicorn/text-encoding-identifier-case", []string{`{"withDash":true}`}, map[string]string{`{"withDash":"yes"}`: `"withDash"`}},
   } {
     build := func(options string) (*Engine, bool) {
@@ -72,6 +118,13 @@ func TestRulesRefuseOptionsTheyCannotDecode(t *testing.T) {
       if engine, enabled := build(options); engine.ConfigError() != nil || !enabled {
         t.Errorf("%s refused %s: %v", c.rule, options, engine.ConfigError())
       }
+    }
+  }
+
+  const source = "declare const load: () => Promise<void>; function f(): () => void { return load; }"
+  for options, want := range map[string]int{`{"checksVoidReturn":null}`: 1, `{"checksVoidReturn":false}`: 0} {
+    if _, _, findings := runRuleFindingsSnapshot(t, "typescript/no-misused-promises", source, json.RawMessage(options)); len(findings) != want {
+      t.Errorf("typescript/no-misused-promises with %s reports %d times, want %d", options, len(findings), want)
     }
   }
 }

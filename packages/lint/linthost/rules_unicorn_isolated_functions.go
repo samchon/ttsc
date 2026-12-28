@@ -41,13 +41,6 @@ var (
 
 type unicornIsolatedFunctions struct{ optionsRule }
 
-type unicornIsolatedFunctionsRawOptions struct {
-  Functions       json.RawMessage `json:"functions"`
-  Selectors       json.RawMessage `json:"selectors"`
-  Comments        json.RawMessage `json:"comments"`
-  OverrideGlobals json.RawMessage `json:"overrideGlobals"`
-}
-
 // unicornIsolatedFunctionsGlobalPolicy is one normalized overrideGlobals
 // value. Upstream accepts booleans plus the writability strings; `false` and
 // "readonly" both mean readable-but-not-writable, so the port collapses them.
@@ -739,107 +732,57 @@ func compileUnicornIsolatedFunctionsOptions(raw json.RawMessage) (unicornIsolate
     functions: append([]string(nil), unicornIsolatedFunctionsDefaultFunctions...),
     comments:  append([]string(nil), unicornIsolatedFunctionsDefaultComments...),
   }
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-    return options, nil
-  }
-  if raw[0] != '{' {
-    return unicornIsolatedFunctionsOptions{}, fmt.Errorf("unicorn/isolated-functions options must be an object")
-  }
-  encoded := unicornIsolatedFunctionsRawOptions{}
-  if err := decodeStrictJSON(raw, &encoded); err != nil {
-    return unicornIsolatedFunctionsOptions{}, fmt.Errorf(
-      "unicorn/isolated-functions options must contain only functions, selectors, comments, and overrideGlobals: %w", err)
-  }
-
-  var err error
-  if options.functions, err = decodeUnicornIsolatedFunctionsStrings(
-    "functions", encoded.Functions, options.functions); err != nil {
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "functions": uniqueTextListOption(&options.functions),
+    "comments":  uniqueTextListOption(&options.comments),
+    "selectors": func(raw json.RawMessage) error {
+      var sources []string
+      var selectors []*astSelector
+      if err := selectorListOption(&selectors)(raw); err != nil {
+        return err
+      }
+      if err := textListOption(&sources)(raw); err != nil {
+        return err
+      }
+      options.selectors = make([]unicornIsolatedFunctionsSelector, len(sources))
+      for i, source := range sources {
+        options.selectors[i] = unicornIsolatedFunctionsSelector{source: source, selector: selectors[i]}
+      }
+      return nil
+    },
+    "overrideGlobals": func(raw json.RawMessage) error {
+      return readUnicornIsolatedFunctionsGlobals(raw, &options.overrideGlobals)
+    },
+  }); err != nil {
     return unicornIsolatedFunctionsOptions{}, err
-  }
-  if options.comments, err = decodeUnicornIsolatedFunctionsStrings(
-    "comments", encoded.Comments, options.comments); err != nil {
-    return unicornIsolatedFunctionsOptions{}, err
-  }
-  selectorSources, err := decodeUnicornIsolatedFunctionsStrings("selectors", encoded.Selectors, nil)
-  if err != nil {
-    return unicornIsolatedFunctionsOptions{}, err
-  }
-  options.selectors = make([]unicornIsolatedFunctionsSelector, 0, len(selectorSources))
-  for index, source := range selectorSources {
-    selector, err := parseASTSelector(source)
-    if err != nil {
-      return unicornIsolatedFunctionsOptions{}, fmt.Errorf(
-        "unicorn/isolated-functions selector %d %q is invalid: %w", index+1, source, err)
-    }
-    options.selectors = append(options.selectors, unicornIsolatedFunctionsSelector{
-      source:   source,
-      selector: selector,
-    })
   }
   for index := range options.comments {
     options.comments[index] = strings.ToLower(options.comments[index])
   }
-
-  if trimmed := bytes.TrimSpace(encoded.OverrideGlobals); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-    if trimmed[0] != '{' {
-      return unicornIsolatedFunctionsOptions{}, fmt.Errorf(
-        "unicorn/isolated-functions overrideGlobals must be an object")
-    }
-    entries := map[string]json.RawMessage{}
-    if err := decodeStrictJSON(trimmed, &entries); err != nil {
-      return unicornIsolatedFunctionsOptions{}, fmt.Errorf(
-        "unicorn/isolated-functions overrideGlobals must map names to boolean, \"readonly\", \"writable\", \"writeable\", or \"off\": %w", err)
-    }
-    options.overrideGlobals = make(map[string]unicornIsolatedFunctionsGlobalPolicy, len(entries))
-    for name, value := range entries {
-      policy, err := decodeUnicornIsolatedFunctionsGlobalPolicy(name, value)
-      if err != nil {
-        return unicornIsolatedFunctionsOptions{}, err
-      }
-      options.overrideGlobals[name] = policy
-    }
-  }
   return options, nil
 }
 
-func decodeUnicornIsolatedFunctionsStrings(name string, raw json.RawMessage, defaults []string) ([]string, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-    return defaults, nil
+// readUnicornIsolatedFunctionsGlobals reads how the function may use each global.
+func readUnicornIsolatedFunctionsGlobals(raw json.RawMessage, out *map[string]unicornIsolatedFunctionsGlobalPolicy) error {
+  const expected = `an object that maps names to a boolean, "readonly", "writable", "writeable" or "off"`
+  var entries map[string]json.RawMessage
+  if err := ruleOptionValue(&entries, expected)(raw); err != nil {
+    return err
   }
-  if raw[0] != '[' {
-    return nil, fmt.Errorf("unicorn/isolated-functions %s must be an array of unique strings", name)
-  }
-  var values []string
-  if err := decodeStrictJSON(raw, &values); err != nil {
-    return nil, fmt.Errorf("unicorn/isolated-functions %s must be an array of unique strings: %w", name, err)
-  }
-  seen := make(map[string]struct{}, len(values))
-  for _, value := range values {
-    if _, duplicate := seen[value]; duplicate {
-      return nil, fmt.Errorf("unicorn/isolated-functions %s must not contain duplicate %q", name, value)
+  *out = make(map[string]unicornIsolatedFunctionsGlobalPolicy, len(entries))
+  for name, value := range entries {
+    switch string(value) {
+    case "true", `"writable"`, `"writeable"`:
+      (*out)[name] = unicornIsolatedFunctionsGlobalWritable
+    case "false", `"readonly"`:
+      (*out)[name] = unicornIsolatedFunctionsGlobalReadonly
+    case `"off"`:
+      (*out)[name] = unicornIsolatedFunctionsGlobalOff
+    default:
+      return fmt.Errorf("%s, unlike that of %q", expected, name)
     }
-    seen[value] = struct{}{}
   }
-  return values, nil
-}
-
-func decodeUnicornIsolatedFunctionsGlobalPolicy(
-  name string,
-  raw json.RawMessage,
-) (unicornIsolatedFunctionsGlobalPolicy, error) {
-  value := string(bytes.TrimSpace(raw))
-  switch value {
-  case "true", `"writable"`, `"writeable"`:
-    return unicornIsolatedFunctionsGlobalWritable, nil
-  case "false", `"readonly"`:
-    return unicornIsolatedFunctionsGlobalReadonly, nil
-  case `"off"`:
-    return unicornIsolatedFunctionsGlobalOff, nil
-  }
-  return unicornIsolatedFunctionsGlobalReadonly, fmt.Errorf(
-    "unicorn/isolated-functions overrideGlobals[%q] must be a boolean, \"readonly\", \"writable\", \"writeable\", or \"off\"", name)
+  return nil
 }
 
 func init() {

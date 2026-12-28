@@ -15,11 +15,8 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
-  "errors"
   "fmt"
-  "io"
   "math"
   "path/filepath"
   "regexp"
@@ -54,20 +51,6 @@ type unicornPreventAbbreviationsOptions struct {
   replacements                    map[string][]string
   allowList                       map[string]bool
   ignore                          []*regexp.Regexp
-}
-
-type unicornPreventAbbreviationsRawOptions struct {
-  CheckProperties                 *bool           `json:"checkProperties"`
-  CheckVariables                  *bool           `json:"checkVariables"`
-  CheckDefaultAndNamespaceImports json.RawMessage `json:"checkDefaultAndNamespaceImports"`
-  CheckShorthandImports           json.RawMessage `json:"checkShorthandImports"`
-  CheckShorthandProperties        *bool           `json:"checkShorthandProperties"`
-  CheckFilenames                  *bool           `json:"checkFilenames"`
-  ExtendDefaultReplacements       *bool           `json:"extendDefaultReplacements"`
-  Replacements                    json.RawMessage `json:"replacements"`
-  ExtendDefaultAllowList          *bool           `json:"extendDefaultAllowList"`
-  AllowList                       json.RawMessage `json:"allowList"`
-  Ignore                          json.RawMessage `json:"ignore"`
 }
 
 type unicornPreventAbbreviationsReplacementPatch struct {
@@ -332,104 +315,36 @@ func decodeUnicornPreventAbbreviationsOptions(raw json.RawMessage) (unicornPreve
     replacements:                    cloneUnicornPreventAbbreviationsReplacements(unicornPreventAbbreviationsDefaultReplacements),
     allowList:                       cloneUnicornPreventAbbreviationsAllowList(unicornPreventAbbreviationsDefaultAllowList),
   }
+  extendReplacements, extendAllowList := true, true
+  patches := map[string]unicornPreventAbbreviationsReplacementPatch{}
+  var allowList map[string]bool
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "checkProperties":                 booleanOption(&options.checkProperties),
+    "checkVariables":                  booleanOption(&options.checkVariables),
+    "checkDefaultAndNamespaceImports": unicornPreventAbbreviationsImportOption(&options.checkDefaultAndNamespaceImports),
+    "checkShorthandImports":           unicornPreventAbbreviationsImportOption(&options.checkShorthandImports),
+    "checkShorthandProperties":        booleanOption(&options.checkShorthandProperties),
+    "checkFilenames":                  booleanOption(&options.checkFilenames),
+    "extendDefaultReplacements":       booleanOption(&extendReplacements),
+    "replacements": func(raw json.RawMessage) error {
+      return readUnicornPreventAbbreviationsReplacements(raw, patches)
+    },
+    "extendDefaultAllowList": booleanOption(&extendAllowList),
+    "allowList":              booleanMapOption(&allowList),
+    "ignore":                 uniquePatternListOption(&options.ignore),
+  }); err != nil {
+    return options, err
+  }
+
   for _, pattern := range unicornPreventAbbreviationsDefaultIgnore {
     options.ignore = append(options.ignore, regexp.MustCompile(pattern))
   }
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, errors.New("options must be an object")
-  }
-
-  var rawFields map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &rawFields); err != nil {
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  // The value marks boolean fields, whose pointer-backed decoding would
-  // otherwise make an explicit null indistinguishable from omission.
-  knownFields := map[string]bool{
-    "checkProperties":                 true,
-    "checkVariables":                  true,
-    "checkDefaultAndNamespaceImports": false,
-    "checkShorthandImports":           false,
-    "checkShorthandProperties":        true,
-    "checkFilenames":                  true,
-    "extendDefaultReplacements":       true,
-    "replacements":                    false,
-    "extendDefaultAllowList":          true,
-    "allowList":                       false,
-    "ignore":                          false,
-  }
-  for name, value := range rawFields {
-    boolean, known := knownFields[name]
-    if !known {
-      return options, fmt.Errorf("unknown option %q", name)
-    }
-    if boolean && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-      return options, fmt.Errorf("option %q must be a boolean", name)
-    }
-  }
-
-  decoder := json.NewDecoder(bytes.NewReader(trimmed))
-  decoder.DisallowUnknownFields()
-  var configured unicornPreventAbbreviationsRawOptions
-  if err := decoder.Decode(&configured); err != nil {
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  if err := requireUnicornPreventAbbreviationsEOF(decoder); err != nil {
-    return options, err
-  }
-
-  if configured.CheckProperties != nil {
-    options.checkProperties = *configured.CheckProperties
-  }
-  if configured.CheckVariables != nil {
-    options.checkVariables = *configured.CheckVariables
-  }
-  if configured.CheckShorthandProperties != nil {
-    options.checkShorthandProperties = *configured.CheckShorthandProperties
-  }
-  if configured.CheckFilenames != nil {
-    options.checkFilenames = *configured.CheckFilenames
-  }
-
-  var err error
-  options.checkDefaultAndNamespaceImports, err = decodeUnicornPreventAbbreviationsImportMode(
-    configured.CheckDefaultAndNamespaceImports,
-    "checkDefaultAndNamespaceImports",
-    unicornPreventAbbreviationsImportInternal,
-  )
-  if err != nil {
-    return options, err
-  }
-  options.checkShorthandImports, err = decodeUnicornPreventAbbreviationsImportMode(
-    configured.CheckShorthandImports,
-    "checkShorthandImports",
-    unicornPreventAbbreviationsImportInternal,
-  )
-  if err != nil {
-    return options, err
-  }
-
-  extendReplacements := configured.ExtendDefaultReplacements == nil || *configured.ExtendDefaultReplacements
   if !extendReplacements {
     options.replacements = make(map[string][]string)
   }
-  patches, err := decodeUnicornPreventAbbreviationsReplacementPatches(configured.Replacements)
-  if err != nil {
-    return options, err
-  }
   applyUnicornPreventAbbreviationsReplacementPatches(options.replacements, patches)
-
-  extendAllowList := configured.ExtendDefaultAllowList == nil || *configured.ExtendDefaultAllowList
   if !extendAllowList {
     options.allowList = make(map[string]bool)
-  }
-  allowList, err := decodeUnicornPreventAbbreviationsBooleanMap(configured.AllowList, "allowList")
-  if err != nil {
-    return options, err
   }
   for name, allowed := range allowList {
     if allowed {
@@ -438,114 +353,44 @@ func decodeUnicornPreventAbbreviationsOptions(raw json.RawMessage) (unicornPreve
       delete(options.allowList, name)
     }
   }
-
-  ignore, err := decodeUnicornPreventAbbreviationsIgnore(configured.Ignore)
-  if err != nil {
-    return options, err
-  }
-  options.ignore = append(options.ignore, ignore...)
   return options, nil
 }
 
-func requireUnicornPreventAbbreviationsEOF(decoder *json.Decoder) error {
-  var trailing any
-  if err := decoder.Decode(&trailing); err != io.EOF {
-    if err == nil {
-      return errors.New("options must contain exactly one object")
+// unicornPreventAbbreviationsImportOption reads which imports are checked.
+func unicornPreventAbbreviationsImportOption(out *unicornPreventAbbreviationsImportMode) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    enabled, mode := false, ""
+    switch {
+    case booleanOption(&enabled)(raw) == nil:
+      *out = unicornPreventAbbreviationsImportOff
+      if enabled {
+        *out = unicornPreventAbbreviationsImportAll
+      }
+    case textOption(&mode)(raw) == nil && mode == "internal":
+      *out = unicornPreventAbbreviationsImportInternal
+    default:
+      return fmt.Errorf(`a boolean or "internal"`)
     }
-    return fmt.Errorf("options contain trailing data: %w", err)
+    return nil
   }
-  return nil
 }
 
-func decodeUnicornPreventAbbreviationsImportMode(
-  raw json.RawMessage,
-  name string,
-  fallback unicornPreventAbbreviationsImportMode,
-) (unicornPreventAbbreviationsImportMode, error) {
-  if len(raw) == 0 {
-    return fallback, nil
-  }
-  var value any
-  if err := json.Unmarshal(raw, &value); err != nil {
-    return fallback, fmt.Errorf("option %q must be a boolean or \"internal\"", name)
-  }
-  switch configured := value.(type) {
-  case bool:
-    if configured {
-      return unicornPreventAbbreviationsImportAll, nil
-    }
-    return unicornPreventAbbreviationsImportOff, nil
-  case string:
-    if configured == "internal" {
-      return unicornPreventAbbreviationsImportInternal, nil
-    }
-  }
-  return fallback, fmt.Errorf("option %q must be a boolean or \"internal\"", name)
-}
-
-func decodeUnicornPreventAbbreviationsReplacementPatches(
-  raw json.RawMessage,
-) (map[string]unicornPreventAbbreviationsReplacementPatch, error) {
-  patches := make(map[string]unicornPreventAbbreviationsReplacementPatch)
-  if len(raw) == 0 {
-    return patches, nil
-  }
+// readUnicornPreventAbbreviationsReplacements reads what each abbreviation
+// becomes, where `false` allows it.
+func readUnicornPreventAbbreviationsReplacements(raw json.RawMessage, out map[string]unicornPreventAbbreviationsReplacementPatch) error {
+  const expected = "an object whose values are false or an object with boolean values"
   var entries map[string]json.RawMessage
-  if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
-    return nil, errors.New("option \"replacements\" must be an object")
+  if err := ruleOptionValue(&entries, expected)(raw); err != nil {
+    return err
   }
   for name, value := range entries {
-    var disabled *bool
-    if err := json.Unmarshal(value, &disabled); err == nil && disabled != nil {
-      if *disabled {
-        return nil, fmt.Errorf("option \"replacements.%s\" must be false or an object", name)
-      }
-      patches[name] = unicornPreventAbbreviationsReplacementPatch{disabled: true}
-      continue
+    patch := unicornPreventAbbreviationsReplacementPatch{disabled: string(value) == "false"}
+    if !patch.disabled && booleanMapOption(&patch.values)(value) != nil {
+      return fmt.Errorf("%s, unlike that of %q", expected, name)
     }
-    replacements, err := decodeUnicornPreventAbbreviationsBooleanMap(value, "replacements."+name)
-    if err != nil {
-      return nil, err
-    }
-    patches[name] = unicornPreventAbbreviationsReplacementPatch{values: replacements}
+    out[name] = patch
   }
-  return patches, nil
-}
-
-func decodeUnicornPreventAbbreviationsBooleanMap(raw json.RawMessage, name string) (map[string]bool, error) {
-  values := make(map[string]bool)
-  if len(raw) == 0 {
-    return values, nil
-  }
-  if err := json.Unmarshal(raw, &values); err != nil || values == nil {
-    return nil, fmt.Errorf("option %q must be an object with boolean values", name)
-  }
-  return values, nil
-}
-
-func decodeUnicornPreventAbbreviationsIgnore(raw json.RawMessage) ([]*regexp.Regexp, error) {
-  if len(raw) == 0 {
-    return nil, nil
-  }
-  var patterns []string
-  if err := json.Unmarshal(raw, &patterns); err != nil || patterns == nil {
-    return nil, errors.New("option \"ignore\" must be an array of regular-expression strings")
-  }
-  compiled := make([]*regexp.Regexp, 0, len(patterns))
-  seen := make(map[string]struct{}, len(patterns))
-  for index, pattern := range patterns {
-    if _, duplicate := seen[pattern]; duplicate {
-      return nil, fmt.Errorf("option \"ignore\"[%d] duplicates %q", index, pattern)
-    }
-    seen[pattern] = struct{}{}
-    expression, err := regexp.Compile(pattern)
-    if err != nil {
-      return nil, fmt.Errorf("option \"ignore\"[%d] must be a valid regular expression: %w", index, err)
-    }
-    compiled = append(compiled, expression)
-  }
-  return compiled, nil
+  return nil
 }
 
 func cloneUnicornPreventAbbreviationsReplacements(source map[string][]string) map[string][]string {

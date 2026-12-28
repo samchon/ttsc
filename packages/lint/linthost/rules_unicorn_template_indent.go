@@ -13,7 +13,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "fmt"
   "slices"
@@ -37,14 +36,6 @@ var (
 )
 
 type unicornTemplateIndent struct{ optionsRule }
-
-type unicornTemplateIndentRawOptions struct {
-  Indent    json.RawMessage `json:"indent"`
-  Tags      json.RawMessage `json:"tags"`
-  Functions json.RawMessage `json:"functions"`
-  Selectors json.RawMessage `json:"selectors"`
-  Comments  json.RawMessage `json:"comments"`
-}
 
 type unicornTemplateIndentOptions struct {
   indent    string
@@ -180,62 +171,17 @@ func compileUnicornTemplateIndentOptions(raw json.RawMessage) (unicornTemplateIn
     functions: append([]string(nil), unicornTemplateIndentDefaultFunctions...),
     comments:  append([]string(nil), unicornTemplateIndentDefaultComments...),
   }
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 {
-    for index := range options.comments {
-      options.comments[index] = strings.ToLower(options.comments[index])
-    }
-    return options, nil
-  }
-  if raw[0] != '{' {
-    return unicornTemplateIndentOptions{}, fmt.Errorf("unicorn/template-indent options must be an object")
-  }
-
-  encoded := unicornTemplateIndentRawOptions{}
-  if err := decodeStrictJSON(raw, &encoded); err != nil {
-    return unicornTemplateIndentOptions{}, fmt.Errorf("unicorn/template-indent options must contain only indent, tags, functions, selectors, and comments: %w", err)
-  }
-
-  if len(encoded.Indent) > 0 {
-    indent, err := decodeUnicornTemplateIndentIndent(encoded.Indent)
-    if err != nil {
-      return unicornTemplateIndentOptions{}, err
-    }
-    options.indent = indent
-    options.indentSet = true
-  }
-
-  arrays := []struct {
-    name     string
-    raw      json.RawMessage
-    defaults []string
-    target   *[]string
-  }{
-    {name: "tags", raw: encoded.Tags, defaults: options.tags, target: &options.tags},
-    {name: "functions", raw: encoded.Functions, defaults: options.functions, target: &options.functions},
-    {name: "selectors", raw: encoded.Selectors, target: nil},
-    {name: "comments", raw: encoded.Comments, defaults: options.comments, target: &options.comments},
-  }
-  var selectorSources []string
-  for _, entry := range arrays {
-    values, err := decodeUnicornTemplateIndentStrings(entry.name, entry.raw, entry.defaults)
-    if err != nil {
-      return unicornTemplateIndentOptions{}, err
-    }
-    if entry.name == "selectors" {
-      selectorSources = values
-      continue
-    }
-    *entry.target = values
-  }
-
-  options.selectors = make([]*astSelector, 0, len(selectorSources))
-  for index, source := range selectorSources {
-    selector, err := parseASTSelector(source)
-    if err != nil {
-      return unicornTemplateIndentOptions{}, fmt.Errorf("unicorn/template-indent selector %d %q is invalid: %w", index+1, source, err)
-    }
-    options.selectors = append(options.selectors, selector)
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "indent": func(raw json.RawMessage) error {
+      options.indentSet = true
+      return readUnicornTemplateIndent(raw, &options.indent)
+    },
+    "tags":      uniqueTextListOption(&options.tags),
+    "functions": uniqueTextListOption(&options.functions),
+    "selectors": selectorListOption(&options.selectors),
+    "comments":  uniqueTextListOption(&options.comments),
+  }); err != nil {
+    return unicornTemplateIndentOptions{}, err
   }
   for index := range options.comments {
     options.comments[index] = strings.ToLower(options.comments[index])
@@ -243,58 +189,20 @@ func compileUnicornTemplateIndentOptions(raw json.RawMessage) (unicornTemplateIn
   return options, nil
 }
 
-func decodeUnicornTemplateIndentIndent(raw json.RawMessage) (string, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 {
-    return "", fmt.Errorf("unicorn/template-indent indent must be a positive integer or non-empty whitespace string")
+// readUnicornTemplateIndent reads the text of one level of indentation, which
+// the option gives itself or as a number of spaces.
+func readUnicornTemplateIndent(raw json.RawMessage, out *string) error {
+  count, isText := 0, textOption(out)(raw) == nil
+  if isText && *out != "" && !strings.ContainsFunc(*out, func(character rune) bool {
+    return !unicornTemplateIndentIsECMAScriptWhitespace(character)
+  }) {
+    return nil
   }
-  if raw[0] == '"' {
-    var indent string
-    if err := decodeStrictJSON(raw, &indent); err != nil {
-      return "", fmt.Errorf("unicorn/template-indent indent must be a string: %w", err)
-    }
-    if indent == "" {
-      return "", fmt.Errorf("unicorn/template-indent indent string must not be empty")
-    }
-    for _, character := range indent {
-      if !unicornTemplateIndentIsECMAScriptWhitespace(character) {
-        return "", fmt.Errorf("unicorn/template-indent indent string must contain only whitespace")
-      }
-    }
-    return indent, nil
+  if isText || integerOption(&count, 1)(raw) != nil {
+    return fmt.Errorf("a positive integer or a non-empty string of only whitespace")
   }
-
-  var count json.Number
-  if err := decodeStrictJSON(raw, &count); err != nil {
-    return "", fmt.Errorf("unicorn/template-indent indent must be a positive integer or non-empty whitespace string: %w", err)
-  }
-  value, err := count.Int64()
-  if err != nil || value < 1 || uint64(value) > uint64(^uint(0)>>1) {
-    return "", fmt.Errorf("unicorn/template-indent indent number must be a positive integer")
-  }
-  return strings.Repeat(" ", int(value)), nil
-}
-
-func decodeUnicornTemplateIndentStrings(name string, raw json.RawMessage, defaults []string) ([]string, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 {
-    return append([]string(nil), defaults...), nil
-  }
-  if raw[0] != '[' {
-    return nil, fmt.Errorf("unicorn/template-indent %s must be an array of unique strings", name)
-  }
-  var values []string
-  if err := decodeStrictJSON(raw, &values); err != nil {
-    return nil, fmt.Errorf("unicorn/template-indent %s must be an array of unique strings: %w", name, err)
-  }
-  seen := make(map[string]struct{}, len(values))
-  for _, value := range values {
-    if _, duplicate := seen[value]; duplicate {
-      return nil, fmt.Errorf("unicorn/template-indent %s must not contain duplicate %q", name, value)
-    }
-    seen[value] = struct{}{}
-  }
-  return values, nil
+  *out = strings.Repeat(" ", count)
+  return nil
 }
 
 var unicornTemplateIndentKinds = []shimast.Kind{

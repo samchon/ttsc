@@ -473,5 +473,16 @@
       "packages/lint/linthost/fix_splice_keeps_neighboring_tokens_apart_test.go"
     ],
     "failures": ["source \"const a = (function () {}).bind('http://b');\""]
+  },
+  {
+    "issue": 4008,
+    "tests": [
+      "packages/lint/linthost/rules_refuse_options_they_cannot_decode_test.go"
+    ],
+    "failures": [
+      "unicorn/filename-case accepted {\"multipleFileExtensions\":null}",
+      "unicorn/template-indent accepted {\"tags\":[null]}",
+      "typescript/no-misused-promises with {\"checksVoidReturn\":null} reports 0 times, want 1"
+    ]
   }
 ]

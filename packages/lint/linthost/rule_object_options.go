@@ -83,6 +83,73 @@ func textListOption(out *[]string) func(json.RawMessage) error {
   }
 }
 
+// uniqueTextListOption reads strings that all differ.
+func uniqueTextListOption(out *[]string) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    const expected = "an array of unique strings"
+    var elements []string
+    if textListOption(&elements)(raw) != nil {
+      return fmt.Errorf(expected)
+    }
+    for i, element := range elements {
+      if slices.Contains(elements[:i], element) {
+        return fmt.Errorf(expected+" and must not contain duplicate %q", element)
+      }
+    }
+    *out = elements
+    return nil
+  }
+}
+
+// selectorListOption reads AST selectors that all differ.
+func selectorListOption(out *[]*astSelector) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    var sources []string
+    if err := uniqueTextListOption(&sources)(raw); err != nil {
+      return err
+    }
+    *out = make([]*astSelector, len(sources))
+    for i, source := range sources {
+      selector, err := parseASTSelector(source)
+      if err != nil {
+        return fmt.Errorf("an array of valid selectors, but selector %d %q is invalid: %w", i+1, source, err)
+      }
+      (*out)[i] = selector
+    }
+    return nil
+  }
+}
+
+// booleanMapOption reads an object whose values are all booleans.
+func booleanMapOption(out *map[string]bool) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    const expected = "an object with boolean values"
+    var members map[string]*bool
+    if err := ruleOptionValue(&members, expected)(raw); err != nil {
+      return err
+    }
+    *out = make(map[string]bool, len(members))
+    for name, member := range members {
+      if member == nil {
+        return fmt.Errorf(expected)
+      }
+      (*out)[name] = *member
+    }
+    return nil
+  }
+}
+
+// uniquePatternListOption reads patterns that all differ.
+func uniquePatternListOption(out *[]*regexp.Regexp) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    var patterns []string
+    if err := uniqueTextListOption(&patterns)(raw); err != nil {
+      return err
+    }
+    return patternListOption(out)(raw)
+  }
+}
+
 // patternListOption reads patterns in the RE2 syntax of Go.
 func patternListOption(out *[]*regexp.Regexp) func(json.RawMessage) error {
   return func(raw json.RawMessage) error {
