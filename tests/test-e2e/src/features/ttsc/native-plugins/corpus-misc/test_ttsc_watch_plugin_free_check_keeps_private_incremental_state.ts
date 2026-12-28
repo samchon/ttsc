@@ -178,7 +178,7 @@ function sharedName(root: string): ProjectName | undefined {
     reportMissingCapability("watch-on-a-network-share");
     return undefined;
   }
-  return { ...drive, describe: () => describeDriveWatch(drive.path) };
+  return { ...drive, describe: () => describeDriveWatch(drive.path, root) };
 }
 
 /**
@@ -189,10 +189,14 @@ function sharedName(root: string): ProjectName | undefined {
  * Each step opens new watches as Node does, with the same filter and the same
  * buffer, and then does one thing that the launcher or a build does beside its
  * watches. One step leaves out what lies below, as the launcher's watch of a
- * parent folder does. The last step opens more watches than one session of a
- * share may hold requests.
+ * parent folder does. One saves a source by its local name, as this case does,
+ * and the launcher builds beside the new watches. The last step opens more
+ * watches than one session of a share may hold requests.
+ *
+ * @param directory The project on the drive.
+ * @param root The same project by its local name.
  */
-function describeDriveWatch(directory: string): string {
+function describeDriveWatch(directory: string, root: string): string {
   const script = `
     $root = $env:TTSC_WATCHED
     $other = New-Item -ItemType Directory (Join-Path $root 'watch-probe')
@@ -231,6 +235,10 @@ function describeDriveWatch(directory: string): string {
       $null = Get-Content -LiteralPath $file
       Remove-Item -LiteralPath $file
     }
+    Test-Step 'a source saved by its local name, and the build after it' 4 {
+      Add-Content -LiteralPath (Join-Path $env:TTSC_LOCAL 'src/main.ts') ''
+      Start-Sleep -Seconds 6
+    }
     Test-Step 'another watch of the folder closed' 4 {
       $watcher = Open-Watch $root
       $watcher.EnableRaisingEvents = $true
@@ -250,17 +258,17 @@ function describeDriveWatch(directory: string): string {
     }
     Test-Step 'many watches' 130
     Remove-Item -LiteralPath $other.FullName -Recurse`;
-  const { stderr, stdout } = E2eProcessTrace.spawnSync(
+  const { error, stderr, stdout } = E2eProcessTrace.spawnSync(
     "powershell",
     ["-NoProfile", "-NonInteractive", "-Command", script],
     {
       encoding: "utf8",
-      env: { ...process.env, TTSC_WATCHED: directory },
+      env: { ...process.env, TTSC_LOCAL: root, TTSC_WATCHED: directory },
       timeout: 120_000,
       windowsHide: true,
     },
   );
-  return `${stdout}\n${stderr}`;
+  return [stdout, stderr, error].filter(Boolean).join("\n");
 }
 
 /** @param name What the user calls the project at the given physical root. */
@@ -316,8 +324,8 @@ async function emitUnderName(
     env: { TTSC_WATCH_DEBUG_INPUTS: "1" },
     ownershipRoot: root,
   });
+  const failures: unknown[] = [];
   let startup: CompilerReply[] = [];
-  let transcript = "";
   const emitted = (): string => {
     assert.ok(fs.existsSync(edited), session.transcript());
     return fs.readFileSync(edited, "utf8");
@@ -375,18 +383,53 @@ async function emitUnderName(
     await session.waitForIdle();
     assert.match(emitted(), /exports\.value = 4;/);
     assert.match(fs.readFileSync(untouched, "utf8"), /exports\.other = 2;/);
-  } finally {
-    // What the probe writes below can start builds that judge nothing.
-    transcript = session.transcript();
-    try {
-      // The builds stay right without the watches, and their end needs a cause.
-      // The launcher still watches, since that can be what ends them.
-      if (describe !== undefined && transcript.includes("watch error on"))
-        console.error(`watches of a mapped drive ended:\n${describe()}`);
-    } finally {
-      await session.close();
-    }
+  } catch (error) {
+    failures.push(error);
   }
+  // What the probe writes below can start builds that judge nothing.
+  const transcript = session.transcript();
+  let ended: string | undefined;
+  // The launcher still watches, since that can be what ends the watches.
+  if (describe !== undefined && transcript.includes("watch error on"))
+    try {
+      ended = describe();
+    } catch (error) {
+      ended = `The probe failed: ${String(error)}`;
+    }
+  try {
+    await session.close();
+    if (failures.length === 0)
+      judgeSaves(root, named, version, startup, transcript);
+  } catch (error) {
+    failures.push(error);
+  }
+  if (ended !== undefined) {
+    const cause = `The watches of a mapped drive ended:\n${ended}`;
+    // The builds can stay right without the watches, whose end needs a cause.
+    if (failures.length === 0) console.error(cause);
+    else failures.push(new Error(cause));
+  }
+  throwAll(failures);
+}
+
+/**
+ * Require that one host served every save, that nothing of it stays, and that
+ * the project checks and runs under the same name.
+ *
+ * @param root Physical root of the project.
+ * @param named What the user calls it.
+ * @param version Version of the compiler that the project installs.
+ * @param startup What the compiler answered before the first save.
+ * @param transcript Everything the closed session printed.
+ */
+function judgeSaves(
+  root: string,
+  named: string,
+  version: string,
+  startup: readonly CompilerReply[],
+  transcript: string,
+): void {
+  const source = path.join(root, "src", "main.ts");
   const loaded = startup.at(-1);
   assert.ok(loaded, transcript);
   const saves = compilerReplies(transcript).slice(startup.length);
