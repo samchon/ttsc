@@ -246,5 +246,19 @@
       "a refused request fails its watch",
       "a backlog refuses no drain"
     ]
+  },
+  {
+    "issue": 3938,
+    "tests": [
+      "tests/test-metro/src/features/cache/test_evidence_cache_follows_only_the_read_members_of_a_manifest.ts"
+    ],
+    "failures": ["an unread member"]
+  },
+  {
+    "issue": 3941,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_a_project_record_reads_states_through_the_view_of_its_generation.ts"
+    ],
+    "failures": ["a record read another file system"]
   }
 ]
