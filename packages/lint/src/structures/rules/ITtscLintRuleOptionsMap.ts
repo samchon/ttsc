@@ -56,6 +56,7 @@ import type {
   ITtscLintUnicornImportStyleRuleOptions,
   ITtscLintUnicornIsolatedFunctionsRuleOptions,
   ITtscLintUnicornNoArrayReduceRuleOptions,
+  ITtscLintUnicornNoInstanceofBuiltinsRuleOptions,
   ITtscLintUnicornNoNullRuleOptions,
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
@@ -291,6 +292,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Preferred dashed or undashed encoding identifier spelling. */
   "unicorn/text-encoding-identifier-case": ITtscLintUnicornTextEncodingIdentifierCaseRuleOptions;
+
+  /** Built-in constructors whose instanceof checks are reported. */
+  "unicorn/no-instanceof-builtins": ITtscLintUnicornNoInstanceofBuiltinsRuleOptions;
 }
 
 /**

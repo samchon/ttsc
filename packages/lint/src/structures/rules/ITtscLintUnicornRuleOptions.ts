@@ -576,3 +576,37 @@ export interface ITtscLintUnicornTextEncodingIdentifierCaseRuleOptions {
    */
   withDash?: boolean;
 }
+
+/**
+ * Options for `unicorn/no-instanceof-builtins`.
+ *
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-instanceof-builtins.md
+ * @evidence contracts/common.md#principled-implementation A strategy selects a list of built-in constructors, two lists of names correct it, and one switch chooses the predicate for errors, as the native decoder reads them.
+ * @evidence contracts/common.md#clear-and-simple-design The built-in selection, the caller's names and the rewrite of `Error` are separate members of one flat object.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Added and removed names are caller configuration rather than exceptions built into the rule.
+ * @evidence contracts/common.md#meaningful-documentation Each member says which constructors it selects, and the precedence of `exclude` is stated where a reader sets it.
+ */
+export interface ITtscLintUnicornNoInstanceofBuiltinsRuleOptions {
+  /**
+   * `"loose"` reports `Array`, `Function` and the wrappers of the primitives.
+   * `"strict"` adds the other built-in constructors, as `Error`, `Map`, `Date`
+   * and the typed arrays.
+   *
+   * @default "loose"
+   */
+  strategy?: "loose" | "strict";
+
+  /** Names of further constructors to report. */
+  include?: readonly string[];
+
+  /** Names of constructors never to report, over every other option. */
+  exclude?: readonly string[];
+
+  /**
+   * Report `instanceof Error` under either strategy, and rewrite it to
+   * `Error.isError()`.
+   *
+   * @default false
+   */
+  useErrorIsError?: boolean;
+}

@@ -291,5 +291,14 @@
       "assert(a);\" reports [], want [\"assert\"]",
       "assert.equal(a, b); f(assert); new assert(a);\" reports [\"assert.equal(a, b)\"], want []"
     ]
+  },
+  {
+    "issue": 3772,
+    "tests": [
+      "packages/lint/linthost/unicorn_no_instanceof_builtins_agrees_with_upstream_test.go"
+    ],
+    "failures": [
+      "a instanceof Map; with options \"\": reported = true, want false"
+    ]
   }
 ]

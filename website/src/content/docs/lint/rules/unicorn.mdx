@@ -37,7 +37,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-for-loop`](#rule-unicorn-no-for-loop): Prefer `for...of` over index-based `for` loops over arrays.
 - [`unicorn/no-hex-escape`](#rule-unicorn-no-hex-escape): Prefer Unicode escape over hexadecimal escape.
 - [`unicorn/no-immediate-mutation`](#rule-unicorn-no-immediate-mutation): Reject changing a variable directly after its assignment.
-- [`unicorn/no-instanceof-builtins`](#rule-unicorn-no-instanceof-builtins): Reject `instanceof` with a built-in constructor, which fails across realms and for primitives.
+- [`unicorn/no-instanceof-builtins`](#rule-unicorn-no-instanceof-builtins): Reject `instanceof` with `Array`, `Function` and the wrappers of the primitives.
 - [`unicorn/no-invalid-fetch-options`](#rule-unicorn-no-invalid-fetch-options): Reject GET / HEAD `fetch()` calls that also set a request `body`.
 - [`unicorn/no-invalid-remove-event-listener`](#rule-unicorn-no-invalid-remove-event-listener): Reject `removeEventListener` calls whose handler argument is a fresh function reference.
 - [`unicorn/no-keyword-prefix`](#rule-unicorn-no-keyword-prefix): Reject identifiers that start with a reserved word.
@@ -781,7 +781,9 @@ values.push(4);
 
 ### `unicorn/no-instanceof-builtins`
 
-Reject `instanceof Array`, `instanceof Error`, `instanceof Map` and the other built-in constructors. An object of another realm is no instance of the constructor here, and a primitive is no instance of its wrapper.
+Reject `instanceof Array`, `instanceof Function`, and `instanceof` with the wrappers `String`, `Number`, `Boolean`, `BigInt` and `Symbol`. An array of another realm is no instance of the `Array` here, and a primitive is no instance of its wrapper.
+
+`Array` is rewritten to `Array.isArray(x)` and `Function` to `typeof x === 'function'`. For a wrapper the `typeof` comparison is a suggestion, because `new String("a")` is an instance of `String` and has the type `object`. A constructor that the file declares itself is not the built-in and is not reported, where the upstream rule reads the name alone.
 
 Example:
 
@@ -791,6 +793,13 @@ const x: unknown = [];
 if (x instanceof Array) {
   void x;
 }
+```
+
+With `{ "strategy": "strict" }`, the other built-in constructors are reported too: the errors, the collections, the buffers with their typed arrays, `Object`, `RegExp`, `Date`, `Promise`, `Proxy` and `FinalizationRegistry`. `include` adds names, and `exclude` removes names. `useErrorIsError` reports `instanceof Error` and rewrites it to `Error.isError(x)`:
+
+```jsonc
+// lint.config.json rule entry
+"unicorn/no-instanceof-builtins": ["error", { "strategy": "strict", "exclude": ["Date"], "useErrorIsError": true }]
 ```
 
 <a id="rule-unicorn-no-invalid-fetch-options"></a>

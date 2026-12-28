@@ -9,6 +9,7 @@ import type {
   ITtscLintUnicornImportStyleRuleOptions,
   ITtscLintUnicornIsolatedFunctionsRuleOptions,
   ITtscLintUnicornNoArrayReduceRuleOptions,
+  ITtscLintUnicornNoInstanceofBuiltinsRuleOptions,
   ITtscLintUnicornNoNullRuleOptions,
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
@@ -35,7 +36,7 @@ import type {
  *
  * @reference https://github.com/sindresorhus/eslint-plugin-unicorn
  *
- * @evidence contracts/common.md#principled-implementation Explicit optional unicorn identifiers preserve severity-only settings and the fourteen dedicated options interfaces, keeping distinct policy values tied to their rule names.
+ * @evidence contracts/common.md#principled-implementation Explicit optional unicorn identifiers preserve severity-only settings and the dedicated options interfaces, keeping distinct policy values tied to their rule names.
  * @evidence contracts/common.md#clear-and-simple-design The modernization family shares severity tuple construction while separate option schemas own filename, import, source-pattern and target-environment policies.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Public and retained legacy identifiers are documented configuration keys; the map contains no generic built-in options fallback or fixture-specific setting.
  * @evidence contracts/common.md#meaningful-documentation Native comments identify modernization intent, default-free string patterns and retained legacy naming; family context, paragraphs and member spacing follow documentation guidance.
@@ -360,13 +361,14 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-immediate-mutation"?: TtscLintRuleSetting;
 
   /**
-   * Reject `instanceof` against recognized bare built-in names such as `Array`,
-   * `Error`, `Map` and `String`. The native name policy does not resolve a
-   * constructor's identity or certify cross-realm behavior.
+   * Reject `instanceof` with a constructor whose instances it cannot tell
+   * reliably: an array of another realm is no instance of `Array`, and no
+   * primitive is an instance of its wrapper. `Array`, `Function` and the
+   * wrappers are reported by default; the options select more constructors.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-instanceof-builtins.md
    */
-  "unicorn/no-instanceof-builtins"?: TtscLintRuleSetting;
+  "unicorn/no-instanceof-builtins"?: TtscLintRuleOptionsSetting<ITtscLintUnicornNoInstanceofBuiltinsRuleOptions>;
 
   /**
    * Reject GET / HEAD `fetch()` calls and `new Request()` that also set a
