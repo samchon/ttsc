@@ -686,7 +686,8 @@ export class TtscBenchmarkPerformanceSetup {
       );
       const next: string = text.replace(
         pattern,
-        `file:${path.join(this.options.paths.tarballRoot, target.file)}`,
+        // A path may hold `$&`, which a replacement string would expand (#3673).
+        () => `file:${path.join(this.options.paths.tarballRoot, target.file)}`,
       );
       if (next !== text) {
         text = next;

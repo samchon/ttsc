@@ -698,7 +698,8 @@ export namespace EvidenceBenchmarkReviewLedger {
           return failure(
             `Replacement oldText must occur exactly once; observed ${occurrences}.`,
           );
-        output = output.replace(replacement.oldText, replacement.newText);
+        // A replacement string would expand a `$&` of the new text (#3673).
+        output = output.replace(replacement.oldText, () => replacement.newText);
       }
       after = Buffer.from(output, "utf8");
     } else if (operation === "create")
