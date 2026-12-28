@@ -11,8 +11,8 @@ import { AuthoredTopology } from "../../internal/AuthoredTopology";
  * A rule can ask for a document that nobody has written yet. A watch that needs
  * the file first would never tell that it came.
  *
- * 1. Declare a missing file inside the project, one outside it, an empty glob,
- *    and two that name outputs of the project.
+ * 1. Declare a missing file inside the project, one outside it, an empty glob, and
+ *    two that name outputs of the project.
  * 2. Create and edit the declared ones: each is told as data of a rule.
  * 3. Write undeclared files and an output between them: nothing is told, and
  *    nothing reaches the compiler or loads the plugins again.

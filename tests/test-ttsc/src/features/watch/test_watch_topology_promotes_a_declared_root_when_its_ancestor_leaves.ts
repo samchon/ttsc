@@ -12,8 +12,8 @@ import { AuthoredTopology } from "../../internal/AuthoredTopology";
  * Once the declaration above leaves, its watch goes, and the directory below
  * must not go with it.
  *
- * 1. Declare a file outside the project, and then one in a directory below it
- *    too: only the upper directory is watched, and an edit below is told.
+ * 1. Declare a file outside the project, and then one in a directory below it too:
+ *    only the upper directory is watched, and an edit below is told.
  * 2. Declare the lower file alone: its own directory is watched, and an edit is
  *    told again.
  *

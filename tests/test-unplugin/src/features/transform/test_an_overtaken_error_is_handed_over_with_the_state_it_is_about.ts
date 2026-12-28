@@ -29,8 +29,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * 3. Let the project hold still, and require one compile after which nothing
  *    differs.
  * 4. Require no difference for an error of a project that held still. The error is
- *    a verdict on inputs that stay, so it is told again without a compile, until
- *    an edit.
+ *    a verdict on inputs that stay, so it is told again without a compile,
+ *    until an edit.
  *
  * @evidence contracts/testing.md#behavioral-verification transformTtsc runs whole over a real project with a supplied compiler, and both channels of a host receive what it hands over.
  * @evidence contracts/testing.md#independent-expectations Each row names the input it changed after the last read. The recorded states are compared with the disk by the rule that a host uses.

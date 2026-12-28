@@ -11,8 +11,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * used both states. Keeping either of them would hide that edit from the watch
  * (samchon/ttsc#2506).
  *
- * 1. Join two observations that agree, in both orders: the listing or digest
- *    stays before the physical path, and that before the bare kind.
+ * 1. Join two observations that agree, in both orders: the listing or digest stays
+ *    before the physical path, and that before the bare kind.
  * 2. Join two that cannot both hold, in both orders: `moved` stays, also against
  *    an observation that comes later.
  * 3. Join a reader that cannot tell what it saw: nothing is left to compare.

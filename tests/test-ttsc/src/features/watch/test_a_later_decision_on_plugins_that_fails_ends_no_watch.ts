@@ -14,8 +14,8 @@ const LINUX = { platform: "linux", streams: () => false } as const;
  * that turn ended the process, and the events it had taken were gone.
  *
  * 1. Edit two plugin sources, and refuse the question how the folder of one
- *    compares letter case. Its loss is told, with the word that everything has to
- *    be loaded again. The edit of the other source is still reported.
+ *    compares letter case. Its loss is told, with the word that everything has
+ *    to be loaded again. The edit of the other source is still reported.
  * 2. Move a link to a plugin source while the source is listed, and refuse the
  *    question in the turn that looks at the link again. The loss is told in the
  *    same way.

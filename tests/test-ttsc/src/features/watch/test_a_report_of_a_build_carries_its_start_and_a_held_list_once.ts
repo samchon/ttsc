@@ -9,8 +9,8 @@ import { openWatchClient } from "../../internal/authorWatchChannel";
  * The list names every file of the program. Sent after each build, it costs a
  * large project a copy that tells nothing new.
  *
- * 1. Begin a build and report its files: the request names the start, the mode
- *    and the revision. Its rejection arrives as an Error.
+ * 1. Begin a build and report its files: the request names the start, the mode and
+ *    the revision. Its rejection arrives as an Error.
  * 2. Refuse the delivery of another list: the worker does not hold it.
  * 3. Report that list repeatedly, a refresh without a list and an equal list of
  *    another identity. Only the list that the worker holds is a marker.

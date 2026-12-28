@@ -10,8 +10,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * project is such a one (samchon/ttsc#2895, samchon/ttsc#3069).
  *
  * 1. Scan a checked source with a hundred imports, and require that none is kept.
- * 2. Stop checking it and require every name, then check it again and require
- *    that none is kept.
+ * 2. Stop checking it and require every name, then check it again and require that
+ *    none is kept.
  * 3. Stop checking it once more, and require every name again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production scan reads a written source; its answers are compared, and so is all that it holds between two questions.

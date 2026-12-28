@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    watch, and give the right back. The loss is told.
  * 2. Do it again: the watch is not opened a second time without a pause.
  * 3. End a watch with the error for a missing path while the folder refuses the
- *    look, as Windows does during a removal. Nothing is told, and each end opens
- *    the watch again.
+ *    look, as Windows does during a removal. Nothing is told, and each end
+ *    opens the watch again.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology looks at a real folder without the right to read it. The case observes what is told and how often the watch opens.
  * @evidence contracts/testing.md#independent-expectations The case takes the right away and names the error of each end, so it knows which folder still stands.

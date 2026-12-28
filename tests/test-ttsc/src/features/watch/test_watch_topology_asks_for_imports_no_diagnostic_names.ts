@@ -15,8 +15,8 @@ import {
  * The compiler tells nobody of such an import, so `@types/name` installed later
  * started no build (samchon/ttsc#2449).
  *
- * 1. Write a source right after a report: it starts a build as any edit does,
- *    and is read as it is then, since the report waits for no reading.
+ * 1. Write a source right after a report: it starts a build as any edit does, and
+ *    is read as it is then, since the report waits for no reading.
  * 2. Report an edit that adds no import: nothing is asked again. One that adds a
  *    silent import asks once. Changing its importer asks again (#3072).
  * 3. Install the declarations: their event starts one build.

@@ -16,7 +16,8 @@ import { AuthoredTopology } from "../../internal/AuthoredTopology";
  * compared with the bytes of the first, or the plugin runs from an old binary.
  *
  * 1. Name the module and the package of a plugin, which tells nothing. Edit a
- *    source, and name the package, the module, or both again: the edit is told.
+ *    source, and name the package, the module, or both again: the edit is
+ *    told.
  * 2. Name another plugin in its place, or remove and create the package again: the
  *    next edit is told.
  * 3. Queue an edit and name no plugin: each of its watches closes, the queued edit

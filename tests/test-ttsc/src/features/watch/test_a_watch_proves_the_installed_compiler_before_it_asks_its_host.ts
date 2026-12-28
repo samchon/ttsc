@@ -14,9 +14,9 @@ import { authorResidentCompiler } from "../../internal/authorResidentCompiler";
  * would go on with the former one, and selecting the compiler anew at every
  * save would cost more than the question itself (samchon/ttsc#2729).
  *
- * 1. Install another commit, another version and another executable: each starts
- *    a new host once. While every file seems to stay, nothing is selected
- *    again. Remove the compiler, put it back, and install one without a commit.
+ * 1. Install another commit, another version and another executable: each starts a
+ *    new host once. While every file seems to stay, nothing is selected again.
+ *    Remove the compiler, put it back, and install one without a commit.
  * 2. Record one file twice while it moves: the selection is not proven.
  * 3. Save below one, two and three directories: each cycle asks about two files
  *    for each directory and three of the installation, also after an edited

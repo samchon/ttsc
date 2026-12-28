@@ -11,11 +11,11 @@ import { authorSilentImports } from "../../internal/authorSilentImports";
  * A question without need costs a compiler start with every build. A member at
  * another entry of the same package answers nothing (samchon/ttsc#2517).
  *
- * 1. Install packages whose manifests make their one member the entry, a
- *    subpath or neither.
+ * 1. Install packages whose manifests make their one member the entry, a subpath
+ *    or neither.
  * 2. Report a build of one source per row without a diagnostic.
- * 3. Require one question where no member answers the import, and none where
- *    all are answered.
+ * 3. Require one question where no member answers the import, and none where all
+ *    are answered.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology reads real sources, configs and manifests, and the authored compiler counts its questions.
  * @evidence contracts/testing.md#independent-expectations Node's and TypeScript's entry rules fix which file each manifest names.

@@ -12,11 +12,11 @@ import type { answerCommands } from "./answerCommands";
 /**
  * One project whose plugins are of every kind a native host can hold.
  *
- * `check` is a check with a linked form and the contributor `rules`. `linked` is
- * a transform library, `host` an executable that preserves the check's sources,
- * `legacy` the same executable without that promise, and the source of `absent`
- * does not exist. Go and the descriptor runtime are answered here, and each
- * binary says what Go built it from.
+ * `check` is a check with a linked form and the contributor `rules`. `linked`
+ * is a transform library, `host` an executable that preserves the check's
+ * sources, `legacy` the same executable without that promise, and the source of
+ * `absent` does not exist. Go and the descriptor runtime are answered here, and
+ * each binary says what Go built it from.
  */
 export class AuthoredHostProject {
   /** The text of the project's one source file. */

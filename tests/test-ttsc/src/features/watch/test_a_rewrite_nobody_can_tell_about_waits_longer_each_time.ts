@@ -22,8 +22,8 @@ const LONGEST = 2 ** 31 - 1;
  *    builds without it: a build is asked for at once and stands for the other.
  * 3. Let the build asked for pass without a writing: the next one is a first one
  *    again.
- * 4. Double up to the longest delay of a timer, and write a config again, which
- *    no host is asked about.
+ * 4. Double up to the longest delay of a timer, and write a config again, which no
+ *    host is asked about.
  *
  * @evidence contracts/testing.md#behavioral-verification The real client of the watch starts each delay through the supplied timer and asks for the build when the case lets it end.
  * @evidence contracts/testing.md#independent-expectations The first second, its doubling and the largest timer of Node are written here.

@@ -13,8 +13,8 @@ import { authorUnresolvedImportWatch } from "../../internal/authorUnresolvedImpo
  *
  * 1. Answer with a file found behind two links. Remove the first, or point the
  *    second elsewhere or to nothing: each starts one build.
- * 2. Answer with a link that leads nowhere. Create the directory it names:
- *    nothing starts. Put a file into it: one build starts.
+ * 2. Answer with a link that leads nowhere. Create the directory it names: nothing
+ *    starts. Put a file into it: one build starts.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner takes authored answers and events over real links; its builds are observed.
  * @evidence contracts/testing.md#independent-expectations The case writes each link, so it knows which change moves the way to the file and which directory a dangling link names.

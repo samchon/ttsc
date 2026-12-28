@@ -10,8 +10,8 @@ import { nextTurn, openWatchWorker } from "../../internal/authorWatchChannel";
  * A port closed too early loses the answer a launcher waits for. A topology
  * kept after its launcher left holds its watches forever.
  *
- * 1. Wait for idle, close, and wait for idle again: the topology closes, the
- *    later request is refused, and the port stays open.
+ * 1. Wait for idle, close, and wait for idle again: the topology closes, the later
+ *    request is refused, and the port stays open.
  * 2. Let the first wait end: it is answered, and the port closes.
  * 3. Disconnect the launcher while it waits for idle: the topology closes, and
  *    nothing is sent. The watch of another launcher stays (samchon/ttsc#3124).

@@ -14,8 +14,8 @@ const LOST = "the drive is gone (reload)";
  * a watch, and goes on (samchon/ttsc#3978).
  *
  * The system calls these listeners, so nothing above them catches an error. The
- * question how a folder compares letter case can fail there, and the error ended
- * `ttsc --watch`.
+ * question how a folder compares letter case can fail there, and the error
+ * ended `ttsc --watch`.
  *
  * 1. Refuse that question while an event names a plugin source, by text or by
  *    bytes, or a file in a new folder. The loss is told, together with the word

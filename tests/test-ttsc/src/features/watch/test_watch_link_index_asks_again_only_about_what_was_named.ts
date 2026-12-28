@@ -15,12 +15,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A program names thousands of entries, and almost none is a link. An old
  * answer about one leaves the files behind it without a watch (#2230).
  *
- * 1. Ask about entries beside and behind two links: each directory is listed
- *    once, and only the links are confirmed. Ask again: nothing is read.
+ * 1. Ask about entries beside and behind two links: each directory is listed once,
+ *    and only the links are confirmed. Ask again: nothing is read.
  * 2. Name an entry that is still what it was, one that is a link no more, and one
  *    that became a link: only the named entry is asked about.
- * 3. Doubt a directory above a listed one, then release both: each time the
- *    listed one is listed again. Keep it as a watched one: it is not.
+ * 3. Doubt a directory above a listed one, then release both: each time the listed
+ *    one is listed again. Keep it as a watched one: it is not.
  * 4. Ask about the root of the volume, a name with an accent, and two names that
  *    differ only in letter case.
  *
@@ -70,7 +70,10 @@ export function test_watch_link_index_asks_again_only_about_what_was_named(): vo
     const { asked, links } = open();
     const accented = at("x/caf\u00e9");
     fs.mkdirSync(accented);
-    assert.deepEqual([links.has(accented), links.has(accented)], [false, false]);
+    assert.deepEqual(
+      [links.has(accented), links.has(accented)],
+      [false, false],
+    );
     assert.deepEqual(asked, [accented], "it is asked about itself, once");
   });
   ledger.row("two names that differ only in letter case", () => {

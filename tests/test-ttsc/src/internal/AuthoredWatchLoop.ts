@@ -312,12 +312,7 @@ export namespace AuthoredWatchLoop {
         ...session,
       }),
       topology: (options, callbacks) =>
-        (topology = new AsyncWatchTopology(
-          options,
-          callbacks,
-          connect,
-          later,
-        )),
+        (topology = new AsyncWatchTopology(options, callbacks, connect, later)),
       waited: () => 0,
       workspace: (options, callbacks) => {
         delegate = callbacks;
@@ -405,8 +400,8 @@ export namespace AuthoredWatchLoop {
       thread,
       /**
        * Each change the launcher heard of, with the times it decides by and the
-       * build it compares them with. A case that counts builds reports them when
-       * the count is wrong.
+       * build it compares them with. A case that counts builds reports them
+       * when the count is wrong.
        */
       told,
     };

@@ -10,8 +10,8 @@ import { nextTurn, openWatchWorker } from "../../internal/authorWatchChannel";
  * (samchon/ttsc#3903). Roots that nobody listens for would be collected and
  * copied for nothing (samchon/ttsc#3119).
  *
- * 1. Open without a listener for the roots: the topology is given none, and a
- *    root that could not be watched is told all the same.
+ * 1. Open without a listener for the roots: the topology is given none, and a root
+ *    that could not be watched is told all the same.
  * 2. Open with one: the roots are sent.
  * 3. Tell of a rewritten file with one time and with two, and of a changed input
  *    with none, one and two: exactly the told times are sent.

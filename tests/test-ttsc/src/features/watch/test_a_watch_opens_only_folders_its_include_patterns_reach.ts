@@ -105,8 +105,8 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
 
 /**
  * The folders one project's watch holds after its first build failed, after the
- * next one reported its members, and while an import waits for a file. `arrived`
- * holds what was told of that file once it came.
+ * next one reported its members, and while an import waits for a file.
+ * `arrived` holds what was told of that file once it came.
  */
 async function open(
   platform: "darwin" | "linux",

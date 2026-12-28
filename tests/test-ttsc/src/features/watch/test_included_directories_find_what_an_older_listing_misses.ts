@@ -16,8 +16,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * directory leaves the sources in it without a watch.
  *
  * 1. Walk a tree with nested, empty and linked directories: each is named.
- * 2. Add a directory after that listing: the next question names it alone, and
- *    the one after it names nothing.
+ * 2. Add a directory after that listing: the next question names it alone, and the
+ *    one after it names nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The real config reader and the real walk run over real directories and share one real set of listings.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the directories of each answer.

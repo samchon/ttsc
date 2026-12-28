@@ -51,9 +51,9 @@ export class WatchBuildObservation {
   /**
    * Observe one output stream of the session until it ends or fails.
    *
-   * The stream decodes its bytes as one text. A character whose bytes lie in two
-   * chunks therefore arrives whole with the second one, and output of the other
-   * stream may stand between the two.
+   * The stream decodes its bytes as one text. A character whose bytes lie in
+   * two chunks therefore arrives whole with the second one, and output of the
+   * other stream may stand between the two.
    *
    * @evidence contracts/common.md#principled-implementation Node keeps the bytes of an unfinished character in the decoder of its own stream, so neither a chunk border nor the other stream changes a character. A stream error keeps its identity.
    * @evidence contracts/common.md#clear-and-simple-design One operation connects text and failure of a stream to the two existing entries.

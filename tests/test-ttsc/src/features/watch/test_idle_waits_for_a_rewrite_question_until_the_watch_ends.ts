@@ -16,8 +16,8 @@ import { nextTurn, openWatchClient } from "../../internal/authorWatchChannel";
  * 1. Rewrite one file twice during a build, which leaves one question open. Let
  *    the worker answer two idle requests: neither caller goes on.
  * 2. Answer the question: both go on, and the build is asked for.
- * 3. Close the watch, or lose its worker, before the answer: both are rejected
- *    at once, and the late answer asks for nothing.
+ * 3. Close the watch, or lose its worker, before the answer: both are rejected at
+ *    once, and the late answer asks for nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client runs against an authored worker and an authored host, and the case reads what the callers and the watch heard.
  * @evidence contracts/testing.md#independent-expectations The first rewrite asks for a build by itself. A second one is requested only by an answer that the watch still takes.
