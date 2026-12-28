@@ -106,7 +106,8 @@ func lastLineOffset(s string) int {
 }
 
 // sourceLineBreakSize returns the byte width of an ECMAScript line terminator
-// at pos, an offset inside src. CRLF is one break; Unicode line and paragraph separators use three bytes.
+// at pos, an offset inside src. CRLF is one break; Unicode line and paragraph
+// separators use three bytes.
 func sourceLineBreakSize(src string, pos int) int {
   switch src[pos] {
   case '\r':

@@ -91,13 +91,5 @@ func printObjectLiteral(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
 // would be silently collapsed onto one line, which Prettier never
 // does.
 func objectHasNewlineAfterBrace(src string, node *shimast.Node, firstProp *shimast.Node) bool {
-  if node == nil || firstProp == nil {
-    return false
-  }
-  brace := shimscanner.SkipTrivia(src, node.Pos())
-  propStart := shimscanner.SkipTrivia(src, firstProp.Pos())
-  if brace < 0 || propStart <= brace || propStart > len(src) {
-    return false
-  }
-  return hasLineBreak(src[brace:propStart])
+  return hasLineBreak(src[shimscanner.SkipTrivia(src, node.Pos()):shimscanner.SkipTrivia(src, firstProp.Pos())])
 }

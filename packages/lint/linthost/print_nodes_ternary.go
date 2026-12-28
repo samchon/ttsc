@@ -32,9 +32,6 @@ import (
 // half-reflowed shape.
 func printConditionalExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   body, covered := buildConditionalChain(ctx, node, ctx.indentUnit())
-  if body.IsNil() {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   return Group(body), covered
 }
 
@@ -45,9 +42,6 @@ func printConditionalExpression(ctx *PrintContext, node *shimast.Node) (Doc, boo
 // Group that owns the break decision.
 func buildConditionalChain(ctx *PrintContext, node *shimast.Node, indentCols int) (Doc, bool) {
   cond := node.AsConditionalExpression()
-  if cond == nil || cond.Condition == nil || cond.WhenTrue == nil || cond.WhenFalse == nil {
-    return Doc{}, true
-  }
   // A comment around the `?`/`:` markers (`a ? /* c */ b : c`) would be dropped
   // by the minted "? "/": " text — the markers are not AST children, so a
   // nested conditional's gap comment slips past the top-level print-width scan

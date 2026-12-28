@@ -98,9 +98,9 @@ func isTaggedTemplateElement(node *shimast.Node) bool {
 }
 
 // hasCommentBetween reports whether a comment begins anywhere in the source
-// range [from, to) of the text. Fixers whose TextEdit keeps only part of the replaced
-// span use it on the discarded sub-ranges: a comment there would be silently
-// deleted by the edit, so the fix must be declined.
+// range [from, to) of the text. Fixers whose TextEdit keeps only part of the
+// replaced span use it on the discarded sub-ranges: a comment there would be
+// silently deleted by the edit, so the fix must be declined.
 //
 // The scan alternates SkipTriviaEx (whitespace, with StopAtComments so a
 // comment opener is not consumed) with a two-byte opener check that

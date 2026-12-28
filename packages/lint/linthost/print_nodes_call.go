@@ -33,9 +33,6 @@ func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return Doc{}, true
   }
   call := node.AsCallExpression()
-  if call == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   parts := []Doc{}
   covered := true
   if call.Expression != nil {
@@ -95,9 +92,6 @@ func printNewExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return Doc{}, true
   }
   ne := node.AsNewExpression()
-  if ne == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   parts := []Doc{Text("new ")}
   covered := true
   if ne.Expression != nil {
@@ -283,31 +277,20 @@ var testCalleePatterns = map[string]bool{
 }
 
 // calleeChain builds the dotted member-access chain of a callee rooted at a
-// plain identifier (`test.describe.only` becomes "test.describe.only"), or ""
-// when the callee is not a pure identifier / property-access chain (a computed
-// access, a call, `this`, etc.).
+// plain identifier (`test.describe.only` becomes "test.describe.only"). A callee
+// of any other shape (a computed access, a call, `this`, a private name) gives a
+// text that no name of testCalleePatterns equals.
 func calleeChain(node *shimast.Node) string {
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    return identifierText(node)
-  case shimast.KindPropertyAccessExpression:
-    pa := node.AsPropertyAccessExpression()
-    if pa == nil || pa.Name() == nil || pa.Name().Kind != shimast.KindIdentifier {
-      return ""
-    }
-    base := calleeChain(pa.Expression)
-    if base == "" {
-      return ""
-    }
-    return base + "." + identifierText(pa.Name())
+  if node.Kind == shimast.KindPropertyAccessExpression {
+    return calleeChain(node.Expression()) + "." + identifierText(node.Name())
   }
-  return ""
+  return identifierText(node)
 }
 
 // testCalleeName reports whether `callee` is one of Prettier's recognized
 // test-framework callees (see testCalleePatterns).
 func testCalleeName(callee *shimast.Node) bool {
-  return callee != nil && testCalleePatterns[calleeChain(callee)]
+  return testCalleePatterns[calleeChain(callee)]
 }
 
 // isTestCall reports whether `node` is a test-framework call Prettier prints
@@ -320,20 +303,17 @@ func testCalleeName(callee *shimast.Node) bool {
 // two-argument form (the overwhelming shape); a three-argument timeout variant
 // falls through to ordinary hugging.
 func isTestCall(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindCallExpression {
+  if node.Kind != shimast.KindCallExpression {
     return false
   }
   call := node.AsCallExpression()
-  if call == nil || call.QuestionDotToken != nil || call.Arguments == nil {
+  if call.QuestionDotToken != nil {
     return false
   }
   args := call.Arguments.Nodes
   // Prettier accepts a two- or three-argument test call (the third is a numeric
   // timeout): `it("name", () => { … })` and `it("name", () => { … }, 2500)`.
   if len(args) != 2 && len(args) != 3 {
-    return false
-  }
-  if args[0] == nil || args[1] == nil {
     return false
   }
   switch args[0].Kind {
@@ -350,7 +330,7 @@ func isTestCall(node *shimast.Node) bool {
     // The timeout argument must be numeric, and the callback a block-bodied
     // function/arrow taking at most one parameter (Prettier's
     // isFunctionOrArrowExpressionWithBody + parameter-count gate).
-    if args[2] == nil || args[2].Kind != shimast.KindNumericLiteral {
+    if args[2].Kind != shimast.KindNumericLiteral {
       return false
     }
     return isBlockBodiedCallback(args[1]) && len(authoredNodes(args[1].Parameters())) <= 1
@@ -361,30 +341,14 @@ func isTestCall(node *shimast.Node) bool {
 // isBlockBodiedCallback reports whether a node is a function expression or an
 // arrow with a block body (Prettier's isFunctionOrArrowExpressionWithBody).
 func isBlockBodiedCallback(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindFunctionExpression:
-    return true
-  case shimast.KindArrowFunction:
-    a := node.AsArrowFunction()
-    return a != nil && a.Body != nil && a.Body.Kind == shimast.KindBlock
-  }
-  return false
+  return node.Kind == shimast.KindFunctionExpression ||
+    node.Kind == shimast.KindArrowFunction && node.AsArrowFunction().Body.Kind == shimast.KindBlock
 }
 
 // isFunctionLikeArg reports whether an argument is a function or arrow
 // expression, the two shapes Prettier counts as "function" arguments.
 func isFunctionLikeArg(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindArrowFunction, shimast.KindFunctionExpression:
-    return true
-  }
-  return false
+  return node.Kind == shimast.KindArrowFunction || node.Kind == shimast.KindFunctionExpression
 }
 
 // callArgsContainFunctionLike reports whether a CALL expression's own argument
@@ -394,19 +358,7 @@ func isFunctionLikeArg(node *shimast.Node) bool {
 // isCallExpression matches CallExpression / OptionalCallExpression but NOT a
 // NewExpression, so `foo(new Bar(() => x), other)` is left inline.
 func callArgsContainFunctionLike(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindCallExpression {
-    return false
-  }
-  c := node.AsCallExpression()
-  if c == nil || c.Arguments == nil {
-    return false
-  }
-  for _, a := range c.Arguments.Nodes {
-    if isFunctionLikeArg(a) {
-      return true
-    }
-  }
-  return false
+  return node.Kind == shimast.KindCallExpression && slices.ContainsFunc(node.Arguments(), isFunctionLikeArg)
 }
 
 // isFunctionCompositionArgs mirrors Prettier's predicate of the same name: a
@@ -456,29 +408,13 @@ func argListForcesFunctionBreak(args []*shimast.Node, decoratorCall bool) bool {
 // its flat-fit fast path does not leave such a call/new inline when the source
 // wrote it on one line.
 func callForcesFunctionBreak(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  var args *shimast.NodeList
   switch node.Kind {
   case shimast.KindCallExpression:
-    if c := node.AsCallExpression(); c != nil {
-      args = c.Arguments
-    }
+    return argListForcesFunctionBreak(node.Arguments(), node.Parent.Kind == shimast.KindDecorator)
   case shimast.KindNewExpression:
-    if n := node.AsNewExpression(); n != nil {
-      args = n.Arguments
-    }
-  default:
-    return false
+    return argListForcesFunctionBreak(node.Arguments(), false)
   }
-  if args == nil {
-    return false
-  }
-  // A new expression is never a decorator's call.
-  decoratorCall := node.Kind == shimast.KindCallExpression &&
-    node.Parent != nil && node.Parent.Kind == shimast.KindDecorator
-  return argListForcesFunctionBreak(args.Nodes, decoratorCall)
+  return false
 }
 
 // isUseMemoArrowArrayShape reports the ONE leading-argument shape Prettier
@@ -600,9 +536,6 @@ func couldExpandArg(arg *shimast.Node, inChain bool) bool {
     return inner != nil && !isJSDocCast(arg) && couldExpandArg(stripParens(inner), false)
   case shimast.KindArrowFunction:
     arrow := arg.AsArrowFunction()
-    if arrow == nil || arrow.Body == nil {
-      return false
-    }
     // The parentheses of `(x) => ({ … })` are no node of Prettier's tree.
     body := stripParens(arrow.Body)
     // A return type that names another type may itself be long. Prettier hugs
@@ -653,27 +586,10 @@ func shouldHugFirstArgument(ctx *PrintContext, args []*shimast.Node) bool {
   if len(args) != 2 {
     return false
   }
+  // An expression-bodied arrow carries no internal break point to hug.
   first, second := args[0], args[1]
-  if first == nil || second == nil {
-    return false
-  }
-  return isFirstArgHuggableCallback(first) &&
+  return isBlockBodiedCallback(first) &&
     isHopefullyShortArg(ctx, second) && !couldExpandArg(stripParens(second), false)
-}
-
-// isFirstArgHuggableCallback reports whether `node` is the callback shape
-// Prettier hugs in the first-argument position: a function expression or
-// an arrow with a block body. An expression-bodied arrow is excluded
-// because it carries no internal break point.
-func isFirstArgHuggableCallback(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindFunctionExpression:
-    return true
-  case shimast.KindArrowFunction:
-    arrow := node.AsArrowFunction()
-    return arrow != nil && arrow.Body != nil && arrow.Body.Kind == shimast.KindBlock
-  }
-  return false
 }
 
 // isHopefullyShortArg ports Prettier's isHopefullyShortCallArgument: whether an
@@ -740,7 +656,7 @@ func isSimpleCallArg(ctx *PrintContext, node *shimast.Node, depth int) bool {
     return !nodeSpansMultipleLines(ctx, node)
   case shimast.KindTemplateExpression:
     template := node.AsTemplateExpression()
-    if template == nil || template.TemplateSpans == nil || nodeSpansMultipleLines(ctx, template.Head) {
+    if nodeSpansMultipleLines(ctx, template.Head) {
       return false
     }
     return !slices.ContainsFunc(template.TemplateSpans.Nodes, func(node *shimast.Node) bool {
@@ -788,17 +704,12 @@ func isSimpleCallArg(ctx *PrintContext, node *shimast.Node, depth int) bool {
 // hug and the list explodes, matching Prettier.
 func isSimpleCastType(typeNode *shimast.Node) bool {
   node := typeNode
-  for i := 0; i < 2 && node != nil && node.Kind == shimast.KindArrayType; i++ {
-    at := node.AsArrayTypeNode()
-    if at == nil || at.ElementType == nil {
-      return false
-    }
-    node = at.ElementType
+  for i := 0; i < 2 && node.Kind == shimast.KindArrayType; i++ {
+    node = node.AsArrayTypeNode().ElementType
   }
-  if node != nil && node.Kind == shimast.KindTypeReference {
-    if ref := node.AsTypeReferenceNode(); ref != nil && ref.TypeArguments != nil &&
-      len(ref.TypeArguments.Nodes) == 1 {
-      node = ref.TypeArguments.Nodes[0]
+  if node.Kind == shimast.KindTypeReference {
+    if arguments := node.AsTypeReferenceNode().TypeArguments; arguments != nil && len(arguments.Nodes) == 1 {
+      node = arguments.Nodes[0]
     }
   }
   return isSimpleTypeNode(node)
@@ -807,9 +718,6 @@ func isSimpleCastType(typeNode *shimast.Node) bool {
 // isSimpleTypeNode mirrors Prettier's isSimpleType: a keyword/primitive type, a
 // literal type, `this`, or a bare type reference with NO type arguments.
 func isSimpleTypeNode(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindStringKeyword, shimast.KindNumberKeyword, shimast.KindBooleanKeyword,
     shimast.KindAnyKeyword, shimast.KindUnknownKeyword, shimast.KindVoidKeyword,
@@ -818,8 +726,8 @@ func isSimpleTypeNode(node *shimast.Node) bool {
     shimast.KindThisType, shimast.KindLiteralType, shimast.KindTemplateLiteralType:
     return true
   case shimast.KindTypeReference:
-    ref := node.AsTypeReferenceNode()
-    return ref != nil && (ref.TypeArguments == nil || len(ref.TypeArguments.Nodes) == 0)
+    arguments := node.AsTypeReferenceNode().TypeArguments
+    return arguments == nil || len(arguments.Nodes) == 0
   }
   return false
 }

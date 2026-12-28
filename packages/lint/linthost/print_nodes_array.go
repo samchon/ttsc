@@ -105,9 +105,6 @@ func arrayShouldForceBreak(elems []*shimast.Node) bool {
 // isMultiChildArrayOrObject reports whether `node` is an array or object literal
 // with more than one element/property.
 func isMultiChildArrayOrObject(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindArrayLiteralExpression:
     if a := node.AsArrayLiteralExpression(); a != nil && a.Elements != nil {
@@ -126,14 +123,7 @@ func isMultiChildArrayOrObject(node *shimast.Node) bool {
 // consults it so its flat-fit fast path does not leave such an array inline
 // when the source wrote it on one line.
 func arrayForcesBreak(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindArrayLiteralExpression {
-    return false
-  }
-  arr := node.AsArrayLiteralExpression()
-  if arr == nil || arr.Elements == nil {
-    return false
-  }
-  return arrayShouldForceBreak(arr.Elements.Nodes)
+  return node.Kind == shimast.KindArrayLiteralExpression && arrayShouldForceBreak(node.Elements())
 }
 
 // fastPathForcesBreak reports whether `node`, or a force-breaking node nested
@@ -142,7 +132,8 @@ func arrayForcesBreak(node *shimast.Node) bool {
 // function bodies, conditional parts, parenthesized and cast expressions, and
 // printable object-member bodies. The forced descendant can be a same-kind composite
 // array, a function-composition call, or a non-empty block. Without the walk,
-// the outer node's fast path would return before the descendant could deny it.
+// the outer node's fast path would return before the descendant could deny it. A
+// method without a body gives nil.
 func fastPathForcesBreak(node *shimast.Node, src string) bool {
   if node == nil {
     return false
@@ -188,9 +179,6 @@ func fastPathForcesBreak(node *shimast.Node, src string) bool {
     // would stay flat where Prettier breaks them.
     if o := node.AsObjectLiteralExpression(); o != nil && o.Properties != nil {
       for _, p := range o.Properties.Nodes {
-        if p == nil {
-          continue
-        }
         switch p.Kind {
         case shimast.KindPropertyAssignment,
           shimast.KindMethodDeclaration,
@@ -213,14 +201,10 @@ func fastPathForcesBreak(node *shimast.Node, src string) bool {
 // when it fits: one carrying a statement or a comment. Whitespace-only `{}` is
 // the empty negative twin and remains flat.
 func blockForcesBreak(node *shimast.Node, src string) bool {
-  if node == nil || node.Kind != shimast.KindBlock {
+  if node.Kind != shimast.KindBlock {
     return false
   }
-  block := node.AsBlock()
-  if block == nil || block.Statements == nil {
-    return false
-  }
-  if len(block.Statements.Nodes) > 0 {
+  if len(node.Statements()) > 0 {
     return true
   }
   start := shimscanner.SkipTrivia(src, node.Pos())
@@ -231,38 +215,13 @@ func blockForcesBreak(node *shimast.Node, src string) bool {
 }
 
 // functionLikeBody returns the part of an arrow, function expression, or
-// object member that an enclosing reflow prints structurally.
+// object member that an enclosing reflow prints structurally, or nil for a
+// method without a body, which the checker rejects and the parser accepts.
 func functionLikeBody(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
+  if node.Kind == shimast.KindPropertyAssignment {
+    return node.Initializer()
   }
-  switch node.Kind {
-  case shimast.KindArrowFunction:
-    if arrow := node.AsArrowFunction(); arrow != nil {
-      return arrow.Body
-    }
-  case shimast.KindFunctionExpression:
-    if function := node.AsFunctionExpression(); function != nil {
-      return function.Body
-    }
-  case shimast.KindPropertyAssignment:
-    if property := node.AsPropertyAssignment(); property != nil {
-      return property.Initializer
-    }
-  case shimast.KindMethodDeclaration:
-    if method := node.AsMethodDeclaration(); method != nil {
-      return method.Body
-    }
-  case shimast.KindGetAccessor:
-    if accessor := node.AsGetAccessorDeclaration(); accessor != nil {
-      return accessor.Body
-    }
-  case shimast.KindSetAccessor:
-    if accessor := node.AsSetAccessorDeclaration(); accessor != nil {
-      return accessor.Body
-    }
-  }
-  return nil
+  return node.Body()
 }
 
 // isConciselyPrintedArray reports whether an array should use Prettier's
@@ -289,21 +248,12 @@ func isConciselyPrintedArray(elems []*shimast.Node) bool {
 // isNumericLiteral matches only a number-valued literal, so `[1n, 2n]` prints
 // one element per line rather than filling.
 func isNumericArrayElement(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindNumericLiteral:
-    return true
-  case shimast.KindPrefixUnaryExpression:
-    u := node.AsPrefixUnaryExpression()
-    if u == nil || u.Operand == nil {
+  if node.Kind == shimast.KindPrefixUnaryExpression {
+    sign := node.AsPrefixUnaryExpression()
+    if sign.Operator != shimast.KindPlusToken && sign.Operator != shimast.KindMinusToken {
       return false
     }
-    if u.Operator != shimast.KindPlusToken && u.Operator != shimast.KindMinusToken {
-      return false
-    }
-    return u.Operand.Kind == shimast.KindNumericLiteral
+    node = sign.Operand
   }
-  return false
+  return node.Kind == shimast.KindNumericLiteral
 }

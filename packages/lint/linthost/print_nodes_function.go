@@ -81,9 +81,6 @@ func (ctx *PrintContext) arrowBody(body *shimast.Node) *shimast.Node {
 // `=>`. Object and array bodies already carry their own group and use the
 // ordinary arrow printer; these shapes need a group owned by the arrow itself.
 func arrowBodyBreaksAfterArrow(body *shimast.Node) bool {
-  if body == nil {
-    return false
-  }
   switch body.Kind {
   case shimast.KindCallExpression,
     shimast.KindConditionalExpression,
@@ -102,9 +99,6 @@ func arrowBodyBreaksAfterArrow(body *shimast.Node) bool {
 func printArrowWithBreakableExpressionBody(ctx *PrintContext, node, body, bare *shimast.Node) (Doc, bool) {
   nodeStart := shimscanner.SkipTrivia(ctx.Source, node.Pos())
   bodyStart := shimscanner.SkipTrivia(ctx.Source, body.Pos())
-  if nodeStart < 0 || bodyStart < nodeStart || bodyStart > len(ctx.Source) {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   prefix := strings.TrimRight(ctx.Source[nodeStart:bodyStart], " \t\r\n")
   if hasLineBreak(prefix) || !strings.HasSuffix(prefix, "=>") {
     return printFunctionLike(ctx, node, body)
@@ -182,14 +176,9 @@ func printFunctionLike(ctx *PrintContext, node, body *shimast.Node) (Doc, bool) 
 //
 // The second return value is the `covered` flag: see PrintNode.
 func printObjectMember(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  body := objectMemberBody(node)
+  body := functionLikeBody(node)
   if body == nil {
-    // A shorthand property (`{ a }`), a spread (`{ ...rest }`), or a member
-    // whose body the parser did not produce. There is nothing to lay out, so
-    // the source bytes round-trip.
+    // There is nothing to lay out, so the source bytes round-trip.
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
   // A comment between the head and the body would sit inside the verbatim
@@ -202,31 +191,6 @@ func printObjectMember(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return doc, covered
   }
   return printFunctionLike(ctx, node, body)
-}
-
-// objectMemberBody returns the part of an object-literal member the printer
-// lays out — a callable member's block, or a property assignment's initializer
-// — or nil when the member has neither.
-func objectMemberBody(node *shimast.Node) *shimast.Node {
-  switch node.Kind {
-  case shimast.KindPropertyAssignment:
-    if p := node.AsPropertyAssignment(); p != nil {
-      return p.Initializer
-    }
-  case shimast.KindMethodDeclaration:
-    if m := node.AsMethodDeclaration(); m != nil {
-      return m.Body
-    }
-  case shimast.KindGetAccessor:
-    if g := node.AsGetAccessorDeclaration(); g != nil {
-      return g.Body
-    }
-  case shimast.KindSetAccessor:
-    if s := node.AsSetAccessorDeclaration(); s != nil {
-      return s.Body
-    }
-  }
-  return nil
 }
 
 // printParenthesizedExpression renders `( expr )`. The parentheses are
@@ -344,19 +308,13 @@ func printBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
       // multi-line comment body keeps its original columns and therefore
       // remains uncovered.
       start := shimscanner.SkipTrivia(ctx.Source, node.Pos())
-      end := node.End()
-      if start < 0 || end <= start+1 || end > len(ctx.Source) ||
-        ctx.Source[start] != '{' || ctx.Source[end-1] != '}' {
-        return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-      }
-      rawInner := ctx.Source[start+1 : end-1]
-      inner := strings.TrimSpace(rawInner)
-      if inner == "" || hasLineBreak(rawInner) {
+      inner, closed := strings.CutSuffix(ctx.Source[start+1:node.End()], "}")
+      if !closed || hasLineBreak(inner) {
         return verbatim(ctx, node), false
       }
       return Concat(
         Text("{"),
-        Indent(ctx.indentUnit(), Hardline(), Text(inner)),
+        Indent(ctx.indentUnit(), Hardline(), Text(strings.TrimSpace(inner))),
         Hardline(),
         Text("}"),
       ), true

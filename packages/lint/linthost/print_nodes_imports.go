@@ -98,9 +98,6 @@ func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return Doc{}, true
   }
   imp := node.AsImportDeclaration()
-  if imp == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   // Reflow a named-import clause, with or without a preceding default binding.
   // Declarations without named bindings have no supported brace-list surface
   // here; namespace bindings and attributes are handled by the guards below.
@@ -153,9 +150,6 @@ func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   items := make([]Doc, 0, len(ni.Elements.Nodes))
   covered := true
   for _, spec := range ni.Elements.Nodes {
-    if spec == nil {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
     doc, childCovered := PrintNode(ctx, spec)
     covered = covered && childCovered
     items = append(items, doc)
