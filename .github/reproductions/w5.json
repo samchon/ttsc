@@ -477,9 +477,11 @@
   {
     "issue": 4008,
     "tests": [
-      "packages/lint/linthost/rules_refuse_options_they_cannot_decode_test.go"
+      "packages/lint/linthost/rules_refuse_options_they_cannot_decode_test.go",
+      "packages/lint/linthost/boundaries_dependencies_options_name_the_refused_place_test.go"
     ],
     "failures": [
+      "{\"message\":null} is refused with <nil>, want \"message must be a string\"",
       "unicorn/filename-case accepted {\"multipleFileExtensions\":null}",
       "unicorn/template-indent accepted {\"tags\":[null]}",
       "unicorn/better-regex accepted null",

@@ -211,16 +211,16 @@ type boundaryOptionObject struct {
 }
 
 func (r *boundaryOptionReader) object(raw json.RawMessage, path string, known ...string) boundaryOptionObject {
-  object := boundaryOptionObject{reader: r, path: path}
-  if json.Unmarshal(raw, &object.fields) != nil || object.fields == nil {
+  fields, err := ruleOptionMembers(raw)
+  if err != nil {
     r.fail("%s must be an object", cmp.Or(path, "options"))
   }
-  for _, name := range slices.Sorted(maps.Keys(object.fields)) {
+  for _, name := range slices.Sorted(maps.Keys(fields)) {
     if !slices.Contains(known, name) {
       r.fail("%s: unknown option %q", cmp.Or(path, "options"), name)
     }
   }
-  return object
+  return boundaryOptionObject{reader: r, path: path, fields: fields}
 }
 
 func (o boundaryOptionObject) has(field string) bool {
@@ -235,38 +235,40 @@ func (o boundaryOptionObject) nameOf(field string) string {
   return o.path + "." + field
 }
 
-// decodeBoundaryOption reads one field, and answers the zero value for a field
-// that is absent or null.
-func decodeBoundaryOption[T any](o boundaryOptionObject, field, kind string) T {
-  var value T
-  if raw, present := o.fields[field]; present && json.Unmarshal(raw, &value) != nil {
-    o.reader.fail("%s must be %s", o.nameOf(field), kind)
+// read hands the value of a field to the reader of its type. An absent field
+// leaves what the reader writes to as it is.
+func (o boundaryOptionObject) read(field string, read func(json.RawMessage) error) {
+  if raw, present := o.fields[field]; present {
+    if err := read(raw); err != nil {
+      o.reader.fail("%s must be %w", o.nameOf(field), err)
+    }
   }
+}
+
+func (o boundaryOptionObject) text(field string) (value string) {
+  o.read(field, textOption(&value))
   return value
 }
 
-func (o boundaryOptionObject) text(field string) string {
-  return decodeBoundaryOption[string](o, field, "a string")
+func (o boundaryOptionObject) flag(field string) (value bool) {
+  o.read(field, booleanOption(&value))
+  return value
 }
 
-func (o boundaryOptionObject) flag(field string) bool {
-  return decodeBoundaryOption[bool](o, field, "a boolean")
+// optionalFlag returns nil for an absent field.
+func (o boundaryOptionObject) optionalFlag(field string) (value *bool) {
+  o.read(field, ruleOptionValue(&value, "a boolean"))
+  return value
 }
 
-func (o boundaryOptionObject) optionalFlag(field string) *bool {
-  return decodeBoundaryOption[*bool](o, field, "a boolean")
-}
-
-func (o boundaryOptionObject) array(field string) []json.RawMessage {
-  entries := decodeBoundaryOption[[]json.RawMessage](o, field, "an array")
-  if entries == nil && o.has(field) {
-    o.reader.fail("%s must be an array", o.nameOf(field))
-  }
+func (o boundaryOptionObject) array(field string) (entries []json.RawMessage) {
+  o.read(field, ruleOptionValue(&entries, "an array"))
   return entries
 }
 
 func (o boundaryOptionObject) list(field string) boundaryStringList {
-  values := decodeBoundaryOption[boundaryStringList](o, field, "a string or array of strings")
+  var values []string
+  o.read(field, textOrListOption(&values))
   if len(values) == 0 && o.has(field) {
     o.reader.fail("%s must not be empty", o.nameOf(field))
   }
@@ -321,7 +323,7 @@ func (o boundaryOptionObject) each(field string, visit func(raw json.RawMessage,
   var walk func(raw json.RawMessage, path string)
   walk = func(raw json.RawMessage, path string) {
     var entries []json.RawMessage
-    if json.Unmarshal(raw, &entries) != nil || entries == nil {
+    if ruleOptionValue(&entries, "an array")(raw) != nil {
       visit(raw, path)
       return
     }
@@ -346,15 +348,14 @@ func (o boundaryOptionObject) entities(field string) []boundaryDependenciesEntit
 }
 
 func (r *boundaryOptionReader) entity(raw json.RawMessage, path string) boundaryDependenciesEntitySelector {
-  switch raw[0] {
-  case '"':
-    var name string
-    _ = json.Unmarshal(raw, &name)
+  var name string
+  if textOption(&name)(raw) == nil {
     if name == "" {
       r.fail("%s must not be empty", path)
     }
     return boundaryDependenciesEntitySelector{Types: boundaryStringList{name}}
-  case '{':
+  }
+  if raw[0] == '{' {
     object := r.object(raw, path, "type", "origin", "source", "path", "entry", "private", "unknown")
     return boundaryDependenciesEntitySelector{
       Types:   object.list("type"),
@@ -395,8 +396,8 @@ func (o boundaryOptionObject) dependencies(field string) []boundaryDependenciesI
 func (o boundaryOptionObject) effects(field string) []boundaryDependenciesSelector {
   var selectors []boundaryDependenciesSelector
   o.each(field, func(raw json.RawMessage, path string) {
-    var edge map[string]json.RawMessage
-    _ = json.Unmarshal(raw, &edge)
+    // An entity may be a name, which has no members.
+    edge, _ := ruleOptionMembers(raw)
     selector := boundaryDependenciesSelector{}
     if edge["from"] != nil || edge["to"] != nil || edge["dependency"] != nil {
       object := o.reader.object(raw, path, "from", "to", "dependency")

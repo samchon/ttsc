@@ -18,7 +18,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The registered rule's ValidateOptions reads each authored object and its error text is compared.
 // @evidence contracts/testing.md#independent-expectations The declared option types decide which values are malformed, and the authored nesting gives each path.
-// @evidence contracts/testing.md#distinguishing-cases Wrong kinds, empty and repeated entries and unknown names appear at every level, beside one valid object that uses every place.
+// @evidence contracts/testing.md#distinguishing-cases Wrong kinds, a null, empty and repeated entries and unknown names appear at every level, beside one valid object that uses every place.
 // @evidence contracts/testing.md#execution-ownership The Test decodes JSON in the lint Go process and starts no Program.
 func TestBoundariesDependenciesOptionsNameTheRefusedPlace(t *testing.T) {
   validator := LookupRule("boundaries/dependencies").(ruleOptionsValidator)
@@ -28,11 +28,14 @@ func TestBoundariesDependenciesOptionsNameTheRefusedPlace(t *testing.T) {
     return `{"elements":[{"type":"app","pattern":"src/**"},{"type":"ui","pattern":"ui/**",` + fields + `}]}`
   }
   const selector = " must be a string, object, or array of selectors"
-  const list = " must be a string or array of strings"
+  const list = " must be a string or an array of strings"
   for _, row := range []struct{ options, want string }{
     {`null`, "options must be an object"},
     {`{"default":1}`, "default must be a string"},
+    {`{"default":null}`, "default must be a string"},
     {`{"message":1}`, "message must be a string"},
+    {`{"message":null}`, "message must be a string"},
+    {`{"checkAllOrigins":null}`, "checkAllOrigins must be a boolean"},
     {`{"checkUnknownLocals":1}`, "checkUnknownLocals must be a boolean"},
     {`{"checkInternals":1}`, "checkInternals must be a boolean"},
     {`{"elements":null}`, "elements must be an array"},
@@ -56,7 +59,10 @@ func TestBoundariesDependenciesOptionsNameTheRefusedPlace(t *testing.T) {
     {policy(`"to":{"origin":1}`), "policies[0].to.origin" + list},
     {policy(`"to":{"source":1}`), "policies[0].to.source" + list},
     {policy(`"to":{"path":1}`), "policies[0].to.path" + list},
+    {policy(`"to":{"path":null}`), "policies[0].to.path must not be empty"},
+    {policy(`"to":{"path":["a",null]}`), "policies[0].to.path" + list},
     {policy(`"to":{"entry":1}`), "policies[0].to.entry must be a boolean"},
+    {policy(`"to":{"entry":null}`), "policies[0].to.entry must be a boolean"},
     {policy(`"to":{"private":1}`), "policies[0].to.private must be a boolean"},
     {policy(`"to":{"unknown":1}`), "policies[0].to.unknown must be a boolean"},
     {policy(`"dependency":"value"`), "policies[0].dependency must be an object"},

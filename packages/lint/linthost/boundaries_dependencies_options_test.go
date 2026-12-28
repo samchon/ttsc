@@ -37,7 +37,7 @@ func TestBoundariesDependenciesValidatesCompleteOptionShape(t *testing.T) {
     {`{"default":"deny"}`, `must be "allow" or "disallow"`},
     {`{"policies":[],"rules":[]}`, `cannot be combined`},
     {`{"elements":[{"type":"app"}]}`, `requires non-empty "type" and "pattern"`},
-    {`{"elements":[{"type":"app","pattern":"src/**","entry":1}]}`, `entry must be a string or array of strings`},
+    {`{"elements":[{"type":"app","pattern":"src/**","entry":1}]}`, `entry must be a string or an array of strings`},
     {`{"policies":{}}`, `policies must be an array`},
     {`{"rules":{}}`, `rules must be an array`},
     {`{"rules":[{"from":"app"}]}`, `rules[0] requires at least one of "allow" or "disallow"`},
@@ -50,7 +50,7 @@ func TestBoundariesDependenciesValidatesCompleteOptionShape(t *testing.T) {
   for _, test := range invalid {
     err := validator.ValidateOptions(json.RawMessage(test.options))
     if err == nil || !strings.Contains(err.Error(), test.want) {
-      t.Fatalf("ValidateOptions(%s) = %v, want error containing %q", test.options, err, test.want)
+      t.Errorf("ValidateOptions(%s) = %v, want error containing %q", test.options, err, test.want)
     }
   }
 
@@ -60,7 +60,7 @@ func TestBoundariesDependenciesValidatesCompleteOptionShape(t *testing.T) {
   }
   for _, options := range valid {
     if err := validator.ValidateOptions(json.RawMessage(options)); err != nil {
-      t.Fatalf("ValidateOptions(%s) = %v", options, err)
+      t.Errorf("ValidateOptions(%s) = %v", options, err)
     }
   }
 }

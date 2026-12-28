@@ -152,20 +152,9 @@ func visitBoundaryImports(
 type boundaryStringList []string
 
 func (l *boundaryStringList) UnmarshalJSON(data []byte) error {
-  if string(data) == "null" {
-    *l = nil
-    return nil
+  if err := textOrListOption((*[]string)(l))(data); err != nil {
+    return fmt.Errorf("a list must be %w, not %s", err, data)
   }
-  var single string
-  if err := json.Unmarshal(data, &single); err == nil {
-    *l = boundaryStringList{single}
-    return nil
-  }
-  var many []string
-  if json.Unmarshal(data, &many) != nil {
-    return fmt.Errorf("a list must be a string or an array of strings, not %s", data)
-  }
-  *l = boundaryStringList(many)
   return nil
 }
 
@@ -258,13 +247,11 @@ const boundaryClassifyCacheLimit = 65536
 var (
   boundariesOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedBoundariesOptions, error) {
     var opts boundariesOptions
-    if len(raw) > 0 {
-      if err := json.Unmarshal(raw, &opts); err != nil {
-        return decodedBoundariesOptions{}, err
-      }
-      if err := validateOptionChoice("default", opts.Default, "allow", "disallow"); err != nil {
-        return decodedBoundariesOptions{}, err
-      }
+    if err := decodeRuleOptions(raw, &opts); err != nil {
+      return decodedBoundariesOptions{}, err
+    }
+    if err := validateOptionChoice("default", opts.Default, "allow", "disallow"); err != nil {
+      return decodedBoundariesOptions{}, err
     }
     return decodedBoundariesOptions{
       options:  opts,

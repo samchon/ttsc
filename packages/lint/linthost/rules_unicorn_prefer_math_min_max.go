@@ -64,7 +64,9 @@ func (unicornPreferMathMinMax) Check(ctx *Context, node *shimast.Node) {
 }
 
 // unicornIsNoNumber reports whether the source shows that an operand is no
-// number, by its own form or by the declaration of the variable it reads.
+// number, by its own form or by the declaration of the variable it reads. As
+// upstream does, it looks through `!` and takes the type of an assertion, and
+// does not look through `satisfies`.
 func unicornIsNoNumber(ctx *Context, operand *shimast.Node) bool {
   operand = stripParens(operand)
   for operand.Kind == shimast.KindNonNullExpression {
