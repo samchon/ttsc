@@ -23,8 +23,10 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *    after the time of the use. A clock that jumps an hour adds one second.
  * 2. Renew the sign in between: the time starts anew. A renewal that the system
  *    refuses is no error. The release ends the renewal once.
- * 3. Withdraw the promise of signs. The last trace then has to be an hour old, and
- *    the output of the work is a trace.
+ * 3. Withdraw the promise of signs in another process table. The last trace then
+ *    has to be an hour old, and the output of the work is a trace. Refuse the
+ *    file of the signs with `alsoLocal`: the time of the use counts from the last
+ *    change of the output (samchon/ttsc#3959).
  * 4. Collect a lock whose signs are a day old in one look, but only for a use that
  *    allows it and not an hour before. The former holder then releases without
  *    freeing anything.
@@ -74,6 +76,7 @@ export function test_directory_lock_ends_a_holder_by_the_silence_it_allows(): vo
   });
   row("a live holder of work that may run twice", mayRunTwice);
   row("a holder without signs", withoutSigns);
+  row("a holder without signs of work that may run twice", refusedSigns);
   for (const [hours, forgottenMs, taken] of [
     [23, DAY, false],
     [25, DAY, true],
@@ -174,11 +177,12 @@ function mayRunTwice(directory: string): void {
 }
 
 function withoutSigns(directory: string): void {
-  const { lock, looks, reason } = open(directory, {
-    silence: MAY_RUN_TWICE,
-    traces: ["output"],
-  });
+  const { lock, looks, reason } = open(directory, { traces: ["output"] });
   const lease = acquire(lock);
+  AuthoredLock.rewriteOwner(lock, {
+    hostname: "elsewhere",
+    scope: "elsewhere",
+  });
   // No thread could start, so nobody would renew the signs.
   LockHolder.sustain(lock.directory, lease.generation, () => undefined);
   const record = path.join(lease.directory, "owner.json");
@@ -190,6 +194,29 @@ function withoutSigns(directory: string): void {
   // The last answer is reused for as long as a holder would take to renew.
   assert.ok(looks(10) <= 5);
   assert.match(reason(), / left no trace for an hour$/);
+  assert.equal(lock.release(lease), true);
+}
+
+/** A holder that ended before it wrote its signs looks the same to a waiter. */
+function refusedSigns(directory: string): void {
+  const { lock, looks, reason } = open(
+    directory,
+    { silence: MAY_RUN_TWICE, traces: ["output"] },
+    {
+      openSync: (file, flags, mode) => {
+        if (path.basename(String(file)).startsWith("holder-"))
+          throw AuthoredLock.refusal("EACCES");
+        return fs.openSync(file, flags, mode);
+      },
+    },
+  );
+  const lease = acquire(lock);
+  assert.equal(fs.existsSync(signOf(lock, lease)), false);
+  assert.equal(looks(10), Infinity);
+  fs.writeFileSync(path.join(lease.directory, "output"), "at work\n");
+  assert.equal(looks(15), Infinity, "the output has grown");
+  assert.equal(looks(), 1);
+  assert.match(reason(), /^pid \d+ on .* has shown no sign of life for 15 s/);
   assert.equal(lock.release(lease), true);
 }
 

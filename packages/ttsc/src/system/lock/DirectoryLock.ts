@@ -838,7 +838,8 @@ export namespace DirectoryLock {
     /**
      * How long a holder may show no sign: two minutes with one sign every five
      * seconds by default, and only for a holder that this process cannot ask.
-     * `alsoLocal` ends any holder by it, for work that may run twice.
+     * `alsoLocal` ends any holder by it, for work that may run twice, also one
+     * that could show no signs. Its traces then count as signs.
      */
     silence?: { ms: number; beatMs: number; alsoLocal?: true };
 

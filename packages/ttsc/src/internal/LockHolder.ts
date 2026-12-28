@@ -27,9 +27,11 @@ import { ProcessIdentity } from "../system/process/ProcessIdentity";
  *   machine that slept does not end a live holder.
  *
  * An empty or missing file promises no signs: the holder is an earlier version,
- * or it could not start its thread. Its lock is given up on another process
- * table only once its last trace is {@link UNSIGNED_AGE_MS} old by the clock of
- * the filesystem that holds it.
+ * it could not start its thread, or it ended before it wrote the file. Its lock
+ * is given up on another process table only once its last trace is
+ * {@link UNSIGNED_AGE_MS} old by the clock of the filesystem that holds it. Work
+ * that may run twice does not wait for that: there the silence of the traces
+ * counts like the silence of the signs.
  *
  * A stopped or blocked holder on another process table cannot be told from an
  * ended one. If it continues after its lock was taken, the lock's own fence
@@ -236,18 +238,19 @@ export namespace LockHolder {
    *   Without a usable record nobody can be asked, so the holder is judged like
    *   one on another process table.
    * @param props.traces Files the holder wrote, the owner record first. Only a
-   *   holder that promised no signs is judged by their age.
+   *   holder that promised no signs is judged by them.
    * @param props.now A steady or wall clock in milliseconds.
-   * @param props.silence How long a holder that promised signs may show none, and
-   *   whether that also ends a holder this process can ask. Only a lock whose
-   *   wrong takeover costs no more than repeated work may allow the latter.
+   * @param props.silence How long a holder that promised signs may show none.
+   *   `alsoLocal` ends by it a holder this process can ask as well, and one that
+   *   promised no signs and changes none of its traces. Only a lock whose wrong
+   *   takeover costs no more than repeated work may allow that.
    * @param props.files The operations on the files.
    * @evidence contracts/common.md#principled-implementation Absence decides first, then the freed file for a reused pid; silence judges a holder nobody here can ask, and another one only where the lock allows it, and only silence this process saw itself counts.
    * @evidence contracts/common.md#clear-and-simple-design The observation of the recorded process selects one of three proofs, and the answer carries its reason for the caller's message.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every inconclusive answer keeps the holder, and a changed sign starts the watch anew.
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each fact is used for.
    * @evidence contracts/portability.md#os-neutral-implementation Any refusal to open the file keeps the holder, whatever code the platform gives.
-   * @evidence contracts/performance.md#efficient-algorithms A remote poll reads one sign. An unsigned holder adds one stat per trace and one filesystem clock probe, at most once per renewal interval while kept.
+   * @evidence contracts/performance.md#efficient-algorithms A remote poll reads one sign. An unsigned holder adds one stat per trace, and where only its age ends it one filesystem clock probe, at most once per renewal interval while kept.
    * @evidence contracts/performance.md#reuse-equivalent-work Only a decision to wait can carry over, for one renewal interval under the same sign. Reclamation always requires fresh evidence.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One small watch per lock directory held on another process table, until the lock changes hands here or the process ends.
    */
@@ -269,6 +272,7 @@ export namespace LockHolder {
       return "is no longer running";
     if (askable && props.silence?.alsoLocal !== true) return undefined;
     const reason = silence({
+      alsoUnsigned: props.silence?.alsoLocal === true,
       file,
       files,
       limitMs: props.silence?.ms ?? SILENCE_MS,
@@ -380,6 +384,8 @@ function isFree(file: string, files: LockFiles): boolean {
 
 /** {@link LockHolder.ended} for a holder that only its signs can end. */
 function silence(props: {
+  /** The same silence ends a holder that promised no signs. */
+  alsoUnsigned: boolean;
   file: string;
   files: LockFiles;
   limitMs: number;
@@ -387,14 +393,25 @@ function silence(props: {
   now: number;
   traces: readonly string[];
 }): string | undefined {
-  const { file, files, limitMs, lockDir, now, traces } = props;
-  let stats: fs.Stats | undefined;
+  const { alsoUnsigned, file, files, limitMs, lockDir, now, traces } = props;
+  const state = (place: string): string | undefined => {
+    const stats = files.statSync(place, { throwIfNoEntry: false });
+    return stats && `${stats.mtimeMs}:${stats.size}`;
+  };
+  let signed: boolean;
+  let sign: string;
   try {
-    stats = files.statSync(file, { throwIfNoEntry: false });
+    const own = state(file);
+    signed = own !== undefined && !own.endsWith(":0");
+    sign = [
+      file,
+      own,
+      // What it writes is all that such a holder shows.
+      ...(alsoUnsigned && !signed ? traces.map(state) : []),
+    ].join(":");
   } catch {
     return undefined;
   }
-  const sign = `${file}:${stats?.mtimeMs}:${stats?.size}`;
   const watch = watched.get(lockDir);
   if (watch?.sign !== sign) {
     watched.set(lockDir, { sign, at: now, silentMs: 0 });
@@ -402,7 +419,7 @@ function silence(props: {
   }
   watch.silentMs += Math.min(Math.max(0, now - watch.at), MAX_LOOK_GAP_MS);
   watch.at = now;
-  if (stats !== undefined && stats.size !== 0)
+  if (signed || alsoUnsigned)
     return watch.silentMs >= limitMs
       ? `has shown no sign of life for ${limitMs / 1000} seconds`
       : undefined;
