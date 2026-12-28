@@ -52,7 +52,7 @@ func TestDumpPathsFollowTheCasePolicy(t *testing.T) {
       t.Errorf("%s and %s have one root without case: %v, want %v", row.left, row.right, got, row.ignored)
     }
   }
-  if err := NewWirePaths("/project", true, false).Err(); err == nil || !strings.Contains(err.Error(), "at most one case policy") {
+  if err := newDumpPathMapper("/project", true, false).err(); err == nil || !strings.Contains(err.Error(), "at most one case policy") {
     t.Errorf("two policies gave %v", err)
   }
 }
