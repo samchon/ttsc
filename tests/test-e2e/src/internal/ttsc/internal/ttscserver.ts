@@ -67,9 +67,9 @@ export class TtscserverClient {
       },
     );
     this.child.once("error", (error) => this.rejectPending(error));
-    this.child.stderr.on("data", (chunk: Buffer) => {
+    this.child.stderr.setEncoding("utf8").on("data", (text: string) => {
       // Drain stderr so upstream tsgo logs do not block the pipe.
-      this.stderr = (this.stderr + chunk.toString("utf8")).slice(-65536);
+      this.stderr = (this.stderr + text).slice(-65536);
     });
     this.child.stdin.on("error", () => {
       // A write that loses the race with the child's exit (EPIPE) must not

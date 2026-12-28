@@ -333,11 +333,11 @@ function spawnNodeWorker(opts: {
       },
       (opts.timeoutMs ?? 120_000) + 1_000,
     );
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      stdout += text;
     });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
+    child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr += text;
     });
     child.on("error", (error) => {
       workerError = error;

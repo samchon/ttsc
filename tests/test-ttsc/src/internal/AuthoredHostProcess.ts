@@ -1,6 +1,7 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 
 /**
  * A resident host that lives in this process.
@@ -31,6 +32,8 @@ export class AuthoredHostProcess extends EventEmitter {
     public readonly command: AuthoredHostProcess.ICommand,
   ) {
     super();
+    // Keeps the bytes of a character that two writes share.
+    const decoder = new StringDecoder("utf8");
     let text = "";
     const ended = (): void => {
       if (this.program.deaf !== true) this.exit(0);
@@ -42,7 +45,7 @@ export class AuthoredHostProcess extends EventEmitter {
           done(refusal);
           return;
         }
-        text += chunk.toString("utf8");
+        text += decoder.write(chunk);
         const lines = text.split("\n");
         text = lines.pop()!;
         setImmediate(() => {
