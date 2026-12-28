@@ -38,7 +38,7 @@ type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
  * @evidence contracts/common.md#clear-and-simple-design Resolution helpers each own one handle form and one shared ranker orders ambiguity consistently.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts General handle grammar and compiler export edges guide fallback, not repository-specific expected symbol lists.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe supported stale-id, file-qualified and value-receiver spellings plus preserved ambiguity.
- * @evidence contracts/performance.md#efficient-algorithms Exact id and symbol probes use generation indexes; a dotted-suffix miss can scan V nodes and collect C matches, while ranking their indexed edge neighborhoods retains the best K in O(CK) time and O(K) additional space for the normal small cap.
+ * @evidence contracts/performance.md#efficient-algorithms Exact id and symbol probes use generation indexes, and a file-qualified name takes one symbol probe per dot; a dotted-suffix miss can scan V nodes and collect C matches, while ranking their indexed edge neighborhoods retains the best K in O(CK) time and O(K) additional space for the normal small cap.
  * @evidence contracts/performance.md#reuse-equivalent-work The graph shares id, symbol and adjacency indexes across handle resolutions; each call ranks a fresh candidate set because the spelling and requested limit can differ.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Candidate lists are request-local and returned to the caller; the resolver retains no history, handle or running task.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation looks handles up in in-memory indexes; a path part of an id is matched as text.
@@ -112,21 +112,26 @@ function resolveGraphName(
  * it declared there (`renderer.render`, `parse.safeParse`). It is how a model
  * disambiguates a common name from what the graph just showed it, and it names
  * exactly one node whenever that file declares the symbol.
+ *
+ * Both parts can hold dots, as in `user.service.UserService.create`. The
+ * longest file name whose file declares the rest is the one that is meant.
  */
 function resolveFileQualified(
   graph: TtscGraphMemory,
   handle: string,
 ): IResolvedGraphHandle {
-  const dot = handle.indexOf(".");
-  if (dot <= 0) return {};
-  const stem = handle.slice(0, dot).toLowerCase();
-  const name = handle.slice(dot + 1);
-  if (name === "") return {};
-  const matches = graph
-    .symbols(name)
-    .filter((node) => fileStem(node.file) === stem);
-  if (matches.length === 1) return { node: matches[0] };
-  if (matches.length > 1) return { candidates: matches };
+  for (
+    let dot = handle.lastIndexOf(".");
+    dot > 0;
+    dot = handle.lastIndexOf(".", dot - 1)
+  ) {
+    const stem = handle.slice(0, dot).toLowerCase();
+    const matches = graph
+      .symbols(handle.slice(dot + 1))
+      .filter((node) => fileStem(node.file) === stem);
+    if (matches.length === 1) return { node: matches[0] };
+    if (matches.length > 1) return { candidates: matches };
+  }
   return {};
 }
 
