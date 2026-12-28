@@ -260,5 +260,12 @@
       "tests/test-unplugin/src/features/transform/test_a_project_record_reads_states_through_the_view_of_its_generation.ts"
     ],
     "failures": ["a record read another file system"]
+  },
+  {
+    "issue": 4025,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_a_rejected_compile_hands_over_only_a_record_that_is_a_file.ts"
+    ],
+    "failures": ["what the host is handed after a rejected compile"]
   }
 ]

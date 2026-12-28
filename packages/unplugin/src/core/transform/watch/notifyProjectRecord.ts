@@ -1,11 +1,9 @@
-import fs from "node:fs";
 import { EnvironmentInputDigests } from "ttsc/internal/compiler-input";
 
 import { MANAGED_PROJECT_RECORDS } from "../../bridge/MANAGED_PROJECT_RECORDS";
 import { PROJECT_BATCH_MATCHERS } from "../../bridge/PROJECT_BATCH_MATCHERS";
 import type { TtscProjectRecord } from "../../bridge/TtscProjectRecord";
 import { membershipRecordDigest } from "../../bridge/membershipRecordDigest";
-import { privateProjectRecordAvailable } from "../../bridge/privateProjectRecordAvailable";
 import { projectRecordFile } from "../../bridge/projectRecordFile";
 import { projectRecordRefusal } from "../../bridge/projectRecordRefusal";
 import { readProjectRecordFile } from "../../bridge/readProjectRecordFile";
@@ -28,6 +26,7 @@ import type { TtscTransformHooks } from "./TtscTransformHooks";
 import type { TtscWatchInput } from "./TtscWatchInput";
 import { projectMembershipInput } from "./projectMembershipInput";
 import { projectRecordDirectories } from "./projectRecordDirectories";
+import { recordStamp } from "./recordStamp";
 
 /**
  * What each generation hands a build host in this process: the inputs read for
@@ -209,10 +208,9 @@ export function notifyProjectRecord(
       privateStorage,
     }),
   );
+  // A record that is not there must be written again, or its host falls back.
   const stampOf = (candidate: (typeof records)[number]): string | undefined =>
-    candidate.privateStorage && !privateProjectRecordAvailable(candidate.file)
-      ? undefined
-      : recordStamp(candidate.file);
+    recordStamp(candidate.file, candidate.privateStorage);
   let record: (typeof records)[number] | undefined;
   let refused: unknown;
   for (const candidate of records) {
@@ -417,24 +415,6 @@ function observeRouting(
     moved = true;
   }
   return moved;
-}
-
-/**
- * What tells one writing of the host's file from the next, following linked
- * targets without changing lexical spelling, or nothing for a file that is not
- * available. Byte readability and generation proof remain with readers; an
- * unavailable path must re-enter writing and the host's fallback policy.
- *
- * The mark `told` makes a record longer, so a clock too coarse to separate two
- * writes cannot hide it.
- */
-function recordStamp(file: string): string | undefined {
-  try {
-    const stat = fs.statSync(file);
-    return stat.isFile() ? `${stat.size}:${stat.mtimeMs}` : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** The record of a generation over its evidenced inputs. */
