@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
-import { applyRootDeclarations } from "../project/applyRootDeclarations";
+import { inheritRootDeclarations } from "../project/inheritRootDeclarations";
 import { readJsoncFile } from "../project/readJsoncFile";
 import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath";
 
@@ -186,9 +186,8 @@ function linearSelection(
   read: (file: string) => unknown,
 ): NonNullable<ITtscParsedProjectConfig["rootSelection"]> {
   const options: Record<string, unknown> = {};
-  const selection: NonNullable<ITtscParsedProjectConfig["rootSelection"]> = {
-    options,
-  };
+  let roots: ReturnType<typeof inheritRootDeclarations> = {};
+  let typeRootsDirectory: string | undefined;
   for (const file of files) {
     let config: unknown;
     try {
@@ -199,15 +198,15 @@ function linearSelection(
     if (typeof config !== "object" || config === null) continue;
     const directory = path.dirname(path.resolve(file));
     const declared = config as Record<string, unknown>;
-    applyRootDeclarations(selection, declared, directory);
+    roots = inheritRootDeclarations(declared, directory, [roots]);
     const own = declared.compilerOptions as Record<string, unknown> | null;
     if (own?.types !== undefined) options.types = own.types;
     if (own?.typeRoots !== undefined) {
       options.typeRoots = own.typeRoots;
-      selection.typeRootsDirectory = directory;
+      typeRootsDirectory = directory;
     }
   }
-  return selection;
+  return { ...roots, options, typeRootsDirectory };
 }
 
 /** The package directories no include wildcard enters. */
