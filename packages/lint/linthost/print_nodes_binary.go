@@ -127,14 +127,14 @@ func syntaxParent(node *shimast.Node) *shimast.Node { return withParens(node).Pa
 
 // withoutParens returns the chain or conditional that node holds in parentheses,
 // where Prettier writes none, and node itself in any other case. A comment, a
-// leading brace and the `in` that a loop head may not hold keep the parentheses.
+// leading brace and an `in` that begins a loop keep the parentheses.
 func withoutParens(src string, node *shimast.Node) *shimast.Node {
   inner := stripParens(node)
   if inner == node || !isChain(inner) && inner.Kind != shimast.KindConditionalExpression {
     return node
   }
   start := shimscanner.SkipTrivia(src, inner.Pos())
-  if src[start] == '{' || holdsIn(inner) || gapHasComment(src, node.Pos(), start) || gapHasComment(src, inner.End(), node.End()) {
+  if src[start] == '{' || holdsIn(inner) && beginsLoop(node) || gapHasComment(src, node.Pos(), start) || gapHasComment(src, inner.End(), node.End()) {
     return node
   }
   return inner
@@ -142,14 +142,31 @@ func withoutParens(src string, node *shimast.Node) *shimast.Node {
 
 // holdsIn reports whether an operator `in` stands outside of any bracket.
 func holdsIn(node *shimast.Node) bool {
-  if node.Kind == shimast.KindConditionalExpression {
+  switch node.Kind {
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    return binary.OperatorToken.Kind == shimast.KindInKeyword || holdsIn(binary.Left) || holdsIn(binary.Right)
+  case shimast.KindConditionalExpression:
     return node.ForEachChild(holdsIn)
+  case shimast.KindArrowFunction:
+    return holdsIn(node.Body())
+  case shimast.KindYieldExpression:
+    return node.Expression() != nil && holdsIn(node.Expression())
+  case shimast.KindAsExpression, shimast.KindSatisfiesExpression:
+    return holdsIn(node.Expression())
   }
-  if !isChain(node) {
-    return false
+  return false
+}
+
+// beginsLoop reports whether node stands in front of the first `;` of a `for`
+// head. A bare `in` would make it the head of another loop there.
+func beginsLoop(node *shimast.Node) bool {
+  for parent := node.Parent; parent != nil; node, parent = parent, parent.Parent {
+    if parent.Kind == shimast.KindForStatement && parent.AsForStatement().Initializer == node {
+      return true
+    }
   }
-  chain := node.AsBinaryExpression()
-  return chain.OperatorToken.Kind == shimast.KindInKeyword || holdsIn(chain.Left) || holdsIn(chain.Right)
+  return false
 }
 
 // losesParens reports whether what holds a parenthesized chain lays it out

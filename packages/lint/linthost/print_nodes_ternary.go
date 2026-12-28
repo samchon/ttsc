@@ -112,14 +112,12 @@ func ternaryArm(ctx *PrintContext, node *shimast.Node, isConsequent bool) (Doc, 
   // conditional (`(/* keep */ b ? c : d)`): dropping the ParenExpr wrapper would
   // delete that comment. Leaving `inner` as the ParenExpr routes it through the
   // normal printer, whose own self-guard bails to verbatim and preserves it.
-  if inner != nil && inner.Kind == shimast.KindParenthesizedExpression &&
-    !listHasInterItemComments(ctx, inner) {
-    if p := inner.AsParenthesizedExpression(); p != nil && p.Expression != nil &&
-      p.Expression.Kind == shimast.KindConditionalExpression {
-      inner = p.Expression
-    }
+  // Nor when a bare `in` would then begin a loop.
+  if inner.Kind == shimast.KindParenthesizedExpression && !listHasInterItemComments(ctx, inner) &&
+    inner.Expression().Kind == shimast.KindConditionalExpression && !(holdsIn(inner.Expression()) && beginsLoop(inner)) {
+    inner = inner.Expression()
   }
-  if inner != nil && inner.Kind == shimast.KindConditionalExpression {
+  if inner.Kind == shimast.KindConditionalExpression {
     // A nested chain's arms align at 2 past their parent rung. Prettier's
     // ternary-old.js uses that as-is for an ALTERNATE-position nested chain
     // (`align(2)`), but a CONSEQUENT-position one gets an extra
