@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { CallbackScope } from "ttsc/internal/callback-scope";
 
 import { pathIsWithin } from "../../filesystem/pathIsWithin";
 import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
@@ -37,7 +38,8 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  * `false`. Any other watch that cannot be opened or that fails while its
  * directory still exists, the per-user limit among the causes, reaches
  * `onError`, since the observer can no longer claim to cover what it was asked
- * to.
+ * to. So does an error of `admit` or `listener` while the observer calls them
+ * from a watch. In a call of `track` or `prune` it reaches that caller.
  *
  * @returns The handle, with `track` to watch the directories leading to a path
  *   registered after the observer opened, and the path itself while it is a
@@ -85,9 +87,9 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  *   references; confirmed absence and prune retire entries, while failure keeps
  *   remaining handles until close. Closure attempts each handle and prevents
  *   later reads from adding coverage. No count/byte or initial-readiness deadline
- *   is supplied. Listener/admission/error callbacks must return normally for
- *   batch settlement and cleanup to finish; arbitrary callback exceptions are
- *   not isolated, and local retirement is not certified native completion.
+ *   is supplied. An error of the listener or of the admission ends the coverage
+ *   and settles the opening; `onError` itself must return normally. Local
+ *   retirement is not certified native completion.
  */
 export function openLinuxDirectoryObserver(
   root: string,
@@ -127,6 +129,8 @@ export function openLinuxDirectoryObserver(
     settle(false);
     onError();
   };
+  // An error of the caller leaves its event unanswered, so the coverage ends.
+  const callbacks = new CallbackScope(fail);
   const release = (directory: string): void => {
     for (const [watchedDirectory, subscription] of [...watched]) {
       if (
@@ -147,10 +151,13 @@ export function openLinuxDirectoryObserver(
   const join = (batch: Batch | undefined, live: Promise<unknown>): void => {
     if (batch === undefined) return;
     batch.pending += 1;
-    void live.then(() => {
-      batch.pending -= 1;
-      if (batch.pending === 0) batch.settle();
-    });
+    callbacks.follow(
+      "a group of directory watches that went live",
+      live.then(() => {
+        batch.pending -= 1;
+        if (batch.pending === 0) batch.settle();
+      }),
+    );
   };
   const watch = (
     directory: string,
@@ -170,7 +177,10 @@ export function openLinuxDirectoryObserver(
     try {
       subscription = subscribeLinuxDirectoryWatch(
         directory,
-        (eventType, filename) => deliver(directory, eventType, filename),
+        (eventType, filename) =>
+          callbacks.run("an event of an observed directory", () =>
+            deliver(directory, eventType, filename),
+          ),
         () => {
           if (closed || failed) return;
           // Only confirmed absence retires descendant coverage. A failed
@@ -207,20 +217,15 @@ export function openLinuxDirectoryObserver(
       if (!live || closed || failed || watched.get(directory) !== entry) {
         return;
       }
-      let entries: ReturnType<typeof filesystem.readdir>;
-      try {
-        entries = filesystem.readdir(directory);
-      } catch {
-        fail();
-        return;
-      }
-      for (const child of entries) {
-        const childPath = path.join(directory, child.name);
-        if (announce && !closed) {
-          listener("rename", path.relative(base, childPath));
+      callbacks.run("the entries of a directory whose watch went live", () => {
+        for (const child of filesystem.readdir(directory)) {
+          const childPath = path.join(directory, child.name);
+          if (announce && !closed) {
+            listener("rename", path.relative(base, childPath));
+          }
+          if (child.isDirectory()) watch(childPath, false, announce, batch);
         }
-        if (child.isDirectory()) watch(childPath, false, announce, batch);
-      }
+      });
     });
     join(batch, read);
   };
@@ -279,6 +284,7 @@ export function openLinuxDirectoryObserver(
   return {
     close: () => {
       closed = true;
+      callbacks.close();
       settle(false);
       for (const subscription of watched.values()) subscription.close();
       watched.clear();

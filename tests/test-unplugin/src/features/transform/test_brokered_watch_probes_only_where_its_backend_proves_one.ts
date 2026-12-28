@@ -44,6 +44,7 @@ export async function test_brokered_watch_probes_only_where_its_backend_proves_o
     const broker: WatchBroker = {
       child: {
         channel: { ref: () => undefined, unref: () => undefined },
+        connected: true,
         disconnect: () => undefined,
         kill: () => true,
         ref: () => undefined,

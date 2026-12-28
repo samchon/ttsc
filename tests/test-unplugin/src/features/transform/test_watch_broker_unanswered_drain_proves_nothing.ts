@@ -32,8 +32,12 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * @evidence contracts/testing.md#execution-ownership Unit test: calls the real drainWatchBroker, routeWatchBrokerMessage and settleMutationTrackers against WatchBroker objects whose child is a stub with a scripted send (answers through a microtask, refuses, or stays silent) and trackers with a scripted drain. The silent case passes a timer of its own and advances it to the 100 ms timeout. No child process or IPC channel is involved.
  */
 export async function test_watch_broker_unanswered_drain_proves_nothing(): Promise<void> {
-  const openBroker = (send: (message: { id: number }) => boolean) => {
+  const openBroker = (
+    send: (message: { id: number }) => boolean,
+    connected = true,
+  ) => {
     const child = {
+      connected,
       ref: () => undefined,
       send,
       unref: () => undefined,
@@ -58,7 +62,7 @@ export async function test_watch_broker_unanswered_drain_proves_nothing(): Promi
   });
   assert.equal(await drainWatchBroker(answering), true, "an answered drain");
   assert.equal(
-    await drainWatchBroker(openBroker(() => false)),
+    await drainWatchBroker(openBroker(() => false, false)),
     false,
     "a drain the child never received",
   );

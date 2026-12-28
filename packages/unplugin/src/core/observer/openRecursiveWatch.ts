@@ -1,3 +1,5 @@
+import { CallbackScope } from "ttsc/internal/callback-scope";
+
 import { openLinuxDirectoryObserver } from "../transform/tracker/linux/openLinuxDirectoryObserver";
 
 /**
@@ -17,7 +19,7 @@ import { openLinuxDirectoryObserver } from "../transform/tracker/linux/openLinux
  * (samchon/ttsc#1426), so once they are, the scope re-checks entries through
  * one unattributed callback: an entry could have changed before any watch heard
  * it. That callback requests a recheck, not proof of a complete event history.
- * Unsupported helper platforms or acquisition errors must fall back through the
+ * If it throws, the scope is closed and `onError` is told. Unsupported helper platforms or acquisition errors must fall back through the
  * owning observer's failure handling.
  *
  * @evidence contracts/common.md#principled-implementation Directory-level observation watches admitted paths and triggers a readiness recheck; a failure reaches the owner's conservative fallback.
@@ -40,8 +42,22 @@ export function openRecursiveWatch(
   prune?(): void;
 } {
   const observer = openLinuxDirectoryObserver(root, admit, listener, onError);
-  void observer.ready.then((live) => {
-    if (live) listener("rename", null);
+  // A recheck that fails has compared nothing, so the scope is lost as well.
+  const callbacks = new CallbackScope(() => {
+    observer.close();
+    onError();
   });
-  return observer;
+  callbacks.follow(
+    "the recheck of a scope whose watches went live",
+    observer.ready.then((live) => {
+      if (live && !callbacks.closed) listener("rename", null);
+    }),
+  );
+  return {
+    ...observer,
+    close: () => {
+      callbacks.close();
+      observer.close();
+    },
+  };
 }

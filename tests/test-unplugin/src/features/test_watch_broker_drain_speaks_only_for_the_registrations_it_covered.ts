@@ -32,6 +32,7 @@ import { routeWatchBrokerMessage } from "../../../../packages/unplugin/src/core/
 export async function test_watch_broker_drain_speaks_only_for_the_registrations_it_covered(): Promise<void> {
   const sent: number[] = [];
   const child = {
+    connected: true,
     ref: () => undefined,
     send: (message: { id: number }) => {
       sent.push(message.id);

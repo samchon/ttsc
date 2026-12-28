@@ -226,5 +226,22 @@
       "tests/test-unplugin/src/features/transform/test_a_shortage_at_its_start_refuses_no_linux_helper.ts"
     ],
     "failures": ["only a shortage is tried again"]
+  },
+  {
+    "issue": 3887,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_an_error_of_a_watch_owner_costs_only_its_own_watch.ts"
+    ],
+    "failures": ["no error leaves a watch callback"]
+  },
+  {
+    "issue": 3888,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_a_refused_watch_request_ends_its_opening_at_once.ts"
+    ],
+    "failures": [
+      "a refused request fails its watch",
+      "a backlog refuses no drain"
+    ]
   }
 ]

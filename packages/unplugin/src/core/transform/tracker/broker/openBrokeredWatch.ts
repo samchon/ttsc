@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { CallbackScope } from "ttsc/internal/callback-scope";
 
 import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTransformFilesystemOperations";
 import { ProcessOwner } from "../../utils/ProcessOwner";
@@ -35,6 +36,10 @@ import { sweepAbandonedWatchProbes } from "./sweepAbandonedWatchProbes";
  * (`openIsolatedRecursiveWatch`); the child and the routing of its messages
  * (`routeWatchBrokerMessage`) are the same for both.
  *
+ * The watches are given up, and the sink is told once, if nothing answers
+ * within the timeout, if the request is refused, or if the sink throws. The
+ * other registrations of the broker go on.
+ *
  * @param locations The directories to watch, as the caller spells them.
  * @param options.allEvents Whether `change` events are wanted, or renames
  *   alone.
@@ -48,8 +53,8 @@ import { sweepAbandonedWatchProbes } from "./sweepAbandonedWatchProbes";
  * @param options.sink Where the registration's messages go.
  * @param options.timeout How long the watches may take to report ready, in
  *   milliseconds; `WATCH_PROBE_TIMEOUT_MS` when omitted.
- * @returns `ready`, which ends the opening wait on acknowledgment, failed
- *   timeout or explicit closure without itself certifying success; `close`,
+ * @returns `ready`, which ends the opening wait on acknowledgment, failure or
+ *   explicit closure without itself certifying success; `close`,
  *   which removes the registration and retires the broker after its last one,
  *   and throws the first cleanup failure; and `drain`, the broker's barrier.
  * @evidence contracts/common.md#principled-implementation
@@ -85,11 +90,11 @@ import { sweepAbandonedWatchProbes } from "./sweepAbandonedWatchProbes";
  *   uses each request's covered scope rather than registration existence alone.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   A returned handle owns a registration/ready wait; completed acknowledgment,
- *   timeout or close permits finally to clear the timer and pending reference.
+ *   refusal, timeout or close clears the timer and the pending reference.
  *   Close removes registration then attempts send/disconnect/kill independently,
- *   without certifying child exit. Synchronous setup/native or sink exceptions
- *   can interrupt before a handle or settlement is returned; no rollback or
- *   caller cancellation deadline is provided here. Namespace addresses persist
+ *   without certifying child exit. A synchronous exception of the setup can
+ *   interrupt before a handle is returned; no rollback or caller cancellation
+ *   deadline is provided here. Namespace addresses persist
  *   by distinct historical lexical roots until exit cleanup is attempted, with
  *   no count/byte cap or guarantee under failed/abrupt native cleanup.
  */
@@ -151,6 +156,9 @@ export function openBrokeredWatch(
   broker.pendingRegistrations += 1;
   WatchBrokerTransport.reference(broker, true);
   const id = broker.nextId++;
+  // An error in the sink costs this registration its proof, and no other one.
+  const callbacks = new CallbackScope(() => abandon());
+  const { sink } = options;
   let resolveReady!: () => void;
   const answered = new Promise<void>((resolve) => {
     resolveReady = resolve;
@@ -158,12 +166,41 @@ export function openBrokeredWatch(
   broker.registrations.set(id, {
     drains: options.drains,
     ready: resolveReady,
-    sink: options.sink,
+    sink: {
+      event: (directory, filename, eventType) =>
+        callbacks.run("an event of a brokered watch", () =>
+          sink.event(directory, filename, eventType),
+        ),
+      failed: () => sink.failed(),
+      gap: () => callbacks.run("a gap of a brokered watch", () => sink.gap()),
+      unattributed: () =>
+        callbacks.run("an unplaced event of a brokered watch", () =>
+          sink.unattributed(),
+        ),
+      unproven: (directories) =>
+        callbacks.run("the drain of a brokered watch", () =>
+          sink.unproven(directories),
+        ),
+    },
     spellings,
   });
+  // The watches can prove nothing any more, so they are given up.
+  const abandon = (): void => {
+    if (!broker.registrations.has(id)) return;
+    try {
+      sink.failed();
+    } finally {
+      try {
+        close();
+      } catch {
+        // The child is already gone; the watches are failed either way.
+      }
+    }
+  };
   const close = (): void => {
     const active = broker.registrations.get(id);
     if (active === undefined) return;
+    callbacks.close();
     broker.registrations.delete(id);
     active.ready();
     let failed = false;
@@ -197,32 +234,23 @@ export function openBrokeredWatch(
     }
     if (failed) throw failure;
   };
-  WatchBrokerTransport.send(broker, {
+  // The wait keeps the process alive, as a request without an answer does.
+  const withdrawTimeout = callbacks.later(
+    "the answer to a brokered watch",
+    abandon,
+    options.timeout ?? WATCH_PROBE_TIMEOUT_MS,
+    true,
+  );
+  const sent = WatchBrokerTransport.send(broker, {
     allEvents: options.allEvents,
     locations: normalized,
     id,
     op: "add",
   });
-  let timer: NodeJS.Timeout | undefined;
-  const ready = Promise.race([
-    answered,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        // Nothing heard within the probe timeout: the watches cannot prove
-        // they deliver, so they are given up rather than awaited further.
-        if (broker.registrations.get(id) !== undefined) {
-          options.sink.failed();
-          try {
-            close();
-          } catch {
-            // The child is already gone; the watches are failed either way.
-          }
-        }
-        resolve();
-      }, options.timeout ?? WATCH_PROBE_TIMEOUT_MS);
-    }),
-  ]).finally(() => {
-    clearTimeout(timer);
+  // No answer can come to a request that was refused.
+  if (!sent) abandon();
+  const ready = answered.finally(() => {
+    withdrawTimeout();
     broker.pendingRegistrations -= 1;
     // `ref`/`unref` is a flag rather than a counter, so this must not clear a
     // reference an in-flight acknowledgement is holding: a delivery waiting on
