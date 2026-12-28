@@ -4,6 +4,7 @@ package linthost
 
 import (
   "slices"
+  "strings"
   "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -327,63 +328,89 @@ func exportStarRange(
   return start + scanner.TokenStart(), start + scanner.TokenEnd()
 }
 
-// publicNodeModules holds the modules of Node by their names without the `node:`
-// prefix. A module that only the prefix reaches is not among them, nor is one
-// for internal use such as `_http_agent`. The import sorter counts the latter as
-// built in and has them in nodeBuiltinModules.
-var publicNodeModules = map[string]struct{}{
-  "assert":              {},
-  "assert/strict":       {},
-  "async_hooks":         {},
-  "buffer":              {},
-  "child_process":       {},
-  "cluster":             {},
-  "console":             {},
-  "constants":           {},
-  "crypto":              {},
-  "dgram":               {},
-  "diagnostics_channel": {},
-  "dns":                 {},
-  "dns/promises":        {},
-  "domain":              {},
-  "events":              {},
-  "fs":                  {},
-  "fs/promises":         {},
-  "http":                {},
-  "http2":               {},
-  "https":               {},
-  "inspector":           {},
-  "inspector/promises":  {},
-  "module":              {},
-  "net":                 {},
-  "os":                  {},
-  "path":                {},
-  "path/posix":          {},
-  "path/win32":          {},
-  "perf_hooks":          {},
-  "process":             {},
-  "punycode":            {},
-  "querystring":         {},
-  "readline":            {},
-  "readline/promises":   {},
-  "repl":                {},
-  "stream":              {},
-  "stream/consumers":    {},
-  "stream/promises":     {},
-  "stream/web":          {},
-  "string_decoder":      {},
-  "sys":                 {},
-  "timers":              {},
-  "timers/promises":     {},
-  "tls":                 {},
-  "trace_events":        {},
-  "tty":                 {},
-  "url":                 {},
-  "util":                {},
-  "util/types":          {},
-  "v8":                  {},
-  "vm":                  {},
-  "wasi":                {},
-  "worker_threads":      {},
-  "zlib":                {},
+// nodeModules holds the modules of Node that a program can name without the
+// `node:` prefix. The value tells whether one is for general use, as the package
+// `builtin-modules` lists them. The deprecated `punycode` and `sys` and the
+// modules with an underscore, which Node wrote for itself, are not. A subpath is a
+// module of its own.
+var nodeModules = map[string]bool{
+  "_http_agent":         false,
+  "_http_client":        false,
+  "_http_common":        false,
+  "_http_incoming":      false,
+  "_http_outgoing":      false,
+  "_http_server":        false,
+  "_stream_duplex":      false,
+  "_stream_passthrough": false,
+  "_stream_readable":    false,
+  "_stream_transform":   false,
+  "_stream_wrap":        false,
+  "_stream_writable":    false,
+  "_tls_common":         false,
+  "_tls_wrap":           false,
+  "assert":              true,
+  "assert/strict":       true,
+  "async_hooks":         true,
+  "buffer":              true,
+  "child_process":       true,
+  "cluster":             true,
+  "console":             true,
+  "constants":           true,
+  "crypto":              true,
+  "dgram":               true,
+  "diagnostics_channel": true,
+  "dns":                 true,
+  "dns/promises":        true,
+  "domain":              true,
+  "events":              true,
+  "fs":                  true,
+  "fs/promises":         true,
+  "http":                true,
+  "http2":               true,
+  "https":               true,
+  "inspector":           true,
+  "inspector/promises":  true,
+  "module":              true,
+  "net":                 true,
+  "os":                  true,
+  "path":                true,
+  "path/posix":          true,
+  "path/win32":          true,
+  "perf_hooks":          true,
+  "process":             true,
+  "punycode":            false,
+  "querystring":         true,
+  "readline":            true,
+  "readline/promises":   true,
+  "repl":                true,
+  "stream":              true,
+  "stream/consumers":    true,
+  "stream/promises":     true,
+  "stream/web":          true,
+  "string_decoder":      true,
+  "sys":                 false,
+  "timers":              true,
+  "timers/promises":     true,
+  "tls":                 true,
+  "trace_events":        true,
+  "tty":                 true,
+  "url":                 true,
+  "util":                true,
+  "util/types":          true,
+  "v8":                  true,
+  "vm":                  true,
+  "wasi":                true,
+  "worker_threads":      true,
+  "zlib":                true,
+}
+
+// isNodeModule reports whether specifier names a module of Node: `fs`, `node:fs`
+// or `node:test`, which only the prefix reaches.
+func isNodeModule(specifier string) bool {
+  switch specifier {
+  case "node:sea", "node:sqlite", "node:test", "node:test/reporters":
+    return true
+  }
+  _, known := nodeModules[strings.TrimPrefix(specifier, "node:")]
+  return known
 }

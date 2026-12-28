@@ -478,10 +478,8 @@ func resolveBoundaryDependencyPath(ctx *Context, dependency boundaryDependency) 
 }
 
 func boundaryDependenciesOrigin(specifier string) string {
-  if strings.HasPrefix(specifier, "node:") {
-    return "core"
-  }
-  if _, ok := publicNodeModules[specifier]; ok {
+  // The prefix may name a module of a newer Node.
+  if strings.HasPrefix(specifier, "node:") || isNodeModule(specifier) {
     return "core"
   }
   return "external"

@@ -50,7 +50,7 @@ func (unicornPreferNodeProtocol) Check(ctx *Context, node *shimast.Node) {
     }
     specifier = arguments[0]
   }
-  if _, ok := publicNodeModules[stringLiteralText(specifier)]; !ok {
+  if !nodeModules[stringLiteralText(specifier)] {
     return
   }
   ctx.Report(specifier, "Prefer `node:` protocol when importing Node built-ins.")

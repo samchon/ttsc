@@ -102,6 +102,8 @@ func TestUnicornRulesReportEveryFormOfTheirUpstream(t *testing.T) {
 
     {"unicorn/prefer-node-protocol", "process.getBuiltinModule('fs'); type A = import('path').ParsedPath; type B = typeof import('os');", []string{"'fs'", "'path'", "'os'"}},
     {"unicorn/prefer-node-protocol", "process.getBuiltinModule('node:fs'); process.getBuiltinModule('fs', a); a.getBuiltinModule('fs'); process.getBuiltinModule?.('fs'); type A = import('node:path').ParsedPath; type B = import('./fs').C;", nil},
+    // The list of upstream leaves out what is deprecated or for Node itself.
+    {"unicorn/prefer-node-protocol", "import 'punycode'; import 'sys'; import '_http_agent'; import 'sqlite'; import 'constants';", []string{"'constants'"}},
 
     {"unicorn/prefer-prototype-methods", "hasOwnProperty.call(a, 'b'); globalThis.toString.apply(a); Reflect.apply(valueOf, a, []);", []string{"hasOwnProperty", "globalThis.toString", "valueOf"}},
     {"unicorn/prefer-prototype-methods", "hasOwnProperty('b'); a.toString.call(b); Object.prototype.toString.call(a); f.call(a); Reflect.apply(); { const toString = f; toString.call(a); }", nil},
