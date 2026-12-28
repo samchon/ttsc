@@ -175,5 +175,15 @@
       "TestNoImportTypeSideEffectsKeepsImportAttributesValid/pair",
       "typescript/no-import-type-side-effects: finding 0 carries a fix"
     ]
+  },
+  {
+    "issue": 3732,
+    "tests": [
+      "packages/lint/linthost/boundary_reports_name_a_file_by_its_project_path_test.go"
+    ],
+    "failures": [
+      "no-unknown names the target",
+      "dependencies selects and names by the project path"
+    ]
   }
 ]

@@ -191,7 +191,7 @@ func (boundariesNoUnknown) Check(ctx *Context, node *shimast.Node) {
     }
     reportBoundaryDependency(ctx, dep, fmt.Sprintf(
       "Imported file %q does not match any configured boundary element.%s",
-      boundaryDisplayPath(targetPath),
+      boundaryDisplayPath(ctx.CurrentDirectory, targetPath),
       describeBoundaryElements(opts.Elements),
     ))
   }
@@ -816,9 +816,10 @@ func compileBoundaryPattern(pattern string) *regexp.Regexp {
   return re
 }
 
+// boundaryPathCandidates returns path and each of its suffixes. A path below
+// some directory is one of the suffixes, so no directory is asked for.
 func boundaryPathCandidates(path string) []string {
-  cwd, _ := os.Getwd()
-  return boundaryPathCandidatesNormalized(path, normalizeBoundaryPath(path), cwd)
+  return boundaryPathCandidatesNormalized(path, normalizeBoundaryPath(path), "")
 }
 
 func boundaryPathCandidatesNormalized(rawPath, normalized, cwd string) []string {
@@ -927,12 +928,13 @@ func boundaryPackageName(specifier string) string {
   return specifier
 }
 
-func boundaryDisplayPath(path string) string {
-  candidates := boundaryPathCandidates(path)
-  if len(candidates) == 0 {
-    return normalizeBoundaryPath(path)
+// boundaryDisplayPath names a file by its path below directory, or by its whole
+// path when it lies elsewhere.
+func boundaryDisplayPath(directory, path string) string {
+  if relative, err := filepath.Rel(directory, path); err == nil && filepath.IsLocal(relative) {
+    path = relative
   }
-  return candidates[0]
+  return normalizeBoundaryPath(path)
 }
 
 func normalizeBoundaryPath(path string) string {
