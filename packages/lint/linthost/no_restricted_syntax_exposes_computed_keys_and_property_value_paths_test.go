@@ -14,10 +14,11 @@ import (
 //  2. Run a selector requiring computed true, a named key expression and an
 //     ArrowFunction value.
 //  3. Assert only the computed property reports.
+//  4. Require computed false and assert only the plain property reports.
 //
 // @evidence contracts/testing.md#behavioral-verification Engine reports only the authored computed key arrow property under the three nested attribute predicates.
 // @evidence contracts/testing.md#independent-expectations Literal computed=true, key-expression name key and ArrowFunction value independently distinguish the computed property from plain: () => 0.
-// @evidence contracts/testing.md#distinguishing-cases Computed arrow property reports; the original otherwise similar plain arrow property stays unmatched.
+// @evidence contracts/testing.md#distinguishing-cases computed=true reports only the computed property and computed=false only the plain one, so a flag that is absent or constant fails.
 // @evidence contracts/testing.md#execution-ownership TestNoRestrictedSyntaxExposesComputedKeysAndPropertyValuePaths is selected in the shared Go unit population. It calls runNoRestrictedSyntax through the owning Engine, retaining every original source/selector/options/target/message and the entry ownership of its in-source variants. No installed consumer, native artifact build or real product host runs.
 func TestNoRestrictedSyntaxExposesComputedKeysAndPropertyValuePaths(t *testing.T) {
   source := `const key = "answer";
@@ -30,5 +31,13 @@ JSON.stringify(record);
     source,
     json.RawMessage(`"`+selector+`"`),
     noRestrictedSyntaxExpectation{target: "[key]: () => 42", message: noRestrictedDefaultMessage(selector)},
+  )
+
+  plainSelector := `PropertyAssignment[computed=false]`
+  runNoRestrictedSyntax(
+    t,
+    source,
+    json.RawMessage(`"`+plainSelector+`"`),
+    noRestrictedSyntaxExpectation{target: "plain: () => 0", message: noRestrictedDefaultMessage(plainSelector)},
   )
 }
