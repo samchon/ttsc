@@ -13,7 +13,6 @@ package linthost
 
 import (
   "context"
-  "crypto/sha256"
   "encoding/json"
   "errors"
   "flag"
@@ -235,11 +234,7 @@ func (p *lintProcess) transformFile(args []string, stdout, stderr io.Writer, fil
   }
   defer prog.close()
 
-  astDiags, lintDiags, err := collectDiagnostics(prog, engine)
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return 2
-  }
+  astDiags, lintDiags := collectDiagnostics(prog, engine)
   warnUnknownRules(stderr, engine.UnknownRules())
   if errors := shimdw.FormatMixedDiagnostics(stderr, astDiags, lintDiags, resolvedCwd); errors > 0 {
     return 2
@@ -270,10 +265,6 @@ func (p *lintProcess) transformFile(args []string, stdout, stderr io.Writer, fil
     return nil
   }
   result := prog.tsProgram.Emit(context.Background(), shimcompiler.TargetedEmitOptions(target, shimcompiler.WriteFile(capture)))
-  if result == nil {
-    fmt.Fprintln(stderr, "@ttsc/lint transform: Emit returned nil")
-    return 3
-  }
   if len(result.Diagnostics) > 0 {
     shimdw.FormatASTDiagnosticsWithColorAndContext(stderr, result.Diagnostics, resolvedCwd)
   }
@@ -592,17 +583,13 @@ func runProject(opts *subcommandOpts) (code int) {
       return defaultWriteFile(string(fileName), text)
     }),
   })
-  if result == nil {
-    fmt.Fprintln(opts.stderr, "@ttsc/lint: Emit returned nil")
-    return 3
-  }
   if len(result.Diagnostics) > 0 {
     errCount := shimdw.FormatMixedDiagnostics(opts.stderr, result.Diagnostics, nil, opts.cwd)
     if errCount > 0 {
       return 2
     }
   }
-  if opts.verbose && result.EmittedFiles != nil {
+  if opts.verbose {
     fmt.Fprintf(opts.stdout, "@ttsc/lint: emitted=%d files\n", len(result.EmittedFiles))
     for _, f := range result.EmittedFiles {
       fmt.Fprintln(opts.stdout, "  +", f)
@@ -636,13 +623,14 @@ type residentRuleCache struct {
 }
 
 // residentRuleConfigState is the resolver-owned description of every input a
-// resident answer depends on. Files are native JSON configs; dependencies are
-// the executable loader's full fingerprints, including cache-only package
-// files that deliberately stay out of ConfigPaths and external watch lists.
+// resident answer depends on. The dependencies of an executable config are the
+// loader's full fingerprints, including cache-only package files that
+// deliberately stay out of ConfigPaths and external watch lists. A native JSON
+// config has the one fingerprint of its decoded bytes.
 type residentRuleConfigState struct {
   dependencies []configDependencyFingerprint
-  // Each file reports whether its raw-byte digest is already in dependencies.
-  files map[string]bool
+  // files are the native JSON configs, whose load a later write can overtake.
+  files []string
 }
 
 // ruleConfigState borrows the immutable config proof prepared by the loader.
@@ -658,7 +646,6 @@ func ruleConfigState(resolver RuleResolver) residentRuleConfigState {
 
 type residentRuleConfigSnapshot struct {
   dependencies   []configDependencyFingerprint
-  files          map[string][sha256.Size]byte
   autoDiscovered bool
   discoveredPath string
 }
@@ -667,7 +654,7 @@ type residentRuleConfigSnapshot struct {
 // daemon while the complete state it was loaded from is unchanged. Without a
 // memo it loads the configuration.
 //
-// Native JSON configs are validated against their files. Executable configs
+// Native JSON configs keep the fingerprint of their bytes. Executable configs
 // retain the loader's complete dependency fingerprints, including missing
 // resolution candidates and cache-only package files. The latter must remain
 // outside public project watch lists without becoming invisible to the resident
@@ -691,17 +678,17 @@ func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (
     cache.clear()
     return nil, 0, err
   }
-  entry, err := FindLintEntry(entries)
-  if err != nil {
-    cache.clear()
-    return nil, 0, err
-  }
-  return cache.acquireEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
+  return cache.acquireEntry(FindLintEntry(entries), cwd, tsconfigPath, true, os.Stat, nil)
 }
 
 func (cache *residentRuleCache) clear() {
   cache.mu.Lock()
   defer cache.mu.Unlock()
+  cache.reset()
+}
+
+// reset forgets the kept answer. The caller holds the lock.
+func (cache *residentRuleCache) reset() {
   cache.key = ""
   cache.resolver = nil
   cache.configs = nil
@@ -720,9 +707,6 @@ func (cache *residentRuleCache) acquireEntry(
   stat func(string) (os.FileInfo, error),
   proofs *configProofs,
 ) (RuleResolver, uint64, error) {
-  if stat == nil {
-    stat = os.Stat
-  }
   explicitDir := ""
   if useExplicitConfigDir {
     explicitDir = explicitPluginConfigDir(cwd)
@@ -758,10 +742,7 @@ func (cache *residentRuleCache) acquireEntry(
     // A failed load clears the memo rather than leaving the previous answer
     // reachable: the next request has to see the same failure, not a rule set
     // from before the edit that broke it.
-    cache.key = ""
-    cache.resolver = nil
-    cache.configs = nil
-    cache.generation = 0
+    cache.reset()
     return nil, 0, err
   }
   snapshot := hashRuleConfigs(resolver, proofs, started)
@@ -775,10 +756,7 @@ func (cache *residentRuleCache) acquireEntry(
     }
   }
   if snapshot == nil {
-    cache.key = ""
-    cache.resolver = nil
-    cache.configs = nil
-    cache.generation = 0
+    cache.reset()
     return resolver, 0, nil
   }
   // An input can move without moving the rules: an imported package reinstalled
@@ -852,9 +830,6 @@ func ruleConfigDiscoveryUnchangedForProject(
   useExplicitConfigDir bool,
   stat func(string) (os.FileInfo, error),
 ) bool {
-  if configs == nil {
-    return false
-  }
   if !configs.autoDiscovered {
     return true
   }
@@ -867,10 +842,11 @@ func entryCacheKey(entry *PluginEntry, cwd, tsconfigPath string) string {
   return strings.Join([]string{string(configBytes), cwd, tsconfigPath}, "\x00")
 }
 
-// hashRuleConfigs records the complete state the resolver was built from. JSON
-// configs contribute file digests. Executable configs contribute the loader's
-// full dependency fingerprints, including missing resolution candidates,
-// directories, and cache-only package files that are not public watch inputs.
+// hashRuleConfigs records the complete state the resolver was built from. A
+// JSON config contributes the fingerprint of its bytes. An executable config
+// contributes the loader's full dependency fingerprints, including missing
+// resolution candidates, directories, and cache-only package files that are not
+// public watch inputs.
 // A resolver naming no state records nothing, and a memo with no proof is never
 // reused.
 //
@@ -891,9 +867,9 @@ func entryCacheKey(entry *PluginEntry, cwd, tsconfigPath string) string {
 // JavaScript runtime start, would have picked up regardless; the edit this
 // guard is for lands well inside the evaluation and is well past the tick.
 //
-// Read first and stat second, in that order. A write landing between the two
-// moves the modification time forward and is caught; stating it first would
-// leave the window the check exists to close.
+// Compare the fingerprints first and stat second, in that order. A write landing
+// between the two moves the modification time forward and is caught; stating it
+// first would leave the window the check exists to close.
 //
 // The packages of one check share proofs. The recorded digests are those of the
 // evaluation, so an edit that a shared answer misses fails the next comparison.
@@ -902,48 +878,21 @@ func hashRuleConfigs(resolver RuleResolver, proofs *configProofs, started time.T
     return nil
   }
   state := ruleConfigState(resolver)
-  if len(state.files) == 0 && len(state.dependencies) == 0 {
+  if len(state.dependencies) == 0 || !proofs.current(state.dependencies) {
     return nil
   }
-  if !proofs.current(state.dependencies) {
-    return nil
-  }
-  // A tracked JSON file already has a validated raw-byte digest. It still
-  // needs the timestamp guard, but no second read here or on every reuse.
-  configs := make(map[string][sha256.Size]byte)
-  for location, tracked := range state.files {
-    if !tracked {
-      contents, err := os.ReadFile(location)
-      if err != nil {
-        return nil
-      }
-      configs[location] = sha256.Sum256(contents)
-    }
+  for _, location := range state.files {
     info, err := os.Stat(location)
     if err != nil || info.ModTime().After(started) {
       return nil
     }
   }
-  return &residentRuleConfigSnapshot{
-    dependencies: state.dependencies,
-    files:        configs,
-  }
+  return &residentRuleConfigSnapshot{dependencies: state.dependencies}
 }
 
+// ruleConfigsUnchanged reports whether a snapshot of hashRuleConfigs still holds.
 func ruleConfigsUnchanged(configs *residentRuleConfigSnapshot, proofs *configProofs) bool {
-  if configCacheDisabled() ||
-    configs == nil ||
-    (len(configs.files) == 0 && len(configs.dependencies) == 0) ||
-    !proofs.current(configs.dependencies) {
-    return false
-  }
-  for location, recorded := range configs.files {
-    contents, err := os.ReadFile(location)
-    if err != nil || sha256.Sum256(contents) != recorded {
-      return false
-    }
-  }
-  return true
+  return !configCacheDisabled() && proofs.current(configs.dependencies)
 }
 
 // loadRules decodes `--plugins-json`, locates the `@ttsc/lint` entry, and
@@ -954,11 +903,7 @@ func loadRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
   if err != nil {
     return nil, err
   }
-  entry, err := FindLintEntry(entries)
-  if err != nil {
-    return nil, err
-  }
-  return loadRulesForEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
+  return loadRulesForEntry(FindLintEntry(entries), cwd, tsconfigPath, true, os.Stat, nil)
 }
 
 func loadRulesForEntry(
@@ -969,9 +914,6 @@ func loadRulesForEntry(
   stat func(string) (os.FileInfo, error),
   proofs *configProofs,
 ) (RuleResolver, error) {
-  if entry == nil {
-    return bindProjectRuleResolver(RuleConfig{})
-  }
   resolver, err := loadConfigResolverForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat, proofs)
   if err != nil {
     return nil, err
@@ -1048,17 +990,13 @@ func filterKnownFlags(args []string, known map[string]bool) []string {
 // collectDiagnostics collects tsgo typecheck diagnostics and lint findings
 // for the shared renderer. FormatMixedDiagnostics establishes one source
 // order across those independent producer slices.
-func collectDiagnostics(prog *program, engine *Engine) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, error) {
-  astDiags, lintDiags, _, err := collectDiagnosticsTimed(prog, engine)
-  return astDiags, lintDiags, err
+func collectDiagnostics(prog *program, engine *Engine) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic) {
+  astDiags := prog.programDiagnostics()
+  return astDiags, findingsToLintDiagnostics(collectProjectLint(prog, engine))
 }
 
 type lintDiagnosticsTiming struct {
   lint time.Duration
-}
-
-func collectDiagnosticsTimed(prog *program, engine *Engine) ([]*shimast.Diagnostic, []*shimdw.LintDiagnostic, lintDiagnosticsTiming, error) {
-  return collectScopedDiagnostics(prog, engine, false, nil)
 }
 
 // collectScopedDiagnostics runs the consumer compiler unchanged and gives the
@@ -1072,13 +1010,21 @@ func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace b
   return astDiags, findingsToLintDiagnostics(findings), timing, err
 }
 
-func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*Finding, error) {
+// collectProjectLint lints every source of the Program with the project's rules.
+func collectProjectLint(prog *program, engine *Engine) []*Finding {
   prog.workspaceUnknownRules = nil
   prog.cycleMemo = &cycleMemo{targets: prog.importTargets, inputs: prog.inputReader}
   defer func() { prog.cycleMemo = nil }()
+  return prog.runLintCycle(engine)
+}
+
+func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*Finding, error) {
   if !delegateWorkspace {
-    return prog.runLintCycle(engine), nil
+    return collectProjectLint(prog, engine), nil
   }
+  prog.workspaceUnknownRules = nil
+  prog.cycleMemo = &cycleMemo{targets: prog.importTargets, inputs: prog.inputReader}
+  defer func() { prog.cycleMemo = nil }()
   // Only an implicit implementation import can move lint to another project.
   // An explicit-root or declaration-only Program has no use for discovery.
   var consulted *consultedWorkspaceInputs

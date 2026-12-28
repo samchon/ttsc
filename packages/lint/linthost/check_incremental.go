@@ -502,13 +502,7 @@ func snapshotResolvedReferences(program *shimcompiler.Program, file *shimast.Sou
 }
 
 func lintIncrementalConfigHash(opts *subcommandOpts, prog *program, rules RuleResolver, engine *Engine) (string, bool) {
-  state := ruleConfigState(rules)
-  for _, tracked := range state.files {
-    if !tracked {
-      return "", false
-    }
-  }
-  deps := slices.Clone(state.dependencies)
+  deps := slices.Clone(ruleConfigState(rules).dependencies)
   for _, dep := range deps {
     if !dep.IdentityStable {
       return "", false

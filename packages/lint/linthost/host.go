@@ -292,7 +292,8 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     nil,
   )
   if parsed == nil {
-    return nil, nil, fmt.Errorf("tsoptions: parsed command line was nil for %s", resolved)
+    // The config cannot be read, and the diagnostics say so.
+    return nil, parseDiags, nil
   }
   parseDiags = append(parseDiags, parsed.GetConfigFileParsingDiagnostics()...)
   if len(parseDiags) > 0 {
@@ -452,7 +453,7 @@ func parseSemanticConfig(wrapper *tsoptions.ParsedCommandLine, semanticConfigPat
     nil,
   )
   if parsed == nil {
-    return nil, nil, fmt.Errorf("tsoptions: parsed command line was nil for %s", string(semanticConfig))
+    return nil, diagnostics, nil
   }
   diagnostics = append(diagnostics, parsed.GetConfigFileParsingDiagnostics()...)
   if len(diagnostics) > 0 {

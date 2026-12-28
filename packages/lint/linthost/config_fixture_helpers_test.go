@@ -4,6 +4,8 @@
 package linthost
 
 import (
+  "crypto/sha256"
+  "encoding/hex"
   "errors"
   "os"
   "os/exec"
@@ -34,6 +36,24 @@ func configEvaluationsIn(temporary string) *configEvaluations {
     func() []string { return []string{temporary} },
     func(command *exec.Cmd) error { return errors.New("a test started " + command.Path) },
   )
+}
+
+// loadCachedConfigValue loads location through kept with an evaluator whose only
+// input is the config itself.
+func loadCachedConfigValue(kept *configEvaluations, location string, eval func(string) (any, error)) (any, error) {
+  evaluated, err := loadCachedConfigEvaluation(&configProofs{kept: kept}, location, func(location string) (evaluatedConfigFile, error) {
+    value, err := eval(location)
+    if err != nil {
+      return evaluatedConfigFile{}, err
+    }
+    body, err := os.ReadFile(location)
+    digest := sha256.Sum256(body)
+    return evaluatedConfigFile{value: value, dependencyDigests: []configDependencyFingerprint{{
+      Path: location, Digest: hex.EncodeToString(digest[:]), IdentityStable: true,
+      Kind: configDependencyFile, Realpath: configDependencyRealpath(location), Scope: configDependencyWatch,
+    }}}, err
+  })
+  return evaluated.value, err
 }
 
 // shedConfigToolEnvironment removes the compiler and launcher variables from

@@ -254,9 +254,7 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
   }{
     {"a complete proof", residentRuleConfigState{
       dependencies: []configDependencyFingerprint{{Path: "lint.config.ts", IdentityStable: true}},
-      files:        map[string]bool{"lint.config.ts": true},
     }, true},
-    {"a file without a digest", residentRuleConfigState{files: map[string]bool{"lint.config.ts": false}}, false},
     {"a dependency that moved", residentRuleConfigState{dependencies: []configDependencyFingerprint{{Path: "lint.config.ts"}}}, false},
   } {
     rules := incrementalConfigProof{RuleConfig{"no-var": SeverityError}, proof.state}

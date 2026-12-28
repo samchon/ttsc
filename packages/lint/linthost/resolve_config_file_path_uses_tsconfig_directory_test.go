@@ -12,9 +12,11 @@ import (
 // tsconfig file that the plugin entry belongs to. Resolving it against cwd instead would fail
 // for any workspace package whose tsconfig sits in a subdirectory different from cwd.
 //
-// 1. Create two distinct temp dirs: one for cwd and one for the wrapper tsconfig.
-// 2. Call resolveConfigFilePath with a relative path and the wrapper tsconfig location.
-// 3. Assert the result is joined with the tsconfig directory, not cwd.
+//  1. Create two distinct temp dirs: one for cwd and one for the wrapper tsconfig.
+//  2. Call resolveConfigFilePath with a relative path and the wrapper tsconfig location.
+//  3. Assert the result is joined with the tsconfig directory, not cwd.
+//  4. Leave out the tsconfig, and then name a relative project root. Require cwd
+//     and the root below it.
 //
 // @evidence contracts/testing.md#behavioral-verification resolveConfigFilePath anchors ./lint.config.json at the separate tsconfig directory instead of the unrelated cwd.
 // @evidence contracts/testing.md#independent-expectations Relative explicit config paths belong to their declaring tsconfig; filepath.Join on that authored origin supplies a literal path oracle without calling the resolver.
@@ -30,5 +32,12 @@ func TestResolveConfigFilePathUsesTsconfigDirectory(t *testing.T) {
   expected := filepath.Join(filepath.Dir(wrapper), "lint.config.json")
   if resolved != expected {
     t.Fatalf("unexpected explicit config path: got %s, want %s", resolved, expected)
+  }
+  if resolved, expected := resolveConfigFilePath("lint.config.json", dir, ""), filepath.Join(dir, "lint.config.json"); resolved != expected {
+    t.Errorf("without a tsconfig the config lies at %s, want %s", resolved, expected)
+  }
+  t.Setenv(pluginConfigDirEnv, "nested")
+  if resolved, expected := resolveConfigFilePath("lint.config.json", dir, wrapper), filepath.Join(dir, "nested", "lint.config.json"); resolved != expected {
+    t.Errorf("below a relative project root the config lies at %s, want %s", resolved, expected)
   }
 }

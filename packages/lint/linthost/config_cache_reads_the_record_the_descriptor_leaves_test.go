@@ -43,6 +43,15 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     {name: "unproven", edit: func(record string) string {
       return `{"value":{"rules":{"no-var":"error"}},"dependencies":[],"dependenciesTracked":true}`
     }, want: 1},
+    {name: "not marked as complete", edit: func(record string) string {
+      return strings.Replace(record, `"dependenciesTracked":true`, `"dependenciesTracked":false`, 1)
+    }, want: 1},
+    {name: "no config", edit: func(record string) string {
+      return strings.Replace(record, `{"rules":{"no-var":"error"}}`, `["error"]`, 1)
+    }, want: 1},
+    {name: "a number no host reads", edit: func(record string) string {
+      return strings.Replace(record, `"no-var":"error"`, `"no-var":1e999`, 1)
+    }, want: 1},
     {name: "another version", version: "v0", want: 1},
     {name: "an edited helper", helper: "// edited\n", want: 1},
   }
@@ -86,8 +95,7 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     evaluated, err := loadCachedConfigEvaluation(&configProofs{kept: configEvaluationsIn(temporary)}, config, func(string) (evaluatedConfigFile, error) {
       evaluations++
       return evaluatedConfigFile{
-        value:               map[string]any{"rules": map[string]any{"no-var": "off"}},
-        dependenciesTracked: true,
+        value: map[string]any{"rules": map[string]any{"no-var": "off"}},
         dependencyDigests: []configDependencyFingerprint{{
           Path:           config,
           Digest:         digest(text),

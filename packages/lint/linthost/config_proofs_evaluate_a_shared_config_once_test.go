@@ -77,7 +77,6 @@ func TestConfigProofsEvaluateASharedConfigOnce(t *testing.T) {
               Realpath:       configDependencyRealpath(location),
               Scope:          configDependencyWatch,
             }},
-            dependenciesTracked: true,
           }, nil
         }
         check := &configProofs{kept: kept}

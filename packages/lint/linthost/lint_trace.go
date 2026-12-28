@@ -4,6 +4,7 @@ import (
   "crypto/rand"
   "encoding/hex"
   "encoding/json"
+  "errors"
   "fmt"
   "os"
   "path/filepath"
@@ -27,10 +28,14 @@ type lintTraceWriter struct {
   bytes    int64
 }
 
-var lintTraceState struct {
+// lintTraceSource opens the writer of its first enabled request and keeps it.
+type lintTraceSource struct {
   once   sync.Once
   writer *lintTraceWriter
 }
+
+// lintTraces is the source of this process.
+var lintTraces lintTraceSource
 
 // lintTraceInvocation correlates actual observations of one loader invocation.
 // It is not serialized into a product result or cached configuration envelope.
@@ -51,37 +56,46 @@ type lintTraceInvocation struct {
 // fixed marker; later identities use a mutex-protected ordinal. Unset activation
 // reads only the marker and performs no filesystem IO or writer allocation.
 func newLintTraceInvocation() *lintTraceInvocation {
-  if os.Getenv("TTSC_E2E_TRACE") == "" {
+  return lintTraces.invocation(os.Getenv("TTSC_E2E_TRACE"))
+}
+
+// invocation allocates the next identity below root. An empty root is disabled.
+func (source *lintTraceSource) invocation(root string) *lintTraceInvocation {
+  if root == "" {
     return nil
   }
-  lintTraceState.once.Do(func() {
-    root := os.Getenv("TTSC_E2E_TRACE")
-    if !filepath.IsAbs(root) {
-      return
+  source.once.Do(func() {
+    if info, err := os.Stat(root); filepath.IsAbs(root) && err == nil && info.IsDir() {
+      // crypto/rand fills the nonce or ends the process.
+      var nonce [16]byte
+      _, _ = rand.Read(nonce[:])
+      source.writer = &lintTraceWriter{root: root, instance: hex.EncodeToString(nonce[:])}
     }
-    info, err := os.Stat(root)
-    if err != nil || !info.IsDir() {
-      return
-    }
-    var nonce [16]byte
-    if _, err := rand.Read(nonce[:]); err != nil {
-      return
-    }
-    lintTraceState.writer = &lintTraceWriter{root: root, instance: hex.EncodeToString(nonce[:])}
   })
-  writer := lintTraceState.writer
+  writer := source.writer
   if writer == nil {
     return nil
   }
   writer.mu.Lock()
+  defer writer.mu.Unlock()
   writer.ordinal++
-  ordinal := writer.ordinal
-  writer.mu.Unlock()
   return &lintTraceInvocation{
     writer:  writer,
-    ordinal: ordinal,
-    id:      fmt.Sprintf("%s:%d", writer.instance, ordinal),
+    ordinal: writer.ordinal,
+    id:      fmt.Sprintf("%s:%d", writer.instance, writer.ordinal),
   }
+}
+
+// write puts body into the file name of the trace root with these open flags.
+// The caller holds the lock.
+func (writer *lintTraceWriter) write(name string, flags int, body []byte) (int, error) {
+  file, err := os.OpenFile(filepath.Join(writer.root, name), os.O_WRONLY|os.O_CREATE|flags, 0600)
+  if err != nil {
+    return 0, err
+  }
+  n, err := file.Write(body)
+  writer.bytes += int64(n)
+  return n, errors.Join(err, file.Close())
 }
 
 // record writes one actual event without returning a product error or emitting
@@ -137,16 +151,8 @@ func (invocation *lintTraceInvocation) record(event string, data map[string]any)
   }
   body = append(body, '\n')
   filename := fmt.Sprintf("%d-%s.jsonl", os.Getpid(), writer.instance)
-  file, err := os.OpenFile(filepath.Join(writer.root, filename), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
-  if err != nil {
-    failure = err.Error()
-    return
-  }
-  n, writeErr := file.Write(body)
-  writer.bytes += int64(n)
-  closeErr := file.Close()
-  if writeErr != nil || n != len(body) || closeErr != nil {
-    failure = fmt.Sprintf("written=%d want=%d write=%v close=%v", n, len(body), writeErr, closeErr)
+  if n, err := writer.write(filename, os.O_APPEND, body); err != nil {
+    failure = fmt.Sprintf("written=%d want=%d: %v", n, len(body), err)
   }
 }
 
@@ -182,19 +188,10 @@ func (invocation *lintTraceInvocation) capture(label string, body []byte) map[st
   }
   filename := fmt.Sprintf("%d-%s-%d-%s.bin", os.Getpid(), writer.instance, invocation.ordinal, label)
   metadata["path"] = filename
-  file, err := os.OpenFile(filepath.Join(writer.root, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-  if err != nil {
-    metadata["outcome"] = "IO-failed"
-    metadata["error"] = err.Error()
-    return metadata
-  }
-  n, writeErr := file.Write(body)
-  writer.bytes += int64(n)
-  closeErr := file.Close()
-  if writeErr != nil || n != len(body) || closeErr != nil {
+  if n, err := writer.write(filename, os.O_EXCL, body); err != nil {
     metadata["outcome"] = "IO-failed"
     metadata["written"] = n
-    metadata["error"] = fmt.Sprintf("write=%v close=%v", writeErr, closeErr)
+    metadata["error"] = err.Error()
     return metadata
   }
   metadata["outcome"] = "complete"

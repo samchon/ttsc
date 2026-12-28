@@ -69,14 +69,7 @@ func (p *program) appendRuleConfigInputs(rules RuleResolver, proofs *configProof
   if p == nil || p.inputReader == nil {
     return
   }
-  state := ruleConfigState(rules)
-  p.configInputs = append(p.configInputs, proofs.directories(state.dependencies)...)
-  for _, tracked := range state.files {
-    if !tracked {
-      p.inputReader.Unavailable()
-      return
-    }
-  }
+  p.configInputs = append(p.configInputs, proofs.directories(ruleConfigState(rules).dependencies)...)
 }
 
 // rawRuleInputs projects only raw file bytes read by rules, not compiler text.

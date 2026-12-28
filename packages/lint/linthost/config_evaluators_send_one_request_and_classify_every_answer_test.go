@@ -158,6 +158,13 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
   }
   t.Setenv("TTSC_TSGO_BINARY", "pinned-tsgo")
   requested("typed", typedRequest("pinned-node", launcher))
+  t.Setenv("TTSC_NODE_BINARY", "")
+  requested("typed", typedRequest("node", launcher))
+  requested("script", func(cmd *exec.Cmd) {
+    if cmd.Args[0] != "node" {
+      t.Errorf("without a pinned Node the script evaluator runs %q", cmd.Args)
+    }
+  })
   t.Setenv("TTSC_TTSX_BINARY", "native-ttsx")
   requested("typed", typedRequest("native-ttsx"))
 
@@ -257,6 +264,11 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
       want: "parse LABEL LOCATION output: ",
     },
     {
+      name: "a number no host reads",
+      body: func(string) string { return `{"dependencies":[],"value":{"rules":{"no-var":1e999}}}` },
+      want: "parse LABEL LOCATION output: ",
+    },
+    {
       name: "no value",
       body: func(string) string { return `{"dependencies":[]}` },
       want: "config file LOCATION must export an ITtscLintConfig object",
@@ -312,7 +324,7 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
         if err == nil || !strings.HasPrefix(err.Error(), want) || (!strings.HasSuffix(want, ": ") && err.Error() != want) {
           t.Errorf("%s: failure %v, want %s", name, err, want)
         }
-        if evaluated.value != nil || evaluated.dependenciesTracked {
+        if evaluated.value != nil || evaluated.dependencyDigests != nil {
           t.Errorf("%s: a failure still returned %v", name, evaluated.value)
         }
         continue
@@ -323,7 +335,7 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
       }
       value, _ := evaluated.value.(map[string]any)
       rules, _ := value["rules"].(map[string]any)
-      if rules["no-var"] != "error" || !evaluated.dependenciesTracked {
+      if rules["no-var"] != "error" || len(evaluated.dependencyDigests) != 2 {
         t.Errorf("%s: value %v", name, evaluated.value)
       }
       if _, options, err := parseRuleEntry(rules["unicorn/string-content"]); err != nil || string(options) != ordered {

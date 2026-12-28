@@ -6,6 +6,7 @@ import (
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
+  "errors"
   "fmt"
   "io"
   "maps"
@@ -121,7 +122,7 @@ func ParsePlugins(text string) ([]PluginEntry, error) {
 // FindLintEntry returns the active lint entry. ttsc orders check plugins before
 // transform plugins before invoking native sidecars, so lint inspects authored
 // source even when transform plugins are also configured.
-// The returned pointer refers to the caller's slice; absence returns nil without an error.
+// The returned pointer refers to the caller's slice; absence returns nil.
 //
 // @evidence contracts/common.md#principled-implementation A declaration-order scan selects the descriptor with the public lint package identity and returns its actual record.
 // @evidence contracts/common.md#clear-and-simple-design Selection uses the descriptor Name and leaves host staging and config evaluation with their existing owners.
@@ -131,13 +132,13 @@ func ParsePlugins(text string) ([]PluginEntry, error) {
 // @evidence contracts/performance.md#efficient-algorithms A linear scan that stops at the first @ttsc/lint entry, O(entries).
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work FindLintEntry keeps no cache and shares no computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources FindLintEntry returns a pointer into the caller's slice and allocates nothing.
-func FindLintEntry(entries []PluginEntry) (*PluginEntry, error) {
+func FindLintEntry(entries []PluginEntry) *PluginEntry {
   for i := range entries {
     if entries[i].Name == "@ttsc/lint" {
-      return &entries[i], nil
+      return &entries[i]
     }
   }
-  return nil, nil
+  return nil
 }
 
 // RuleConfig captures the resolved per-rule severity. The map is keyed by
@@ -437,9 +438,6 @@ type boundProjectRuleResolver struct {
 }
 
 func bindProjectRuleResolver(resolver RuleResolver) (RuleResolver, error) {
-  if resolver == nil {
-    resolver = RuleConfig{}
-  }
   settings, err := resolver.ResolveProjectRules(allProjectRuleNames())
   if err != nil {
     if store, ok := resolver.(*ConfigStore); ok {
@@ -834,9 +832,6 @@ type sharedRuleResolver interface {
 }
 
 func resolveRulesSharedOf(resolver RuleResolver, fileName string, memo *cycleMemo) (ResolvedRuleConfig, bool) {
-  if resolver == nil {
-    return ResolvedRuleConfig{Rules: RuleConfig{}, OptionsResolved: true, canonicalKeys: true}, false
-  }
   if shared, ok := resolver.(sharedRuleResolver); ok {
     return shared.resolveRulesShared(fileName, memo)
   }
@@ -916,16 +911,10 @@ func (s *ConfigStore) ConfigDirectoryEntries() map[string][]string {
 // retain the actual raw-byte fingerprint captured by their decoding read; no
 // later hash substitutes for the consumed input.
 func (s *ConfigStore) residentRuleConfigState() residentRuleConfigState {
-  if s == nil {
-    return residentRuleConfigState{}
-  }
   return s.cache
 }
 
 func (s *ConfigStore) declaredPluginMetadata() (map[string]struct{}, map[string]struct{}) {
-  if s == nil {
-    return nil, nil
-  }
   return s.pluginNamespaces, s.pluginRules
 }
 
@@ -991,9 +980,6 @@ func (s *ConfigStore) RuleOptions(name string) json.RawMessage {
 // use this to enumerate option-bearing rules; execution always uses
 // ResolveRules instead.
 func (s *ConfigStore) flattenOptions() RuleOptionsMap {
-  if s == nil {
-    return nil
-  }
   options := RuleOptionsMap{}
   for _, entry := range s.entries {
     for name, raw := range entry.Options {
@@ -1136,15 +1122,9 @@ func globallyIgnored(resolver RuleResolver, fileName string, memo *cycleMemo) bo
   if bound, ok := resolver.(boundProjectRuleResolver); ok {
     resolver = bound.RuleResolver
   }
-  if resolver == nil {
-    return false
-  }
   store, ok := resolver.(*ConfigStore)
   if !ok {
     return resolver.ResolveRules(fileName).Ignored
-  }
-  if store == nil {
-    return false
   }
   matchCtx := configMatchContext{fileName: fileName, memo: memo}
   for _, entry := range store.entries {
@@ -1500,17 +1480,6 @@ func parseRuleEntry(value any) (Severity, json.RawMessage, error) {
   return sev, nil, err
 }
 
-// parseExternalConfigRules is a convenience wrapper used by unit tests that
-// only need a flat RuleConfig from an already-deserialized config object. Glob
-// scoping and options are discarded.
-func parseExternalConfigRules(raw any) (RuleConfig, error) {
-  store, err := parseExternalConfigStore(raw, "")
-  if err != nil {
-    return nil, err
-  }
-  return store.Flatten(), nil
-}
-
 // parseExternalConfigStore parses a single `ITtscLintConfig` object into a
 // *ConfigStore. `configDir` anchors glob resolution and `extends` lookups; it
 // is empty for in-memory inputs that do not load from a real file.
@@ -1566,7 +1535,7 @@ const extendsDepthLimit = 32
 // neither closes a cycle nor exceeds extendsDepthLimit, then returns `chain`
 // extended by `next`. `chain` holds the resolved absolute paths of every
 // config file already on the current `extends` lineage, root first. The guard
-// runs before loadConfigFile so a cyclic chain fails fast instead of
+// runs before a file is loaded so a cyclic chain fails fast instead of
 // re-reading files (and re-spawning subprocesses) without bound.
 func appendExtendsLink(chain []string, next string) ([]string, error) {
   for i, prior := range chain {
@@ -1602,9 +1571,6 @@ func appendExtendsLink(chain []string, next string) ([]string, error) {
 // the current `extends` lineage (root first); appendExtendsLink consults it to
 // reject cyclic or pathologically deep chains before another file is read.
 func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chain []string, proofs *configProofs) error {
-  if raw == nil {
-    return nil
-  }
   obj, ok := raw.(map[string]any)
   if !ok {
     return fmt.Errorf("@ttsc/lint: %s must be an ITtscLintConfig object, got %T", path, raw)
@@ -1859,14 +1825,10 @@ func LoadRuleConfig(entry *PluginEntry, cwd, tsconfigPath string) (RuleConfig, e
   if err != nil {
     return nil, err
   }
-  switch typed := resolver.(type) {
-  case RuleConfig:
-    return typed, nil
-  case *ConfigStore:
-    return typed.Flatten(), nil
-  default:
-    return resolver.EnabledRuleConfig(), nil
+  if store, ok := resolver.(*ConfigStore); ok {
+    return store.Flatten(), nil
   }
+  return resolver.EnabledRuleConfig(), nil
 }
 
 // LoadConfigResolver resolves one plugin entry into the engine-facing config
@@ -1877,7 +1839,7 @@ func LoadRuleConfig(entry *PluginEntry, cwd, tsconfigPath string) (RuleConfig, e
 // the lint config file. When `configFile` is set, that file is loaded; when it
 // is absent, a `lint.config.*` / `ttsc-lint.config.*` file is discovered by
 // walking upward from the tsconfig directory and then from the working
-// directory (see discoveryConfigBaseDirs for the embedder-declared origin).
+// directory (see discoveryConfigBaseDirsForProject for the embedder-declared origin).
 //
 // All rules, format options, and contributor plugins live in the config file
 // itself; the tsconfig entry has no inline rule/format/plugin surface.
@@ -2038,27 +2000,15 @@ func appendResidentConfigEvaluation(
   location string,
   evaluated evaluatedConfigFile,
 ) {
-  location = filepath.Clean(location)
-  tracked := false
-  if evaluated.dependenciesTracked {
-    for _, dependency := range evaluated.dependencyDigests {
-      cloned := dependency
-      cloned.Realpath = cloneConfigDependencyRealpath(dependency.Realpath)
-      store.cache.dependencies = append(store.cache.dependencies, cloned)
-      if dependency.Kind == configDependencyFile && filepath.Clean(dependency.Path) == location {
-        tracked = true
-      }
-    }
-    // Executable configs carry their own pre/post dependency proof. JSON
-    // additionally needs the timestamp guard even with a tracked file.
-    if !strings.EqualFold(filepath.Ext(location), ".json") {
-      return
-    }
+  for _, dependency := range evaluated.dependencyDigests {
+    dependency.Realpath = cloneConfigDependencyRealpath(dependency.Realpath)
+    store.cache.dependencies = append(store.cache.dependencies, dependency)
   }
-  if store.cache.files == nil {
-    store.cache.files = make(map[string]bool)
+  // Executable configs carry their own pre/post dependency proof. The read of a
+  // JSON config carries none, so its memo also needs the timestamp guard.
+  if strings.EqualFold(filepath.Ext(location), ".json") {
+    store.cache.files = append(store.cache.files, filepath.Clean(location))
   }
-  store.cache.files[location] = store.cache.files[location] || tracked
 }
 
 func appendConfigPaths(store *ConfigStore, paths []string) {
@@ -2118,9 +2068,6 @@ func findLintConfigFileForProject(
 }
 
 func findLintConfigFromOrigins(origins []string, stat func(string) (os.FileInfo, error)) (string, error) {
-  if stat == nil {
-    stat = os.Stat
-  }
   for _, origin := range origins {
     discovered, err := findLintConfigFileFromWith(origin, stat)
     if err != nil {
@@ -2151,14 +2098,10 @@ var lintConfigFileNames = []string{
   "ttsc-lint.config.cts",
 }
 
-// findLintConfigFileFrom walks upward from `dir` and returns the first
+// findLintConfigFileFromWith walks upward from `dir` and returns the first
 // directory level holding exactly one lint config file. Two or more candidates
 // in the same directory is ambiguous and a hard error; an exhausted walk
 // returns "" so the caller can try the next discovery origin.
-func findLintConfigFileFrom(dir string) (string, error) {
-  return findLintConfigFileFromWith(dir, os.Stat)
-}
-
 func findLintConfigFileFromWith(dir string, stat func(string) (os.FileInfo, error)) (string, error) {
   for {
     matches := make([]string, 0, 1)
@@ -2222,7 +2165,7 @@ func resolveConfigFilePathForProject(configPath, cwd, tsconfigPath string, useEx
   return filepath.Join(tsconfigBaseDirForProject(cwd, tsconfigPath, useExplicitConfigDir), configPath)
 }
 
-// discoveryConfigBaseDirs returns the ordered directories from which
+// discoveryConfigBaseDirsForProject returns the ordered directories from which
 // auto-discovery walks upward when no explicit config path is provided. The
 // launcher's explicit project-root channel (pluginConfigDirEnv) is the single
 // origin when set: it names the real project even when the tsconfig is a
@@ -2232,10 +2175,6 @@ func resolveConfigFilePathForProject(configPath, cwd, tsconfigPath string, useEx
 // triggered the lint run; the working directory follows as a fallback so a
 // caller that points at an out-of-tree tsconfig still discovers the project's
 // lint config instead of failing on the tsconfig dir's empty ancestry.
-func discoveryConfigBaseDirs(cwd, tsconfigPath string) []string {
-  return discoveryConfigBaseDirsForProject(cwd, tsconfigPath, true)
-}
-
 func discoveryConfigBaseDirsForProject(cwd, tsconfigPath string, useExplicitConfigDir bool) []string {
   if useExplicitConfigDir {
     if explicit := explicitPluginConfigDir(cwd); explicit != "" {
@@ -2269,16 +2208,12 @@ func containsPath(paths []string, candidate string) bool {
   return false
 }
 
-// tsconfigBaseDir returns the base directory for relative config paths
+// tsconfigBaseDirForProject returns the base directory for relative config paths
 // supplied in the tsconfig plugin entry. The launcher's explicit project-root
 // channel (pluginConfigDirEnv) wins when set — the tsconfig may be a
 // generated wrapper in a temp directory that no longer identifies the
 // project — otherwise the directory containing the tsconfig is used, falling
 // back to cwd when tsconfigPath is empty.
-func tsconfigBaseDir(cwd, tsconfigPath string) string {
-  return tsconfigBaseDirForProject(cwd, tsconfigPath, true)
-}
-
 func tsconfigBaseDirForProject(cwd, tsconfigPath string, useExplicitConfigDir bool) string {
   if useExplicitConfigDir {
     if explicit := explicitPluginConfigDir(cwd); explicit != "" {
@@ -2293,17 +2228,6 @@ func tsconfigBaseDirForProject(cwd, tsconfigPath string, useExplicitConfigDir bo
     resolvedTsconfig = filepath.Join(cwd, resolvedTsconfig)
   }
   return filepath.Dir(resolvedTsconfig)
-}
-
-// loadConfigFile loads and deserializes a lint config file at `location`.
-// The file format is determined by extension: .json is parsed natively;
-// .js/.cjs/.mjs run through a Node subprocess; .ts/.cts/.mts run through ttsx.
-// The two subprocess-backed forms go through loadCachedConfigFile so that a
-// monorepo build — which spawns one `ttsc` process per package — evaluates a
-// shared lint config once instead of once per package.
-func loadConfigFile(location string) (any, error) {
-  evaluated, err := loadConfigFileEvaluation(location)
-  return evaluated.value, err
 }
 
 type configDependencyFingerprint struct {
@@ -2335,25 +2259,27 @@ type evaluatedConfigFile struct {
   dependencyDirectories []string
   // dependencyEntries holds the names that count in a dependency directory. A
   // directory it does not name counts whole.
-  dependencyEntries   map[string][]string
-  dependencyDigests   []configDependencyFingerprint
-  dependenciesTracked bool
+  dependencyEntries map[string][]string
+  dependencyDigests []configDependencyFingerprint
   // Private correlation only; cachedConfigEvaluation serializes none of it.
   traceInvocation *lintTraceInvocation
 }
 
 type cachedConfigEvaluation struct {
-  Value               any                           `json:"value"`
-  Dependencies        []configDependencyFingerprint `json:"dependencies"`
-  DependenciesTracked bool                          `json:"dependenciesTracked"`
+  Value        any                           `json:"value"`
+  Dependencies []configDependencyFingerprint `json:"dependencies"`
+  // DependenciesTracked states that Dependencies are complete. A record without
+  // it is a miss.
+  DependenciesTracked bool `json:"dependenciesTracked"`
 }
 
-func loadConfigFileEvaluation(location string) (evaluatedConfigFile, error) {
-  return loadConfigFileEvaluationWithin(location, filepath.Dir(location), nil)
-}
-
-// loadConfigFileEvaluationWithin takes an evaluation kept for another package
-// of the check when its inputs stand by proofs.
+// loadConfigFileEvaluationWithin loads and deserializes a lint config file at
+// location. The extension decides the format: .json is parsed natively,
+// .js/.cjs/.mjs run through a Node subprocess and .ts/.cts/.mts through ttsx.
+// The two subprocess-backed forms go through a cache, so a monorepo build,
+// which spawns one ttsc process per package, evaluates a shared config once.
+// An evaluation kept for another package of the check answers while its inputs
+// stand by proofs.
 func loadConfigFileEvaluationWithin(
   location string,
   resolutionRoot string,
@@ -2485,14 +2411,12 @@ func (e *configEvaluations) directory(location string) string {
 func configCacheDirAmong(location, cwd string, candidates []string) string {
   admit := func(parent string) string {
     dir := filepath.Join(parent, "ttsc-lint-config-cache")
-    if entry, err := os.Lstat(dir); err == nil {
-      if !entry.IsDir() || entry.Mode()&os.ModeSymlink != 0 {
-        return ""
-      }
-      if _, err := os.Readlink(dir); err == nil {
-        return ""
-      }
-    } else if !os.IsNotExist(err) {
+    entry, err := os.Lstat(dir)
+    if os.IsNotExist(err) {
+      return dir
+    }
+    // A link of any kind leads out of the private directory.
+    if _, unlinked := os.Readlink(dir); err != nil || !entry.IsDir() || unlinked == nil {
       return ""
     }
     return dir
@@ -2544,31 +2468,12 @@ func configCacheKey(kind, absPath string, content []byte) string {
   return hex.EncodeToString(h.Sum(nil))
 }
 
-// loadCachedConfigFile preserves the historical value-only test seam around
-// the two-tier (in-process + on-disk) cache. Production executable-config
-// loaders use loadCachedConfigEvaluation so their complete local module graph
-// participates in validation. Errors are never cached: a failed evaluation
-// re-runs next time.
-func loadCachedConfigFile(kept *configEvaluations, location string, eval func(string) (any, error)) (any, error) {
-  evaluated, err := loadCachedConfigEvaluationWithPolicy(
-    &configProofs{kept: kept},
-    location,
-    func(location string) (evaluatedConfigFile, error) {
-      value, err := eval(location)
-      return evaluatedConfigFile{value: value}, err
-    },
-    false,
-    "",
-  )
-  return evaluated.value, err
-}
-
 func loadCachedConfigEvaluation(
   proofs *configProofs,
   location string,
   eval func(string) (evaluatedConfigFile, error),
 ) (evaluatedConfigFile, error) {
-  return loadCachedConfigEvaluationWithPolicy(proofs, location, eval, true, "")
+  return loadCachedConfigEvaluationAs(proofs, "config-graph", location, eval)
 }
 
 func loadCachedConfigEvaluationForRoot(
@@ -2577,21 +2482,18 @@ func loadCachedConfigEvaluationForRoot(
   resolutionRoot string,
   eval func(string) (evaluatedConfigFile, error),
 ) (evaluatedConfigFile, error) {
-  return loadCachedConfigEvaluationWithPolicy(
-    proofs,
-    location,
-    eval,
-    true,
-    filepath.Clean(resolutionRoot),
-  )
+  return loadCachedConfigEvaluationAs(proofs, "config-graph\x00"+filepath.Clean(resolutionRoot), location, eval)
 }
 
-func loadCachedConfigEvaluationWithPolicy(
+// loadCachedConfigEvaluationAs answers for a config through the memory and the
+// disk, in the cache namespace kind. The complete local module graph of the
+// config takes part in the validation. Errors are never cached: a failed
+// evaluation runs again next time.
+func loadCachedConfigEvaluationAs(
   proofs *configProofs,
+  kind string,
   location string,
   eval func(string) (evaluatedConfigFile, error),
-  dependenciesRequired bool,
-  cacheNamespace string,
 ) (evaluatedConfigFile, error) {
   if configCacheDisabled() {
     evaluated, err := eval(location)
@@ -2609,16 +2511,9 @@ func loadCachedConfigEvaluationWithPolicy(
   if resolved, absErr := filepath.Abs(location); absErr == nil {
     abs = resolved
   }
-  kind := "config-value"
-  if dependenciesRequired {
-    kind = "config-graph"
-  }
-  if cacheNamespace != "" {
-    kind += "\x00" + cacheNamespace
-  }
   key := configCacheKey(kind, abs, content)
   return proofs.loadOnce(key, func() (evaluatedConfigFile, error) {
-    return loadKeptConfigEvaluation(proofs, location, abs, kind, key, eval, dependenciesRequired)
+    return loadKeptConfigEvaluation(proofs, location, abs, kind, key, eval)
   })
 }
 
@@ -2629,23 +2524,18 @@ func loadKeptConfigEvaluation(
   proofs *configProofs,
   location, abs, kind, key string,
   eval func(string) (evaluatedConfigFile, error),
-  dependenciesRequired bool,
 ) (evaluatedConfigFile, error) {
   config := kind + "\x00" + abs
   kept := proofs.evaluations()
   cached, ok := kept.find(config, key)
-  if ok &&
-    cached.DependenciesTracked == dependenciesRequired &&
-    proofs.current(cached.Dependencies) {
+  if ok && proofs.current(cached.Dependencies) {
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "memory-hit",
       "dependencies": cached.Dependencies, "dependenciesTracked": cached.DependenciesTracked,
     })
     return evaluatedConfigFileFromCache(cached), nil
   }
-  if disk, hit := kept.readDisk(abs, key); hit &&
-    disk.DependenciesTracked == dependenciesRequired &&
-    proofs.current(disk.Dependencies) {
+  if disk, hit := kept.readDisk(abs, key); hit && proofs.current(disk.Dependencies) {
     kept.keep(config, key, disk)
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "disk-hit", "value": disk.Value,
@@ -2668,26 +2558,12 @@ func loadKeptConfigEvaluation(
       })
       return evaluatedConfigFile{}, err
     }
-    if evaluated.dependenciesTracked != dependenciesRequired {
-      evaluated.traceInvocation.record("config-cache-outcome", map[string]any{
-        "location": location, "key": key, "attempt": attempt + 1,
-        "outcome": "tracking-policy-mismatch", "dependenciesTracked": evaluated.dependenciesTracked,
-        "dependenciesRequired": dependenciesRequired,
-      })
-      return evaluatedConfigFile{}, fmt.Errorf(
-        "@ttsc/lint: config evaluator for %s returned dependenciesTracked=%t, want %t",
-        location,
-        evaluated.dependenciesTracked,
-        dependenciesRequired,
-      )
-    }
-    if (!evaluated.dependenciesTracked ||
-      len(evaluated.dependencyDigests) != 0) &&
+    if len(evaluated.dependencyDigests) != 0 &&
       configDependencyDigestsAreCurrent(evaluated.dependencyDigests) {
       cached = cachedConfigEvaluation{
         Value:               evaluated.value,
         Dependencies:        append([]configDependencyFingerprint(nil), evaluated.dependencyDigests...),
-        DependenciesTracked: evaluated.dependenciesTracked,
+        DependenciesTracked: true,
       }
       kept.keep(config, key, cached)
       diskWriteAttempted := kept.writeDisk(abs, key, cached)
@@ -2701,7 +2577,7 @@ func loadKeptConfigEvaluation(
     evaluated.traceInvocation.record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "attempt": attempt + 1,
       "outcome": "not-current", "returnedUncached": attempt == 2,
-      "dependencies": evaluated.dependencyDigests, "dependenciesTracked": evaluated.dependenciesTracked,
+      "dependencies": evaluated.dependencyDigests, "dependenciesTracked": true,
     })
   }
   return evaluated, nil
@@ -2716,7 +2592,6 @@ func evaluatedConfigFileFromCache(cached cachedConfigEvaluation) evaluatedConfig
     dependencyDirectories: directories,
     dependencyEntries:     entries,
     dependencyDigests:     append([]configDependencyFingerprint(nil), cached.Dependencies...),
-    dependenciesTracked:   cached.DependenciesTracked,
   }
 }
 
@@ -2785,20 +2660,14 @@ func configDependencyDigest(
     return configEntryDigest(dependency.Path), nil
   }
   if dependency.Kind == configDependencyOptionalFile {
-    info, err := os.Stat(dependency.Path)
-    if err != nil || !info.Mode().IsRegular() {
-      digest := sha256.Sum256([]byte("missing\x00"))
-      return hex.EncodeToString(digest[:]), nil
+    observed := []byte("missing\x00")
+    if info, err := os.Stat(dependency.Path); err == nil && info.Mode().IsRegular() {
+      if body, err := os.ReadFile(dependency.Path); err == nil {
+        observed = append([]byte("file\x00"), body...)
+      }
     }
-    body, err := os.ReadFile(dependency.Path)
-    if err != nil {
-      digest := sha256.Sum256([]byte("missing\x00"))
-      return hex.EncodeToString(digest[:]), nil
-    }
-    h := sha256.New()
-    h.Write([]byte("file\x00"))
-    h.Write(body)
-    return hex.EncodeToString(h.Sum(nil)), nil
+    digest := sha256.Sum256(observed)
+    return hex.EncodeToString(digest[:]), nil
   }
   body, err := os.ReadFile(dependency.Path)
   if err != nil {
@@ -2857,8 +2726,9 @@ func configEntryKind(
 }
 
 // readDisk returns the evaluation the disk cache holds for `key`, or false on
-// any miss: a missing or unreadable file, or content that no longer parses as a
-// config object. The caller then evaluates again.
+// any miss: a missing or unreadable file, content that no longer parses as a
+// config object, or one without the inputs of its evaluation. The caller then
+// evaluates again.
 func (e *configEvaluations) readDisk(location, key string) (cachedConfigEvaluation, bool) {
   dir := e.directory(location)
   if dir == "" {
@@ -2873,31 +2743,18 @@ func (e *configEvaluations) readDisk(location, key string) (cachedConfigEvaluati
     Dependencies        []configDependencyFingerprint `json:"dependencies"`
     DependenciesTracked bool                          `json:"dependenciesTracked"`
   }
-  if err := json.Unmarshal(body, &envelope); err != nil {
+  if err := json.Unmarshal(body, &envelope); err != nil || !envelope.DependenciesTracked {
     return cachedConfigEvaluation{}, false
   }
   value, err := decodeConfigJSON(envelope.Value)
-  if err != nil {
+  if err != nil || !isConfigObject(value) {
     return cachedConfigEvaluation{}, false
   }
-  cached := cachedConfigEvaluation{
-    Value:               value,
-    Dependencies:        envelope.Dependencies,
-    DependenciesTracked: envelope.DependenciesTracked,
-  }
-  if !isConfigObject(cached.Value) {
+  dependencies, ok := normalizeConfigDependencyFingerprints(envelope.Dependencies)
+  if !ok {
     return cachedConfigEvaluation{}, false
   }
-  if cached.DependenciesTracked {
-    normalized, ok := normalizeConfigDependencyFingerprints(cached.Dependencies)
-    if !ok {
-      return cachedConfigEvaluation{}, false
-    }
-    cached.Dependencies = normalized
-  } else if len(cached.Dependencies) != 0 {
-    return cachedConfigEvaluation{}, false
-  }
-  return cached, true
+  return cachedConfigEvaluation{Value: value, Dependencies: dependencies, DependenciesTracked: true}, true
 }
 
 // writeDisk stores `cached` under `key`. It is best-effort: a failure to create
@@ -2916,37 +2773,21 @@ func (e *configEvaluations) writeDisk(location, key string, cached cachedConfigE
   if err != nil {
     return false
   }
-  if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
-    return true
-  }
-  if e.directory(location) != dir {
+  if err := os.Mkdir(dir, 0o755); (err != nil && !os.IsExist(err)) || e.directory(location) != dir {
     return true
   }
   tmp, err := os.CreateTemp(dir, key+".*.tmp")
   if err != nil {
     return true
   }
-  tmpName := tmp.Name()
-  if _, err := tmp.Write(body); err != nil {
-    tmp.Close()
-    os.Remove(tmpName)
-    return true
+  _, err = tmp.Write(body)
+  if err = errors.Join(err, tmp.Close()); err == nil {
+    err = os.Rename(tmp.Name(), filepath.Join(dir, key+".json"))
   }
-  if err := tmp.Close(); err != nil {
-    os.Remove(tmpName)
-    return true
-  }
-  if err := os.Rename(tmpName, filepath.Join(dir, key+".json")); err != nil {
-    os.Remove(tmpName)
+  if err != nil {
+    os.Remove(tmp.Name())
   }
   return true
-}
-
-// loadJSONConfigFile reads and JSON-parses a lint config file. A leading UTF-8
-// BOM is stripped before parsing so files saved by Windows editors are accepted.
-func loadJSONConfigFile(location string) (any, error) {
-  evaluated, err := loadJSONConfigEvaluation(location)
-  return evaluated.value, err
 }
 
 // loadJSONConfigEvaluation retains the raw bytes actually decoded by this call
@@ -2959,8 +2800,7 @@ func loadJSONConfigEvaluation(location string) (evaluatedConfigFile, error) {
   }
   digest := sha256.Sum256(body)
   evaluated := evaluatedConfigFile{
-    dependencies:        []string{location},
-    dependenciesTracked: true,
+    dependencies: []string{location},
     dependencyDigests: []configDependencyFingerprint{{
       Path: filepath.Clean(location), Digest: hex.EncodeToString(digest[:]),
       IdentityStable: stable, Kind: configDependencyFile, Realpath: physical, Scope: configDependencyWatch,
@@ -2986,9 +2826,11 @@ func loadJSONConfigEvaluation(location string) (evaluatedConfigFile, error) {
 // path for error messages; `label` is the human-readable subject (e.g. "config
 // file" or "TypeScript config file") spliced into the load/parse error
 // prefixes so each loader keeps its own wording.
-// Opt-in observation retains the exact bytes read and the actual normalized
-// dependencies under one invocation. It never supplies a replacement result.
+// An observation, which is nil unless tracing is on, retains the exact bytes
+// read and the actual normalized dependencies under one invocation. It never
+// supplies a replacement result.
 func runConfigLoaderCommand(
+  observation *lintTraceInvocation,
   cmd *exec.Cmd,
   run func(*exec.Cmd) error,
   location string,
@@ -3001,7 +2843,6 @@ func runConfigLoaderCommand(
   // grow this process's memory without bound.
   cmd.Stdout = io.Discard
   cmd.Stderr = os.Stderr
-  observation := newLintTraceInvocation()
   var rawCapture map[string]any
   readOutcome := "not-read"
   normalizationAttempted := false
@@ -3016,7 +2857,7 @@ func runConfigLoaderCommand(
         "normalizationAttempted": normalizationAttempted,
         "normalizationAccepted":  normalizationAccepted,
         "dependencies":           evaluated.dependencyDigests,
-        "dependenciesTracked":    evaluated.dependenciesTracked,
+        "dependenciesTracked":    resultErr == nil,
         "success":                resultErr == nil,
       }
       if resultErr != nil {
@@ -3116,7 +2957,6 @@ func runConfigLoaderCommand(
     dependencyDirectories: directories,
     dependencyEntries:     entries,
     dependencyDigests:     normalized,
-    dependenciesTracked:   true,
   }, nil
 }
 
@@ -3280,7 +3120,7 @@ func loadScriptConfigEvaluationWithin(
   // the loader runs. This preserves the historical process.argv layout seen by
   // both the loader and the imported user config without using string eval.
   cmd.Stdin = strings.NewReader(scriptConfigLoaderSource())
-  return runConfigLoaderCommand(cmd, run, location, "config file", outputPath)
+  return runConfigLoaderCommand(newLintTraceInvocation(), cmd, run, location, "config file", outputPath)
 }
 
 // loadTypeScriptConfigEvaluationWithin evaluates a .ts/.cts/.mts config through
@@ -3306,22 +3146,10 @@ func loadTypeScriptConfigEvaluationWithin(
   loader := filepath.Join(tempDir, "loader.mts")
   outputPath := filepath.Join(tempDir, "result.json")
   tsconfig := filepath.Join(tempDir, "tsconfig.json")
-  importLiteral, err := json.Marshal(fileURL(location))
-  if err != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: encode config import %s: %w", location, err)
-  }
-  outputLiteral, err := json.Marshal(outputPath)
-  if err != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: encode config result path %s: %w", outputPath, err)
-  }
-  resolutionRootLiteral, err := json.Marshal(filepath.Clean(resolutionRoot))
-  if err != nil {
-    return evaluatedConfigFile{}, fmt.Errorf(
-      "@ttsc/lint: encode config resolution root %s: %w",
-      resolutionRoot,
-      err,
-    )
-  }
+  // A string always has a JSON form.
+  importLiteral, _ := json.Marshal(fileURL(location))
+  outputLiteral, _ := json.Marshal(outputPath)
+  resolutionRootLiteral, _ := json.Marshal(filepath.Clean(resolutionRoot))
   if err := os.WriteFile(
     loader,
     []byte(typeScriptConfigLoaderSource(
@@ -3361,7 +3189,7 @@ func loadTypeScriptConfigEvaluationWithin(
   defer cancel()
   cmd := ttsxCommandContext(ctx, anchors, args...)
   cmd.Env = nodeConfigLoaderEnv(location)
-  return runConfigLoaderCommand(cmd, run, location, "TypeScript config file", outputPath)
+  return runConfigLoaderCommand(newLintTraceInvocation(), cmd, run, location, "TypeScript config file", outputPath)
 }
 
 // isConfigObject reports whether `value` is a top-level config object. A lint
@@ -3373,18 +3201,23 @@ func isConfigObject(value any) bool {
   return ok
 }
 
+// fileURL returns the file URL Node gives a path of this platform.
 func fileURL(location string) string {
-  volume := filepath.VolumeName(location)
-  if volume != "" {
-    volumePath := filepath.ToSlash(volume)
-    rest := strings.TrimPrefix(filepath.ToSlash(location[len(volume):]), "/")
+  return fileURLOn(filepath.ToSlash(filepath.VolumeName(location)), filepath.ToSlash(location))
+}
+
+// fileURLOn is fileURL of a path with forward slashes that begins with its
+// volume, which is empty on a platform without volumes.
+func fileURLOn(volumePath, pathname string) string {
+  if volumePath != "" {
+    rest := strings.TrimPrefix(pathname[len(volumePath):], "/")
     if unc, ok := strings.CutPrefix(volumePath, "//?/UNC"); ok {
       // Go 1.26 reports `\\?\UNC` as the volume and Go 1.27 reports
       // `\\?\UNC\server\share`; the server and share follow the prefix either way.
       return uncFileURL(strings.TrimPrefix(unc+"/"+rest, "/"))
     }
     if strings.HasPrefix(volumePath, "//?/") {
-      pathname := "/" + strings.TrimPrefix(volumePath, "//?/")
+      pathname = "/" + strings.TrimPrefix(volumePath, "//?/")
       if rest != "" {
         pathname += "/" + rest
       }
@@ -3394,8 +3227,7 @@ func fileURL(location string) string {
       return uncFileURL(strings.TrimPrefix(volumePath, "//") + "/" + rest)
     }
   }
-  pathname := filepath.ToSlash(location)
-  if volume != "" && !strings.HasPrefix(pathname, "/") {
+  if volumePath != "" && !strings.HasPrefix(pathname, "/") {
     pathname = "/" + pathname
   }
   return (&url.URL{Scheme: "file", Path: pathname}).String()
@@ -3463,10 +3295,8 @@ func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
       filepath.ToSlash(location),
     },
   }
-  body, err := json.MarshalIndent(content, "", "  ")
-  if err != nil {
-    panic(err)
-  }
+  // Strings, booleans and their collections always have a JSON form.
+  body, _ := json.MarshalIndent(content, "", "  ")
   return string(body)
 }
 
@@ -3789,14 +3619,8 @@ func nodePlatformPairFor(goos, goarch string) (string, string) {
   return platform, arch
 }
 
-// ttsxCommand returns a ttsx exec.Cmd bound to a background context. Use
-// ttsxCommandContext when the caller owns a cancellable context.
-func ttsxCommand(anchors []string, args ...string) *exec.Cmd {
-  return ttsxCommandContext(context.Background(), anchors, args...)
-}
-
-// ttsxCommandContext is the cancellable variant, used by the config loaders so
-// their subprocess is torn down with the call that started it. It carries no
+// ttsxCommandContext returns the command of ttsx for the config loaders, whose
+// subprocess is torn down with the call that started it. It carries no
 // deadline: evaluating a user config is the user's own code running, and how
 // long that is allowed to take is not this binary's decision.
 //

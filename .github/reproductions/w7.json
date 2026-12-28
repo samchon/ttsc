@@ -264,5 +264,16 @@
     "failures": [
       "--- FAIL: TestFormatPrettierConformance/calls_that_name_a_module ("
     ]
+  },
+  {
+    "issue": 3792,
+    "tests": [
+      "packages/lint/linthost/commands_refuse_what_they_cannot_serve_test.go"
+    ],
+    "failures": [
+      "check of a config that does not exist: code=2",
+      "build of a config that does not exist: code=2",
+      "transform of a config that does not exist: code=2"
+    ]
   }
 ]

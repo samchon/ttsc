@@ -165,12 +165,7 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     lintDiags = findingsToLintDiagnostics(finalFindings)
   } else {
     engine.resetUnknownDirectives()
-    var err error
-    astDiags, lintDiags, err = collectDiagnostics(prog, engine)
-    if err != nil {
-      fmt.Fprintln(stderr, err)
-      return 2
-    }
+    astDiags, lintDiags = collectDiagnostics(prog, engine)
   }
   warnUnknownRules(stderr, engine.UnknownRules())
   // The report covers the whole Program at the text now on disk, so the

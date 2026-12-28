@@ -32,10 +32,7 @@ func TestParsePluginsRoundTrip(t *testing.T) {
   if len(entries) != 1 {
     t.Fatalf("want 1 entry, got %d", len(entries))
   }
-  entry, err := FindLintEntry(entries)
-  if err != nil {
-    t.Fatalf("FindLintEntry: %v", err)
-  }
+  entry := FindLintEntry(entries)
   if entry == nil {
     t.Fatal("FindLintEntry returned nil")
   }
