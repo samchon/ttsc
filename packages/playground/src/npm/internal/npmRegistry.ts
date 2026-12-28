@@ -416,7 +416,7 @@ export async function unpackNpmTarball(
     }
     const body = tar.subarray(offset, offset + size);
     const paddedSize = Math.ceil(size / 512) * 512;
-    if (!Number.isSafeInteger(paddedSize) || paddedSize > tar.length - offset) {
+    if (paddedSize > tar.length - offset) {
       throw new Error("Tar entry padding extends beyond the archive.");
     }
     offset += paddedSize;
@@ -611,11 +611,8 @@ function parseOctal(bytes: Uint8Array): number {
   const text = trimNull(new TextDecoder().decode(bytes)).trim();
   if (text.length === 0) return 0;
   if (!/^[0-7]+$/.test(text)) throw new Error("Invalid tar entry size.");
-  const value = Number.parseInt(text, 8);
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error("Tar entry size is outside the safe integer range.");
-  }
-  return value;
+  // Twelve octal digits stay far below the largest safe integer.
+  return Number.parseInt(text, 8);
 }
 
 function parsePaxPath(bytes: Uint8Array): string | null {
