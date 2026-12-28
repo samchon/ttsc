@@ -92,5 +92,13 @@
       "check ends with 0 and says \"\"",
       "format ends with 0 and says \"\""
     ]
+  },
+  {
+    "issue": 3682,
+    "os": ["linux", "win32"],
+    "tests": [
+      "tests/test-lint/src/features/config/test_lint_config_evaluation_reads_before_it_resolves.ts"
+    ],
+    "failures": ["an answer stands although its request moved: a missing file"]
   }
 ]
