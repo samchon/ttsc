@@ -11,6 +11,7 @@ import { prepareGoUnitCheck, prepareGoUnitGuard } from "./go-unit-guard.mjs";
 import { goBridgeTestModules } from "./goBridgeTestModules.ts";
 import { judgeUnitCoverage } from "./judgeUnitCoverage.ts";
 import { readGoCoverage } from "./readGoCoverage.ts";
+import { unlistedGoTests } from "./unlistedGoTests.ts";
 
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
@@ -25,10 +26,11 @@ const longest = [
   "./packages/ttsc/test/driver",
   "./packages/ttsc/driver",
 ];
-const lint = ["internal", "linthost", "rule"];
 const firstParty = [
   ...longest,
-  ...lint.map((name) => `./packages/lint/${name}/...`),
+  ...["internal", "linthost", "rule"].map(
+    (name) => `./packages/lint/${name}/...`,
+  ),
   ...["banner", "evidence", "paths", "strip", "ttsc", "wasm"].map(
     (name) => `./packages/${name}/...`,
   ),
@@ -154,8 +156,9 @@ function judgeCoverage(folder) {
   return failures.length ? 1 : 0;
 }
 
-// Discover bridge modules for both vet and test. Lint folders are listed by
-// hand above, so keep refusing lint tests outside those folders.
+// Discover the bridge modules. The folders of lint are listed by hand above, so
+// refuse a lint test that neither list reaches. Every mode asks, because "vet"
+// answers within minutes and the tests of each list run in a job of their own.
 function testFolders() {
   const { status, stdout, stderr, error } = spawnSync(
     "git",
@@ -165,10 +168,7 @@ function testFolders() {
         "packages/ttsc/bridge/*go.mod",
         "packages/ttsc/bridge/*_test.go",
       ]),
-      ...(mode === "vet" ? [] : [
-        "packages/lint/*_test.go",
-        ...lint.map((name) => `:(exclude)packages/lint/${name}/`),
-      ]),
+      "packages/lint/*_test.go",
     ],
     { cwd: root, encoding: "utf8" },
   );
@@ -177,7 +177,10 @@ function testFolders() {
     return { bridges: [], status: 1 };
   }
   const files = stdout.split("\0");
-  const unlisted = files.filter((file) => file.startsWith("packages/lint/"));
+  const unlisted = unlistedGoTests(
+    files.filter((file) => file.startsWith("packages/lint/")),
+    [...firstParty, ...programs],
+  );
   if (unlisted.length)
     console.error(`config/test-go.mjs lists no folder of these tests:\n${unlisted.join("\n")}`);
   return { bridges: goBridgeTestModules(files), status: unlisted.length ? 1 : 0 };
