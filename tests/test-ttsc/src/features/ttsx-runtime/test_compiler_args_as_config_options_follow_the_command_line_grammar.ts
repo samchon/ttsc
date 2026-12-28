@@ -53,7 +53,6 @@ export function test_compiler_args_as_config_options_follow_the_command_line_gra
       { typeRoots: [path.resolve(cwd, "a"), path.resolve(cwd, "../b")] },
     ],
     [["--types", "--strict"], { types: [], strict: true }],
-    [["--types", " "], { types: [] }],
     [["--paths", "null"], { paths: null }],
     [["--composite", "false"], { composite: false }],
   ] as const)
@@ -66,6 +65,8 @@ export function test_compiler_args_as_config_options_follow_the_command_line_gra
   for (const args of [
     ["@args.txt"],
     ["--strict", "src/extra.ts"],
+    // An empty list takes no value, so the space stays behind as a file.
+    ["--types", " "],
     ["--noSuchCompilerOption"],
     ["--showConfig"],
     ["--listFilesOnly"],
