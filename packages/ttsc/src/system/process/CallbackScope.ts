@@ -317,16 +317,60 @@ export namespace CallbackScope {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The scope calls the cancels.
    */
   export interface Clock {
-    /** In the next check phase. */
+    /**
+     * In the next check phase.
+     *
+     * @evidence contracts/common.md#principled-implementation The check phase comes after the pipes of a turn were read, which a delay of zero does not promise.
+     * @evidence contracts/common.md#clear-and-simple-design The result cancels this one callback.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The comment names the phase, and the interface what is returned.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The scope calls the cancel.
+     */
     soon(run: () => void): () => void;
 
-    /** After the present call stack. */
+    /**
+     * After the present call stack.
+     *
+     * @evidence contracts/common.md#principled-implementation Nothing from outside can come between the call and a microtask.
+     * @evidence contracts/common.md#clear-and-simple-design It has no cancel, because the language has none. The scope drops the callback itself.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The comment states the moment.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A microtask ends with the present turn.
+     */
     microtask(run: () => void): void;
 
-    /** Once after a delay. Without `keep` the process does not wait for it. */
+    /**
+     * Once after a delay. Without `keep` the process does not wait for it.
+     *
+     * @evidence contracts/common.md#principled-implementation Only the owner knows whether its callback is worth a longer life of the process, so it says so.
+     * @evidence contracts/common.md#clear-and-simple-design The result cancels this one timer.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The unit is in the name, and the comment states what `keep` does.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The scope calls the cancel.
+     */
     later(run: () => void, milliseconds: number, keep: boolean): () => void;
 
-    /** Repeatedly with a pause. Without `keep` the process does not wait. */
+    /**
+     * Repeatedly with a pause. Without `keep` the process does not wait.
+     *
+     * @evidence contracts/common.md#principled-implementation Only the owner knows whether its callback is worth a longer life of the process, so it says so.
+     * @evidence contracts/common.md#clear-and-simple-design The parameters are those of `later`, and one cancel ends the repetition.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The unit is in the name, and the comment states what `keep` does.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The scope calls the cancel.
+     */
     every(run: () => void, milliseconds: number, keep: boolean): () => void;
   }
 
@@ -343,8 +387,32 @@ export namespace CallbackScope {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The scope removes its listeners.
    */
   export interface Emitter {
+    /**
+     * Call `listener` at every `event`, until it is removed.
+     *
+     * @evidence contracts/common.md#principled-implementation Emitters and message ports of Node both have this method.
+     * @evidence contracts/common.md#clear-and-simple-design The result is unknown, because the kinds of sources return different things.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The comment states how long the listener hears.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The scope removes the listener.
+     */
     on(event: string, listener: (...values: any[]) => void): unknown;
 
+    /**
+     * Take back one listener that `on` was given.
+     *
+     * @evidence contracts/common.md#principled-implementation The same function names the listener, so no other one leaves.
+     * @evidence contracts/common.md#clear-and-simple-design The parameters are those of `on`.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The comment states which listener leaves.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The scope decides when a listener leaves.
+     */
     removeListener(
       event: string,
       listener: (...values: any[]) => void,

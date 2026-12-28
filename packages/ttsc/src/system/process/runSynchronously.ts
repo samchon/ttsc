@@ -111,19 +111,20 @@ export function runSynchronously(
   return result;
 }
 
+/**
+ * What a caller gives and gets.
+ *
+ * @evidence contracts/common.md#principled-implementation The members of the options that have no safe default are required, so no caller leaves them out by accident. A descriptor and its path name one file, so the output is in the same place after either start.
+ * @evidence contracts/common.md#clear-and-simple-design The options of Node that follow from these are left out. The files have the members of CapturedProcessOutput, so a capture is passed as it is.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing limit has to be spelled out, and a refused start stays visible as the error of the result.
+ * @evidence contracts/common.md#meaningful-documentation Each member states what it decides or tells.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation Type declarations perform no native operation.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms Type declarations execute nothing.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Type declarations share no work.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Type declarations retain nothing. The caller opens and closes the files.
+ */
 export namespace runSynchronously {
-  /**
-   * What a caller decides about its command.
-   *
-   * @evidence contracts/common.md#principled-implementation The two members that have no safe default are required, so no caller leaves them out by accident.
-   * @evidence contracts/common.md#clear-and-simple-design The options of Node that follow from these are left out of the type.
-   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts A type runs nothing.
-   * @evidence contracts/common.md#meaningful-documentation Each member states what it decides.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation A type runs nothing.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A type runs nothing.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type runs nothing.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type runs nothing.
-   */
+  /** What a caller decides about its command. */
   export interface Options extends Omit<
     OwnedSynchronousProcess.CommandOptions,
     | "encoding"
@@ -153,15 +154,6 @@ export namespace runSynchronously {
   /**
    * Open files for the output. Both streams may share one. The path serves a
    * second start, whose process opens the file itself.
-   *
-   * @evidence contracts/common.md#principled-implementation The descriptor and the path name one file, so the output is in the same place after either start.
-   * @evidence contracts/common.md#clear-and-simple-design The members are those of `CapturedProcessOutput`, so a capture is passed as it is.
-   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts A type runs nothing.
-   * @evidence contracts/common.md#meaningful-documentation The use of the path beside the descriptor is stated.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation A type runs nothing.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A type runs nothing.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type runs nothing.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller opens and closes the files.
    */
   export interface Files {
     stdoutFd: number;
@@ -176,18 +168,7 @@ export namespace runSynchronously {
     "error" | "pid" | "signal" | "status"
   >;
 
-  /**
-   * The system below, for a test that starts nothing.
-   *
-   * @evidence contracts/common.md#principled-implementation The two members are all that the function asks of the system itself.
-   * @evidence contracts/common.md#clear-and-simple-design A caller in the product passes neither.
-   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts A type runs nothing.
-   * @evidence contracts/common.md#meaningful-documentation Each member states its default.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation A type runs nothing.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A type runs nothing.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type runs nothing.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type runs nothing.
-   */
+  /** The system below, for a test that starts nothing. */
   export interface System {
     /** The running system by default. */
     platform?: NodeJS.Platform;

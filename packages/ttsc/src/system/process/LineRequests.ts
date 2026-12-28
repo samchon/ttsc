@@ -138,10 +138,32 @@ export namespace LineRequests {
   export interface Cancel {
     signal: AbortSignal;
 
-    /** What the caller of the cancelled request is told. */
+    /**
+     * What the caller of the cancelled request is told.
+     *
+     * @evidence contracts/common.md#principled-implementation It is asked at the cancellation, so it can take the reason from the signal.
+     * @evidence contracts/common.md#clear-and-simple-design One error for one caller.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The comment states who gets the error.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the error.
+     */
     reason: () => Error;
 
-    /** Runs after it was told, when its request had taken a place. */
+    /**
+     * Runs after it was told, when its request had taken a place.
+     *
+     * @evidence contracts/common.md#principled-implementation The host still works on the request, so the owner decides here whether the host goes on.
+     * @evidence contracts/common.md#clear-and-simple-design It gets nothing, because the owner knows the request that it added.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The member declares a signature only.
+     * @evidence contracts/common.md#meaningful-documentation The comment states the moment and the condition.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The queue releases it with its request.
+     */
     cancelled: () => void;
   }
 }
