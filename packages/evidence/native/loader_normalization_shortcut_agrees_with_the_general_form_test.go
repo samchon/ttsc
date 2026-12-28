@@ -24,7 +24,7 @@ import (
  */
 func TestLoaderNormalizationShortcutAgreesWithTheGeneralForm(t *testing.T) {
   root := newMemoryProject("", nil).root
-  loader := &typeScriptLoader{root: root}
+  loader := newTypeScriptLoaderWithSources(root, nil, nil, evidenceInputReader{})
   for value, want := range map[string]string{
     "src/x.ts":                             "src/x.ts",
     "node_modules/@org/api/lib/index.d.ts": "node_modules/@org/api/lib/index.d.ts",

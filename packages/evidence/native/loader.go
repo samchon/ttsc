@@ -21,14 +21,26 @@ import (
 // that symbol is precisely the one an obligation needs to name — an evidence
 // graph exists to report the operation the frontend never called.
 type typeScriptLoader struct {
+  *typeScriptFiles
+  // boundary is the root that a loader stays inside; nil lets it go anywhere.
+  boundary *populationBase
+  // The answers below depend on the boundary. What several references of one
+  // evaluation ask alike is answered once.
+  resolved   map[string]string
+  failures   map[string]string
+  traversals map[string]traversedPopulation
+}
+
+// typeScriptFiles is what the loaders of one evaluation share: the Program, the
+// files parsed from disk and where each of them is.
+type typeScriptFiles struct {
   // physical answers a Program source's link-free path; nil asks the disk.
   physical func(fileName string) (string, bool)
   // target answers what the Program resolved a specifier to; nil knows nothing.
   target func(importer string, specifier string) (string, bool)
-  // modules records what the loader took from the Program.
+  // modules records what the loaders took from the Program.
   modules           *loadedModules
   inputs            evidenceInputReader
-  boundary          *populationBase
   root              string
   identityRoot      string
   identityRootReady bool
@@ -40,19 +52,15 @@ type typeScriptLoader struct {
   programSources    map[string]*shimast.SourceFile
   programSourceIDs  map[string]*shimast.SourceFile
   parsed            map[string]*artifactInventory
-  resolved          map[string]string
-  failures          map[string]string
   parseFailures     map[string]string
   identities        map[string]typeScriptModuleIdentity
   physicalDirs      map[string]typeScriptModuleIdentity
-  // hosted remembers PhysicalSource answers under every spelling this loader
+  // hosted remembers PhysicalSource answers under every spelling a loader
   // reconstructs, so a program file is not resolved from disk again.
   hosted   map[string]string
   installs map[string]installedPackageLocation
-  // What several references of one evaluation ask alike is answered once.
-  traversals map[string]traversedPopulation
-  walks      map[string]walkedPackage
-  rooted     map[string]*rootedPopulation
+  walks    map[string]walkedPackage
+  rooted   map[string]*rootedPopulation
 }
 
 func newTypeScriptLoaderWithSources(
@@ -61,7 +69,7 @@ func newTypeScriptLoaderWithSources(
   sources []*shimast.SourceFile,
   inputs evidenceInputReader,
 ) *typeScriptLoader {
-  return &typeScriptLoader{
+  files := &typeScriptFiles{
     modules:          &loadedModules{},
     inputs:           inputs,
     root:             strings.ReplaceAll(root, "\\", "/"),
@@ -72,15 +80,24 @@ func newTypeScriptLoaderWithSources(
     programSources:   map[string]*shimast.SourceFile{},
     programSourceIDs: map[string]*shimast.SourceFile{},
     parsed:           map[string]*artifactInventory{},
-    resolved:         map[string]string{},
-    failures:         map[string]string{},
     parseFailures:    map[string]string{},
     identities:       map[string]typeScriptModuleIdentity{},
     physicalDirs:     map[string]typeScriptModuleIdentity{},
     installs:         map[string]installedPackageLocation{},
-    traversals:       map[string]traversedPopulation{},
     walks:            map[string]walkedPackage{},
     rooted:           map[string]*rootedPopulation{},
+  }
+  return files.loader(nil)
+}
+
+// loader makes the loader of one boundary.
+func (files *typeScriptFiles) loader(boundary *populationBase) *typeScriptLoader {
+  return &typeScriptLoader{
+    typeScriptFiles: files,
+    boundary:        boundary,
+    resolved:        map[string]string{},
+    failures:        map[string]string{},
+    traversals:      map[string]traversedPopulation{},
   }
 }
 

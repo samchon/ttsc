@@ -110,12 +110,7 @@ func (loader *typeScriptLoader) rootedEntries(base populationBase, from string, 
     population.paths = append(population.paths, entry)
   }
   sort.Strings(population.paths)
-  confined := *loader
-  confined.boundary = &base
-  confined.resolved = map[string]string{}
-  confined.failures = map[string]string{}
-  confined.traversals = map[string]traversedPopulation{}
-  population.loader = &confined
+  population.loader = loader.typeScriptFiles.loader(&base)
   loader.rooted[key] = population
   return population
 }
