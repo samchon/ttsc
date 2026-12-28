@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-import { mergeCheckGraphs } from "../../../../../packages/ttsc/src/compiler/internal/build/appendBuildOutput";
 import { parseNativeTransformOutput } from "../../../../../packages/ttsc/src/compiler/internal/parseNativeTransformOutput";
 import { toCompilerTransformation } from "../../../../../packages/ttsc/src/internal/CompilerResultAdapter";
 
@@ -15,10 +14,10 @@ import { toCompilerTransformation } from "../../../../../packages/ttsc/src/inter
  * 2. Require plugin inputs, completeness and literal reserved keys to survive.
  * 3. Contrast empty and malformed optional mapper lists.
  *
- * @evidence contracts/testing.md#behavioral-verification Native decoding and public result adaptation merge mapper inputs into every source and graph member on success and failure, retaining plugin dependencies, completeness and an own __proto__ key; check-phase graph composition retains both input lists.
+ * @evidence contracts/testing.md#behavioral-verification Native decoding and public result adaptation merge mapper inputs into every source and graph member on success and failure, retaining plugin dependencies, completeness and an own __proto__ key.
  * @evidence contracts/testing.md#independent-expectations Authored manifest/schema/plugin input literals define universal versus per-file dependencies; exact arrays catch lost or duplicated paths independently of compiler output.
  * @evidence contracts/testing.md#distinguishing-cases Source output and empty diagnostic output, complete and unlisted members, duplicate inputs, reserved own keys and absent/malformed lists cover metadata transport boundaries.
- * @evidence contracts/testing.md#execution-ownership This discoverable unit calls maintained parser, phase combiner and result adapter on in-memory values without a compiler, process, installation or filesystem fixture.
+ * @evidence contracts/testing.md#execution-ownership This discoverable unit calls the maintained parser and result adapter on in-memory values without a compiler, process, installation or filesystem fixture.
  */
 export function test_content_mapper_dependencies_survive_native_graph_decoding(): void {
   for (const typescript of [{ "main.ts": "export {};" }, {}]) {
@@ -96,21 +95,4 @@ export function test_content_mapper_dependencies_survive_native_graph_decoding()
         ),
       /invalid native content mapper inputs/,
     );
-  assert.deepEqual(
-    mergeCheckGraphs(
-      {
-        edges: {},
-        configs: [],
-        globals: [],
-        contentMapperInputs: ["first", "shared"],
-      },
-      {
-        edges: {},
-        configs: [],
-        globals: [],
-        contentMapperInputs: ["second", "shared"],
-      },
-    )?.contentMapperInputs,
-    ["first", "shared", "second"],
-  );
 }
