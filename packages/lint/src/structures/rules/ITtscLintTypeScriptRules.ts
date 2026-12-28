@@ -434,8 +434,11 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-invalid-void-type"?: TtscLintRuleSetting;
 
   /**
-   * TypeScript-aware extension of `no-magic-numbers` that additionally ignores
-   * enum member values.
+   * TypeScript-aware extension of `no-magic-numbers`. Reject a number or bigint
+   * literal inside an expression. A literal type (`type N = 5`) is accepted,
+   * and so is a value that has a name already: a constant, an enum member or a
+   * property. `0`, `1` and `-1`, or their bigint forms, are accepted
+   * everywhere.
    *
    * @reference https://typescript-eslint.io/rules/no-magic-numbers
    */
@@ -504,12 +507,11 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-mixed-enums"?: TtscLintRuleSetting;
 
   /**
-   * Reject non-ambient `namespace` and `module Foo {}` declarations in regular
-   * `.ts` files.
+   * Reject `namespace` and `module Foo {}` declarations in `.ts` files,
+   * `declare namespace` included.
    *
-   * ES modules replace the legacy namespace concept; ambient `declare
-   * namespace` in `.d.ts` files stays allowed by default for global typings
-   * compatibility.
+   * ES modules replace the legacy namespace concept; declaration files,
+   * `declare module "name"` and `declare global` are accepted.
    *
    * @reference https://typescript-eslint.io/rules/no-namespace
    */
@@ -585,7 +587,8 @@ export interface ITtscLintTypeScriptRules {
    * destructuring `const { x } = this`).
    *
    * Arrow functions and `.bind(this)` make the workaround unnecessary; the
-   * alias also breaks type narrowing on `this`.
+   * alias also breaks type narrowing on `this`. The upstream default accepts
+   * the destructuring; this rule reports it.
    *
    * @reference https://typescript-eslint.io/rules/no-this-alias
    */
@@ -659,8 +662,9 @@ export interface ITtscLintTypeScriptRules {
    *
    * Type-aware via the Checker. The interpolation forms are flagged only when
    * the span's expression statically resolves to a string-like type and the
-   * surrounding head / tail text is empty — the runtime coercion is then a
-   * no-op, mirroring the upstream rule.
+   * surrounding head / tail text is empty. Unlike upstream, a template with
+   * other text, such as `a${"b"}`, is not reported, and a plain template
+   * without an interpolation is.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-template-expression
    */
@@ -826,9 +830,9 @@ export interface ITtscLintTypeScriptRules {
    * not number-like or bigint-like — `-x` silently coerces strings, objects,
    * and other shapes via `Number(x)` and almost always indicates a bug.
    *
-   * Type-aware via the Checker. `any` / `unknown` / `never` operands pass
-   * through to match the upstream `allowAny`-style defaults that keep generic
-   * helpers quiet.
+   * Type-aware via the Checker. Operands of type `any`, `unknown` and `never`
+   * are accepted, which keeps generic helpers quiet. Upstream rejects
+   * `unknown`.
    *
    * @reference https://typescript-eslint.io/rules/no-unsafe-unary-minus
    */
@@ -1027,8 +1031,8 @@ export interface ITtscLintTypeScriptRules {
    * `Promise.reject(arg)`, `<promise>.reject(arg)` on a Promise-typed receiver,
    * and `reject(arg)` calls bound to the second parameter of a `new Promise((_,
    * reject) => …)` executor. Without an argument the reason is `undefined`,
-   * which is reported too. `any` and `unknown` pass through, matching
-   * upstream's `allowThrowingAny` / `allowThrowingUnknown` defaults.
+   * which is reported too. `any` and `unknown` are accepted, which upstream
+   * does only by `allowThrowingAny` and `allowThrowingUnknown`.
    *
    * @reference https://typescript-eslint.io/rules/prefer-promise-reject-errors
    */
@@ -1201,7 +1205,10 @@ export interface ITtscLintTypeScriptRules {
    * Type-aware via the Checker. `1 + "a"`, `null + 5`, and `obj + 1` are
    * silently coerced by the runtime — almost always a bug. Mixed
    * `number`/`string` concatenations are likewise rejected: the author should
-   * convert explicitly with `String(x)` or use a template literal.
+   * convert explicitly with `String(x)` or use a template literal. An operand
+   * of type `any`, `unknown` or `never` is accepted. The upstream defaults
+   * accept `number` beside `string`, and a `string` beside a nullish, boolean
+   * or `RegExp` value; this rule reports them.
    *
    * @reference https://typescript-eslint.io/rules/restrict-plus-operands
    */
@@ -1214,10 +1221,12 @@ export interface ITtscLintTypeScriptRules {
    *
    * Type-aware via the Checker. Each `${...}` span's type must be string-like,
    * number-like, bigint-like, or boolean-like; `any`, `unknown`, and `never`
-   * pass through to avoid false positives on generic helpers, matching upstream
-   * `allowAny` / `allowNever` defaults. Every member of a union must stringify
-   * cleanly, and one part of an intersection is enough, so a branded string
-   * passes. The values of a tagged template are not converted and pass too.
+   * pass through to avoid false positives on generic helpers. The upstream
+   * defaults also accept `null`, `undefined`, `RegExp`, `Error`, `URL` and
+   * `URLSearchParams`, and reject `never`. Every member of a union must
+   * stringify cleanly, and one part of an intersection is enough, so a branded
+   * string passes. The values of a tagged template are not converted and pass
+   * too.
    *
    * @reference https://typescript-eslint.io/rules/restrict-template-expressions
    */
@@ -1265,7 +1274,9 @@ export interface ITtscLintTypeScriptRules {
    * (`if (obj)` conflates `null` / `undefined` with a present object) all
    * silently coerce in boolean position; an explicit comparison (`count !== 0`,
    * `str.length > 0`, `obj != null`) names the intent. A logical expression in
-   * one of these tested positions is recursively checked on both sides.
+   * one of these tested positions is recursively checked on both sides. The
+   * upstream defaults accept strings, numbers and nullable objects; this rule
+   * reports them.
    *
    * @reference https://typescript-eslint.io/rules/strict-boolean-expressions
    */
