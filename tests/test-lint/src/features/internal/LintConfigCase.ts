@@ -18,7 +18,7 @@ export namespace LintConfigCase {
 
   /** The record of one evaluation, and what it did to make it. */
   export interface IGraph {
-    /** Inputs whose content was read. */
+    /** How often the content of an input was read. */
     reads: number;
     finalizeDependencies: () => Dependency[];
     /** The resolve hook, which asks `next` what a request resolves to. */

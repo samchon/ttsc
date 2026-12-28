@@ -171,7 +171,13 @@ const RACES: IRace[] = [
 
 /** The records that prove nothing after one request in a tree of its own. */
 function unproven(race: IRace, changes: boolean): string[] {
-  const root = LintConfigCase.tree({ [CONFIG]: "", ...race.files });
+  // The missing manifest of a project would be dated by its directory, which
+  // some changes touch. Whether the date shows depends on the clock.
+  const root = LintConfigCase.tree({
+    [CONFIG]: "",
+    "project/package.json": "{}\n",
+    ...race.files,
+  });
   race.prepare?.(root);
   return record(
     root,

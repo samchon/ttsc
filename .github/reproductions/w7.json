@@ -99,7 +99,9 @@
     "tests": [
       "tests/test-lint/src/features/config/test_lint_config_evaluation_reads_before_it_resolves.ts"
     ],
-    "failures": ["an answer stands although its request moved: a missing file"]
+    "failures": [
+      "an answer stands although its request moved: a missing file, a missing installation, a package without an entry"
+    ]
   },
   {
     "issue": 3683,
