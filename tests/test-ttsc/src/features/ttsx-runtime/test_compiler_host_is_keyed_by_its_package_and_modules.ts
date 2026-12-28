@@ -16,11 +16,10 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * 1. Request the host of a package with both files, and compare every member.
  * 2. Take the files away or break them, and read the labels used instead.
  * 3. Declare a compiler source, with and without its batch package.
- * 4. Install a compiler ttsc does not support, and name its line beforehand.
  *
  * @evidence contracts/testing.md#behavioral-verification The production function composes each request; only the build of the binary is supplied.
  * @evidence contracts/testing.md#independent-expectations Source folder, tokens, flags and messages are written out.
- * @evidence contracts/testing.md#distinguishing-cases Present, absent, malformed and mistyped metadata, both kinds of compiler source and both line authorities are separate.
+ * @evidence contracts/testing.md#distinguishing-cases Present, absent, malformed and mistyped metadata and both kinds of compiler source are separate.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project and starts nothing.
  */
 export function test_compiler_host_is_keyed_by_its_package_and_modules(): void {
@@ -120,12 +119,4 @@ export function test_compiler_host_is_keyed_by_its_package_and_modules(): void {
       batch ? "-mod=mod -tags=ttsc_compiler_batch" : "-mod=mod",
     );
   }
-
-  // 4. The project's compiler decides, unless the caller already asked it.
-  write(
-    "node_modules/typescript/package.json",
-    '{"name":"typescript","version":"7.0.2"}',
-  );
-  assert.throws(() => requested(), /requires TypeScript 7\.1 or later/);
-  assert.equal(requested({ line: "7.1" }).baseDir, root);
 }

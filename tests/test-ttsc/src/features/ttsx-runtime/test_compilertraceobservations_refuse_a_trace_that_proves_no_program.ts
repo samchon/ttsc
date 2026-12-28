@@ -15,12 +15,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * an input it never named has changed.
  *
  * 1. Record a complete report of a project with a missing reference.
- * 2. Leave its list out, let it deny a file it lists, and restate the types on the
- *    command line, whose values only the compiler can tell.
+ * 2. Leave its list out, let it list a file that it denies or that nobody wrote,
+ *    and restate the types on the command line, whose values only the compiler
+ *    can tell.
+ * 3. Write the reference, once whole, once broken and once with a content mapper,
+ *    whose source extensions nobody knows.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads authored reports over a real project.
  * @evidence contracts/testing.md#independent-expectations The missing folder and config are literals of the project.
- * @evidence contracts/testing.md#distinguishing-cases Every refused report differs from the accepted one in one line or one argument.
+ * @evidence contracts/testing.md#distinguishing-cases Every refused report differs from the accepted one in one line or one argument, and every refused reference from the accepted one in its text.
  * @evidence contracts/testing.md#execution-ownership A unit over one private folder that starts no compiler.
  */
 export function test_compilertraceobservations_refuse_a_trace_that_proves_no_program(): void {
@@ -76,10 +79,26 @@ export function test_compilertraceobservations_refuse_a_trace_that_proves_no_pro
       [`File '${main}' does not exist.`, main],
       [],
     ],
+    ["a listed file that nobody wrote", [denied, at("unwritten.ts"), main], []],
     ["restated types", [denied, main], ["--types", "node"]],
   ] as const)
     ledger.row(name, () =>
       assert.equal(observe(output, compilerArgs), undefined),
     );
+
+  fs.mkdirSync(at("gone"));
+  for (const [name, text, recorded] of [
+    ["a readable reference", '{"include":["src"]}', true],
+    ["a reference that nobody can read", "{", false],
+    [
+      "a reference whose mapper may take any extension",
+      '{"include":["src"],"contentMappers":[{"package":"mapper"}]}',
+      false,
+    ],
+  ] as const)
+    ledger.row(name, () => {
+      fs.writeFileSync(at("gone/tsconfig.json"), text);
+      assert.equal(observe([main]) !== undefined, recorded);
+    });
   ledger.throwIfFailed("an incomplete report was recorded");
 }

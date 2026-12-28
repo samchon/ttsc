@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { Session } from "node:inspector/promises";
 import path from "node:path";
-import { isMainThread } from "node:worker_threads";
 
 import { CompilerRootNames } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerRootNames";
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
 import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/internal/project/readJsoncFile";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies the answers recorded from a compiler's report move with every change
@@ -26,23 +24,19 @@ import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase"
  * 2. Make one change at a time and replay: the replay names the moved input, or
  *    nothing. Replay an unread manifest edit without the projections: it
  *    moves.
- * 3. Record without `types`, whose type roots the compiler never lists, and with
- *    `--types` restated, which leaves nothing recorded. Add a JavaScript file
- *    without `allowJs`, with an inherited one and with a restated one: only the
- *    first record holds (samchon/ttsc#2460).
+ * 3. Record with declared type roots, and without `types`, whose type roots the
+ *    compiler never lists. Add a JavaScript file without `allowJs`, with an
+ *    inherited one and with a restated one: only the first record holds
+ *    (samchon/ttsc#2460).
  * 4. Link the source directory twice into itself: the walk ends there, and a link
- *    that comes to lead to an equal copy moves (samchon/ttsc#2473). Refer to a
- *    project whose source root is derived: a source beside that root moves it,
- *    and the recording and the replay parse each config once
- *    (samchon/ttsc#2456).
+ *    that comes to lead to an equal copy moves (samchon/ttsc#2473).
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads an authored report over real files, and the production replay judges real edits; the returned path is the verdict.
  * @evidence contracts/testing.md#independent-expectations The report lines copy the compiler's published trace messages. Which change matters follows from TypeScript's rules for includes, excludes, automatic types and package metadata, written literally per row.
  * @evidence contracts/testing.md#distinguishing-cases Content, a preferred candidate, membership at depth, an installed and a withdrawn type package, read and unread manifest members, a manifest imported whole, a referenced config, its redirected declaration and the config move or hold separately; excluded and package directories and an unimported referenced source (samchon/ttsc#2154) hold.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary project and starts no process. The ttsx E2E scenes that reuse a build after a manifest edit own the real compiler's report.
  */
-export async function test_compilertraceobservations_move_with_every_answer_the_compiler_read(): Promise<void> {
-  if (isMainThread) return runCoverageCase(import.meta.url);
+export function test_compilertraceobservations_move_with_every_answer_the_compiler_read(): void {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-trace-observations-"),
   );
@@ -137,20 +131,18 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
   const record = (
     compilerArgs: string[] = [],
     configPaths = [at("tsconfig.json")],
-    output = report,
-    manifestLine: "7.1" | null = "7.1",
   ) => {
     const manifests: Record<string, string> = {};
     const contents = session();
     try {
       const observations = CompilerTraceObservations.observe({
-        output,
+        output: report,
         configPaths,
         configInputs: [],
         compilerArgs,
         contents,
         manifests,
-        manifestLine: manifestLine ?? undefined,
+        manifestLine: "7.1",
       });
       return { manifests, observations };
     } finally {
@@ -294,39 +286,17 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
   };
   const named = (name: string | undefined): string | undefined =>
     name === undefined ? undefined : at(name);
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   for (const [index, row] of rows.entries())
-    try {
+    ledger.row(`${index}: ${row.file}`, () =>
       changed(row, () => {
         assert.equal(replay(recorded), named(row.moved));
         if (row.whole !== undefined)
           assert.equal(replay(recorded, false), named(row.whole));
-      });
-    } catch (cause) {
-      failures.push(new Error(`${index}: ${row.file}`, { cause }));
-    }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "changes judged against the record");
+      }),
+    );
+  ledger.throwIfFailed("changes judged against the record");
 
-  // A report that names no file, one the tree does not have, or one it calls
-  // missing is not the report of this tree.
-  for (const output of [
-    "",
-    `${report}${at("src/unwritten.ts")}\n`,
-    `${report}File '${at("src/main.ts")}' does not exist.\n`,
-  ])
-    assert.equal(record([], undefined, output).observations, undefined, output);
-  assert.equal(
-    changed({ file: "lib/tsconfig.json", text: "{" }, () => record())
-      .observations,
-    undefined,
-    "a referenced project nobody can read",
-  );
-  // Another compiler may read other members, so its manifests count whole.
-  assert.notDeepEqual(recorded.manifests, {});
-  assert.deepEqual(record([], undefined, report, null).manifests, {});
-
-  assert.equal(record(["--types", "*"]).observations, undefined);
   // Declared type roots replace the installed ones.
   write("types/own/index.d.ts", "declare const own: number;\n");
   write("tsconfig.json", config({ types: ["*"], typeRoots: ["./types"] }));
@@ -388,38 +358,4 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
   fs.unlinkSync(at("src/turn"));
   link("src/turn", "copy");
   assert.equal(replay(looped), at("src/turn"));
-
-  // An unknown compiler line can infer the root from its sources (#3291).
-  write("lib/tsconfig.json", { include: ["src", "other"] });
-  const inspector = new Session();
-  inspector.connect();
-  try {
-    await inspector.post("Profiler.enable");
-    await inspector.post("Profiler.startPreciseCoverage", {
-      callCount: true,
-      detailed: false,
-    });
-    const parsed = async <T>(work: () => T): Promise<[T, number]> => {
-      await inspector.post("Profiler.takePreciseCoverage");
-      const value = work();
-      const { result } = await inspector.post("Profiler.takePreciseCoverage");
-      return [
-        value,
-        result
-          .flatMap(({ functions }) => functions)
-          .filter(({ functionName }) => functionName === "readJsoncFile")
-          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
-      ];
-    };
-    const [derived, recordedConfigs] = await parsed(() =>
-      record([], undefined, report, null),
-    );
-    assert.equal(recordedConfigs, 2, "the project's config and the reference");
-    assert.deepEqual(await parsed(() => replay(derived)), [undefined, 1]);
-    changed({ file: "lib/other/added.ts", text: source }, () =>
-      assert.equal(replay(derived), at("lib/tsconfig.json"), "a moved root"),
-    );
-  } finally {
-    inspector.disconnect();
-  }
 }

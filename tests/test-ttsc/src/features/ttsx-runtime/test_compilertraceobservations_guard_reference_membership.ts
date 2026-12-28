@@ -174,13 +174,4 @@ export function test_compilertraceobservations_guard_reference_membership(): voi
   assert.equal(replay(shared), undefined);
   fs.writeFileSync(at("shared/new.js"), "export {};");
   assert.equal(replay(shared), at("shared"));
-
-  fs.writeFileSync(
-    at("lib/tsconfig.json"),
-    JSON.stringify({
-      contentMappers: [{ package: "mapper" }],
-      include: ["src"],
-    }),
-  );
-  assert.equal(observe(), undefined, "an unknown source extension is unsafe");
 }
