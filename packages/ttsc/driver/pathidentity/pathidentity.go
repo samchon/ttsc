@@ -27,7 +27,7 @@ const separator = string(filepath.Separator)
 // as a relative or an empty one is. The compiler's own constructors panic then.
 //
 // @evidence contracts/common.md#principled-implementation A path passes when the system calls it absolute and the compiler finds its root, so both name the same place.
-// @evidence contracts/common.md#clear-and-simple-design Every private channel, option and address asks this one operation instead of choosing one of the two answers.
+// @evidence contracts/common.md#clear-and-simple-design Every private channel and option asks this one operation instead of choosing one of the two answers, and so does an address before it reaches the compiler.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is completed or guessed for a path without a root. It is refused with its text.
 // @evidence contracts/common.md#meaningful-documentation The comment names the paths on which the system and the compiler disagree.
 // @evidence contracts/portability.md#os-neutral-implementation The absolute form is that of the running system, and the root is that of the compiler.
@@ -45,13 +45,16 @@ func Rooted(path string) (tspath.RootedPath, error) {
 // FromURI returns the absolute native path that a file address names.
 //
 // The host of an address names a share. RFC 8089 gives `localhost` the meaning
-// of no host. An address of another scheme, one without a path and one whose
-// path Rooted refuses names no file.
+// of no host. An address of another scheme and one without a path name no file.
+//
+// The path can lack a root of the compiler, as `1:\x` does. An editor may hold
+// such a document open, and its questions have an answer: no Program knows the
+// file (#3822). Only a caller that hands the path to the compiler asks Rooted.
 //
 // @evidence contracts/common.md#principled-implementation net/url decodes the address once, so an escaped percent sign stays a character of the name.
 // @evidence contracts/common.md#clear-and-simple-design The language server and the lint host read the addresses of one editor by one rule.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An address without a file is an error and never the working directory.
-// @evidence contracts/common.md#meaningful-documentation The comment states what a host means and which addresses are refused.
+// @evidence contracts/common.md#meaningful-documentation The comment states what a host means, which addresses are refused and what the path does not promise.
 // @evidence contracts/portability.md#os-neutral-implementation The slash before a drive is dropped on Windows alone, where a path cannot begin with it. A drive without a path is its root and not its working directory.
 // @evidence contracts/performance.md#efficient-algorithms One scan of the address and no file system query.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The conversion costs less than a lookup of its answer.
@@ -79,9 +82,6 @@ func FromURI(uri string) (string, error) {
   }
   absolute, err := filepath.Abs(path)
   if err != nil {
-    return "", fmt.Errorf("file URI %q: %w", uri, err)
-  }
-  if _, err := Rooted(absolute); err != nil {
     return "", fmt.Errorf("file URI %q: %w", uri, err)
   }
   return absolute, nil

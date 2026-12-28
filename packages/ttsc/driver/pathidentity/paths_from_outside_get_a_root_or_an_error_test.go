@@ -18,12 +18,13 @@ import (
 //  2. Require an error with its text for a relative path, an empty one, an
 //     address, and on Windows for a drive that is no letter and one left open.
 //  3. Convert file addresses of the same places, and of localhost, a share and
-//     an escaped percent sign.
+//     an escaped percent sign. The drive that is no letter has a path here,
+//     because an editor can hold such a document open.
 //  4. Require an error for an address without a file.
 //
 // @evidence contracts/testing.md#behavioral-verification Both operations run on each spelling, and the rooted path, the native path or the refusal is compared.
 // @evidence contracts/testing.md#independent-expectations Each expected path is written out for the system it belongs to.
-// @evidence contracts/testing.md#distinguishing-cases A drive with a letter stands beside one with a digit, a rooted path beside one without its drive, and a share beside localhost.
+// @evidence contracts/testing.md#distinguishing-cases A drive with a letter stands beside one with a digit, which Rooted refuses and an address names, a rooted path beside one without its drive, and a share beside localhost.
 // @evidence contracts/testing.md#execution-ownership An in-process Go unit that reads no file. The rows of Windows need its path grammar and run there.
 func TestPathsFromOutsideGetARootOrAnError(t *testing.T) {
   windows := runtime.GOOS == "windows"
@@ -63,8 +64,8 @@ func TestPathsFromOutsideGetARootOrAnError(t *testing.T) {
       "file://LOCALHOST/c:/a.ts":     `c:\a.ts`,
       "file://server/share/a.ts":     `\\server\share\a.ts`,
       "file:///c:":                   `c:\`,
+      "file:///1:/x.ts":              `1:\x.ts`,
     }
-    nameless = append(nameless, "file:///1:/x.ts")
   }
   for uri, want := range addresses {
     if got, err := FromURI(uri); err != nil || got != want {
