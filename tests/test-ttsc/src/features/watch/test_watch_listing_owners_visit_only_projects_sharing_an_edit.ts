@@ -6,7 +6,8 @@ import { WatchListingOwners } from "../../../../../packages/ttsc/src/launcher/in
  * Verifies known watch edits visit only their owning projects (#3191).
  *
  * 1. Index a shared key among unrelated projects and measure repeat edits.
- * 2. Replace records, transfer ownership, add a third owner and remove two.
+ * 2. Replace records, transfer ownership, add a third and a fourth owner and
+ *    remove three of them.
  * 3. Split the case policy and contract the selection to one project.
  *
  * @evidence contracts/testing.md#behavioral-verification Real invalidations set the stale flags on authored listing records. Observable map and input traversals expose repeated work.
@@ -91,6 +92,12 @@ export function test_watch_listing_owners_visit_only_projects_sharing_an_edit():
   owners.publish(joined, new Map(keys), false);
   owners.invalidate("x");
   assert.deepEqual(stale(joined), ["one", "two", "three"]);
+  const crowded = next(joined);
+  crowded.set("four", { inputs: new Inputs("x", "X"), stale: false });
+  owners.publish(crowded, new Map(keys), false);
+  owners.invalidate("x");
+  assert.deepEqual(stale(crowded), ["one", "two", "three", "four"]);
+  owners.publish(next(joined), new Map(keys), false);
   const retired = next(moved);
   retired.delete("two");
   owners.publish(retired, new Map(keys), false);

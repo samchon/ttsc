@@ -27,7 +27,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    index lists each parent once and asks again only about what was named.
  *    Doubt a directory above a listed one, then release both: each time the
  *    listed one is listed again. Ask about a non-ASCII name and about two names
- *    that differ only in case.
+ *    that differ only in case, and about the root of the volume, which no
+ *    directory lists.
  *
  * @evidence contracts/testing.md#behavioral-verification The case calls outermostDirectories and the link index on real native directories and links and asserts the exact selected key sets and filesystem questions.
  * @evidence contracts/testing.md#independent-expectations The expected spellings are listed by hand from the created layout, and the pairwise reference uses the separate isPathWithin predicate the selection previously ran.
@@ -162,6 +163,10 @@ export function test_watch_paths_select_outermost_directories_by_prefix(): void 
   links.retain([]);
   links.has(leaf);
   assert.deepEqual(listed, [deep, deep, deep]);
+
+  listed.length = 0;
+  assert.equal(links.has(path.parse(root).root), false);
+  assert.deepEqual(listed, []);
 
   // A name the listing can spell differently is asked about itself, once.
   asked.length = 0;

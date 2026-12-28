@@ -166,6 +166,13 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     assert.equal(UnresolvedImportPlace.moved(read), !stands);
     assert.deepEqual(others, []);
   }
+  const [, standing] = unresolvedImportPlaces(
+    packaged,
+    at("project"),
+    changedAt + 60,
+  );
+  fs.rmSync(manifest);
+  assert.equal(UnresolvedImportPlace.moved(standing!), true, "it went");
   assert.deepEqual(
     unresolvedImportPlaces(
       ["error TS6053: File '../base/tsconfig.json' not found."],

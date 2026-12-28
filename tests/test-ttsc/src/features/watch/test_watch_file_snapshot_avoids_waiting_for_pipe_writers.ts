@@ -12,6 +12,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Capture each reader's open flags before passing them to the filesystem.
  * 2. Compare the digest, file kind and absence for the same paths.
  * 3. Where supported, follow a source link without enabling blocking opens.
+ * 4. Refuse to open a file that stands: its state is told without a digest. A path
+ *    that no system accepts has no state.
  *
  * @evidence contracts/testing.md#behavioral-verification Both snapshot paths perform their real descriptor operations through a recorded open.
  * @evidence contracts/testing.md#independent-expectations The platform constants determine the required flags. The authored source supplies the expected bytes.
@@ -57,4 +59,16 @@ export async function test_watch_file_snapshot_avoids_waiting_for_pipe_writers()
       else assert.equal(result.stats, undefined);
     }
   }
+
+  const refuse = () => {
+    throw Object.assign(new Error("denied"), { code: "EACCES" });
+  };
+  for (const result of [
+    WatchFileSnapshot.read(source, refuse),
+    await WatchFileSnapshot.readAsync(source, async () => refuse()),
+  ]) {
+    assert.equal(result.fingerprint, "");
+    assert.equal(result.stats?.size, BigInt(text.length));
+  }
+  assert.equal(WatchFileSnapshot.stat("a\0b"), undefined);
 }

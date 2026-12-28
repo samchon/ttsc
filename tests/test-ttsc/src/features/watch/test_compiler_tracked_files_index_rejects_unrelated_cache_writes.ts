@@ -12,7 +12,8 @@ import { WatchPaths } from "../../../../../packages/ttsc/src/launcher/internal/w
  *    enumerations and candidates checked by lexical key.
  * 2. Add two inputs under one cache. Check both names and their ancestors under
  *    sensitive and insensitive parents.
- * 3. Remove each in turn. The last removal restores the original cost.
+ * 3. Remove each in turn. The last removal restores the original cost. An index
+ *    without its counts is built anew.
  *
  * @evidence contracts/testing.md#behavioral-verification The production query runs against a real revised index with counted access.
  * @evidence contracts/testing.md#independent-expectations A direct walk by lexical key decides each answer without the index.
@@ -79,7 +80,14 @@ export function test_compiler_tracked_files_index_rejects_unrelated_cache_writes
     };
     misses();
     for (const file of inputs) files.set(file, file);
+    const uncounted = Object.fromEntries(
+      Object.entries(index).filter(([key]) => key !== "children"),
+    ) as unknown as typeof index;
     index = CompilerTrackedFilesIndex.revise(index, files, inputs, []);
+    assert.deepEqual(
+      CompilerTrackedFilesIndex.revise(uncounted, files, inputs, []),
+      index,
+    );
     for (const removed of [undefined, ...inputs]) {
       if (removed !== undefined) {
         files.delete(removed);
