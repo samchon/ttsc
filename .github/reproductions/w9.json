@@ -131,6 +131,16 @@
     "failures": ["a cell sees what the one before it left"]
   },
   {
+    "issue": 3699,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_folders_resolve_relative_values.ts"
+    ],
+    "moved": {
+      "tests/test-ttsc/src/internal/resolveGraphWorkDir.ts": "import { TtscBenchmarkGraph } from \"../../../../benchmarks/graph/src/TtscBenchmarkGraph.ts\";\nconst name = \"TTSC_GRAPH_BENCH_WORK\";\nconst write = (value) => {\n  if (value === undefined) delete process.env[name];\n  else process.env[name] = value;\n};\nexport const resolveGraphWorkDir = (repository, value) => {\n  const before = process.env[name];\n  write(value);\n  try {\n    return TtscBenchmarkGraph.resolveWorkDir(repository);\n  } finally {\n    write(before);\n  }\n};"
+    },
+    "failures": ["a relative folder stays unresolved"]
+  },
+  {
     "issue": 3691,
     "tests": [
       "tests/test-ttsc/src/features/utility/test_benchmark_reasoning_counts_once.ts"

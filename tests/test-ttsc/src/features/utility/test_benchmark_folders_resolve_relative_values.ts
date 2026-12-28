@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { TtscBenchmarkGraph } from "../../../../../benchmarks/graph/src/TtscBenchmarkGraph.ts";
 import { TtscBenchmarkPerformanceOption } from "../../../../../benchmarks/performance/src/TtscBenchmarkPerformanceOption.ts";
+import { resolveGraphWorkDir } from "../../internal/resolveGraphWorkDir";
 
 /**
  * Verifies both benchmarks turn a folder variable into one absolute path
@@ -19,10 +19,7 @@ import { TtscBenchmarkPerformanceOption } from "../../../../../benchmarks/perfor
 export function test_benchmark_folders_resolve_relative_values(): void {
   const absolute = path.resolve("elsewhere", "work");
   const repository = path.resolve("repository");
-  const graph = (value?: string) =>
-    TtscBenchmarkGraph.resolveWorkDir(repository, {
-      TTSC_GRAPH_BENCH_WORK: value,
-    });
+  const graph = (value?: string) => resolveGraphWorkDir(repository, value);
   assert.equal(
     graph("work"),
     path.join(process.cwd(), "work"),
