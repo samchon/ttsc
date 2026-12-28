@@ -17,6 +17,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Park a valid request read from a run and one of the launcher itself.
  * 2. Change one part of the request, the run or the store at a time: nothing moves
  *    and the target stays as it was.
+ * 3. Replace a build by a job without a checksum and by one of another variant.
+ *    The outputs move and the replaced build stays.
+ * 4. Put a folder beside a saved request and require its outputs to move.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store moves real folders, and the test looks at both ends of each move.
  * @evidence contracts/testing.md#independent-expectations The test writes every folder name in the layout a run uses and names the part each row breaks.
@@ -142,6 +145,15 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
     ["a container of another name", to(store, "b.pending", address)],
     ["an address of another name", to(store, pending, "build")],
     [
+      "a carried build whose job is a folder",
+      (attempt) => {
+        attempt.request.carried = `${attempt.request.outputs}.parked-${crypto.randomUUID()}`;
+        fs.mkdirSync(path.join(attempt.request.carried, "job.json"), {
+          recursive: true,
+        });
+      },
+    ],
+    [
       "an occupied address",
       (attempt) => fs.mkdirSync(attempt.request.parked, { recursive: true }),
     ],
@@ -184,4 +196,67 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
     ],
   ];
   for (const [name, change] of rows) assert.equal(parks(change), false, name);
+
+  // Only a job of the same variant retires the build it replaces.
+  const native = (directory: string): string => {
+    const { dev, ino } = fs.lstatSync(directory, { bigint: true });
+    return `${dev}:${ino}`;
+  };
+  const prior = path.join(store, pending, `0-1-${crypto.randomUUID()}`);
+  fs.mkdirSync(path.join(prior, "outputs"), { recursive: true });
+  fs.writeFileSync(path.join(prior, "job.json"), "{}");
+  const replacing =
+    (sealed: boolean) =>
+    (attempt: Attempt): void => {
+      const { outputs } = attempt.request;
+      fs.mkdirSync(outputs, { recursive: true });
+      attempt.request.replacement = {
+        outputIdentity: native(outputs),
+        prior: [
+          {
+            directory: prior,
+            identity: `${native(prior)}/${native(path.join(prior, "outputs"))}`,
+          },
+        ],
+      };
+      const job = {
+        format: "ttsx-runtime-parked-v2",
+        identity: "another request",
+        emitDir: outputs,
+        outputStamp: "",
+        recorded: true,
+        result: { status: 0, stdout: "", stderr: "", diagnostics: [] },
+      };
+      attempt.request.job = sealed
+        ? {
+            ...job,
+            checksum: crypto
+              .createHash("sha256")
+              .update(JSON.stringify(job))
+              .digest("hex"),
+          }
+        : job;
+    };
+  for (const sealed of [false, true]) {
+    assert.equal(parks(replacing(sealed)), true);
+    assert.deepEqual(fs.readdirSync(prior).sort(), ["job.json", "outputs"]);
+  }
+
+  // A folder among the saved requests hides none of them.
+  const run = path.join(root, "saved");
+  const outputs = path.join(run, "deps", key, generation);
+  const parked = path.join(store, pending, `2-1-${crypto.randomUUID()}`);
+  fs.mkdirSync(outputs, { recursive: true });
+  fs.mkdirSync(path.join(run, "parks", "0.json"), { recursive: true });
+  fs.writeFileSync(
+    path.join(run, "parks", "1.json"),
+    JSON.stringify({
+      outputs,
+      parked,
+      job: { format: "ttsx-runtime-parked-v2", emitDir: outputs },
+    }),
+  );
+  RuntimeBuildCache.parkRequested(run, store, () => true);
+  assert.equal(fs.existsSync(outputs), false);
+  assert.ok(fs.existsSync(path.join(parked, "outputs")));
 }

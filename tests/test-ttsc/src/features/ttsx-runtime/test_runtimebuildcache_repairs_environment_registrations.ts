@@ -13,6 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Request it twice and require just one rebuild with no unrelated reads.
  * 3. Interleave two publishers repairing the same set for different values.
  * 4. Withdraw managed write access and replace a registration with a directory.
+ * 5. Add a foreign file, empty the folder of sets and replace it with a file. Only
+ *    a folder that can be written serves the second request.
  *
  * @evidence contracts/testing.md#behavioral-verification Real store requests publish, park and reuse scripts. The environment callback records every variable lookup and the test checks the repaired file.
  * @evidence contracts/testing.md#independent-expectations Only MODE influences the produced text. Each producer writes its own number so another rebuild changes the answer.
@@ -106,5 +108,26 @@ export function test_runtimebuildcache_repairs_environment_registrations(): void
         fs.readFileSync(path.join(file, "keep"), "utf8"),
         "untouched",
       );
+
+      // A set folder that names no variable leaves the build without a name.
+      const occupied = builds;
+      fs.writeFileSync(path.join(sets, "notes.txt"), "kept");
+      request("on");
+      assert.equal(builds, occupied + 1, "a folder registered a variable");
+      assert.equal(
+        fs.readFileSync(path.join(sets, "notes.txt"), "utf8"),
+        "kept",
+      );
+      fs.rmSync(sets, { recursive: true });
+      fs.mkdirSync(sets);
+      request("on");
+      request("on");
+      assert.equal(builds, occupied + 2, "an empty folder is filled once");
+      fs.rmSync(sets, { recursive: true });
+      fs.writeFileSync(sets, "kept");
+      request("on");
+      request("on");
+      assert.equal(builds, occupied + 4, "a file registered a variable");
+      assert.equal(fs.readFileSync(sets, "utf8"), "kept");
     }
 }

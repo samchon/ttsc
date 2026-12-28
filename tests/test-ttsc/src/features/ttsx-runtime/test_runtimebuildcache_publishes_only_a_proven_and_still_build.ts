@@ -20,6 +20,10 @@ interface Edges {
   after: (emitDir: string, edges: Edges) => void;
   change: (result: TtscBuildResult, emitDir: string) => TtscBuildResult;
   defer: boolean | ((built: boolean, decisions: readonly string[]) => never);
+  /** The store is a managed one, whose guard admits every folder. */
+  managed: boolean;
+  /** What a parked build keeps for its record. */
+  state: unknown;
 }
 
 /**
@@ -34,8 +38,9 @@ interface Edges {
  *    Ask for another request's build, for a build whose input moved, without a
  *    name and without a store: each builds, and only the moved one is
  *    replaced.
- * 2. Refuse a fresh or adopted publication, rewrite outputs between deferred reads
- *    or fail a read. Each failure frees the request.
+ * 2. Refuse a fresh or adopted publication, rewrite or remove outputs between
+ *    deferred reads, or prevent the move of a parked build. Each failure frees
+ *    the request.
  * 3. Follow the order in which moved inputs are asked first.
  * 4. Restore and adopt a build, compare each path with the new folder, and rewrite
  *    the restored output: the store keeps its own. Park a build whose outputs
@@ -70,6 +75,8 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       after: () => {},
       change: (result) => result,
       defer: false,
+      managed: false,
+      state: undefined,
       ...change,
     };
     const emitDir = path.join(root, `run-${++sequence}`, "emit");
@@ -81,6 +88,8 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     const result = RuntimeBuildCache.run({
       directory,
       emitDir,
+      canChange: edges.managed ? () => true : undefined,
+      parked: () => edges.state,
       identity: () => edges.name,
       replay: (_result, _emitDir, first) => {
         asked.push([...(first ?? [])]);
@@ -148,6 +157,15 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       {
         after: (emitDir) =>
           fs.symlinkSync(outside, path.join(emitDir, "linked"), "junction"),
+      },
+    ],
+    [
+      "a project marker the compiler did not write",
+      "not-recorded cache-publication-io-or-output-failure",
+      {
+        managed: true,
+        after: (emitDir) =>
+          fs.writeFileSync(path.join(emitDir, "package.json"), "{}"),
       },
     ],
     [
@@ -229,6 +247,38 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       "rebuilt",
     );
   });
+  ledger.row("a linked store", () => {
+    const target = store();
+    const directory = store();
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, directory, "junction");
+    for (let index = 0; index < 2; ++index) {
+      const { built, decisions } = request(directory);
+      assert.deepEqual(
+        [built, decisions.at(-1)],
+        [true, "not-recorded aliased-cache-directory"],
+      );
+    }
+    assert.deepEqual(
+      fs.readdirSync(target).filter((entry) => !entry.endsWith(".lock")),
+      [],
+      "nothing is stored through the link",
+    );
+  });
+  ledger.row("more outputs than one round reads", () => {
+    const directory = store();
+    const names = Array.from({ length: 300 }, (_, index) => `${index}.js`);
+    request(directory, {
+      after: (emitDir) => {
+        for (const name of names)
+          fs.writeFileSync(path.join(emitDir, name), name);
+      },
+    });
+    const { built, emitDir } = request(directory);
+    assert.equal(built, false);
+    for (const name of names)
+      assert.equal(fs.readFileSync(path.join(emitDir, name), "utf8"), name);
+  });
   ledger.row("no store", () => {
     for (let index = 0; index < 2; ++index) {
       const { built, decisions } = request(undefined);
@@ -242,14 +292,25 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
   // 2. A deferred publication that cannot finish still ends the request.
   const failure = "not-recorded cache-publication-io-or-output-failure";
   const many = 513;
-  const unfinished: [string, Partial<Edges>][] = [
+  const crowded: Partial<Edges> = {
+    after: (emitDir) => {
+      for (let index = 1; index < many; ++index)
+        fs.writeFileSync(path.join(emitDir, `${index}.js`), "built");
+    },
+  };
+  const unfinished: [
+    name: string,
+    change: Partial<Edges>,
+    /** Runs while the first batch is read. */
+    meanwhile?: (emitDir: string) => void,
+  ][] = [
+    ["outputs rewritten between two batches of reads", crowded],
     [
-      "outputs rewritten between two batches of reads",
-      {
-        after: (emitDir) => {
-          for (let index = 1; index < many; ++index)
-            fs.writeFileSync(path.join(emitDir, `${index}.js`), "built");
-        },
+      "outputs removed while a batch is read",
+      crowded,
+      (emitDir) => {
+        for (const entry of fs.readdirSync(emitDir))
+          fs.rmSync(path.join(emitDir, entry));
       },
     ],
     [
@@ -261,7 +322,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       },
     ],
   ];
-  for (const [name, change] of unfinished)
+  for (const [name, change, meanwhile] of unfinished)
     await ledger.rowAsync(name, async () => {
       const directory = store();
       const first = request(directory, { ...change, defer: true });
@@ -278,6 +339,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
         const step = first.publication!.step();
         if (step === true) break;
         if (step === false) continue;
+        meanwhile?.(first.emitDir);
         await step;
         // The first batch is read; the last one still has to be.
         for (const entry of fs.readdirSync(first.emitDir))
@@ -288,6 +350,43 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       assert.ok(held, "the request is free");
       held.release();
       first.publication!.park();
+      assert.equal(request(directory).built, true);
+    });
+
+  // A build that cannot be parked leaves the store without it.
+  const unparkable: [
+    name: string,
+    change: Partial<Edges>,
+    before?: (emitDir: string) => void,
+  ][] = [
+    ["a state no document can hold", { state: 1n }],
+    [
+      "outputs removed before the move",
+      {},
+      (emitDir) => fs.rmSync(emitDir, { recursive: true }),
+    ],
+    [
+      "a file in place of the output folder",
+      {
+        after: (emitDir) => {
+          fs.rmSync(emitDir, { recursive: true });
+          fs.writeFileSync(emitDir, "occupied");
+        },
+      },
+    ],
+  ];
+  for (const [name, change, before] of unparkable)
+    ledger.row(name, () => {
+      const directory = store();
+      const first = request(directory, { ...change, defer: true });
+      before?.(first.emitDir);
+      first.publication!.park();
+      assert.equal(first.decisions.at(-1), failure);
+      const parked = fs
+        .readdirSync(directory)
+        .filter((entry) => entry.endsWith(".pending"))
+        .flatMap((entry) => fs.readdirSync(path.join(directory, entry)));
+      assert.deepEqual(parked, []);
       assert.equal(request(directory).built, true);
     });
 

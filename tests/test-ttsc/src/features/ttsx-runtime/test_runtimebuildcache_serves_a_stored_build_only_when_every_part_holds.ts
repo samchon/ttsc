@@ -202,6 +202,15 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       document,
     ],
     ["a relative output folder", () => forge(relative), document],
+    [
+      "an output folder with a detour",
+      () =>
+        forge((entry) => ({
+          ...entry,
+          emitDir: `${entry.emitDir as string}${path.sep}.`,
+        })),
+      document,
+    ],
     ["a failed build", () => forge(withResult({ status: 1 })), document],
     [
       "a failed check with outputs",
