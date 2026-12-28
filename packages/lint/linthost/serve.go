@@ -6,6 +6,7 @@ import (
   "fmt"
   "io"
   "os"
+  "slices"
   "strings"
   "sync"
 
@@ -194,7 +195,8 @@ type serveLSPRequest struct {
   // serving, instead of rebuilt from scratch. The sidecar owns the URI-to-path
   // conversion so the spelling matches its own source-file names. A file the
   // Program does not already hold as a source (a config edit, a new or removed
-  // file) drops the entry for a full reload instead.
+  // file) drops the entry for a full reload instead, and so does a URI that
+  // cannot be read.
   Changed []string `json:"changed,omitempty"`
   // External marks changed URIs that belong to declared ProjectRule inputs.
   // Unknown external files invalidate fresh rule state but not the TypeScript
@@ -423,19 +425,13 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     reply.keepsOverlays = kept
   }
   if len(req.Changed) > 0 {
-    paths := make([]string, 0, len(req.Changed))
-    external := make(map[string]struct{}, len(req.External))
-    for _, uri := range req.External {
-      if path, err := filePathFromURI(uri); err == nil {
-        external[canonicalProjectPath("", realProjectPath(path))] = struct{}{}
-      }
+    // A document that is no file, such as an unsaved one, is no source either.
+    files := slices.DeleteFunc(slices.Clone(req.Changed), isVirtualDocument)
+    if paths, ok := changedPaths(files); ok {
+      base.resident.programs.applyChanges(paths, externalPaths(req.External))
+    } else {
+      base.resident.programs.invalidate()
     }
-    for _, uri := range req.Changed {
-      if path, err := filePathFromURI(uri); err == nil {
-        paths = append(paths, path)
-      }
-    }
-    base.resident.programs.applyChanges(paths, external)
   }
   if len(req.HeldOverlays) > 0 && !reply.keepsOverlays {
     // The changes above are applied, because the client reports each one once.
@@ -506,6 +502,14 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: unknown verb %q\n", req.Verb)
     return reply.failed(2)
   }
+}
+
+// isVirtualDocument reports whether an editor keeps the document at uri outside
+// the file system, as it does with `untitled:` and `git:`. A URI without a
+// scheme can be a broken name of a file, so it is none.
+func isVirtualDocument(uri string) bool {
+  scheme, _, found := strings.Cut(uri, ":")
+  return found && !strings.EqualFold(scheme, "file")
 }
 
 // result marshals a verb result and writes it with its code, and a failed

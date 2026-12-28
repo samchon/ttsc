@@ -237,22 +237,12 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
   if len(req.Changed) == 0 {
     return true
   }
-  external := make(map[string]struct{}, len(req.External))
-  for _, location := range req.External {
-    if resolved, ok := residentCheckPath(location); ok {
-      external[canonicalProjectPath("", realProjectPath(resolved))] = struct{}{}
-    }
+  paths, ok := changedPaths(req.Changed)
+  if !ok {
+    s.retire()
+    return false
   }
-  paths := make([]string, 0, len(req.Changed))
-  for _, location := range req.Changed {
-    resolved, ok := residentCheckPath(location)
-    if !ok {
-      s.retire()
-      return false
-    }
-    paths = append(paths, resolved)
-  }
-  updates, loads, ok := s.program.applyChangedSources(paths, external)
+  updates, loads, ok := s.program.applyChangedSources(paths, externalPaths(req.External))
   if !ok {
     s.retire()
     return false
@@ -264,6 +254,35 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
   return loads == 0
 }
 
+// changedPaths returns the paths that a resident request reports as changed. It
+// reports false when one of them cannot be read: any file can have changed
+// then, so the caller has to load its Program again.
+func changedPaths(locations []string) ([]string, bool) {
+  paths := make([]string, 0, len(locations))
+  for _, location := range locations {
+    path, ok := residentCheckPath(location)
+    if !ok {
+      return nil, false
+    }
+    paths = append(paths, path)
+  }
+  return paths, true
+}
+
+// externalPaths returns the physical identities of the changed paths that a
+// request declares to be no source. One that cannot be read exempts nothing.
+func externalPaths(locations []string) map[string]struct{} {
+  external := make(map[string]struct{}, len(locations))
+  for _, location := range locations {
+    if path, ok := residentCheckPath(location); ok {
+      external[canonicalProjectPath("", realProjectPath(path))] = struct{}{}
+    }
+  }
+  return external
+}
+
+// residentCheckPath reads a path that a client names by a file URI or by the
+// path itself.
 func residentCheckPath(location string) (string, bool) {
   if strings.HasPrefix(strings.ToLower(location), "file:") {
     resolved, err := filePathFromURI(location)
