@@ -27,11 +27,11 @@ func runNoDuplicateImports(t *testing.T, source, optsJSON string) []duplicateImp
   t.Helper()
   const ruleName = "no-duplicate-imports"
   file := parseTSFile(t, "/virtual/no-duplicate-imports.ts", source)
-  resolver := InlineRuleResolver{
-    Rules:   RuleConfig{ruleName: SeverityError},
-    Options: RuleOptionsMap{ruleName: json.RawMessage(optsJSON)},
+  engine, err := newRuleSnapshotEngine(ruleName, json.RawMessage(optsJSON))
+  if err != nil {
+    t.Fatal(err)
   }
-  findings := NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  findings := engine.Run([]*shimast.SourceFile{file}, nil)
   out := make([]duplicateImportsFinding, 0, len(findings))
   for _, finding := range findings {
     if finding.Rule != ruleName {

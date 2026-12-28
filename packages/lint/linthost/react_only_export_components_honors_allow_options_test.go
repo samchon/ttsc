@@ -28,13 +28,11 @@ export const metadata = { title: "Home" };
 export const App = () => <main />;
 `
   file := parseTSXFile(t, "/virtual/App.tsx", source)
-  resolver := InlineRuleResolver{
-    Rules: RuleConfig{ruleName: SeverityError},
-    Options: RuleOptionsMap{
-      ruleName: json.RawMessage(`{"allowConstantExport":true,"allowExportNames":["metadata"]}`),
-    },
+  engine, err := newRuleSnapshotEngine(ruleName, json.RawMessage(`{"allowConstantExport":true,"allowExportNames":["metadata"]}`))
+  if err != nil {
+    t.Fatal(err)
   }
-  findings := NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  findings := engine.Run([]*shimast.SourceFile{file}, nil)
   if len(findings) != 0 {
     t.Fatalf("expected zero findings, got %d (%+v)", len(findings), findings)
   }
