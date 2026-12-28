@@ -115,12 +115,13 @@ func isPlainSuperForwarder(params []*shimast.Node, stmt *shimast.Node) bool {
 }
 
 // isPlainParameter reports whether a parameter only names its argument, as `name`
-// and `...name` do. A pattern, a default value and a decorator do more. A type
-// annotation does not change what the parameter holds.
+// and `...name` do. A pattern, a default value and a decorator do more, and a
+// name that is still to be typed is none. A type annotation does not change what
+// the parameter holds.
 func isPlainParameter(param *shimast.Node) bool {
   declaration := param.AsParameterDeclaration()
   return declaration.Initializer == nil && declaration.QuestionToken == nil && len(param.Decorators()) == 0 &&
-    param.Name().Kind == shimast.KindIdentifier
+    identifierText(param.Name()) != ""
 }
 
 func init() {
