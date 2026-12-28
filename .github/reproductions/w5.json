@@ -185,5 +185,16 @@
       "no-unknown names the target",
       "dependencies selects and names by the project path"
     ]
+  },
+  {
+    "issue": 3731,
+    "tests": [
+      "packages/lint/linthost/modules_of_process_get_builtin_module_are_followed_test.go"
+    ],
+    "failures": [
+      "security/detect-child-process on",
+      "security/detect-non-literal-fs-filename on",
+      "unicorn/prefer-import-meta-properties on"
+    ]
   }
 ]
