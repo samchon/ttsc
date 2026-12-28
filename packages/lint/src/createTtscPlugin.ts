@@ -1724,7 +1724,7 @@ function nodeConfigLoaderEnv(
  * its imports were written against. The project answers for a config outside
  * its tree. The descriptor comes last, for a fixture or a workspace that
  * installs the lint package alone. The native host asks the first two in the
- * same order (`configToolAnchors` in `linthost/config.go`).
+ * same order (`Anchors` in `driver/configloader`).
  */
 function configToolAnchors(
   configPath: string,

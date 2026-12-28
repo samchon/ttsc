@@ -564,6 +564,23 @@ func resolveProjectPathAncestor(target string) (string, bool) {
   }
 }
 
+// resolveDirLink follows a directory that is itself a link to its target, at
+// most eight links long. os.Readlink also reads a junction of Windows, which
+// filepath.EvalSymlinks does not pass.
+func resolveDirLink(dir string) string {
+  for range 8 {
+    target, err := os.Readlink(dir)
+    if err != nil {
+      return dir
+    }
+    if !filepath.IsAbs(target) {
+      target = filepath.Join(filepath.Dir(dir), target)
+    }
+    dir = target
+  }
+  return dir
+}
+
 // runProjectCycle evaluates the project rules alone and returns the cycle,
 // without walking a single file.
 //

@@ -12,6 +12,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/configloader"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
 )
 
@@ -59,7 +60,7 @@ func copyCommandProject(cwd string, temporaries []string, work *lspCommandWork) 
     err = copyProjectTree(project, copied.root, work)
   }
   if err == nil {
-    err = linkNearestNodeModules(copied.root, project)
+    err = configloader.LinkModules(copied.root, project)
   }
   if err != nil {
     copied.remove()
@@ -261,7 +262,7 @@ func linkPackageModules(src string, dst string) error {
   if info, err := os.Stat(filepath.Join(src, "node_modules")); err != nil || !info.IsDir() {
     return nil
   }
-  return linkNearestNodeModules(dst, src)
+  return configloader.LinkModules(dst, src)
 }
 
 // unlessUnreadable drops the error of an entry that is gone or forbidden.

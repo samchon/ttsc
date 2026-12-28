@@ -18,6 +18,7 @@ import (
   "go.yaml.in/yaml/v3"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configloader"
 )
 
 // workspaceProjects maps imported physical source directories to owning
@@ -311,7 +312,7 @@ func pnpmWorkspaceHelper(config string) (string, error) {
   if helper := os.Getenv("TTSC_PNPM_WORKSPACE_HELPER"); helper != "" {
     return helper, nil
   }
-  if installed := nodePackageManifestFrom(config, "ttsc"); installed != "" {
+  if installed := configloader.Manifest(config, "ttsc"); installed != "" {
     return filepath.Join(filepath.Dir(installed), "internal", "pnpm-workspace.cjs"), nil
   }
   if _, source, _, ok := runtime.Caller(0); ok && filepath.IsAbs(source) {
