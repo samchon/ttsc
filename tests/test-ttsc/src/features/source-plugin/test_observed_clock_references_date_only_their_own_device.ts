@@ -13,13 +13,13 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * (samchon/ttsc#3337), and a needless question costs every usual setup a
  * request for each folder of the SDK.
  *
- * 1. Judge files on a device without a probe by the entries around them: one
- *    time for all, a folder that changed later, no change time at all, and a
- *    newest time that is not earlier than the present.
+ * 1. Judge files on a device without a probe by the entries around them: one time
+ *    for all, a folder that changed later, no change time at all, and a newest
+ *    time that is not earlier than the present.
  * 2. Put the newer folder on another device: it dates no file here.
  * 3. Supply a probe for the device: it decides alone, and no folder is asked.
- * 4. Judge again in the same load after a folder changed: the first answer
- *    stays, and no folder is asked. Another load takes the newer time.
+ * 4. Judge again in the same load after a folder changed: the first answer stays,
+ *    and no folder is asked. Another load takes the newer time.
  *
  * @evidence contracts/testing.md#behavioral-verification The production rule answers, and the production comparison judges each file by its answer.
  * @evidence contracts/testing.md#independent-expectations Each row names by hand the files that are older than a clock its device is known to have reached.

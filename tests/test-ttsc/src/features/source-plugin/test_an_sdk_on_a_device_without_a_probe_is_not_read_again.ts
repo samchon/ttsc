@@ -13,6 +13,7 @@ import { hashPluginBuildEnvironment } from "../../../../../packages/ttsc/src/plu
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
+import { passClock } from "../../../../utils/src/internal/passClock";
 
 /**
  * Verifies an unchanged SDK is read once where ttsc has no clock probe
@@ -24,8 +25,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * the SDK's own entries tell that the clock of its device has moved on.
  *
  * 1. Read an SDK whose folders changed after its files, without a probe on its
- *    device. Start again with what is on the disk alone: the same digest, and no
- *    file is read, neither for the digest nor for the stored answer.
+ *    device. Start again with what is on the disk alone: the same digest, and
+ *    no file is read, neither for the digest nor for the stored answer.
  * 2. Write one file last. The next plugin module, a later start and the check of
  *    the stored answer read that file alone, also after an edit that keeps its
  *    size.
@@ -35,8 +36,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  *    modification time: the stored answer is refused and the file is read.
  * 5. Write a file again while it is read, in the same tick, and change a folder
  *    behind it: that file is read again, although it looks settled later.
- * 6. Deliver two modules of one bundler session: both keep the environment, and
- *    no check reads a file.
+ * 6. Deliver two modules of one bundler session: both keep the environment, and no
+ *    check reads a file.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader, its stored answers and the prepared readings of a bundler run over a real SDK folder. A store without references stands for the device without a probe.
  * @evidence contracts/testing.md#independent-expectations The names of the read files are written by hand. The files a check reads are the rows that name a digest of content. A reading without any store takes every byte, and its digest must equal the one that reused digests.
@@ -244,8 +245,7 @@ function rewrite(file: string, content: string): void {
 
 /** Let the clock of the device and the one of the system pass every write. */
 function settle(root: string): void {
-  const reached = nextFilesystemTick(root);
-  while (BigInt(Date.now()) * 1_000_000n <= reached) nextFilesystemTick(root);
+  passClock(Number(nextFilesystemTick(root) / 1_000_000n));
 }
 
 /**
