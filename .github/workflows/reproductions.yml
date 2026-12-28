@@ -96,6 +96,60 @@ jobs:
       - name: Print the changes
         if: ${{ !cancelled() }}
         run: git diff --exit-code
+  # Compiles the plugins of the last release against this branch, because a
+  # project can update ttsc or @ttsc/lint alone. Only one package at a time is
+  # old, so the old Evidence meets the rule package of this branch, and the old
+  # lint its driver and shims. go.work puts ttsc and its shims beside the plugin,
+  # as the workspace does that ttsc writes for a user.
+  #
+  # This proves names and signatures, not behavior. The job goes away with this
+  # workflow.
+  released:
+    name: released plugins
+    runs-on: ubuntu-latest
+    steps:
+      # The full history brings the tag of the release.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - name: Compile each package of the release
+        env:
+          CGO_ENABLED: "0"
+          RELEASE: v0.41.2
+        run: |
+          failed=""
+          compile() {
+            local name=$1
+            shift
+            echo "::group::$name $RELEASE"
+            git restore --source="$RELEASE" --staged --worktree -- "packages/$name"
+            # Go links the program of a plugin, and discards it because another
+            # package is named beside it. Evidence has no program of its own.
+            if go build -trimpath -buildvcs=false "${@/#/./packages/$name/}"; then
+              result=compiles
+            else
+              result="DOES NOT COMPILE"
+              failed="$failed $name"
+            fi
+            git restore --source=HEAD --staged --worktree -- "packages/$name"
+            echo "::endgroup::"
+            echo "$name $RELEASE $result"
+          }
+          compile lint plugin rule/...
+          compile evidence native
+          compile banner driver plugin
+          compile paths driver plugin
+          compile strip driver plugin
+          test -z "$failed"
   reproduce:
     name: reproductions (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
