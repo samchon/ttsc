@@ -12,6 +12,7 @@ import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOperations";
 import { createGoToolMemo } from "./createGoToolMemo";
+import { observedClockReferences } from "./observedClockReferences";
 import { packagedGoRootIdentity } from "./packagedGoRootIdentity";
 import { resolveGoCompiler } from "./resolveGoCompiler";
 
@@ -571,7 +572,7 @@ interface GoRootIdentitySnapshot {
   topology: string[];
   signature: string;
 
-  /** Whether every file stamp precedes its device's minted reference. */
+  /** Whether every file stamp precedes its device's reference. */
   separable: boolean;
 
   /** Selected files needing individual byte checks in the outer witness. */
@@ -720,9 +721,11 @@ function collectGoRootIdentitySnapshot(
   let unsettled: Set<string> | undefined;
   const state = { complete: true, separable: references !== undefined };
   const topology: string[] = [];
+  const directories: string[] = [];
   walkGoRootIdentity(
     root,
     out,
+    directories,
     topology,
     state,
     witness,
@@ -741,6 +744,7 @@ function collectGoRootIdentitySnapshot(
   } else out.sort();
   const signature = crypto.createHash("sha256");
   signature.update(JSON.stringify(topology));
+  const observed: { file: string; stats: fs.BigIntStats }[] = [];
   for (const file of out) {
     const relative = sdkRelative(root, file);
     try {
@@ -748,13 +752,7 @@ function collectGoRootIdentitySnapshot(
       if (raw !== undefined && !canReadRawFiles) state.complete = false;
       const stats = fs.statSync(raw ?? file, { bigint: true });
       PluginBuildEnvironmentWitness.add(witness, file, stats);
-      if (
-        references !== undefined &&
-        !PluginContentIdentities.separable(references, stats)
-      ) {
-        state.separable = false;
-        if (witness !== undefined) (unsettled ??= new Set()).add(file);
-      }
+      observed.push({ file, stats });
       signature.update(
         [
           relative,
@@ -771,6 +769,20 @@ function collectGoRootIdentitySnapshot(
       state.complete = false;
     }
   }
+  if (references !== undefined) {
+    // Every file was observed and none is read yet, so the SDK's own change
+    // times can stand in on a device without a minted one (samchon/ttsc#4053).
+    const clock = observedClockReferences(
+      references,
+      observed.map(({ stats }) => stats),
+      directories,
+    );
+    for (const { file, stats } of observed)
+      if (!PluginContentIdentities.separable(clock, stats)) {
+        state.separable = false;
+        if (witness !== undefined) (unsettled ??= new Set()).add(file);
+      }
+  }
   return {
     complete: state.complete,
     files: out,
@@ -784,6 +796,7 @@ function collectGoRootIdentitySnapshot(
 function walkGoRootIdentity(
   root: string,
   out: string[],
+  directories: string[],
   topology: string[],
   state: { complete: boolean },
   witness?: PluginBuildEnvironmentWitness.Record,
@@ -822,6 +835,7 @@ function walkGoRootIdentity(
         references,
         listings,
       );
+      directories.push(dir);
     } catch {
       PluginBuildEnvironmentWitness.add(witness, dir);
       state.complete = false;

@@ -234,5 +234,15 @@
       "linux: a dotted folder below a recursive pattern",
       "linux: a dotted folder outside below a recursive pattern"
     ]
+  },
+  {
+    "issue": 4053,
+    "tests": [
+      "tests/test-ttsc/src/features/source-plugin/test_an_sdk_on_a_device_without_a_probe_is_not_read_again.ts"
+    ],
+    "failures": [
+      "folders that changed after the files",
+      "one file that was written last"
+    ]
   }
 ]

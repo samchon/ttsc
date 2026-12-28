@@ -49,8 +49,10 @@ import { ttscBuildLabel } from "./ttscBuildLabel";
  * moves on every write and cannot be restored by an ordinary process.
  *
  * Content is read when a device has no reference, a stamp is not separable, or
- * an observation or record cannot qualify. A package store path and a read-only
- * directory mode establish no authority over descendant contents.
+ * an observation or record cannot qualify. Only the files of an SDK get a
+ * reference without a probe there (`observedClockReferences`). A package store
+ * path and a read-only directory mode establish no authority over descendant
+ * contents.
  *
  * Records live in single-file cache parts (`SourceBuildCacheLayout`), so the
  * opportunistic collector ages them out and `ttsc clean` removes them. Their
