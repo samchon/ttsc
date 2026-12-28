@@ -180,11 +180,16 @@ async function assertJoinedResultReleasesItsPredecessor(): Promise<void> {
     "something alive retained the previous result",
   );
   const unspilled = generation({ type: "success", typescript: {} });
-  TtscTransformPredecessors.record(new Map(), "project", unspilled);
+  const cache = new Map();
+  TtscTransformPredecessors.record(cache, "project", unspilled);
   assert.equal(
     referencePath([TtscTransformPredecessors.record], [unspilled]),
     undefined,
     "the records retained the generation of a dropped cache",
+  );
+  assert.ok(
+    referencePath([TtscTransformPredecessors.record, cache], [unspilled]),
+    "the record of a cache in use was not found",
   );
   // A getter created beside the result reached it before #2192.
   assert.ok(

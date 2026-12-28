@@ -95,7 +95,8 @@ export async function test_watch_topology_releases_previous_directory_registrati
         await topology.whenIdle();
         assert.equal(live.has(path.dirname(sibling)), false);
       }
-      const owners = [topology, ...live.values()];
+      // The class stands for the state of its module.
+      const owners = [topology, WatchTopology, ...live.values()];
       const held = referencePath(owners, released);
       if (held !== undefined) retained.push([lane, held]);
       assert.ok(

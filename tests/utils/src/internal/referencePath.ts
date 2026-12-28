@@ -11,13 +11,22 @@ import { types } from "node:util";
  * The walk follows properties, accessors, the entries of a `Map` and a `Set`,
  * bound arguments, settled promises and every variable a function can still
  * reach. A function reaches each variable that any function of the same scope
- * captured, also one it does not name.
+ * captured, also one it does not name. Of its module it reaches the state: each
+ * variable that holds no function. A `WeakMap` keeps the value of each key that
+ * an owner reaches.
  *
  * It does not follow what keeps nothing alive or belongs to no owner:
  *
- * - The entries of a `WeakMap` or a `WeakSet`, and the target of a `WeakRef`.
- * - Prototypes, the variables of a module, and the built-in modules of Node.
- * - The reactions of a pending promise, which the engine does not show.
+ * - Any other entry of a `WeakMap`, a `WeakSet` and the target of a `WeakRef`.
+ * - Prototypes, and the built-in modules of Node.
+ * - The functions of a module and its imports. To include the state of another
+ *   module, name one of its functions as an owner.
+ *
+ * The engine does not show who waits for a pending promise or what a suspended
+ * generator holds. A walk that reaches one, or a function that settles a
+ * promise, throws unless it finds a target. It cannot answer that nothing is
+ * held. The values of a `FinalizationRegistry` stay unseen without an error, so
+ * a case names them as owners.
  *
  * Keep the targets in a variable that no function captures. Otherwise the case
  * itself is a path to them.
@@ -27,10 +36,10 @@ import { types } from "node:util";
  * @returns The first path found, or `undefined` when no owner reaches a target.
  * @evidence contracts/common.md#principled-implementation Reachability decides whether the engine may release an object, and the engine's own inspector names the variables a function holds.
  * @evidence contracts/common.md#clear-and-simple-design One breadth-first walk with one list of what it leaves out.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a collection nor a pause decides. A walk that grows past its limit throws instead of answering.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a collection nor a pause decides. A walk that grows past its limit or meets a value it cannot look into throws instead of answering.
  * @evidence contracts/common.md#meaningful-documentation The prose states what is followed, what is not and how a case has to hold its targets.
  * @evidence contracts/portability.md#os-neutral-implementation The walk asks the engine only, which answers alike on every system.
- * @evidence contracts/performance.md#efficient-algorithms Each object is visited once. Only functions, promises and proxies cost requests to the inspector.
+ * @evidence contracts/performance.md#efficient-algorithms Each object is visited once. Only functions, promises, proxies and weak maps cost requests to the inspector.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every question concerns another moment of the program.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The inspector's handles are released after each function and the session ends with the call.
  */
@@ -42,12 +51,28 @@ export function referencePath(
   const builtins = builtinValues();
   const found = new Map<object, { by: string; from?: object }>();
   const queue: object[] = [];
+  /** What weak maps in reach hold for keys that are not. */
+  const waiting = new Map<unknown, { map: object; value: unknown }[]>();
   const visit = (value: unknown, by: string, from?: object): void => {
     if (value === null) return;
     if (typeof value !== "object" && typeof value !== "function") return;
     if (found.has(value) || builtins.has(value)) return;
     found.set(value, { by, from });
     queue.push(value);
+    for (const entry of waiting.get(value) ?? [])
+      visit(entry.value, "<weak value>", entry.map);
+  };
+  const visitWeakly = (map: object, entries: readonly IEntry[]): void => {
+    for (const { key, value } of entries) {
+      const lives =
+        typeof key === "symbol" ||
+        builtins.has(key) ||
+        found.has(key as object);
+      const held = waiting.get(key);
+      if (lives) visit(value, "<weak value>", map);
+      else if (held === undefined) waiting.set(key, [{ map, value }]);
+      else held.push({ map, value });
+    }
   };
   const describe = (value: object): string => {
     const steps: string[] = [];
@@ -60,6 +85,7 @@ export function referencePath(
   };
   owners.forEach((owner, index) => visit(owner, `owner ${index}`));
   const inspector = openInspector();
+  let hidden: object | undefined;
   try {
     for (const value of queue) {
       if (wanted.has(value)) return describe(value);
@@ -67,18 +93,38 @@ export function referencePath(
         throw new Error(`The walk left its owners: ${describe(value)}`);
       if (!types.isProxy(value))
         for (const [by, next] of ownReferences(value)) visit(next, by, value);
+      if (types.isGeneratorObject(value) || settlesPromise(value))
+        hidden ??= value;
       if (
         typeof value === "function" ||
         types.isProxy(value) ||
-        types.isPromise(value)
+        types.isPromise(value) ||
+        types.isWeakMap(value)
       )
         for (const [by, next] of inspector.internalsOf(value))
-          visit(next, by, value);
+          if (by === PENDING) hidden ??= value;
+          else if (by === ENTRIES) visitWeakly(value, next as IEntry[]);
+          else visit(next, by, value);
     }
   } finally {
     inspector.close();
   }
+  if (hidden !== undefined)
+    throw new Error(`The walk cannot look into ${describe(hidden)}`);
   return undefined;
+}
+
+/**
+ * Whether a value is one of the two functions that settle a promise. Like every
+ * unnamed function of the engine it holds what no request shows.
+ */
+function settlesPromise(value: object): boolean {
+  return (
+    typeof value === "function" &&
+    !types.isProxy(value) &&
+    Reflect.getOwnPropertyDescriptor(value, "name")?.value === "" &&
+    Function.prototype.toString.call(value) === "function () { [native code] }"
+  );
 }
 
 /** What a value refers to by its properties and entries. */
@@ -221,23 +267,32 @@ function openInspector(): {
     internalsOf: (value) => {
       port.value = value;
       const held: [string, string][] = [];
+      let pending = false;
       try {
         const id = call("function () { return this.value; }")!;
         for (const internal of propertiesOf(id).internalProperties ?? []) {
           const objectId = internal.value?.objectId;
+          if (internal.name === "[[PromiseState]]")
+            pending = internal.value?.value === "pending";
           if (objectId === undefined) continue;
           if (internal.name === "[[Scopes]]") {
             for (const scope of propertiesOf(objectId).result) {
               if (scope.value?.objectId === undefined) continue;
               // The outermost scopes are the module and the global object.
-              if (/^(?:Global|Module|Script)\b/.test(scope.value.description!))
-                break;
+              const { description } = scope.value;
+              if (/^(?:Global|Script)\b/.test(description!)) break;
               const variables = propertiesOf(scope.value.objectId).result;
-              if (variables.some(({ name }) => MODULE_VARIABLE.test(name)))
-                break;
+              if (variables.some(({ name }) => NODE_VARIABLE.test(name))) break;
+              const module =
+                /^Module\b/.test(description!) ||
+                variables.some(({ name }) => IMPORT_VARIABLE.test(name));
               for (const variable of variables)
-                if (variable.value?.objectId !== undefined)
+                if (
+                  variable.value?.objectId !== undefined &&
+                  !(module && isOfModule(variable))
+                )
                   held.push([`(${variable.name})`, variable.value.objectId]);
+              if (module) break;
             }
           } else if (INTERNALS.has(internal.name))
             held.push([internal.name, objectId]);
@@ -246,7 +301,13 @@ function openInspector(): {
           "function (...values) { this.values = values; }",
           held.map(([, objectId]) => objectId),
         );
-        return port.values.map((next, index) => [held[index]![0], next]);
+        return [
+          ...port.values.map((next, index): [string, unknown] => [
+            held[index]![0],
+            next,
+          ]),
+          ...(pending ? [[PENDING, undefined] as [string, unknown]] : []),
+        ];
       } finally {
         port.value = undefined;
         port.values = [];
@@ -256,12 +317,38 @@ function openInspector(): {
   };
 }
 
-interface IProperty {
-  name: string;
-  value?: { description?: string; objectId?: string };
+/** Whether a variable of a module is a function, an import or its frame. */
+function isOfModule({ name, value }: IProperty): boolean {
+  return (
+    value!.type === "function" ||
+    IMPORT_VARIABLE.test(name) ||
+    name === "exports" ||
+    name === "module"
+  );
 }
 
+interface IProperty {
+  name: string;
+  value?: {
+    description?: string;
+    objectId?: string;
+    type?: string;
+    value?: unknown;
+  };
+}
+
+/** An entry of a weak map as the inspector lists it. */
+interface IEntry {
+  key: unknown;
+  value: unknown;
+}
+
+const PENDING = "[[PromiseState]]";
+
+const ENTRIES = "[[Entries]]";
+
 const INTERNALS = new Set([
+  ENTRIES,
   "[[BoundArgs]]",
   "[[BoundThis]]",
   "[[Handler]]",
@@ -271,11 +358,14 @@ const INTERNALS = new Set([
 ]);
 
 /**
- * A variable that only the scope of a whole CommonJS module has: an import as
- * TypeScript names it, or a primordial of Node's own modules.
+ * An import as TypeScript names it, which only the scope of a whole CommonJS
+ * module has.
  */
-const MODULE_VARIABLE =
-  /^\w+_\d+$|^(?:internalBinding|primordials)$|^(?:Array|Function|Map|Object|Promise|Reflect|RegExp|Set|String|Symbol)Prototype[A-Z]/;
+const IMPORT_VARIABLE = /^\w+_\d+$/;
+
+/** A primordial, which only the scope of Node's own modules has. */
+const NODE_VARIABLE =
+  /^(?:internalBinding|primordials)$|^(?:Array|Function|Map|Object|Promise|Reflect|RegExp|Set|String|Symbol)Prototype[A-Z]/;
 
 const GROUP = "referencePath";
 

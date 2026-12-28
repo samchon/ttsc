@@ -72,7 +72,8 @@ export async function test_watch_topology_releases_obsolete_member_ancestors(): 
     assert.ok(topology["memberAncestorKeys"]);
     const index = topology["memberAncestorKeys"];
     const members = topology["files"];
-    const owners = [topology, ...recorder.watchers];
+    // The class stands for the state of its module.
+    const owners = [topology, WatchTopology, ...recorder.watchers];
     assert.ok(referencePath(owners, [index]));
     assert.ok(referencePath(owners, [members]));
     fs.writeFileSync(two, "export {};");
@@ -81,7 +82,7 @@ export async function test_watch_topology_releases_obsolete_member_ancestors(): 
     assert.equal(topology["memberAncestorKeys"], index);
     topology.refresh(false, [main]);
     await topology.whenIdle();
-    const open = [topology, ...recorder.watchers];
+    const open = [topology, WatchTopology, ...recorder.watchers];
     assert.equal(
       referencePath(open, [members]),
       undefined,

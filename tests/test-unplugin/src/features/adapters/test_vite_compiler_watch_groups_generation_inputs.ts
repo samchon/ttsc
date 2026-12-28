@@ -559,7 +559,16 @@ async function assertRetiredGenerationsAreCollected(): Promise<void> {
     assert.equal(cache.size, 0);
     // No function captures the generations, or the case itself would hold them.
     const retired = deliveries.flatMap((delivery) => delivery.retired);
-    const owners = [watch, cache, signal!];
+    // The functions stand for the state of the modules that delivered them.
+    const owners = [
+      watch,
+      cache,
+      signal!,
+      createViteServeWatchHooks,
+      envelopeDerivation,
+      evictGeneration,
+      notifyWatchInputs,
+    ];
     assert.equal(
       referencePath(owners, retired),
       undefined,
