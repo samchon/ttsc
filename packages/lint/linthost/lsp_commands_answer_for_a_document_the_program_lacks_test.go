@@ -17,8 +17,8 @@ var lspAbsentRule = declareFileRule(projectResultFileRuleTestDouble{name: "lsp-a
 //
 // An editor fixes and formats every file of the workspace, a script beside the
 // project too. The command lent its text to the Program, which then updated a
-// file it did not hold. That panicked in the compiler: the user read of a nil
-// pointer, and the next request loaded the whole project again.
+// file it did not hold. That panicked in the compiler, and the user read of a
+// nil pointer.
 //
 //  1. Load a project whose source imports a document that is not saved yet.
 //  2. Fix a file that no config selects, and require the reason.

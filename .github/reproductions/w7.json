@@ -318,7 +318,6 @@
     ],
     "failures": [
       "fixing a file no config selects: code 2 with \"@ttsc/lint lsp-serve: request panicked: ",
-      "replaced the Program of the editor",
       "formatting a document that is not saved: code 2 with"
     ]
   },
