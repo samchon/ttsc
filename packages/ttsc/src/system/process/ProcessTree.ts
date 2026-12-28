@@ -216,7 +216,8 @@ export namespace ProcessTree {
    *
    * It returns without waiting for an end, so an `exit` listener can use it.
    *
-   * @param child The root of the tree.
+   * @param child The root of the tree. An owner that knows only an id supplies
+   *   the three members itself.
    * @param system The operating system to ask.
    * @param run Runs a command and tells its status, or throws why there is
    *   none.
@@ -232,7 +233,7 @@ export namespace ProcessTree {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is retained, and the command has a deadline.
    */
   export function end(
-    child: StartedChild,
+    child: Pick<StartedChild, "pid" | "running" | "signal">,
     system: Pick<System, "kill" | "platform"> = NATIVE,
     run: (command: string, args: readonly string[]) => number | null = question,
   ): Error | undefined {
