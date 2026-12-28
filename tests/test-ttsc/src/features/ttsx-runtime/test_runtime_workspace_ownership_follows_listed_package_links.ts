@@ -14,7 +14,8 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
  *
  * 1. Link an external package and an installed package under a workspace glob.
  * 2. Query their physical sources and one external source without a link. Move the
- *    config of the first, and require its directory's answer kept by the process.
+ *    config of the first, and require its directory's answer kept by the
+ *    process.
  * 3. Put a directory at the name of a nearer config, then a file.
  * 4. Retarget the link between builds.
  *

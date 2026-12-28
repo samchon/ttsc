@@ -19,8 +19,8 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  *
  * 1. Prepare a project without a plugin, then with one, again, through a link to
  *    the project, once with a source Go refuses and once for another compiler.
- *    Compare the report, the builds and the files. An option or an argument that
- *    `prepare` does not know changes nothing.
+ *    Compare the report, the builds and the files. An option or an argument
+ *    that `prepare` does not know changes nothing.
  * 2. Give both commands a request for help, and `clean` an option it does not know
  *    and an argument. Clean with a project-wide Go cache directory and with the
  *    user's own cache inside the named directory. The prepared binary must

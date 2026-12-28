@@ -19,8 +19,8 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  * nothing ever removed.
  *
  * 1. Leave a config unused past the entry age in the package's
- *    `node_modules/.cache/ttsc/ttsx-configs`. A checked build of a script outside
- *    `include` keeps its own config there and collects the stale one.
+ *    `node_modules/.cache/ttsc/ttsx-configs`. A checked build of a script
+ *    outside `include` keeps its own config there and collects the stale one.
  * 2. `ttsc clean` in the package removes the part, and so does
  *    `TtscCompiler.clean`, even with `TTSC_CACHE_DIR` naming another root.
  *

@@ -16,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    argument and its result comes back as the same object.
  * 2. Let a build report nothing, a broken text, an empty graph and a whole one.
  *    Its result stays, and only the whole graph leaves it complete.
- * 3. Let a check report the same. Its status and text stay with a partial
- *    report, and a passed check without a readable one is refused.
+ * 3. Let a check report the same. Its status and text stay with a partial report,
+ *    and a passed check without a readable one is refused.
  * 4. Interrupt a check before it reports.
  *
  * @evidence contracts/testing.md#behavioral-verification The production adapter chooses the flag and reads the file that it named; the case stands for the host.

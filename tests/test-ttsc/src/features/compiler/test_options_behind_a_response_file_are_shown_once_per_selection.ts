@@ -6,9 +6,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies that a watch asks the compiler for the options behind a response file
- * once per selection and argument list. Only the compiler can read them, and
- * each question is a process in every cycle.
+ * Verifies that a watch asks the compiler for the options behind a response
+ * file once per selection and argument list. Only the compiler can read them,
+ * and each question is a process in every cycle.
  *
  * 1. Fail to show the options. The check lists as if nothing were known, and the
  *    next one asks again.

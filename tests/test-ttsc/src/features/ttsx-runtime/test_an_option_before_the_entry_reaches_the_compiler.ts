@@ -8,7 +8,7 @@ import { AuthoredLauncherSystem } from "../../internal/AuthoredLauncherSystem";
  * Verifies an option before the entry reaches the compile of a run, whether
  * ttsx knows it or not.
  *
- * ttsx reads only the few options that it needs itself. An option that it drops
+ * Ttsx reads only the few options that it needs itself. An option that it drops
  * checks the program under other rules than the user asked for, and nobody is
  * told.
  *

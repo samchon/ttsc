@@ -154,8 +154,9 @@ export interface ITtscLintTypeScriptNoRestrictedTypesRuleOptions {
  */
 export interface ITtscLintTypeScriptNoFloatingPromisesRuleOptions {
   /**
-   * Functions whose returned Promises may be discarded safely. A function goes by
-   * the name it is called by, also as a member, and by that of its declaration.
+   * Functions whose returned Promises may be discarded safely. A function goes
+   * by the name it is called by, also as a member, and by that of its
+   * declaration.
    */
   allowForKnownSafeCalls?: readonly TtscLintTypeOrValueSpecifier[];
 

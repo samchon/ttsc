@@ -11,8 +11,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies that the host of a transform pass receives the arguments of its
- * command and of its own capabilities, because a strict host ends at a flag that
- * it does not know.
+ * command and of its own capabilities, because a strict host ends at a flag
+ * that it does not know.
  *
  * 1. Compose a build and a check under each emit, verbosity, threading and output
  *    option. Only a build takes the modifiers.

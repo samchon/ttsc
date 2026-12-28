@@ -76,9 +76,7 @@ export function test_runtime_project_ownership_preserves_native_installed_bounda
     const own = write("app/NODE_MODULES/pkg/tsconfig.json", "{}");
     ledger.row("near own config", () => assert.equal(nearest(upper), own));
     fs.unlinkSync(own);
-    ledger.row("deleted own config", () =>
-      assert.equal(nearest(upper), null),
-    );
+    ledger.row("deleted own config", () => assert.equal(nearest(upper), null));
     const nested = write("app/NODE_MODULES/pkg/node_modules/nested/index.cts");
     write("app/NODE_MODULES/pkg/tsconfig.json", "{}");
     ledger.row("nested installed boundary", () =>

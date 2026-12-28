@@ -16,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Registration hands the run owner a saved request for each output. Losing
  * either request compiles the same sources again on the next registration.
  *
- * 1. Produce a project and return its unused output before serving a script. Return
- *    the script at the end.
+ * 1. Produce a project and return its unused output before serving a script.
+ *    Return the script at the end.
  * 2. Adopt the build and abandon the preparation.
  * 3. Adopt it in a registration that stops, and claim the next one.
  * 4. After each, require the original bytes on the next run with no further

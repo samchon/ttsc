@@ -52,9 +52,7 @@ export function test_an_unknown_compiler_gets_no_manifest_projection(): void {
       contents.close();
     }
     // A manifest may also lie above the temporary folder.
-    return Object.keys(manifests).filter(
-      (file) => path.dirname(file) === root,
-    );
+    return Object.keys(manifests).filter((file) => path.dirname(file) === root);
   };
   assert.deepEqual(projected("7.1"), [path.join(root, "package.json")]);
   assert.deepEqual(projected(undefined), []);

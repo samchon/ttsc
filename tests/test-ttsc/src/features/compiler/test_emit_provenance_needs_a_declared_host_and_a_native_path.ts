@@ -9,8 +9,9 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that a request for emit provenance is refused before the host starts,
- * because a host that ignores it would leave a build whose owners nobody knows.
+ * Verifies that a request for emit provenance is refused before the host
+ * starts, because a host that ignores it would leave a build whose owners
+ * nobody knows.
  *
  * 1. Name an absolute native path to a host that declares the capability.
  * 2. Name a relative path and two URLs to the same host.

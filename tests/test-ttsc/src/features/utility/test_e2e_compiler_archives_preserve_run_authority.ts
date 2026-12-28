@@ -195,29 +195,32 @@ export function test_e2e_compiler_archives_preserve_run_authority(): void {
         }
       },
     );
-  ledger.row("isolated archive directory alias refuses reuse and removal", () => {
-    const fixture = seed();
-    const root = TestProject.tmpdir("compiler-archive-island-");
-    const output = path.join(root, ".compiler-archives");
-    fs.mkdirSync(output);
-    const owner = CompilerArchives.create({
-      ...fixture.props,
-      output,
-      allocation: root,
-    });
-    const moved = path.join(root, "moved");
-    fs.renameSync(output, moved);
-    fs.symlinkSync(moved, output, "junction");
-    assert.throws(() => owner.borrow(), /allocation was replaced/);
-    assert.throws(
-      () => owner.close(() => assert.fail("aliased removal")),
-      /allocation was replaced/,
-    );
-    assert.equal(
-      fs.readFileSync(path.join(moved, "compiler.tgz"), "utf8"),
-      "authored archive",
-    );
-  });
+  ledger.row(
+    "isolated archive directory alias refuses reuse and removal",
+    () => {
+      const fixture = seed();
+      const root = TestProject.tmpdir("compiler-archive-island-");
+      const output = path.join(root, ".compiler-archives");
+      fs.mkdirSync(output);
+      const owner = CompilerArchives.create({
+        ...fixture.props,
+        output,
+        allocation: root,
+      });
+      const moved = path.join(root, "moved");
+      fs.renameSync(output, moved);
+      fs.symlinkSync(moved, output, "junction");
+      assert.throws(() => owner.borrow(), /allocation was replaced/);
+      assert.throws(
+        () => owner.close(() => assert.fail("aliased removal")),
+        /allocation was replaced/,
+      );
+      assert.equal(
+        fs.readFileSync(path.join(moved, "compiler.tgz"), "utf8"),
+        "authored archive",
+      );
+    },
+  );
   ledger.row("replaced outer allocation with original archive child", () => {
     const fixture = seed();
     const container = TestProject.tmpdir("compiler-archive-outer-");

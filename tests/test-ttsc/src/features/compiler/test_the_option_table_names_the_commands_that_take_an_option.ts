@@ -15,9 +15,9 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  * because the reference of the options is generated from the table.
  *
  * 1. Require the literal options of the three commands that build nothing.
- * 2. Ask each of them about the options of the table, with an argument behind
- *    that no command takes. The refusal names the option or that argument.
- *    `prepare` refuses neither, so its options are given without their value.
+ * 2. Ask each of them about the options of the table, with an argument behind that
+ *    no command takes. The refusal names the option or that argument. `prepare`
+ *    refuses neither, so its options are given without their value.
  * 3. Ask each command that builds about each option it is named for. It refuses
  *    `--build` alone.
  * 4. Require that the compiler knows what `ttsc` and `ttsx` forward to it.

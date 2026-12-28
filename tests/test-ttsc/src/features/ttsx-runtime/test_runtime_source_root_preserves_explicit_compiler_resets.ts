@@ -8,8 +8,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies a run builds against the source root that the forwarded options leave
- * in force, because `ttsx` finds each output by its path below that root.
+ * Verifies a run builds against the source root that the forwarded options
+ * leave in force, because `ttsx` finds each output by its path below that
+ * root.
  *
  * A forwarded reset must not bring back the root of the config. Only options
  * that the compiler refuses to show keep it, until the build itself fails.

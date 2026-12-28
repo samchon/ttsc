@@ -40,7 +40,9 @@ export function test_a_forced_source_map_precedes_the_users_flags(): void {
   for (const [options, expected] of rows)
     ledger.row(JSON.stringify(options), () =>
       assert.deepEqual(
-        JSON.parse(TsgoArguments.createNativeBuildTsgoArgs(execution, options)!),
+        JSON.parse(
+          TsgoArguments.createNativeBuildTsgoArgs(execution, options)!,
+        ),
         expected,
       ),
     );

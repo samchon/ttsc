@@ -10,8 +10,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  *
  * 1. Write the config for a checked and an unchecked run. Only the unchecked one
  *    emits over an error.
- * 2. Write it twice and change the first. The second stays as it was, and so
- *    does the request.
+ * 2. Write it twice and change the first. The second stays as it was, and so does
+ *    the request.
  * 3. On POSIX, keep a backslash as a part of a name.
  *
  * @evidence contracts/testing.md#behavioral-verification The production function writes the whole config object.

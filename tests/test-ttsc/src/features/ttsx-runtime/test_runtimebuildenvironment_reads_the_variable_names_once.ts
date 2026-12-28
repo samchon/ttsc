@@ -12,8 +12,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * again each time.
  *
  * 1. Project an environment that holds variables of all three readers.
- * 2. Require one listing of the names on each system, and the rows of each
- *    reader, so the projection did look for them.
+ * 2. Require one listing of the names on each system, and the rows of each reader,
+ *    so the projection did look for them.
  *
  * @evidence contracts/testing.md#behavioral-verification The production projection runs over an object that counts each listing of its names.
  * @evidence contracts/testing.md#independent-expectations One listing is enough to find every variable. The expected names are those of the authored environment.

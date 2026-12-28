@@ -131,9 +131,9 @@ export interface ITtscLintTypeScriptRules {
   "typescript/consistent-type-assertions"?: TtscLintRuleSetting;
 
   /**
-   * Require the type arguments of a new object at the constructor, as in
-   * `const a = new Map<K, V>()`, and not in the annotation alone, as in
-   * `const a: Map<K, V> = new Map()`.
+   * Require the type arguments of a new object at the constructor, as in `const
+   * a = new Map<K, V>()`, and not in the annotation alone, as in `const a:
+   * Map<K, V> = new Map()`.
    *
    * The rule reads variables, properties, and the parameters of functions other
    * than arrow functions. Arguments on both sides pass, and so does an
