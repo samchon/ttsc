@@ -35,6 +35,7 @@ import { PlaygroundConsole } from "./internal/PlaygroundConsole";
 import { PlaygroundExecutionLifecycle } from "./internal/PlaygroundExecutionLifecycle";
 import { PlaygroundSource } from "./internal/PlaygroundSource";
 import { copyToClipboard } from "./internal/copyToClipboard";
+import { describeBootError } from "./internal/describeBootError";
 import { describeBundleFailure } from "./internal/describeBundleFailure";
 import { fillTransformOptions } from "./internal/fillTransformOptions";
 import { recoverTerminalCompilerWorker } from "./internal/recoverTerminalCompilerWorker";
@@ -698,7 +699,7 @@ export function PlaygroundShell({
         column: 1,
         length: 1,
         severity: "error",
-        message: describeError(result.value),
+        message: describeError(result.value, "ttsc: unexpected error"),
         code: "TTSC_RUNTIME",
       });
     }
@@ -740,7 +741,7 @@ export function PlaygroundShell({
         <span className="text-red-400 text-3xl">⚠</span>
         <h1 className="text-lg font-mono">Playground failed to boot.</h1>
         <pre className="max-w-xl whitespace-pre-wrap break-words font-mono text-[12px] text-slate-500">
-          {describeError(bootError)}
+          {describeBootError(bootError)}
         </pre>
         <button
           onClick={() => {

@@ -362,7 +362,7 @@ export const test_playground_compile_reports_findings_on_the_authored_source =
     );
     assert.equal(
       describeBundleFailure({ type: "error", target: "javascript", value: {} }),
-      "{}",
+      "Bundle failed",
       "an error without a message must not look like a run",
     );
   };
