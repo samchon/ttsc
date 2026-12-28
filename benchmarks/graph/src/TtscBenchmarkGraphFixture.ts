@@ -84,12 +84,14 @@ export namespace TtscBenchmarkGraphFixture {
   export function install(fixture: ICheckout): void {
     const { directory, name, step } = fixture;
     const plan = installPlan(directory);
-    if (plan !== null)
-      step.run(plan.command, plan.args, {
-        label: `install graph fixture ${name} (${plan.label})`,
-        logBase: logBase(fixture, "install"),
-        cwd: directory,
-      });
+    if (plan === null) return;
+    const { args, command, label, ...verbatim } = plan;
+    step.run(command, args, {
+      ...verbatim,
+      label: `install graph fixture ${name} (${label})`,
+      logBase: logBase(fixture, "install"),
+      cwd: directory,
+    });
   }
 
   /**
@@ -106,7 +108,7 @@ export namespace TtscBenchmarkGraphFixture {
     for (const [file, manager, args] of INSTALLS)
       if (fs.existsSync(path.join(directory, file))) {
         // On Windows yarn is started through corepack, not from PATH.
-        const [command, full] =
+        const start: TtscBenchmarkGraphToolCommand.IStart =
           manager === "yarn" && host.platform === "win32"
             ? TtscBenchmarkGraphToolCommand.of(
                 "corepack",
@@ -114,7 +116,7 @@ export namespace TtscBenchmarkGraphFixture {
                 host,
               )
             : TtscBenchmarkGraphToolCommand.of(manager, args, host);
-        return { label: manager, command, args: full };
+        return { label: manager, ...start };
       }
     return null;
   }

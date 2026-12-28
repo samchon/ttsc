@@ -63,12 +63,29 @@ export function test_benchmark_fixtures_are_prepared_by_one_rule(): void {
     logBase: path.join(root, `setup-vue-${log}`),
     ...(cwd === undefined ? {} : { cwd }),
   });
-  const manager =
-    process.platform === "win32" ? "cmd.exe /d /s /c pnpm" : "pnpm";
-  const installed = (directory: string) => [
-    [manager, ...install].join(" "),
-    options("install graph fixture vue (pnpm)", "install", directory),
-  ];
+  // Windows takes the program and its arguments as one quoted text (#4029).
+  const windows = (command: readonly string[]) => ({
+    command: "cmd.exe",
+    args: [
+      "/d",
+      "/v:off",
+      "/s",
+      "/c",
+      `"${[command[0], ...command.slice(1).map((argument) => `^"${argument}^"`)].join(" ")}"`,
+    ],
+    windowsVerbatimArguments: true,
+  });
+  const installed = (directory: string) => {
+    const step = options(
+      "install graph fixture vue (pnpm)",
+      "install",
+      directory,
+    );
+    if (process.platform !== "win32")
+      return [["pnpm", ...install].join(" "), step];
+    const { command, args, ...verbatim } = windows(["pnpm", ...install]);
+    return [[command, ...args].join(" "), { ...verbatim, ...step }];
+  };
   const refreshed = (directory: string, spared: string = "") => [
     "reusing fixture vue",
     [
@@ -143,14 +160,7 @@ export function test_benchmark_fixtures_are_prepared_by_one_rule(): void {
       });
       assert.deepEqual(plan("win32"), {
         label,
-        command: "cmd.exe",
-        args: [
-          "/d",
-          "/s",
-          "/c",
-          ...(label === "yarn" ? ["corepack"] : []),
-          ...command,
-        ],
+        ...windows([...(label === "yarn" ? ["corepack"] : []), ...command]),
       });
     });
   failures.row("the install of a folder without a manifest", () =>

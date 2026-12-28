@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
-import { ProcessTree } from "ttsc/internal/process";
+import { ProcessTree, WindowsCommandLine } from "ttsc/internal/process";
 import typia from "typia";
 
 import { EvidenceBenchmarkInspection } from "./EvidenceBenchmarkInspection";
@@ -1771,13 +1771,8 @@ export namespace EvidenceBenchmarkRunner {
       throw new Error("Windows command processor was not found.");
     return {
       command,
-      composeArguments: (arguments_) => {
-        const shellCommand: string = [
-          escapeWindowsCommand(executable),
-          ...arguments_.map(escapeWindowsArgument),
-        ].join(" ");
-        return ["/d", "/s", "/c", `"${shellCommand}"`];
-      },
+      composeArguments: (arguments_) =>
+        WindowsCommandLine.shell(executable, arguments_),
       windowsVerbatimArguments: true,
     };
   }
@@ -1818,18 +1813,6 @@ export namespace EvidenceBenchmarkRunner {
       const extension: string = path.extname(candidate).toLowerCase();
       return extension === ".exe" || extension === ".cmd";
     });
-  }
-
-  function escapeWindowsCommand(value: string): string {
-    return value.replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
-  }
-
-  function escapeWindowsArgument(value: string): string {
-    let output: string = value
-      .replace(/(?=(\\+?)?)\1"/g, '$1$1\\"')
-      .replace(/(?=(\\+?)?)\1$/g, "$1$1");
-    output = `"${output}"`;
-    return escapeWindowsCommand(output);
   }
 
   function tokenUsage(

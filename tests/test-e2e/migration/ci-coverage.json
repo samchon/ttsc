@@ -69,6 +69,9 @@
           "id": "packaging.windows-editor-server-shim"
         },
         {
+          "id": "packaging.windows-command-line"
+        },
+        {
           "id": "compiler.native-claim-recovery",
           "lane": "companion"
         },

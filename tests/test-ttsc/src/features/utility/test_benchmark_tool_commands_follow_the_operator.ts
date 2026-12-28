@@ -12,12 +12,13 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  *
  * 1. Name each program by nothing, by a variable, and by an option beside it.
  * 2. Make the command lines of the build and of the server, for Windows too.
- * 3. Name each program by a relative path.
+ * 3. Name each program by a relative path, and one in a folder with a space
+ *    (#4029).
  * 4. Write the whole argument list of the Serena server.
  *
  * @evidence contracts/testing.md#behavioral-verification Every program of the graph benchmark takes these command lines from these functions.
  * @evidence contracts/testing.md#independent-expectations The benchmark's manual documents the options, the variables, their order and the default programs.
- * @evidence contracts/testing.md#distinguishing-cases An option and a variable name different programs at once, so a reader of one alone fails. The build and the server of Serena start from one source. A name without a slash must stay for PATH.
+ * @evidence contracts/testing.md#distinguishing-cases An option and a variable name different programs at once, so a reader of one alone fails. The build and the server of Serena start from one source. A name without a slash must stay for PATH. An agent quotes the arguments of a server itself, so those of `codegraph` stay apart.
  * @evidence contracts/testing.md#execution-ownership The case passes its own variables and platform, and starts nothing.
  */
 export function test_benchmark_tool_commands_follow_the_operator(): void {
@@ -57,31 +58,51 @@ export function test_benchmark_tool_commands_follow_the_operator(): void {
       ["uvx", git],
     ],
   ] as const)
-    for (const [platform, shell] of [
-      ["linux", []],
-      ["win32", ["cmd.exe", "/d", "/s", "/c"]],
-    ] as const)
+    for (const platform of ["linux", "win32"] as const)
       failures.row(`${name} on ${platform}`, () => {
         const host = { env, platform };
+        const start = (program: string, args: string[]) =>
+          platform === "linux"
+            ? { command: program, args }
+            : {
+                command: "cmd.exe",
+                args: [
+                  "/d",
+                  "/v:off",
+                  "/s",
+                  "/c",
+                  `"${[program, ...args.map((arg) => `^"${arg.replace(" ", "^ ")}^"`)].join(" ")}"`,
+                ],
+                windowsVerbatimArguments: true,
+              };
         assert.deepEqual(
           [
             command.codegraph(["init", "/a b"], host),
             command.codebaseMemory(options, ["cli"], host),
             command.serena(options, ["project", "index"], host),
-            command.serenaServer(options, "codex", "/a b", host),
-          ].map(([program, args]) => [program, ...args]),
+          ],
           [
-            [...shell, "codegraph", "init", "/a b"],
-            [...shell, memory, "cli"],
-            [
-              ...shell,
-              serena[0],
+            start("codegraph", ["init", "/a b"]),
+            start(memory, ["cli"]),
+            start(serena[0], [
               "--from",
               serena[1],
               "serena",
               "project",
               "index",
-            ],
+            ]),
+          ],
+        );
+        const server = ["codegraph", "serve", "--mcp", "--path", "/a b"];
+        assert.deepEqual(
+          [
+            command.codegraphServer("/a b", host),
+            command.serenaServer(options, "codex", "/a b", host),
+          ].map(([program, args]) => [program, ...args]),
+          [
+            platform === "linux"
+              ? server
+              : ["cmd.exe", "/d", "/v:off", "/s", "/c", ...server],
             [
               serena[0],
               "--from",
@@ -102,6 +123,25 @@ export function test_benchmark_tool_commands_follow_the_operator(): void {
           ],
         );
       });
+  failures.row("a program in a folder with a space on win32", () =>
+    assert.deepEqual(
+      command.of("C:\\Program Files\\uvx.cmd", ["--version"], {
+        env: {},
+        platform: "win32",
+      }),
+      {
+        command: "cmd.exe",
+        args: [
+          "/d",
+          "/v:off",
+          "/s",
+          "/c",
+          '"C:\\Program^ Files\\uvx.cmd ^"--version^""',
+        ],
+        windowsVerbatimArguments: true,
+      },
+    ),
+  );
   failures.row("a program in a folder", () => {
     const host = { env: {}, platform: "linux" } as const;
     const options = {
@@ -110,10 +150,10 @@ export function test_benchmark_tool_commands_follow_the_operator(): void {
     };
     assert.deepEqual(
       [
-        command.codebaseMemory(options, [], host),
-        command.serena(options, [], host),
-        command.serenaServer(options, "codex", "/a b", host),
-      ].map(([program]) => program),
+        command.codebaseMemory(options, [], host).command,
+        command.serena(options, [], host).command,
+        command.serenaServer(options, "codex", "/a b", host)[0],
+      ],
       [
         path.resolve("bin", "cbm"),
         path.resolve("bin", "uvx"),

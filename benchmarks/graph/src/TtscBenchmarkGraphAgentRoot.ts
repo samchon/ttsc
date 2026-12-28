@@ -213,8 +213,14 @@ export namespace TtscBenchmarkGraphAgentRoot {
     runs: (pid) => probeLocalProcess(pid).result !== "absent",
     start: (command, args, options) => {
       // A shell would split an argument that holds a space (#4026).
-      const [program, line] = TtscBenchmarkGraphToolCommand.of(command, args);
-      return StartedChild.start(() => ProcessTree.spawn(program, line, options));
+      const {
+        command: program,
+        args: line,
+        ...verbatim
+      } = TtscBenchmarkGraphToolCommand.of(command, args);
+      return StartedChild.start(() =>
+        ProcessTree.spawn(program, line, { ...options, ...verbatim }),
+      );
     },
     end: (agent) => ProcessTree.end(agent),
   };

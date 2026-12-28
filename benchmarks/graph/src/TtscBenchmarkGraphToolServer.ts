@@ -49,8 +49,8 @@ export namespace TtscBenchmarkGraphToolServer {
     const { directory, options } = props;
     switch (props.tool) {
       case "codegraph": {
-        const [command, args] = TtscBenchmarkGraphToolCommand.codegraph(
-          ["serve", "--mcp", "--path", directory],
+        const [command, args] = TtscBenchmarkGraphToolCommand.codegraphServer(
+          directory,
           host,
         );
         return { command, args, env: { CODEGRAPH_NO_DAEMON: "1" } };

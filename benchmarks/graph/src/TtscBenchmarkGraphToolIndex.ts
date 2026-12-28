@@ -141,20 +141,21 @@ export namespace TtscBenchmarkGraphToolIndex {
       path.join(request.outDirectory, `${name}-${project}`);
     ignore(request);
     remove(request);
-    if (request.tool === "codegraph")
-      return step.time(
-        ...TtscBenchmarkGraphToolCommand.codegraph(["init", directory], host),
-        {
-          label: `codegraph index ${project}`,
-          logBase: log("codegraph-index"),
-        },
-      );
+    if (request.tool === "codegraph") {
+      const { command, args, ...verbatim } =
+        TtscBenchmarkGraphToolCommand.codegraph(["init", directory], host);
+      return step.time(command, args, {
+        ...verbatim,
+        label: `codegraph index ${project}`,
+        logBase: log("codegraph-index"),
+      });
+    }
     if (request.tool === "codebase-memory") {
       const cache: string = cacheDirectory(request);
       const mode: string | undefined = host.env.TTSC_BENCH_CBM_MODE;
       fs.mkdirSync(cache, { recursive: true });
-      return step.time(
-        ...TtscBenchmarkGraphToolCommand.codebaseMemory(
+      const { command, args, ...verbatim } =
+        TtscBenchmarkGraphToolCommand.codebaseMemory(
           options,
           [
             "cli",
@@ -165,29 +166,32 @@ export namespace TtscBenchmarkGraphToolIndex {
             JSON.stringify({ repo_path: directory, ...(mode ? { mode } : {}) }),
           ],
           host,
-        ),
-        {
-          label: `codebase-memory index ${project}`,
-          logBase: log("codebase-memory-index"),
-          env: {
-            CBM_CACHE_DIR: cache,
-            CBM_LOG_LEVEL: host.env.CBM_LOG_LEVEL ?? "warn",
-          },
+        );
+      return step.time(command, args, {
+        ...verbatim,
+        label: `codebase-memory index ${project}`,
+        logBase: log("codebase-memory-index"),
+        env: {
+          CBM_CACHE_DIR: cache,
+          CBM_LOG_LEVEL: host.env.CBM_LOG_LEVEL ?? "warn",
         },
-      );
+      });
     }
     const serena = (args: string[]) =>
       TtscBenchmarkGraphToolCommand.serena(options, args, host);
+    const create = serena(["project", "create", directory]);
+    const index = serena(["project", "index"]);
     const interview = {
       cwd: directory,
       input: TtscBenchmarkGraphToolCommand.SERENA_ANSWERS,
+      windowsVerbatimArguments: index.windowsVerbatimArguments,
     };
-    step.run(...serena(["project", "create", directory]), {
+    step.run(create.command, create.args, {
       ...interview,
       label: `serena project create ${project}`,
       logBase: log("serena-create"),
     });
-    return step.time(...serena(["project", "index"]), {
+    return step.time(index.command, index.args, {
       ...interview,
       label: `serena project index ${project}`,
       logBase: log("serena-index"),

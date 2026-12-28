@@ -1,11 +1,24 @@
 import path from "node:path";
+import { WindowsCommandLine } from "ttsc/internal/process";
 
 import { TtscBenchmarkGraphSerenaArgument } from "./TtscBenchmarkGraphSerenaArgument.ts";
 
 /** Command lines of the programs that the graph benchmark starts by name. */
 export namespace TtscBenchmarkGraphToolCommand {
-  /** A program and its arguments, as `spawn` takes them. */
+  /** A program and its arguments, as the agents take the one of a server. */
   export type Command = [command: string, args: string[]];
+
+  /** A program, its arguments and the option of `spawn` that they need. */
+  export interface IStart {
+    /** Name or absolute path of the program. */
+    command: string;
+
+    /** Arguments of the program. */
+    args: string[];
+
+    /** Whether Node must not quote the arguments again; absent for no. */
+    windowsVerbatimArguments?: true;
+  }
 
   /** Named options of a benchmark command. */
   export type Options = Readonly<Record<string, string | undefined>>;
@@ -23,35 +36,57 @@ export namespace TtscBenchmarkGraphToolCommand {
   export const SERENA_ANSWERS = "n\n".repeat(80);
 
   /**
-   * Makes the command line of a program that `PATH` resolves.
+   * Makes the start of a program that the operator names or `PATH` resolves.
    *
    * On Windows such a program can be a `.cmd` file, which only the command
-   * processor starts.
+   * processor starts. Its path can hold a space (#4029).
    */
   export function of(
     command: string,
     args: readonly string[],
     host: Host = process,
-  ): Command {
+  ): IStart {
     return host.platform === "win32"
-      ? ["cmd.exe", ["/d", "/s", "/c", command, ...args]]
-      : [command, [...args]];
+      ? {
+          command: "cmd.exe",
+          args: WindowsCommandLine.shell(command, args),
+          windowsVerbatimArguments: true,
+        }
+      : { command, args: [...args] };
   }
 
-  /** Makes a command line of `codegraph`. */
+  /** Makes a start of `codegraph`. */
   export function codegraph(
     args: readonly string[],
     host: Host = process,
-  ): Command {
+  ): IStart {
     return of("codegraph", args, host);
   }
 
-  /** Makes a command line of `codebase-memory-mcp`. */
+  /**
+   * Makes the command line of the MCP server of `codegraph`.
+   *
+   * An agent starts the server and quotes each argument itself. The line begins
+   * with a name that needs no quotes, so `cmd.exe` removes none.
+   *
+   * @param directory Absolute path of the measured checkout.
+   */
+  export function codegraphServer(
+    directory: string,
+    host: Host = process,
+  ): Command {
+    const args: string[] = ["serve", "--mcp", "--path", directory];
+    return host.platform === "win32"
+      ? ["cmd.exe", [...WindowsCommandLine.SWITCHES, "codegraph", ...args]]
+      : ["codegraph", args];
+  }
+
+  /** Makes a start of `codebase-memory-mcp`. */
   export function codebaseMemory(
     options: Options,
     args: readonly string[],
     host: Host = process,
-  ): Command {
+  ): IStart {
     return of(codebaseMemoryBinary(options, host), args, host);
   }
 
@@ -68,12 +103,12 @@ export namespace TtscBenchmarkGraphToolCommand {
     );
   }
 
-  /** Makes a command line of Serena, which `uvx` starts from its git source. */
+  /** Makes a start of Serena, which `uvx` runs from its git source. */
   export function serena(
     options: Options,
     args: readonly string[],
     host: Host = process,
-  ): Command {
+  ): IStart {
     return of(
       serenaLauncher(options, host),
       ["--from", serenaSource(options, host), "serena", ...args],

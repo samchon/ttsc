@@ -29,6 +29,7 @@ export class TtscBenchmarkGraphStep {
       env = {},
       input,
       discardStdout = false,
+      windowsVerbatimArguments = false,
     }: TtscBenchmarkGraphStep.IOptions,
   ): void {
     this.say(label);
@@ -40,6 +41,7 @@ export class TtscBenchmarkGraphStep {
       ...(input === undefined ? {} : { input }),
       env: { ...process.env, ...env },
       windowsHide: true,
+      windowsVerbatimArguments,
       maxBuffer: 512 * 1024 * 1024,
       timeout: Number(process.env.TTSC_GRAPH_BENCH_TIMEOUT_MS ?? 1_800_000),
       ...(discardStdout ? { stdio: ["ignore", "ignore", "pipe"] } : {}),
@@ -88,5 +90,8 @@ export namespace TtscBenchmarkGraphStep {
 
     /** Whether to drop the standard output, and to give no input. */
     discardStdout?: boolean;
+
+    /** Whether the arguments are quoted for Windows already; no by default. */
+    windowsVerbatimArguments?: boolean;
   }
 }

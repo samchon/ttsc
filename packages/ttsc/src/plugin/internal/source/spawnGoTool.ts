@@ -9,11 +9,11 @@ import util from "node:util";
 
 import { captureProcessOutput } from "../../../compiler/internal/captureProcessOutput";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { WindowsCommandLine } from "../../../system/process/WindowsCommandLine";
 import { runSynchronously } from "../../../system/process/runSynchronously";
 import { GO_TOOL_SCRATCH_VARIABLES } from "./GO_TOOL_SCRATCH_VARIABLES";
 import { GoToolResolution } from "./GoToolResolution";
 import { GoToolRuns } from "./GoToolRuns";
-import { windowsGoCommandArgs } from "./windowsGoCommandArgs";
 
 /**
  * Run a Go tool command synchronously and return its complete output.
@@ -161,7 +161,7 @@ function selectGoCommand(
   if (resolved.location === null) return undefined;
   const shim = createWindowsGoCommandShim([resolved.location, ...args]);
   return {
-    args: windowsGoCommandArgs(shim.payload),
+    args: [...WindowsCommandLine.SWITCHES, shim.payload],
     command:
       GoToolResolution.readWindowsEnvironmentValue(env, "COMSPEC") ??
       GoToolResolution.readWindowsEnvironmentValue(process.env, "COMSPEC") ??
@@ -218,7 +218,7 @@ function createWindowsGoCommandShim(args: readonly string[]): {
     .toString("hex")
     .toUpperCase()}_ARG_`;
   const environment = Object.fromEntries(
-    args.map((arg, index) => [prefix + index, quoteWindowsCommandArg(arg)]),
+    args.map((arg, index) => [prefix + index, WindowsCommandLine.quote(arg)]),
   );
   return {
     environment,
@@ -226,11 +226,4 @@ function createWindowsGoCommandShim(args: readonly string[]): {
     // expanded value is not scanned as a second environment reference.
     payload: `"${args.map((_, index) => `%${prefix}${index}%`).join(" ")}"`,
   };
-}
-
-/** Quote one argv value for the Windows command-line parser used by cmd. */
-function quoteWindowsCommandArg(arg: string): string {
-  return `"${String(arg)
-    .replace(/(\\*)"/g, '$1$1\\"')
-    .replace(/(\\*)$/, "$1$1")}"`;
 }
