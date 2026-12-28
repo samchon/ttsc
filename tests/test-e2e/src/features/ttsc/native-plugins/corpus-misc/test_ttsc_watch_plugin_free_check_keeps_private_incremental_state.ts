@@ -347,15 +347,18 @@ async function emitUnderName(
     assert.match(
       await save("export const value: number = 2;\n", 2),
       /exports\.value = 2;/,
+      session.transcript(),
     );
     assert.match(
       await save("export const value: number = 'text';\n", 3),
       /exports\.value = 2;/,
+      session.transcript(),
     );
     assert.match(session.transcript(), /TS2322/);
     assert.match(
       await save("export const value: number = 3;\n", 4),
       /exports\.value = 3;/,
+      session.transcript(),
     );
     assert.equal(fs.statSync(untouched).mtimeMs, kept, session.transcript());
     // No system writes a file over a folder. The build that follows owes the

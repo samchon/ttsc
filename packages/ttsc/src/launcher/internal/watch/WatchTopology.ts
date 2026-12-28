@@ -21,6 +21,7 @@ import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
 import { resolveProjectInputPath } from "../../../internal/pathIdentity/resolveProjectInputPath";
+import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { pluginInputAliasEntries } from "../../../plugin/internal/load/pluginInputAliasEntries";
 import { PluginBuildEnvironmentWitness } from "../../../plugin/internal/source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
@@ -323,11 +324,13 @@ export class WatchTopology {
   private looksTimer: { cancel: () => void; startedAt: number } | undefined;
 
   /**
-   * The times of entries by this clock. Whatever is compared with the start of a
-   * read comes from here, since the clock of a network drive can be behind.
+   * The times of entries by this clock. Whatever is compared with the start of
+   * a read comes from here, since the clock of a network drive can be behind.
    */
   private readonly entryTimes = new LocalEntryTimes(
     (directory) => this.backend.network?.(directory) === true,
+    undefined,
+    () => this.readServerClock(),
   );
 
   /** Plugin inputs on a network drive that an event named just now, by key. */
@@ -4097,20 +4100,16 @@ export class WatchTopology {
 
   /**
    * The directories ttsc owns in this project's build cache, in each spelling
-   * an event can name them by: the cache root and a ttsc-dedicated Go build
-   * cache. They are resolved for the root the build reports
+   * an event can name them by: the cache root, a ttsc-dedicated Go build cache
+   * and the private directory of the nearest installation, which can lie
+   * outside the cache root. They are resolved for the root the build reports
    * (`setProjectInputs`), or the configured one before that. A link can move
    * even when the project root stays the same.
    *
    * @param lookUp Whether to include the current physical targets.
    */
   private ownWriteDirectories(lookUp: boolean = true): readonly string[] {
-    const root =
-      this.projectInputs.root ||
-      this.options.projectRoot ||
-      (this.options.tsconfig === undefined
-        ? this.options.cwd
-        : path.dirname(path.resolve(this.options.cwd, this.options.tsconfig)));
+    const root = this.projectDirectory();
     let owned = this.ownWrites;
     if (owned?.root !== root) {
       let paths: ReturnType<typeof resolveSourceBuildCachePaths>;
@@ -4126,6 +4125,8 @@ export class WatchTopology {
       const lexical = [path.resolve(paths.root)];
       if (paths.goBuildRootSource !== "GOCACHE")
         lexical.push(path.resolve(paths.goBuildRoot));
+      const temporary = systemTempOutsideProject.presentInstallationTemp(root);
+      if (temporary !== undefined) lexical.push(temporary);
       owned = { lexical: [...new Set(lexical)], root };
       this.ownWrites = owned;
     }
@@ -4141,6 +4142,30 @@ export class WatchTopology {
       }
     }
     return all ?? owned.lexical;
+  }
+
+  /** The root the build reports, or the configured one before that. */
+  private projectDirectory(): string {
+    return (
+      this.projectInputs.root ||
+      this.options.projectRoot ||
+      (this.options.tsconfig === undefined
+        ? this.options.cwd
+        : path.dirname(path.resolve(this.options.cwd, this.options.tsconfig)))
+    );
+  }
+
+  /**
+   * Ask the server that holds the project for its time. The file written for it
+   * can have created the directory it lies in, so the directories of ttsc's own
+   * writes are resolved again.
+   */
+  private readServerClock(): ReadonlyMap<bigint, bigint> {
+    const times =
+      this.backend.clock?.(this.projectDirectory()) ??
+      new Map<bigint, bigint>();
+    if (times.size !== 0) this.ownWrites = undefined;
+    return times;
   }
 
   private decideNotifications(): void {
@@ -7755,9 +7780,16 @@ type WatchBackend = {
    * earlier although another machine wrote there. No directory by default.
    */
   network?: (directory: string) => boolean;
+
+  /**
+   * What the server that holds a project says the time is, in nanoseconds by
+   * device (`LocalEntryTimes.readClock`). Without it no server is asked.
+   */
+  clock?: (project: string) => ReadonlyMap<bigint, bigint>;
 };
 
 const NATIVE_BACKEND: WatchBackend = {
+  clock: LocalEntryTimes.readClock,
   platform: process.platform,
   streams: () => FseventsStreams.shared() !== undefined,
   // On other systems a watch hears only what this machine wrote. A folder out

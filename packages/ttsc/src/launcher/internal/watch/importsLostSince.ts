@@ -22,9 +22,10 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @param lines The English `--traceResolution` output, trimmed.
  * @param report What the build could not resolve (`unresolvedImportsOf`).
  * @param startedAt When that build began.
- * @param times Gives the time of a directory by the clock of this computer. One
- *   made for this call takes a directory of a network drive that changed within
- *   a day for changed, which costs at most the one question more.
+ * @param times Gives the time of a directory by the clock of this computer. The
+ *   default asks no server for its clock. It takes a directory of a network
+ *   drive that changed within a day for changed, which costs at most the one
+ *   question more.
  * @returns The missing files and directories, in the compiler's order. A
  *   missing `node_modules` is none, since the compiler looks for one
  *   everywhere.

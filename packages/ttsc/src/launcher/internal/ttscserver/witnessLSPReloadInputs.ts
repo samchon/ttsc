@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isNetworkFolder } from "../../../internal/pathIdentity/keepDrive";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { LocalEntryTimes } from "../watch/LocalEntryTimes";
 import { WatchFileSnapshot } from "../watch/WatchFileSnapshot";
@@ -19,9 +18,9 @@ import { changedBeforeRead } from "../watch/planCompilerDirectoryWatchEvent";
  * entries come and go in a home or temporary folder, and their identity was
  * recorded before the load.
  *
- * Every doubt answers no, which costs the caller a confirming load. The clock of
- * a network drive is one: what changed there within a day is not proven to have
- * stood (`LocalEntryTimes`).
+ * Every doubt answers no, which costs the caller a confirming load. A network
+ * drive whose server does not tell its clock is one: what changed there within
+ * a day is not proven to have stood (`LocalEntryTimes`).
  *
  * @param project The project directory, known before the load.
  * @returns A predicate over the exact files and the directories of a selection.
@@ -43,9 +42,9 @@ export function witnessLSPReloadInputs(project: string): (inputs: {
   files: Iterable<string>;
 }) => boolean {
   const since = Date.now();
-  const times = new LocalEntryTimes(isNetworkFolder);
-  const known = new Map<string, string>();
   const start = path.resolve(project);
+  const times = LocalEntryTimes.ofProject(start);
+  const known = new Map<string, string>();
   for (const spelling of [start, realPath(start)])
     for (let location = spelling; ; ) {
       const stats = inspect(location);
