@@ -14,12 +14,12 @@ Each rule name links to the detailed section below.
 
 Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
-- [`tanstack-query/exhaustive-deps`](#rule-tanstack-query-exhaustive-deps): Require TanStack Query `queryKey` arrays to include every variable read by the `queryFn` body.
-- [`tanstack-query/infinite-query-property-order`](#rule-tanstack-query-infinite-query-property-order): Require `queryFn`, `getPreviousPageParam`, and `getNextPageParam` inside `useInfiniteQuery`.
+- [`tanstack-query/exhaustive-deps`](#rule-tanstack-query-exhaustive-deps): Require the `queryKey` to include every value that the `queryFn` reads from around it.
+- [`tanstack-query/infinite-query-property-order`](#rule-tanstack-query-infinite-query-property-order): Require `queryFn` before `getPreviousPageParam` and `getNextPageParam` in infinite query options.
 - [`tanstack-query/mutation-property-order`](#rule-tanstack-query-mutation-property-order): Require `useMutation` callbacks to declare `onMutate` before `onError` and `onSettled`.
 - [`tanstack-query/no-rest-destructuring`](#rule-tanstack-query-no-rest-destructuring): Reject `...rest` destructuring on TanStack Query hook results.
 - [`tanstack-query/no-unstable-deps`](#rule-tanstack-query-no-unstable-deps): Reject passing entire TanStack Query hook results into React dependency arrays.
-- [`tanstack-query/no-void-query-fn`](#rule-tanstack-query-no-void-query-fn): Reject `queryFn` callbacks that resolve to `void`.
+- [`tanstack-query/no-void-query-fn`](#rule-tanstack-query-no-void-query-fn): Reject a `queryFn` whose return type, once awaited, is or includes `void` or `undefined`.
 - [`tanstack-query/prefer-query-options`](#rule-tanstack-query-prefer-query-options): Prefer wrapping query options in the `queryOptions()` helper over inline `{ queryKey, queryFn }` literals.
 - [`tanstack-query/stable-query-client`](#rule-tanstack-query-stable-query-client): Reject creating a `QueryClient` inside a React component or hook body.
 
@@ -64,9 +64,9 @@ export function useTodo(todoId: string) {
 
 ### `tanstack-query/infinite-query-property-order`
 
-Require `queryFn`, `getPreviousPageParam`, and `getNextPageParam` inside `useInfiniteQuery` to appear in the order TanStack Query documents.
+Require `queryFn` before `getPreviousPageParam` and `getNextPageParam` in the options of an infinite query hook or of `infiniteQueryOptions`. The two callbacks may stand in either order.
 
-Type inference flows through these callbacks in sequence, so a reordered options object widens the page-param type to `unknown`.
+Type inference flows from `queryFn` into the callbacks, so a reordered options object widens the page-param type to `unknown`.
 
 Example:
 
