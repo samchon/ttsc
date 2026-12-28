@@ -350,6 +350,11 @@ function seconds(root: string): Rows {
         { programFiles: ["new.ts"] },
         ['a refresh [true,["new.ts"],7]'],
       ],
+      [
+        "another status and another file",
+        { programFiles: ["new.ts"], status: 1 },
+        ['a refresh [true,["new.ts"],7]', "change"],
+      ],
     ] as [string, WorkspaceProjectReport, string[]][]
   ).map(([name, second, told]) => [
     `a second check with ${name}`,

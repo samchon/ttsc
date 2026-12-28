@@ -11,6 +11,8 @@ export type WorkspaceProjectLane = "one-shot" | "resident";
 
 /** What one check of a project reports. */
 export interface WorkspaceProjectReport extends Partial<TtscBuildResult> {
+  /** Whether the whole watch is ended from inside this check. */
+  closes?: boolean;
   delegates?: string[];
   /**
    * What decided its plugin descriptors, in a load that began at 5; none when it
@@ -71,6 +73,7 @@ export function openWorkspaceProjects(
       `${name} check${change === undefined ? "" : ` ${JSON.stringify(change)}`}`,
     );
     const report = reports[name]?.shift() ?? {};
+    if (report.closes === true) void watch.close();
     if (report.throws === true) throw new Error("refused");
     if (report.delegates !== undefined)
       given.checkWorkspaceProjects!(
@@ -110,6 +113,7 @@ export function openWorkspaceProjects(
         : given.onProjectInputs?.({ files: report.inputs, globs: [], root }),
   ];
   const end = ({
+    closes: _closes,
     delegates: _delegates,
     descriptors: _descriptors,
     inputs: _inputs,
@@ -192,7 +196,7 @@ export function openWorkspaceProjects(
     };
   };
 
-  const watch = new WorkspaceProjectWatch(
+  const watch: WorkspaceProjectWatch = new WorkspaceProjectWatch(
     options,
     {
       onChange: () => void log.push("change"),
