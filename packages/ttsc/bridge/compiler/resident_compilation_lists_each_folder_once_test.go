@@ -12,14 +12,16 @@ import (
 // stored names costs. It is asked at every save, so its listings have to end at
 // the project and be shared by the reported files.
 //
-//  1. Load four sources in three folders of one project.
-//  2. Report all of them, one under two spellings, to both questions of the host.
+//  1. Load four sources in three folders of one project, and a fifth in a folder
+//     of its own.
+//  2. Report the four, one under two spellings, to both questions of the host.
 //  3. Require one listing per folder up to the project where the disk ignores the
-//     letter case, and none where the case counts.
+//     letter case, none for the folder of the fifth source, and none at all where
+//     the case counts.
 //
 // @evidence contracts/testing.md#behavioral-verification The recorded disk questions are those of Membership and Compile.
-// @evidence contracts/testing.md#independent-expectations The authored paths have three folders below the project and no other.
-// @evidence contracts/testing.md#distinguishing-cases Two files share a folder and all share their parents. The case policy decides whether there is a question at all.
+// @evidence contracts/testing.md#independent-expectations The authored paths of the reported files have three folders below the project and no other.
+// @evidence contracts/testing.md#distinguishing-cases Two files share a folder and all share their parents. One folder holds a source that nobody reports. The case policy decides whether there is a question at all.
 // @evidence contracts/testing.md#execution-ownership A private memory disk records every question. No process starts.
 func TestResidentCompilationListsEachFolderOnce(t *testing.T) {
   paths := []string{"/project/src/a.ts", "/project/src/one/b.ts", "/project/src/one/c.ts", "/project/src/two/d.ts"}
@@ -30,6 +32,7 @@ func TestResidentCompilationListsEachFolderOnce(t *testing.T) {
     for _, file := range paths {
       project.disk.write(file, "export {};\n")
     }
+    project.disk.write("/project/src/unsaved/e.ts", "export {};\n")
     if first := project.host.Compile(ResidentChange{}); first.Declined || first.Status != 0 {
       t.Fatalf("initial compile: %+v", first)
     }
