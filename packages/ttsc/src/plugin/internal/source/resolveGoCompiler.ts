@@ -10,8 +10,8 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
 /**
  * The initial Go executable candidate before build-facing lookup applies the
  * module directory (`GoToolResolution.resolveGoToolForBuild`): TTSC_GO_BINARY
- * when set, the toolchain bundled with ttsc's platform package or a local
- * native build, `~/go-sdk`, and `go` on the path last.
+ * when set, the toolchain bundled with ttsc's platform package or built into
+ * its checkout, `~/go-sdk`, and `go` on the path last.
  *
  * Both the build (`buildSourcePlugin`) and the environment a consumer proves
  * the build's output against (`pluginBuildEnvironment`) resolve the compiler
@@ -22,8 +22,9 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
  * package manifest for SDK identity.
  *
  * @param env The build's effective environment.
+ * @param from The file whose package the platform package is searched for.
  * @returns The compiler, and whether it is the one ttsc bundles.
- * @evidence contracts/common.md#principled-implementation Selection follows explicit override, packaged/local SDK layout, home SDK and bare-name fallback precedence. The bundled-layout flag chooses the downstream permission policy, without certifying candidate kind, execute access or immutable ownership here.
+ * @evidence contracts/common.md#principled-implementation Selection follows explicit override, packaged or checkout SDK layout, home SDK and bare-name fallback precedence. The bundled-layout flag chooses the downstream permission policy, without certifying candidate kind, execute access or immutable ownership here.
  * @evidence contracts/common.md#clear-and-simple-design One resolver is shared by builds and environment proofs, with ordered early returns and executable resolution left to its separate owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Install layouts are product-defined fallbacks and the explicit environment belongs to the caller; no process global or foreign resolver is patched.
  * @evidence contracts/common.md#meaningful-documentation Native documentation explains precedence, bundled provenance and the later module-directory toolchain boundary.
@@ -33,7 +34,10 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Current caller overrides and installation presence are resolved afresh; this selector owns no memo.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Candidate paths and require resolution are call-local and acquire no retained native handle.
  */
-export function resolveGoCompiler(env: NodeJS.ProcessEnv = process.env): {
+export function resolveGoCompiler(
+  env: NodeJS.ProcessEnv = process.env,
+  from: string = __filename,
+): {
   binary: string;
   bundled: boolean;
   packageManifest?: string;
@@ -45,7 +49,7 @@ export function resolveGoCompiler(env: NodeJS.ProcessEnv = process.env): {
 
   const executable = process.platform === "win32" ? "go.exe" : "go";
   const platformPackage = path.resolve(
-    __dirname,
+    path.dirname(from),
     "..",
     "..",
     "..",
@@ -59,8 +63,8 @@ export function resolveGoCompiler(env: NodeJS.ProcessEnv = process.env): {
   );
   try {
     const binary = resolveNativePackagePath(
-      createRequire(__filename),
-      __filename,
+      createRequire(from),
+      from,
       `@ttsc/${process.platform}-${process.arch}/bin/go/bin/${executable}`,
       "bundled Go executable",
     );
@@ -88,26 +92,12 @@ export function resolveGoCompiler(env: NodeJS.ProcessEnv = process.env): {
     return { binary: platformPackage, bundled: true };
   }
 
-  const local = path.resolve(
-    __dirname,
-    "..",
-    "..",
-    "..",
-    "..",
-    "..",
-    "native",
-    "go",
-    "bin",
-    process.platform === "win32" ? "go.exe" : "go",
-  );
-  if (fs.existsSync(local)) return { binary: local, bundled: true };
-
   const homeSdk = path.join(
     env.HOME || env.USERPROFILE || os.homedir(),
     "go-sdk",
     "go",
     "bin",
-    process.platform === "win32" ? "go.exe" : "go",
+    executable,
   );
   if (fs.existsSync(homeSdk)) return { binary: homeSdk, bundled: false };
 
