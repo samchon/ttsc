@@ -28,11 +28,13 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *    disk, and require exactly the changed input to differ in both.
  * 3. Let the project hold still, and require one compile after which nothing
  *    differs.
- * 4. Require no difference for an error of a project that held still.
+ * 4. Require no difference for an error of a project that held still. The error is
+ *    a verdict on inputs that stay, so it is told again without a compile, until
+ *    an edit.
  *
  * @evidence contracts/testing.md#behavioral-verification transformTtsc runs whole over a real project with a supplied compiler, and both channels of a host receive what it hands over.
  * @evidence contracts/testing.md#independent-expectations Each row names the input it changed after the last read. The recorded states are compared with the disk by the rule that a host uses.
- * @evidence contracts/testing.md#distinguishing-cases A read file is told from one that nobody reported, a file that left from a new one, and a dependency of a plugin from both. One file has its earlier text back, so only the compiler's own reading differs. A project that holds still differs in nothing.
+ * @evidence contracts/testing.md#distinguishing-cases A read file is told from one that nobody reported, a file that left from a new one, and a dependency of a plugin from both. One file has its earlier text back, so only the compiler's own reading differs. A project that holds still differs in nothing and keeps its error, where the others compile again.
  * @evidence contracts/testing.md#execution-ownership One in-process unit. Each row owns a temporary project, and no compiler, host or system watch starts.
  */
 export async function test_an_overtaken_error_is_handed_over_with_the_state_it_is_about(): Promise<void> {
@@ -188,6 +190,15 @@ async function assertRow(define: (project: Project) => Row): Promise<void> {
       "what a host finds changed when the error is told",
     );
     project.answer = async () => project.compiled();
+    if (row.changed.length === 0) {
+      await assert.rejects(
+        project.request("a.ts", {}, hooks),
+        /supplied error/,
+        "an error of unchanged inputs is told again",
+      );
+      assert.equal(project.asked().length, 0, "a kept error compiles nothing");
+      project.write("a.ts", "export const a = repaired;\n");
+    }
     await project.request("a.ts", {}, hooks);
     assert.equal(project.asked().length, 1, "one compile settles it");
     assert.deepEqual(changedInputs(project.root, handed.record), []);
