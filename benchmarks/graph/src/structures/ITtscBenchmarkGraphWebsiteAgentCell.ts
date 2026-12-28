@@ -23,6 +23,9 @@ export interface ITtscBenchmarkGraphWebsiteAgentCell {
 
   /** Whether the ttsc graph arm reused a resident daemon. */
   daemon?: boolean;
+
+  /** Issue that voids the token counts until the cell is measured again. */
+  recountIssue?: number;
 }
 
 /** Closed identity axes for published graph-agent cells. */

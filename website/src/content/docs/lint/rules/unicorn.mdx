@@ -146,7 +146,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 
 ### Consistency
 
-- [`unicorn/consistent-assert`](#rule-unicorn-consistent-assert): Prefer the strict equality assertions of `node:assert`.
+- [`unicorn/consistent-assert`](#rule-unicorn-consistent-assert): Prefer `assert.ok(value)` over `assert(value)`.
 - [`unicorn/consistent-date-clone`](#rule-unicorn-consistent-date-clone): Prefer passing a `Date` directly to the `Date` constructor.
 - [`unicorn/consistent-destructuring`](#rule-unicorn-consistent-destructuring): Once a property is destructured from an object, require subsequent reads to use the destructured binding.
 - [`unicorn/consistent-empty-array-spread`](#rule-unicorn-consistent-empty-array-spread): Reject a ternary spread in an array literal that spreads an array or no array.
@@ -226,7 +226,7 @@ try {
 
 ### `unicorn/consistent-assert`
 
-Prefer `assert.strictEqual` / `assert.notStrictEqual` over `assert.equal` / `assert.notEqual` of `node:assert`. The call `assert(value)` beside `assert.ok(value)` is not reported.
+Prefer `assert.ok(value)` over the bare call `assert(value)` of the function that `node:assert` and `node:assert/strict` export, whatever name the import gives it. A namespace import, a type-only import and an `assert` that the file does not import are not reported. The fix adds `.ok`.
 
 Example:
 
@@ -234,7 +234,7 @@ Example:
 import assert from "node:assert";
 
 // reports: unicorn/consistent-assert (error)
-assert.equal(1, 1);
+assert(1 + 1 === 2);
 ```
 
 <a id="rule-unicorn-consistent-date-clone"></a>

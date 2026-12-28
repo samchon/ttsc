@@ -31,6 +31,8 @@ export namespace ITtscWebsiteBenchmarkGraph {
     runs?: number;
     tool?: string;
     question?: string;
+    /** Issue that voids the token counts until the cell is measured again. */
+    recountIssue?: number;
     samples: {
       baseline: AgentSample[];
       graph: AgentSample[];
@@ -144,6 +146,8 @@ export namespace ITtscWebsiteBenchmarkGraph {
     daemon: boolean;
     runs?: number;
     question?: string;
+    /** Issue that voids the token counts of a cell in this group. */
+    recountIssue?: number;
     codegraphSetupMs?: number;
     codebaseMemorySetupMs?: number;
     serenaSetupMs?: number;
@@ -185,6 +189,7 @@ export namespace ITtscWebsiteBenchmarkGraph {
     id: string;
     label: string;
     meta?: string;
+    recountIssue?: number;
     baseline: Metrics;
     tools: ReductionTool[];
   }

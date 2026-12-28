@@ -128,12 +128,18 @@ for (const combo of combos.values()) {
   const family = combo.promptFamily;
   const harnessLabel = HARNESS_LABELS[combo.harness] ?? combo.harness;
   const modelLabel = MODEL_LABELS[combo.modelVersion] ?? combo.modelVersion;
+  // Other sites embed these files, so a chart carries its own mark.
+  const recountIssue = cells.find((cell) => cell.recountIssue)?.recountIssue;
+  const note = recountIssue
+    ? `Awaiting a new measurement: token counts are wrong (samchon/ttsc#${recountIssue})`
+    : undefined;
 
   writeSvg(
     `graph-${family}-${slug}.svg`,
     render(
       rows,
       `${cap(family)} prompt median token use, ${harnessLabel} ${modelLabel}`,
+      note,
     ),
   );
 
@@ -142,7 +148,9 @@ for (const combo of combos.values()) {
       `graph-${row.repo}-${family}-${slug}.svg`,
       renderSingle(row, {
         title: `${row.label} — median tokens (${family} prompt)`,
-        subtitle: `${harnessLabel} ${modelLabel}. Lower is better; percentage is versus the no-MCP baseline.`,
+        subtitle: note
+          ? `${harnessLabel} ${modelLabel}. ${note}`
+          : `${harnessLabel} ${modelLabel}. Lower is better; percentage is versus the no-MCP baseline.`,
       }),
     );
   }
@@ -220,7 +228,7 @@ function buildRows(input) {
 // repo name as a header, then one row per series — tool name on the left, a
 // full-width track with the coloured bar inside, and the value on the right
 // (baseline in tokens, the rest as % vs baseline). Larger type throughout.
-function render(rows, title) {
+function render(rows, title, note = "Lower is better") {
   const width = 1240;
   const margin = 36;
   const nameX = 60; // tool-name column start (crown sits just left of it)
@@ -313,7 +321,7 @@ function render(rows, title) {
  <defs><style type="text/css">text{font-family:DejaVu Sans, Arial, sans-serif}</style></defs>
  <rect width="${width}" height="${height}" style="fill:${COLORS.background}"/>
  <text x="${margin}" y="48" style="fill:${COLORS.title};font-size:27px;font-weight:700">${escapeXml(title)}</text>
- <text x="${margin}" y="78" style="fill:${COLORS.muted};font-size:15px">Lower is better</text>
+ <text x="${margin}" y="78" style="fill:${COLORS.muted};font-size:15px">${escapeXml(note)}</text>
  ${groupsSvg}
 </svg>`;
 }

@@ -81,7 +81,7 @@ The prompt is tool-neutral. No graph-specific guidance is appended to the user p
 
 Each agent runs in a home of its own that holds a copy of the operator's login. The homes lie in a temporary directory of the harness, never beside the traces. The harness removes them when it ends, fails or is interrupted, and ends the agents it still runs. A harness that was killed cannot do that. The runner then removes its directory, and so does the next harness that starts.
 
-Tokens of Claude Code count once per response. Its stream repeats the usage of a response in every content block, and names the real output count only in the final `result` event. Cells published before #3669 counted each block.
+Tokens of Claude Code count once per response. Its stream repeats the usage of a response in every content block, and names the real output count only in the final `result` event. Cells published before #3669 counted each block. They carry `recountIssue` in `graph.json`, which marks their charts until a new measurement replaces them.
 
 ## Prompt corpus
 

@@ -19,4 +19,18 @@ export namespace TtscBenchmarkGraphWebsiteCell {
       cell.daemon === true ? "daemon" : "single",
     ]);
   }
+
+  /**
+   * Puts a new measurement in place of a published cell.
+   *
+   * Metadata that the new report leaves out stays. The mark of void token
+   * counts goes, because the new counts replace the ones it speaks of.
+   */
+  export function replace<Cell extends ITtscBenchmarkGraphWebsiteAgentCell>(
+    published: Cell,
+    measured: Cell,
+  ): Cell {
+    const { recountIssue: _, ...metadata } = published;
+    return { ...metadata, ...measured };
+  }
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { TtscBenchmarkGraphWebsiteCell } from "../../../../../benchmarks/graph/src/TtscBenchmarkGraphWebsiteCell.ts";
+import type { ITtscBenchmarkGraphWebsiteAgentCell } from "../../../../../benchmarks/graph/src/structures/ITtscBenchmarkGraphWebsiteAgentCell.ts";
 
 /**
  * Verifies a new measurement removes the mark of void token counts (#3669).
@@ -17,25 +18,30 @@ import { TtscBenchmarkGraphWebsiteCell } from "../../../../../benchmarks/graph/s
  * @evidence contracts/testing.md#execution-ownership The case calls the function alone and starts no agent.
  */
 export function test_benchmark_new_measurement_clears_the_recount_mark(): void {
-  const cell = {
+  type Cell = ITtscBenchmarkGraphWebsiteAgentCell & {
+    toolSetupMs?: number;
+    samples?: string[];
+  };
+  const cell: Cell = {
     harness: "claude-code",
     tool: "codegraph",
     repo: "vue",
     model: "claude-code-opus",
-  } as const;
+  };
   const { replace } = TtscBenchmarkGraphWebsiteCell;
-  const published = {
+  const published: Cell = {
     ...cell,
     toolSetupMs: 7,
     recountIssue: 1,
     samples: ["old"],
   };
-  assert.deepEqual(
-    replace<object & typeof cell>(published, { ...cell, samples: ["new"] }),
-    { ...cell, toolSetupMs: 7, samples: ["new"] },
-  );
+  assert.deepEqual(replace(published, { ...cell, samples: ["new"] }), {
+    ...cell,
+    toolSetupMs: 7,
+    samples: ["new"],
+  });
   assert.equal(published.recountIssue, 1, "the published cell stays as it is");
 
-  const marked = { ...cell, recountIssue: 2 };
-  assert.deepEqual(replace<typeof cell>(cell, marked), marked);
+  const marked: Cell = { ...cell, recountIssue: 2 };
+  assert.deepEqual(replace(cell, marked), marked);
 }

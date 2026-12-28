@@ -538,7 +538,10 @@ export namespace TtscBenchmarkGraphSuite {
             );
             continue;
           }
-          out.agent.cells[at] = { ...existing, ...cell };
+          out.agent.cells[at] = TtscBenchmarkGraphWebsiteCell.replace(
+            existing,
+            cell,
+          );
         } else out.agent.cells.push(cell);
       }
       fs.mkdirSync(path.dirname(websiteJson), { recursive: true });

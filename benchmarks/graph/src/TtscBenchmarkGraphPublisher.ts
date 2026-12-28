@@ -566,7 +566,10 @@ export namespace TtscBenchmarkGraphPublisher {
         );
         return;
       }
-      context.out.agent.cells[at] = { ...existing, ...cell };
+      context.out.agent.cells[at] = TtscBenchmarkGraphWebsiteCell.replace(
+        existing,
+        cell,
+      );
     } else context.out.agent.cells.push(cell);
   }
 

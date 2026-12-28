@@ -26,6 +26,7 @@ function commonRowsForModel(
     rows.push({
       id: project.id,
       label: TtscWebsiteBenchmarkGraphData.repoLabel(project.repo),
+      recountIssue: model.recountIssue,
       baseline: model.baseline,
       tools: TtscWebsiteBenchmarkGraphReductionTools(model),
     });

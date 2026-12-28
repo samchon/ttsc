@@ -377,6 +377,8 @@ function buildProjectGroups(cells: AgentCell[]): ProjectGroup[] {
             serenaCell?.runs ??
             baselineCell?.runs,
           question,
+          recountIssue: modelCells.find((c) => c.recountIssue !== undefined)
+            ?.recountIssue,
           codegraphSetupMs: codegraphCell?.toolSetupMs,
           codebaseMemorySetupMs: codebaseMemoryCell?.toolSetupMs,
           serenaSetupMs: serenaCell?.toolSetupMs,
