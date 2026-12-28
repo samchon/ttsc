@@ -31,13 +31,13 @@ import { policyUsesCaseSensitiveFileNames } from "./policyUsesCaseSensitiveFileN
  *   compiler answer selects their comparison.
  * @evidence contracts/performance.md#efficient-algorithms
  *   A file that no spec matches costs one root match. Only an excluded file of
- *   a project with `files` entries costs a second one, whose patterns are
- *   compiled for the call.
+ *   a project with `files` entries costs a second one.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   The parts keep their compiled patterns by policy. The match of `files`
- *   alone builds a policy of its own and shares nothing.
+ *   The parts keep their compiled patterns by policy, and the policy of `files`
+ *   alone is built once for each project policy.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Nothing outlives the call; the parts hold their patterns weakly.
+ *   The policy of `files` alone and the patterns of the parts are held weakly,
+ *   so they end with the policy of the project.
  */
 export function containsProjectRootFile(
   file: string,
@@ -51,18 +51,25 @@ export function containsProjectRootFile(
   )
     return true;
   const specs = policy.rootFileSpecs;
-  return (
-    specs !== undefined &&
-    specs.files.length !== 0 &&
-    matchesProjectRootFile(
-      file,
-      {
-        ...policy,
-        rootFileSpecs: { ...specs, include: [] },
-        useCaseSensitiveFileNames: policyUsesCaseSensitiveFileNames(policy),
-      },
-      false,
-      platform,
-    )
-  );
+  if (specs === undefined || specs.files.length === 0) return false;
+  let listed = LISTED.get(policy);
+  if (listed === undefined) {
+    listed = {
+      ...policy,
+      rootFileSpecs: { ...specs, include: [] },
+      useCaseSensitiveFileNames: policyUsesCaseSensitiveFileNames(policy),
+    };
+    LISTED.set(policy, listed);
+  }
+  return matchesProjectRootFile(file, listed, false, platform);
 }
+
+/**
+ * The policy of each project with its `files` entries alone. The root match
+ * keeps compiled patterns by policy, so one built for each question would have
+ * them compiled each time (samchon/ttsc#3952).
+ */
+const LISTED = new WeakMap<
+  ITtscProjectMembershipPolicy,
+  ITtscProjectMembershipPolicy
+>();
