@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
 const SET = "LINT_CASE_SET";
@@ -35,15 +36,17 @@ export async function test_lint_config_evaluation_observes_the_environment(): Pr
   process.env[SET] = "one";
   process.env[OTHER] = "";
   process.env[SCRIPT] = "script";
+  const failures = new TestFailureLedger();
   try {
-    observe();
-    await evaluate();
+    observe(failures);
+    await evaluate(failures);
   } finally {
     for (const name of [SET, OTHER, SCRIPT, WRITTEN]) delete process.env[name];
   }
+  failures.throwIfFailed("a config sees another environment than Node's");
 }
 
-function observe(): void {
+function observe(failures: TestFailureLedger): void {
   type Listing = "names" | "values" | undefined;
   for (const [name, ask, reads, listed] of [
     ["a read", (env) => env[SET], [SET]],
@@ -130,55 +133,66 @@ function observe(): void {
     (env: NodeJS.ProcessEnv) => unknown,
     string[],
     Listing | undefined,
-  ][]) {
-    const environment = LintConfigCase.environment();
-    const expected = ask(process.env);
-    assert.deepEqual(ask(environment.observed), expected, name);
-    const answer = environment.finalize();
-    assert.deepEqual(answer.reads, reads, name);
-    assert.equal(answer.listing?.values, listed && listed === "values", name);
-  }
+  ][])
+    failures.row(`the environment asked for ${name}`, () => {
+      const environment = LintConfigCase.environment();
+      const expected = ask(process.env);
+      assert.deepEqual(ask(environment.observed), expected);
+      const answer = environment.finalize();
+      assert.deepEqual(answer.reads, reads);
+      assert.equal(answer.listing?.values, listed && listed === "values");
+    });
 
   // Resolving and compiling a module is no work of the config.
-  const environment = LintConfigCase.environment();
-  const { observed } = environment;
-  const quiet = environment.quietly(() => ({ ...observed }));
-  assert.equal(quiet[SET], "one");
-  assert.throws(() =>
-    environment.quietly(() => {
-      throw new Error(observed[SET]);
-    }),
-  );
-  assert.deepEqual(environment.finalize(), { listing: undefined, reads: [] });
-  void observed[SET];
-  assert.deepEqual(environment.finalize().reads, [SET]);
+  failures.row("work that is not the config's own", () => {
+    const environment = LintConfigCase.environment();
+    const { observed } = environment;
+    const quiet = environment.quietly(() => ({ ...observed }));
+    assert.equal(quiet[SET], "one");
+    assert.throws(() =>
+      environment.quietly(() => {
+        throw new Error(observed[SET]);
+      }),
+    );
+    assert.deepEqual(environment.finalize(), { listing: undefined, reads: [] });
+    void observed[SET];
+    assert.deepEqual(environment.finalize().reads, [SET]);
+  });
 
   // The packages of a workspace differ in the script that runs.
-  Object.keys(observed);
-  const unlisted = new RegExp(environment.finalize().listing!.unlisted);
-  for (const [name, left] of [
-    ["npm_package_name", true],
-    ["NPM_PACKAGE_NAME", true],
-    ["PNPM_PACKAGE_NAME", true],
-    ["INIT_CWD", true],
-    ["PWD", true],
-    ["OLDPWD", true],
-    ["SHLVL", true],
-    ["_", true],
-    ["TTSC_CACHE_DIR", true],
-    ["TEMP", true],
-    ["TMPDIR", true],
-    ["CI", false],
-    ["PATH", false],
-    ["NODE_ENV", false],
-    ["PWD_BACKUP", false],
-    ["MY_TEMP", false],
-    ["XNPM_TOKEN", false],
-  ] as const)
-    assert.equal(unlisted.test(name), left, name);
+  failures.row("the names that a listing leaves out", () => {
+    const environment = LintConfigCase.environment();
+    Object.keys(environment.observed);
+    const unlisted = new RegExp(environment.finalize().listing!.unlisted);
+    const left = {
+      npm_package_name: true,
+      NPM_PACKAGE_NAME: true,
+      PNPM_PACKAGE_NAME: true,
+      INIT_CWD: true,
+      PWD: true,
+      OLDPWD: true,
+      SHLVL: true,
+      _: true,
+      TTSC_CACHE_DIR: true,
+      TEMP: true,
+      TMPDIR: true,
+      CI: false,
+      PATH: false,
+      NODE_ENV: false,
+      PWD_BACKUP: false,
+      MY_TEMP: false,
+      XNPM_TOKEN: false,
+    };
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.keys(left).map((name) => [name, unlisted.test(name)]),
+      ),
+      left,
+    );
+  });
 }
 
-async function evaluate(): Promise<void> {
+async function evaluate(failures: TestFailureLedger): Promise<void> {
   const root = LintConfigCase.tree({
     "package.json": "{}\n",
     "lint.config.mjs": [
@@ -193,22 +207,29 @@ async function evaluate(): Promise<void> {
     "copying.cjs": "module.exports = { rules: {}, ...{ ...process.env } };\n",
   });
   const own = process.env;
-  const { environment, value } = await LintConfigCase.evaluate(
-    path.join(root, "lint.config.mjs"),
-    null,
-    { compiled: true },
-  );
-  assert.deepEqual(value, { rules: { "no-var": ["error", "one", undefined] } });
-  assert.deepEqual(environment, {
-    listing: undefined,
-    reads: [ABSENT, OTHER, SET],
+  await failures.rowAsync("a config that asks for names", async () => {
+    const { environment, value } = await LintConfigCase.evaluate(
+      path.join(root, "lint.config.mjs"),
+      null,
+      { compiled: true },
+    );
+    assert.deepEqual(value, {
+      rules: { "no-var": ["error", "one", undefined] },
+    });
+    assert.deepEqual(environment, {
+      listing: undefined,
+      reads: [ABSENT, OTHER, SET],
+    });
+    assert.equal(process.env, own, "the observation outlives the evaluation");
   });
-  const copying = await LintConfigCase.evaluate(
-    path.join(root, "copying.cjs"),
-    null,
-    { compiled: true },
-  );
-  assert.deepEqual(copying.environment?.reads, []);
-  assert.equal(copying.environment?.listing?.values, true);
-  assert.equal(process.env, own, "the observation outlives the evaluation");
+  await failures.rowAsync("a config that copies the environment", async () => {
+    const { environment } = await LintConfigCase.evaluate(
+      path.join(root, "copying.cjs"),
+      null,
+      { compiled: true },
+    );
+    assert.deepEqual(environment?.reads, []);
+    assert.equal(environment?.listing?.values, true);
+    assert.equal(process.env, own, "the observation outlives the evaluation");
+  });
 }

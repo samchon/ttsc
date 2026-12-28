@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 import { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/createTtscPlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
 /**
@@ -76,135 +77,137 @@ export async function test_lint_config_loaders_answer_through_their_private_file
     };
   };
 
-  const good = await plain("good.cjs");
-  assert.deepEqual(good.argv, [
-    "/node",
-    path.join(root, "good.cjs"),
-    path.join(root, "good.cjs.plain.json"),
-    root,
-  ]);
-  assert.equal(good.code, undefined);
-  assert.equal(good.stderr, "");
-  assert.deepEqual(Object.keys(good.result), [
-    "dependencies",
-    "environment",
-    "value",
-  ]);
-  // What a config asks belongs to
-  // test_lint_config_evaluation_observes_the_environment. This one asks nothing.
-  assert.deepEqual(good.result.environment, { reads: [] });
-  assert.deepEqual(good.result.value, {
+  const evaluated = {
     plugins: { demo: "./plugin.cjs" },
     rules: { "no-var": "error" },
+  };
+  const failures = new TestFailureLedger();
+  await failures.rowAsync("plain Node: good.cjs", async () => {
+    const good = await plain("good.cjs");
+    assert.deepEqual(good.argv, [
+      "/node",
+      path.join(root, "good.cjs"),
+      path.join(root, "good.cjs.plain.json"),
+      root,
+    ]);
+    assert.equal(good.code, undefined);
+    assert.equal(good.stderr, "");
+    assert.deepEqual(Object.keys(good.result), [
+      "dependencies",
+      "environment",
+      "value",
+    ]);
+    // What a config asks belongs to
+    // test_lint_config_evaluation_observes_the_environment. This one asks
+    // nothing.
+    assert.deepEqual(good.result.environment, { reads: [] });
+    assert.deepEqual(good.result.value, evaluated);
+    assert.deepEqual(
+      good.result.dependencies.find(
+        (dependency: LintConfigCase.Dependency) =>
+          dependency.path === path.join(root, "good.cjs"),
+      ),
+      LintConfigCase.fileRecord(path.join(root, "good.cjs")),
+    );
   });
-  assert.deepEqual(
-    good.result.dependencies.find(
-      (dependency: LintConfigCase.Dependency) =>
-        dependency.path === path.join(root, "good.cjs"),
-    ),
-    LintConfigCase.fileRecord(path.join(root, "good.cjs")),
-  );
 
   // A repair touches one of the files that were read until the failure
-  // (samchon/ttsc#3898).
-  const failed = (
-    result: { dependencies: LintConfigCase.Dependency[] },
-    reason: string,
-    files: string[],
-    name: string,
-  ): void => {
-    assert.deepEqual(
-      Object.keys(result),
-      ["__ttscLoaderError", "dependencies", "environment"],
-      name,
-    );
-    assert.equal(
-      (result as unknown as { __ttscLoaderError: string }).__ttscLoaderError,
-      reason,
-      name,
-    );
-    for (const file of files)
-      assert.deepEqual(
-        result.dependencies.find(
-          (dependency) => dependency.path === path.join(root, file),
-        ),
-        LintConfigCase.fileRecord(path.join(root, file)),
-        `${name} names ${file}`,
-      );
-  };
-  const bad = await plain("bad.cjs");
-  assert.equal(bad.code, 1);
-  failed(bad.result, "authored reason", ["bad.cjs"], "bad.cjs");
-  assert.match(
-    bad.stderr,
-    /^Error: authored reason\n[\s\S]*bad\.cjs[\s\S]*\n$/,
-  );
-
-  // A thrown value need not be an error, nor have a stack or a message.
-  for (const [name, reason] of [
-    ["text.cjs", "authored text"],
-    ["null.cjs", "null"],
-  ] as const) {
-    const thrown = await plain(name);
-    assert.equal(thrown.code, 1, name);
-    failed(thrown.result, reason, [name], name);
-    assert.equal(thrown.stderr, `${reason}\n`, name);
-  }
-
-  // The file to repair is the one that the config requires.
-  const imported = await plain("imported.cjs");
-  assert.equal(imported.code, 1);
-  failed(
-    imported.result,
-    "not ready",
-    ["imported.cjs", "helper.cjs"],
-    "imported.cjs",
-  );
+  // (samchon/ttsc#3898). A thrown value need not be an error, nor have a stack
+  // or a message.
+  for (const [name, reason, stderr, files] of [
+    [
+      "bad.cjs",
+      "authored reason",
+      /^Error: authored reason\n[\s\S]*bad\.cjs[\s\S]*\n$/,
+      ["bad.cjs"],
+    ],
+    ["text.cjs", "authored text", /^authored text\n$/, ["text.cjs"]],
+    ["null.cjs", "null", /^null\n$/, ["null.cjs"]],
+    [
+      "imported.cjs",
+      "not ready",
+      /^Error: not ready\n/,
+      ["imported.cjs", "helper.cjs"],
+    ],
+  ] as const)
+    await failures.rowAsync(`plain Node: ${name}`, async () => {
+      const failed = await plain(name);
+      assert.equal(failed.code, 1);
+      assert.deepEqual(Object.keys(failed.result), [
+        "__ttscLoaderError",
+        "dependencies",
+        "environment",
+      ]);
+      assert.equal(failed.result.__ttscLoaderError, reason);
+      assert.match(failed.stderr, stderr);
+      for (const file of files)
+        assert.deepEqual(
+          failed.result.dependencies.find(
+            (dependency: LintConfigCase.Dependency) =>
+              dependency.path === path.join(root, file),
+          ),
+          LintConfigCase.fileRecord(path.join(root, file)),
+          `the record of ${file}`,
+        );
+    });
 
   // Without a config there is nothing to record, and the reason stays.
-  const absent = await plain("absent.cjs");
-  assert.equal(absent.code, 1);
-  assert.deepEqual(Object.keys(absent.result), ["__ttscLoaderError"]);
-  assert.match(absent.result.__ttscLoaderError, /ENOENT/);
-
-  const circular = await plain("circular.cjs");
-  assert.equal(circular.code, 1);
-  assert.match(circular.result.__ttscLoaderError, /circular/i);
+  await failures.rowAsync("plain Node: absent.cjs", async () => {
+    const absent = await plain("absent.cjs");
+    assert.equal(absent.code, 1);
+    assert.deepEqual(Object.keys(absent.result), ["__ttscLoaderError"]);
+    assert.match(absent.result.__ttscLoaderError, /ENOENT/);
+  });
+  await failures.rowAsync("plain Node: circular.cjs", async () => {
+    const circular = await plain("circular.cjs");
+    assert.equal(circular.code, 1);
+    assert.match(circular.result.__ttscLoaderError, /circular/i);
+  });
 
   // The factory's loader. Its private directory is gone when the answer is
-  // read, so the captured text answers into this tree.
-  for (const name of ["good.cjs", "circular.cjs"]) {
-    const config = path.join(root, name);
-    const output = path.join(root, `${name}.typed.json`);
-    const loader = path.join(root, `${name}.loader.mts`);
-    const record = path.join(root, "record");
-    fs.mkdirSync(path.join(record, "identities"), { recursive: true });
-    evaluateConfigWithTtsx(LintConfigCase.context(config), config, [config], {
-      env: { TTSC_PLUGIN_RECORD_ROOT: record, TTSC_TTSX_BINARY: "native-ttsx" },
-      execPath: process.execPath,
-      platform: process.platform,
-      run: (_command, args) => {
-        const file = args.at(-1)!;
-        const answer = path.join(path.dirname(file), "result.json");
-        const source = fs.readFileSync(file, "utf8");
-        assert.equal(source.split(JSON.stringify(answer)).length, 2);
-        fs.writeFileSync(
-          loader,
-          source.replace(JSON.stringify(answer), () => JSON.stringify(output)),
-        );
-        fs.writeFileSync(answer, "{}");
-        return { pid: 1, signal: null, status: 0, stdout: null };
-      },
+  // read, so the captured text answers into this tree. A value that JSON cannot
+  // hold is left out.
+  for (const [name, expected] of [
+    ["good.cjs", evaluated],
+    ["circular.cjs", undefined],
+  ] as const)
+    await failures.rowAsync(`ttsx: ${name}`, async () => {
+      const config = path.join(root, name);
+      const output = path.join(root, `${name}.typed.json`);
+      const loader = path.join(root, `${name}.loader.mts`);
+      const record = path.join(root, "record");
+      fs.mkdirSync(path.join(record, "identities"), { recursive: true });
+      evaluateConfigWithTtsx(LintConfigCase.context(config), config, [config], {
+        env: {
+          TTSC_PLUGIN_RECORD_ROOT: record,
+          TTSC_TTSX_BINARY: "native-ttsx",
+        },
+        execPath: process.execPath,
+        platform: process.platform,
+        run: (_command, args) => {
+          const file = args.at(-1)!;
+          const answer = path.join(path.dirname(file), "result.json");
+          const source = fs.readFileSync(file, "utf8");
+          assert.equal(source.split(JSON.stringify(answer)).length, 2);
+          fs.writeFileSync(
+            loader,
+            source.replace(JSON.stringify(answer), () =>
+              JSON.stringify(output),
+            ),
+          );
+          fs.writeFileSync(answer, "{}");
+          return { pid: 1, signal: null, status: 0, stdout: null };
+        },
+      });
+      await (
+        (await import(pathToFileURL(loader).href)) as { default: Promise<void> }
+      ).default;
+      const { entries, environment, value } = JSON.parse(
+        fs.readFileSync(output, "utf8"),
+      );
+      assert.deepEqual(entries, [{ namespace: "demo", source: root }]);
+      assert.deepEqual(environment, { reads: [] });
+      assert.deepEqual(value, expected);
     });
-    await (
-      (await import(pathToFileURL(loader).href)) as { default: Promise<void> }
-    ).default;
-    const { entries, environment, value } = JSON.parse(
-      fs.readFileSync(output, "utf8"),
-    );
-    assert.deepEqual(entries, [{ namespace: "demo", source: root }], name);
-    assert.deepEqual(environment, { reads: [] }, name);
-    if (name === "good.cjs") assert.deepEqual(value, good.result.value);
-    else assert.equal(value, undefined, "a value JSON cannot hold is left out");
-  }
+  failures.throwIfFailed("a loader program answered otherwise");
 }

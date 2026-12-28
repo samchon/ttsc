@@ -9,6 +9,7 @@ import {
   type ConfigEnvironment,
   digestConfigEnvironment,
 } from "../../../../../packages/lint/src/internal/configEnvironment";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
 const UNLISTED = "^(?:(?:npm|NPM)_.*|PWD)$";
@@ -46,6 +47,12 @@ export function test_lint_config_cache_follows_the_variables_a_config_asked_for(
     "=C:": "C:\\x",
     PWD: "/a",
   };
+  const root = LintConfigCase.tree({
+    "tsconfig.json": "{}\n",
+    "base.ts": "export default {};\n",
+    "source/entry.txt": "",
+  });
+  const failures = new TestFailureLedger();
   for (const [name, question, env, platform, bytes] of [
     ["nothing", { reads: [] }, environment, "linux", ""],
     [
@@ -112,17 +119,13 @@ export function test_lint_config_cache_follows_the_variables_a_config_asked_for(
     NodeJS.Platform,
     string,
   ][])
-    assert.equal(
-      digestConfigEnvironment(question, env, platform),
-      LintConfigCase.sha256(bytes),
-      name,
+    failures.row(`the digest of ${name}`, () =>
+      assert.equal(
+        digestConfigEnvironment(question, env, platform),
+        LintConfigCase.sha256(bytes),
+      ),
     );
 
-  const root = LintConfigCase.tree({
-    "tsconfig.json": "{}\n",
-    "base.ts": "export default {};\n",
-    "source/entry.txt": "",
-  });
   const source = path.join(root, "source");
   const first = { npm_package_name: "first", PWD: "/first", FLAG: "" };
   const changes = {
@@ -182,37 +185,46 @@ export function test_lint_config_cache_follows_the_variables_a_config_asked_for(
         return evaluations;
       };
       const whole = asker === "config" ? 1 : 2;
-      for (const [change, env] of Object.entries(changes)) {
-        const label = `${name} in the ${asker}, ${change}`;
+      const write = (label: string): void =>
         fs.writeFileSync(
           config,
           asker === "config"
             ? `// ${label}\n`
             : JSON.stringify({ extends: "./base.ts", label }),
         );
-        assert.equal(load(first), whole, `${label}: the first load`);
-        assert.equal(
-          load(env),
-          expected.includes(change) ? whole : 0,
-          `${label}: the second load`,
-        );
+      for (const [change, env] of Object.entries(changes)) {
+        const label = `${name} in the ${asker}, ${change}`;
+        failures.row(label, () => {
+          write(label);
+          assert.equal(load(first), whole, "the first load");
+          assert.equal(
+            load(env),
+            expected.includes(change) ? whole : 0,
+            "the second load",
+          );
+        });
       }
 
       // The native host reads this record, and answers it by itself.
-      const asking = asker === "config" ? config : base;
-      load(first);
-      const record = path.join(
-        os.tmpdir(),
-        "ttsc-lint-config-cache",
-        `${createHash("sha256")
-          .update(["v16", "config-graph", asking, ""].join("\0"))
-          .update(fs.readFileSync(asking))
-          .digest("hex")}.json`,
-      );
-      const { digest, ...kept } = JSON.parse(
-        fs.readFileSync(record, "utf8"),
-      ).environment;
-      assert.deepEqual(kept, question, name);
-      assert.equal(digest, digestConfigEnvironment(question, first), name);
+      const label = `${name} in the ${asker}, the record of the native host`;
+      failures.row(label, () => {
+        write(label);
+        const asking = asker === "config" ? config : base;
+        load(first);
+        const record = path.join(
+          os.tmpdir(),
+          "ttsc-lint-config-cache",
+          `${createHash("sha256")
+            .update(["v16", "config-graph", asking, ""].join("\0"))
+            .update(fs.readFileSync(asking))
+            .digest("hex")}.json`,
+        );
+        const { digest, ...kept } = JSON.parse(
+          fs.readFileSync(record, "utf8"),
+        ).environment;
+        assert.deepEqual(kept, question);
+        assert.equal(digest, digestConfigEnvironment(question, first));
+      });
     }
+  failures.throwIfFailed("the cache answered under other variables");
 }
