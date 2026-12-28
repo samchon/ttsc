@@ -20,7 +20,7 @@ import { createAliasPaths } from "../../../../../packages/unplugin/src/core/tran
  *    sub-alias to stay undefined.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createAliasPaths for duplicates, overlapping prefixes and asymmetric trailing-slash declarations.
- * @evidence contracts/testing.md#independent-expectations Authored first and second absolute replacement directories and literal mappings express declaration-order ownership. A find-only trailing slash must not admit ordinary @x and @x/* keys; this case does not certify the implementation's unusable double-slash mapping as a supported Vite translation.
+ * @evidence contracts/testing.md#independent-expectations Authored first and second absolute replacement directories and literal mappings express declaration-order ownership. Vite replaces the text of a find-only trailing slash, so what follows it begins with a second slash, and the ordinary @x and @x/* keys must stay out.
  * @evidence contracts/testing.md#distinguishing-cases Duplicate, short-first/long-first, find-only/both trailing slash, and unsupported first-match declarations distinguish precedence and over-admission.
  * @evidence contracts/testing.md#execution-ownership Unit test: one synchronous function calls createAliasPaths directly on in-memory alias lists (absolute replacements built with path.resolve plus one relative replacement) and compares the returned paths records. No Vite config, filesystem access, consumer or native producer is involved; the relative-replacement case also makes createAliasPaths write a one-time notice to stderr.
  */
@@ -49,13 +49,13 @@ export function test_alias_paths_preserve_first_match_and_trailing_slash(): void
   ]);
   assert.deepEqual(long["@x/sub"], [second]);
   assert.deepEqual(long["@x/*"], [first + "/*"]);
-  const findOnly = createAliasPaths([aliases("@x/", first)]);
-  assert.equal(findOnly["@x"], undefined);
-  assert.equal(findOnly["@x/"], undefined);
-  assert.equal(findOnly["@x/*"], undefined);
-  const both = createAliasPaths([aliases("@x/", first + "/")]);
-  assert.deepEqual(both["@x"], [first]);
-  assert.deepEqual(both["@x/*"], [first + "/*"]);
+  assert.deepEqual(createAliasPaths([aliases("@x/", first)]), {
+    "@x//*": [first + "/*"],
+  });
+  assert.deepEqual(createAliasPaths([aliases("@x/", first + "/")]), {
+    "@x": [first],
+    "@x/*": [first + "/*"],
+  });
   const unsupportedFirst = createAliasPaths([
     aliases("@x", "../unit/transform/relative"),
     aliases("@x/sub", second),
