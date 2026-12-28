@@ -45,7 +45,7 @@ export namespace IContract {
 export const create = () => ({}), other = 1;
 `
   cache := newTypeScriptInventoryCache()
-  file := parseTestSource(t, "/repo/src/contracts.ts", content)
+  file := parseTestSource("/repo/src/contracts.ts", content)
   address := populationBase{Default: true}.addressOf("src/contracts.ts")
   rootedAddress := populationBase{Absolute: "/repo/api", Display: "../api"}.addressOf("src/contracts.ts")
 
@@ -80,7 +80,7 @@ export const create = () => ({}), other = 1;
     t.Fatalf("one source was walked %d times", walks)
   }
 
-  edited := parseTestSource(t, "/repo/src/contracts.ts", "export interface IEdited {}\n")
+  edited := parseTestSource("/repo/src/contracts.ts", "export interface IEdited {}\n")
   if units := cache.scanForProject("D:/repo", rootedAddress, edited).Units; len(units) != 1 || units[0].Target != "IEdited" || cache.scans.Load() != 2 {
     t.Fatalf("the edited source has %d units after %d walks", len(units), cache.scans.Load())
   }

@@ -15,9 +15,6 @@ import (
   "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimparser "github.com/microsoft/typescript-go/shim/parser"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
@@ -166,15 +163,7 @@ func newMemoryProject(project string, files map[string]string) memoryProject {
     if !isTypeScriptTestPath(relative) || project != "" && !strings.HasPrefix(relative, project+"/") {
       continue
     }
-    kind := shimcore.ScriptKindTS
-    if strings.HasSuffix(strings.ToLower(relative), ".tsx") {
-      kind = shimcore.ScriptKindTSX
-    }
-    made.sources = append(made.sources, shimparser.ParseSourceFile(
-      shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(absolute)},
-      files[relative],
-      kind,
-    ))
+    made.sources = append(made.sources, parseTestSource(absolute, files[relative]))
   }
   return made
 }

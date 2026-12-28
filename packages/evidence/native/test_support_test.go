@@ -2,13 +2,11 @@ package evidence
 
 import (
   "encoding/json"
-  "errors"
   "os"
   "path/filepath"
   "runtime"
   "sort"
   "strings"
-  "syscall"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -146,16 +144,7 @@ func runIndexRuleAtSeverity(t *testing.T, root string, files map[string]string, 
     if !isTypeScriptTestPath(relative) {
       continue
     }
-    normalized := shimtspath.RootedFilePathFromAbsolute(absolute)
-    kind := shimcore.ScriptKindTS
-    if strings.HasSuffix(strings.ToLower(relative), ".tsx") {
-      kind = shimcore.ScriptKindTSX
-    }
-    sources = append(sources, shimparser.ParseSourceFile(
-      shimast.SourceFileParseOptions{FileName: normalized},
-      content,
-      kind,
-    ))
+    sources = append(sources, parseTestSource(absolute, content))
   }
   reporter := &capturedProjectReporter{}
   context := rule.NewProjectContext(
@@ -223,22 +212,27 @@ func testSourcePath(path string) shimtspath.RootedFilePath {
   )
 }
 
+// parseTestSource parses content under the grammar that the absolute path selects.
+func parseTestSource(absolute string, content string) *shimast.SourceFile {
+  kind := shimcore.ScriptKindTS
+  if strings.HasSuffix(strings.ToLower(absolute), ".tsx") {
+    kind = shimcore.ScriptKindTSX
+  }
+  return shimparser.ParseSourceFile(
+    shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(absolute)},
+    content,
+    kind,
+  )
+}
+
+// parseTestSourceFile parses the source that testSourcePath names.
 func parseTestSourceFile(
   t *testing.T,
   path string,
   content string,
 ) *shimast.SourceFile {
   t.Helper()
-  absolute := testSourcePath(path)
-  kind := shimcore.ScriptKindTS
-  if strings.HasSuffix(strings.ToLower(path), ".tsx") {
-    kind = shimcore.ScriptKindTSX
-  }
-  return shimparser.ParseSourceFile(
-    shimast.SourceFileParseOptions{FileName: absolute},
-    content,
-    kind,
-  )
+  return parseTestSource(string(testSourcePath(path)), content)
 }
 
 func runSingularRule(t *testing.T, path string, content string) []string {
@@ -371,13 +365,7 @@ func parseTypeScriptInventory(
   content string,
 ) *artifactInventory {
   t.Helper()
-  absolute := testSourcePath(path)
-  file := shimparser.ParseSourceFile(
-    shimast.SourceFileParseOptions{FileName: absolute},
-    content,
-    shimcore.ScriptKindTS,
-  )
-  return scanTypeScriptInventory(path, file)
+  return scanTypeScriptInventory(path, parseTestSourceFile(t, path, content))
 }
 
 func assertNoProblems[T string | graphDiagnostic](t *testing.T, problems []T) {
@@ -435,16 +423,6 @@ func countProblemsContaining[T string | graphDiagnostic](problems []T, expected 
   return count
 }
 
-// windowsPrivilegeNotHeld is ERROR_PRIVILEGE_NOT_HELD, the answer Windows gives
-// when a process without SeCreateSymbolicLinkPrivilege creates a symbolic link.
-const windowsPrivilegeNotHeld = syscall.Errno(1314)
-
-// linkWindowsPopulationDirectory creates a Windows directory junction, which
-// needs no privilege.
-func linkWindowsPopulationDirectory(target, link string) error {
-  return windowsjunction.Create(link, target)
-}
-
 // linkDirectory creates a directory link fixture: a symbolic link on POSIX and
 // a directory junction on Windows. The product's resolver treats a junction as
 // a link exactly as it treats a symbolic link, and a junction needs no
@@ -452,23 +430,9 @@ func linkWindowsPopulationDirectory(target, link string) error {
 func linkDirectory(t *testing.T, target string, link string) error {
   t.Helper()
   if runtime.GOOS == "windows" {
-    return linkWindowsPopulationDirectory(target, link)
+    return windowsjunction.Create(link, target)
   }
   return os.Symlink(target, link)
-}
-
-// linkFile creates a symbolic link to a file. A junction links directories
-// only and a hard link is a regular entry that never reaches the symbolic-link
-// branch, so on a Windows host that refuses file symbolic links this ends the
-// test as skipped, and only for that exact refusal; any other error is returned
-// for the caller to fail on.
-func linkFile(t *testing.T, target string, link string) error {
-  t.Helper()
-  err := os.Symlink(target, link)
-  if err != nil && runtime.GOOS == "windows" && errors.Is(err, windowsPrivilegeNotHeld) {
-    t.Skipf("SKIPPED: this host cannot create a file symbolic link (%v) and a junction links directories only; no coverage is claimed here and the case runs where file links can be created", err)
-  }
-  return err
 }
 
 func problemMessages[T string | graphDiagnostic](problems []T) []string {

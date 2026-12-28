@@ -1,9 +1,6 @@
 package evidence
 
 import (
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimparser "github.com/microsoft/typescript-go/shim/parser"
   "sort"
   "strings"
   "testing"
@@ -51,13 +48,7 @@ export type {
   typeOnlyFunction as TypeOnlyFunction,
 };
 `
-  absolute := testSourcePath("exports.ts")
-  file := shimparser.ParseSourceFile(
-    shimast.SourceFileParseOptions{FileName: absolute},
-    source,
-    shimcore.ScriptKindTS,
-  )
-  inventory := scanTypeScriptInventory("src/exports.ts", file)
+  inventory := parseTypeScriptInventory(t, "src/exports.ts", source)
   targets := []string{}
   for _, unit := range inventory.Units {
     targets = append(targets, unit.Target)

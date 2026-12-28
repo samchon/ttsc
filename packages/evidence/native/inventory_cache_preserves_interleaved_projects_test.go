@@ -33,13 +33,13 @@ func TestInventoryCachePreservesInterleavedProjects(t *testing.T) {
   editAddr := populationBase{}.addressOf("src/edit.ts")
   mainAddr := populationBase{}.addressOf("src/main.ts")
 
-  humanKeep := parseTestSource(t, "/ws/human/src/keep.ts", "export interface IKeep {}\n")
-  humanEditBefore := parseTestSource(t, "/ws/human/src/edit.ts", "export interface IBefore {}\n")
-  humanEditAfter := parseTestSource(t, "/ws/human/src/edit.ts", "export interface IAfter {}\n")
-  renderFile := parseTestSource(t, "/ws/render/src/main.ts", "export interface IRender {}\n")
-  ingestFile := parseTestSource(t, "/ws/ingest/src/main.ts", "export interface IIngest {}\n")
-  engineFile := parseTestSource(t, "/ws/engine/src/main.ts", "export interface IEngine {}\n")
-  ifaceFile := parseTestSource(t, "/ws/interface/src/main.ts", "export interface IIface {}\n")
+  humanKeep := parseTestSource("/ws/human/src/keep.ts", "export interface IKeep {}\n")
+  humanEditBefore := parseTestSource("/ws/human/src/edit.ts", "export interface IBefore {}\n")
+  humanEditAfter := parseTestSource("/ws/human/src/edit.ts", "export interface IAfter {}\n")
+  renderFile := parseTestSource("/ws/render/src/main.ts", "export interface IRender {}\n")
+  ingestFile := parseTestSource("/ws/ingest/src/main.ts", "export interface IIngest {}\n")
+  engineFile := parseTestSource("/ws/engine/src/main.ts", "export interface IEngine {}\n")
+  ifaceFile := parseTestSource("/ws/interface/src/main.ts", "export interface IIface {}\n")
 
   // Cycle 1 across all five projects.
   cache.beginProjectCycle(projects[0])

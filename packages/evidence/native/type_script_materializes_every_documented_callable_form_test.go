@@ -1,9 +1,6 @@
 package evidence
 
 import (
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimparser "github.com/microsoft/typescript-go/shim/parser"
   "sort"
   "strings"
   "testing"
@@ -70,13 +67,7 @@ class Internal {
   method(): void {}
 }
 `
-  absolute := testSourcePath("api.ts")
-  file := shimparser.ParseSourceFile(
-    shimast.SourceFileParseOptions{FileName: absolute},
-    source,
-    shimcore.ScriptKindTS,
-  )
-  inventory := scanTypeScriptInventory("src/api.ts", file)
+  inventory := parseTypeScriptInventory(t, "src/api.ts", source)
   targets := []string{}
   for _, unit := range inventory.Units {
     targets = append(targets, unit.Target+" "+unit.Symbol)
