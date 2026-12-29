@@ -205,32 +205,22 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
         ["second"],
       );
 
-      // Budget overflow writes integrity failure marker and latches failed so
-      // subsequent smaller events emit zero further ordinary rows.
+      // Recoverable single-event overflow writes an integrity failure marker
+      // without latching the writer, so subsequent valid events still append.
       const traceTiny = path.join(root, "trace-tiny");
       fs.mkdirSync(traceTiny);
       const recTiny = SharedE2ETrace.open(traceTiny, {
         limits: { event: 10, writer: 4096 },
       })!;
       recTiny("oversized", { data: { payload: "0123456789abcdef" } });
+      const recTinyAgain = SharedE2ETrace.open(traceTiny, {
+        limits: { event: 4096, writer: 4096 },
+      })!;
+      recTinyAgain("after-recoverable", { pid: 1 });
       const tinyAfterOverflow = fs
         .readdirSync(traceTiny)
         .filter((f) => f.endsWith(".jsonl"));
       assert.equal(tinyAfterOverflow.length, 1);
-      const rowsAfterOverflow = fs
-        .readFileSync(path.join(traceTiny, tinyAfterOverflow[0]!), "utf8")
-        .trim()
-        .split("\n")
-        .map((l) => JSON.parse(l) as { event: string });
-      assert.deepEqual(
-        rowsAfterOverflow.map((r) => r.event),
-        ["trace-integrity-failure"],
-      );
-      // Even with a tiny budget, calling record again after failure writes nothing.
-      const recTinyAgain = SharedE2ETrace.open(traceTiny, {
-        limits: { event: 4096, writer: 4096 },
-      })!;
-      recTinyAgain("after-failure", { pid: 1 });
       const rowsAfterFollowUp = fs
         .readFileSync(path.join(traceTiny, tinyAfterOverflow[0]!), "utf8")
         .trim()
@@ -238,12 +228,12 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
         .map((l) => JSON.parse(l) as { event: string });
       assert.deepEqual(
         rowsAfterFollowUp.map((r) => r.event),
-        ["trace-integrity-failure"],
-        "failed writer must latch and emit zero subsequent ordinary events",
+        ["trace-integrity-failure", "after-recoverable"],
+        "recoverable single-event overflow must not block subsequent valid events",
       );
 
-      // Tiny writer budget that cannot even hold the JSONL integrity row falls
-      // back to the .integrity sidecar file.
+      // Exhausted writer budget (cannot fit JSONL integrity row) falls back to
+      // .integrity sidecar AND latches failed so subsequent events write nothing.
       const traceSidecar = path.join(root, "trace-sidecar");
       fs.mkdirSync(traceSidecar);
       const recSidecar = SharedE2ETrace.open(traceSidecar, {
@@ -253,6 +243,15 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
       assert.ok(
         fs.readdirSync(traceSidecar).some((f) => f.endsWith(".integrity")),
         "budget overflow must leave integrity marker when JSONL row does not fit",
+      );
+      const recAfterExhaust = SharedE2ETrace.open(traceSidecar, {
+        limits: { event: 4096, writer: 4096 },
+      })!;
+      recAfterExhaust("after-exhaustion", { pid: 1 });
+      assert.deepEqual(
+        fs.readdirSync(traceSidecar).filter((f) => f.endsWith(".jsonl")),
+        [],
+        "exhausted writer must latch failed and emit zero subsequent JSONL rows",
       );
 
       // observeSpawns forwards disabled & enabled spawn/spawnSync.

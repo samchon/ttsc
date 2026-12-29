@@ -1611,10 +1611,7 @@ export class ResidentCheckWatchSession {
       this.compilerHostKey = undefined;
       this.pendingChanges.delete(COMPILER_HOST_ENTRY);
     }
-    if (this.emitHostKey === key) {
-      this.emitHostKey = undefined;
-      this.pendingChanges.delete(EMIT_HOST_ENTRY);
-    }
+    if (this.emitHostKey === key) this.emitHostKey = undefined;
     if (host === undefined) return;
     this.processes.delete(key);
     if (this.membershipHost === host) this.membershipHost = undefined;

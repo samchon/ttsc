@@ -177,18 +177,27 @@ export function test_ownedtempdirectory_callers_release_renewed_claims(): void {
   ledger.row(
     "dependencyCacheRoot.privateRoot avoids exit listener stacking and drops vanished claims",
     () => {
-      const listenersBefore = process.listenerCount("exit");
+      const listenersBefore = process.listeners("exit");
       const first = dependencyCacheRoot.privateRoot(projectRoot);
-      const listenersAfterFirst = process.listenerCount("exit");
+      const listenersAfterFirst = process.listeners("exit");
       fs.rmSync(first, { recursive: true, force: true });
       const second = dependencyCacheRoot.privateRoot(projectRoot);
-      const listenersAfterSecond = process.listenerCount("exit");
-      assert.notEqual(second, first);
-      assert.ok(
-        listenersAfterSecond <= listenersBefore + 1,
-        `expected at most 1 added exit listener, got ${listenersAfterSecond - listenersBefore} (after first: ${listenersAfterFirst - listenersBefore})`,
-      );
-      assert.deepEqual(renewalsOf([first]), []);
+      const added = process
+        .listeners("exit")
+        .filter((listener) => !listenersBefore.includes(listener));
+      try {
+        assert.notEqual(second, first);
+        assert.ok(
+          added.length <= 1,
+          `expected at most 1 added exit listener, got ${added.length} (after first: ${listenersAfterFirst.length - listenersBefore.length})`,
+        );
+        assert.deepEqual(renewalsOf([first]), []);
+      } finally {
+        for (const listener of added) {
+          process.removeListener("exit", listener);
+          listener.call(process, 0);
+        }
+      }
     },
   );
 

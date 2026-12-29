@@ -88,6 +88,7 @@ export namespace E2ETraceCore {
     readonly argv?: readonly string[];
     readonly cwd?: string | null;
     readonly data: Record<string, unknown>;
+    readonly latch?: boolean;
     readonly leadingNewline?: boolean;
     readonly sidecarError?: string;
     readonly writeSync?: WriteBufferSync;
@@ -106,12 +107,65 @@ export namespace E2ETraceCore {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Interface only.
    */
   export interface ChildHandlers {
+    /**
+     * Called once when the child emits `"spawn"`.
+     *
+     * @evidence contracts/common.md#principled-implementation Observes actual child process creation.
+     * @evidence contracts/common.md#clear-and-simple-design Zero-argument callback matching Node's `spawn` event.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Signature only.
+     * @evidence contracts/common.md#meaningful-documentation States invocation trigger.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Signature only.
+     */
     readonly onSpawn: () => void;
+
+    /**
+     * Called once via `errorMonitor` when the child emits `"error"`, without
+     * altering unhandled-error semantics.
+     *
+     * @evidence contracts/common.md#principled-implementation Observes child errors via `errorMonitor` without intercepting Node's unhandled-error behavior.
+     * @evidence contracts/common.md#clear-and-simple-design Single-argument callback receiving the emitted `Error`.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Signature only.
+     * @evidence contracts/common.md#meaningful-documentation States `errorMonitor` delivery contract.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Signature only.
+     */
     readonly onError: (error: Error) => void;
+
+    /**
+     * Called once when the child emits `"exit"`.
+     *
+     * @evidence contracts/common.md#principled-implementation Records the child's native exit code or termination signal.
+     * @evidence contracts/common.md#clear-and-simple-design Callback matching Node's `exit` event parameters.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Signature only.
+     * @evidence contracts/common.md#meaningful-documentation States exit event delivery.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Signature only.
+     */
     readonly onExit: (
       status: number | null,
       signal: NodeJS.Signals | null,
     ) => void;
+
+    /**
+     * Called once when the child emits `"close"`, after unconsumed listeners
+     * have been removed.
+     *
+     * @evidence contracts/common.md#principled-implementation Fires after `observeChild` detaches remaining `spawn`/`exit`/`errorMonitor` listeners.
+     * @evidence contracts/common.md#clear-and-simple-design Callback matching Node's `close` event parameters.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Signature only.
+     * @evidence contracts/common.md#meaningful-documentation States post-cleanup close delivery.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signature only.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Signature only.
+     */
     readonly onClose: (
       status: number | null,
       signal: NodeJS.Signals | null,
@@ -259,7 +313,7 @@ export namespace E2ETraceCore {
     writer: Writer,
     options: IntegrityOptions,
   ): void {
-    writer.failed = true;
+    if (options.latch !== false) writer.failed = true;
     const file = writerFile(writer);
     try {
       const record: Record<string, unknown> = {
@@ -285,6 +339,7 @@ export namespace E2ETraceCore {
     } catch {
       // Fall through to sidecar marker or silent measurement failure.
     }
+    writer.failed = true;
     if (options.sidecarError !== undefined) {
       try {
         fs.writeFileSync(`${file}.integrity`, options.sidecarError, {

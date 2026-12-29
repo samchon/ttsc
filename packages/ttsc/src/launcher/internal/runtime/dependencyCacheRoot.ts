@@ -92,19 +92,8 @@ export namespace dependencyCacheRoot {
       ownedRoots.delete(previous);
     }
     ownedRoots.add(owned);
-    if (!exitRegistered) {
-      exitRegistered = true;
-      process.once("exit", () => {
-        try {
-          // The builds below were served through descriptors this process holds.
-          RuntimeEmitBundle.release();
-        } catch {
-          // Best effort: proceed to release owned directories.
-        }
-        for (const root of ownedRoots) OwnedTempDirectory.release(root);
-        ownedRoots.clear();
-      });
-    }
+    if (!process.listeners("exit").includes(onExit))
+      process.once("exit", onExit);
     processRoot = owned;
     return owned;
   }
@@ -136,7 +125,18 @@ export namespace dependencyCacheRoot {
 
 let processRoot: string | undefined;
 const ownedRoots = new Set<string>();
-let exitRegistered = false;
+
+function onExit(): void {
+  try {
+    // The builds below were served through descriptors this process holds.
+    RuntimeEmitBundle.release();
+  } catch {
+    // Best effort: proceed to release owned directories.
+  }
+  for (const root of ownedRoots) OwnedTempDirectory.release(root);
+  ownedRoots.clear();
+  processRoot = undefined;
+}
 
 /** Whether the directory is still there, usable and outside the project. */
 function serves(directory: string, projectRoot: string): boolean {

@@ -147,6 +147,7 @@ export namespace SharedE2ETrace {
     const record: RecordEvent = (event, fields = {}): void => {
       if (state.failed) return;
       let failure: string | undefined;
+      let ioFailed = false;
       try {
         const extraData =
           fields.data !== null &&
@@ -176,7 +177,12 @@ export namespace SharedE2ETrace {
         ) {
           failure = "writer output budget exceeded";
         } else {
-          E2ETraceCore.appendBuffer(state, body, options.writeSync);
+          try {
+            E2ETraceCore.appendBuffer(state, body, options.writeSync);
+          } catch (error) {
+            ioFailed = true;
+            throw error;
+          }
         }
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
@@ -185,6 +191,7 @@ export namespace SharedE2ETrace {
         E2ETraceCore.writeIntegrity(state, {
           event: "trace-integrity-failure",
           invocation,
+          latch: ioFailed,
           limit: limits.writer,
           pid: process.pid,
           data: {
