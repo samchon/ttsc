@@ -288,7 +288,9 @@ export class TransformFactStore {
         });
       } catch (error) {
         if (generation === this.epoch)
-          for (const text of texts) this.locations.delete(text);
+          for (const text of texts)
+            if (this.locations.get(text)?.pack === pack)
+              this.locations.delete(text);
         throw error;
       }
       pack.proof = { at: this.now(), held: Promise.resolve() };
@@ -352,8 +354,11 @@ export class TransformFactStore {
       if (typeof (value as PromiseLike<unknown> | null)?.then === "function")
         value = await value;
       if (!isRecord(value)) return undefined;
-      const facts = value[TRANSFORM_FACTS_KEY] as TransformEvidenceInput[];
-      const texts = facts.map((fact) => JSON.stringify(fact));
+      const facts = value[TRANSFORM_FACTS_KEY];
+      if (!Array.isArray(facts)) return undefined;
+      const texts = (facts as TransformEvidenceInput[]).map((fact) =>
+        JSON.stringify(fact),
+      );
       if (packDigest(texts) !== digest) return undefined;
       return {
         facts: retain ? Object.freeze(texts.map(snapshotFact)) : facts,

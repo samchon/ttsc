@@ -63,6 +63,14 @@ export async function test_fact_pack_references(): Promise<void> {
     ["refused", () => assert.fail("the disk is gone")],
     ["no key", () => ({})],
     ["no list", () => ({ unstable_ttscMetroFacts: { length: 0 } })],
+    [
+      "non-array with map",
+      () => ({
+        unstable_ttscMetroFacts: {
+          map: (fn: (entry: unknown) => unknown) => pair.inputs.map(fn),
+        },
+      }),
+    ],
     ["no record", () => "facts"],
   ] as const)
     await ledger.rowAsync(label, async () => {

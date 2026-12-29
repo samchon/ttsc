@@ -551,6 +551,7 @@ function normalizedExplicitProject(
 function fingerprintProjectViews(props: {
   compilerOptions?: Record<string, unknown>;
   explicitProject?: string;
+  inputFilesystem?: TtscTransformFilesystemOperations;
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
   readConfigText?: (file: string) => string;
@@ -558,6 +559,10 @@ function fingerprintProjectViews(props: {
   /** Delivered project configs an earlier static key did not walk. */
   recordedProjects: readonly string[];
 }): TtscMetroFingerprintProjectMap {
+  const exists = (file: string): boolean =>
+    props.inputFilesystem !== undefined
+      ? props.inputFilesystem.exists(file)
+      : fs.existsSync(file);
   const readText =
     props.readConfigText ?? ((file: string) => fs.readFileSync(file, "utf8"));
   const configs = new TsconfigReadTransaction(undefined, readText);
@@ -608,7 +613,7 @@ function fingerprintProjectViews(props: {
     (config) => ({ references: readTsconfigReferences(config, configs) }),
   )) {
     const key = snapshotPathKey(referenced);
-    if (!fs.existsSync(referenced) || seenProjects.has(key)) {
+    if (!exists(referenced) || seenProjects.has(key)) {
       continue;
     }
     seenProjects.add(key);
@@ -620,7 +625,7 @@ function fingerprintProjectViews(props: {
   // below the base; a missing one keys only its absence (samchon/ttsc#2144).
   for (const recorded of props.recordedProjects) {
     const key = snapshotPathKey(recorded);
-    if (seenProjects.has(key) || !fs.existsSync(recorded)) {
+    if (seenProjects.has(key) || !exists(recorded)) {
       continue;
     }
     seenProjects.add(key);
@@ -1114,7 +1119,7 @@ export function prepareSnapshot(
     if (forgetting) for (const project of absent) projects.delete(project);
     const recovering =
       forgetting ||
-      unhealthySnapshots.has(base) ||
+      unhealthySnapshots.has(snapshotPathKey(base)) ||
       recovery.paths.length !== 0 ||
       recovery.corruptPaths.length !== 0;
     pending = {
@@ -1150,7 +1155,7 @@ export function prepareSnapshot(
       remainingRecovery.paths.length === 0 &&
       remainingRecovery.corruptPaths.length === 0
     ) {
-      unhealthySnapshots.delete(base);
+      unhealthySnapshots.delete(snapshotPathKey(base));
     }
   } catch {
     reusable = false;
@@ -1425,7 +1430,7 @@ function readSnapshotStateOnce(
   base: string,
   operations: SnapshotReadOperations,
 ): SnapshotState | undefined {
-  if (unhealthySnapshots.has(base)) {
+  if (unhealthySnapshots.has(snapshotPathKey(base))) {
     return undefined;
   }
   const recovery = readUnhealthySnapshots(base, operations);
@@ -1525,8 +1530,8 @@ export function createSnapshotRecorder(
     /** Whether `projects` holds a path no store has accepted yet. */
     dirty: boolean;
 
-    /** Delivered projects outside the key's walk, by absolute config path. */
-    projects: Set<string>;
+    /** Delivered projects outside the key's walk, keyed by snapshotPathKey. */
+    projects: Map<string, string>;
 
     /** Snapshot keys of the projects the run's key walked. */
     walked: ReadonlySet<string>;
@@ -1534,16 +1539,17 @@ export function createSnapshotRecorder(
   const states = new Map<string, BaseState>();
 
   function stateFor(base: string): BaseState {
-    let state = states.get(base);
+    const baseKey = snapshotPathKey(base);
+    let state = states.get(baseKey);
     if (state === undefined) {
       state = {
         dirty: false,
-        projects: new Set(),
+        projects: new Map(),
         walked: new Set(
           runId === undefined ? [] : readKeyBaseline(base, runId)?.projects,
         ),
       };
-      states.set(base, state);
+      states.set(baseKey, state);
     }
     return state;
   }
@@ -1553,7 +1559,7 @@ export function createSnapshotRecorder(
       return;
     }
     const document: SnapshotDocument = {
-      projects: [...state.projects].sort(),
+      projects: [...state.projects.values()].sort(),
       version: SNAPSHOT_VERSION,
     };
     try {
@@ -1591,11 +1597,9 @@ export function createSnapshotRecorder(
     record({ project }) {
       const state = stateFor(project.base);
       const tsconfig = path.resolve(project.tsconfig);
-      if (
-        !state.projects.has(tsconfig) &&
-        !state.walked.has(snapshotPathKey(tsconfig))
-      ) {
-        state.projects.add(tsconfig);
+      const key = snapshotPathKey(tsconfig);
+      if (!state.projects.has(key) && !state.walked.has(key)) {
+        state.projects.set(key, tsconfig);
         state.dirty = true;
       }
       flush(project.base, state);
@@ -1702,7 +1706,7 @@ function persistUnhealthySnapshot(
   document: SnapshotDocument,
   operations: SnapshotWriteOperations = fs,
 ): void {
-  unhealthySnapshots.add(base);
+  unhealthySnapshots.add(snapshotPathKey(base));
   const directory = snapshotCacheDirectory(base);
   operations.mkdirSync(directory, { recursive: true });
   writeSnapshotDocument(
@@ -2012,18 +2016,33 @@ function writeSnapshotDocument(
  *   useful facts.
  */
 export function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${Array.from(value, (item, index) =>
-      Object.prototype.hasOwnProperty.call(value, index)
-        ? stableStringify(item)
-        : "hole",
-    ).join(",")}]`;
-  }
+  return stringifyStableValue(value, new WeakSet());
+}
+
+function stringifyStableValue(value: unknown, seen: WeakSet<object>): string {
   if (value !== null && typeof value === "object") {
-    return `{${Object.entries(value)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`)
-      .join(",")}}`;
+    if (seen.has(value)) {
+      throw new TypeError("Cannot fingerprint a cyclic structure.");
+    }
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) {
+        return `[${Array.from(value, (item, index) =>
+          Object.prototype.hasOwnProperty.call(value, index)
+            ? stringifyStableValue(item, seen)
+            : "hole",
+        ).join(",")}]`;
+      }
+      return `{${Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(
+          ([key, item]) =>
+            `${JSON.stringify(key)}:${stringifyStableValue(item, seen)}`,
+        )
+        .join(",")}}`;
+    } finally {
+      seen.delete(value);
+    }
   }
   if (value === undefined) return "undefined";
   if (typeof value === "number" && !Number.isFinite(value)) {
