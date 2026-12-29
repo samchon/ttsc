@@ -711,7 +711,7 @@ func (c *ProjectContext) ReportSeverity(severity Severity, message string) {
   }
 }
 
-var projectRegistry []ProjectRule
+var projectRegistry ruleRegistry[ProjectRule]
 
 // RegisterProject adds a contributor project rule to the global registry.
 // Hosts validate duplicate names after all contributor init functions finish.
@@ -725,10 +725,7 @@ var projectRegistry []ProjectRule
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Registration is a distinct initialization-time publication effect, including duplicate entries that the host must later inspect and diagnose. Caching by rule name here would discard that validation input rather than reuse equivalent computation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The process registry retains n initialization-time entries and their shared rule references for the process lifetime, including duplicates pending host validation. Entry count and reachable contributor data have no configured size cap or release; this API relies on initialization-time collection rather than concurrent runtime registration.
 func RegisterProject(r ProjectRule) {
-  if r == nil {
-    panic("rule: RegisterProject called with nil rule")
-  }
-  projectRegistry = append(projectRegistry, r)
+  projectRegistry.register(r, "rule: RegisterProject called with nil rule")
 }
 
 // RegisteredProjects returns a defensive copy of all registered project rules.
@@ -744,7 +741,5 @@ func RegisterProject(r ProjectRule) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each accessor call transfers independently mutable slice slots; returning a shared cached slice would expose registry membership or another caller snapshot to mutation. Shared rule objects remain borrowed, and host bootstrap owns reuse of inspected contributor metadata.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the returned O(n) slice allocation and its lifetime; referenced rule objects remain shared with the process registry and can retain arbitrary contributor data. This accessor creates no historical snapshot cache, handle or task, and does not release the process-owned registry.
 func RegisteredProjects() []ProjectRule {
-  out := make([]ProjectRule, len(projectRegistry))
-  copy(out, projectRegistry)
-  return out
+  return projectRegistry.registered()
 }

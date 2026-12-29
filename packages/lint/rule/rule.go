@@ -1076,7 +1076,7 @@ func (c *Context) ReportRangeRelated(pos, end int, message string, related ...Re
   reporter.ReportRangeRelated(pos, end, message, related...)
 }
 
-var registry []Rule
+var registry ruleRegistry[Rule]
 
 // Register adds a contributor rule during its package's init, before host
 // bootstrap reads the registry. Runtime or concurrent registration is
@@ -1093,10 +1093,7 @@ var registry []Rule
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Registration records an initialization effect, not a completed/in-flight query coordinator. The host owns one-time bootstrap and name collision policy; equal Rule values do not authorize suppressing a registration here.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The registry retains O(n) rule references and slice capacity for the process lifetime with no release. Supported registration ends at initialization, so n is the configured contributor population; the function enforces no numeric cap or runtime reclamation and the host later shares those rule objects.
 func Register(r Rule) {
-  if r == nil {
-    panic("rule: Register called with nil rule")
-  }
-  registry = append(registry, r)
+  registry.register(r, "rule: Register called with nil rule")
 }
 
 // Registered returns every contributor rule registered via `Register`.
@@ -1113,7 +1110,5 @@ func Register(r Rule) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor creates caller-owned mutable slice membership, not a request cache or coordinator. Rule objects remain shared, but reusing one writable slice for separate callers would expose their membership mutations to each other.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each call transfers O(n) owned slice storage to its caller while retaining references to shared rule objects. Caller release reclaims its slice; the registry and implementations remain process-owned. No historical copy cache, handle or running task is created.
 func Registered() []Rule {
-  out := make([]Rule, len(registry))
-  copy(out, registry)
-  return out
+  return registry.registered()
 }

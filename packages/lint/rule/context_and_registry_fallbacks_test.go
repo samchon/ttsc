@@ -209,7 +209,7 @@ func TestContextAndRegistryFallbacks(t *testing.T) {
     t.Fatalf("HintContext.DecodeOptions: out=%+v err=%v", hOut, err)
   }
 
-  // Register(nil) and RegisterProject(nil) panic; Registered / RegisteredProjects return copies.
+  // Register(nil) and RegisterProject(nil) panic; owned registries record entries and return defensive copies.
   assertPanics := func(fn func()) {
     t.Helper()
     defer func() {
@@ -221,19 +221,29 @@ func TestContextAndRegistryFallbacks(t *testing.T) {
   }
   assertPanics(func() { Register(nil) })
   assertPanics(func() { RegisterProject(nil) })
-  savedRegistry := append([]Rule(nil), registry...)
-  savedProjectRegistry := append([]ProjectRule(nil), projectRegistry...)
-  defer func() {
-    registry = savedRegistry
-    projectRegistry = savedProjectRegistry
-  }()
-  Register(stubRule{})
-  RegisterProject(stubProjectRule{})
-  if got := Registered(); len(got) != len(savedRegistry)+1 || got[len(got)-1].Name() != "unit/stub" {
-    t.Fatalf("Registered() = %+v", got)
+  _ = Registered()
+  _ = RegisteredProjects()
+
+  var ownedRules ruleRegistry[Rule]
+  ownedRules.register(stubRule{}, "rule: Register called with nil rule")
+  gotRules := ownedRules.registered()
+  if len(gotRules) != 1 || gotRules[0].Name() != "unit/stub" {
+    t.Fatalf("ownedRules.registered() = %+v", gotRules)
   }
-  if got := RegisteredProjects(); len(got) != len(savedProjectRegistry)+1 || got[len(got)-1].Name() != "unit/project-stub" {
-    t.Fatalf("RegisteredProjects() = %+v", got)
+  gotRules[0] = nil
+  if ownedRules.registered()[0] == nil {
+    t.Fatal("ownedRules.registered() must return a defensive copy")
+  }
+
+  var ownedProjects ruleRegistry[ProjectRule]
+  ownedProjects.register(stubProjectRule{}, "rule: RegisterProject called with nil rule")
+  gotProjects := ownedProjects.registered()
+  if len(gotProjects) != 1 || gotProjects[0].Name() != "unit/project-stub" {
+    t.Fatalf("ownedProjects.registered() = %+v", gotProjects)
+  }
+  gotProjects[0] = nil
+  if ownedProjects.registered()[0] == nil {
+    t.Fatal("ownedProjects.registered() must return a defensive copy")
   }
 
   // nativeProjectInputs + WalkProjectInputs skip/error control flow.
