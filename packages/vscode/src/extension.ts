@@ -1,85 +1,16 @@
 import * as vscode from "vscode";
-import {
-  CloseAction,
-  type ErrorHandler,
-  LanguageClient,
-  State,
-} from "vscode-languageclient/node";
+import { CloseAction, LanguageClient, State } from "vscode-languageclient/node";
 
-import type { EditorClient } from "./EditorClient";
 import { createExtension } from "./createExtension";
-import {
-  type ExpectedServerRestartHandler,
-  createExpectedServerRestartHandler,
-} from "./expectedServerRestart";
-
-const expectedRestartHandlers = new WeakMap<
-  TtscLanguageClient,
-  ExpectedServerRestartHandler
->();
-
-class TtscLanguageClient extends LanguageClient implements EditorClient {
-  public override createDefaultErrorHandler(
-    maxRestartCount?: number,
-  ): ErrorHandler {
-    const controller = createExpectedServerRestartHandler(
-      super.createDefaultErrorHandler(maxRestartCount),
-      {
-        action: CloseAction.Restart,
-        handled: true,
-        message: "ttsc plugin selection changed; restarting language server.",
-      },
-      {
-        action: CloseAction.DoNotRestart,
-        handled: true,
-        message: "ttsc language server ended.",
-      },
-    );
-    // The base constructor calls this method before any field of this class
-    // exists, so the controller cannot be stored in one.
-    expectedRestartHandlers.set(this, controller);
-    return controller.errorHandler;
-  }
-
-  /**
-   * Log an error, and show it only while the client is running. The registry
-   * reports a failed start once, where the library would raise three messages.
-   */
-  public override error(
-    message: string,
-    data?: unknown,
-    showNotification?: boolean | "force",
-  ): void {
-    super.error(
-      message,
-      data,
-      expectedRestartHandlers.get(this)?.notification(showNotification) ??
-        false,
-    );
-  }
-
-  public expectPluginSelectionRestart(): void {
-    expectedRestartHandlers.get(this)?.expectRestart();
-  }
-
-  public launch(): Promise<void> {
-    // The base constructor always creates the controller.
-    return expectedRestartHandlers.get(this)!.launch(() => this.start());
-  }
-
-  public retire(): void {
-    expectedRestartHandlers.get(this)!.phase = "retired";
-  }
-
-  public get starting(): Promise<void> | undefined {
-    return this.state === State.Starting ? this.start() : undefined;
-  }
-}
+import { createManagedLanguageClientFactory } from "./createManagedLanguageClient";
 
 const extension = createExtension({
   editor: vscode,
-  createClient: (name, serverOptions, clientOptions) =>
-    new TtscLanguageClient("ttsc", name, serverOptions, clientOptions),
+  createClient: createManagedLanguageClientFactory(LanguageClient, {
+    restart: CloseAction.Restart,
+    doNotRestart: CloseAction.DoNotRestart,
+    startingState: State.Starting,
+  }),
 });
 
 /**
