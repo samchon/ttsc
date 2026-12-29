@@ -2,6 +2,7 @@ import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { ITtscGraphSnapshot } from "../structures/ITtscGraphSnapshot";
 import { TtscGraphMemory } from "./TtscGraphMemory";
 import type { TtscGraphPeer } from "./TtscGraphPeer";
+import { asError } from "./TtscGraphProtocol";
 import { TtscGraphShardStore } from "./TtscGraphShardStore";
 import { DUMP_SCHEMA_VERSION } from "./loadGraph";
 
@@ -644,8 +645,4 @@ function lossOf(child: TtscGraphPeer, error: Error): LostPeerError {
       ? `@ttsc/graph: could not request native snapshot: ${error.cause.message}`
       : `@ttsc/graph: native session failed: ${error.message}`,
   );
-}
-
-function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
 }

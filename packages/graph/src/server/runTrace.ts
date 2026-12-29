@@ -12,6 +12,7 @@ import { compareEvidence } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { edgeEvidenceOf, signatureOf } from "./runDetails";
+import { boundLimit } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -58,10 +59,12 @@ export function runTrace(
   const focus = props.focus ?? "all";
   const complete = props.complete === true;
   const dispatch = new Map<string, IDispatchSelection>();
-  const maxDepth = complete ? Infinity : bound(props.maxDepth, DEFAULT_DEPTH);
+  const maxDepth = complete
+    ? Infinity
+    : boundLimit(props.maxDepth, DEFAULT_DEPTH, 1);
   const maxNodes = complete
     ? Infinity
-    : bound(props.maxNodes, DEFAULT_MAX_NODES);
+    : boundLimit(props.maxNodes, DEFAULT_MAX_NODES, 1);
   const maxHops = complete ? Infinity : maxNodes * MAX_HOPS_PER_NODE;
   const reverse = direction === "reverse" || direction === "impact";
   const includeExternal = props.includeExternal === true;
@@ -142,7 +145,7 @@ export function runTrace(
     }
     const pathDepth = complete
       ? Infinity
-      : bound(props.maxDepth, DEFAULT_PATH_DEPTH);
+      : boundLimit(props.maxDepth, DEFAULT_PATH_DEPTH, 1);
     const search = findPath(
       graph,
       start.node,
@@ -945,9 +948,9 @@ function reverseDispatchEdges(
  * @evidence contracts/common.md#clear-and-simple-design One shared predicate supplies the body decision to forward and reverse dispatch helpers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Body presence is not guessed solely from a function-like name or a missing explicit declare keyword.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains ambient and containing-type cases and distinguishes a possible body from execution proof.
- * @evidence contracts/performance.md#efficient-algorithms Kind and modifier checks are constant or modifier-count work, followed by indexed containing-owner traversal rather than a graph-wide scan.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work This shared declaration predicate coordinates no completed or in-flight work; trace and centrality own their producer reuse.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate borrows graph facts and acquires no handle, task or retained cache.
+ * @evidence contracts/performance.md#efficient-algorithms Kind and modifier checks are constant or modifier-count work; containing-owner traversal walks up to the first cached container in O(1) amortized work per member.
+ * @evidence contracts/performance.md#reuse-equivalent-work Container bodylessness is memoized in a WeakMap keyed by the frozen graph generation so sibling members of one class or namespace reuse the owner's verdict without re-walking its incoming edges.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Cached container verdicts live in a WeakMap keyed by TtscGraphMemory and are reclaimed automatically when the generation is released.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation reads kind, modifier and ownership facts of in-memory nodes; no file, path or process.
  */
 export function hasDeclarationBody(
@@ -965,6 +968,11 @@ function hasBodylessModifier(node: ITtscGraphNode): boolean {
   return node.modifiers?.some((m) => BODYLESS_MODIFIERS.has(m)) === true;
 }
 
+const bodylessContainerCache = new WeakMap<
+  TtscGraphMemory,
+  Map<string, boolean>
+>();
+
 /**
  * Whether an owner up the `contains` tree makes this declaration bodyless: an
  * interface, a type alias, or an ambient container. A member writes no keyword
@@ -977,15 +985,34 @@ function inBodylessContainer(
   graph: TtscGraphMemory,
   node: ITtscGraphNode,
 ): boolean {
-  // An owner's name is shorter than the name of what it holds, so this ends.
-  for (
-    let owner = containerOf(graph, node);
-    owner !== undefined && owner.kind !== "file";
-    owner = containerOf(graph, owner)
-  )
-    if (BODYLESS_KINDS.has(owner.kind) || owner.modifiers?.includes("declare"))
-      return true;
-  return false;
+  const owner = containerOf(graph, node);
+  if (owner === undefined || owner.kind === "file") return false;
+  let cache = bodylessContainerCache.get(graph);
+  if (cache === undefined) {
+    cache = new Map<string, boolean>();
+    bodylessContainerCache.set(graph, cache);
+  }
+  return isBodylessContainer(graph, owner, cache);
+}
+
+function isBodylessContainer(
+  graph: TtscGraphMemory,
+  owner: ITtscGraphNode,
+  cache: Map<string, boolean>,
+): boolean {
+  const cached = cache.get(owner.id);
+  if (cached !== undefined) return cached;
+  let result = false;
+  if (BODYLESS_KINDS.has(owner.kind) || owner.modifiers?.includes("declare")) {
+    result = true;
+  } else {
+    const parent = containerOf(graph, owner);
+    if (parent !== undefined && parent.kind !== "file") {
+      result = isBodylessContainer(graph, parent, cache);
+    }
+  }
+  cache.set(owner.id, result);
+  return result;
 }
 
 /** The declaration that owns this one, through the synthesized ownership tree. */
@@ -1033,9 +1060,4 @@ function edgeKindRank(kind: string): number {
     default:
       return 10;
   }
-}
-
-function bound(value: number | undefined, fallback: number): number {
-  const n = value === undefined || !Number.isFinite(value) ? fallback : value;
-  return Math.max(1, Math.floor(n));
 }

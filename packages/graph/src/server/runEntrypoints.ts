@@ -8,6 +8,7 @@ import { edgeRoles } from "./edgeRoles";
 import { compareReferences } from "./referenceOrder";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { edgeEvidenceOf } from "./runDetails";
+import { boundLimit } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -37,8 +38,8 @@ export function runEntrypoints(
   props: ITtscGraphEntrypoints.IRequest,
 ): IRunnerOutput<ITtscGraphEntrypoints> {
   const query = props.query.trim();
-  const limit = bound(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
-  const neighborLimit = bound(
+  const limit = boundLimit(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
+  const neighborLimit = boundLimit(
     props.neighbors,
     DEFAULT_NEIGHBORS,
     0,
@@ -125,6 +126,16 @@ function refs(
   end: "to" | "from",
   limit: number,
 ): { items: ITtscGraphEntrypoints.IReference[]; truncated: boolean } {
+  if (limit <= 0) {
+    for (const edge of edges) {
+      if (edgeRoles[edge.kind].structure) continue;
+      const other = graph.node(end === "to" ? edge.to : edge.from);
+      if (other !== undefined && other.kind !== "file") {
+        return { items: [], truncated: true };
+      }
+    }
+    return { items: [], truncated: false };
+  }
   const ranked: ITtscGraphEntrypoints.IReference[] = [];
   const seen = new Set<string>();
   for (const edge of edges) {
@@ -134,18 +145,18 @@ function refs(
     const key = `${edge.kind}:${other.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    ranked.push(refOf(other, edge));
+    const candidate = refOf(other, edge);
+    let position = ranked.length;
+    while (
+      position > 0 &&
+      compareReferences(candidate, ranked[position - 1]!) < 0
+    ) {
+      position--;
+    }
+    if (position < limit) {
+      ranked.splice(position, 0, candidate);
+      if (ranked.length > limit) ranked.pop();
+    }
   }
-  ranked.sort(compareReferences);
-  return { items: ranked.slice(0, limit), truncated: ranked.length > limit };
-}
-
-function bound(
-  value: number | undefined,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const n = value === undefined || !Number.isFinite(value) ? fallback : value;
-  return Math.max(min, Math.min(max, Math.floor(n)));
+  return { items: ranked, truncated: seen.size > limit };
 }

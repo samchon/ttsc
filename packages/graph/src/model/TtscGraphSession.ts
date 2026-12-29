@@ -242,6 +242,7 @@ export class TtscGraphSession {
   private async publish(active: AbortSignal): Promise<void> {
     const publishers = new Set<string>();
     let next: IPublishedArtifactsResident | undefined;
+    let replaced: IPublishedArtifactsResident | undefined;
     let failure: unknown;
     try {
       next = await ArtifactPublication.publishResident(
@@ -268,14 +269,18 @@ export class TtscGraphSession {
         await Promise.allSettled([this.retireDaemon(daemon)]);
       }
       active.throwIfAborted();
-      // Successful absence replaces the old overlay too. The exact old proof
-      // is released before the new one becomes this session's authority.
-      await this.artifacts?.discovery.release();
+      // Successful absence replaces the old overlay too. Detach the old
+      // publication before releasing its proof so an abort or release failure
+      // cannot leave a released proof installed for a later request to check
+      // or release a second time.
+      replaced = this.artifacts;
+      this.artifacts = undefined;
+      await replaced?.discovery.release();
       active.throwIfAborted();
-      const replaced = this.artifacts;
       this.artifacts = next;
       next = undefined;
       this.removeExchange(replaced);
+      replaced = undefined;
     } catch (error) {
       failure = error;
       throw error;
@@ -284,6 +289,9 @@ export class TtscGraphSession {
       if (next !== undefined) {
         closing.push(next.discovery.release());
         this.removeExchange(next);
+      }
+      if (replaced !== undefined) {
+        this.removeExchange(replaced);
       }
       if (active.aborted) {
         for (const binary of publishers) {

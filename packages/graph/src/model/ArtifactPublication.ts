@@ -310,6 +310,27 @@ function verbAnswer(
   }
 }
 
+/** Build the CLI argument vector shared by single-shot and fallback verb runs. */
+function verbArgs(
+  plugin: ITtscCapabilityPlugin,
+  verb: string,
+  options: { cwd: string; tsconfig: string },
+): string[] {
+  return [
+    verb,
+    "--cwd",
+    options.cwd,
+    "--tsconfig",
+    options.tsconfig,
+    // The sidecar finds its own configured entry in this manifest. Without
+    // it, it loads an empty rule configuration and answers as though the
+    // project declared nothing — an empty answer indistinguishable from a
+    // project that genuinely publishes none.
+    `--plugins-json=${plugin.manifest}`,
+    ...projectContextArgs(plugin),
+  ];
+}
+
 /** Run one verb as its own process, returning its answer's text or `null`. */
 function runVerb(
   plugin: ITtscCapabilityPlugin,
@@ -320,31 +341,15 @@ function runVerb(
   // A plugin build wait before it may have set a caller's held termination
   // listeners aside; the verb runs with them back, as every child wait does.
   const result = HeldTerminationSignals.whileChildRuns(() =>
-    host.spawnSync(
-      plugin.binary,
-      [
-        verb,
-        "--cwd",
-        options.cwd,
-        "--tsconfig",
-        options.tsconfig,
-        // The sidecar finds its own configured entry in this manifest. Without
-        // it, it loads an empty rule configuration and answers as though the
-        // project declared nothing — an empty answer indistinguishable from a
-        // project that genuinely publishes none.
-        `--plugins-json=${plugin.manifest}`,
-        ...projectContextArgs(plugin),
-      ],
-      {
-        // The set is one entry per document section, model field, and
-        // operation — bounded by the project's own documentation, not by its
-        // source — so the default pipe ceiling is raised rather than removed.
-        maxBuffer: 256 * 1024 * 1024,
-        env: options.environment,
-        encoding: "utf8",
-        windowsHide: true,
-      },
-    ),
+    host.spawnSync(plugin.binary, verbArgs(plugin, verb, options), {
+      // The set is one entry per document section, model field, and
+      // operation — bounded by the project's own documentation, not by its
+      // source — so the default pipe ceiling is raised rather than removed.
+      maxBuffer: 256 * 1024 * 1024,
+      env: options.environment,
+      encoding: "utf8",
+      windowsHide: true,
+    }),
   );
   return verbAnswer(verb, result)?.result ?? null;
 }
@@ -385,15 +390,7 @@ async function askVerb(
   if (served !== undefined && served !== null) return served;
   const result = await resolver.runCommand(
     plugin.binary,
-    [
-      verb,
-      "--cwd",
-      options.cwd,
-      "--tsconfig",
-      options.tsconfig,
-      `--plugins-json=${plugin.manifest}`,
-      ...projectContextArgs(plugin),
-    ],
+    verbArgs(plugin, verb, options),
     {
       maxBuffer: 256 * 1024 * 1024,
       encoding: "utf8",
@@ -429,7 +426,8 @@ function readsDocuments(output: string | null): boolean {
       files?: string[];
       globs?: string[];
       reloadFiles?: string[];
-    };
+    } | null;
+    if (snapshot === null || typeof snapshot !== "object") return false;
     const configuration = new Set(snapshot.reloadFiles);
     return (
       (snapshot.files ?? []).some((file) => !configuration.has(file)) ||
@@ -533,64 +531,61 @@ function assemble<
   return { file, fingerprint, inputs, discovery };
 }
 
-/** Maximum live exchange directories retained in memory before evicting oldest. */
+/** Maximum live exchange directories retained per host before evicting oldest. */
 const MAX_EXCHANGE_DIRECTORIES = 32;
 
 /**
- * Bounded cache of this process's exchange directory below each temporary
- * directory.
+ * Per-host bounded cache of exchange directories below each temporary root,
+ * cleaned up by that host's single atExit listener.
  */
-const EXCHANGES = new Map<string, string>();
+const HOST_EXCHANGES = new WeakMap<
+  Pick<IGraphHost, "atExit">,
+  Map<string, string>
+>();
 
 /**
- * Per-host directories scheduled for cleanup by that host's single atExit
- * listener.
- */
-const HOST_EXCHANGES = new WeakMap<Pick<IGraphHost, "atExit">, Set<string>>();
-
-/**
- * The directory this process publishes into, removed when the host exits. Its
- * name holds the owner, so a later process collects what a killed one left. A
- * sweep of the temporary directory can take it during a session, so it is made
- * again when it is gone. One `atExit` listener is registered per host.
+ * The directory this host publishes into, removed when the host exits. Its name
+ * holds the owner, so a later process collects what a killed one left. A sweep
+ * of the temporary directory can take it during a session, so it is made again
+ * when it is gone. One `atExit` listener is registered per host.
  */
 function exchangeDirectory(
   temporary: string,
   host: Pick<IGraphHost, "atExit">,
 ): string {
-  const known = EXCHANGES.get(temporary);
+  let owned = HOST_EXCHANGES.get(host);
+  if (owned === undefined) {
+    const directories = new Map<string, string>();
+    owned = directories;
+    HOST_EXCHANGES.set(host, directories);
+    host.atExit(() => {
+      for (const entry of directories.values())
+        OwnedTempDirectory.release(entry);
+      directories.clear();
+    });
+  }
+  const known = owned.get(temporary);
   if (known !== undefined && fs.existsSync(known)) {
-    EXCHANGES.delete(temporary);
-    EXCHANGES.set(temporary, known);
+    owned.delete(temporary);
+    owned.set(temporary, known);
     return known;
   }
   if (known !== undefined) {
     OwnedTempDirectory.forget(known);
-    EXCHANGES.delete(temporary);
+    owned.delete(temporary);
   }
-  if (EXCHANGES.size >= MAX_EXCHANGE_DIRECTORIES) {
-    const oldest = EXCHANGES.entries().next().value;
+  if (owned.size >= MAX_EXCHANGE_DIRECTORIES) {
+    const oldest = owned.entries().next().value;
     if (oldest !== undefined) {
       OwnedTempDirectory.forget(oldest[1]);
-      EXCHANGES.delete(oldest[0]);
+      owned.delete(oldest[0]);
     }
   }
   const directory = OwnedTempDirectory.create(
     `ttsc-graph-artifacts-${String(process.pid)}-`,
     temporary,
   );
-  EXCHANGES.set(temporary, directory);
-  let owned = HOST_EXCHANGES.get(host);
-  if (owned === undefined) {
-    const directories = new Set<string>();
-    owned = directories;
-    HOST_EXCHANGES.set(host, directories);
-    host.atExit(() => {
-      for (const entry of directories) OwnedTempDirectory.release(entry);
-      directories.clear();
-    });
-  }
-  owned.add(directory);
+  owned.set(temporary, directory);
   return directory;
 }
 

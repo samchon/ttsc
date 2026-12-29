@@ -100,11 +100,11 @@ export namespace ArtifactPattern {
     pattern: string,
     cwd: string,
   ): IArtifactDirectory | null {
-    if (pattern.search(GLOB_MAGIC) < 0) return null;
     const magic = pattern.search(GLOB_MAGIC);
+    if (magic < 0) return null;
     const end = fixedEnd(pattern);
     return {
-      path: globRoot(pattern, cwd),
+      path: globRoot(pattern, cwd, magic),
       recursive: pattern.includes("**") || /[/\\]/u.test(pattern.slice(magic)),
       ...(end === "" ? {} : { ends: [end] }),
     };
@@ -140,8 +140,7 @@ function fixedEnd(pattern: string): string {
  * one reading that keeps a bare `*.md` from being walked as though it were a
  * directory named `*.md`.
  */
-function globRoot(pattern: string, cwd: string): string {
-  const magic = pattern.search(GLOB_MAGIC);
+function globRoot(pattern: string, cwd: string, magic: number): string {
   const head = magic < 0 ? pattern : pattern.slice(0, magic);
   const slash = Math.max(head.lastIndexOf("/"), head.lastIndexOf("\\"));
   const root =

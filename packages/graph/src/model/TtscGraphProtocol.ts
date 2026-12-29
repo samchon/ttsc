@@ -77,6 +77,19 @@ export namespace TtscGraphProtocol {
   }
 }
 
-function asError(error: unknown): Error {
+/**
+ * Coerce a thrown value into an Error instance without losing existing Error
+ * metadata.
+ *
+ * @evidence contracts/common.md#principled-implementation Existing Error instances pass through unchanged while non-Error throws wrap their string form.
+ * @evidence contracts/common.md#clear-and-simple-design One shared helper eliminates duplicate error-coercion functions across session protocol and state modules.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No thrown value is swallowed or substituted with a fixed message.
+ * @evidence contracts/common.md#meaningful-documentation Native headline states passthrough and wrapping semantics.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms single instanceof check.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work pure error coercion, nothing to share.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources returns one Error and retains nothing.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation operates only on in-memory thrown values.
+ */
+export function asError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
