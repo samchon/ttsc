@@ -170,11 +170,8 @@ func collectTestingLibraryState(ctx *Context) *testingLibraryState {
     callees:   map[*shimast.Node][]string{},
     presences: map[*shimast.Node]int{},
   }
-  if ctx == nil || ctx.File == nil {
-    return state
-  }
   for _, stmt := range ctx.File.Statements.Nodes {
-    if stmt == nil || stmt.Kind != shimast.KindImportDeclaration {
+    if stmt.Kind != shimast.KindImportDeclaration {
       continue
     }
     state.imports = append(state.imports, stmt)

@@ -20,9 +20,7 @@ func (r tanstackQueryRule) Name() string           { return "tanstack-query/" + 
 func (r tanstackQueryRule) NeedsTypeChecker() bool { return r.typed }
 func (r tanstackQueryRule) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (r tanstackQueryRule) Check(ctx *Context, node *shimast.Node) {
-  if r.run != nil {
-    r.run(ctx, node)
-  }
+  r.run(ctx, node)
 }
 
 // moduleMemberOf returns the name of the member that expression reads from a
@@ -79,7 +77,7 @@ func isUseQueriesHook(name string) bool {
 }
 
 func firstArgumentObject(call *shimast.CallExpression) *shimast.Node {
-  if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if len(call.Arguments.Nodes) == 0 {
     return nil
   }
   node := unwrapReferenceExpression(call.Arguments.Nodes[0])
@@ -90,17 +88,10 @@ func firstArgumentObject(call *shimast.CallExpression) *shimast.Node {
 }
 
 func arrayElements(node *shimast.Node) []*shimast.Node {
-  if node == nil {
+  if node == nil || node.Kind != shimast.KindArrayLiteralExpression {
     return nil
   }
-  if node.Kind != shimast.KindArrayLiteralExpression {
-    return nil
-  }
-  arr := node.AsArrayLiteralExpression()
-  if arr == nil || arr.Elements == nil {
-    return nil
-  }
-  return arr.Elements.Nodes
+  return node.AsArrayLiteralExpression().Elements.Nodes
 }
 
 // isObjectRestPattern reports whether name is an object pattern with a rest of
