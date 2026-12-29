@@ -228,7 +228,7 @@ func printVariableStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if declarators := severalDeclarators(node); assignsDeclarator(declarators) && !statementsHaveCommentBetween(ctx.Source, declarators) {
     return printDeclarators(ctx, node, declarators)
   }
-  declarations := node.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
+  declarations := variableDeclarations(node)
   values := make([]*shimast.Node, 0, len(declarations))
   for _, declaration := range declarations {
     if value := declaration.Initializer(); value != nil {

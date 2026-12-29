@@ -104,19 +104,12 @@ func isDeclarationWithoutRuntimeEffect(stmt *shimast.Node) bool {
   case shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration:
     return true
   case shimast.KindVariableStatement:
-    vs := stmt.AsVariableStatement()
-    if vs == nil || vs.DeclarationList == nil || !shimast.IsVar(vs.DeclarationList) {
+    if !shimast.IsVar(stmt.AsVariableStatement().DeclarationList) {
       return false
     }
-    list := vs.DeclarationList.AsVariableDeclarationList()
-    if list == nil || list.Declarations == nil {
-      return false
-    }
-    for _, declaration := range list.Declarations.Nodes {
-      if declaration != nil {
-        if v := declaration.AsVariableDeclaration(); v != nil && v.Initializer != nil {
-          return false
-        }
+    for _, declaration := range variableDeclarations(stmt) {
+      if declaration.Initializer() != nil {
+        return false
       }
     }
     return true

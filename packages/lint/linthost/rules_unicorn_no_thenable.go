@@ -59,12 +59,9 @@ func (unicornNoThenable) Check(ctx *Context, node *shimast.Node) {
     if !hasModifier(node, shimast.KindExportKeyword) {
       return
     }
-    list := node.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
-    for _, declaration := range list.Declarations.Nodes {
-      for _, name := range bindingIdentifierNodes(declaration.Name()) {
-        if identifierText(name) == "then" {
-          reportThenable(ctx, name)
-        }
+    for _, name := range variableStatementBindingNodes(node) {
+      if identifierText(name) == "then" {
+        reportThenable(ctx, name)
       }
     }
   case shimast.KindFunctionDeclaration, shimast.KindClassDeclaration, shimast.KindEnumDeclaration:

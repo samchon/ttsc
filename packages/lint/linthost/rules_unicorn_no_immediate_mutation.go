@@ -45,7 +45,7 @@ func (unicornNoImmediateMutation) Check(ctx *Context, node *shimast.Node) {
 func unicornAssignedValue(statement *shimast.Node) (string, *shimast.Node) {
   switch statement.Kind {
   case shimast.KindVariableStatement:
-    declarations := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
+    declarations := variableDeclarations(statement)
     if len(declarations) == 0 {
       return "", nil
     }

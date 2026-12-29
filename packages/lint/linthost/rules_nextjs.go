@@ -161,7 +161,7 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
       continue
     }
     if stmt.Kind == shimast.KindVariableStatement {
-      for _, decl := range stmt.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes {
+      for _, decl := range variableDeclarations(stmt) {
         name := identifierText(decl.AsVariableDeclaration().Name())
         if name == "" || !isAsyncFunction(stripParens(decl.AsVariableDeclaration().Initializer)) {
           continue
@@ -609,9 +609,9 @@ func nextjsExportedNameNode(stmt *shimast.Node) *shimast.Node {
     if !hasModifier(stmt, shimast.KindExportKeyword) {
       return nil
     }
-    decls := stmt.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations
-    if decls != nil && len(decls.Nodes) == 1 {
-      return decls.Nodes[0].AsVariableDeclaration().Name()
+    decls := variableDeclarations(stmt)
+    if len(decls) == 1 {
+      return decls[0].AsVariableDeclaration().Name()
     }
   }
   return nil

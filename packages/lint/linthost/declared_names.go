@@ -6,8 +6,9 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// declaredNameKinds are the declarations whose names the naming rules check.
-var declaredNameKinds = []shimast.Kind{
+// namingRuleDeclarationKinds are the declarations whose names the naming rules
+// check.
+var namingRuleDeclarationKinds = []shimast.Kind{
   shimast.KindVariableDeclaration,
   shimast.KindParameter,
   shimast.KindFunctionDeclaration,
@@ -24,10 +25,11 @@ var declaredNameKinds = []shimast.Kind{
   shimast.KindSetAccessor,
 }
 
-// declaredNamesOf returns the names that one of these declarations gives to
-// bindings or class members. A function without a body is an overload or a type
-// and gives none, nor do its parameters.
-func declaredNamesOf(node *shimast.Node) []*shimast.Node {
+// namingRuleDeclaredNames returns the names that one of
+// namingRuleDeclarationKinds gives to bindings or class members. Object-literal
+// methods and accessors, and bodyless function or non-abstract method overloads
+// (along with their parameters), are omitted.
+func namingRuleDeclaredNames(node *shimast.Node) []*shimast.Node {
   switch node.Kind {
   case shimast.KindVariableDeclaration:
     return bindingIdentifierNodes(node.Name())
@@ -52,6 +54,39 @@ func declaredNamesOf(node *shimast.Node) []*shimast.Node {
     return nil
   }
   return []*shimast.Node{name}
+}
+
+// variableDeclarations returns the declarators of a variable statement.
+func variableDeclarations(stmt *shimast.Node) []*shimast.Node {
+  return stmt.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
+}
+
+// variableStatementBindingNodes returns every identifier node that a
+// `var`/`let`/`const` statement binds, including those inside patterns.
+func variableStatementBindingNodes(stmt *shimast.Node) []*shimast.Node {
+  var nodes []*shimast.Node
+  for _, declaration := range variableDeclarations(stmt) {
+    nodes = append(nodes, bindingIdentifierNodes(declaration.Name())...)
+  }
+  return nodes
+}
+
+// bindingNamesOf returns every identifier name that variable or parameter
+// declarations bind, including those inside destructuring patterns.
+func bindingNamesOf(declarations []*shimast.Node) []string {
+  var names []string
+  for _, declaration := range declarations {
+    for _, name := range bindingIdentifierNodes(declaration.Name()) {
+      names = append(names, identifierText(name))
+    }
+  }
+  return names
+}
+
+// variableStatementBindingNames returns every name a `var`/`let`/`const`
+// statement declares, including those inside destructuring patterns.
+func variableStatementBindingNames(stmt *shimast.Node) []string {
+  return bindingNamesOf(variableDeclarations(stmt))
 }
 
 // declaredNameText returns a declared name without the `#` of a private one.

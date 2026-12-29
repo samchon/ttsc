@@ -13,30 +13,10 @@ func (noFuncAssign) Name() string           { return "no-func-assign" }
 func (noFuncAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noFuncAssign) NeedsTypeChecker() bool { return true }
 func (noFuncAssign) Check(ctx *Context, node *shimast.Node) {
-  checkImmutableBindingAssign(ctx, node, []shimast.Kind{
+  checkImmutableBindingAssign(ctx, []shimast.Kind{
     shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
-  }, noFuncAssignDeclarationName, "function")
-}
-
-// noFuncAssignDeclarationName returns the value-binding name introduced by a
-// function declaration or named function expression. Anonymous expressions do
-// not introduce a function-name binding.
-func noFuncAssignDeclarationName(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    if declaration := node.AsFunctionDeclaration(); declaration != nil {
-      return declaration.Name()
-    }
-  case shimast.KindFunctionExpression:
-    if expression := node.AsFunctionExpression(); expression != nil {
-      return expression.Name()
-    }
-  }
-  return nil
+  }, "function")
 }
 
 func init() {

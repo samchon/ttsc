@@ -367,7 +367,7 @@ func buildDeclarationUnits(stmts []*shimast.Node, spans []statementSpan, erasedN
   units := make([]declarationUnit, 0, len(stmts))
   owner := make(map[string]int)
   for index, stmt := range stmts {
-    names := declarationNames(stmt)
+    names := sortableDeclarationNames(stmt)
     exported := stmt != nil && stmt.ModifierFlags()&shimast.ModifierFlagsExport != 0
     movable := !spans[index].pinned && movableDeclaration(stmt, ambient || erasedNamespaces[index])
     joinsPrevious := false
@@ -476,22 +476,14 @@ func localExportNames(stmts []*shimast.Node) map[string]bool {
   return names
 }
 
-// declarationNames returns the names a declaration binds. String
-// module names are quoted so `declare module "x"` never collides with an
-// identifier `x`; an anonymous default export binds no name.
-func declarationNames(stmt *shimast.Node) []string {
-  if stmt == nil {
-    return nil
-  }
+// sortableDeclarationNames returns the names a declaration binds for
+// sort-exports grouping. String module names are quoted so `declare module "x"`
+// never collides with an identifier `x`; an anonymous default export binds no
+// name.
+func sortableDeclarationNames(stmt *shimast.Node) []string {
   switch stmt.Kind {
   case shimast.KindVariableStatement:
-    names := []string{}
-    for _, declaration := range variableDeclarations(stmt) {
-      for _, binding := range bindingIdentifierNodes(declaration.Name()) {
-        names = append(names, identifierText(binding))
-      }
-    }
-    return names
+    return variableStatementBindingNames(stmt)
   case shimast.KindModuleDeclaration:
     name := stmt.Name()
     if name != nil && name.Kind == shimast.KindStringLiteral {
@@ -507,19 +499,6 @@ func declarationNames(stmt *shimast.Node) []string {
     return []string{name}
   }
   return nil
-}
-
-// variableDeclarations returns the declarators of a variable statement.
-func variableDeclarations(stmt *shimast.Node) []*shimast.Node {
-  vs := stmt.AsVariableStatement()
-  if vs == nil || vs.DeclarationList == nil {
-    return nil
-  }
-  list := vs.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return nil
-  }
-  return list.Declarations.Nodes
 }
 
 // movableDeclaration reports whether moving a statement within a run of

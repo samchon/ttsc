@@ -50,10 +50,8 @@ func (unicornPreferExportFrom) Check(ctx *Context, node *shimast.Node) {
   }
   for _, statement := range node.Statements() {
     if statement.Kind == shimast.KindVariableStatement {
-      for _, declaration := range statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes {
-        for _, name := range bindingIdentifierNodes(declaration.Name()) {
-          declared[identifierText(name)]++
-        }
+      for _, name := range variableStatementBindingNames(statement) {
+        declared[name]++
       }
     } else if name := identifierText(statement.Name()); name != "" {
       declared[name]++

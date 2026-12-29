@@ -17,13 +17,13 @@ const idLengthMinimum = 2
 type idLength struct{}
 
 func (idLength) Name() string           { return "id-length" }
-func (idLength) Visits() []shimast.Kind { return declaredNameKinds }
+func (idLength) Visits() []shimast.Kind { return namingRuleDeclarationKinds }
 func (idLength) Check(ctx *Context, node *shimast.Node) {
   if node.Kind == shimast.KindImportSpecifier && node.AsImportSpecifier().PropertyName == nil {
     // The other module chose this name.
     return
   }
-  for _, name := range declaredNamesOf(node) {
+  for _, name := range namingRuleDeclaredNames(node) {
     if length := idLengthOf(declaredNameText(name)); length > 0 && length < idLengthMinimum {
       ctx.Report(name, "Identifier name '"+name.Text()+"' is too short (< "+strconv.Itoa(idLengthMinimum)+").")
     }

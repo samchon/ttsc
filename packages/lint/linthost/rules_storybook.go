@@ -622,18 +622,11 @@ func storybookDefaultMeta(file *shimast.SourceFile) *storybookMetaInfo {
 }
 
 func storybookDefaultMetaFromVariableStatement(file *shimast.SourceFile, stmt *shimast.Node) *storybookMetaInfo {
-  varStmt := stmt.AsVariableStatement()
-  if varStmt == nil || varStmt.DeclarationList == nil {
+  decls := variableDeclarations(stmt)
+  if len(decls) == 0 {
     return nil
   }
-  list := varStmt.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil || len(list.Declarations.Nodes) == 0 {
-    return nil
-  }
-  decl := list.Declarations.Nodes[0].AsVariableDeclaration()
-  if decl == nil {
-    return nil
-  }
+  decl := decls[0].AsVariableDeclaration()
   object, satisfies := storybookMetaObjectExpression(decl.Initializer)
   if object == nil {
     return nil
@@ -729,20 +722,10 @@ func storybookTopLevelVariables(file *shimast.SourceFile) map[string]*shimast.No
     if stmt == nil || stmt.Kind != shimast.KindVariableStatement {
       continue
     }
-    varStmt := stmt.AsVariableStatement()
-    if varStmt == nil || varStmt.DeclarationList == nil {
-      continue
-    }
-    list := varStmt.DeclarationList.AsVariableDeclarationList()
-    if list == nil || list.Declarations == nil {
-      continue
-    }
-    for _, item := range list.Declarations.Nodes {
+    for _, item := range variableDeclarations(stmt) {
       decl := item.AsVariableDeclaration()
-      if decl != nil {
-        if name := identifierText(decl.Name()); name != "" {
-          variables[name] = decl.Initializer
-        }
+      if name := identifierText(decl.Name()); name != "" {
+        variables[name] = decl.Initializer
       }
     }
   }
@@ -816,19 +799,8 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
       if !hasModifier(stmt, shimast.KindExportKeyword) || hasModifier(stmt, shimast.KindDefaultKeyword) {
         continue
       }
-      varStmt := stmt.AsVariableStatement()
-      if varStmt == nil || varStmt.DeclarationList == nil {
-        continue
-      }
-      list := varStmt.DeclarationList.AsVariableDeclarationList()
-      if list == nil || list.Declarations == nil {
-        continue
-      }
-      for _, item := range list.Declarations.Nodes {
+      for _, item := range variableDeclarations(stmt) {
         decl := item.AsVariableDeclaration()
-        if decl == nil {
-          continue
-        }
         if name := identifierText(decl.Name()); name != "" {
           exports = append(exports, storybookNamedExport{Name: name, Node: decl.Name(), Init: decl.Initializer})
           continue

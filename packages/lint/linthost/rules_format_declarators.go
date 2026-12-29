@@ -16,7 +16,7 @@ func severalDeclarators(statement *shimast.Node) []*shimast.Node {
   if statement == nil || statement.Kind != shimast.KindVariableStatement {
     return nil
   }
-  declarators := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
+  declarators := variableDeclarations(statement)
   if len(declarators) < 2 {
     return nil
   }
