@@ -51,7 +51,8 @@ func Open(fs vfs.FS, cwd, request string) (vfs.FS, string, error) {
   }
   config, virtual := tspath.RootedFilePathFromPath(rooted[0]), tspath.RootedFilePathFromPath(rooted[1])
   requested := tspath.ToRootedFilePath(request, tspath.RootedDirectoryPathFromPath(rooted[2]))
-  if tspath.CompareFilePaths(vfs.CaseSensitivityOf(fs), requested, config) != 0 {
+  sensitivity := vfs.CaseSensitivityOf(fs)
+  if tspath.CompareFilePaths(sensitivity, requested, config) != 0 {
     return fs, request, nil
   }
   if fs.FileExists(virtual) || fs.DirectoryExists(tspath.RootedDirectoryPath(virtual)) {
@@ -61,21 +62,22 @@ func Open(fs vfs.FS, cwd, request string) (vfs.FS, string, error) {
   if !ok {
     return nil, "", fmt.Errorf("cannot read private config overlay: %s", config)
   }
-  return overlayFS{FS: fs, path: virtual, text: text}, string(virtual), nil
+  return overlayFS{FS: fs, sensitivity: sensitivity, path: virtual, text: text}, string(virtual), nil
 }
 
 type overlayFS struct {
   vfs.FS
-  path tspath.RootedFilePath
-  text string
+  sensitivity tspath.CaseSensitivity
+  path        tspath.RootedFilePath
+  text        string
 }
 
 func (f overlayFS) FileExists(path tspath.RootedFilePath) bool {
-  return path == f.path || f.FS.FileExists(path)
+  return tspath.CompareFilePaths(f.sensitivity, path, f.path) == 0 || f.FS.FileExists(path)
 }
 
 func (f overlayFS) ReadFile(path tspath.RootedFilePath) (string, bool) {
-  if path == f.path {
+  if tspath.CompareFilePaths(f.sensitivity, path, f.path) == 0 {
     return f.text, true
   }
   return f.FS.ReadFile(path)

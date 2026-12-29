@@ -3,7 +3,6 @@ package configloaderscratch
 import (
   "os"
   "path/filepath"
-  "runtime"
   "strings"
   "testing"
 )
@@ -71,17 +70,15 @@ func TestTempBasesNeedExistingFolders(t *testing.T) {
       t.Errorf("TEMP, %s: selected %q, want %q", row.name, got, row.want)
     }
   }
-  // Windows compares the spelling of two folders. Elsewhere both are opened,
-  // and a missing one cannot be.
-  comparesSpelling := runtime.GOOS == "windows"
+  // Both folders are opened on every platform, so a missing folder reports an error.
   for _, row := range []struct {
     name, base, child string
     inside, known     bool
   }{
     {"a parent", outer, filepath.Dir(config), true, true},
     {"a sibling", temp, outer, false, true},
-    {"a missing base", missing, outer, false, comparesSpelling},
-    {"a missing child", outer, missing, false, comparesSpelling},
+    {"a missing base", missing, outer, false, false},
+    {"a missing child", outer, missing, false, false},
   } {
     if inside, err := containsDirectory(row.base, row.child); inside != row.inside || (err == nil) != row.known {
       t.Errorf("%s holds the folder: %t, %v", row.name, inside, err)

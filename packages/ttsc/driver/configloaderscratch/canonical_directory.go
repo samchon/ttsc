@@ -1,19 +1,21 @@
-//go:build !windows
-
 package configloaderscratch
 
 import (
   "os"
   "path/filepath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
-// canonicalDirectory resolves the existing directory on non-Windows hosts.
+// canonicalDirectory returns the directory's physical filesystem path through
+// the shared pathidentity owner, resolving links, junctions and short names.
 func canonicalDirectory(path string) (string, error) {
-  return filepath.EvalSymlinks(path)
+  return pathidentity.Physical(path)
 }
 
-// containsDirectory compares opened filesystem identities so case-only aliases
-// on a case-insensitive POSIX volume cannot hide an ancestor relationship.
+// containsDirectory compares opened filesystem identities so case-only aliases,
+// Windows per-directory case sensitivity and junctions are judged by real file
+// identity rather than OS-level spelling assumptions.
 func containsDirectory(base, child string) (bool, error) {
   baseInfo, err := os.Stat(base)
   if err != nil {

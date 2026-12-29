@@ -33,8 +33,9 @@ func plainPath(path string) string {
 var folderCase = func(folder string) LetterCase {
   sensitive, err := isCaseSensitive(folder)
   switch {
-  // Windows refuses the name of a pattern such as `**`, which can name no folder.
-  case namesNothing(err), errors.Is(err, windows.ERROR_INVALID_NAME):
+  // Windows refuses the name of a pattern such as `**`, which can name no folder,
+  // and a regular file is no folder either.
+  case namesNothing(err), errors.Is(err, windows.ERROR_INVALID_NAME), errors.Is(err, windows.ERROR_DIRECTORY):
     return CaseMissing
   case err != nil:
     return CaseUnknown
@@ -63,6 +64,13 @@ func isCaseSensitive(folder string) (bool, error) {
     return false, err
   }
   defer windows.CloseHandle(handle)
+  var info windows.ByHandleFileInformation
+  if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+    return false, err
+  }
+  if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+    return false, windows.ERROR_DIRECTORY
+  }
   var flags uint32
   err = windows.GetFileInformationByHandleEx(handle, windows.FileCaseSensitiveInfo, (*byte)(unsafe.Pointer(&flags)), uint32(unsafe.Sizeof(flags)))
   return flags&windows.FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0, err

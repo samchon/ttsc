@@ -30,7 +30,7 @@ type storedNames struct {
 // newStoredNames returns the stored names of disk for one batch of a project.
 // disk has to answer without a cache of the load.
 func newStoredNames(disk innervfs.FS, project tspath.RootedDirectoryPath) *storedNames {
-  return &storedNames{disk: disk, project: strings.TrimSuffix(project.AsString(), "/") + "/"}
+  return &storedNames{disk: disk, project: caselessName(strings.TrimSuffix(project.AsString(), "/") + "/")}
 }
 
 // differ reports whether a folder lists name, or a folder of it, in another
@@ -38,7 +38,7 @@ func newStoredNames(disk innervfs.FS, project tspath.RootedDirectoryPath) *store
 // that the caller gave them, whatever the disk says. An absent file differs from
 // nothing.
 func (s *storedNames) differ(name tspath.RootedFilePath) bool {
-  for current := name.AsPath(); !strings.HasPrefix(s.project, strings.TrimSuffix(current.AsString(), "/")+"/"); {
+  for current := name.AsPath(); !strings.HasPrefix(s.project, caselessName(strings.TrimSuffix(current.AsString(), "/")+"/")); {
     folder := current.Directory()
     if folder.AsPath() == current {
       return false

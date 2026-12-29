@@ -2,13 +2,11 @@
 
 package main
 
-import "github.com/samchon/ttsc/packages/ttsc/driver/finalpath"
+import "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 
-// diskRealpath asks the opened object for its final path. filepath.EvalSymlinks
-// can leave a readable file below a directory junction unresolved on Windows,
-// which would erase the physical identity this state exists to retain.
+// diskRealpath asks the opened object for its final path through pathidentity.
 func diskRealpath(path string) string {
-  resolved, err := finalpath.Of(extendedPath(path))
+  resolved, err := pathidentity.Physical(extendedPath(path))
   if err != nil {
     return ""
   }

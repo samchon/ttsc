@@ -69,23 +69,57 @@ type Evaluation struct {
 // therefore never meets a value of another ttsc version or an incomplete one:
 // every process starts empty.
 //
+// maxStoreEntries bounds the evaluations retained by one Store so a long-lived
+// resident host alternating across many workspaces cannot grow unboundedly.
+const maxStoreEntries = 128
+
 // @evidence contracts/common.md#principled-implementation An entry is addressed by everything a caller can vary and judged by the recorded state of its inputs, never by age.
-// @evidence contracts/common.md#clear-and-simple-design One map behind one lock serves every executable format of every plugin.
+// @evidence contracts/common.md#clear-and-simple-design One bounded map and per-key in-flight table behind one lock serve every executable format of every plugin without holding the lock across child-process loads.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts What the inputs cannot show is documented as a limit, and no timer or file name stands in for it.
 // @evidence contracts/common.md#meaningful-documentation The comment states the lifetime of a value, its limits and the zero and nil stores.
 // @evidence contracts/portability.md#os-neutral-implementation Keys are the native paths of the caller, the working directory is what the operating system reports, and Windows variable names are compared without case.
-// @evidence contracts/performance.md#efficient-algorithms A lookup costs one map access and one check per recorded input.
-// @evidence contracts/performance.md#reuse-equivalent-work A process that would repeat an evaluation with unchanged inputs is not started.
-// @evidence contracts/performance.md#bound-retention-and-release-resources One entry per config file, resolution root and working directory is held, and a new evaluation replaces it.
+// @evidence contracts/performance.md#efficient-algorithms A lookup costs one map access and one check per recorded input; unrelated keys evaluate concurrently without lock contention.
+// @evidence contracts/performance.md#reuse-equivalent-work Completed proven evaluations and identical in-flight evaluations are shared so a process is not started twice for unchanged inputs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most maxStoreEntries evaluations are retained with LRU eviction, and Clear releases every retained entry.
 type Store struct {
-  mu      sync.Mutex
-  entries map[request]entry
+  mu       sync.Mutex
+  entries  map[request]entry
+  inflight map[request]*inflightCall
+  clock    uint64
 }
 
 // entry is one kept evaluation with the digest of the environment it ran in.
 type entry struct {
   environment string
   evaluation  Evaluation
+  used        uint64
+}
+
+type inflightCall struct {
+  environment string
+  done        chan struct{}
+  evaluation  Evaluation
+  err         error
+}
+
+// Clear drops all retained evaluations from the store. In-flight evaluations
+// continue to completion for their callers without blocking Clear.
+//
+// @evidence contracts/common.md#principled-implementation Releases every cached entry under the store mutex so resident hosts can drop config memory explicitly on reset or shutdown.
+// @evidence contracts/common.md#clear-and-simple-design Nil-safe single method complements bounded LRU retention.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Clears only cached entries without disturbing unrelated in-flight calls.
+// @evidence contracts/common.md#meaningful-documentation Native prose states scope and non-blocking interaction with in-flight calls.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Pure in-memory map release.
+// @evidence contracts/performance.md#efficient-algorithms Constant-time map replacement under the mutex.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Releases cached values rather than coordinating reuse.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Explicitly releases all retained Evaluation references held by Store.
+func (s *Store) Clear() {
+  if s == nil {
+    return
+  }
+  s.mu.Lock()
+  s.entries = nil
+  s.mu.Unlock()
 }
 
 // request names the evaluation a caller asks for.
@@ -110,8 +144,8 @@ type request struct {
 // @evidence contracts/common.md#meaningful-documentation The comment states when load runs and which answers are not kept.
 // @evidence contracts/portability.md#os-neutral-implementation Stat follows native links even when the store is absent or the working directory is unavailable.
 // @evidence contracts/performance.md#efficient-algorithms One digest of the environment precedes input comparison, which stops at the first change. Only a fresh load probes the entry again.
-// @evidence contracts/performance.md#reuse-equivalent-work The lock covers the evaluation, so a second request for the same config waits for its answer.
-// @evidence contracts/performance.md#bound-retention-and-release-resources An outdated entry is dropped before its replacement is evaluated, and the lock is released on every return.
+// @evidence contracts/performance.md#reuse-equivalent-work Per-key in-flight coordination coalesces concurrent requests for the same key and environment while allowing unrelated keys to evaluate concurrently without holding the store mutex.
+// @evidence contracts/performance.md#bound-retention-and-release-resources An outdated entry is dropped before its replacement is evaluated, entries are bounded by maxStoreEntries with LRU eviction, and the lock is released before any external load runs.
 func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluation, error)) (Evaluation, error) {
   if s == nil {
     return loadExecutableConfig(location, load)
@@ -122,20 +156,83 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
   }
   key := request{location: location, resolutionRoot: resolutionRoot, cwd: cwd}
   environment := environmentDigest(os.Environ(), runtime.GOOS)
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  if kept, found := s.entries[key]; found && kept.environment == environment && kept.evaluation.Current() {
-    return kept.evaluation, nil
-  }
-  delete(s.entries, key)
-  loaded, err := loadExecutableConfig(location, load)
-  if err == nil && loaded.Proven() {
-    if s.entries == nil {
-      s.entries = map[request]entry{}
+
+  for {
+    s.mu.Lock()
+    if active, ok := s.inflight[key]; ok {
+      s.mu.Unlock()
+      <-active.done
+      if active.environment == environment {
+        return active.evaluation, active.err
+      }
+      continue
     }
-    s.entries[key] = entry{environment: environment, evaluation: loaded}
+    kept, found := s.entries[key]
+    if found && kept.environment == environment {
+      s.mu.Unlock()
+      if kept.evaluation.Current() {
+        s.mu.Lock()
+        if current, still := s.entries[key]; still && current.environment == environment {
+          s.clock++
+          current.used = s.clock
+          s.entries[key] = current
+        }
+        s.mu.Unlock()
+        return kept.evaluation, nil
+      }
+      s.mu.Lock()
+      if active, ok := s.inflight[key]; ok {
+        s.mu.Unlock()
+        <-active.done
+        if active.environment == environment {
+          return active.evaluation, active.err
+        }
+        continue
+      }
+    }
+    delete(s.entries, key)
+    call := &inflightCall{environment: environment, done: make(chan struct{})}
+    if s.inflight == nil {
+      s.inflight = map[request]*inflightCall{}
+    }
+    s.inflight[key] = call
+    s.mu.Unlock()
+
+    loaded, loadErr := func() (ev Evaluation, runErr error) {
+      defer func() {
+        s.mu.Lock()
+        if s.inflight[key] == call {
+          delete(s.inflight, key)
+        }
+        if runErr == nil && ev.Proven() {
+          if s.entries == nil {
+            s.entries = map[request]entry{}
+          }
+          if _, exists := s.entries[key]; !exists && len(s.entries) >= maxStoreEntries {
+            var oldestKey request
+            var oldestUsed uint64
+            first := true
+            for k, v := range s.entries {
+              if first || v.used < oldestUsed {
+                oldestKey = k
+                oldestUsed = v.used
+                first = false
+              }
+            }
+            delete(s.entries, oldestKey)
+          }
+          s.clock++
+          s.entries[key] = entry{environment: environment, evaluation: ev, used: s.clock}
+        }
+        call.evaluation = ev
+        call.err = runErr
+        close(call.done)
+        s.mu.Unlock()
+      }()
+      return loadExecutableConfig(location, load)
+    }()
+    return loaded, loadErr
   }
-  return loaded, err
 }
 
 func loadExecutableConfig(location string, load func() (Evaluation, error)) (Evaluation, error) {
@@ -286,7 +383,7 @@ func ReadConfigFile(location string) ([]byte, Evaluation, error) {
   observed := Evaluation{Complete: true, Inputs: []string{location}}
   stat, err := os.Stat(location)
   if err != nil {
-    if errors.Is(err, fs.ErrNotExist) {
+    if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
       observed.Hashes, observed.Realpaths = map[string]*string{location: nil}, map[string]*string{location: nil}
     }
     return nil, observed, err
