@@ -232,4 +232,18 @@ export const test_playground_compiler_lifecycle_fences_stale_dependency_tasks =
     );
     assert.equal(invalidatedMidMutate, false);
     assert.equal(resets, 1);
+
+    // A rejected queued task propagates its error without poisoning later tasks.
+    await assert.rejects(
+      () =>
+        lifecycle.enqueue(async () => {
+          throw new Error("queued task failure");
+        }),
+      /queued task failure/,
+    );
+    let ranAfterFailure = false;
+    await lifecycle.enqueue(async () => {
+      ranAfterFailure = true;
+    });
+    assert.equal(ranAfterFailure, true);
   };

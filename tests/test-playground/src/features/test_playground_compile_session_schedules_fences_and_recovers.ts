@@ -407,6 +407,129 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
       ],
     );
 
+    // 7. Generation/epoch fencing across async boundaries in retryBoot,
+    // recoverTerminalWorker, run, and bundle.
+    {
+      const fenceLifecycle = new PlaygroundCompilerLifecycle();
+      const fencePhases: PlaygroundBootPhase[] = [];
+      let resetHook: () => Promise<void> = async () => {};
+      let connectHook: () => Promise<ICompilerService> = async () => service;
+      let installHook: () => Promise<unknown | null> = async () => null;
+      const fenceSession = new PlaygroundCompileSession({
+        lifecycle: fenceLifecycle,
+        dependencies: {
+          installForSource: () => installHook(),
+          clear: () => {},
+        } as unknown as PlaygroundDependencySession,
+        connect: () => connectHook(),
+        resetClient: () => resetHook(),
+        onResult: () => {},
+        onLintDiagnostics: () => {},
+        onBootPhase: (p) => fencePhases.push(p),
+        onBootError: () => {},
+      });
+
+      // recoverTerminalWorker fail callback skips when replacement is superseded during reset.
+      const capturedForRecover = fenceLifecycle.capture();
+      resetHook = async () => {
+        fenceLifecycle.invalidate();
+      };
+      fencePhases.length = 0;
+      assert.equal(
+        await fenceSession.recoverTerminalWorker(terminal, capturedForRecover),
+        true,
+      );
+      assert.equal(fencePhases.includes("failed"), false);
+
+      // retryBoot exits cleanly when superseded during reset, during connect resolve, and during connect reject.
+      fencePhases.length = 0;
+      resetHook = async () => {
+        fenceLifecycle.invalidate();
+      };
+      await fenceSession.retryBoot();
+      assert.equal(fencePhases.includes("ready"), false);
+
+      resetHook = async () => {};
+      connectHook = async () => {
+        fenceLifecycle.invalidate();
+        return service;
+      };
+      fencePhases.length = 0;
+      await fenceSession.retryBoot();
+      assert.equal(fencePhases.includes("ready"), false);
+
+      connectHook = async () => {
+        fenceLifecycle.invalidate();
+        throw new Error("superseded boot reject");
+      };
+      fencePhases.length = 0;
+      await fenceSession.retryBoot();
+      assert.equal(fencePhases.includes("failed"), false);
+
+      // run() exits cleanly when invalidated during install, compile, lint, or catch;
+      // and recovers when compile throws a terminal Worker error.
+      connectHook = async () => service;
+      installHook = async () => {
+        fenceSession.invalidateCompile();
+        return null;
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: true }, 0);
+
+      installHook = async () => null;
+      const origCompile = service.compile;
+      const origLint = service.lint;
+      service.compile = async () => {
+        fenceSession.invalidateCompile();
+        return { type: "success", target: "javascript", value: "" };
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: true }, 0);
+
+      service.compile = async () => ({
+        type: "success",
+        target: "javascript",
+        value: "",
+      });
+      service.lint = async () => {
+        fenceSession.invalidateCompile();
+        return { diagnostics: [] };
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: true }, 0);
+
+      service.compile = async () => {
+        fenceSession.invalidateCompile();
+        throw new Error("stale compile throw");
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: false }, 0);
+
+      fencePhases.length = 0;
+      service.compile = async () => {
+        throw terminal;
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: false }, 0);
+      assert.equal(fencePhases.at(-1), "failed");
+      service.compile = origCompile;
+      service.lint = origLint;
+
+      // bundle() returns cancelled when attempt is invalidated during installForSource.
+      const bundleAttempt = execution.begin();
+      installHook = async () => {
+        execution.invalidate("cancelled during install");
+        return null;
+      };
+      assert.deepEqual(
+        await fenceSession.bundle(
+          bundleAttempt,
+          fenceLifecycle.capture(),
+          "const a = 1;",
+          { typia: true, lint: false },
+          0,
+        ),
+        { kind: "cancelled" },
+      );
+
+      fenceSession.dispose();
+    }
+
     compile.dispose();
     dependencies.dispose();
   };

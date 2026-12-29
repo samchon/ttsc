@@ -296,12 +296,9 @@ export class PlaygroundCompileSession {
    * @evidence contracts/common.md#meaningful-documentation Native prose states retry ordering under the documentation skill.
    */
   public async retryBoot(): Promise<void> {
-    const failedGeneration = this.options.lifecycle.capture();
     const retryGeneration = this.invalidateGeneration(
       "compiler retry requested",
-      failedGeneration,
-    );
-    if (retryGeneration === undefined) return;
+    )!;
     await this.options.resetClient();
     if (!retryGeneration.isCurrent()) return;
     try {

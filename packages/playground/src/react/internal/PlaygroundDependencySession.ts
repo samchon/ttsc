@@ -225,7 +225,6 @@ export class PlaygroundDependencySession {
             if (!isCurrent()) return null;
           }
           if (Object.keys(installed.compilerFiles).length > 0) {
-            if (!isCurrent()) return null;
             const service = await this.options.connect();
             if (!isCurrent()) return null;
             workerMutated = true;
@@ -366,10 +365,7 @@ export class PlaygroundDependencySession {
     if (this.quietMs <= 0) return Promise.resolve(isCurrent());
     this.cancelQuietWait();
     return new Promise<boolean>((resolve) => {
-      let settled = false;
       const finish = (completed: boolean): void => {
-        if (settled) return;
-        settled = true;
         if (this.quietCancel === cancel) this.quietCancel = null;
         clearTimeout(timer);
         resolve(completed);

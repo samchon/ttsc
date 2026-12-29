@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { gzipSync } from "node:zlib";
 
 import { installPlaygroundDependencies } from "../../../../packages/playground/src/npm/installPlaygroundDependencies";
 import {
   downloadTarball,
+  fetchNpmMetadata,
   throwIfAborted,
+  toTypesPackageName,
   validateNpmByteLimit,
 } from "../../../../packages/playground/src/npm/internal/npmRegistry";
 import { createRegistry, installNpmFixture } from "../internal/npmFixture";
@@ -229,5 +232,119 @@ export const test_npm_registry_edge_cases_and_tar_headers =
         /compressed byte limit/,
       );
       assert.equal(cancelled, true);
+
+      // 6. toTypesPackageName scoped/malformed, invalid octal tar size,
+      // equalBytes SRI length mismatch, and stream/response cancel rejections.
+      assert.equal(toTypesPackageName("@scope/pkg"), "@types/scope__pkg");
+      assert.equal(toTypesPackageName("@broken"), "@types/@broken");
+
+      // Invalid non-octal entry size in tar header offset 124..136.
+      const badTar = new Uint8Array(1536);
+      const encoder = new TextEncoder();
+      badTar.set(encoder.encode("package/a.js"), 0);
+      badTar.set(encoder.encode("notoctal"), 124);
+      badTar[156] = "0".charCodeAt(0);
+      const badTarGz = gzipSync(badTar);
+      await assert.rejects(
+        () =>
+          installNpmFixture({
+            tarball: badTarGz.buffer.slice(
+              badTarGz.byteOffset,
+              badTarGz.byteOffset + badTarGz.byteLength,
+            ) as ArrayBuffer,
+          }),
+        /Invalid tar entry size/,
+      );
+
+      // SRI integrity digest with valid base64 of the wrong byte length (equalBytes length mismatch).
+      await assert.rejects(
+        () =>
+          installNpmFixture({
+            tarball: createTarball([
+              {
+                path: "package/package.json",
+                body: JSON.stringify({ name: "fixture", version: "1.0.0" }),
+              },
+            ]),
+            dist: { integrity: "sha512-AAAA" },
+          }),
+        /integrity/,
+      );
+
+      // Stream cancel() rejection during overflow is swallowed cleanly so the byte-limit error surfaces.
+      let overflowPulls = 0;
+      const rejectingOverflowFetch = async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              overflowPulls++;
+              controller.enqueue(new Uint8Array([1, 2, 3]));
+              if (overflowPulls >= 3) controller.close();
+            },
+            cancel() {
+              return Promise.reject(new Error("cancel failed on overflow"));
+            },
+          }),
+        );
+      await assert.rejects(
+        () =>
+          downloadTarball(
+            rejectingOverflowFetch,
+            "https://tar.invalid/overflow.tgz",
+            undefined,
+            validateNpmByteLimit(4, "compressed"),
+          ),
+        /compressed byte limit/,
+      );
+
+      // Stream cancel() rejection during mid-read abort is swallowed cleanly so the abort reason surfaces.
+      const midReadAbort = new AbortController();
+      const rejectingAbortFetch = async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull() {
+              midReadAbort.abort(new Error("mid-read stop"));
+              return new Promise(() => {});
+            },
+            cancel() {
+              return Promise.reject(new Error("cancel failed on abort"));
+            },
+          }),
+        );
+      await assert.rejects(
+        () =>
+          downloadTarball(
+            rejectingAbortFetch,
+            "https://tar.invalid/abort.tgz",
+            midReadAbort.signal,
+            validateNpmByteLimit(64, "compressed"),
+          ),
+        /mid-read stop/,
+      );
+
+      // Response body.cancel() rejection during post-fetch abort handoff is swallowed cleanly.
+      const handoffAbort = new AbortController();
+      const rejectingBodyFetch = async () => {
+        handoffAbort.abort(new Error("handoff stop"));
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          body: {
+            cancel: () => Promise.reject(new Error("body cancel boom")),
+          },
+          json: async () => ({}),
+        } as unknown as Response;
+      };
+      await assert.rejects(
+        () =>
+          fetchNpmMetadata(
+            rejectingBodyFetch,
+            "pkg",
+            false,
+            handoffAbort.signal,
+          ),
+        /handoff stop/,
+      );
     }
   };
