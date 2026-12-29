@@ -8,6 +8,7 @@ import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touc
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import { settleAll } from "../../../system/process/settleAll";
 import type { ResidentCheckLookups } from "../ResidentCheckLookups";
 import { ResidentCheckProcess } from "../ResidentCheckProcess";
 import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions";
@@ -1033,17 +1034,9 @@ export class ResidentCheckWatchSession {
       const joined = this.trackRetirement(child);
       return this.closed ? child.close() : joined;
     });
-    this.retirement = Promise.allSettled([previous, ...retiring]).then(
-      (results) => {
-        const errors = results.flatMap((result) =>
-          result.status === "rejected" ? [result.reason] : [],
-        );
-        if (errors.length !== 0)
-          throw new AggregateError(
-            errors,
-            "ttsc: resident check retirement failed",
-          );
-      },
+    this.retirement = settleAll(
+      [previous, ...retiring],
+      "ttsc: resident check retirement failed",
     );
     void this.retirement.catch(() => {});
     this.processes.clear();
@@ -1607,13 +1600,10 @@ export class ResidentCheckWatchSession {
     this.processes.delete(key);
     if (this.membershipHost === host) this.membershipHost = undefined;
     const previousRetirement = this.retirement;
-    this.retirement = Promise.allSettled([
+    this.retirement = settleAll([
       previousRetirement,
       this.trackRetirement(host),
-    ]).then((results) => {
-      const failed = results.find((result) => result.status === "rejected");
-      if (failed?.status === "rejected") throw failed.reason;
-    });
+    ]);
     void this.retirement.catch(() => {});
     await this.retirement;
     this.assertOpen(generation);

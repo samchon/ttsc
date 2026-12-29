@@ -15,6 +15,7 @@ import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdent
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { HostProcessStart } from "../../system/process/HostProcessStart";
 import type { StartHostProcess } from "../../system/process/StartHostProcess";
+import { attemptEach } from "../../system/process/attemptEach";
 import { ResidentTransformServeHost } from "./ResidentTransformServeHost";
 import { windowsEnvironmentNames } from "./input/windowsEnvironmentNames";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
@@ -455,16 +456,29 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every host and idle timer is released.
    */
   export function dispose(): void {
-    owner?.server.close();
-    clearOwner();
+    const server = owner?.server;
+    const remotes = [...REMOTE.values()];
+    const connections = [...CONNECTIONS];
+    const entries = [...HOSTS];
     requests = new WeakMap();
-    for (const socket of REMOTE.values()) socket.destroy();
     REMOTE.clear();
-    for (const socket of CONNECTIONS) socket.destroy();
     CONNECTIONS.clear();
     LEASED.clear();
     HELD.clear();
-    for (const [key, entry] of [...HOSTS]) retire(key, entry);
+    attemptEach(
+      [
+        () => server?.close(),
+        () => clearOwner(),
+        ...remotes.map((socket) => () => socket.destroy()),
+        ...connections.map((socket) => () => socket.destroy()),
+        ...entries.map(
+          ([key, entry]) =>
+            () =>
+              retire(key, entry),
+        ),
+      ],
+      (step) => step(),
+    );
   }
 
   /** One recency scan removes only idle, unleased entries under pressure. */

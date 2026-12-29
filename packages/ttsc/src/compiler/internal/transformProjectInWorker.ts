@@ -101,7 +101,7 @@ export function transformProjectInWorker(
       if (reusable) {
         pool.park(worker);
       } else {
-        void worker.terminate();
+        terminateQuietly(worker);
       }
     };
     const onMessage = (reply: TransformProjectWorkerReply): void => {
@@ -181,7 +181,7 @@ const IDLE_RETIREMENTS = new WeakMap<Worker, () => void>();
  */
 function parkIdleWorker(worker: Worker): void {
   if (IDLE_WORKERS.length >= MAX_IDLE_WORKERS) {
-    void worker.terminate();
+    terminateQuietly(worker);
     return;
   }
   const retire = (): void => {
@@ -196,6 +196,11 @@ function parkIdleWorker(worker: Worker): void {
   IDLE_RETIREMENTS.set(worker, retire);
   worker.unref();
   IDLE_WORKERS.push(worker);
+}
+
+/** Terminate a worker without leaving an unhandled termination rejection. */
+function terminateQuietly(worker: Worker): void {
+  void Promise.resolve(worker.terminate()).catch(() => undefined);
 }
 
 /** Take a worker out of the idle pool, detaching its idle-time listener. */

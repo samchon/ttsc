@@ -10,6 +10,7 @@ import { withWorkspaceInputFiles } from "../../../compiler/internal/build/withWo
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import { settleAll } from "../../../system/process/settleAll";
 import { PendingResidentCheckWatchChanges } from "../PendingResidentCheckWatchChanges";
 import { createWorkspaceProjectChecks } from "../createWorkspaceProjectChecks";
 import { AsyncWatchTopology } from "./AsyncWatchTopology";
@@ -321,9 +322,7 @@ export class WorkspaceProjectWatch {
     });
     this.retired.length = 0;
     try {
-      const results = await Promise.allSettled(leaving);
-      for (const result of results)
-        if (result.status === "rejected") throw result.reason;
+      await settleAll(leaving);
     } finally {
       for (const eviction of leaving) this.evictions.delete(eviction);
     }
@@ -344,21 +343,16 @@ export class WorkspaceProjectWatch {
     this.retired.length = 0;
     this.units.clear();
     this.reached.clear();
-    const results = await Promise.allSettled([
-      ...this.evictions,
-      ...units.flatMap((unit) => [
-        closeOwner(unit.topology),
-        closeOwner(unit.session),
-      ]),
-    ]);
-    const errors = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : [],
+    await settleAll(
+      [
+        ...this.evictions,
+        ...units.flatMap((unit) => [
+          closeOwner(unit.topology),
+          closeOwner(unit.session),
+        ]),
+      ],
+      "ttsc: workspace project watch shutdown failed",
     );
-    if (errors.length !== 0)
-      throw new AggregateError(
-        errors,
-        "ttsc: workspace project watch shutdown failed",
-      );
   }
 
   /** A link can move before the old watch hears about it (#3381). */

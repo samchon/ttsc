@@ -1,9 +1,7 @@
-import path from "node:path";
-
 import { createLockPause } from "../../../internal/createLockPause";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { formatDuration } from "../../../plugin/internal/source/formatDuration";
-import { DirectoryLock } from "../../../system/lock/DirectoryLock";
+import type { DirectoryLock } from "../../../system/lock/DirectoryLock";
 import type { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { readDependencyCache } from "./readDependencyCache";
 import { ttsxLock } from "./ttsxLock";
@@ -78,13 +76,14 @@ export namespace DependencyBuildAdmission {
       if (reuse !== null) return reuse;
       const remaining = timeoutMs - (performance.now() - startedAt);
       if (remaining <= 0) throw timeoutError(timeoutMs);
-      if (!lockCanChange(lock, canChange)) return build();
+      if (!ttsxLock.canChange(lock.directory, canChange)) return build();
       let lease: ReturnType<DirectoryLock["acquire"]>;
       try {
         lease = lock.acquire();
       } catch {
         return build();
       }
+      if (lease === "removed") continue;
       if (typeof lease === "string") {
         const waited = wait(
           cacheDir,
@@ -95,12 +94,15 @@ export namespace DependencyBuildAdmission {
         );
         if (waited.outcome === "built") return waited.built;
         if (waited.outcome === "unusable") return build();
-        if (waited.outcome === "abandoned" && lockCanChange(lock, canChange))
+        if (waited.outcome === "abandoned") {
+          if (!ttsxLock.canChange(lock.directory, canChange, true))
+            return build();
           try {
             if (lock.reclaim(waited.generation) === "busy") return build();
           } catch {
             return build();
           }
+        }
         continue;
       }
       const held = lease;
@@ -110,7 +112,7 @@ export namespace DependencyBuildAdmission {
           return built ?? build();
         },
         () => {
-          if (lockCanChange(lock, canChange)) lock.release(held);
+          if (ttsxLock.canChange(lock.directory, canChange)) lock.release(held);
           else held.abandon();
         },
         () => undefined,
@@ -148,7 +150,8 @@ export namespace DependencyBuildAdmission {
     for (;;) {
       const reuse = readDependencyCache(cacheDir, metaPath, canChange);
       if (reuse !== null) return { outcome: "built", built: reuse };
-      if (!lockCanChange(lock, canChange)) return { outcome: "released" };
+      if (!ttsxLock.canChange(lock.directory, canChange))
+        return { outcome: "released" };
       const seen = lock.inspect();
       if (seen.state === "released") {
         const built = readDependencyCache(cacheDir, metaPath, canChange);
@@ -169,19 +172,6 @@ export namespace DependencyBuildAdmission {
       pause(remaining);
     }
   }
-}
-
-/** Recheck the directories that the lock changes. */
-function lockCanChange(
-  { directory }: DirectoryLock,
-  canChange?: (directory: string) => boolean,
-): boolean {
-  return (
-    canChange === undefined ||
-    [DirectoryLock.CURRENT, DirectoryLock.RETIRED].every((name) =>
-      canChange(path.join(directory, name)),
-    )
-  );
 }
 
 /** Expiration limits a contender; it never grants retirement authority. */

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { CallbackScope } from "../../../system/process/CallbackScope";
 import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { WatchPaths } from "./WatchPaths";
@@ -54,7 +55,8 @@ export class PlaceWatch<
    * path and hears nothing below the new one (samchon/ttsc#3689).
    */
   private readonly renamed = new Set<string>();
-  private scheduled: NodeJS.Immediate | undefined;
+  private readonly callbacks: CallbackScope;
+  private cancelScheduled: (() => void) | undefined;
   /** Possible steps by folded name, with true only at exact places (#3480). */
   private readonly steps = new Map<string, boolean>();
   private readonly watchers = new Map<string, DirectoryWatcher>();
@@ -62,7 +64,11 @@ export class PlaceWatch<
   private readonly whole = new Set<string>();
 
   /** Nothing is watched before the first `settle`. */
-  public constructor(private readonly owner: Owner<Place>) {}
+  public constructor(private readonly owner: Owner<Place>) {
+    this.callbacks = new CallbackScope((error) => {
+      if (!this.closed) this.owner.onError(error);
+    });
+  }
 
   /**
    * A key for possible matches. Equality only asks for another observation.
@@ -111,7 +117,7 @@ export class PlaceWatch<
 
   /** Whether an event still waits to be decided. */
   public get pending(): boolean {
-    return this.scheduled !== undefined;
+    return this.cancelScheduled !== undefined;
   }
 
   /**
@@ -369,13 +375,14 @@ export class PlaceWatch<
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.callbacks.close();
     this.release();
   }
 
   /** An empty observation can be followed by another question (#3526). */
   private release(): void {
-    if (this.scheduled !== undefined) clearImmediate(this.scheduled);
-    this.scheduled = undefined;
+    this.cancelScheduled?.();
+    this.cancelScheduled = undefined;
     this.held = [];
     this.expected.clear();
     this.above.clear();
@@ -458,9 +465,9 @@ export class PlaceWatch<
   }
 
   private schedule(): void {
-    if (this.closed) return;
-    this.scheduled ??= setImmediate(() => {
-      this.scheduled = undefined;
+    if (this.closed || this.cancelScheduled !== undefined) return;
+    this.cancelScheduled = this.callbacks.soon("place watch", () => {
+      this.cancelScheduled = undefined;
       const doubted = [...this.doubted];
       this.doubted.clear();
       let moved: readonly Place[] = [];

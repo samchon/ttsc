@@ -10,6 +10,7 @@ import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITt
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { TtscSingleFileEmitOptions } from "../../../structures/internal/TtscSingleFileEmitOptions";
 import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
+import { settleAll } from "../../../system/process/settleAll";
 import { PendingResidentCheckWatchChanges } from "../PendingResidentCheckWatchChanges";
 import type { parseTtscBuildArgs } from "../parseTtscBuildArgs";
 import { relativeToCwd } from "../relativeToCwd";
@@ -396,22 +397,17 @@ export function runWatch(
       residentClosing,
       workspaceClosing,
     ]).then(() => residentCheckProcesses.close());
-    closing = Promise.allSettled([
-      topologyClosing,
-      residentClosing,
-      workspaceClosing,
-      activeClosing,
-      poolClosing,
-    ]).then((results) => {
-      const errors = results.flatMap((result) =>
-        result.status === "rejected" ? [result.reason] : [],
-      );
-      if (errors.length !== 0)
-        throw new AggregateError(
-          errors,
-          `ttsc: watch shutdown failed: ${errors.map(formatError).join("; ")}`,
-        );
-    });
+    closing = settleAll(
+      [
+        topologyClosing,
+        residentClosing,
+        workspaceClosing,
+        activeClosing,
+        poolClosing,
+      ],
+      (errors) =>
+        `ttsc: watch shutdown failed: ${errors.map(formatError).join("; ")}`,
+    );
     if (host.env.TTSC_E2E_TRACE) {
       // Observe the original promises without substituting their settlements.
       void residentClosing.then(

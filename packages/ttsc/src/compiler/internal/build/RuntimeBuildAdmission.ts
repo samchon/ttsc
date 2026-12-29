@@ -112,7 +112,8 @@ export namespace RuntimeBuildAdmission {
       pause?: (milliseconds: number) => void;
     } = {},
   ): Held | "retry" | undefined {
-    if (HELD.has(lockDir) || !changeable(lockDir, canChange)) return undefined;
+    if (HELD.has(lockDir) || !ttsxLock.canChange(lockDir, canChange))
+      return undefined;
     const lock = ttsxLock(lockDir);
     let lease: ReturnType<DirectoryLock["acquire"]>;
     try {
@@ -120,6 +121,7 @@ export namespace RuntimeBuildAdmission {
     } catch {
       return undefined;
     }
+    if (lease === "removed") return "retry";
     if (typeof lease !== "string") return hold(lock, lease, canChange);
     // The wait blocks the event loop, so a launcher's termination listeners
     // could not run before it ends; without them a signal ends it at once. They
@@ -147,16 +149,7 @@ export namespace RuntimeBuildAdmission {
       if (observed.state === "abandoned") {
         // Taking the lock writes a record below `current`. Never let that write
         // follow a redirected path (#3514).
-        if (
-          !changeable(lock.directory, canChange) ||
-          canChange?.(
-            path.join(
-              lock.directory,
-              DirectoryLock.CURRENT,
-              DirectoryLock.OBSERVERS,
-            ),
-          ) === false
-        )
+        if (!ttsxLock.canChange(lock.directory, canChange, true))
           return undefined;
         try {
           return lock.reclaim(observed.generation) === "busy"
@@ -200,7 +193,8 @@ export namespace RuntimeBuildAdmission {
     lockDir: string,
     canChange?: (directory: string) => boolean,
   ): Held | undefined {
-    if (HELD.has(lockDir) || !changeable(lockDir, canChange)) return undefined;
+    if (HELD.has(lockDir) || !ttsxLock.canChange(lockDir, canChange))
+      return undefined;
     try {
       const lock = ttsxLock(lockDir);
       const lease = lock.acquire();
@@ -243,7 +237,7 @@ function hold(
       released = true;
       HELD.delete(lock.directory);
       try {
-        if (changeable(lock.directory, canChange)) lock.release(lease);
+        if (ttsxLock.canChange(lock.directory, canChange)) lock.release(lease);
         else lease.abandon();
       } catch {
         // The generation stays for recovery.
@@ -279,19 +273,4 @@ function recordWaiter(
   } catch {
     // The producer then defers its publication as it would alone.
   }
-}
-
-/** Whether every directory that the lock changes is inside the store. */
-function changeable(
-  lockDir: string,
-  canChange?: (directory: string) => boolean,
-): boolean {
-  return (
-    canChange === undefined ||
-    [
-      lockDir,
-      path.join(lockDir, DirectoryLock.CURRENT),
-      path.join(lockDir, DirectoryLock.RETIRED),
-    ].every((directory) => canChange(directory))
-  );
 }

@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { DirectoryLock } from "../../../system/lock/DirectoryLock";
 
 /**
@@ -45,4 +47,40 @@ export namespace ttsxLock {
 
   /** Directory inside a held generation with one file for each waiting run. */
   export const WAITERS = "waiters";
+
+  /**
+   * Whether every directory that a `ttsx` lock mutates (and optionally
+   * `current/observers` before reclamation) satisfies `check`.
+   *
+   * @param lockDir The lock's root directory.
+   * @param check Managed-store boundary predicate; when omitted, all paths
+   *   pass.
+   * @param includeObservers Set before `reclaim`, which writes below
+   *   `current/observers` (#3514).
+   * @evidence contracts/common.md#principled-implementation Every `ttsx` lock owner checks the exact same root, `current`, `retired`, and optional `current/observers` coordinates through one boundary predicate.
+   * @evidence contracts/common.md#clear-and-simple-design One shared helper replaces three divergent local boundary checks across runtime admission, dependency admission and runtime directory locking.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every lock mutation path is checked explicitly rather than omitting the lock root or observer directory.
+   * @evidence contracts/common.md#meaningful-documentation Parameters specify the lock root, boundary predicate and observer check flag.
+   * @evidence contracts/portability.md#os-neutral-implementation Joins lock coordinates with native `path.join`.
+   * @evidence contracts/performance.md#efficient-algorithms Fixed 3 or 4 predicate invocations per check with early exit on refusal.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Directory boundaries can move between attempts and must be rechecked live.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  export function canChange(
+    lockDir: string,
+    check?: (directory: string) => boolean,
+    includeObservers = false,
+  ): boolean {
+    if (check === undefined) return true;
+    const current = path.join(lockDir, DirectoryLock.CURRENT);
+    if (
+      !check(lockDir) ||
+      !check(current) ||
+      !check(path.join(lockDir, DirectoryLock.RETIRED))
+    )
+      return false;
+    return (
+      !includeObservers || check(path.join(current, DirectoryLock.OBSERVERS))
+    );
+  }
 }

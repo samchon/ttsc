@@ -13,3 +13,4 @@ export * from "./WindowsCommandLine";
 export * from "./attemptEach";
 export * from "./probeLocalProcess";
 export * from "./runSynchronously";
+export * from "./settleAll";

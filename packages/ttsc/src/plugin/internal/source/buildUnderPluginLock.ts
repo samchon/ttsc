@@ -101,6 +101,7 @@ export function buildUnderPluginLock(props: {
     // scheduling is caller-managed. A failed ownership primitive cannot
     // safely return a pathname that another collector may remove.
     const held = lock.acquire();
+    if (held === "removed") continue;
     if (typeof held === "string") {
       const waited = wait({
         binaryPath,

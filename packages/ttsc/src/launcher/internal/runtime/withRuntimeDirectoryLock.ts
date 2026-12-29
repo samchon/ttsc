@@ -5,7 +5,6 @@ import { createLockPause } from "../../../internal/createLockPause";
 import { resolvePhysicalPath } from "../../../internal/pathIdentity/resolvePhysicalPath";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
-import { DirectoryLock } from "../../../system/lock/DirectoryLock";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 import { ttsxLock } from "./ttsxLock";
 
@@ -49,7 +48,7 @@ export function withRuntimeDirectoryLock<T>(
 ): T {
   const physicalRoot = resolvePhysicalPath(path.resolve(runtimeRoot));
   const lock = ttsxLock(`${physicalRoot}.lock`);
-  const requireSystemLock = () => {
+  const requireSystemLock = (includeObservers = false) => {
     if (systemProjectRoots === undefined) return;
     if (
       runtimeRoot !== physicalRoot ||
@@ -60,26 +59,31 @@ export function withRuntimeDirectoryLock<T>(
       throw new Error(
         `ttsx: unsafe system runtime cache directory: ${runtimeRoot}`,
       );
-    for (const candidate of [
+    ttsxLock.canChange(
       lock.directory,
-      path.join(lock.directory, DirectoryLock.CURRENT),
-      path.join(lock.directory, DirectoryLock.RETIRED),
-    ]) {
-      const entry = fs.lstatSync(candidate, { throwIfNoEntry: false });
-      if (
-        !systemTempOutsideProject.allowsChild(candidate, systemProjectRoots) ||
-        (entry !== undefined &&
-          (!entry.isDirectory() ||
-            RuntimeFilesystem.realpathWitness(candidate) !== candidate))
-      )
-        throw new Error(`ttsx: unsafe system runtime lock: ${candidate}`);
-    }
+      (candidate) => {
+        const entry = fs.lstatSync(candidate, { throwIfNoEntry: false });
+        if (
+          !systemTempOutsideProject.allowsChild(
+            candidate,
+            systemProjectRoots,
+          ) ||
+          (entry !== undefined &&
+            (!entry.isDirectory() ||
+              RuntimeFilesystem.realpathWitness(candidate) !== candidate))
+        )
+          throw new Error(`ttsx: unsafe system runtime lock: ${candidate}`);
+        return true;
+      },
+      includeObservers,
+    );
   };
   const startedAt = performance.now();
   const pause = createLockPause(sleep);
   for (;;) {
     requireSystemLock();
     const lease = lock.acquire();
+    if (lease === "removed") continue;
     if (typeof lease !== "string") {
       return runHoldingLock(
         () => work(lease.sustain),
@@ -106,7 +110,10 @@ export function withRuntimeDirectoryLock<T>(
     }
     const observed = lock.inspect();
     if (observed.state === "invalid") throw observed.error;
-    if (observed.state === "abandoned") lock.reclaim(observed.generation);
+    if (observed.state === "abandoned") {
+      requireSystemLock(true);
+      lock.reclaim(observed.generation);
+    }
     if (performance.now() - startedAt >= ttsxLock.WAIT_MS) {
       throw new Error(
         `runtime directory lock did not become available at ${lock.directory}: ${observed.state === "active" ? observed.owner : "no holder could be observed"}`,

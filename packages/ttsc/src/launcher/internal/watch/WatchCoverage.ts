@@ -56,6 +56,7 @@ export class WatchCoverage {
       later: typeof afterDelay;
       reopen: (lanes: ReadonlySet<Lane>) => boolean | undefined;
       onLoss: (location: string, error: unknown, reload?: true) => void;
+      exists?: (location: string) => boolean;
     },
   ) {}
 
@@ -265,20 +266,33 @@ export class WatchCoverage {
     reopening.cancel ??= this.props.later(() => {
       reopening.cancel = undefined;
       reopening.trying = true;
-      // A look that failed says nothing about what is open.
-      if (this.props.reopen(reopening.lanes) === false) {
-        this.reopening = undefined;
-        return;
+      let done = false;
+      try {
+        // A look that failed says nothing about what is open.
+        if (this.props.reopen(reopening.lanes) === false) {
+          done = true;
+          this.reopening = undefined;
+          return;
+        }
+      } finally {
+        if (!done && this.reopening === reopening) {
+          reopening.delay = Math.min(reopening.delay * 2, LONGEST_REOPENING_MS);
+          // What it asked for is opened in the next check phase. A timer started
+          // there would still count from before it (`uv_now`).
+          let inner: NodeJS.Immediate | undefined;
+          const outer = setImmediate(() => {
+            inner = setImmediate(() => {
+              reopening.deferred = undefined;
+              reopening.trying = false;
+              if (this.reopening === reopening) this.reopenLater();
+            });
+          });
+          reopening.deferred = () => {
+            clearImmediate(outer);
+            if (inner !== undefined) clearImmediate(inner);
+          };
+        }
       }
-      reopening.delay = Math.min(reopening.delay * 2, LONGEST_REOPENING_MS);
-      // What it asked for is opened in the next check phase. A timer started
-      // there would still count from before it (`uv_now`).
-      setImmediate(() =>
-        setImmediate(() => {
-          reopening.trying = false;
-          if (this.reopening === reopening) this.reopenLater();
-        }),
-      );
     }, reopening.delay);
   }
 
@@ -342,9 +356,10 @@ export class WatchCoverage {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every location that stands is released.
    */
   public expire(): void {
+    const exists = this.props.exists ?? fs.existsSync;
     for (const ended of Object.values(this.endedWatches))
       for (const location of ended)
-        if (fs.existsSync(location)) ended.delete(location);
+        if (exists(location)) ended.delete(location);
   }
 
   /**
@@ -364,7 +379,9 @@ export class WatchCoverage {
   public close(): () => void {
     this.closed = true;
     const cancel = this.reopening?.cancel;
+    const deferred = this.reopening?.deferred;
     this.reopening = undefined;
+    deferred?.();
     for (const ended of Object.values(this.endedWatches)) ended.clear();
     return () => cancel?.();
   }
@@ -377,6 +394,8 @@ type Lane = "compiler" | "file" | "plugin" | "project-input";
 type Reopening = {
   /** Calls the next look off. */
   cancel?: () => void;
+  /** Cancels the deferred check-phase turn that schedules the next delay. */
+  deferred?: () => void;
   /** Milliseconds until the next look. */
   delay: number;
   /** The lanes whose watches ended since the attempts began. */
