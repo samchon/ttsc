@@ -90,7 +90,7 @@ export function javascriptRuntimeCapabilities(
       runtime,
     );
     if (recorded !== undefined) {
-      runtimeCapabilityCache.set(cacheKey, {
+      rememberCapability(cacheKey, {
         capabilities: { ...recorded },
         identity: beforeIdentity,
       });
@@ -176,7 +176,7 @@ export function javascriptRuntimeCapabilities(
     beforeIdentity === afterIdentity &&
     sameRuntimeExecutable(runtime, capabilities.executable);
   if (proved) {
-    runtimeCapabilityCache.set(cacheKey, {
+    rememberCapability(cacheKey, {
       capabilities: { ...capabilities },
       identity: afterIdentity,
     });
@@ -270,6 +270,21 @@ type RuntimeCapabilityCacheEntry = {
 };
 
 const runtimeCapabilityCache = new Map<string, RuntimeCapabilityCacheEntry>();
+const MAX_RUNTIME_CAPABILITY_CACHE = 64;
+
+function rememberCapability(
+  key: string,
+  entry: RuntimeCapabilityCacheEntry,
+): void {
+  if (
+    !runtimeCapabilityCache.has(key) &&
+    runtimeCapabilityCache.size >= MAX_RUNTIME_CAPABILITY_CACHE
+  ) {
+    const oldest = runtimeCapabilityCache.keys().next().value;
+    if (oldest !== undefined) runtimeCapabilityCache.delete(oldest);
+  }
+  runtimeCapabilityCache.set(key, entry);
+}
 
 /** True when a probe ran the candidate itself rather than a mutable wrapper. */
 function sameRuntimeExecutable(candidate: string, executable: string): boolean {

@@ -1,5 +1,6 @@
 /** The packages told already, each with the file it was searched for. */
 const told = new Set<string>();
+const MAX_TOLD = 256;
 
 /**
  * Tell in one line that a package lies at a path that is no text, so the search
@@ -30,6 +31,10 @@ export function tellSkippedPackage(
   const name = /^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? specifier;
   const key = `${from}\0${name}`;
   if (told.has(key)) return;
+  if (told.size >= MAX_TOLD) {
+    const oldest = told.values().next().value;
+    if (oldest !== undefined) told.delete(oldest);
+  }
   told.add(key);
   notice(
     `ttsc: skipped package ${name}: its path is no UTF-8 text: ${location}\n`,

@@ -124,6 +124,9 @@ export class ResidentCheckWatchSession {
   /** Settles once the content of that compiler was read. It never rejects. */
   private compilerRead: Promise<void> = Promise.resolve();
 
+  /** Cancels a pending deferred compiler read when the session resets/closes. */
+  private cancelCompilerRead: (() => void) | undefined;
+
   /** Latest normalized dependency population, plus declared watch aliases. */
   private projectInputs: ITtscProjectInputSnapshot | undefined;
 
@@ -437,12 +440,20 @@ export class ResidentCheckWatchSession {
       // Later than this turn, so that this process reads the compiler while it
       // waits for the first answer. The compiler can start before that.
       const { binary } = execution.tsgo;
-      this.compilerRead = new Promise((resolve) =>
-        setImmediate(() => {
-          inputs.readContent(binary);
+      this.cancelCompilerRead?.();
+      this.compilerRead = new Promise((resolve) => {
+        const immediate = setImmediate(() => {
+          this.cancelCompilerRead = undefined;
+          if (!this.closed && this.generation === generation)
+            inputs.readContent(binary);
           resolve();
-        }),
-      );
+        });
+        this.cancelCompilerRead = () => {
+          clearImmediate(immediate);
+          this.cancelCompilerRead = undefined;
+          resolve();
+        };
+      });
     } else {
       // A package manager may have installed another compiler, which neither
       // the hosts nor the plugins built for this one can stand for.
@@ -1016,6 +1027,7 @@ export class ResidentCheckWatchSession {
   /** Release selection immediately and join its children before replacement. */
   private reset(reason: string): Promise<void> {
     ++this.generation;
+    this.cancelCompilerRead?.();
     if (process.env.TTSC_WATCH_DEBUG_INPUTS) {
       process.stdout.write(
         `[ttsc:debug] resident reset ${JSON.stringify({

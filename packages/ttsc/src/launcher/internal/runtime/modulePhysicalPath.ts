@@ -36,6 +36,10 @@ export function modulePhysicalPath(file: string): string {
       let physical = directories.get(directory);
       if (physical === undefined) {
         physical = nativeRealpath(directory);
+        if (directories.size >= MAX_DIRECTORIES) {
+          const oldest = directories.keys().next().value;
+          if (oldest !== undefined) directories.delete(oldest);
+        }
         directories.set(directory, physical);
       }
       return path.join(physical, path.basename(file));
@@ -48,3 +52,4 @@ export function modulePhysicalPath(file: string): string {
 
 /** Physical paths of directories whose modules were loaded or scanned. */
 const directories = new Map<string, string>();
+const MAX_DIRECTORIES = 4096;

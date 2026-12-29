@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
+import { statMetadataStamp } from "../../../internal/statMetadataStamp";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { RuntimeProjectMarker } from "../../../launcher/internal/runtime/RuntimeProjectMarker";
 import { readDependencyCache } from "../../../launcher/internal/runtime/readDependencyCache";
@@ -242,8 +243,7 @@ export namespace RuntimeBuildCache {
         ? new Map<string, { identity: string; value?: unknown }>()
         : undefined;
     let documentReads = 0;
-    const stamp = (stat: fs.BigIntStats): string =>
-      [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    const stamp = statMetadataStamp;
     const readDocument = <T>(
       file: string,
       stat: fs.BigIntStats,

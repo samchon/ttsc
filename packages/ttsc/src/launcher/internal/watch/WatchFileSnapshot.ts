@@ -197,7 +197,9 @@ export namespace WatchFileSnapshot {
         if (!stats.isFile()) return { fingerprint: "", stats };
         let remaining = Number(stats.size) || Infinity;
         const buffer = Buffer.allocUnsafe(
-          Math.min(remaining, WATCH_FILE_READ_BUFFER.length),
+          stats.size === 0n
+            ? 4096
+            : Math.min(remaining, WATCH_FILE_READ_BUFFER.length),
         );
         let hash: crypto.Hash | undefined;
         for (;;) {
@@ -212,7 +214,13 @@ export namespace WatchFileSnapshot {
             hash === undefined &&
             (bytesRead === remaining || bytesRead === 0)
           )
-            return { fingerprint: crypto.hash("sha256", bytes, "hex"), stats };
+            return {
+              fingerprint:
+                bytesRead === 0
+                  ? EMPTY_SHA256
+                  : crypto.hash("sha256", bytes, "hex"),
+              stats,
+            };
           hash ??= crypto.createHash("sha256");
           if (bytesRead === 0) break;
           hash.update(bytes);
@@ -283,6 +291,8 @@ export namespace WatchFileSnapshot {
    * of Program files allocates no per-file Buffer (#2113).
    */
   const WATCH_FILE_READ_BUFFER = Buffer.allocUnsafe(64 * 1024);
+  const EMPTY_SHA256 =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
   /**
    * Read a file's bigint metadata and SHA-256 content digest through a single
@@ -326,6 +336,7 @@ export namespace WatchFileSnapshot {
         let bytes = next();
         // Nearly every source fits the buffer, and one call that hashes it
         // whole costs less than a hash object (samchon/ttsc#2894).
+        if (bytes.length === 0) return { fingerprint: EMPTY_SHA256, stats };
         if (bytes.length === remaining)
           return { fingerprint: crypto.hash("sha256", bytes, "hex"), stats };
         const hash = crypto.createHash("sha256");

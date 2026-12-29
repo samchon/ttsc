@@ -1,6 +1,7 @@
 import fs from "node:fs";
 
 import { digestFile } from "../../../internal/digestFile";
+import { statMetadataStamp } from "../../../internal/statMetadataStamp";
 import { CompilerArgumentsInspection } from "../CompilerArgumentsInspection";
 
 /**
@@ -190,9 +191,7 @@ export class CompilerInputs {
     } catch {
       // An unreadable place holds no package for the selection either.
     }
-    return stat === undefined
-      ? ""
-      : [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    return stat === undefined ? "" : statMetadataStamp(stat);
   }
 }
 

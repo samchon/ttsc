@@ -65,12 +65,17 @@ export function createCaseSensitivityObservations(
     run: operations.run ?? runWindowsCommand,
   };
   const answers = new Map<string, boolean | undefined>();
-  return (directory) => {
+  const observe = (directory: string): boolean | undefined => {
     const key = resolveFilesystemPath(directory, platform);
     if (answers.has(key)) return answers.get(key);
     let answer: boolean | undefined;
     try {
-      answer = filesystemDirectoryIsCaseSensitive(key, platform, probes);
+      answer = filesystemDirectoryIsCaseSensitive(
+        key,
+        platform,
+        probes,
+        observe,
+      );
     } catch (error) {
       // A query that was stopped is no observation. A slow machine would
       // otherwise compare names by another policy without a word.
@@ -82,6 +87,7 @@ export function createCaseSensitivityObservations(
     answers.set(key, answer);
     return answer;
   };
+  return observe;
 }
 
 function filesystemDirectoryIsCaseSensitive(
@@ -93,12 +99,19 @@ function filesystemDirectoryIsCaseSensitive(
     realpath(location: string): string;
     run: typeof runWindowsCommand;
   },
+  observe: (directory: string) => boolean | undefined,
 ): boolean | undefined {
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   let entries: string[];
   try {
     entries = operations.readdir(directory);
-  } catch {
+  } catch (error) {
+    // A regular file on the way is no directory either: inherit its nearest
+    // existing ancestor folder's case policy, matching Go `driver/pathidentity`.
+    if ((error as NodeJS.ErrnoException)?.code === "ENOTDIR") {
+      const parent = pathApi.dirname(directory);
+      if (parent !== directory) return observe(parent);
+    }
     return undefined;
   }
   const foldedNames = new Map<string, string>();

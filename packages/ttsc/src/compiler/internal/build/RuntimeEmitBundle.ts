@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { statMetadataStamp } from "../../../internal/statMetadataStamp";
 import { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
 
 /**
@@ -705,9 +706,7 @@ export class RuntimeEmitBundle {
 
   /** Identity, size and both stamps of an artifact. */
   private static signature(stat: fs.BigIntStats): string {
-    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
-      ":",
-    );
+    return statMetadataStamp(stat);
   }
 
   /**
