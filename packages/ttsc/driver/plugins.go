@@ -927,17 +927,7 @@ func (inputs *pluginHostInputs) mergeObservationsInto(
   defer inputs.mu.Unlock()
   observed := selectMap(inputs)
   for file := range inputs.files {
-    observation, exists := observed[file]
-    if !exists || !observation.known {
-      combined[file] = pluginHostInputHash{known: false}
-      continue
-    }
-    previous, exists := combined[file]
-    if !exists {
-      combined[file] = pluginHostInputHash{hash: cloneStringPointer(observation.hash), known: true}
-    } else if !previous.known || !sameStringPointer(previous.hash, observation.hash) {
-      combined[file] = pluginHostInputHash{known: false}
-    }
+    mergeOneObservation(combined, file, observed)
   }
 }
 
@@ -961,16 +951,7 @@ func (inputs *pluginHostInputScopes) mergeObservationList(
   for _, scope := range inputs.snapshot() {
     scope.mergeObservationsInto(combined, selectMap)
   }
-  result := map[string]*string{}
-  for file, observation := range combined {
-    if observation.known {
-      result[file] = cloneStringPointer(observation.hash)
-    }
-  }
-  if len(result) == 0 {
-    return nil
-  }
-  return result
+  return finalizeObservations(combined)
 }
 
 func (inputs *pluginHostInputScopes) hashList() map[string]*string {
@@ -1448,12 +1429,14 @@ type PluginInputReports struct {
   EnvironmentInputs map[string]*string
 }
 
-// inputReports collects the reports of this generation.
+// inputReports collects the reports of this generation in a single pass over
+// recorded hook scopes.
 func (state linkedPluginState) inputReports() PluginInputReports {
+  files, hashes, realpaths := state.inputs.hostReport()
   return PluginInputReports{
-    HostInputs:         state.hostInputs(),
-    HostInputHashes:    state.hostInputHashes(),
-    HostInputRealpaths: state.hostInputRealpaths(),
+    HostInputs:         files,
+    HostInputHashes:    hashes,
+    HostInputRealpaths: realpaths,
     EnvironmentInputs:  state.environmentInputs(),
   }
 }
