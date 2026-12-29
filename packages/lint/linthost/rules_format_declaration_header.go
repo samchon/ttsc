@@ -60,9 +60,6 @@ func (formatDeclarationHeader) Visits() []shimast.Kind {
 }
 
 func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   typeParams, heritage, name := declarationHeaderParts(node)
   if name == nil {
     return
@@ -75,9 +72,6 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
 
   src := ctx.File.Text()
   nameEnd := name.End()
-  if nameEnd <= 0 || nameEnd > len(src) {
-    return
-  }
 
   // The header line starts at the first non-whitespace byte of the line
   // holding the declaration name; decorators and modifiers on that line
@@ -231,14 +225,8 @@ func declarationHeaderParts(node *shimast.Node) (*shimast.NodeList, []*shimast.N
 func nodeTexts(src string, nodes []*shimast.Node) ([]string, bool) {
   out := make([]string, 0, len(nodes))
   for _, n := range nodes {
-    if n == nil {
-      return nil, false
-    }
     s := shimscanner.SkipTrivia(src, n.Pos())
     e := n.End()
-    if s < 0 || e < s || e > len(src) {
-      return nil, false
-    }
     text := strings.TrimRight(src[s:e], " \t")
     if hasLineBreak(text) {
       return nil, false
@@ -253,13 +241,7 @@ func nodeTexts(src string, nodes []*shimast.Node) ([]string, bool) {
 func heritageClauseInfos(src string, clauses []*shimast.Node) ([]heritageClauseText, bool) {
   out := make([]heritageClauseText, 0, len(clauses))
   for _, clauseNode := range clauses {
-    if clauseNode == nil {
-      return nil, false
-    }
     clause := clauseNode.AsHeritageClause()
-    if clause == nil || clause.Types == nil {
-      return nil, false
-    }
     types, ok := nodeTexts(src, authoredNodes(clause.Types.Nodes))
     if !ok || len(types) == 0 {
       return nil, false

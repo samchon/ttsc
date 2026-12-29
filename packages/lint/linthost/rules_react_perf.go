@@ -56,22 +56,12 @@ type reactPerfNativeAllowList struct {
 }
 
 func reactPerfIsTSXFile(ctx *Context) bool {
-  if ctx == nil || ctx.File == nil {
-    return false
-  }
   return strings.EqualFold(filepath.Ext(string(ctx.File.FileName())), ".tsx")
 }
 
 func reactPerfAttributeExpression(initializer *shimast.Node) *shimast.Node {
-  if initializer == nil {
-    return nil
-  }
   if initializer.Kind == shimast.KindJsxExpression {
-    expr := initializer.AsJsxExpression()
-    if expr == nil {
-      return nil
-    }
-    return expr.Expression
+    return initializer.AsJsxExpression().Expression
   }
   return initializer
 }
@@ -125,30 +115,13 @@ func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeA
 }
 
 func reactPerfIsIntrinsicAttribute(attrNode *shimast.Node) bool {
-  if attrNode == nil {
-    return false
-  }
-  parent := attrNode.Parent
-  if parent == nil || parent.Kind != shimast.KindJsxAttributes {
-    return false
-  }
-  owner := parent.Parent
-  if owner == nil {
-    return false
-  }
-
+  owner := attrNode.Parent.Parent
   var tag *shimast.Node
   switch owner.Kind {
   case shimast.KindJsxOpeningElement:
-    opening := owner.AsJsxOpeningElement()
-    if opening != nil {
-      tag = opening.TagName
-    }
+    tag = owner.AsJsxOpeningElement().TagName
   case shimast.KindJsxSelfClosingElement:
-    selfClosing := owner.AsJsxSelfClosingElement()
-    if selfClosing != nil {
-      tag = selfClosing.TagName
-    }
+    tag = owner.AsJsxSelfClosingElement().TagName
   }
   if tag == nil || tag.Kind != shimast.KindIdentifier {
     return false

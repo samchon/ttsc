@@ -330,9 +330,6 @@ func switchExhaustivenessCheckCaseTypesCover(
   caseTypes []*shimchecker.Type,
   member *shimchecker.Type,
 ) bool {
-  if member == nil {
-    return false
-  }
   for _, caseType := range caseTypes {
     if caseType == member {
       return true
@@ -350,9 +347,6 @@ func switchExhaustivenessCheckCaseTypesCover(
 }
 
 func switchExhaustivenessCheckIsLiteralLike(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
   return t.Flags()&(shimchecker.TypeFlagsLiteral|
     shimchecker.TypeFlagsUndefined|
     shimchecker.TypeFlagsNull|
@@ -364,9 +358,6 @@ func switchExhaustivenessCheckTypeName(
   location *shimast.Node,
   t *shimchecker.Type,
 ) string {
-  if t == nil {
-    return "unknown"
-  }
   if t.Flags()&shimchecker.TypeFlagsESSymbolLike != 0 {
     if symbol := t.Symbol(); symbol != nil {
       if name := shimchecker.Checker_symbolToValueString(checker, symbol, location); name != "" {
@@ -390,14 +381,7 @@ func switchExhaustivenessCheckSuggestion(
   members []*shimchecker.Type,
   includeDefault bool,
 ) (TextEdit, bool) {
-  if ctx == nil || ctx.File == nil || ctx.Checker == nil ||
-    switchNode == nil || metadata == nil {
-    return TextEdit{}, false
-  }
   sw := switchNode.AsSwitchStatement()
-  if sw == nil || sw.Expression == nil {
-    return TextEdit{}, false
-  }
   branches := make([]string, 0, len(members)+1)
   for _, member := range members {
     expression, ok := switchExhaustivenessCheckCaseExpression(
@@ -416,9 +400,6 @@ func switchExhaustivenessCheckSuggestion(
   if includeDefault {
     branches = append(branches, `default: { throw new Error("Not implemented yet"); }`)
   }
-  if len(branches) == 0 {
-    return TextEdit{}, false
-  }
   return switchExhaustivenessCheckInsertionEdit(ctx.File, switchNode, metadata, branches)
 }
 
@@ -427,9 +408,6 @@ func switchExhaustivenessCheckCaseExpression(
   location *shimast.Node,
   member *shimchecker.Type,
 ) (string, bool) {
-  if checker == nil || location == nil || member == nil {
-    return "", false
-  }
   if symbol := member.Symbol(); symbol != nil {
     if !shimchecker.Checker_isSymbolAccessibleAsValue(checker, symbol, location) {
       return "", false
@@ -451,9 +429,6 @@ func switchExhaustivenessCheckInsertionEdit(
   metadata *switchExhaustivenessCheckMetadata,
   branches []string,
 ) (TextEdit, bool) {
-  if file == nil || switchNode == nil || metadata == nil || len(branches) == 0 {
-    return TextEdit{}, false
-  }
   source := file.Text()
   newline := lineBreakOf(source)
 

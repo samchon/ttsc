@@ -79,16 +79,9 @@ func (formatSortImports) Visits() []shimast.Kind {
 }
 
 func (formatSortImports) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil {
-    return
-  }
   opts := loadSortImportsOptions(ctx)
   src := ctx.File.Text()
-  statements := ctx.File.Statements
-  if statements == nil {
-    return
-  }
-  imports := collectLeadingImports(authoredNodes(statements.Nodes))
+  imports := collectLeadingImports(authoredNodes(ctx.File.Statements.Nodes))
   spans := computeStatementSpans(src, imports, true)
   rewritten := make([]bool, len(imports))
   for _, run := range statementRuns(spans, func(int) bool { return true }) {
@@ -326,9 +319,6 @@ func specifierListHasCommentTrivia(src string, braces *shimast.Node, specifiers 
   }
   previous := open + 1
   for _, specifier := range specifiers {
-    if specifier == nil {
-      return true
-    }
     start := shimscanner.SkipTrivia(src, specifier.Pos())
     if start < previous || specifier.End() < start || specifier.End() > close ||
       !isSpecifierGap(src[previous:start]) {
@@ -350,15 +340,8 @@ func isSpecifierGap(text string) bool {
 // as runtime-bearing so a parser change cannot silently weaken the guard.
 func importsHaveRuntimeEvaluation(imports []*shimast.Node) bool {
   for _, decl := range imports {
-    if decl == nil {
-      return true
-    }
     imp := decl.AsImportDeclaration()
-    if imp == nil || imp.ImportClause == nil {
-      return true
-    }
-    clause := imp.ImportClause.AsImportClause()
-    if clause == nil || clause.PhaseModifier != shimast.KindTypeKeyword {
+    if imp.ImportClause == nil || imp.ImportClause.AsImportClause().PhaseModifier != shimast.KindTypeKeyword {
       return true
     }
   }
@@ -470,9 +453,6 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     semicolon: strings.HasSuffix(importStatementText(src, decl), ";"),
   }
   imp := decl.AsImportDeclaration()
-  if imp == nil {
-    return out
-  }
   // A comment anywhere in the rebuilt import prefix (`import [type] [D] [, { … }]
   // from `) would be lost when renderMergedDecl reconstructs the statement
   // field-by-field. Flag it so mergeKey keeps the declaration unmergeable and
@@ -513,9 +493,6 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     return out
   }
   clause := imp.ImportClause.AsImportClause()
-  if clause == nil {
-    return out
-  }
   out.typeOnly = clause.PhaseModifier == shimast.KindTypeKeyword
   out.defaultName = identifierText(clause.Name())
   if clause.NamedBindings == nil {
@@ -525,18 +502,8 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     out.namespace = true
     return out
   }
-  if clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return out
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
-    return out
-  }
-  for _, spec := range named.Elements.Nodes {
+  for _, spec := range clause.NamedBindings.AsNamedImports().Elements.Nodes {
     s := spec.AsImportSpecifier()
-    if s == nil {
-      continue
-    }
     start := shimscanner.SkipTrivia(src, spec.Pos())
     imported := s.PropertyName
     if imported == nil {
@@ -741,40 +708,22 @@ func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) ([]s
 // stripped of any leading whitespace/comment trivia.
 func importStatementText(src string, decl *shimast.Node) string {
   start := shimscanner.SkipTrivia(src, decl.Pos())
-  end := decl.End()
-  if start < 0 || start > end || end > len(src) {
-    return ""
-  }
-  return src[start:end]
+  return src[start:decl.End()]
 }
 
 // moduleSpecifierText returns the unquoted module specifier of an
 // ImportDeclaration, or "" when the AST shape is unexpected.
 func moduleSpecifierText(decl *shimast.Node) string {
-  if decl == nil {
-    return ""
-  }
-  imp := decl.AsImportDeclaration()
-  if imp == nil || imp.ModuleSpecifier == nil {
-    return ""
-  }
-  return stringLiteralText(imp.ModuleSpecifier)
+  return stringLiteralText(decl.AsImportDeclaration().ModuleSpecifier)
 }
 
 // moduleSpecifierRaw returns the module specifier's source text including its
 // surrounding quotes, so a merged declaration preserves the original quote
 // style.
 func moduleSpecifierRaw(src string, decl *shimast.Node) string {
-  imp := decl.AsImportDeclaration()
-  if imp == nil || imp.ModuleSpecifier == nil {
-    return ""
-  }
-  start := shimscanner.SkipTrivia(src, imp.ModuleSpecifier.Pos())
-  end := imp.ModuleSpecifier.End()
-  if start < 0 || start > end || end > len(src) {
-    return ""
-  }
-  return src[start:end]
+  spec := decl.AsImportDeclaration().ModuleSpecifier
+  start := shimscanner.SkipTrivia(src, spec.Pos())
+  return src[start:spec.End()]
 }
 
 // foldCase lowercases `s` unless case-sensitive ordering was requested.
@@ -809,30 +758,20 @@ func (e specifierEntry) compare(other specifierEntry) int {
 // is out of alphabetical order. The local binding name is the sort key.
 func reportNamedSpecifierSort(ctx *Context, decl *shimast.Node, caseSensitive bool) {
   imp := decl.AsImportDeclaration()
-  if imp == nil || imp.ImportClause == nil {
+  if imp.ImportClause == nil {
     return
   }
   clause := imp.ImportClause.AsImportClause()
-  if clause == nil || clause.NamedBindings == nil {
-    return
-  }
-  if clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
+  if clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
     return
   }
   edit, ok := sortedSpecifierListEdit(
     ctx.File.Text(),
     clause.NamedBindings,
-    named.Elements.Nodes,
+    clause.NamedBindings.AsNamedImports().Elements.Nodes,
     caseSensitive,
     func(spec *shimast.Node) (string, bool, bool) {
       s := spec.AsImportSpecifier()
-      if s == nil {
-        return "", false, false
-      }
       name := identifierText(s.Name())
       return name, s.IsTypeOnly, name != ""
     },

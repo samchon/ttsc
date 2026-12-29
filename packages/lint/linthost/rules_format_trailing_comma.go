@@ -99,9 +99,6 @@ func (formatTrailingComma) Visits() []shimast.Kind {
 }
 
 func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   opts, _ := formatTrailingCommaOptionsCache.getForContext(ctx)
   mode := opts.Mode
   if mode == "" {
@@ -110,18 +107,12 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindArrayLiteralExpression:
     arr := node.AsArrayLiteralExpression()
-    if arr == nil {
-      return
-    }
     if isRestAssignmentTargetLiteral(node) {
       return
     }
     normalizeTrailingComma(ctx, arr.Elements, node.End()-1, mode != "none")
   case shimast.KindObjectLiteralExpression:
     obj := node.AsObjectLiteralExpression()
-    if obj == nil {
-      return
-    }
     if isRestAssignmentTargetLiteral(node) {
       return
     }
@@ -140,9 +131,6 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
     normalizeTrailingComma(ctx, elements, node.End()-1, mode != "none")
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
     if isDynamicImportCall(call) {
       // Prettier never emits a trailing comma inside a dynamic
       // `import(...)` argument list, even under trailingComma:"all", a
@@ -154,22 +142,14 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
     normalizeTrailingComma(ctx, call.Arguments, node.End()-1, mode == "all")
   case shimast.KindNewExpression:
     ne := node.AsNewExpression()
-    if ne == nil || ne.Arguments == nil {
+    if ne.Arguments == nil {
       return
     }
     normalizeTrailingComma(ctx, ne.Arguments, node.End()-1, mode == "all")
   case shimast.KindNamedImports:
-    named := node.AsNamedImports()
-    if named == nil {
-      return
-    }
-    normalizeTrailingComma(ctx, named.Elements, node.End()-1, mode != "none")
+    normalizeTrailingComma(ctx, node.AsNamedImports().Elements, node.End()-1, mode != "none")
   case shimast.KindNamedExports:
-    named := node.AsNamedExports()
-    if named == nil {
-      return
-    }
-    normalizeTrailingComma(ctx, named.Elements, node.End()-1, mode != "none")
+    normalizeTrailingComma(ctx, node.AsNamedExports().Elements, node.End()-1, mode != "none")
   case shimast.KindImportAttributes:
     // Prettier keeps a lone `type` attribute on one line, without a comma.
     if !endsDeclaration(node) {
@@ -177,17 +157,9 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
     }
     normalizeTrailingComma(ctx, node.AsImportAttributes().Attributes, node.End()-1, mode != "none" && !isLoneTypeAttribute(node))
   case shimast.KindTupleType:
-    tup := node.AsTupleTypeNode()
-    if tup == nil {
-      return
-    }
-    normalizeTrailingComma(ctx, tup.Elements, node.End()-1, mode != "none")
+    normalizeTrailingComma(ctx, node.AsTupleTypeNode().Elements, node.End()-1, mode != "none")
   case shimast.KindEnumDeclaration:
-    decl := node.AsEnumDeclaration()
-    if decl == nil {
-      return
-    }
-    normalizeTrailingComma(ctx, decl.Members, node.End()-1, mode != "none")
+    normalizeTrailingComma(ctx, node.AsEnumDeclaration().Members, node.End()-1, mode != "none")
   case shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
     shimast.KindArrowFunction,
@@ -350,30 +322,16 @@ func normalizeFunctionParameterComma(ctx *Context, list *shimast.NodeList, want 
 // `({ x: [a, ...rest] } = obj)`) and for-of/for-in assignment initializers
 // through isDestructuringAssignmentTarget's ancestor walk.
 func isRestAssignmentTargetLiteral(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindArrayLiteralExpression:
-    arr := node.AsArrayLiteralExpression()
-    if arr == nil || arr.Elements == nil || len(arr.Elements.Nodes) == 0 {
+  if node.Kind == shimast.KindArrayLiteralExpression {
+    elements := node.AsArrayLiteralExpression().Elements
+    if elements == nil || len(elements.Nodes) == 0 || elements.Nodes[len(elements.Nodes)-1].Kind != shimast.KindSpreadElement {
       return false
     }
-    last := arr.Elements.Nodes[len(arr.Elements.Nodes)-1]
-    if last == nil || last.Kind != shimast.KindSpreadElement {
+  } else {
+    props := node.AsObjectLiteralExpression().Properties
+    if props == nil || len(props.Nodes) == 0 || props.Nodes[len(props.Nodes)-1].Kind != shimast.KindSpreadAssignment {
       return false
     }
-  case shimast.KindObjectLiteralExpression:
-    obj := node.AsObjectLiteralExpression()
-    if obj == nil || obj.Properties == nil || len(obj.Properties.Nodes) == 0 {
-      return false
-    }
-    last := obj.Properties.Nodes[len(obj.Properties.Nodes)-1]
-    if last == nil || last.Kind != shimast.KindSpreadAssignment {
-      return false
-    }
-  default:
-    return false
   }
   return isDestructuringAssignmentTarget(node)
 }
@@ -382,15 +340,7 @@ func isRestAssignmentTargetLiteral(node *shimast.Node) bool {
 // rest element (`...rest`). ECMAScript syntax disallows a trailing
 // comma after a rest element; the rule must not insert one.
 func lastParameterIsRest(list *shimast.NodeList) bool {
-  last := list.Nodes[len(list.Nodes)-1]
-  if last == nil {
-    return false
-  }
-  param := last.AsParameterDeclaration()
-  if param == nil {
-    return false
-  }
-  return param.DotDotDotToken != nil
+  return list.Nodes[len(list.Nodes)-1].AsParameterDeclaration().DotDotDotToken != nil
 }
 
 // findTokenAfter returns the byte offset of the `target` punctuation byte

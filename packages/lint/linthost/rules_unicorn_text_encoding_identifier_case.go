@@ -50,9 +50,6 @@ func (unicornTextEncodingIdentifierCase) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral}
 }
 func (unicornTextEncodingIdentifierCase) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   // Upstream's getStringLiteralValue rejects a template literal whose parent is
   // a TaggedTemplateExpression (`String.raw`utf8``): the tag owns the raw text.
   if node.Kind == shimast.KindNoSubstitutionTemplateLiteral &&
@@ -116,12 +113,8 @@ func unicornTextEncodingReplacement(encoding string, withDash bool) string {
 // argument of `new TextDecoder(...)`, a JSX `<meta charset>` attribute value,
 // or a JSX `<form accept-charset>` attribute value.
 func unicornTextEncodingShouldEnforceDash(ctx *Context, node *shimast.Node) bool {
-  if node == nil || node.Parent == nil {
-    return false
-  }
   if node.Parent.Kind == shimast.KindNewExpression {
-    if newExpr := node.Parent.AsNewExpression(); newExpr != nil &&
-      newExpr.Arguments != nil && len(newExpr.Arguments.Nodes) > 0 &&
+    if newExpr := node.Parent.AsNewExpression(); newExpr.Arguments != nil && len(newExpr.Arguments.Nodes) > 0 &&
       newExpr.Arguments.Nodes[0] == node &&
       readsNodeGlobal(ctx, newExpr.Expression, "TextDecoder", "util", "TextDecoder") {
       return true
@@ -135,31 +128,20 @@ func unicornTextEncodingShouldEnforceDash(ctx *Context, node *shimast.Node) bool
 // where `node` is the attribute's string-literal initializer.
 func unicornTextEncodingIsJsxCharsetAttribute(node *shimast.Node) bool {
   attr := node.Parent
-  if attr == nil || attr.Kind != shimast.KindJsxAttribute {
+  if attr.Kind != shimast.KindJsxAttribute {
     return false
   }
   jsxAttr := attr.AsJsxAttribute()
-  if jsxAttr == nil || jsxAttr.Initializer != node {
+  if jsxAttr.Initializer != node {
     return false
   }
-  attrs := attr.Parent
-  if attrs == nil || attrs.Kind != shimast.KindJsxAttributes {
-    return false
-  }
+  element := attr.Parent.Parent
   var tagName *shimast.Node
-  switch element := attrs.Parent; {
-  case element == nil:
-    return false
-  case element.Kind == shimast.KindJsxOpeningElement:
-    if opening := element.AsJsxOpeningElement(); opening != nil {
-      tagName = opening.TagName
-    }
-  case element.Kind == shimast.KindJsxSelfClosingElement:
-    if selfClosing := element.AsJsxSelfClosingElement(); selfClosing != nil {
-      tagName = selfClosing.TagName
-    }
-  default:
-    return false
+  switch element.Kind {
+  case shimast.KindJsxOpeningElement:
+    tagName = element.AsJsxOpeningElement().TagName
+  case shimast.KindJsxSelfClosingElement:
+    tagName = element.AsJsxSelfClosingElement().TagName
   }
   attrName := strings.ToLower(jsxAttrName(jsxAttr.Name()))
   switch strings.ToLower(identifierText(tagName)) {
@@ -210,19 +192,11 @@ func unicornTextEncodingInnerRange(source string, node *shimast.Node) (int, int,
     return 0, 0, false
   }
   open := source[start]
-  switch node.Kind {
-  case shimast.KindStringLiteral:
-    if open != '\'' && open != '"' {
+  if node.Kind == shimast.KindStringLiteral {
+    if (open != '\'' && open != '"') || source[end-1] != open {
       return 0, 0, false
     }
-    if source[end-1] != open {
-      return 0, 0, false
-    }
-  case shimast.KindNoSubstitutionTemplateLiteral:
-    if open != '`' || source[end-1] != '`' {
-      return 0, 0, false
-    }
-  default:
+  } else if open != '`' || source[end-1] != '`' {
     return 0, 0, false
   }
   return start + 1, end - 1, true
