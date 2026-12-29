@@ -1,14 +1,14 @@
 package e2etrace
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
-	"strconv"
-	"time"
+  "encoding/json"
+  "errors"
+  "fmt"
+  "os"
+  "path/filepath"
+  "runtime"
+  "strconv"
+  "time"
 )
 
 // CaptureOutcome classifies the result of capturing one raw payload file.
@@ -24,19 +24,19 @@ import (
 type CaptureOutcome string
 
 const (
-	// CaptureComplete reports that all supplied bytes were written and closed.
-	CaptureComplete CaptureOutcome = "complete"
+  // CaptureComplete reports that all supplied bytes were written and closed.
+  CaptureComplete CaptureOutcome = "complete"
 
-	// CaptureAbsent reports that no payload slice was supplied (nil body).
-	CaptureAbsent CaptureOutcome = "absent"
+  // CaptureAbsent reports that no payload slice was supplied (nil body).
+  CaptureAbsent CaptureOutcome = "absent"
 
-	// CaptureTooLarge reports that the payload exceeded the per-payload limit or
-	// the sink's remaining byte budget.
-	CaptureTooLarge CaptureOutcome = "too-large"
+  // CaptureTooLarge reports that the payload exceeded the per-payload limit or
+  // the sink's remaining byte budget.
+  CaptureTooLarge CaptureOutcome = "too-large"
 
-	// CaptureIOFailed reports that creating, writing or closing the payload file
-	// failed.
-	CaptureIOFailed CaptureOutcome = "IO-failed"
+  // CaptureIOFailed reports that creating, writing or closing the payload file
+  // failed.
+  CaptureIOFailed CaptureOutcome = "IO-failed"
 )
 
 // CaptureResult describes one raw payload capture attempt.
@@ -50,22 +50,22 @@ const (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Value type shares no computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Caller owns the returned struct; no handle survives Capture.
 type CaptureResult struct {
-	// Path is the writer-owned payload basename inside the trace directory when
-	// a file creation was attempted.
-	Path string
+  // Path is the writer-owned payload basename inside the trace directory when
+  // a file creation was attempted.
+  Path string
 
-	// Length is the length in bytes of the supplied payload slice.
-	Length int
+  // Length is the length in bytes of the supplied payload slice.
+  Length int
 
-	// Written is the number of bytes actually written before close.
-	Written int
+  // Written is the number of bytes actually written before close.
+  Written int
 
-	// Outcome classifies whether capture succeeded, was absent, exceeded budget
-	// or failed IO.
-	Outcome CaptureOutcome
+  // Outcome classifies whether capture succeeded, was absent, exceeded budget
+  // or failed IO.
+  Outcome CaptureOutcome
 
-	// Err holds the underlying filesystem error when Outcome is CaptureIOFailed.
-	Err error
+  // Err holds the underlying filesystem error when Outcome is CaptureIOFailed.
+  Err error
 }
 
 // Invocation correlates schema-v1 trace events and raw payload captures for one
@@ -81,9 +81,9 @@ type CaptureResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Correlates one distinct runtime invocation rather than sharing cached work.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains only a pointer to the caller-owned Sink and two small identifiers; acquires no file handles or goroutines.
 type Invocation struct {
-	sink    *Sink
-	ordinal uint64
-	id      string
+  sink    *Sink
+  ordinal uint64
+  id      string
 }
 
 // Open opens a new Invocation on s using the TTSC_E2E_TRACE environment
@@ -98,7 +98,7 @@ type Invocation struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each invocation receives a distinct ordinal.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a short-lived Invocation value; Sink owns its scalar identity.
 func (w *Sink) Open() *Invocation {
-	return w.OpenFrom(os.Getenv(EnvVar))
+  return w.OpenFrom(os.Getenv(EnvVar))
 }
 
 // OpenFrom opens a new Invocation on s anchored at root. The first valid root
@@ -114,20 +114,20 @@ func (w *Sink) Open() *Invocation {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Allocates a fresh ordinal per actual invocation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources No file handle is opened here; only Sink's root/nonce and scalar counters persist.
 func (w *Sink) OpenFrom(root string) *Invocation {
-	if w == nil || root == "" || !filepath.IsAbs(root) {
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.openLocked(root) {
-		return nil
-	}
-	w.ordinal++
-	return &Invocation{
-		sink:    w,
-		ordinal: w.ordinal,
-		id:      w.instance + ":" + strconv.FormatUint(w.ordinal, 10),
-	}
+  if w == nil || root == "" || !filepath.IsAbs(root) {
+    return nil
+  }
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  if !w.openLocked(root) {
+    return nil
+  }
+  w.ordinal++
+  return &Invocation{
+    sink:    w,
+    ordinal: w.ordinal,
+    id:      w.instance + ":" + strconv.FormatUint(w.ordinal, 10),
+  }
 }
 
 // ID returns the schema-v1 invocation identifier ("<instance>:<ordinal>"), or
@@ -142,10 +142,10 @@ func (w *Sink) OpenFrom(root string) *Invocation {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Simple field accessor.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no resources.
 func (inv *Invocation) ID() string {
-	if inv == nil {
-		return ""
-	}
-	return inv.id
+  if inv == nil {
+    return ""
+  }
+  return inv.id
 }
 
 // Ordinal returns the 1-based monotonic invocation ordinal on the owning Sink,
@@ -160,10 +160,10 @@ func (inv *Invocation) ID() string {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Simple field accessor.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no resources.
 func (inv *Invocation) Ordinal() uint64 {
-	if inv == nil {
-		return 0
-	}
-	return inv.ordinal
+  if inv == nil {
+    return 0
+  }
+  return inv.ordinal
 }
 
 // Record appends one schema-v1 event to the sink's JSONL stream. It shallowly
@@ -181,20 +181,20 @@ func (inv *Invocation) Ordinal() uint64 {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call logs a distinct runtime observation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Opens and closes the append file on every write; total bytes stay bounded by Sink.Budget.
 func (inv *Invocation) Record(event string, pid int, data map[string]any) {
-	defer func() { _ = recover() }()
-	if inv == nil || inv.sink == nil {
-		return
-	}
-	w := inv.sink
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if err := w.appendStructuredLocked(inv.id, event, pid, data, false); err != nil && event != "trace-integrity-failure" {
-		_ = w.appendStructuredLocked(inv.id, "trace-integrity-failure", os.Getpid(), map[string]any{
-			"operation":   "event-append",
-			"failedEvent": event,
-			"error":       err.Error(),
-		}, true)
-	}
+  defer func() { _ = recover() }()
+  if inv == nil || inv.sink == nil {
+    return
+  }
+  w := inv.sink
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  if err := w.appendStructuredLocked(inv.id, event, pid, data, false); err != nil && event != "trace-integrity-failure" {
+    _ = w.appendStructuredLocked(inv.id, "trace-integrity-failure", os.Getpid(), map[string]any{
+      "operation":   "event-append",
+      "failedEvent": event,
+      "error":       err.Error(),
+    }, true)
+  }
 }
 
 // RecordIntegrityFailure appends one "trace-integrity-failure" event using the
@@ -210,14 +210,14 @@ func (inv *Invocation) Record(event string, pid int, data map[string]any) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Records a concrete integrity failure event.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Opens and closes the sink file per call and stays strictly within Sink.Budget.
 func (inv *Invocation) RecordIntegrityFailure(data map[string]any) {
-	defer func() { _ = recover() }()
-	if inv == nil || inv.sink == nil {
-		return
-	}
-	w := inv.sink
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	_ = w.appendStructuredLocked(inv.id, "trace-integrity-failure", os.Getpid(), data, true)
+  defer func() { _ = recover() }()
+  if inv == nil || inv.sink == nil {
+    return
+  }
+  w := inv.sink
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  _ = w.appendStructuredLocked(inv.id, "trace-integrity-failure", os.Getpid(), data, true)
 }
 
 // Capture saves raw payload bytes to an exclusively created file named
@@ -237,85 +237,85 @@ func (inv *Invocation) RecordIntegrityFailure(data map[string]any) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each invocation owns its distinct captured payload file.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Closes every created payload file before returning and enforces both per-payload and total Sink.Budget caps; saved files transfer to the coordinator.
 func (inv *Invocation) Capture(label string, body []byte, limit int) CaptureResult {
-	if inv == nil || inv.sink == nil || body == nil {
-		return CaptureResult{Outcome: CaptureAbsent}
-	}
-	result := CaptureResult{Length: len(body)}
-	maxPayload := DefaultPayloadLimit
-	if limit > 0 && limit < maxPayload {
-		maxPayload = limit
-	}
-	w := inv.sink
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	charge := int64(len(body))
-	if charge == 0 {
-		charge = 1
-	}
-	regularLimit := w.budgetLimit() - w.reserveLimit()
-	if w.root == "" || len(body) > maxPayload || charge > regularLimit-w.bytes {
-		result.Outcome = CaptureTooLarge
-		return result
-	}
-	filename := fmt.Sprintf("%d-%s-%d-%s.bin", os.Getpid(), w.instance, inv.ordinal, label)
-	result.Path = filename
-	file, err := os.OpenFile(filepath.Join(w.root, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		result.Outcome = CaptureIOFailed
-		result.Err = err
-		return result
-	}
-	written, writeErr := file.Write(body)
-	closeErr := file.Close()
-	if written > 0 {
-		w.bytes += int64(written)
-	} else {
-		w.bytes += charge
-	}
-	result.Written = written
-	if err := errors.Join(writeErr, closeErr); err != nil {
-		result.Outcome = CaptureIOFailed
-		result.Err = err
-		return result
-	}
-	result.Outcome = CaptureComplete
-	return result
+  if inv == nil || inv.sink == nil || body == nil {
+    return CaptureResult{Outcome: CaptureAbsent}
+  }
+  result := CaptureResult{Length: len(body)}
+  maxPayload := DefaultPayloadLimit
+  if limit > 0 && limit < maxPayload {
+    maxPayload = limit
+  }
+  w := inv.sink
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  charge := int64(len(body))
+  if charge == 0 {
+    charge = 1
+  }
+  regularLimit := w.budgetLimit() - w.reserveLimit()
+  if w.root == "" || len(body) > maxPayload || charge > regularLimit-w.bytes {
+    result.Outcome = CaptureTooLarge
+    return result
+  }
+  filename := fmt.Sprintf("%d-%s-%d-%s.bin", os.Getpid(), w.instance, inv.ordinal, label)
+  result.Path = filename
+  file, err := os.OpenFile(filepath.Join(w.root, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+  if err != nil {
+    result.Outcome = CaptureIOFailed
+    result.Err = err
+    return result
+  }
+  written, writeErr := file.Write(body)
+  closeErr := file.Close()
+  if written > 0 {
+    w.bytes += int64(written)
+  } else {
+    w.bytes += charge
+  }
+  result.Written = written
+  if err := errors.Join(writeErr, closeErr); err != nil {
+    result.Outcome = CaptureIOFailed
+    result.Err = err
+    return result
+  }
+  result.Outcome = CaptureComplete
+  return result
 }
 
 func (w *Sink) appendStructuredLocked(invocationID, event string, pid int, data map[string]any, useReserve bool) error {
-	if w.root == "" {
-		return errors.New("trace sink has no root")
-	}
-	w.sequence++
-	observedData := make(map[string]any, len(data)+1)
-	for key, value := range data {
-		observedData[key] = value
-	}
-	observedData["writerRuntime"] = runtime.Version()
-	line, err := json.Marshal(map[string]any{
-		"schema":     1,
-		"event":      event,
-		"writerPid":  os.Getpid(),
-		"instance":   w.instance,
-		"sequence":   w.sequence,
-		"at":         time.Now().UTC().Format(time.RFC3339Nano),
-		"invocation": invocationID,
-		"pid":        pid,
-		"data":       observedData,
-	})
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-	limit := w.budgetLimit() - w.reserveLimit()
-	if useReserve {
-		limit = w.budgetLimit()
-	}
-	if int64(len(line)) > limit-w.bytes {
-		return errors.New("writer output budget exceeded")
-	}
-	if err := w.appendLine(line); err != nil {
-		return err
-	}
-	return nil
+  if w.root == "" {
+    return errors.New("trace sink has no root")
+  }
+  w.sequence++
+  observedData := make(map[string]any, len(data)+1)
+  for key, value := range data {
+    observedData[key] = value
+  }
+  observedData["writerRuntime"] = runtime.Version()
+  line, err := json.Marshal(map[string]any{
+    "schema":     1,
+    "event":      event,
+    "writerPid":  os.Getpid(),
+    "instance":   w.instance,
+    "sequence":   w.sequence,
+    "at":         time.Now().UTC().Format(time.RFC3339Nano),
+    "invocation": invocationID,
+    "pid":        pid,
+    "data":       observedData,
+  })
+  if err != nil {
+    return err
+  }
+  line = append(line, '\n')
+  limit := w.budgetLimit() - w.reserveLimit()
+  if useReserve {
+    limit = w.budgetLimit()
+  }
+  if int64(len(line)) > limit-w.bytes {
+    return errors.New("writer output budget exceeded")
+  }
+  if err := w.appendLine(line); err != nil {
+    return err
+  }
+  return nil
 }

@@ -4,20 +4,20 @@
 package e2etrace
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
-	"sync"
-	"syscall"
-	"time"
+  "crypto/rand"
+  "encoding/hex"
+  "encoding/json"
+  "errors"
+  "fmt"
+  "io"
+  "os"
+  "os/exec"
+  "path/filepath"
+  "runtime"
+  "strings"
+  "sync"
+  "syscall"
+  "time"
 )
 
 // EnvVar names the opt-in environment variable that points to the coordinator's
@@ -47,12 +47,12 @@ const DefaultPayloadLimit = 64 * 1024 * 1024
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This value does not establish computation equivalence.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The original caller owns the Cmd and discards this observation with that lifecycle; no independent task is acquired.
 type Command struct {
-	cmd        *exec.Cmd
-	invocation string
-	method     string
-	owner      string
-	lower      time.Time
-	sink       *Sink
+  cmd        *exec.Cmd
+  invocation string
+  method     string
+  owner      string
+  lower      time.Time
+  sink       *Sink
 }
 
 // BeginCommand observes the selected call before its original method executes.
@@ -70,21 +70,21 @@ type Command struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each actual invocation receives a distinct ordinal instead of reusing an event.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The sink serializes append/close operations and caps written bytes at 256MiB including reserved failure space, not encoding memory or child lifetime. One root/nonce and scalar counters persist for the process lifetime; the token transfers to the Cmd owner, without acquiring its child. Unwritable or partially written sinks leave missing/invalid evidence for the coordinator rather than product errors.
 func BeginCommand(cmd *exec.Cmd, method string, owner ...string) (observation *Command) {
-	return writer.beginCommand(cmd, method, owner...)
+  return writer.beginCommand(cmd, method, owner...)
 }
 
 func (w *Sink) beginCommand(cmd *exec.Cmd, method string, owner ...string) (observation *Command) {
-	defer func() { _ = recover() }()
-	invocation := w.nextInvocation(os.Getenv(EnvVar))
-	if invocation == "" {
-		return nil
-	}
-	observation = &Command{cmd: cmd, invocation: invocation, method: method, lower: time.Now(), sink: w}
-	if len(owner) == 1 {
-		observation.owner = owner[0]
-	}
-	observation.emit("process-attempt", nil, time.Time{})
-	return observation
+  defer func() { _ = recover() }()
+  invocation := w.nextInvocation(os.Getenv(EnvVar))
+  if invocation == "" {
+    return nil
+  }
+  observation = &Command{cmd: cmd, invocation: invocation, method: method, lower: time.Now(), sink: w}
+  if len(owner) == 1 {
+    observation.owner = owner[0]
+  }
+  observation.emit("process-attempt", nil, time.Time{})
+  return observation
 }
 
 // BeginWait starts the Wait call bounds on the original invocation. It neither
@@ -99,13 +99,13 @@ func (w *Sink) beginCommand(cmd *exec.Cmd, method string, owner ...string) (obse
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This method labels an actual new Wait attempt, not reusable work.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The existing caller retains the same token and owns its Cmd.
 func (observation *Command) BeginWait() {
-	defer func() { _ = recover() }()
-	if observation == nil {
-		return
-	}
-	observation.method = "Wait"
-	observation.lower = time.Now()
-	observation.emit("process-attempt", nil, time.Time{})
+  defer func() { _ = recover() }()
+  if observation == nil {
+    return
+  }
+  observation.method = "Wait"
+  observation.lower = time.Now()
+  observation.emit("process-attempt", nil, time.Time{})
 }
 
 // Result observes the unchanged method's return. ProcessState and the returned
@@ -122,16 +122,16 @@ func (observation *Command) BeginWait() {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Recording a method result does not share its effects or establish reusable computation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Emission opens/closes its own sink file; it does not close or retain the original process, streams or task.
 func (observation *Command) Result(err error) {
-	defer func() { _ = recover() }()
-	if observation == nil {
-		return
-	}
-	upper := time.Now()
-	event := "process-result"
-	if observation.method == "Start" && err == nil && observation.cmd.Process != nil {
-		event = "process-start"
-	}
-	observation.emit(event, err, upper)
+  defer func() { _ = recover() }()
+  if observation == nil {
+    return
+  }
+  upper := time.Now()
+  event := "process-result"
+  if observation.method == "Start" && err == nil && observation.cmd.Process != nil {
+    event = "process-start"
+  }
+  observation.emit(event, err, upper)
 }
 
 // Program records an actual driver construction or installation observation.
@@ -147,67 +147,67 @@ func (observation *Command) Result(err error) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This observation does not coordinate Program reuse.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous bounded sink retains only writer identity/counters; compiler ownership is unchanged.
 func Program(event, origin, outcome string, reusedData bool, generation any) {
-	writer.program(event, origin, outcome, reusedData, generation)
+  writer.program(event, origin, outcome, reusedData, generation)
 }
 
 func (w *Sink) program(event, origin, outcome string, reusedData bool, generation any) {
-	defer func() { _ = recover() }()
-	invocation := w.nextInvocation(os.Getenv(EnvVar))
-	if invocation == "" {
-		return
-	}
-	cwd, err := os.Getwd()
-	data := map[string]any{"origin": origin, "outcome": outcome, "reusedData": reusedData, "generation": fmt.Sprintf("%p", generation)}
-	if err != nil {
-		data["cwdError"] = err.Error()
-	}
-	w.writeEvent(event, invocation, os.Getpid(), os.Args, cwd, data, true)
+  defer func() { _ = recover() }()
+  invocation := w.nextInvocation(os.Getenv(EnvVar))
+  if invocation == "" {
+    return
+  }
+  cwd, err := os.Getwd()
+  data := map[string]any{"origin": origin, "outcome": outcome, "reusedData": reusedData, "generation": fmt.Sprintf("%p", generation)}
+  if err != nil {
+    data["cwdError"] = err.Error()
+  }
+  w.writeEvent(event, invocation, os.Getpid(), os.Args, cwd, data, true)
 }
 
 func (observation *Command) emit(event string, err error, upper time.Time) {
-	cmd := observation.cmd
-	pid := 0
-	if cmd.Process != nil {
-		pid = cmd.Process.Pid
-	}
-	data := map[string]any{
-		"method":             observation.method,
-		"selectedExecutable": cmd.Path,
-		"selectedPath":       cmd.Path,
-		"argv":               cmd.Args,
-		"started":            pid > 0,
-		"exitObserved":       cmd.ProcessState != nil,
-		"cwdInherited":       cmd.Dir == "",
-		"startLowerBound":    observation.lower.UTC().Format(time.RFC3339Nano),
-	}
-	if observation.owner != "" {
-		data["owner"] = observation.owner
-	}
-	if !upper.IsZero() {
-		data["startUpperBound"] = upper.UTC().Format(time.RFC3339Nano)
-		data["callDurationNs"] = upper.Sub(observation.lower).Nanoseconds()
-	}
-	if err != nil {
-		data["error"] = err.Error()
-	}
-	if cmd.ProcessState != nil {
-		data["status"] = cmd.ProcessState.ExitCode()
-		data["exitCode"] = cmd.ProcessState.ExitCode()
-		data["success"] = cmd.ProcessState.Success()
-		data["nativeState"] = cmd.ProcessState.String()
-		data["signal"] = nil
-		data["signalObserved"] = false
-		if state, ok := cmd.ProcessState.Sys().(interface {
-			Signaled() bool
-			Signal() syscall.Signal
-		}); ok {
-			data["signalObserved"] = true
-			if state.Signaled() {
-				data["signal"] = state.Signal().String()
-			}
-		}
-	}
-	observation.sink.writeEvent(event, observation.invocation, pid, cmd.Args, cmd.Dir, data, true)
+  cmd := observation.cmd
+  pid := 0
+  if cmd.Process != nil {
+    pid = cmd.Process.Pid
+  }
+  data := map[string]any{
+    "method":             observation.method,
+    "selectedExecutable": cmd.Path,
+    "selectedPath":       cmd.Path,
+    "argv":               cmd.Args,
+    "started":            pid > 0,
+    "exitObserved":       cmd.ProcessState != nil,
+    "cwdInherited":       cmd.Dir == "",
+    "startLowerBound":    observation.lower.UTC().Format(time.RFC3339Nano),
+  }
+  if observation.owner != "" {
+    data["owner"] = observation.owner
+  }
+  if !upper.IsZero() {
+    data["startUpperBound"] = upper.UTC().Format(time.RFC3339Nano)
+    data["callDurationNs"] = upper.Sub(observation.lower).Nanoseconds()
+  }
+  if err != nil {
+    data["error"] = err.Error()
+  }
+  if cmd.ProcessState != nil {
+    data["status"] = cmd.ProcessState.ExitCode()
+    data["exitCode"] = cmd.ProcessState.ExitCode()
+    data["success"] = cmd.ProcessState.Success()
+    data["nativeState"] = cmd.ProcessState.String()
+    data["signal"] = nil
+    data["signalObserved"] = false
+    if state, ok := cmd.ProcessState.Sys().(interface {
+      Signaled() bool
+      Signal() syscall.Signal
+    }); ok {
+      data["signalObserved"] = true
+      if state.Signaled() {
+        data["signal"] = state.Signal().String()
+      }
+    }
+  }
+  observation.sink.writeEvent(event, observation.invocation, pid, cmd.Args, cmd.Dir, data, true)
 }
 
 // writer is the sink of this process for BeginCommand, Program and
@@ -228,44 +228,44 @@ var writer Sink
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each observation records an actual runtime event rather than reusing cached results.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Every append and payload create closes its file handle before returning; total written bytes are capped by Budget and only scalar counters and the root/nonce strings persist for the sink's owner.
 type Sink struct {
-	// Budget caps total bytes written to the event stream and payload files,
-	// including FailureReserve. Zero or negative defaults to DefaultBudget.
-	Budget int64
+  // Budget caps total bytes written to the event stream and payload files,
+  // including FailureReserve. Zero or negative defaults to DefaultBudget.
+  Budget int64
 
-	// FailureReserve reserves tail bytes of Budget for integrity-failure events.
-	// Zero or negative defaults to DefaultFailureReserve.
-	FailureReserve int64
+  // FailureReserve reserves tail bytes of Budget for integrity-failure events.
+  // Zero or negative defaults to DefaultFailureReserve.
+  FailureReserve int64
 
-	// RequireExistingDir requires root to already exist as a directory when the
-	// sink initializes.
-	RequireExistingDir bool
+  // RequireExistingDir requires root to already exist as a directory when the
+  // sink initializes.
+  RequireExistingDir bool
 
-	mu       sync.Mutex
-	root     string
-	instance string
-	ordinal  uint64
-	sequence uint64
-	bytes    int64
-	failed   bool
+  mu       sync.Mutex
+  root     string
+  instance string
+  ordinal  uint64
+  sequence uint64
+  bytes    int64
+  failed   bool
 }
 
 func (w *Sink) budgetLimit() int64 {
-	if w.Budget > 0 {
-		return w.Budget
-	}
-	return DefaultBudget
+  if w.Budget > 0 {
+    return w.Budget
+  }
+  return DefaultBudget
 }
 
 func (w *Sink) reserveLimit() int64 {
-	reserve := w.FailureReserve
-	if reserve <= 0 {
-		reserve = DefaultFailureReserve
-	}
-	limit := w.budgetLimit()
-	if reserve > limit {
-		return limit
-	}
-	return reserve
+  reserve := w.FailureReserve
+  if reserve <= 0 {
+    reserve = DefaultFailureReserve
+  }
+  limit := w.budgetLimit()
+  if reserve > limit {
+    return limit
+  }
+  return reserve
 }
 
 // BytesWritten returns the cumulative bytes written or charged to this sink.
@@ -279,117 +279,117 @@ func (w *Sink) reserveLimit() int64 {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Reports current state rather than computing reusable work.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Acquires no handles or memory beyond a transient mutex lock.
 func (w *Sink) BytesWritten() int64 {
-	if w == nil {
-		return 0
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.bytes
+  if w == nil {
+    return 0
+  }
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  return w.bytes
 }
 
 func (w *Sink) openLocked(root string) bool {
-	if w.instance == "" {
-		if w.RequireExistingDir {
-			info, err := os.Stat(root)
-			if err != nil || !info.IsDir() {
-				return false
-			}
-		}
-		var nonce [16]byte
-		if _, err := io.ReadFull(rand.Reader, nonce[:]); err != nil {
-			return false
-		}
-		w.root = root
-		w.instance = hex.EncodeToString(nonce[:])
-	}
-	return w.root == root && !w.failed
+  if w.instance == "" {
+    if w.RequireExistingDir {
+      info, err := os.Stat(root)
+      if err != nil || !info.IsDir() {
+        return false
+      }
+    }
+    var nonce [16]byte
+    if _, err := io.ReadFull(rand.Reader, nonce[:]); err != nil {
+      return false
+    }
+    w.root = root
+    w.instance = hex.EncodeToString(nonce[:])
+  }
+  return w.root == root && !w.failed
 }
 
 func (w *Sink) nextInvocation(root string) string {
-	if w == nil || root == "" || !filepath.IsAbs(root) {
-		return ""
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.openLocked(root) {
-		return ""
-	}
-	w.ordinal++
-	return fmt.Sprintf("%d-%s-%d", os.Getpid(), w.instance, w.ordinal)
+  if w == nil || root == "" || !filepath.IsAbs(root) {
+    return ""
+  }
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  if !w.openLocked(root) {
+    return ""
+  }
+  w.ordinal++
+  return fmt.Sprintf("%d-%s-%d", os.Getpid(), w.instance, w.ordinal)
 }
 
 func (w *Sink) writeEvent(event, invocation string, pid int, argv []string, cwd string, data map[string]any, checkEnv bool) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.failed || w.root == "" {
-		return
-	}
-	if checkEnv && os.Getenv(EnvVar) != w.root {
-		return
-	}
-	w.sequence++
-	observedData := make(map[string]any, len(data)+1)
-	for key, value := range data {
-		observedData[key] = value
-	}
-	observedData["writerRuntime"] = runtime.Version()
-	record := map[string]any{
-		"schema": 1, "event": event, "writerPid": os.Getpid(), "instance": w.instance,
-		"sequence": w.sequence, "at": time.Now().UTC().Format(time.RFC3339Nano),
-		"invocation": w.instance + ":" + invocation[strings.LastIndexByte(invocation, '-')+1:],
-		"pid":        pid, "argv": argv, "cwd": cwd, "data": observedData,
-	}
-	if lower, ok := observedData["startLowerBound"]; ok {
-		record["startLowerBound"] = lower
-	}
-	if upper, ok := observedData["startUpperBound"]; ok {
-		record["startUpperBound"] = upper
-	}
-	line, err := json.Marshal(record)
-	if err != nil {
-		w.failed = true
-		return
-	}
-	line = append(line, '\n')
-	if w.bytes+int64(len(line)) > w.budgetLimit()-w.reserveLimit() {
-		w.failed = true
-		w.appendFailure(record, "writer-budget-exceeded", nil)
-		return
-	}
-	before := w.bytes
-	if err := w.appendLine(line); err != nil {
-		w.failed = true
-		w.sequence++
-		record["sequence"] = w.sequence
-		var delimiter []byte
-		if w.bytes > before && w.bytes < before+int64(len(line)) {
-			// Keep the failed partial line invalid, but delimit the failure event.
-			delimiter = []byte{'\n'}
-		}
-		w.appendFailure(record, "sink-io-failed", delimiter)
-	}
+  w.mu.Lock()
+  defer w.mu.Unlock()
+  if w.failed || w.root == "" {
+    return
+  }
+  if checkEnv && os.Getenv(EnvVar) != w.root {
+    return
+  }
+  w.sequence++
+  observedData := make(map[string]any, len(data)+1)
+  for key, value := range data {
+    observedData[key] = value
+  }
+  observedData["writerRuntime"] = runtime.Version()
+  record := map[string]any{
+    "schema": 1, "event": event, "writerPid": os.Getpid(), "instance": w.instance,
+    "sequence": w.sequence, "at": time.Now().UTC().Format(time.RFC3339Nano),
+    "invocation": w.instance + ":" + invocation[strings.LastIndexByte(invocation, '-')+1:],
+    "pid":        pid, "argv": argv, "cwd": cwd, "data": observedData,
+  }
+  if lower, ok := observedData["startLowerBound"]; ok {
+    record["startLowerBound"] = lower
+  }
+  if upper, ok := observedData["startUpperBound"]; ok {
+    record["startUpperBound"] = upper
+  }
+  line, err := json.Marshal(record)
+  if err != nil {
+    w.failed = true
+    return
+  }
+  line = append(line, '\n')
+  if w.bytes+int64(len(line)) > w.budgetLimit()-w.reserveLimit() {
+    w.failed = true
+    w.appendFailure(record, "writer-budget-exceeded", nil)
+    return
+  }
+  before := w.bytes
+  if err := w.appendLine(line); err != nil {
+    w.failed = true
+    w.sequence++
+    record["sequence"] = w.sequence
+    var delimiter []byte
+    if w.bytes > before && w.bytes < before+int64(len(line)) {
+      // Keep the failed partial line invalid, but delimit the failure event.
+      delimiter = []byte{'\n'}
+    }
+    w.appendFailure(record, "sink-io-failed", delimiter)
+  }
 }
 
 // appendFailure replaces the event that could not be written by a short one
 // that says why. The reserve of the budget holds it.
 func (w *Sink) appendFailure(record map[string]any, outcome string, delimiter []byte) {
-	record["event"] = "integrity-failure"
-	record["at"] = time.Now().UTC().Format(time.RFC3339Nano)
-	record["data"] = map[string]any{"outcome": outcome, "writerRuntime": runtime.Version()}
-	record["argv"] = nil
-	record["cwd"] = ""
-	// Every value above can be encoded, and nothing is left to report a failure to.
-	failure, _ := json.Marshal(record)
-	_ = w.appendLine(append(append(delimiter, failure...), '\n'))
+  record["event"] = "integrity-failure"
+  record["at"] = time.Now().UTC().Format(time.RFC3339Nano)
+  record["data"] = map[string]any{"outcome": outcome, "writerRuntime": runtime.Version()}
+  record["argv"] = nil
+  record["cwd"] = ""
+  // Every value above can be encoded, and nothing is left to report a failure to.
+  failure, _ := json.Marshal(record)
+  _ = w.appendLine(append(append(delimiter, failure...), '\n'))
 }
 
 func (w *Sink) appendLine(line []byte) error {
-	filename := filepath.Join(w.root, fmt.Sprintf("%d-%s.jsonl", os.Getpid(), w.instance))
-	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	n, writeErr := file.Write(line)
-	w.bytes += int64(n)
-	return errors.Join(writeErr, file.Close())
+  filename := filepath.Join(w.root, fmt.Sprintf("%d-%s.jsonl", os.Getpid(), w.instance))
+  file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+  if err != nil {
+    return err
+  }
+  n, writeErr := file.Write(line)
+  w.bytes += int64(n)
+  return errors.Join(writeErr, file.Close())
 }
