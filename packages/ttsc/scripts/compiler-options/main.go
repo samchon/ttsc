@@ -33,9 +33,8 @@ func main() {
 }
 
 func writeOptions(out io.Writer) error {
-  options := []option{}
-  declarations := append(append([]*tsoptions.CommandLineOption{}, tsoptions.OptionsDeclarations...), watchOptionDeclarations()...)
-  for _, declaration := range declarations {
+  options := make([]option, 0, len(tsoptions.OptionsDeclarations))
+  for _, declaration := range tsoptions.OptionsDeclarations {
     entry := option{Name: declaration.Name, Alias: declaration.ShortName, Kind: string(declaration.Kind), ConfigOnly: declaration.IsTSConfigOnly, FilePath: declaration.IsFilePath, CommandLineOnly: declaration.IsCommandLineOnly}
     if declaration.Kind == "list" {
       entry.Element = string(declaration.Elements().Kind)

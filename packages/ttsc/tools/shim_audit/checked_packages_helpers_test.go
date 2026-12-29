@@ -33,11 +33,11 @@ func (upstream upstreamPackages) check(t *testing.T, suffix, source string) {
   if err != nil {
     t.Fatal(err)
   }
-  pkg, err := (&types.Config{Importer: upstream}).Check(internalPrefix+suffix, fset, []*ast.File{file}, nil)
+  pkg, err := (&types.Config{Importer: upstream}).Check(defaultInternalPrefix+suffix, fset, []*ast.File{file}, nil)
   if err != nil {
     t.Fatal(err)
   }
-  upstream[suffix] = &packages.Package{PkgPath: internalPrefix + suffix, Types: pkg}
+  upstream[suffix] = &packages.Package{PkgPath: defaultInternalPrefix + suffix, Types: pkg}
 }
 
 // writeSource writes one file below root and returns its path.

@@ -1042,13 +1042,16 @@ func finalizeObservations(combined map[string]pluginHostInputHash) map[string]*s
   return result
 }
 
-var pluginRegistry []any
+var (
+  pluginRegistryMu sync.RWMutex
+  pluginRegistry   []any
+)
 
 // RegisterPlugin registers a driver-level plugin implementation. Linked Go
 // packages call this from init(); ttsc pairs registrations with linked manifest
 // entries by build order, not by package name.
 // The guard rejects a nil interface, not every typed-nil implementation.
-// Registry mutation has no concurrent-call synchronization or reset/cap policy.
+// Registry access is mutex-synchronized; there is no reset or cap policy.
 //
 // @evidence contracts/common.md#principled-implementation Init registration preserves ordered manifest pairing and rejects a nil interface. A nonnil interface wrapping a typed-nil implementation is not structurally validated by this append boundary.
 // @evidence contracts/common.md#clear-and-simple-design One guarded append owns registration; dispatch owns capability classification.
@@ -1056,13 +1059,15 @@ var pluginRegistry []any
 // @evidence contracts/common.md#meaningful-documentation Native prose states init use and order-based pairing following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation In-process insertion performs no native path or process operation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The process-global registry retains every appended interface and reachable implementation state for the process lifetime. Linked init calls normally determine the population, but this exported function enforces no registration-count/transitive-byte cap, deduplication or reset/release operation.
-// @evidence contracts/performance.md#efficient-algorithms The nil-interface check precedes one ordered append. Appending is amortized constant entry work; capacity growth can allocate/copy the existing registration references, without cloning implementation payloads or scanning them for duplicate identity.
+// @evidence contracts/performance.md#efficient-algorithms The nil-interface check precedes one lock-guarded ordered append. Appending is amortized constant entry work; capacity growth can allocate/copy the existing registration references, without cloning implementation payloads or scanning them for duplicate identity.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Registration performs no per-call computation that a later call could reuse.
 func RegisterPlugin(plugin any) {
   if plugin == nil {
     panic("driver: RegisterPlugin called with nil plugin")
   }
+  pluginRegistryMu.Lock()
   pluginRegistry = append(pluginRegistry, plugin)
+  pluginRegistryMu.Unlock()
 }
 
 // ParsePluginEntries decodes a linked manifest in registration order. Blank
@@ -1377,10 +1382,13 @@ func (state linkedPluginState) emitTransforms(program *Program, host []PluginTra
   return out, nil
 }
 
-// registeredPlugins returns the plugins that this process registered, in the
-// order of the linked Go init() calls.
+// registeredPlugins returns a snapshot of the plugins that this process
+// registered, in the order of the linked Go init() calls.
 func registeredPlugins() []any {
-  return pluginRegistry
+  pluginRegistryMu.RLock()
+  snapshot := append([]any(nil), pluginRegistry...)
+  pluginRegistryMu.RUnlock()
+  return snapshot
 }
 
 // contextAt builds the PluginContext the driver passes to one plugin hook.

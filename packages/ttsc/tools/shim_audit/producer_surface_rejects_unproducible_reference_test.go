@@ -50,7 +50,7 @@ func hidden(value *inner.Hidden) {}
     if err != nil {
       t.Fatal(err)
     }
-    scanProducerFile(file, "fixture", scanLocalFlowDefinitions(file), inner, &surface)
+    defaultTree.scanProducerFile(file, "fixture", defaultTree.scanLocalFlowDefinitions(file), inner, &surface)
     return evaluateProducerSurface(surface, nil).gaps
   }
   scan := func(input string) []finding { return scanWithInner(input, nil) }
@@ -100,7 +100,7 @@ func ProducePointerBatchToken() *inner.PointerBatchToken { return nil }
     t.Fatalf("named callback/container mutation findings = %+v, want BatchToken, FactoryToken, and PointerBatchToken", namedFindings)
   }
 
-  upstream := types.NewPackage(internalPrefix+"fixture", "fixture")
+  upstream := types.NewPackage(defaultInternalPrefix+"fixture", "fixture")
   upstreamTokenName := types.NewTypeName(token.NoPos, upstream, "UpstreamToken", nil)
   upstreamToken := types.NewNamed(upstreamTokenName, types.NewStruct(nil, nil), nil)
   upstream.Scope().Insert(upstreamTokenName)

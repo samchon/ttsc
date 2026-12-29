@@ -55,7 +55,7 @@ func Neither(count int, writer *io.Writer, one *inner.private)
     t.Fatal(err)
   }
   surface := newProducerSurface()
-  scanProducerFile(file, "core", scanLocalFlowDefinitions(file), nil, &surface)
+  defaultTree.scanProducerFile(file, "core", defaultTree.scanLocalFlowDefinitions(file), nil, &surface)
   gaps := evaluateProducerSurface(surface, nil).gaps
   if got, want := symbols(gaps), []string{
     "InBox", "InChannel", "InFirst", "InIndex", "InKey", "InList", "InParen", "InRest", "InSecond", "InValue", "InWrapped",
@@ -113,7 +113,7 @@ func (*Owner) hide(*InBox)
   }
 
   for _, typ := range []flowType{{"core", "Count"}, {"core", "Gone"}, {"gone", "Owner"}} {
-    if got := canonicalFlowType(typ, map[string]*packages.Package(upstream)); got != typ {
+    if got := defaultTree.canonicalFlowType(typ, map[string]*packages.Package(upstream)); got != typ {
       t.Errorf("%+v leads to %+v", typ, got)
     }
   }

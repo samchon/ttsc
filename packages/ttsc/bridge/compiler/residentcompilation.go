@@ -8,6 +8,7 @@ import (
   "context"
   "slices"
   "strings"
+  "sync"
   "sync/atomic"
   "time"
   _ "unsafe"
@@ -283,7 +284,11 @@ type ResidentCompilation struct {
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ResidentCompilation states what it holds.
 func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompilation {
   if options.Version != "" {
-    compilerVersion = options.Version
+    compilerVersionMu.Lock()
+    if compilerVersion != options.Version {
+      compilerVersion = options.Version
+    }
+    compilerVersionMu.Unlock()
   }
   return &ResidentCompilation{options: options}
 }
@@ -1164,3 +1169,5 @@ func (h *parsedFileHost) GetSourceFile(options innerast.SourceFileParseOptions) 
 //
 //go:linkname compilerVersion github.com/microsoft/TypeScript/tsc/internal/core.version
 var compilerVersion string
+
+var compilerVersionMu sync.Mutex

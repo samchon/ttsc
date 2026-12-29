@@ -24,19 +24,26 @@ func TestRunStaleAndWriteFiles(t *testing.T) {
   dir := t.TempDir()
   target := filepath.Join(dir, "shim.go")
   outputs := []generatedFile{{path: target, source: []byte("package demo\n")}}
-  gen := func(string) ([]generatedFile, error) { return outputs, nil }
+  var gotInternal string
+  gen := func(_ string, internalPrefix string) ([]generatedFile, error) {
+    gotInternal = internalPrefix
+    return outputs, nil
+  }
 
   var stdout bytes.Buffer
   if err := run([]string{"-unknown-flag"}, &stdout, gen); err == nil {
     t.Fatal("expected flag parse error")
   }
-  if err := run([]string{"-shim", dir}, &stdout, func(string) ([]generatedFile, error) {
+  if err := run([]string{"-shim", dir}, &stdout, func(string, string) ([]generatedFile, error) {
     return nil, errors.New("gen failed")
   }); err == nil || !strings.Contains(err.Error(), "gen failed") {
     t.Fatalf("expected generator error, got %v", err)
   }
-  if err := run([]string{"-shim", dir, "-check"}, &stdout, gen); err == nil || !strings.Contains(err.Error(), "stale generated files") {
+  if err := run([]string{"-shim", dir, "-internal", "example.com/custom/", "-check"}, &stdout, gen); err == nil || !strings.Contains(err.Error(), "stale generated files") {
     t.Fatalf("expected stale error before write, got %v", err)
+  }
+  if gotInternal != "example.com/custom/" {
+    t.Fatalf("expected custom internal prefix passed to generator, got %q", gotInternal)
   }
   if err := run([]string{"-shim", dir}, &stdout, gen); err != nil {
     t.Fatalf("write run failed: %v", err)

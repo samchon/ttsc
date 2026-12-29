@@ -3,6 +3,7 @@ package main
 import (
   "go/token"
   "go/types"
+  "io"
   "os"
   "path"
   "path/filepath"
@@ -199,7 +200,7 @@ func unasked()
   if stale := staleFiles(outputs); !slices.Equal(stale, paths(outputs)) {
     t.Errorf("before the write %q are stale, want all", stale)
   }
-  if err := writeFiles(outputs); err != nil {
+  if err := writeFilesTo(outputs, io.Discard); err != nil {
     t.Fatal(err)
   }
   if stale := staleFiles(outputs); len(stale) != 0 {
@@ -211,7 +212,7 @@ func unasked()
   if stale := staleFiles(outputs); !slices.Equal(stale, []string{outputs[1].path}) {
     t.Errorf("after an edit %q are stale", stale)
   }
-  if err := writeFiles(linked); err == nil {
+  if err := writeFilesTo(linked, io.Discard); err == nil {
     t.Errorf("a shim was written into %s, which does not exist", absent)
   }
 }

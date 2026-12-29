@@ -1,6 +1,7 @@
 package main
 
 import (
+  "io"
   "os"
   "path/filepath"
   "slices"
@@ -86,7 +87,7 @@ func TestFacadesAreWrittenBesideTheirManifests(t *testing.T) {
   if stale, err := staleFacades(facadeRoot, outputs); err != nil || !slices.Equal(stale, want) {
     t.Errorf("before the write %q are stale (%v), want all", stale, err)
   }
-  if err := writeFacades(outputs); err != nil {
+  if err := writeFacadesTo(outputs, io.Discard); err != nil {
     t.Fatal(err)
   }
   if stale, err := staleFacades(facadeRoot, outputs); err != nil || len(stale) != 0 {
@@ -124,7 +125,7 @@ func TestFacadesAreWrittenBesideTheirManifests(t *testing.T) {
 
   occupied := write("occupied", "a file\n")
   for _, output := range []string{filepath.Join(occupied, "vfs", outputName), filepath.Join(root, "bridge")} {
-    if err := writeFacades([]facadeOutput{{path: output, source: []byte("package vfs\n")}}); err == nil {
+    if err := writeFacadesTo([]facadeOutput{{path: output, source: []byte("package vfs\n")}}, io.Discard); err == nil {
       t.Errorf("a facade was written to %s", output)
     }
   }

@@ -74,8 +74,28 @@ import (
 // defaultInternalPrefix is the compiler's internal tree.
 const defaultInternalPrefix = "github.com/microsoft/TypeScript/tsc/internal/"
 
-// internalPrefix is the internal tree of the target being audited (-internal).
-var internalPrefix = defaultInternalPrefix
+// internalTree carries the immutable internal import prefix and compiled
+// go:linkname matcher for one audited compiler target.
+type internalTree struct {
+  prefix   string
+  linkname *regexp.Regexp
+}
+
+func newInternalTree(prefix string) internalTree {
+  if prefix == "" || prefix == defaultInternalPrefix {
+    return defaultTree
+  }
+  return internalTree{
+    prefix:   prefix,
+    linkname: newLinknameRe(prefix),
+  }
+}
+
+// defaultTree is the immutable configuration for the default compiler target.
+var defaultTree = internalTree{
+  prefix:   defaultInternalPrefix,
+  linkname: newLinknameRe(defaultInternalPrefix),
+}
 
 // shimDirs maps each full re-export shim directory to its upstream internal
 // package suffix. Kept explicit (rather than globbed) so a new shim dir is a
@@ -209,10 +229,6 @@ func opposite(direction flowDirection) flowDirection {
   return flowConsume
 }
 
-// linknameRe captures the trailing symbol name of a go:linkname target like
-// `...internal/checker.(*Checker).getMinArgumentCount` or `...checker.foo`.
-var linknameRe = newLinknameRe(defaultInternalPrefix)
-
 // newLinknameRe matches go:linkname targets below one compiler's internal tree.
 func newLinknameRe(prefix string) *regexp.Regexp {
   return regexp.MustCompile(`(?m)^//go:linkname\s+\S+\s+` +
@@ -229,6 +245,14 @@ type shimSurface struct {
   files      map[string][]*ast.File
   fset       *token.FileSet
   producers  *producerSurface
+  tree       internalTree
+}
+
+func (s shimSurface) target() internalTree {
+  if s.tree.prefix == "" {
+    return defaultTree
+  }
+  return s.tree
 }
 
 func (s shimSurface) has(pkg, name string) bool {
@@ -237,9 +261,14 @@ func (s shimSurface) has(pkg, name string) bool {
 
 // scanShimReachable collects export candidates in one parse per file.
 func scanShimReachable(shimRoot string) (shimSurface, error) {
+  return defaultTree.scanShimReachable(shimRoot)
+}
+
+func (tree internalTree) scanShimReachable(shimRoot string) (shimSurface, error) {
   r := shimSurface{
     functions: reachable{}, candidates: map[*ast.Ident]flowType{},
     files: map[string][]*ast.File{}, fset: token.NewFileSet(),
+    tree: tree,
   }
   scanDir := func(dir, owner string) error {
     paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
@@ -251,7 +280,7 @@ func scanShimReachable(shimRoot string) (shimSurface, error) {
       if err != nil {
         return fmt.Errorf("%s: %w", p, err)
       }
-      r.collectFunctions(f, owner, internalImportAliases(f))
+      r.collectFunctions(f, owner, tree.internalImportAliases(f))
       r.files[owner] = append(r.files[owner], f)
     }
     return nil
@@ -309,7 +338,7 @@ func (s shimSurface) collectFunctions(file *ast.File, owner string, imports map[
       if !strings.HasPrefix(comment.Text, "//go:linkname") {
         continue
       }
-      if match := linknameRe.FindStringSubmatch(comment.Text); match != nil {
+      if match := s.target().linkname.FindStringSubmatch(comment.Text); match != nil {
         fields := strings.Fields(comment.Text)
         if linked[fields[1]] && !strings.Contains(fields[2], ".(") {
           s.functions.add(match[1], match[2])
@@ -464,7 +493,7 @@ func (s shimSurface) collectAlias(export *types.Alias) {
     default:
       return
     }
-    if pkg, name, internal := namedInfo(t); internal && bridgetypes.Forwards(export, target, args) {
+    if pkg, name, internal := s.target().namedInfo(t); internal && bridgetypes.Forwards(export, target, args) {
       s.add(pkg, name)
     }
     alias, ok := t.(*types.Alias)
@@ -493,7 +522,7 @@ func (s shimSurface) enumExports() (public, authored reachable) {
     for _, file := range s.files[suffix] {
       aliases := map[string]bool{}
       for _, imp := range file.Imports {
-        if strings.Trim(imp.Path.Value, `"`) != internalPrefix+suffix {
+        if strings.Trim(imp.Path.Value, `"`) != s.target().prefix+suffix {
           continue
         }
         name := filepath.Base(suffix)
@@ -539,12 +568,13 @@ func (s shimSurface) enumExports() (public, authored reachable) {
 // callback results, so an input callback's arguments count as values produced
 // by the shim rather than values the plugin must somehow manufacture.
 func (s shimSurface) producerSurface(inner map[string]*packages.Package) (producerSurface, error) {
+  tree := s.target()
   surface := newProducerSurface()
   for _, suffix := range shimDirs {
     // A declaration of one file can use a type that another declares.
     localTypes := map[string]localFlowDefinition{}
     for _, file := range s.files[suffix] {
-      for _, importedSuffix := range internalImportAliases(file) {
+      for _, importedSuffix := range tree.internalImportAliases(file) {
         if inner[importedSuffix] != nil {
           continue
         }
@@ -553,10 +583,10 @@ func (s shimSurface) producerSurface(inner map[string]*packages.Package) (produc
         }
         return producerSurface{}, fmt.Errorf("%s: internal package %s has no loaded type information", s.fset.Position(file.Package).Filename, importedSuffix)
       }
-      maps.Copy(localTypes, scanLocalFlowDefinitions(file))
+      maps.Copy(localTypes, tree.scanLocalFlowDefinitions(file))
     }
     for _, file := range s.files[suffix] {
-      scanProducerFile(file, suffix, localTypes, inner, &surface)
+      tree.scanProducerFile(file, suffix, localTypes, inner, &surface)
     }
   }
   return surface, nil
@@ -585,8 +615,8 @@ func isPrivateCompilerBatchAdapter(fset *token.FileSet, file *ast.File) bool {
   return true
 }
 
-func scanLocalFlowDefinitions(file *ast.File) map[string]localFlowDefinition {
-  aliases := internalImportAliases(file)
+func (tree internalTree) scanLocalFlowDefinitions(file *ast.File) map[string]localFlowDefinition {
+  aliases := tree.internalImportAliases(file)
   definitions := map[string]localFlowDefinition{}
   for _, decl := range file.Decls {
     gen, ok := decl.(*ast.GenDecl)
@@ -607,14 +637,14 @@ func scanLocalFlowDefinitions(file *ast.File) map[string]localFlowDefinition {
 
 // internalImportAliases maps the local name of each compiler package that file
 // imports to the package's suffix.
-func internalImportAliases(file *ast.File) map[string]string {
+func (tree internalTree) internalImportAliases(file *ast.File) map[string]string {
   aliases := map[string]string{}
   for _, imp := range file.Imports {
     path := strings.Trim(imp.Path.Value, `"`)
-    if !strings.HasPrefix(path, internalPrefix) {
+    if !strings.HasPrefix(path, tree.prefix) {
       continue
     }
-    importedSuffix := strings.TrimPrefix(path, internalPrefix)
+    importedSuffix := strings.TrimPrefix(path, tree.prefix)
     name := importedSuffix[strings.LastIndex(importedSuffix, "/")+1:]
     if imp.Name != nil {
       name = imp.Name.Name
@@ -624,8 +654,8 @@ func internalImportAliases(file *ast.File) map[string]string {
   return aliases
 }
 
-func scanProducerFile(file *ast.File, suffix string, localTypes map[string]localFlowDefinition, inner map[string]*packages.Package, surface *producerSurface) {
-  aliases := internalImportAliases(file)
+func (tree internalTree) scanProducerFile(file *ast.File, suffix string, localTypes map[string]localFlowDefinition, inner map[string]*packages.Package, surface *producerSurface) {
+  aliases := tree.internalImportAliases(file)
   for _, decl := range file.Decls {
     fn, ok := decl.(*ast.FuncDecl)
     if !ok || !ast.IsExported(fn.Name.Name) {
@@ -636,8 +666,8 @@ func scanProducerFile(file *ast.File, suffix string, localTypes map[string]local
       operation = suffix + "." + receiverTypeName(fn.Recv.List[0].Type) + "." + fn.Name.Name
     }
     operationSurface := newProducerSurface()
-    collectFieldFlow(fn.Type.Params, aliases, localTypes, inner, flowConsume, false, operation, operationSurface)
-    collectFieldFlow(fn.Type.Results, aliases, localTypes, inner, flowProduce, false, operation, operationSurface)
+    tree.collectFieldFlow(fn.Type.Params, aliases, localTypes, inner, flowConsume, false, operation, operationSurface)
+    tree.collectFieldFlow(fn.Type.Results, aliases, localTypes, inner, flowProduce, false, operation, operationSurface)
     if len(operationSurface.consumed) == 0 && len(operationSurface.produced) == 0 {
       continue
     }
@@ -663,47 +693,47 @@ func receiverTypeName(expr ast.Expr) string {
   }
 }
 
-func collectFieldFlow(fields *ast.FieldList, aliases map[string]string, localTypes map[string]localFlowDefinition, inner map[string]*packages.Package, direction flowDirection, pointerLike bool, operation string, surface producerSurface) {
-  collectFieldFlowSeen(fields, aliases, localTypes, inner, direction, pointerLike, operation, surface, map[localFlowVisit]bool{})
+func (tree internalTree) collectFieldFlow(fields *ast.FieldList, aliases map[string]string, localTypes map[string]localFlowDefinition, inner map[string]*packages.Package, direction flowDirection, pointerLike bool, operation string, surface producerSurface) {
+  tree.collectFieldFlowSeen(fields, aliases, localTypes, inner, direction, pointerLike, operation, surface, map[localFlowVisit]bool{})
 }
 
-func collectFieldFlowSeen(fields *ast.FieldList, aliases map[string]string, localTypes map[string]localFlowDefinition, inner map[string]*packages.Package, direction flowDirection, pointerLike bool, operation string, surface producerSurface, seen map[localFlowVisit]bool) {
+func (tree internalTree) collectFieldFlowSeen(fields *ast.FieldList, aliases map[string]string, localTypes map[string]localFlowDefinition, inner map[string]*packages.Package, direction flowDirection, pointerLike bool, operation string, surface producerSurface, seen map[localFlowVisit]bool) {
   if fields == nil {
     return
   }
   for _, field := range fields.List {
-    collectTypeFlowSeen(field.Type, aliases, localTypes, inner, direction, pointerLike, operation, surface, seen)
+    tree.collectTypeFlowSeen(field.Type, aliases, localTypes, inner, direction, pointerLike, operation, surface, seen)
   }
 }
 
-func collectTypeFlowSeen(expr ast.Expr, aliases map[string]string, localTypes map[string]localFlowDefinition, inner map[string]*packages.Package, direction flowDirection, pointerLike bool, operation string, surface producerSurface, seen map[localFlowVisit]bool) {
+func (tree internalTree) collectTypeFlowSeen(expr ast.Expr, aliases map[string]string, localTypes map[string]localFlowDefinition, inner map[string]*packages.Package, direction flowDirection, pointerLike bool, operation string, surface producerSurface, seen map[localFlowVisit]bool) {
   switch node := expr.(type) {
   case *ast.StarExpr:
-    collectTypeFlowSeen(node.X, aliases, localTypes, inner, direction, true, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.X, aliases, localTypes, inner, direction, true, operation, surface, seen)
   case *ast.ArrayType:
-    collectTypeFlowSeen(node.Elt, aliases, localTypes, inner, direction, false, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.Elt, aliases, localTypes, inner, direction, false, operation, surface, seen)
   case *ast.Ellipsis:
-    collectTypeFlowSeen(node.Elt, aliases, localTypes, inner, direction, false, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.Elt, aliases, localTypes, inner, direction, false, operation, surface, seen)
   case *ast.MapType:
-    collectTypeFlowSeen(node.Key, aliases, localTypes, inner, direction, false, operation, surface, seen)
-    collectTypeFlowSeen(node.Value, aliases, localTypes, inner, direction, false, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.Key, aliases, localTypes, inner, direction, false, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.Value, aliases, localTypes, inner, direction, false, operation, surface, seen)
   case *ast.ChanType:
-    collectTypeFlowSeen(node.Value, aliases, localTypes, inner, direction, false, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.Value, aliases, localTypes, inner, direction, false, operation, surface, seen)
   case *ast.ParenExpr:
-    collectTypeFlowSeen(node.X, aliases, localTypes, inner, direction, pointerLike, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.X, aliases, localTypes, inner, direction, pointerLike, operation, surface, seen)
   case *ast.IndexExpr:
-    collectTypeFlowSeen(node.X, aliases, localTypes, inner, direction, pointerLike, operation, surface, seen)
-    collectTypeFlowSeen(node.Index, aliases, localTypes, inner, direction, false, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.X, aliases, localTypes, inner, direction, pointerLike, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.Index, aliases, localTypes, inner, direction, false, operation, surface, seen)
   case *ast.IndexListExpr:
-    collectTypeFlowSeen(node.X, aliases, localTypes, inner, direction, pointerLike, operation, surface, seen)
+    tree.collectTypeFlowSeen(node.X, aliases, localTypes, inner, direction, pointerLike, operation, surface, seen)
     for _, index := range node.Indices {
-      collectTypeFlowSeen(index, aliases, localTypes, inner, direction, false, operation, surface, seen)
+      tree.collectTypeFlowSeen(index, aliases, localTypes, inner, direction, false, operation, surface, seen)
     }
   case *ast.FuncType:
-    collectFieldFlowSeen(node.Params, aliases, localTypes, inner, opposite(direction), false, operation, surface, seen)
-    collectFieldFlowSeen(node.Results, aliases, localTypes, inner, direction, false, operation, surface, seen)
+    tree.collectFieldFlowSeen(node.Params, aliases, localTypes, inner, opposite(direction), false, operation, surface, seen)
+    tree.collectFieldFlowSeen(node.Results, aliases, localTypes, inner, direction, false, operation, surface, seen)
   case *ast.InterfaceType:
-    collectFieldFlowSeen(node.Methods, aliases, localTypes, inner, direction, false, operation, surface, seen)
+    tree.collectFieldFlowSeen(node.Methods, aliases, localTypes, inner, direction, false, operation, surface, seen)
   case *ast.Ident:
     definition, local := localTypes[node.Name]
     if !local {
@@ -714,7 +744,7 @@ func collectTypeFlowSeen(expr ast.Expr, aliases map[string]string, localTypes ma
       return
     }
     seen[visit] = true
-    collectTypeFlowSeen(definition.expression, definition.aliases, localTypes, inner, direction, definition.alias && pointerLike, operation, surface, seen)
+    tree.collectTypeFlowSeen(definition.expression, definition.aliases, localTypes, inner, direction, definition.alias && pointerLike, operation, surface, seen)
   case *ast.SelectorExpr:
     qualifier, ok := node.X.(*ast.Ident)
     if !ok || !ast.IsExported(node.Sel.Name) {
@@ -729,7 +759,7 @@ func collectTypeFlowSeen(expr ast.Expr, aliases map[string]string, localTypes ma
       surface.add(direction, typ, operation)
     } else if pkg := inner[importedSuffix]; pkg != nil && pkg.Types != nil {
       if typeName, ok := pkg.Types.Scope().Lookup(node.Sel.Name).(*types.TypeName); ok {
-        collectGoTypeFlow(typeName.Type(), direction, false, operation, surface)
+        tree.collectGoTypeFlow(typeName.Type(), direction, false, operation, surface)
       }
     }
   }
@@ -805,11 +835,11 @@ type innerLoader func(anchorDir string) (map[string]*packages.Package, error)
 
 // loadInner loads the upstream internal packages via go/types, anchored in a
 // shim module that requires typescript-go (same trick gen_shims uses).
-func loadInner(anchorDir string) (map[string]*packages.Package, error) {
+func (tree internalTree) loadInner(anchorDir string) (map[string]*packages.Package, error) {
   expected := auditedInternalPackages()
   full := make([]string, len(expected))
   for index, suffix := range expected {
-    full[index] = internalPrefix + suffix
+    full[index] = tree.prefix + suffix
   }
   loaded, err := packages.Load(&packages.Config{
     Dir:  anchorDir,
@@ -818,7 +848,7 @@ func loadInner(anchorDir string) (map[string]*packages.Package, error) {
   if err != nil {
     return nil, err
   }
-  return selectInner(loaded, expected)
+  return tree.selectInner(loaded, expected)
 }
 
 // auditedInternalPackages returns the suffix of every internal package the
@@ -832,7 +862,11 @@ func auditedInternalPackages() []string {
 // otherwise a load error in any environment turns the gate into a no-op that
 // passes blind.
 func selectInner(loaded []*packages.Package, expected []string) (map[string]*packages.Package, error) {
-  indexed, errored := indexInternalPackages(loaded)
+  return defaultTree.selectInner(loaded, expected)
+}
+
+func (tree internalTree) selectInner(loaded []*packages.Package, expected []string) (map[string]*packages.Package, error) {
+  indexed, errored := tree.indexInternalPackages(loaded)
   selected := map[string]*packages.Package{}
   var failed []string
   for _, suffix := range expected {
@@ -857,6 +891,10 @@ func selectInner(loaded []*packages.Package, expected []string) (map[string]*pac
 // unregistered internal dependency. Dropping such a package would make the AST
 // producer scan silently stop at the selector.
 func indexInternalPackages(roots []*packages.Package) (map[string]*packages.Package, map[string]string) {
+  return defaultTree.indexInternalPackages(roots)
+}
+
+func (tree internalTree) indexInternalPackages(roots []*packages.Package) (map[string]*packages.Package, map[string]string) {
   indexed := map[string]*packages.Package{}
   errored := map[string]string{}
   visited := map[*packages.Package]bool{}
@@ -866,8 +904,8 @@ func indexInternalPackages(roots []*packages.Package) (map[string]*packages.Pack
       return
     }
     visited[pkg] = true
-    if strings.HasPrefix(pkg.PkgPath, internalPrefix) {
-      suffix := strings.TrimPrefix(pkg.PkgPath, internalPrefix)
+    if strings.HasPrefix(pkg.PkgPath, tree.prefix) {
+      suffix := strings.TrimPrefix(pkg.PkgPath, tree.prefix)
       switch {
       case len(pkg.Errors) > 0:
         errored[suffix] = pkg.Errors[0].Error()
@@ -893,7 +931,7 @@ func indexInternalPackages(roots []*packages.Package) (map[string]*packages.Pack
 // type alias to a basic) gives its member consts an *types.Alias type, and a
 // bare *types.Named assertion would drop them — leaving a partial re-export of
 // that partially re-exported enum invisible to the zero-tolerance ENUM check.
-func namedInfo(t types.Type) (pkgSuffix, name string, ok bool) {
+func (tree internalTree) namedInfo(t types.Type) (pkgSuffix, name string, ok bool) {
   var obj *types.TypeName
   switch n := t.(type) {
   case *types.Named:
@@ -907,17 +945,17 @@ func namedInfo(t types.Type) (pkgSuffix, name string, ok bool) {
     return "", "", false
   }
   path := obj.Pkg().Path()
-  if !strings.HasPrefix(path, internalPrefix) {
+  if !strings.HasPrefix(path, tree.prefix) {
     return "", "", false
   }
-  return strings.TrimPrefix(path, internalPrefix), obj.Name(), true
+  return strings.TrimPrefix(path, tree.prefix), obj.Name(), true
 }
 
 // An exposed alias can name a handle without exposing its representation.
 // Follow other aliases one step at a time so an intermediate public name
 // survives, including TableRef = Table = *TableData (samchon/ttsc#3378).
-func exposedAlias(alias *types.Alias, r reachable) bool {
-  pkg, name, internal := namedInfo(alias)
+func (tree internalTree) exposedAlias(alias *types.Alias, r reachable) bool {
+  pkg, name, internal := tree.namedInfo(alias)
   if internal {
     return r.has(pkg, name)
   }
@@ -927,6 +965,10 @@ func exposedAlias(alias *types.Alias, r reachable) bool {
 // isReachable reports whether a plugin holding only shim-exposed types could
 // name/produce a value of type t.
 func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
+  return defaultTree.isReachable(t, r, seen)
+}
+
+func (tree internalTree) isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
   if seen[t] {
     return true
   }
@@ -935,21 +977,21 @@ func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
   case *types.Basic:
     return true
   case *types.Alias:
-    return exposedAlias(x, r) || isReachable(x.Rhs(), r, seen)
+    return tree.exposedAlias(x, r) || tree.isReachable(x.Rhs(), r, seen)
   case *types.Pointer:
-    return isReachable(x.Elem(), r, seen)
+    return tree.isReachable(x.Elem(), r, seen)
   case *types.Slice:
-    return isReachable(x.Elem(), r, seen)
+    return tree.isReachable(x.Elem(), r, seen)
   case *types.Array:
-    return isReachable(x.Elem(), r, seen)
+    return tree.isReachable(x.Elem(), r, seen)
   case *types.Map:
-    return isReachable(x.Key(), r, seen) && isReachable(x.Elem(), r, seen)
+    return tree.isReachable(x.Key(), r, seen) && tree.isReachable(x.Elem(), r, seen)
   case *types.Chan:
-    return isReachable(x.Elem(), r, seen)
+    return tree.isReachable(x.Elem(), r, seen)
   case *types.Interface:
     return true // error / empty interface in practice
   case *types.Signature:
-    return tupleReachable(x.Params(), r) && tupleReachable(x.Results(), r)
+    return tree.tupleReachable(x.Params(), r) && tree.tupleReachable(x.Results(), r)
   case *types.TypeParam:
     return false
   case *types.Named:
@@ -958,8 +1000,8 @@ func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
       return true // builtin error etc.
     }
     path := o.Pkg().Path()
-    if strings.HasPrefix(path, internalPrefix) {
-      suffix := strings.TrimPrefix(path, internalPrefix)
+    if strings.HasPrefix(path, tree.prefix) {
+      suffix := strings.TrimPrefix(path, tree.prefix)
       if _, shimmed := pkgIsShimmed(suffix); shimmed {
         return r.has(suffix, o.Name())
       }
@@ -971,12 +1013,12 @@ func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
   }
 }
 
-func tupleReachable(t *types.Tuple, r reachable) bool {
+func (tree internalTree) tupleReachable(t *types.Tuple, r reachable) bool {
   if t == nil {
     return true
   }
   for i := 0; i < t.Len(); i++ {
-    if !isReachable(t.At(i).Type(), r, map[types.Type]bool{}) {
+    if !tree.isReachable(t.At(i).Type(), r, map[types.Type]bool{}) {
       return false
     }
   }
@@ -1063,9 +1105,9 @@ type finding struct {
 // auditOptions selects the audited target and what happens with its gaps: a
 // report unless fix, writeBaseline or check is set.
 type auditOptions struct {
-  shimRoot, anchor, baseline string
-  fix, writeBaseline, check  bool
-  markdown                   bool
+  shimRoot, anchor, baseline, internalPrefix string
+  fix, writeBaseline, check                  bool
+  markdown                                   bool
 }
 
 func main() {
@@ -1077,11 +1119,10 @@ func main() {
   flag.StringVar(&options.baseline, "baseline", "baseline.json", "path to the accepted-gap baseline")
   flag.StringVar(&options.anchor, "anchor", "./bridge/ast", "module dir anchoring the compiler require")
   flag.StringVar(&options.shimRoot, "shim", "./bridge", "bridge root directory")
-  internal := flag.String("internal", defaultInternalPrefix, "internal import prefix of the audited compiler target")
+  flag.StringVar(&options.internalPrefix, "internal", defaultInternalPrefix, "internal import prefix of the audited compiler target")
   flag.Parse()
-  internalPrefix = *internal
-  linknameRe = newLinknameRe(internalPrefix)
-  if err := audit(options, loadBridge, loadInner); err != nil {
+  target := newInternalTree(options.internalPrefix)
+  if err := audit(options, loadBridge, target.loadInner); err != nil {
     fmt.Fprintln(os.Stderr, "shim_audit:", err)
     os.Exit(1)
   }
@@ -1090,6 +1131,7 @@ func main() {
 // audit computes the gaps of one target and reports, closes, accepts or refuses
 // them. The packages come from the loaders, which run the go command.
 func audit(options auditOptions, bridges bridgeLoader, inners innerLoader) error {
+  target := newInternalTree(options.internalPrefix)
   // A shim directory that is not registered for audit coverage would silently
   // escape every check — close that hole before doing anything else.
   if err := checkShimDirCoverage(options.shimRoot); err != nil {
@@ -1100,7 +1142,7 @@ func audit(options auditOptions, bridges bridgeLoader, inners innerLoader) error
   if err := checkLinknameSignatures(options.shimRoot, bridges); err != nil {
     return err
   }
-  r, err := scanShimReachable(options.shimRoot)
+  r, err := target.scanShimReachable(options.shimRoot)
   if err != nil {
     return err
   }
@@ -1108,7 +1150,7 @@ func audit(options auditOptions, bridges bridgeLoader, inners innerLoader) error
   if err != nil {
     return err
   }
-  typeGraph, _ := indexInternalPackages(slices.Collect(maps.Values(inner)))
+  typeGraph, _ := target.indexInternalPackages(slices.Collect(maps.Values(inner)))
   producers, err := r.producerSurface(typeGraph)
   if err != nil {
     return err
@@ -1121,11 +1163,11 @@ func audit(options auditOptions, bridges bridgeLoader, inners innerLoader) error
   findings := slices.DeleteFunc(slices.Clone(unclosed), func(f finding) bool {
     return f.kind == "ENUM" && public.has(f.pkg, f.symbol)
   })
-  producers = canonicalizeProducerSurface(producers, typeGraph)
+  producers = target.canonicalizeProducerSurface(producers, typeGraph)
 
   switch {
   case options.fix:
-    return runFix(unclosed, options.shimRoot)
+    return target.runFix(unclosed, options.shimRoot)
   case options.writeBaseline:
     return runWriteBaseline(findings, options.baseline)
   case options.check:
@@ -1267,10 +1309,14 @@ func parseProducerExemptionKey(key string) (flowType, bool) {
 }
 
 func canonicalizeProducerSurface(surface producerSurface, inner map[string]*packages.Package) producerSurface {
+  return defaultTree.canonicalizeProducerSurface(surface, inner)
+}
+
+func (tree internalTree) canonicalizeProducerSurface(surface producerSurface, inner map[string]*packages.Package) producerSurface {
   canonical := newProducerSurface()
   copyDirection := func(direction flowDirection, flows map[flowType]map[string]bool) {
     for typ, operations := range flows {
-      typ = canonicalFlowType(typ, inner)
+      typ = tree.canonicalFlowType(typ, inner)
       for operation := range operations {
         canonical.add(direction, typ, operation)
       }
@@ -1284,12 +1330,12 @@ func canonicalizeProducerSurface(surface producerSurface, inner map[string]*pack
       produced: map[flowType]map[string]bool{},
     }
     if operation.receiver != nil {
-      receiver := canonicalFlowType(*operation.receiver, inner)
+      receiver := tree.canonicalFlowType(*operation.receiver, inner)
       converted.receiver = &receiver
     }
     copyOperationDirection := func(target map[flowType]map[string]bool, flows map[flowType]map[string]bool) {
       for typ, operations := range flows {
-        typ = canonicalFlowType(typ, inner)
+        typ = tree.canonicalFlowType(typ, inner)
         if target[typ] == nil {
           target[typ] = map[string]bool{}
         }
@@ -1305,7 +1351,7 @@ func canonicalizeProducerSurface(surface producerSurface, inner map[string]*pack
   return canonical
 }
 
-func canonicalFlowType(typ flowType, inner map[string]*packages.Package) flowType {
+func (tree internalTree) canonicalFlowType(typ flowType, inner map[string]*packages.Package) flowType {
   pkg := inner[typ.pkg]
   if pkg == nil || pkg.Types == nil {
     return typ
@@ -1314,7 +1360,7 @@ func canonicalFlowType(typ flowType, inner map[string]*packages.Package) flowTyp
   if !ok {
     return typ
   }
-  if pkgSuffix, name, ok := namedInfo(compilerObject(named.Type())); ok {
+  if pkgSuffix, name, ok := tree.namedInfo(compilerObject(named.Type())); ok {
     return flowType{pkg: pkgSuffix, name: name}
   }
   return typ
@@ -1339,6 +1385,10 @@ func compilerObject(t types.Type) types.Type {
 // receiver once across aliases such as Expression and Node. Prefer the exposed
 // definition, then the first exposed alias in package and name order (#3378).
 func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surface *producerSurface) (findings, pool []finding) {
+  return defaultTree.addExposedMethodFlow(r, inner, surface)
+}
+
+func (tree internalTree) addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surface *producerSurface) (findings, pool []finding) {
   seen := map[*types.Named]bool{}
   for _, suffix := range slices.Sorted(maps.Keys(inner)) {
     scope := inner[suffix].Types.Scope()
@@ -1352,7 +1402,7 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
         continue
       }
       // Only internal objects share a canonical receiver in the flow graph.
-      if owner, target, internal := namedInfo(named); internal {
+      if owner, target, internal := tree.namedInfo(named); internal {
         if seen[named] || (typeName != named.Obj() && named.TypeArgs().Len() == 0 && inner[owner] != nil && r.has(owner, target)) {
           continue
         }
@@ -1373,7 +1423,7 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
           if !ok {
             continue
           }
-          owner, target, ok := namedInfo(compilerObject(pointer.Elem()))
+          owner, target, ok := tree.namedInfo(compilerObject(pointer.Elem()))
           if !ok {
             continue
           }
@@ -1394,7 +1444,7 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
       for i := 0; i < methods.Len(); i++ {
         method := methods.At(i).Obj().(*types.Func)
         if !method.Exported() {
-          if isUsefulUnexported(method, r) {
+          if tree.isUsefulUnexported(method, r) {
             pool = append(pool, finding{"UNEXPORTED", suffix,
               name + "." + method.Name(), sigString(method.Signature())})
           }
@@ -1402,7 +1452,7 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
         }
         signature := method.Signature()
         operation := suffix + "." + name + "." + method.Name()
-        for _, esc := range escapingTypes(signature, r) {
+        for _, esc := range tree.escapingTypes(signature, r) {
           findings = append(findings, finding{"ESCAPE", esc[0], esc[1],
             "appears in exposed " + operation + " but is not aliased"})
         }
@@ -1410,8 +1460,8 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
           continue
         }
         methodSurface := newProducerSurface()
-        collectGoTupleFlow(signature.Params(), flowConsume, operation, methodSurface)
-        collectGoTupleFlow(signature.Results(), flowProduce, operation, methodSurface)
+        tree.collectGoTupleFlow(signature.Params(), flowConsume, operation, methodSurface)
+        tree.collectGoTupleFlow(signature.Results(), flowProduce, operation, methodSurface)
         if len(methodSurface.consumed) == 0 && len(methodSurface.produced) == 0 {
           continue
         }
@@ -1430,8 +1480,8 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
   return findings, pool
 }
 
-func collectGoTupleFlow(tuple *types.Tuple, direction flowDirection, operation string, surface producerSurface) {
-  collectGoTupleFlowSeen(tuple, direction, operation, surface, map[flowVisit]bool{})
+func (tree internalTree) collectGoTupleFlow(tuple *types.Tuple, direction flowDirection, operation string, surface producerSurface) {
+  tree.collectGoTupleFlowSeen(tuple, direction, operation, surface, map[flowVisit]bool{})
 }
 
 type flowVisit struct {
@@ -1440,20 +1490,20 @@ type flowVisit struct {
   pointerLike bool
 }
 
-func collectGoTupleFlowSeen(tuple *types.Tuple, direction flowDirection, operation string, surface producerSurface, seen map[flowVisit]bool) {
+func (tree internalTree) collectGoTupleFlowSeen(tuple *types.Tuple, direction flowDirection, operation string, surface producerSurface, seen map[flowVisit]bool) {
   if tuple == nil {
     return
   }
   for i := 0; i < tuple.Len(); i++ {
-    collectGoTypeFlowSeen(tuple.At(i).Type(), direction, false, operation, surface, seen)
+    tree.collectGoTypeFlowSeen(tuple.At(i).Type(), direction, false, operation, surface, seen)
   }
 }
 
-func collectGoTypeFlow(typ types.Type, direction flowDirection, pointerLike bool, operation string, surface producerSurface) {
-  collectGoTypeFlowSeen(typ, direction, pointerLike, operation, surface, map[flowVisit]bool{})
+func (tree internalTree) collectGoTypeFlow(typ types.Type, direction flowDirection, pointerLike bool, operation string, surface producerSurface) {
+  tree.collectGoTypeFlowSeen(typ, direction, pointerLike, operation, surface, map[flowVisit]bool{})
 }
 
-func collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike bool, operation string, surface producerSurface, seen map[flowVisit]bool) {
+func (tree internalTree) collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike bool, operation string, surface producerSurface, seen map[flowVisit]bool) {
   visit := flowVisit{typ: typ, direction: direction, pointerLike: pointerLike}
   if seen[visit] {
     return
@@ -1461,42 +1511,42 @@ func collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike 
   seen[visit] = true
   switch current := typ.(type) {
   case *types.Alias:
-    collectGoTypeFlowSeen(types.Unalias(current), direction, pointerLike, operation, surface, seen)
+    tree.collectGoTypeFlowSeen(types.Unalias(current), direction, pointerLike, operation, surface, seen)
   case *types.Pointer:
-    collectGoTypeFlowSeen(current.Elem(), direction, true, operation, surface, seen)
+    tree.collectGoTypeFlowSeen(current.Elem(), direction, true, operation, surface, seen)
   case *types.Slice:
-    collectGoTypeFlowSeen(current.Elem(), direction, false, operation, surface, seen)
+    tree.collectGoTypeFlowSeen(current.Elem(), direction, false, operation, surface, seen)
   case *types.Array:
-    collectGoTypeFlowSeen(current.Elem(), direction, false, operation, surface, seen)
+    tree.collectGoTypeFlowSeen(current.Elem(), direction, false, operation, surface, seen)
   case *types.Map:
-    collectGoTypeFlowSeen(current.Key(), direction, false, operation, surface, seen)
-    collectGoTypeFlowSeen(current.Elem(), direction, false, operation, surface, seen)
+    tree.collectGoTypeFlowSeen(current.Key(), direction, false, operation, surface, seen)
+    tree.collectGoTypeFlowSeen(current.Elem(), direction, false, operation, surface, seen)
   case *types.Chan:
-    collectGoTypeFlowSeen(current.Elem(), direction, false, operation, surface, seen)
+    tree.collectGoTypeFlowSeen(current.Elem(), direction, false, operation, surface, seen)
   case *types.Signature:
-    collectGoTupleFlowSeen(current.Params(), opposite(direction), operation, surface, seen)
-    collectGoTupleFlowSeen(current.Results(), direction, operation, surface, seen)
+    tree.collectGoTupleFlowSeen(current.Params(), opposite(direction), operation, surface, seen)
+    tree.collectGoTupleFlowSeen(current.Results(), direction, operation, surface, seen)
   case *types.Interface:
     current.Complete()
     for i := 0; i < current.NumMethods(); i++ {
       signature := current.Method(i).Signature()
-      collectGoTupleFlowSeen(signature.Params(), opposite(direction), operation, surface, seen)
-      collectGoTupleFlowSeen(signature.Results(), direction, operation, surface, seen)
+      tree.collectGoTupleFlowSeen(signature.Params(), opposite(direction), operation, surface, seen)
+      tree.collectGoTupleFlowSeen(signature.Results(), direction, operation, surface, seen)
     }
   case *types.Named:
     if pointerLike {
-      if pkg, name, ok := namedInfo(current); ok {
+      if pkg, name, ok := tree.namedInfo(current); ok {
         surface.add(direction, flowType{pkg: pkg, name: name}, operation)
       }
     }
     if args := current.TypeArgs(); args != nil {
       for i := 0; i < args.Len(); i++ {
-        collectGoTypeFlowSeen(args.At(i), direction, false, operation, surface, seen)
+        tree.collectGoTypeFlowSeen(args.At(i), direction, false, operation, surface, seen)
       }
     }
     switch underlying := current.Underlying().(type) {
     case *types.Interface, *types.Signature, *types.Slice, *types.Array, *types.Map, *types.Chan, *types.Pointer:
-      collectGoTypeFlowSeen(underlying, direction, false, operation, surface, seen)
+      tree.collectGoTypeFlowSeen(underlying, direction, false, operation, surface, seen)
     }
   }
 }
@@ -1506,9 +1556,10 @@ func collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike 
 // constant and decides which families are exposed. A member is a gap unless
 // enumExports, which holds all or some of them, has it.
 func analyze(surface shimSurface, inner map[string]*packages.Package, enumExports, familyExports reachable) (findings, unexportedPool []finding) {
+  tree := surface.target()
   surface.resolveExports(inner)
   r := surface.reachable
-  findings, unexportedPool = addExposedMethodFlow(r, inner, surface.producers)
+  findings, unexportedPool = tree.addExposedMethodFlow(r, inner, surface.producers)
   for suffix, pkg := range inner {
     scope := pkg.Types.Scope()
     for name := range familyExports[suffix] {
@@ -1553,7 +1604,7 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
       if !ok || !c.Exported() {
         continue
       }
-      if ps, tn, ok := namedInfo(c.Type()); ok {
+      if ps, tn, ok := tree.namedInfo(c.Type()); ok {
         key := ps + "." + tn
         constsByType[key] = append(constsByType[key], name)
         typeKey[key] = [2]string{ps, tn}
@@ -1621,12 +1672,12 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
       }
       // An inferred function variable can return a value whose type no
       // bridge names. Check the signature even for covered functions (#3474).
-      for _, esc := range escapingTypes(sig, r) {
+      for _, esc := range tree.escapingTypes(sig, r) {
         findings = append(findings, finding{"ESCAPE", esc[0], esc[1],
           "appears in exported func " + name + " but is not aliased"})
       }
       // FUNC: every param/result already reachable — usable but not exposed.
-      if !surface.has(suffix, name) && tupleReachable(sig.Params(), r) && tupleReachable(sig.Results(), r) {
+      if !surface.has(suffix, name) && tree.tupleReachable(sig.Params(), r) && tree.tupleReachable(sig.Results(), r) {
         findings = append(findings, finding{"FUNC", suffix, name,
           "all params/results already reachable — usable but not exposed"})
       }
@@ -1638,14 +1689,14 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
 
 // escapingTypes returns [pkg,name] of exported internal named types in a
 // signature that are not reachable through the shim.
-func escapingTypes(sig *types.Signature, r reachable) [][2]string {
+func (tree internalTree) escapingTypes(sig *types.Signature, r reachable) [][2]string {
   var out [][2]string
   collect := func(t *types.Tuple) {
     if t == nil {
       return
     }
     for i := 0; i < t.Len(); i++ {
-      walkNamed(t.At(i).Type(), r, func(ps, tn string, exported bool) {
+      tree.walkNamed(t.At(i).Type(), r, func(ps, tn string, exported bool) {
         if exported && !r.has(ps, tn) {
           if _, ok := pkgIsShimmed(ps); ok {
             out = append(out, [2]string{ps, tn})
@@ -1666,25 +1717,25 @@ func escapingTypes(sig *types.Signature, r reachable) [][2]string {
 // layer) it does NOT descend into struct fields, interface/func element types,
 // or a generic Named's type arguments; an escaping type reachable only through
 // one of those is left to the baseline.
-func walkNamed(t types.Type, r reachable, fn func(ps, tn string, exported bool)) {
+func (tree internalTree) walkNamed(t types.Type, r reachable, fn func(ps, tn string, exported bool)) {
   switch x := t.(type) {
   case *types.Alias:
-    if !exposedAlias(x, r) {
-      walkNamed(x.Rhs(), r, fn)
+    if !tree.exposedAlias(x, r) {
+      tree.walkNamed(x.Rhs(), r, fn)
     }
   case *types.Pointer:
-    walkNamed(x.Elem(), r, fn)
+    tree.walkNamed(x.Elem(), r, fn)
   case *types.Slice:
-    walkNamed(x.Elem(), r, fn)
+    tree.walkNamed(x.Elem(), r, fn)
   case *types.Array:
-    walkNamed(x.Elem(), r, fn)
+    tree.walkNamed(x.Elem(), r, fn)
   case *types.Map:
-    walkNamed(x.Key(), r, fn)
-    walkNamed(x.Elem(), r, fn)
+    tree.walkNamed(x.Key(), r, fn)
+    tree.walkNamed(x.Elem(), r, fn)
   case *types.Chan:
-    walkNamed(x.Elem(), r, fn)
+    tree.walkNamed(x.Elem(), r, fn)
   case *types.Named:
-    if ps, tn, ok := namedInfo(x); ok {
+    if ps, tn, ok := tree.namedInfo(x); ok {
       fn(ps, tn, x.Obj().Exported())
     }
   }
@@ -1692,12 +1743,12 @@ func walkNamed(t types.Type, r reachable, fn func(ps, tn string, exported bool))
 
 // isUsefulUnexported keeps unexported methods whose params/results are all
 // reachable — i.e. ones a plugin could actually call if linknamed.
-func isUsefulUnexported(m *types.Func, r reachable) bool {
+func (tree internalTree) isUsefulUnexported(m *types.Func, r reachable) bool {
   sig := m.Signature()
   if sig.TypeParams() != nil {
     return false
   }
-  return tupleReachable(sig.Params(), r) && tupleReachable(sig.Results(), r)
+  return tree.tupleReachable(sig.Params(), r) && tree.tupleReachable(sig.Results(), r)
 }
 
 func sigString(sig *types.Signature) string {
@@ -1972,7 +2023,7 @@ func renderEnums(findings []finding, surface shimSurface, shimRoot string) ([]ge
     b.WriteString("// family (a sibling const silently missing). Regenerate after a typescript-go bump with\n")
     b.WriteString("// `pnpm --filter ttsc shim:audit -fix`.\n\n")
     fmt.Fprintf(&b, "package %s\n\n", pkgName)
-    fmt.Fprintf(&b, "import %s %q\n\n", alias, internalPrefix+pkg)
+    fmt.Fprintf(&b, "import %s %q\n\n", alias, surface.target().prefix+pkg)
     b.WriteString("const (\n")
     for _, n := range names {
       fmt.Fprintf(&b, "\t%s = %s.%s\n", n, alias, n)
@@ -1993,7 +2044,11 @@ func renderEnums(findings []finding, surface shimSurface, shimRoot string) ([]ge
 
 // runFix brings the enum output of every shim to its rendering.
 func runFix(findings []finding, shimRoot string) error {
-  surface, err := scanShimReachable(shimRoot)
+  return defaultTree.runFix(findings, shimRoot)
+}
+
+func (tree internalTree) runFix(findings []finding, shimRoot string) error {
+  surface, err := tree.scanShimReachable(shimRoot)
   if err != nil {
     return err
   }

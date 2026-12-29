@@ -26,7 +26,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This generator source unit runs in tools/gen_shims in one Go process using parser and type-checker operations without a native artifact, installation or subprocess.
 func TestPrivateFieldSupportPreservesUpstreamLayout(t *testing.T) {
   imports := authoredtypes.Packages{}
-  upstream := imports.Check(t, tsgoInternalPrefix+"checker", `package checker
+  upstream := imports.Check(t, defaultInternalPrefix+"checker", `package checker
 type Context struct{}
 type Implementation struct{}
 type Host interface{ CurrentDirectory() string }
