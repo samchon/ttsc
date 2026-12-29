@@ -9,7 +9,6 @@ import { compilerIncludeDirectories } from "../../../compiler/internal/input/com
 import { isDeclarationFile } from "../../../compiler/internal/isDeclarationFile";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
-import { normalizeCompilerEnumValue } from "../../../flags/normalizeCompilerEnumValue";
 import { afterDelay } from "../../../internal/afterDelay";
 import { type ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createCaseSensitivityObservations } from "../../../internal/pathIdentity/createCaseSensitivityObservations";
@@ -36,6 +35,7 @@ import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOpt
 import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { attemptEach } from "../../../system/process/attemptEach";
 import { resolveSingleFileOutput } from "../resolveSingleFileOutput";
+import { CompilerOutputLayout } from "./CompilerOutputLayout";
 import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
 import { DescriptorInputWatch } from "./DescriptorInputWatch";
 import { DirectoryReadings } from "./DirectoryReadings";
@@ -49,6 +49,7 @@ import { LocalEntryTimes } from "./LocalEntryTimes";
 import { MemberLinkWatch } from "./MemberLinkWatch";
 import { PlaceWatch } from "./PlaceWatch";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
+import { ProjectInputGlob } from "./ProjectInputGlob";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { SilentImportScan } from "./SilentImportScan";
 import { StoredNames } from "./StoredNames";
@@ -72,7 +73,6 @@ import { listCompilerInputs } from "./listCompilerInputs";
 import { listCompilerInputsInWorker } from "./listCompilerInputsInWorker";
 import { literalGlobRoot } from "./literalGlobRoot";
 import { locateUnresolvedImportsInWorker } from "./locateUnresolvedImportsInWorker";
-import { matchesGlobSegment } from "./matchesGlobSegment";
 import {
   changedBeforeRead,
   planCompilerDirectoryWatchEvent,
@@ -7449,7 +7449,7 @@ export class WatchTopology {
     const globKeys = new Set<string>();
     const globRoots = new Map<
       string,
-      { root: string; patterns: CompiledProjectInputGlob[] }
+      { root: string; patterns: ProjectInputGlob.CompiledProjectInputGlob[] }
     >();
     for (const glob of this.projectInputDeclarations("glob")) {
       const root = literalGlobRoot(glob);
@@ -7459,7 +7459,7 @@ export class WatchTopology {
       ) {
         continue;
       }
-      const compiled = compileProjectInputGlob(glob, identities);
+      const compiled = ProjectInputGlob.compile(glob, identities);
       const group = globRoots.get(compiled.rootKey) ?? {
         root: compiled.rootPath,
         patterns: [],
@@ -7509,7 +7509,7 @@ export class WatchTopology {
             const childParts = [...parts, entry.name];
             if (
               !patterns.some((item) =>
-                globMayMatchBelow(
+                ProjectInputGlob.mayMatchBelow(
                   item.compiled,
                   item.prefix,
                   item.prefixLower,
@@ -7533,7 +7533,7 @@ export class WatchTopology {
             const childParts = [...parts, entry.name];
             if (
               !patterns.some((item) =>
-                globMatchesRelative(
+                ProjectInputGlob.matchesRelative(
                   item.compiled,
                   item.prefix,
                   item.prefixLower,
@@ -7992,7 +7992,7 @@ type ResolvedWatchTopology = {
    * membership.
    */
   fixedOutputFiles: Map<string, string>;
-  products: CompilerOutputFiles;
+  products: CompilerOutputLayout.CompilerOutputFiles;
   outputs: Map<string, string>;
   reloadFiles: Map<string, string>;
   members: WatchTopologyMembers;
@@ -8017,7 +8017,7 @@ type WatchTopologyMembers = {
   pinned: ReadonlySet<string>;
   /** The projects, with the emit options their outputs were inferred from. */
   projects: readonly {
-    emit: EffectiveCompilerEmit | undefined;
+    emit: CompilerOutputLayout.EffectiveCompilerEmit | undefined;
     project: ITtscParsedProjectConfig;
   }[];
   /** Whether two spellings share one key, so removing one may not free it. */
@@ -8349,17 +8349,20 @@ function resolveWatchTopology(
   }
   const files = new Map<string, string>();
   const fixedOutputFiles = new Map<string, string>();
-  const products: CompilerOutputFiles = { files: new Map(), shared: new Map() };
+  const products: CompilerOutputLayout.CompilerOutputFiles = {
+    files: new Map(),
+    shared: new Map(),
+  };
   const addOutput = (file: string) =>
-    updateCompilerOutput(products, file, identities, 1);
+    CompilerOutputLayout.updateCompilerOutput(products, file, identities, 1);
   const outputs = new Map<string, string>();
   const reloadFiles = new Map<string, string>();
   const roots: string[] = [];
   const listed = new Map<string, string>();
-  const emits: (EffectiveCompilerEmit | undefined)[] = [];
+  const emits: (CompilerOutputLayout.EffectiveCompilerEmit | undefined)[] = [];
   const { assignments, observations } = selection;
   const analysisOnly =
-    passthroughBooleanOption(assignments, "--noEmit") ??
+    CompilerOutputLayout.passthroughBooleanOption(assignments, "--noEmit") ??
     (options.emit === undefined
       ? selection.project.compilerOptions.noEmit === true
       : options.emit === false);
@@ -8376,14 +8379,21 @@ function resolveWatchTopology(
     // A positional build writes into a private directory and copies out one
     // file, so the project's own outputs are not its products.
     if (options.files.length !== 0) continue;
-    const emit = effectiveCompilerEmit(project, options, assignments);
+    const emit = CompilerOutputLayout.effectiveCompilerEmit(
+      project,
+      options,
+      assignments,
+    );
     if (!analysisOnly && (emit.javascript || emit.declaration))
       emits[index] = emit;
-    const compilerOutputs = resolveCompilerOutputs(project, emit);
+    const compilerOutputs = CompilerOutputLayout.resolveCompilerOutputs(
+      project,
+      emit,
+    );
     addPaths(fixedOutputFiles, compilerOutputs.files, identities);
     for (const file of compilerOutputs.files) addOutput(file);
     if (emits[index] !== undefined) {
-      visitCompilerOutputs(
+      CompilerOutputLayout.visitCompilerOutputs(
         project,
         emit,
         new Set(compilerInputs),
@@ -8539,14 +8549,14 @@ function reviseWatchTopology(
       for (const [key, names] of previous.products.shared)
         products.shared.set(key, new Map(names));
     }
-    updateCompilerOutput(products, file, identities, step);
+    CompilerOutputLayout.updateCompilerOutput(products, file, identities, step);
   };
   for (const [index, { emit, project }] of members.projects.entries()) {
     if (emit === undefined || inputs[index] === previous.inputs[index])
       continue;
     const was = inputs.length === 1 ? before : new Set(previous.inputs[index]);
     const now = inputs.length === 1 ? current : new Set(inputs[index]);
-    visitCompilerOutputs(
+    CompilerOutputLayout.visitCompilerOutputs(
       project,
       emit,
       was.keys(),
@@ -8554,7 +8564,7 @@ function reviseWatchTopology(
       (file) => update(file, -1),
       now,
     );
-    visitCompilerOutputs(
+    CompilerOutputLayout.visitCompilerOutputs(
       project,
       emit,
       now,
@@ -8646,327 +8656,6 @@ function contentMapperSuffixes(
             suffixes.add(suffix.toLowerCase());
   }
   return [...suffixes].sort();
-}
-
-function resolveCompilerOutputs(
-  project: ITtscParsedProjectConfig,
-  emit: EffectiveCompilerEmit,
-): { directories: string[]; files: string[] } {
-  const directories = new Set<string>();
-  const files = new Set<string>();
-  if (
-    emit.outDir !== undefined &&
-    (emit.javascript || (emit.declaration && emit.declarationDir === undefined))
-  ) {
-    directories.add(emit.outDir);
-  }
-  if (emit.declaration && emit.declarationDir !== undefined) {
-    directories.add(emit.declarationDir);
-  }
-  if (emit.incremental) {
-    files.add(defaultTsBuildInfoFile(project, emit));
-  }
-  return {
-    directories: [...directories],
-    files: [...files],
-  };
-}
-
-/** Only a destination with multiple producers needs counts by spelling. */
-type CompilerOutputFiles = {
-  files: Map<string, string>;
-  shared: Map<string, Map<string, number>>;
-};
-
-/**
- * A fixed product and each distinct source in each project contribute once.
- * Different stems can map to the same destination (#3187). Keep an actual
- * surviving spelling for physical lookups after either producer leaves.
- */
-function updateCompilerOutput(
-  products: CompilerOutputFiles,
-  file: string,
-  identities: ProjectInputPathIdentityContext,
-  step: 1 | -1,
-): void {
-  const location = path.resolve(file);
-  const key = WatchPaths.pathKey(location, identities);
-  if (step === 1) {
-    const held = products.files.get(key);
-    if (held !== undefined) {
-      let names = products.shared.get(key);
-      if (names === undefined) {
-        names = new Map([[held, 1]]);
-        products.shared.set(key, names);
-      }
-      names.set(location, (names.get(location) ?? 0) + 1);
-    }
-    products.files.set(key, location);
-    return;
-  }
-  const names = products.shared.get(key);
-  if (names === undefined) {
-    products.files.delete(key);
-    return;
-  }
-  const count = names.get(location)!;
-  if (count === 1) names.delete(location);
-  else names.set(location, count - 1);
-  if (count === 1 && products.files.get(key) === location)
-    products.files.set(key, names.keys().next().value!);
-  if (names.size === 1 && names.values().next().value === 1)
-    products.shared.delete(key);
-}
-
-/** Visit each product once per source, skipping unchanged members. */
-function visitCompilerOutputs(
-  project: ITtscParsedProjectConfig,
-  emit: EffectiveCompilerEmit,
-  inputs: Iterable<string>,
-  identities: ProjectInputPathIdentityContext,
-  visit: (file: string) => void,
-  unchanged?: Pick<ReadonlySet<string>, "has">,
-): void {
-  // TypeScript-Go 7 requires an explicit rootDir when output layout would
-  // otherwise need inference. While reporting TS5011 it still emits relative
-  // to the config directory, so the watch model must use that same recovery
-  // layout rather than the legacy common-source-directory rule.
-  const sourceRoot = emit.rootDir ?? project.root;
-  for (const input of inputs) {
-    if (unchanged?.has(input)) continue;
-    const extension = path.extname(input).toLowerCase();
-    if (isDeclarationFile(input)) continue;
-    const stem = input.slice(0, -extension.length);
-    const mappedStem = (
-      directory: string | undefined,
-      adjacentWhenOutside: boolean,
-    ): string | undefined => {
-      if (directory === undefined) return stem;
-      if (!WatchPaths.isPathWithin(sourceRoot, input, identities)) {
-        return adjacentWhenOutside ? stem : undefined;
-      }
-      return path.resolve(directory, path.relative(sourceRoot, stem));
-    };
-    if (extension === ".json") {
-      // The compiler copies every JSON member to `outDir`, whichever option
-      // admitted it, but never onto itself, in whatever case `outDir` names it.
-      if (emit.javascript && emit.outDir !== undefined) {
-        const jsonStem = mappedStem(emit.outDir, false);
-        if (
-          jsonStem !== undefined &&
-          WatchPaths.pathKey(`${jsonStem}.json`, identities) !==
-            WatchPaths.pathKey(input, identities)
-        )
-          visit(`${jsonStem}.json`);
-      }
-      continue;
-    }
-    if (!ProjectInputWatchRules.isCompilerEmittableSourceExtension(extension))
-      continue;
-    if (
-      emit.javascript &&
-      (emit.outDir !== undefined ||
-        !isJavaScriptSourceExtension(extension) ||
-        (extension === ".jsx" && emit.jsx !== "preserve"))
-    ) {
-      const javascriptExtension =
-        extension === ".mts" || extension === ".mjs"
-          ? ".mjs"
-          : extension === ".cts" || extension === ".cjs"
-            ? ".cjs"
-            : (extension === ".tsx" || extension === ".jsx") &&
-                emit.jsx === "preserve"
-              ? ".jsx"
-              : ".js";
-      const javascriptStem = mappedStem(emit.outDir, true);
-      if (javascriptStem !== undefined) {
-        const javascript = javascriptStem + javascriptExtension;
-        visit(javascript);
-        if (emit.sourceMap) visit(`${javascript}.map`);
-      }
-    }
-    if (emit.declaration) {
-      const declarationExtension =
-        extension === ".mts" || extension === ".mjs"
-          ? ".d.mts"
-          : extension === ".cts" || extension === ".cjs"
-            ? ".d.cts"
-            : ".d.ts";
-      const declarationStem = mappedStem(
-        emit.declarationDir ?? emit.outDir,
-        true,
-      );
-      if (declarationStem !== undefined) {
-        const declaration = declarationStem + declarationExtension;
-        visit(declaration);
-        if (emit.declarationMap) visit(`${declaration}.map`);
-      }
-    }
-  }
-}
-
-function isJavaScriptSourceExtension(extension: string): boolean {
-  return [".cjs", ".js", ".jsx", ".mjs"].includes(extension);
-}
-
-type EffectiveCompilerEmit = {
-  declaration: boolean;
-  declarationDir?: string;
-  declarationMap: boolean;
-  incremental: boolean;
-  javascript: boolean;
-  jsx?: unknown;
-  outDir?: string;
-  rootDir?: string;
-  sourceMap: boolean;
-  tsBuildInfoFile?: string;
-};
-
-function effectiveCompilerEmit(
-  project: ITtscParsedProjectConfig,
-  options: WatchTopologyOptions,
-  passthrough: ReadonlyMap<string, unknown>,
-): EffectiveCompilerEmit {
-  const compilerOptions = project.compilerOptions;
-  const noEmit =
-    passthroughBooleanOption(passthrough, "--noEmit") ??
-    (options.emit === false
-      ? true
-      : options.emit === true
-        ? false
-        : compilerOptions.noEmit === true);
-  const composite =
-    passthroughBooleanOption(passthrough, "--composite") ??
-    compilerOptions.composite === true;
-  const incremental =
-    composite ||
-    (passthroughBooleanOption(passthrough, "--incremental") ??
-      compilerOptions.incremental === true);
-  const emitDeclarationOnly =
-    passthroughBooleanOption(passthrough, "--emitDeclarationOnly") ??
-    (options.emit === true
-      ? false
-      : compilerOptions.emitDeclarationOnly === true);
-  const declaration =
-    !noEmit &&
-    (composite ||
-      (passthroughBooleanOption(passthrough, "--declaration") ??
-        compilerOptions.declaration === true));
-  const javascript = !noEmit && !emitDeclarationOnly;
-  const sourceMap =
-    javascript &&
-    (passthroughBooleanOption(passthrough, "--sourceMap") ??
-      compilerOptions.sourceMap === true) &&
-    !(
-      passthroughBooleanOption(passthrough, "--inlineSourceMap") ??
-      compilerOptions.inlineSourceMap === true
-    );
-  const declarationMap =
-    declaration &&
-    (passthroughBooleanOption(passthrough, "--declarationMap") ??
-      compilerOptions.declarationMap === true);
-  const cliOutDir = passthroughPathOption(passthrough, "--outDir");
-  const cliDeclarationDir = passthroughPathOption(
-    passthrough,
-    "--declarationDir",
-  );
-  const cliRootDir = passthroughPathOption(passthrough, "--rootDir");
-  const cliTsBuildInfoFile = passthroughPathOption(
-    passthrough,
-    "--tsBuildInfoFile",
-  );
-  // Presence carries explicit null/empty enum resets. A configured JSX string
-  // follows JSON's lowercase-only contract, never the CLI whitespace trim.
-  const rawJsx = passthrough.has("jsx")
-    ? passthrough.get("jsx")
-    : typeof compilerOptions.jsx === "string"
-      ? normalizeCompilerEnumValue(compilerOptions.jsx, "json")
-      : undefined;
-  const jsx = typeof rawJsx === "string" ? rawJsx : undefined;
-  const compilerCwd = options.compilerArgsCwd ?? project.root;
-  return {
-    declaration,
-    declarationDir:
-      cliDeclarationDir === null
-        ? undefined
-        : cliDeclarationDir !== undefined
-          ? path.resolve(compilerCwd, cliDeclarationDir)
-          : typeof compilerOptions.declarationDir === "string"
-            ? path.resolve(compilerOptions.declarationDir)
-            : undefined,
-    declarationMap,
-    incremental,
-    javascript,
-    outDir:
-      cliOutDir === null
-        ? undefined
-        : cliOutDir !== undefined
-          ? path.resolve(compilerCwd, cliOutDir)
-          : options.outDir !== undefined
-            ? path.resolve(options.cwd, options.outDir)
-            : typeof compilerOptions.outDir === "string"
-              ? path.resolve(compilerOptions.outDir)
-              : undefined,
-    rootDir:
-      cliRootDir === null
-        ? undefined
-        : cliRootDir !== undefined
-          ? path.resolve(compilerCwd, cliRootDir)
-          : typeof compilerOptions.rootDir === "string"
-            ? path.resolve(compilerOptions.rootDir)
-            : undefined,
-    sourceMap,
-    tsBuildInfoFile:
-      cliTsBuildInfoFile === null
-        ? undefined
-        : cliTsBuildInfoFile !== undefined
-          ? path.resolve(compilerCwd, cliTsBuildInfoFile)
-          : typeof compilerOptions.tsBuildInfoFile === "string"
-            ? path.resolve(compilerOptions.tsBuildInfoFile)
-            : undefined,
-    jsx,
-  };
-}
-
-function defaultTsBuildInfoFile(
-  project: ITtscParsedProjectConfig,
-  emit: EffectiveCompilerEmit,
-): string {
-  if (emit.tsBuildInfoFile !== undefined) return emit.tsBuildInfoFile;
-  const configWithoutExtension = replaceOutputExtension(project.path, "");
-  if (emit.outDir === undefined) return `${configWithoutExtension}.tsbuildinfo`;
-  const relative =
-    emit.rootDir === undefined
-      ? path.basename(configWithoutExtension)
-      : path.relative(emit.rootDir, configWithoutExtension);
-  return path.resolve(emit.outDir, `${relative}.tsbuildinfo`);
-}
-
-function replaceOutputExtension(location: string, extension: string): string {
-  const current = path.extname(location);
-  return current === ""
-    ? `${location}${extension}`
-    : `${location.slice(0, -current.length)}${extension}`;
-}
-
-function passthroughBooleanOption(
-  values: ReadonlyMap<string, unknown>,
-  name: string,
-): boolean | undefined {
-  const value = values.get(name.slice(2));
-  return typeof value === "boolean"
-    ? value
-    : value === null
-      ? false
-      : undefined;
-}
-
-function passthroughPathOption(
-  values: ReadonlyMap<string, unknown>,
-  name: string,
-): string | null | undefined {
-  const value = values.get(name.slice(2));
-  return typeof value === "string" || value === null ? value : undefined;
 }
 
 /** Preserve a POSIX physical pathname that cannot round-trip through UTF-8. */
@@ -9098,7 +8787,7 @@ function createProjectInputMatcher(
         readonly empty: boolean;
         readonly fileParentKeys: ReadonlySet<string>;
         readonly files: ReadonlySet<string>;
-        readonly globs: readonly CompiledProjectInputGlob[];
+        readonly globs: readonly ProjectInputGlob.CompiledProjectInputGlob[];
         readonly reloadDirectoryKeys: ReadonlySet<string>;
       }
     | undefined;
@@ -9108,7 +8797,7 @@ function createProjectInputMatcher(
       const exactFiles = [...snapshot.files, ...(snapshot.reloadFiles ?? [])];
       const reloadDirs = snapshot.reloadDirectories ?? [];
       const globs = snapshot.globs.map((glob) =>
-        compileProjectInputGlob(glob, identities),
+        ProjectInputGlob.compile(glob, identities),
       );
       if (
         exactFiles.length === 0 &&
@@ -9177,7 +8866,7 @@ function createProjectInputMatcher(
         return true;
     }
     return prepared.globs.some((glob) =>
-      matchesCompiledProjectInputGlob(glob, candidate),
+      ProjectInputGlob.matches(glob, candidate),
     );
   };
 }
@@ -9560,259 +9249,6 @@ function directoryEntryRecord(
     }
   }
   return name + "\0" + kind + "\0" + target;
-}
-
-type CompiledGlobSegment =
-  | { readonly kind: "globstar" }
-  | { readonly kind: "literal"; readonly value: string }
-  | { readonly kind: "pattern"; readonly pattern: string };
-
-interface CompiledProjectInputGlob {
-  readonly caseInsensitive?: readonly CompiledGlobSegment[];
-  readonly caseSensitive?: readonly CompiledGlobSegment[];
-  readonly hasGlobstar: boolean;
-  readonly rootKey: string;
-  readonly rootPath: string;
-  readonly sensitive: boolean | undefined;
-}
-
-function compileProjectInputGlob(
-  pattern: string,
-  identities: ProjectInputPathIdentityContext,
-): CompiledProjectInputGlob {
-  const root = identities.resolve(literalGlobRoot(pattern));
-  const sensitive = identities.caseSensitive(root.path);
-  const patternParts = path
-    .relative(root.path, identities.resolve(pattern).path)
-    .split(path.sep);
-  const hasGlobstar = patternParts.includes("**");
-  return {
-    caseInsensitive:
-      sensitive !== true
-        ? patternParts.map((segment) =>
-            compileProjectInputGlobSegment(segment.toLowerCase()),
-          )
-        : undefined,
-    caseSensitive:
-      sensitive !== false
-        ? patternParts.map(compileProjectInputGlobSegment)
-        : undefined,
-    hasGlobstar,
-    rootKey: root.key,
-    rootPath: root.path,
-    sensitive,
-  };
-}
-
-function matchesCompiledProjectInputGlob(
-  compiled: CompiledProjectInputGlob,
-  candidate: { readonly key: string; readonly path: string },
-): boolean {
-  if (!isProjectInputPathIdentityWithin(compiled.rootKey, candidate.key))
-    return false;
-  const candidateParts = path
-    .relative(compiled.rootPath, candidate.path)
-    .split(path.sep);
-  return matchesCompiledGlobParts(compiled, candidateParts);
-}
-
-function matchesCompiledGlobParts(
-  compiled: CompiledProjectInputGlob,
-  candidateParts: readonly string[],
-): boolean {
-  // Unknown capability is an observation-routing question, not an identity
-  // proof: admit either interpretation so an unproven case policy cannot hide
-  // a possible declared input. The resolver retains distinct physical keys.
-  if (
-    compiled.caseSensitive !== undefined &&
-    matchCompiledProjectInputGlobParts(
-      compiled.caseSensitive,
-      candidateParts,
-      compiled.hasGlobstar,
-    )
-  )
-    return true;
-  if (
-    compiled.caseInsensitive !== undefined &&
-    matchCompiledProjectInputGlobParts(
-      compiled.caseInsensitive,
-      candidateParts.map((segment) => segment.toLowerCase()),
-      compiled.hasGlobstar,
-    )
-  )
-    return true;
-  return false;
-}
-
-function prefixSegmentsMatch(
-  prefix: readonly string[],
-  prefixLower: readonly string[] | undefined,
-  rootSensitive: boolean | undefined,
-  parts: readonly string[],
-  length: number,
-): boolean {
-  if (length === 0) return true;
-  if (rootSensitive !== false) {
-    let exact = true;
-    for (let index = 0; index < length; index++) {
-      if (prefix[index] !== parts[index]) {
-        exact = false;
-        break;
-      }
-    }
-    if (exact) return true;
-  }
-  if (prefixLower !== undefined) {
-    for (let index = 0; index < length; index++) {
-      if (prefixLower[index] !== parts[index]!.toLowerCase()) return false;
-    }
-    return true;
-  }
-  return false;
-}
-
-function globMayMatchBelow(
-  compiled: CompiledProjectInputGlob,
-  prefix: readonly string[],
-  prefixLower: readonly string[] | undefined,
-  rootSensitive: boolean | undefined,
-  dirParts: readonly string[],
-): boolean {
-  if (dirParts.length <= prefix.length) {
-    return prefixSegmentsMatch(
-      prefix,
-      prefixLower,
-      rootSensitive,
-      dirParts,
-      dirParts.length,
-    );
-  }
-  if (
-    !prefixSegmentsMatch(
-      prefix,
-      prefixLower,
-      rootSensitive,
-      dirParts,
-      prefix.length,
-    )
-  )
-    return false;
-  const subParts =
-    prefix.length === 0 ? dirParts : dirParts.slice(prefix.length);
-  if (
-    compiled.caseSensitive !== undefined &&
-    compiledGlobMayMatchBelow(compiled.caseSensitive, subParts)
-  )
-    return true;
-  if (
-    compiled.caseInsensitive !== undefined &&
-    compiledGlobMayMatchBelow(
-      compiled.caseInsensitive,
-      subParts.map((segment) => segment.toLowerCase()),
-    )
-  )
-    return true;
-  return false;
-}
-
-function globMatchesRelative(
-  compiled: CompiledProjectInputGlob,
-  prefix: readonly string[],
-  prefixLower: readonly string[] | undefined,
-  rootSensitive: boolean | undefined,
-  fileParts: readonly string[],
-): boolean {
-  if (fileParts.length <= prefix.length) return false;
-  if (
-    !prefixSegmentsMatch(
-      prefix,
-      prefixLower,
-      rootSensitive,
-      fileParts,
-      prefix.length,
-    )
-  )
-    return false;
-  const subParts =
-    prefix.length === 0 ? fileParts : fileParts.slice(prefix.length);
-  return matchesCompiledGlobParts(compiled, subParts);
-}
-
-function compiledGlobMayMatchBelow(
-  pattern: readonly CompiledGlobSegment[],
-  dirParts: readonly string[],
-): boolean {
-  const visit = (patternIndex: number, dirIndex: number): boolean => {
-    if (dirIndex === dirParts.length) return patternIndex < pattern.length;
-    if (patternIndex === pattern.length) return false;
-    const segment = pattern[patternIndex]!;
-    if (segment.kind === "globstar") return true;
-    return (
-      matchCompiledGlobSegment(segment, dirParts[dirIndex]!) &&
-      visit(patternIndex + 1, dirIndex + 1)
-    );
-  };
-  return visit(0, 0);
-}
-
-function matchCompiledProjectInputGlobParts(
-  pattern: readonly CompiledGlobSegment[],
-  candidate: readonly string[],
-  hasGlobstar: boolean,
-): boolean {
-  if (!hasGlobstar) {
-    if (pattern.length !== candidate.length) return false;
-    for (let index = 0; index < pattern.length; index++) {
-      if (!matchCompiledGlobSegment(pattern[index]!, candidate[index]!))
-        return false;
-    }
-    return true;
-  }
-  const stride = candidate.length + 1;
-  const memo = new Map<number, boolean>();
-  const visit = (patternIndex: number, candidateIndex: number): boolean => {
-    const key = patternIndex * stride + candidateIndex;
-    const cached = memo.get(key);
-    if (cached !== undefined) return cached;
-    let matched: boolean;
-    if (patternIndex === pattern.length) {
-      matched = candidateIndex === candidate.length;
-    } else if (pattern[patternIndex]!.kind === "globstar") {
-      matched =
-        visit(patternIndex + 1, candidateIndex) ||
-        (candidateIndex !== candidate.length &&
-          visit(patternIndex, candidateIndex + 1));
-    } else {
-      matched =
-        candidateIndex !== candidate.length &&
-        matchCompiledGlobSegment(
-          pattern[patternIndex]!,
-          candidate[candidateIndex]!,
-        ) &&
-        visit(patternIndex + 1, candidateIndex + 1);
-    }
-    memo.set(key, matched);
-    return matched;
-  };
-  return visit(0, 0);
-}
-
-function compileProjectInputGlobSegment(pattern: string): CompiledGlobSegment {
-  if (pattern === "**") return { kind: "globstar" };
-  if (!pattern.includes("*") && !pattern.includes("?")) {
-    return { kind: "literal", value: pattern };
-  }
-  return { kind: "pattern", pattern };
-}
-
-function matchCompiledGlobSegment(
-  segment: CompiledGlobSegment,
-  candidate: string,
-): boolean {
-  if (segment.kind === "literal") return segment.value === candidate;
-  if (segment.kind === "pattern")
-    return matchesGlobSegment(segment.pattern, candidate);
-  return true;
 }
 
 function arraysEqual(

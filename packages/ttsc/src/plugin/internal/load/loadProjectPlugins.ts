@@ -3,6 +3,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { WatchInputPublication } from "../../../compiler/internal/build/WatchInputPublication";
+import { packageRootDir } from "../../../compiler/internal/packageRootDir";
 import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
@@ -2992,7 +2993,7 @@ function declaredCompilerSource(env: NodeJS.ProcessEnv): string[] {
  * read and watch the whole installed package as if it were a plugin's.
  */
 function reportsPluginSource(directory: string): boolean {
-  return !isPathWithin(directory, ttscPackageRoot());
+  return !isPathWithin(directory, packageRootDir());
 }
 
 function mergeContributors(
@@ -3005,13 +3006,9 @@ function mergeContributors(
 
 /** The host ttsc links library plugins into, with the module it builds in. */
 function utilityHost() {
-  const source = path.join(ttscPackageRoot(), "cmd", "utility-host");
+  const source = path.join(packageRootDir(), "cmd", "utility-host");
   const label = "linked-plugin-host";
   return { ...resolvePluginGoModule(source, label), label, source };
-}
-
-function ttscPackageRoot(): string {
-  return path.resolve(__dirname, "..", "..", "..", "..");
 }
 
 /** Boundaries shared by probe, evaluation and command receipt scratch. */
