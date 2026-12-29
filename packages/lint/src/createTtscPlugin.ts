@@ -7,8 +7,13 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveTsgo } from "ttsc/binary";
+import {
+  DIRECTORY_INPUT_HASH,
+  hostInputRealpath,
+  observeConfigCandidate,
+} from "ttsc/internal/config-input";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
-import { ConfigJsonText } from "ttsc/tsconfig";
+import { ConfigJsonText, nearestPackageType } from "ttsc/tsconfig";
 
 import {
   type ConfigEnvironment,
@@ -494,83 +499,23 @@ function watchedPaths(
     .map((dependency) => path.resolve(dependency.path));
 }
 
-const DIRECTORY_INPUT_HASH = createHash("sha256")
-  .update("ttsc:host-input:directory\0")
-  .digest("hex");
-
 /** The digest of an entry or an optional file that is not there. */
 const MISSING_DIGEST = createHash("sha256").update("missing\0").digest("hex");
 
-const ABSENT_CANDIDATE = {
+const ABSENT_CANDIDATE: observeConfigCandidate.Result = {
   kind: "absent",
   hash: null,
   realpath: null,
-} as const;
-
-/**
- * A file without `content` still needs evaluation but supplies no cache key. An
- * `unreadable` path did not even tell whether something stands there.
- */
-type ConfigCandidate =
-  | typeof ABSENT_CANDIDATE
-  | { kind: "unreadable"; error: unknown; hash?: undefined; realpath: null }
-  | { kind: "directory"; hash: string; realpath: string | null }
-  | {
-      kind: "file";
-      content?: Uint8Array;
-      hash?: string;
-      realpath: string | null;
-    };
+};
 
 /** Explicit directories reach the evaluator so it can report the error. */
 type SelectedConfig = {
   file: string;
-  observed: Extract<ConfigCandidate, { kind: "directory" | "file" }>;
+  observed: Extract<
+    observeConfigCandidate.Result,
+    { kind: "directory" | "file" }
+  >;
 };
-
-function hostInputRealpath(file: string): string | null {
-  try {
-    return fs.realpathSync.native(file);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Observe one candidate's existence, content digest and physical target with a
- * single stat for absent paths. Go's os.Stat follows symlinks and junctions, so
- * a directory or dangling link never stops discovery before a valid ancestor.
- */
-function observeConfigCandidate(
-  file: string,
-  read: (file: string) => Uint8Array = fs.readFileSync,
-): ConfigCandidate {
-  let stat: fs.Stats | undefined;
-  try {
-    // Most candidates do not exist, and an exception costs more than the read.
-    stat = fs.statSync(file, { throwIfNoEntry: false });
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT" && code !== "ENOTDIR") {
-      return { kind: "unreadable", error, realpath: null };
-    }
-  }
-  if (stat === undefined) return ABSENT_CANDIDATE;
-  const realpath = hostInputRealpath(file);
-  if (stat.isDirectory()) {
-    return { kind: "directory", hash: DIRECTORY_INPUT_HASH, realpath };
-  }
-  try {
-    const content = read(file);
-    const hash = createHash("sha256").update(content).digest("hex");
-    // Only a directory may publish the host's directory marker (#3343).
-    if (hash === DIRECTORY_INPUT_HASH)
-      return { kind: "file", content, realpath };
-    return { kind: "file", content, hash, realpath };
-  } catch {
-    return { kind: "file", realpath };
-  }
-}
 
 /**
  * Mirror native discovery and fingerprint every candidate before selecting. A
@@ -1826,47 +1771,6 @@ function configModuleOption(configPath: string): string {
     return "ESNext";
   }
   return nearestPackageType(configPath) === "commonjs" ? "CommonJS" : "ESNext";
-}
-
-/**
- * Nearest `package.json` `"type"` at or above `configPath`, mirroring Node's
- * package-scope lookup: the walk stops at the **first** manifest it finds, and
- * a manifest that declares no `"type"` means CommonJS rather than a reason to
- * keep climbing. Reaching the filesystem root without any manifest also means
- * CommonJS.
- */
-function nearestPackageType(configPath: string): "commonjs" | "module" {
-  let dir = path.dirname(path.resolve(configPath));
-  for (;;) {
-    // One read rather than a stat-then-read: an unreadable entry and a missing
-    // one are the same answer here — keep walking — and the Go loaders resolve
-    // it the same way, so the four implementations of this rule cannot drift.
-    let raw: string | undefined;
-    try {
-      raw = fs.readFileSync(path.join(dir, "package.json"), "utf8");
-    } catch {
-      raw = undefined;
-    }
-    if (raw !== undefined) {
-      try {
-        const manifest = ConfigJsonText.parse(raw);
-        const type =
-          typeof manifest === "object" && manifest !== null
-            ? (manifest as { type?: unknown }).type
-            : undefined;
-        return type === "module" ? "module" : "commonjs";
-      } catch {
-        // A manifest that does not parse still bounds the package scope; Node
-        // refuses to look past it, and CommonJS is the format it defaults to.
-        return "commonjs";
-      }
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      return "commonjs";
-    }
-    dir = parent;
-  }
 }
 
 function linkNearestNodeModules(
