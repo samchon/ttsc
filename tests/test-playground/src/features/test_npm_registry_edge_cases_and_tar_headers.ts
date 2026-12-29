@@ -339,23 +339,46 @@ export const test_npm_registry_edge_cases_and_tar_headers =
         "overflow stream cancel must pass the Error reason",
       );
 
-      // Stream cancel() rejection during mid-read abort is swallowed cleanly so the abort reason surfaces.
+      // Stream cancel() rejection during mid-read abort is swallowed cleanly so the abort reason surfaces,
+      // and reader.cancel(error) is called once inside collectBoundedStream (no duplicate abort+catch cancel).
       const midReadAbort = new AbortController();
       let abortCancelCalls = 0;
-      const rejectingAbortFetch = async () =>
-        new Response(
-          new ReadableStream<Uint8Array>({
+      let abortReaderCancelCalls = 0;
+      let abortCancelReason: unknown;
+      const rejectingAbortFetch = async () => {
+        const stream = new ReadableStream<Uint8Array>(
+          {
             pull() {
               queueMicrotask(() =>
                 midReadAbort.abort(new Error("mid-read stop")),
               );
             },
-            cancel() {
+            cancel(reason) {
               abortCancelCalls++;
+              abortCancelReason = reason;
               return Promise.reject(new Error("cancel failed on abort"));
             },
-          }),
+          },
+          { highWaterMark: 0 },
         );
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          body: {
+            getReader: () => {
+              const reader = stream.getReader();
+              return {
+                read: () => reader.read(),
+                cancel: (reason?: unknown) => {
+                  abortReaderCancelCalls++;
+                  return reader.cancel(reason);
+                },
+              };
+            },
+          },
+        } as unknown as Response;
+      };
       await assert.rejects(
         () =>
           downloadTarball(
@@ -367,9 +390,18 @@ export const test_npm_registry_edge_cases_and_tar_headers =
         /mid-read stop/,
       );
       assert.equal(
+        abortReaderCancelCalls,
+        1,
+        "mid-read abort must call reader.cancel() exactly once",
+      );
+      assert.equal(
         abortCancelCalls,
         1,
         "mid-read abort must invoke ReadableStream cancel()",
+      );
+      assert.ok(
+        abortCancelReason instanceof Error,
+        "mid-read abort cancel must pass the Error reason",
       );
 
       // Response body.cancel() rejection during post-fetch abort handoff is swallowed cleanly.

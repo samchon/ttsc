@@ -798,9 +798,7 @@ async function collectBoundedStream(
       ? undefined
       : new Promise<never>((_resolve, reject) => {
           abort = () => {
-            const error = abortReason(signal);
-            void reader.cancel(error).catch(() => undefined);
-            reject(error);
+            reject(abortReason(signal));
           };
           signal.addEventListener("abort", abort, { once: true });
         });
