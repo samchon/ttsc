@@ -3,6 +3,8 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { isMainModule } from "./is-main-module.mjs";
+
 const repository = new URL("../../../", import.meta.url);
 const read = (name) =>
   JSON.parse(fs.readFileSync(new URL(name, repository), "utf8"));
@@ -27,7 +29,7 @@ export function selectSecondGoToolchain(installed) {
   throw new Error(`No earlier Go toolchain exists before ${installed}`);
 }
 
-if (import.meta.main) {
+if (isMainModule(import.meta.url, process.argv[1], import.meta.main)) {
   const nodeRequest = process.env.TTSC_CI_NODE_REQUEST;
   if (process.argv[2] === "node") {
     let version = nodeRequest;

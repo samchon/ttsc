@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { unitPopulation } from "../../../tests/utils/src/internal/unitPopulation.ts";
+import { isMainModule } from "./is-main-module.mjs";
 
 // The ordinary runners produce these records on actual entry and settlement.
 // The migration ledger supplies only the identities that must appear.
@@ -151,7 +152,7 @@ export function verifyTestTransfers(
   return report;
 }
 
-if (import.meta.main) {
+if (isMainModule(import.meta.url, process.argv[1], import.meta.main)) {
   const root = process.env.RUNNER_TEMP;
   assert(path.isAbsolute(root ?? ""), "RUNNER_TEMP must be absolute");
   const ledger = fs.readFileSync(

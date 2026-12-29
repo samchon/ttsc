@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   CLOCK_LOOP_PREFILTER,
@@ -20,10 +22,13 @@ import { scheduleWaitDelay } from "../../../../utils/src/internal/waitFor";
  *    unplanned skips when `judgeSkip` is omitted.
  * 4. `selectSecondGoToolchain` chooses adjacent released Go versions without
  *    hardcoding a release and rejects `go1.0.0` or malformed input.
+ * 5. `isMainModule` detects the entry script cleanly when `import.meta.main` is
+ *    `undefined` (Node 22.15.0 floor) or boolean (Node 22.18+ / 24.x), and
+ *    importing all three CI scripts triggers zero CLI side effects.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises production findClockLoops, scheduleWaitDelay, judgeRaceTests and selectSecondGoToolchain directly.
- * @evidence contracts/testing.md#independent-expectations Authored source snippets, timer traces, Go JSON event streams and Go version strings determine every expected outcome.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts destructured now vs unrelated code, unguarded vs guarded timers, planned vs unplanned skips, and patch vs minor vs floor Go versions.
+ * @evidence contracts/testing.md#behavioral-verification Exercises production findClockLoops, scheduleWaitDelay, judgeRaceTests, selectSecondGoToolchain, isMainModule, and CI script imports directly.
+ * @evidence contracts/testing.md#independent-expectations Authored source snippets, timer traces, Go JSON event streams, Go version strings, and relative/absolute entry paths determine every expected outcome.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts destructured now vs unrelated code, unguarded vs guarded timers, planned vs unplanned skips, patch vs minor vs floor Go versions, and boolean vs undefined metaMain with relative, absolute, non-matching, empty, and missing argv[1].
  * @evidence contracts/testing.md#execution-ownership Pure in-process unit with injected timer callbacks; starts no processes or real timers.
  */
 export async function test_tooling_guards_and_ci_helpers(): Promise<void> {
@@ -172,6 +177,53 @@ export async function test_tooling_guards_and_ci_helpers(): Promise<void> {
         () => selectSecondGoToolchain("invalid"),
         /Unexpected Go toolchain version/,
       );
+    },
+  );
+
+  await ledger.rowAsync(
+    "isMainModule handles Node 22.15.0 undefined metaMain, boolean metaMain, and CI script imports",
+    async () => {
+      const scriptsDir = new URL(
+        "../../../../../.github/workflows/scripts/",
+        import.meta.url,
+      );
+      const { isMainModule } = (await import(
+        new URL("is-main-module.mjs", scriptsDir).href
+      )) as {
+        isMainModule: (
+          metaUrl: string,
+          entryArg?: string,
+          metaMain?: boolean,
+        ) => boolean;
+      };
+      const ciEnvUrl = new URL("test-ci-environment.mjs", scriptsDir).href;
+      const ciEnvAbs = fileURLToPath(ciEnvUrl);
+      const ciEnvRel = path.relative(process.cwd(), ciEnvAbs);
+
+      // Node 22.15.0 floor: import.meta.main is undefined.
+      assert.equal(isMainModule(ciEnvUrl, ciEnvAbs, undefined), true);
+      assert.equal(isMainModule(ciEnvUrl, ciEnvRel, undefined), true);
+      assert.equal(isMainModule(ciEnvUrl, "unrelated.mjs", undefined), false);
+      assert.equal(isMainModule(ciEnvUrl, "", undefined), false);
+      assert.equal(isMainModule(ciEnvUrl, undefined, undefined), false);
+
+      // Node 22.18+ / 24.x: boolean import.meta.main is honored directly.
+      assert.equal(isMainModule(ciEnvUrl, "unrelated.mjs", true), true);
+      assert.equal(isMainModule(ciEnvUrl, ciEnvAbs, false), false);
+
+      // Importing all three CI scripts must trigger zero CLI side effects.
+      const ciEnv = (await import(ciEnvUrl)) as {
+        selectSecondGoToolchain?: unknown;
+      };
+      const boundary = (await import(
+        new URL("select-boundary-attempts.mjs", scriptsDir).href
+      )) as { selectBoundaryAttempts?: unknown };
+      const transfers = (await import(
+        new URL("verify-test-transfers.mjs", scriptsDir).href
+      )) as { verifyTestTransfers?: unknown };
+      assert.equal(typeof ciEnv.selectSecondGoToolchain, "function");
+      assert.equal(typeof boundary.selectBoundaryAttempts, "function");
+      assert.equal(typeof transfers.verifyTestTransfers, "function");
     },
   );
 
