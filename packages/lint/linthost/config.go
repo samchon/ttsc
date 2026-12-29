@@ -1406,16 +1406,27 @@ func ParseRulesWithOptions(raw any) (RuleConfig, RuleOptionsMap, error) {
   if err := validateCanonicalRuleNames(dict); err != nil {
     return nil, nil, err
   }
-  cfg := make(RuleConfig, len(dict))
+  return parseRuleMap(dict, false)
+}
+
+// parseRuleMap parses a raw rule-severity/options dictionary in deterministic
+// key order. When normalize is true, each key is stored under its canonical
+// built-in name (used for external config files after collision checks).
+func parseRuleMap(entries map[string]any, normalize bool) (RuleConfig, RuleOptionsMap, error) {
+  cfg := make(RuleConfig, len(entries))
   opts := make(RuleOptionsMap)
-  for name, value := range dict {
-    sev, raw, err := parseRuleEntry(value)
+  for _, name := range slices.Sorted(maps.Keys(entries)) {
+    sev, raw, err := parseRuleEntry(entries[name])
     if err != nil {
       return nil, nil, fmt.Errorf("@ttsc/lint: rule %q: %w", name, err)
     }
-    cfg[name] = sev
+    key := name
+    if normalize {
+      key = normalizeBuiltinRuleName(name)
+    }
+    cfg[key] = sev
     if len(raw) > 0 {
-      opts[name] = raw
+      opts[key] = raw
     }
   }
   return cfg, opts, nil
@@ -1704,36 +1715,18 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
 // stay on the ConfigEntry that owns their files/ignores scope; no project-wide
 // mirror is created. The caller has rejected two spellings of one rule.
 func parseExternalRuleMapInto(entries map[string]any) (RuleConfig, RuleOptionsMap, error) {
-  rules := make(RuleConfig, len(entries))
-  options := RuleOptionsMap{}
-  for name, value := range entries {
-    severity, ruleOptions, err := parseRuleEntry(value)
-    if err != nil {
-      return nil, nil, fmt.Errorf("@ttsc/lint: rule %q: %w", name, err)
-    }
-    canonical := normalizeBuiltinRuleName(name)
-    rules[canonical] = severity
-    if len(ruleOptions) > 0 {
-      options[canonical] = ruleOptions
-    }
-  }
-  return rules, options, nil
+  return parseRuleMap(entries, true)
 }
 
 // rejectUnknownConfigKeys surfaces typos in top-level config-file keys at the
 // boundary rather than silently ignoring them. The key set mirrors
 // `ITtscLintConfig` exactly.
 func rejectUnknownConfigKeys(value map[string]any, path string) error {
-  allowed := map[string]struct{}{
-    "files":   {},
-    "ignores": {},
-    "extends": {},
-    "plugins": {},
-    "rules":   {},
-    "format":  {},
-  }
-  for key := range value {
-    if _, ok := allowed[key]; !ok {
+  for _, key := range slices.Sorted(maps.Keys(value)) {
+    switch key {
+    case "files", "ignores", "extends", "plugins", "rules", "format":
+      continue
+    default:
       return fmt.Errorf("@ttsc/lint: %s has unknown key %q; a lint config file must be an ITtscLintConfig object (files, ignores, extends, plugins, rules, format)", path, key)
     }
   }
@@ -2316,19 +2309,28 @@ func loadConfigFileEvaluationWithin(
 // v16 holds the variables an evaluation asked for (config_environment.go).
 const configCacheVersion = "v16"
 
+const (
+  configCacheEntryAge    = 30 * 24 * time.Hour
+  configCacheStagingAge  = time.Hour
+  configEvaluationsLimit = defaultRuleOptionsCacheLimit
+)
+
 // configEvaluations memoizes evaluated .ts/.js lint config objects for the
 // lifetime of its owner; the on-disk cache (directory) extends the same
 // memoization across the separate `ttsc` processes a monorepo build spawns.
 type configEvaluations struct {
   mu sync.Mutex
   // entries holds the evaluation of one text for each config, named by the kind
-  // of the evaluation and the path. A daemon outlives any number of edits of its
-  // configs, and the disk keeps the other texts (samchon/ttsc#2933).
+  // of the evaluation and the path, capped at limit (default 256) so long-lived
+  // daemons serving transient projects stay bounded (samchon/ttsc#2933).
   entries map[string]keptConfigEvaluation
+  limit   int
   // temporaries names the folders the disk cache may lie in, by preference.
   temporaries func() []string
   // run executes the finished command of an evaluation.
   run func(*exec.Cmd) error
+  // now supplies the wall clock for disk-cache pruning (defaults to time.Now).
+  now func() time.Time
 }
 
 // keptConfigEvaluation is an evaluation with the configCacheKey of its text.
@@ -2340,8 +2342,10 @@ type keptConfigEvaluation struct {
 func newConfigEvaluations(temporaries func() []string, run func(*exec.Cmd) error) *configEvaluations {
   return &configEvaluations{
     entries:     map[string]keptConfigEvaluation{},
+    limit:       configEvaluationsLimit,
     temporaries: temporaries,
     run:         run,
+    now:         time.Now,
   }
 }
 
@@ -2365,10 +2369,16 @@ func (e *configEvaluations) find(config, key string) (cachedConfigEvaluation, bo
   return kept.evaluated, true
 }
 
-// keep replaces what was kept for another text of config.
+// keep replaces what was kept for another text of config, evicting an older
+// entry when the in-memory map reaches its configured limit.
 func (e *configEvaluations) keep(config, key string, cached cachedConfigEvaluation) {
   e.mu.Lock()
   defer e.mu.Unlock()
+  limit := e.limit
+  if limit <= 0 {
+    limit = configEvaluationsLimit
+  }
+  makeRoom(e.entries, config, limit)
   e.entries[config] = keptConfigEvaluation{key: key, evaluated: cached}
 }
 
@@ -2770,8 +2780,65 @@ func (e *configEvaluations) writeDisk(location, key string, cached cachedConfigE
   }
   if err != nil {
     os.Remove(tmp.Name())
+  } else {
+    e.pruneDisk(dir)
   }
   return true
+}
+
+// pruneDisk removes expired cache entries (.json >= 30d) and abandoned writer
+// staging files (.tmp >= 1h) from dir, matching packages/lint/src/internal/pruneConfigCache.ts.
+// Only regular files whose names match this cache's 64-hex-key format are touched.
+func (e *configEvaluations) pruneDisk(dir string) {
+  entries, err := os.ReadDir(dir)
+  if err != nil {
+    return
+  }
+  clock := e.now
+  if clock == nil {
+    clock = time.Now
+  }
+  now := clock()
+  for _, entry := range entries {
+    limit, ok := configCacheEntryRetention(entry.Name())
+    if !ok {
+      continue
+    }
+    full := filepath.Join(dir, entry.Name())
+    info, err := os.Lstat(full)
+    if err == nil && info.Mode().IsRegular() && now.Sub(info.ModTime()) >= limit {
+      _ = os.Remove(full)
+    }
+  }
+}
+
+// configCacheEntryRetention returns the retention duration for a filename written
+// by the TS or Go config cache (`<64-hex>.json` or `<64-hex>.<writer>.tmp`).
+func configCacheEntryRetention(name string) (time.Duration, bool) {
+  if len(name) <= 65 || name[64] != '.' {
+    return 0, false
+  }
+  for i := 0; i < 64; i++ {
+    c := name[i]
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+      return 0, false
+    }
+  }
+  rest := name[65:]
+  if rest == "json" {
+    return configCacheEntryAge, true
+  }
+  if strings.HasSuffix(rest, ".tmp") && len(rest) > len(".tmp") {
+    middle := rest[:len(rest)-len(".tmp")]
+    for i := 0; i < len(middle); i++ {
+      c := middle[i]
+      if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '.' || c == '-') {
+        return 0, false
+      }
+    }
+    return configCacheStagingAge, true
+  }
+  return 0, false
 }
 
 // loadJSONConfigEvaluation retains the raw bytes actually decoded by this call

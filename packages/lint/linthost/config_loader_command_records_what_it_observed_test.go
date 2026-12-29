@@ -66,7 +66,7 @@ func TestConfigLoaderCommandRecordsWhatItObserved(t *testing.T) {
       }
       return run.status
     }, config, "config file", output)
-    if evaluated.traceInvocation != observation || observation.id == "" {
+    if evaluated.traceInvocation != observation || observation.inner.ID() == "" {
       t.Errorf("%s: the evaluation does not carry its trace", run.name)
     }
     if (err == nil) != (run.failure == "") || (err != nil && !strings.HasPrefix(err.Error(), run.failure)) {
@@ -110,9 +110,12 @@ func TestConfigLoaderCommandRecordsWhatItObserved(t *testing.T) {
     }
   }
   source := &lintTraceSource{}
-  first, second := source.invocation(root), source.invocation("another root")
-  if first == nil || second == nil || first.id == second.id || second.writer != first.writer {
+  first, second := source.invocation(root), source.invocation(root)
+  if first == nil || second == nil || first.inner.ID() == second.inner.ID() {
     t.Errorf("one source gives the invocations %+v and %+v", first, second)
+  }
+  if mismatched := source.invocation(filepath.Join(root, "other")); mismatched != nil {
+    t.Errorf("a mismatched root must not reuse the locked sink: %+v", mismatched)
   }
 
   // A data value no JSON has, and then a directory that is gone, each leave the

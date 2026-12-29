@@ -249,6 +249,7 @@ type opaqueSpan struct {
 // distinguish regex bodies, template continuations and JSX text from code.
 func opaqueSpans(file *shimast.SourceFile, root *shimast.Node, end int, declarationPrefix bool) []opaqueSpan {
   spans := make([]opaqueSpan, 0)
+  sorted := true
   var walk func(*shimast.Node) bool
   walk = func(node *shimast.Node) bool {
     if node == nil || node.Pos() >= end {
@@ -261,7 +262,11 @@ func opaqueSpans(file *shimast.SourceFile, root *shimast.Node, end int, declarat
       declarationPrefix && kind == shimast.KindDecorator {
       start := shimscanner.GetTokenPosOfNode(node, file, false)
       if start >= 0 && node.End() > start && node.End() <= len(file.Text()) {
-        spans = append(spans, opaqueSpan{pos: start, end: node.End()})
+        span := opaqueSpan{pos: start, end: node.End()}
+        if n := len(spans); n > 0 && (span.pos < spans[n-1].pos || span.pos == spans[n-1].pos && span.end < spans[n-1].end) {
+          sorted = false
+        }
+        spans = append(spans, span)
       }
       return false
     }
@@ -269,7 +274,7 @@ func opaqueSpans(file *shimast.SourceFile, root *shimast.Node, end int, declarat
     return false
   }
   walk(root)
-  if len(spans) > 1 {
+  if !sorted {
     sort.Slice(spans, func(i, j int) bool {
       if spans[i].pos != spans[j].pos {
         return spans[i].pos < spans[j].pos

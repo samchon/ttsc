@@ -61,7 +61,7 @@ func nextjsGoogleFontPreconnect(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsInlineScriptID(ctx *Context, file *shimast.Node) {
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   if len(imports.scriptFromNextScript) == 0 {
     return
   }
@@ -216,7 +216,7 @@ func nextjsNoBeforeInteractiveScriptOutsideDocument(ctx *Context, file *shimast.
   if nextjsIsDocumentFile(ctx) || nextjsIsAppDirFile(ctx) {
     return
   }
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   if len(imports.scriptFromNextScript) == 0 {
     return
   }
@@ -244,7 +244,7 @@ func nextjsNoDocumentImportInPage(ctx *Context, file *shimast.Node) {
   if !nextjsIsPagesFile(ctx) || nextjsIsDocumentFile(ctx) {
     return
   }
-  for _, node := range nextjsCollectImports(file).importsNextDocument {
+  for _, node := range nextjsImportsOf(ctx).importsNextDocument {
     ctx.Report(node, "`next/document` may only be imported from pages/_document.")
   }
 }
@@ -253,7 +253,7 @@ func nextjsNoDuplicateHead(ctx *Context, file *shimast.Node) {
   if !nextjsIsDocumentFile(ctx) {
     return
   }
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   var seen bool
   nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if !imports.headFromNextDocument[nextjsJSXName(opening)] {
@@ -282,7 +282,7 @@ func nextjsNoHeadImportInDocument(ctx *Context, file *shimast.Node) {
   if !nextjsIsDocumentFile(ctx) {
     return
   }
-  for _, node := range nextjsCollectImports(file).importsNextHead {
+  for _, node := range nextjsImportsOf(ctx).importsNextHead {
     ctx.Report(node, "Import `Head` from next/document inside pages/_document, not next/head.")
   }
 }
@@ -324,7 +324,7 @@ func nextjsNoPageCustomFont(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNoScriptComponentInHead(ctx *Context, file *shimast.Node) {
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   if len(imports.headFromNextHead) == 0 || len(imports.scriptFromNextScript) == 0 {
     return
   }
@@ -368,7 +368,7 @@ func nextjsNoTitleInDocumentHead(ctx *Context, file *shimast.Node) {
   if !nextjsIsDocumentFile(ctx) {
     return
   }
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   forEachFileNode(ctx, shimast.KindJsxElement, func(node *shimast.Node) {
     opening := node.AsJsxElement().OpeningElement
     if !imports.headFromNextDocument[nextjsJSXName(opening)] {
@@ -405,7 +405,7 @@ func nextjsNoTypos(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNoUnwantedPolyfillIO(ctx *Context, file *shimast.Node) {
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     name := nextjsJSXName(opening)
     if name != "script" && !imports.scriptFromNextScript[name] {
@@ -416,6 +416,19 @@ func nextjsNoUnwantedPolyfillIO(ctx *Context, file *shimast.Node) {
       ctx.Report(opening, "Avoid Polyfill.io scripts in Next.js pages.")
     }
   })
+}
+
+type nextjsImportsKey struct{}
+
+// nextjsImportsOf returns the parsed Next.js import index for ctx.File,
+// computing it once per file across all nextjs/* rules.
+func nextjsImportsOf(ctx *Context) nextjsImports {
+  if cached, ok := ctx.fileValue(nextjsImportsKey{}); ok {
+    return cached.(nextjsImports)
+  }
+  imports := nextjsCollectImports(ctx.File.AsNode())
+  ctx.setFileValue(nextjsImportsKey{}, imports)
+  return imports
 }
 
 func nextjsCollectImports(file *shimast.Node) nextjsImports {

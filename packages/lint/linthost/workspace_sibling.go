@@ -22,6 +22,7 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "go.yaml.in/yaml/v3"
@@ -585,19 +586,15 @@ func resolveSiblingLintPlugin(
   }, unread, nil
 }
 
+var siblingLintPluginEntryKeys = []string{"transform", "enabled", "configFile"}
+
 func validateSiblingLintPluginEntry(entry map[string]any) error {
-  for key := range entry {
-    switch key {
-    case "transform", "enabled", "configFile":
-      continue
-    default:
-      return fmt.Errorf(
-        "@ttsc/lint: tsconfig plugin entry contains unsupported key %q; only \"transform\", \"enabled\", and \"configFile\" are accepted",
-        key,
-      )
-    }
-  }
-  return nil
+  return driver.ValidatePluginEntryKeys(
+    "@ttsc/lint",
+    entry,
+    siblingLintPluginEntryKeys,
+    `only "transform", "enabled", and "configFile" are accepted`,
+  )
 }
 
 // isLintPluginTransform reports whether a transform names @ttsc/lint, by its

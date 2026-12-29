@@ -9,6 +9,7 @@ import (
   "slices"
   "strings"
   "unicode"
+  "unicode/utf8"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -620,7 +621,7 @@ func (noIrregularWhitespace) Check(ctx *Context, node *shimast.Node) {
   }
   for i, r := range text {
     if isIrregularWhitespace(r) && !inString(i) {
-      ctx.ReportRange(i, i+len(string(r)), "Irregular whitespace not allowed.")
+      ctx.ReportRange(i, i+utf8.RuneLen(r), "Irregular whitespace not allowed.")
     }
   }
 }

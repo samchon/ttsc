@@ -3,6 +3,8 @@ package linthost
 import (
   "encoding/json"
   "fmt"
+  "maps"
+  "slices"
   "strings"
 )
 
@@ -287,7 +289,8 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
     case bool:
       jdEnabled = j
     case map[string]any:
-      for key, val := range j {
+      for _, key := range slices.Sorted(maps.Keys(j)) {
+        val := j[key]
         switch key {
         case "tagSynonyms":
           ts, ok := val.(map[string]any)
@@ -297,9 +300,9 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
           // Element values must be strings; surface
           // typos early instead of after a downstream
           // JSON-decode failure.
-          for k, v := range ts {
-            if _, ok := v.(string); !ok {
-              return nil, fmt.Errorf("@ttsc/lint: format.jsDoc.tagSynonyms[%q] must be a string, got %T", k, v)
+          for _, k := range slices.Sorted(maps.Keys(ts)) {
+            if _, ok := ts[k].(string); !ok {
+              return nil, fmt.Errorf("@ttsc/lint: format.jsDoc.tagSynonyms[%q] must be a string, got %T", k, ts[k])
             }
           }
           jdOpts["tagSynonyms"] = ts
@@ -564,24 +567,13 @@ func asStringSlice(field string, v any) ([]string, error) {
 // keys at the boundary rather than silently ignoring them. The
 // key set mirrors `ITtscLintFormat` exactly.
 func rejectUnknownFormatKeys(raw map[string]any) error {
-  allowed := map[string]struct{}{
-    "severity":       {},
-    "semi":           {},
-    "singleQuote":    {},
-    "arrowParens":    {},
-    "bracketSpacing": {},
-    "quoteProps":     {},
-    "trailingComma":  {},
-    "printWidth":     {},
-    "tabWidth":       {},
-    "useTabs":        {},
-    "endOfLine":      {},
-    "sortImports":    {},
-    "sortExports":    {},
-    "jsDoc":          {},
-  }
-  for key := range raw {
-    if _, ok := allowed[key]; !ok {
+  for _, key := range slices.Sorted(maps.Keys(raw)) {
+    switch key {
+    case "severity", "semi", "singleQuote", "arrowParens", "bracketSpacing",
+      "quoteProps", "trailingComma", "printWidth", "tabWidth", "useTabs",
+      "endOfLine", "sortImports", "sortExports", "jsDoc":
+      continue
+    default:
       return fmt.Errorf("@ttsc/lint: format unknown key %q; see ITtscLintFormat for the allowed surface", key)
     }
   }
