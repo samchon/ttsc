@@ -2,6 +2,7 @@
  * Persisted delivered-project snapshot storage, compaction, locking, and worker
  * recording for `@ttsc/metro`.
  */
+import { BoundedMap, WireSchema } from "@ttsc/unplugin/api";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -156,16 +157,59 @@ interface SnapshotDocuments {
   readable: boolean;
 }
 
-/** Bases whose latest observation is not yet durable in the main snapshot. */
-const unhealthySnapshots = new Set<string>();
+/**
+ * Explicit owner of per-process Metro snapshot health state.
+ *
+ * Keeps the bounded set of bases whose latest snapshot or recovery write failed
+ * scoped to one owner rather than an unreleased process global, with an
+ * explicit `clear()` release boundary.
+ *
+ * @evidence contracts/common.md#principled-implementation Scopes in-memory unhealthy snapshot tracking to one explicit store instance so independent callers or injected write views cannot cross-contaminate one another.
+ * @evidence contracts/common.md#clear-and-simple-design Binds `prepareSnapshot`, `readSnapshotState`, `createSnapshotRecorder`, and `clear` to one bounded Set without duplicating snapshot protocol logic.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Uses `BoundedMap.add` for exact LRU capping and never fabricates healthy reads while a base is marked unhealthy.
+ * @evidence contracts/common.md#meaningful-documentation Native prose states explicit health-state ownership and release semantics.
+ * @evidence contracts/portability.md#os-neutral-implementation Delegates native path normalization to `snapshotPathKey` and forwards all filesystem operations through the caller's read/write boundaries.
+ * @evidence contracts/performance.md#efficient-algorithms O(1) Set membership checks and bounded LRU updates per base.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Tracks unhealthy invalidation state only; disk reads remain owned by snapshot operations.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Caps retained unhealthy base keys at `MAX_UNHEALTHY_SNAPSHOTS` (64) and releases all entries on `clear()`.
+ */
+export function createSnapshotStore(): {
+  clear: () => void;
+  createSnapshotRecorder: (
+    runId?: string,
+    operations?: SnapshotWriteOperations,
+  ) => {
+    record: (props: { project: TtscMetroProjectView }) => void;
+  };
+  prepareSnapshot: (
+    projectRoot: string | undefined,
+    operations?: SnapshotWriteOperations,
+  ) => string;
+  readSnapshotState: (
+    base: string,
+    operations?: SnapshotReadOperations,
+  ) => SnapshotState | undefined;
+} {
+  const unhealthySnapshots = new Set<string>();
+  return {
+    clear: () => unhealthySnapshots.clear(),
+    createSnapshotRecorder: (runId, operations = fs) =>
+      createSnapshotRecorderWithHealth(unhealthySnapshots, runId, operations),
+    prepareSnapshot: (projectRoot, operations = fs) =>
+      prepareSnapshotWithHealth(unhealthySnapshots, projectRoot, operations),
+    readSnapshotState: (base, operations = HOST_SNAPSHOT_READ_OPERATIONS) =>
+      readSnapshotStateWithHealth(unhealthySnapshots, base, operations),
+  };
+}
 
-function markUnhealthySnapshot(baseKey: string): void {
-  unhealthySnapshots.delete(baseKey);
-  unhealthySnapshots.add(baseKey);
-  for (const oldest of unhealthySnapshots) {
-    if (unhealthySnapshots.size <= MAX_UNHEALTHY_SNAPSHOTS) break;
-    unhealthySnapshots.delete(oldest);
-  }
+/** Default host snapshot store backing the top-level convenience functions. */
+const hostSnapshotStore = createSnapshotStore();
+
+function markUnhealthySnapshot(
+  unhealthySnapshots: Set<string>,
+  baseKey: string,
+): void {
+  BoundedMap.add(unhealthySnapshots, baseKey, MAX_UNHEALTHY_SNAPSHOTS);
 }
 
 /**
@@ -333,6 +377,14 @@ export function prepareSnapshot(
   projectRoot: string | undefined,
   operations: SnapshotWriteOperations = fs,
 ): string {
+  return hostSnapshotStore.prepareSnapshot(projectRoot, operations);
+}
+
+function prepareSnapshotWithHealth(
+  unhealthySnapshots: Set<string>,
+  projectRoot: string | undefined,
+  operations: SnapshotWriteOperations,
+): string {
   const base = resolveFingerprintBase(projectRoot);
   const runId = randomBytes(16).toString("hex");
   let reusable = true;
@@ -430,7 +482,7 @@ export function prepareSnapshot(
   } catch {
     reusable = false;
     try {
-      persistUnhealthySnapshot(base, pending);
+      persistUnhealthySnapshot(unhealthySnapshots, base, pending, operations);
     } catch {
       // The returned token carries the failure when neither on-disk location
       // can. No consumer may turn that token into a reusable cache key.
@@ -442,7 +494,12 @@ export function prepareSnapshot(
       } catch {
         reusable = false;
         try {
-          persistUnhealthySnapshot(base, pending);
+          persistUnhealthySnapshot(
+            unhealthySnapshots,
+            base,
+            pending,
+            operations,
+          );
         } catch {
           // The returned non-reusable token remains the final safety boundary.
         }
@@ -658,6 +715,14 @@ export function readSnapshotState(
   base: string,
   operations: SnapshotReadOperations = HOST_SNAPSHOT_READ_OPERATIONS,
 ): SnapshotState | undefined {
+  return hostSnapshotStore.readSnapshotState(base, operations);
+}
+
+function readSnapshotStateWithHealth(
+  unhealthySnapshots: Set<string>,
+  base: string,
+  operations: SnapshotReadOperations,
+): SnapshotState | undefined {
   const directory = snapshotDirectory(base);
   const lock = heldCompactionLock(directory);
   // A directory listing taken while another process renames entries of that
@@ -671,7 +736,7 @@ export function readSnapshotState(
   for (let attempt = 0; attempt < SNAPSHOT_LISTING_ATTEMPTS; ++attempt) {
     if (!operations.existsSync(lock)) {
       const before = readMainText(directory, operations);
-      const state = readSnapshotStateOnce(base, operations);
+      const state = readSnapshotStateOnce(unhealthySnapshots, base, operations);
       if (
         !operations.existsSync(lock) &&
         readMainText(directory, operations) === before
@@ -697,6 +762,7 @@ function readMainText(
 }
 
 function readSnapshotStateOnce(
+  unhealthySnapshots: Set<string>,
   base: string,
   operations: SnapshotReadOperations,
 ): SnapshotState | undefined {
@@ -795,6 +861,16 @@ export function createSnapshotRecorder(
    */
   record: (props: { project: TtscMetroProjectView }) => void;
 } {
+  return hostSnapshotStore.createSnapshotRecorder(runId, operations);
+}
+
+function createSnapshotRecorderWithHealth(
+  unhealthySnapshots: Set<string>,
+  runId: string | undefined,
+  operations: SnapshotWriteOperations,
+): {
+  record: (props: { project: TtscMetroProjectView }) => void;
+} {
   const suffix = `${process.pid.toString(36)}-${randomBytes(6).toString("hex")}`;
   interface BaseState {
     /** Whether `projects` holds a path no store has accepted yet. */
@@ -845,7 +921,12 @@ export function createSnapshotRecorder(
       state.dirty = false;
     } catch (snapshotError) {
       try {
-        persistUnhealthySnapshot(base, document, operations);
+        persistUnhealthySnapshot(
+          unhealthySnapshots,
+          base,
+          document,
+          operations,
+        );
       } catch (recoveryError) {
         // A reusable run id proves that the main process authorized a cache
         // key. The explicit nonce token is different: it guarantees that this
@@ -923,7 +1004,7 @@ function readKeyBaseline(
     return undefined;
   }
   try {
-    const document: Record<string, unknown> = JSON.parse(
+    const value: unknown = JSON.parse(
       fs.readFileSync(
         path.join(
           snapshotDirectory(base),
@@ -932,19 +1013,18 @@ function readKeyBaseline(
         "utf8",
       ),
     );
-    // A `null` document or a list that is none throws here, and the catch
-    // refuses it as it refuses a file that is no JSON.
     if (
-      document.version !== SNAPSHOT_VERSION ||
-      document.runId !== runId ||
-      (document.projects as unknown[]).some(
-        (entry) => typeof entry !== "string",
-      ) ||
-      !isStrictlySortedStrings(document.projects as string[])
+      !WireSchema.isPlainRecord(value) ||
+      Object.keys(value).length !== 3 ||
+      value.version !== SNAPSHOT_VERSION ||
+      value.runId !== runId ||
+      !Array.isArray(value.projects) ||
+      value.projects.some((entry) => typeof entry !== "string") ||
+      !isStrictlySortedStrings(value.projects as string[])
     ) {
       return undefined;
     }
-    return document as unknown as KeyBaselineDocument;
+    return value as unknown as KeyBaselineDocument;
   } catch {
     return undefined;
   }
@@ -973,11 +1053,12 @@ function hasReadableMainSnapshot(base: string): boolean {
  * it.
  */
 function persistUnhealthySnapshot(
+  unhealthySnapshots: Set<string>,
   base: string,
   document: SnapshotDocument,
-  operations: SnapshotWriteOperations = fs,
+  operations: SnapshotWriteOperations,
 ): void {
-  markUnhealthySnapshot(snapshotPathKey(base));
+  markUnhealthySnapshot(unhealthySnapshots, snapshotPathKey(base));
   const directory = snapshotCacheDirectory(base);
   operations.mkdirSync(directory, { recursive: true });
   writeSnapshotDocument(
