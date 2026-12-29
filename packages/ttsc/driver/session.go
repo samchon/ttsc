@@ -50,6 +50,8 @@ type Session struct {
   advancing bool
   // checkerLeases counts the checkers ApplyAll acquired.
   checkerLeases int
+  // updateCtx, when non-nil, bounds fallback Program construction in update.
+  updateCtx context.Context
 }
 
 // NewSession loads the project over an overlay filesystem and keeps the
@@ -293,7 +295,7 @@ func (s *Session) applyInstalled(edits []SessionEdit, members []*ast.SourceFile)
     replaced = replaced || built
     if reused {
       updates++
-    } else {
+    } else if built {
       loads++
     }
   }
@@ -301,7 +303,7 @@ func (s *Session) applyInstalled(edits []SessionEdit, members []*ast.SourceFile)
     s.prog.Checker, s.prog.checkerRelease = s.prog.TSProgram.GetTypeChecker(context.Background())
     s.checkerLeases++
   }
-  if loads != 0 {
+  if replaced && loads != 0 {
     s.dropDepartedOverrides()
   }
   return updates, loads
@@ -435,10 +437,20 @@ func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   }
   if !reused {
     s.renew()
-    newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(s.prog.ParsedConfig, updateHost, true))
+    ctx := s.updateCtx
+    if ctx == nil {
+      ctx = context.Background()
+    }
+    newProg, _ = shimcompiler.NewProgram(ctx, shimcompiler.NewProgramOptions(s.prog.ParsedConfig, updateHost, true))
   }
   endLending()
   if newProg == nil {
+    if !reused && s.prog != nil {
+      // s.renew() already cleared source observations for this generation;
+      // drop the observer rather than claiming an incomplete snapshot is valid.
+      s.prog.inputObserver = nil
+      s.prog.sourceInputs = nil
+    }
     return false, reused
   }
   e2etrace.Program("program-construction", "driver-update", "constructor-returned", reused, newProg)

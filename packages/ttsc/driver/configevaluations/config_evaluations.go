@@ -91,6 +91,7 @@ type entry struct {
   environment string
   evaluation  Evaluation
   used        uint64
+  generation  uint64
 }
 
 type inflightCall struct {
@@ -145,6 +146,10 @@ type request struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Per-key in-flight coordination coalesces concurrent requests for the same key and environment while allowing unrelated keys to evaluate concurrently without holding the store mutex.
 // @evidence contracts/performance.md#bound-retention-and-release-resources An outdated entry is dropped before its replacement is evaluated, entries are bounded by maxStoreEntries with LRU eviction, and the lock is released before any external load runs.
 func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluation, error)) (Evaluation, error) {
+  return s.evaluate(location, resolutionRoot, load, Evaluation.Current)
+}
+
+func (s *Store) evaluate(location, resolutionRoot string, load func() (Evaluation, error), isCurrent func(Evaluation) bool) (Evaluation, error) {
   if s == nil {
     return loadExecutableConfig(location, load)
   }
@@ -155,7 +160,7 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
   key := request{location: location, resolutionRoot: resolutionRoot, cwd: cwd}
   environment := environmentDigest(os.Environ(), runtime.GOOS)
 
-  checkedStale := false
+  var staleGeneration uint64
   for {
     s.mu.Lock()
     if active, ok := s.inflight[key]; ok {
@@ -164,25 +169,23 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
       if active.environment == environment {
         return active.evaluation, active.err
       }
-      checkedStale = false
+      staleGeneration = 0
       continue
     }
-    if !checkedStale {
-      if kept, found := s.entries[key]; found && kept.environment == environment {
-        s.mu.Unlock()
-        if kept.evaluation.Current() {
-          s.mu.Lock()
-          if current, still := s.entries[key]; still && current.environment == environment {
-            s.clock++
-            current.used = s.clock
-            s.entries[key] = current
-          }
-          s.mu.Unlock()
-          return kept.evaluation, nil
+    if kept, found := s.entries[key]; found && kept.environment == environment && kept.generation != staleGeneration {
+      s.mu.Unlock()
+      if isCurrent(kept.evaluation) {
+        s.mu.Lock()
+        if current, still := s.entries[key]; still && current.environment == environment && current.generation == kept.generation {
+          s.clock++
+          current.used = s.clock
+          s.entries[key] = current
         }
-        checkedStale = true
-        continue
+        s.mu.Unlock()
+        return kept.evaluation, nil
       }
+      staleGeneration = kept.generation
+      continue
     }
     delete(s.entries, key)
     call := &inflightCall{environment: environment, done: make(chan struct{})}
@@ -216,7 +219,7 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
             delete(s.entries, oldestKey)
           }
           s.clock++
-          s.entries[key] = entry{environment: environment, evaluation: ev, used: s.clock}
+          s.entries[key] = entry{environment: environment, evaluation: ev, used: s.clock, generation: s.clock}
         }
         call.evaluation = ev
         call.err = runErr

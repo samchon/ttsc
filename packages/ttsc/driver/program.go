@@ -1062,6 +1062,12 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
     forceSingleChecker(parsed)
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
+  closeHosts := true
+  defer func() {
+    if closeHosts {
+      _ = hosts.Close()
+    }
+  }()
   if options.StartContentMapper != nil {
     hosts.StartMappersWith(options.StartContentMapper)
   }
@@ -1156,6 +1162,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
     sharedSources:          sharedSources,
     readOnly:               options.ReadOnly,
   }
+  closeHosts = false
   prog.plugins = pluginState
   if reused {
     prog.wholeDiagnosticsOf = tsProgram

@@ -15,6 +15,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/sourcemaptrailer"
 )
 
 // preambleInsertion describes generated coordinates only. Source coordinates
@@ -86,10 +87,12 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
     if isSourcePreambleOutputTarget(string(name)) {
       if missing := missingPreambleComments(comments, text); missing != "" {
         insertion = preambleInsertionFor(text, missing)
-        var err error
-        text, err = shiftPreambleInlineMap(text, insertion)
-        if err != nil {
-          return fmt.Errorf("ttsc utility: generated inline source map %s: %w", name, err)
+        if program.Options().InlineSourceMap.IsTrue() {
+          var err error
+          text, err = shiftPreambleInlineMap(text, insertion)
+          if err != nil {
+            return fmt.Errorf("ttsc utility: generated inline source map %s: %w", name, err)
+          }
         }
         text = driver.ApplySourcePreamble(text, missing)
       }
@@ -243,19 +246,14 @@ func preambleInsertionFor(text, preamble string) preambleInsertion {
   return insertion
 }
 
-const preambleInlineMarker = "//# sourceMappingURL=data:application/json;base64,"
+const preambleInlineMarker = sourcemaptrailer.InlineMarker
 
 // shiftPreambleInlineMap changes only an emitted compiler trailer. Absent maps
 // need no action; a present but undecodable map refuses misleading publication.
 func shiftPreambleInlineMap(text string, insertion preambleInsertion) (string, error) {
-  start := strings.LastIndex(text, preambleInlineMarker)
-  if start < 0 {
+  start, end, found := sourcemaptrailer.FindInline(text)
+  if !found {
     return text, nil
-  }
-  start += len(preambleInlineMarker)
-  end := start
-  for end < len(text) && text[end] != '\r' && text[end] != '\n' {
-    end++
   }
   decoded, err := base64.StdEncoding.DecodeString(strings.TrimRight(text[start:end], " \t"))
   if err != nil {

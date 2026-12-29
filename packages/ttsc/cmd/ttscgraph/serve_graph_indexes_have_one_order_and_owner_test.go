@@ -90,8 +90,8 @@ func TestServeGraphIndexesHaveOneOrderAndOwner(t *testing.T) {
   if err := os.Remove(gone); err != nil {
     t.Fatal(err)
   }
-  if accessibleDirectoryEntriesHash(folder) != sha256.Sum256([]byte(`[["file.ts"],["inner","linked"]]`)) {
-    t.Error("the hash of the folder is not the one of its file and its two folders")
+  if accessibleDirectoryEntriesHash(folder) != sha256.Sum256([]byte(`[["file.ts"],["inner","linked"],["linked"]]`)) {
+    t.Error("the hash of the folder is not the one of its file, its two folders, and its directory link")
   }
 
   if place := diskRealpath(gone); place != "" {
