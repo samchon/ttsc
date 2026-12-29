@@ -8,6 +8,7 @@ import { projectMembershipDigest } from "../transform/project/projectMembershipD
 import { projectMembershipMatches } from "../transform/project/projectMembershipMatches";
 import { walkProjectInputs } from "../transform/project/walkProjectInputs";
 import { hostDeclaresPolling } from "../transform/tracker/hostDeclaresPolling";
+import { BoundedMap } from "../transform/utils/BoundedMap";
 import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegistration";
 import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
 import { watchInputEvidenceMatchesDisk } from "../transform/watch/watchInputEvidenceMatchesDisk";
@@ -817,11 +818,16 @@ export function openHostWatchBridge(
           inputs,
         };
         if (delivery?.affected !== undefined)
-          GENERATIONS.set(record, {
-            affected: delivery.affected,
-            inputs,
-            owner,
-          });
+          BoundedMap.set(
+            GENERATIONS,
+            record,
+            {
+              affected: delivery.affected,
+              inputs,
+              owner,
+            },
+            MAX_SHARED_BRIDGE_GENERATIONS,
+          );
       }
       // The delivery being registered answers what its module was owed. If it
       // read a state a change since `startedAt` has left, the replacement finds
@@ -966,6 +972,9 @@ interface BridgeProject {
   /** Whether the host's last compile depended on the project. */
   watched: boolean;
 }
+
+/** Maximum cross-bridge generation entries retained per process. */
+const MAX_SHARED_BRIDGE_GENERATIONS = 128;
 
 /**
  * The latest generation each project's modules were delivered from, shared by

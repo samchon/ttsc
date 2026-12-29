@@ -188,11 +188,12 @@ export namespace projectSignals {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The start is dropped in a finally block.
    */
   export function beforeBuild(start: number, action: () => void): void {
+    const previous = started;
     started = start;
     try {
       action();
     } finally {
-      started = undefined;
+      started = previous;
     }
   }
 

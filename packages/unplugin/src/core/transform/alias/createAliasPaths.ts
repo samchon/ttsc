@@ -181,7 +181,8 @@ export function createAliasPaths(
  * reporting per delivery would repeat one statement about the config for every
  * file in the bundle. Keyed by the description, so a Vite dev server that
  * reloads its config reports again only for a new find description, not for
- * another replacement/reason with the same find. There is no reset or cap.
+ * another replacement/reason with the same find. Bounded to
+ * MAX_REPORTED_ALIASES entries via BoundedMap.add.
  */
 const MAX_REPORTED_ALIASES = 256;
 

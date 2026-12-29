@@ -107,6 +107,7 @@ const MAX_PRUNED_STORES = 64;
 const MAX_STORE_MEMOS = 32;
 const MAX_REFUSED_STORES = 32;
 const MAX_REFUSED_FINGERPRINTS = 256;
+const MAX_SHARED_MARKERS = 256;
 
 /** Stores this process pruned on its first claim, bounded per process. */
 const PRUNED = new Set<string>();
@@ -327,14 +328,15 @@ export async function claimSharedCompile(
     pause?: (milliseconds: number) => Promise<unknown>;
   } & Partial<DirectoryLock.System>,
 ): Promise<TtscSharedCompileClaim | undefined> {
+  const canonicalStore = path.resolve(store);
   const io = options.io ?? fs.promises;
   const pause =
     options.pause ??
     ((milliseconds: number) =>
       new Promise((resolve) => setTimeout(resolve, milliseconds)));
-  const publication = path.join(store, `${identity}-${state}.json`);
+  const publication = path.join(canonicalStore, `${identity}-${state}.json`);
   const shared: StoreAccess = {
-    store,
+    store: canonicalStore,
     io,
     limits: {
       publications: options.limits?.publications ?? KEPT_STORE_PUBLICATIONS,
@@ -346,14 +348,14 @@ export async function claimSharedCompile(
   const adopt = async (): Promise<TtscSharedCompileClaim | undefined> => {
     if (!options.adopt) return undefined;
     const published = await readPublication(
-      store,
+      canonicalStore,
       publication,
       io,
       options.environment,
     );
     return published !== undefined &&
       published.fingerprint !== options.rejectedPublication &&
-      (await markUsed(store, publication, published))
+      (await markUsed(canonicalStore, publication, io, published))
       ? {
           kind: "adopt",
           publication: published.value,
@@ -367,8 +369,8 @@ export async function claimSharedCompile(
   try {
     // A process's first claim brings the store within its budgets, so the
     // publications of sessions that ended are released (samchon/ttsc#2143).
-    if (!PRUNED.has(store)) {
-      BoundedMap.add(PRUNED, store, MAX_PRUNED_STORES);
+    if (!PRUNED.has(canonicalStore)) {
+      BoundedMap.add(PRUNED, canonicalStore, MAX_PRUNED_STORES);
       // Most processes only adopt, so what this prune learns is not retained.
       const memo: StoreMemo = { manifests: new Map(), sizes: new Map() };
       await prunePublications(shared, undefined, memo).catch(() => undefined);
@@ -559,7 +561,7 @@ function holdLock(
           );
           if (refused.size === 0) REFUSED.delete(store);
         }
-        await markUsed(store, publication);
+        await markUsed(store, publication, io);
         let memo = BoundedMap.touch(MEMOS, store);
         if (memo === undefined) {
           memo = { manifests: new Map(), sizes: new Map() };
@@ -567,7 +569,7 @@ function holdLock(
         }
         await prunePublications(shared, lock, memo);
       } catch {
-        await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+        await io.rm(temporary, { force: true }).catch(() => undefined);
       }
     },
     release: () => {
@@ -725,7 +727,7 @@ async function prunePublications(
         continue;
       }
     }
-    await fs.promises.rm(file, { force: true }).catch(() => undefined);
+    await io.rm(file, { force: true }).catch(() => undefined);
   }
   const generations = new Set(readers.values());
   // Finish every reader of the shared memo before the claim can release.
@@ -759,7 +761,8 @@ async function prunePublications(
   // slots and payloads before charging anything to history (#3240).
   dated.sort(
     (left, right) =>
-      Number(right.live) - Number(left.live) || Number(right.used - left.used),
+      Number(right.live) - Number(left.live) ||
+      (right.used > left.used ? 1 : right.used < left.used ? -1 : 0),
   );
   const sizeOf = async (key: string): Promise<number> => {
     const known = memo.sizes.get(key);
@@ -861,7 +864,7 @@ async function prunePublications(
       // however long it takes to write.
       processIsGone(entry.split(".").at(-3) ?? "", file)
     ) {
-      await fs.promises.rm(file, { force: true }).catch(() => undefined);
+      await io.rm(file, { force: true }).catch(() => undefined);
     } else if (LEFT_LOCK.test(entry)) {
       // The holder of an earlier version renews the date of its directory.
       const stat = await io.lstat(file).catch(() => undefined);
@@ -869,7 +872,7 @@ async function prunePublications(
         stat?.isDirectory() === true &&
         Date.now() - stat.mtimeMs > LEFT_LOCK_MS
       )
-        await fs.promises
+        await io
           .rm(file, { force: true, recursive: true })
           .catch(() => undefined);
     }
@@ -1031,6 +1034,7 @@ async function writePayloads(
 async function markUsed(
   store: string,
   file: string,
+  io: SharedCompilePayloads.IO = fs.promises,
   reader?: {
     fingerprint: string;
     keys: string[];
@@ -1038,7 +1042,7 @@ async function markUsed(
   },
 ): Promise<boolean> {
   const now = new Date();
-  await fs.promises.utimes(file, now, now).catch(() => undefined);
+  await io.utimes(file, now, now).catch(() => undefined);
   const uses = path.join(store, USES);
   const name = path.basename(file, ".json");
   // Released pruners look up everything before the last dot as the
@@ -1052,7 +1056,7 @@ async function markUsed(
     return false;
   }
   // Only this copy's latest state of an identity stays live.
-  const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
+  const owner = `${store}\0${name.slice(0, name.indexOf("-"))}`;
   // Markings of one identity run in turn: one that removed a marker an earlier
   // one had yet to write would leave that stale marker live.
   const marking = (MARKING.get(owner) ?? Promise.resolve()).then(async () => {
@@ -1061,37 +1065,43 @@ async function markUsed(
     try {
       const refreshed =
         previous === marker &&
-        (await fs.promises.utimes(marker, now, now).then(
+        (await io.utimes(marker, now, now).then(
           () => true,
           () => false,
         ));
       if (!refreshed) {
-        await fs.promises.mkdir(uses, { recursive: true });
-        if (reader === undefined) await fs.promises.writeFile(marker, "");
+        await io.mkdir(uses, { recursive: true });
+        if (reader === undefined) await io.writeFile(marker, "");
         else {
           // Only complete lists may be visible during a concurrent prune.
           temporary = `${file}.${ProcessIdentity.name()}.${crypto.randomUUID()}.tmp`;
-          await fs.promises.writeFile(temporary, reader.keys.join("\n"));
-          await fs.promises.rename(temporary, marker);
+          await io.writeFile(temporary, reader.keys.join("\n"));
+          await io.rename(temporary, marker);
           temporary = undefined;
         }
       }
       if (reader && reader.keys.length !== 0) {
         const stored = await SharedCompilePayloads.list(store, reader.io);
         if (!reader.keys.every((key) => stored.has(key))) {
-          if (marker !== previous)
-            await fs.promises.rm(marker, { force: true });
+          if (marker !== previous) await io.rm(marker, { force: true });
           return false;
         }
       }
     } catch {
       if (temporary !== undefined)
-        await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+        await io.rm(temporary, { force: true }).catch(() => undefined);
       return false;
     }
+    MARKERS.delete(owner);
     MARKERS.set(owner, marker);
     if (previous !== undefined && previous !== marker)
-      await fs.promises.rm(previous, { force: true }).catch(() => undefined);
+      await io.rm(previous, { force: true }).catch(() => undefined);
+    while (MARKERS.size > MAX_SHARED_MARKERS) {
+      const oldest = MARKERS.entries().next().value;
+      if (oldest === undefined) break;
+      MARKERS.delete(oldest[0]);
+      await io.rm(oldest[1], { force: true }).catch(() => undefined);
+    }
     return true;
   });
   MARKING.set(owner, marking);
