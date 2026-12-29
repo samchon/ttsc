@@ -158,10 +158,14 @@ if (import.meta.main) {
     path.join(repository, "tests/test-e2e/migration/unit-transfers.json"),
   );
   const report = {
-    checkout: execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: repository,
-      encoding: "utf8",
-    }).trim(),
+    checkout: execFileSync(
+      "git",
+      ["--no-optional-locks", "rev-parse", "HEAD"],
+      {
+        cwd: repository,
+        encoding: "utf8",
+      },
+    ).trim(),
     run: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT,
     host: `${process.platform}-${process.arch}`,

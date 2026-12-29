@@ -188,15 +188,7 @@ jobs:
           key: ${{ steps.go-objects.outputs.primary-key }}
       - name: Prepare a second Go SDK for the delegation regression
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os == 'Windows' }}
-        run: |
-          $env:GOTOOLCHAIN = 'local'
-          $installed = go env GOVERSION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:GOTOOLCHAIN = if ($installed -eq 'go1.27.4') { 'go1.27.3' } else { 'go1.27.4' }
-          $second = go env GOVERSION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
-          "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
+        run: node .github/workflows/scripts/test-ci-environment.mjs second-go
       - name: Run compatibility boundaries
         id: compatibility
         timeout-minutes: 40
@@ -284,15 +276,7 @@ jobs:
       - name: Prepare a second Go SDK for the delegation regression
         if: ${{ matrix.cell == 'linux-x64-typescript-7.1' }}
         shell: pwsh
-        run: |
-          $env:GOTOOLCHAIN = 'local'
-          $installed = go env GOVERSION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:GOTOOLCHAIN = if ($installed -eq 'go1.27.4') { 'go1.27.3' } else { 'go1.27.4' }
-          $second = go env GOVERSION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
-          "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
+        run: node .github/workflows/scripts/test-ci-environment.mjs second-go
       - run: pnpm run build --host
         shell: pwsh
       - name: Allow a process descriptors above the spawn limit of macOS

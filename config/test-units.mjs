@@ -64,6 +64,7 @@ function* listSources(root) {
   const { status, stdout, stderr } = spawnSync(
     "git",
     [
+      "--no-optional-locks",
       "ls-files",
       "-z",
       "--",

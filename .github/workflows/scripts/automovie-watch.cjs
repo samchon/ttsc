@@ -197,7 +197,7 @@ function verifyInstallation() {
 }
 
 function gitObject(directory, revision) {
-  return cp.execFileSync("git", ["-C", directory, "rev-parse", revision], { encoding: "utf8" }).trim();
+  return cp.execFileSync("git", ["--no-optional-locks", "-C", directory, "rev-parse", revision], { encoding: "utf8" }).trim();
 }
 
 function readJson(file) {
