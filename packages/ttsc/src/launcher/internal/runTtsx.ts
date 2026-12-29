@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
 import { RuntimeEmitBundle } from "../../compiler/internal/build/RuntimeEmitBundle";
 import { packagedCompiledPath } from "../../compiler/internal/packagedCompiledPath";
 import { packagedLauncherPath } from "../../compiler/internal/packagedLauncherPath";
@@ -9,7 +8,6 @@ import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEn
 import { E2ETrace } from "../../internal/E2ETrace";
 import { RuntimeTrash } from "../../internal/RuntimeTrash";
 import { TtsxNodeOptions } from "../../internal/TtsxNodeOptions";
-import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { LauncherSignals } from "./LauncherSignals";
 import { LauncherSystem } from "./LauncherSystem";
 import { TtsxEntryOptions } from "./TtsxEntryOptions";
@@ -17,11 +15,9 @@ import { getCompilerVersionText } from "./getCompilerVersionText";
 import { parseTtsxCLI } from "./parseTtsxCLI";
 import { prepareExecution } from "./prepareExecution";
 import { resolveCacheDir } from "./resolveCacheDir";
-import { ProcessOwnedDirectory } from "./runtime/ProcessOwnedDirectory";
 import { RuntimeDependencyPrebuild } from "./runtime/RuntimeDependencyPrebuild";
 import { checkNodeRuntimeSupport } from "./runtime/checkNodeRuntimeSupport";
-import { systemRuntimeRunTree } from "./runtime/systemRuntimeRunTree";
-import { withRuntimeDirectoryLock } from "./runtime/withRuntimeDirectoryLock";
+import { removeRuntimeRunDirectory } from "./runtime/removeRuntimeRunDirectory";
 import { writeRuntimeManifest } from "./runtime/writeRuntimeManifest";
 
 /**
@@ -182,12 +178,11 @@ async function run(
     };
     dependencies.release = () => {
       if (fs.existsSync(run.processDir))
-        removeRuntimeOutput(
-          run.processDir,
-          run.cacheDir,
-          run.canChangeRuntimeRun,
-          run.systemProjectRoots,
-        );
+        removeRuntimeRunDirectory(run.processDir, run.cacheDir, {
+          canChange: run.canChangeRuntimeRun,
+          systemProjectRoots: run.systemProjectRoots,
+          observe: E2ETrace.runtimeCleanup(run.processDir, run.cacheDir),
+        });
     };
   };
   let prepared: ReturnType<typeof prepareExecution>;
@@ -451,11 +446,17 @@ async function runPreparedEntry(
         await Promise.all(drains.map((stop) => stop(RuntimeTrash.LIMIT)));
     } finally {
       for (const stop of drains) void stop();
-      removeRuntimeOutput(
+      removeRuntimeRunDirectory(
         execution.cleanupDir,
         execution.runtimeCacheDir,
-        execution.canChangeRuntimeRun,
-        execution.systemProjectRoots,
+        {
+          canChange: execution.canChangeRuntimeRun,
+          systemProjectRoots: execution.systemProjectRoots,
+          observe: E2ETrace.runtimeCleanup(
+            execution.cleanupDir,
+            execution.runtimeCacheDir,
+          ),
+        },
       );
     }
   };
@@ -603,65 +604,4 @@ async function runProgram(
  */
 function settleSignals(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
-}
-
-function removeRuntimeOutput(
-  directory: string,
-  runtimeCacheDir: string,
-  canChange?: (directory: string) => boolean,
-  systemProjectRoots?: readonly string[],
-): void {
-  const observe = E2ETrace.runtimeCleanup(directory, runtimeCacheDir);
-  let stage = "lock";
-  try {
-    if (canChange?.(directory) === false) return;
-    const remove = (sustain: () => void) => {
-      observe?.("lock-entered");
-      if (canChange?.(directory) === false) return;
-      stage = "relinquish";
-      ProcessOwnedDirectory.relinquish(directory);
-      stage = "ownership";
-      const ownership = ProcessOwnedDirectory.ownership(
-        directory,
-        observe === undefined
-          ? undefined
-          : (observation) =>
-              observe("owner-observation", undefined, undefined, observation),
-      );
-      observe?.("ownership", ownership);
-      if (ownership === "abandoned" || ownership === "unowned") {
-        const tree = systemRuntimeRunTree(directory, canChange);
-        if (tree === "protected") return;
-        stage = "remove";
-        // Builds its processes did not store move into the store first, for
-        // the next run that needs them.
-        RuntimeBuildCache.parkRequested(
-          directory,
-          path.join(
-            runtimeCacheDir,
-            SourceBuildCacheLayout.RUNTIME_BUILD_CACHE_DIRNAME,
-          ),
-          canChange,
-        );
-        // Retired by one rename, its files are deleted while a later run's
-        // program executes, instead of holding this exit (samchon/ttsc#1859).
-        if (
-          tree === "emitted-marker" ||
-          !RuntimeTrash.retire(directory, runtimeCacheDir, canChange)
-        ) {
-          sustain();
-          fs.rmSync(directory, { force: true, recursive: true });
-        }
-        observe?.("removed", ownership);
-      } else {
-        observe?.("retained", ownership);
-      }
-      stage = "lock-release";
-    };
-    withRuntimeDirectoryLock(runtimeCacheDir, remove, systemProjectRoots);
-    observe?.("completed");
-  } catch (error) {
-    observe?.(stage, undefined, error);
-    // Best effort: cleanup must not replace the child process exit status.
-  }
 }
