@@ -102,9 +102,10 @@ function refuseClockLoops() {
   const { status, stdout, stderr } = spawnSync(
     "git",
     [
+      "--no-optional-locks",
       "grep",
       "-lE",
-      String.raw`(?:Date|performance)\.now|\bnow *\(|hrtime|uptime|Date *\(|new Date`,
+      String.raw`(Date|performance)\.now|(^|[^[:alnum:]_])now *\(|hrtime|uptime|Date *\(|new Date`,
       "--",
       "*.ts",
       "*.tsx",
@@ -125,7 +126,7 @@ function refuseClockLoops() {
   }
   const loops = stdout
     .trim()
-    .split("\n")
+    .split(/\r?\n/)
     .filter(Boolean)
     .flatMap((file) =>
       findClockLoops(file, fs.readFileSync(path.join(tests, file), "utf8")),
