@@ -32,14 +32,14 @@ export function ttsxLock(
 /**
  * What the users of these locks agree on besides the lock.
  *
- * @evidence contracts/common.md#principled-implementation A producer and its waiters are different processes, so both read these values here.
- * @evidence contracts/common.md#clear-and-simple-design The values stand beside the lock they belong to.
- * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Constants run nothing.
- * @evidence contracts/common.md#meaningful-documentation Each value states its meaning.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation The values mean the same on every system.
- * @evidenceExclude contracts/performance.md#efficient-algorithms Constants run nothing.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Constants run nothing.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Constants hold nothing.
+ * @evidence contracts/common.md#principled-implementation A producer and its waiters are different processes, so all `ttsx` lock owners share these constants and the exact same boundary coordinate checks (`canChange`).
+ * @evidence contracts/common.md#clear-and-simple-design The constants and shared boundary helper stand beside the lock factory they belong to.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts `canChange` checks every lock mutation path explicitly instead of omitting the lock root or observer directory.
+ * @evidence contracts/common.md#meaningful-documentation Each constant and the boundary helper state their meaning and preconditions.
+ * @evidence contracts/portability.md#os-neutral-implementation Constants are platform-neutral and `canChange` joins lock coordinates with native `path.join`.
+ * @evidence contracts/performance.md#efficient-algorithms Constants run nothing and `canChange` runs at most 4 predicate checks with early exit.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Directory boundaries can move between attempts and must be rechecked live.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Constants and `canChange` retain nothing.
  */
 export namespace ttsxLock {
   /** How long a contender waits before it gives up. It never ends the holder. */
@@ -57,14 +57,6 @@ export namespace ttsxLock {
    *   pass.
    * @param includeObservers Set before `reclaim`, which writes below
    *   `current/observers` (#3514).
-   * @evidence contracts/common.md#principled-implementation Every `ttsx` lock owner checks the exact same root, `current`, `retired`, and optional `current/observers` coordinates through one boundary predicate.
-   * @evidence contracts/common.md#clear-and-simple-design One shared helper replaces three divergent local boundary checks across runtime admission, dependency admission and runtime directory locking.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every lock mutation path is checked explicitly rather than omitting the lock root or observer directory.
-   * @evidence contracts/common.md#meaningful-documentation Parameters specify the lock root, boundary predicate and observer check flag.
-   * @evidence contracts/portability.md#os-neutral-implementation Joins lock coordinates with native `path.join`.
-   * @evidence contracts/performance.md#efficient-algorithms Fixed 3 or 4 predicate invocations per check with early exit on refusal.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Directory boundaries can move between attempts and must be rechecked live.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   export function canChange(
     lockDir: string,

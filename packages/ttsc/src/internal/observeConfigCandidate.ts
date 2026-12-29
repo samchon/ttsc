@@ -73,6 +73,18 @@ export function observeConfigCandidate(
   }
 }
 
+/**
+ * Result union emitted by {@link observeConfigCandidate}.
+ *
+ * @evidence contracts/common.md#principled-implementation Discriminates absent, unreadable, directory and regular-file observations so callers never conflate missing files with read failures or directories.
+ * @evidence contracts/common.md#clear-and-simple-design Co-located namespace keeps the discriminated union adjacent to its sole producer.
+ * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Type namespace carries no implementation.
+ * @evidence contracts/common.md#meaningful-documentation Documents the candidate observation union.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation Type namespace carries no OS logic.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms Type namespace runs no algorithm.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Type namespace caches nothing.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Caller owns returned observation objects.
+ */
 export namespace observeConfigCandidate {
   /** Discriminated observation of one config candidate path. */
   export type Result =

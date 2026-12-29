@@ -103,10 +103,36 @@ export function observeLexicalPackagePath(
  */
 export interface ObserveLexicalPackageTransport {
   readonly supportsRequestHooks: boolean;
+  /**
+   * Launch a lexical resolver worker handle with startup `options` and invoke
+   * `onEnd` when the handle errors or exits.
+   *
+   * @evidence contracts/common.md#principled-implementation Encapsulates worker construction and terminal lifecycle notification behind one callback boundary.
+   * @evidence contracts/common.md#clear-and-simple-design Separates worker creation from condition-key matching and port exchange.
+   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Signature only; concrete transports own implementation.
+   * @evidence contracts/common.md#meaningful-documentation Describes startup options and exit callback contract.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only; default transport uses Node worker_threads.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Caller manages reuse of the returned handle.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Caller terminates and drops retired handles.
+   */
   readonly start: (
     options: readonly string[],
     onEnd: () => void,
   ) => LexicalWorkerHandle;
+  /**
+   * Synchronously wait on `state[index]` until it differs from `value` or
+   * `timeout` milliseconds elapse.
+   *
+   * @evidence contracts/common.md#principled-implementation Mirrors `Atomics.wait` return states so callers distinguish completion from timeout.
+   * @evidence contracts/common.md#clear-and-simple-design Injectable wait boundary lets tests avoid real-time sleeps while production uses `HeldTerminationSignals.wait`.
+   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Signature only.
+   * @evidence contracts/common.md#meaningful-documentation States shared-memory wait semantics and timeout contract.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Synchronization is per-request.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
   readonly wait: (
     state: Int32Array,
     index: number,

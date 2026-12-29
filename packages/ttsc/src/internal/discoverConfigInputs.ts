@@ -89,6 +89,18 @@ export function discoverConfigInputs(props: {
   return { hashes, inputs, matches, realpaths, unreadable };
 }
 
+/**
+ * Result types emitted by {@link discoverConfigInputs}.
+ *
+ * @evidence contracts/common.md#principled-implementation Separates matched config files, complete candidate hash/realpath maps and unreadable errors into explicit typed structures.
+ * @evidence contracts/common.md#clear-and-simple-design Co-located namespace keeps result types adjacent to the single discovery owner.
+ * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Type namespace carries no implementation.
+ * @evidence contracts/common.md#meaningful-documentation Describes matched entries and complete discovery outputs.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation Type namespace carries no OS logic.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms Type namespace runs no algorithm.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Type namespace caches nothing.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Caller owns returned records.
+ */
 export namespace discoverConfigInputs {
   /** One matched file (or explicit directory) returned by discovery. */
   export interface Match {

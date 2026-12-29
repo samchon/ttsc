@@ -39,22 +39,68 @@ export { traceNativeIncarnation } from "./traceNativeIncarnation";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Retains one active writer state per selected root (replaced on root change), closes every append descriptor in finally, and caps events at 64 MiB and writer output at 256 MiB by default.
  */
 export namespace SharedE2ETrace {
-  /** Byte limits for one event and for one writer's cumulative output. */
+  /**
+   * Byte limits for one event and for one writer's cumulative output.
+   *
+   * @evidence contracts/common.md#principled-implementation Explicit per-event and per-writer byte ceilings enforce bounded trace emission.
+   * @evidence contracts/common.md#clear-and-simple-design Two readonly numeric fields configure `SharedE2ETrace.open`.
+   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Interface carries no executable code.
+   * @evidence contracts/common.md#meaningful-documentation Fields name event and writer byte budgets.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Interface carries no OS logic.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Interface runs no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Interface caches nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Caller owns limit objects.
+   */
   export interface Limits {
     readonly event: number;
     readonly writer: number;
   }
 
-  /** One opened invocation correlation writing events under its root. */
+  /**
+   * One opened invocation correlation writing events under its root.
+   *
+   * @evidence contracts/common.md#principled-implementation Appends one schema-1 event correlated with the opened invocation ordinal.
+   * @evidence contracts/common.md#clear-and-simple-design Single callback type hides writer state and serialization details from callers.
+   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Type alias carries no implementation.
+   * @evidence contracts/common.md#meaningful-documentation Names event and optional fields parameters.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Type alias carries no OS logic.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Type alias runs no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Type alias caches nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Callers drop the callback when the invocation ends.
+   */
   export type RecordEvent = (
     event: string,
     fields?: Record<string, unknown>,
   ) => void;
 
-  /** Injectable spawn primitives and root selector for unit tests and hosts. */
+  /**
+   * Injectable spawn primitives and root selector for unit tests and hosts.
+   *
+   * @evidence contracts/common.md#principled-implementation Supplies spawn primitives, active root lookup, byte limits and optional incarnation sampler without patching globals.
+   * @evidence contracts/common.md#clear-and-simple-design Plain record separates process primitives from trace correlation logic.
+   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Interface carries no implementation.
+   * @evidence contracts/common.md#meaningful-documentation Describes each injectable edge dependency.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Interface carries no OS logic.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Interface runs no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Interface caches nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Caller owns edge references.
+   */
   export interface SpawnEdge {
     readonly spawn: typeof nativeSpawn;
     readonly spawnSync: typeof nativeSpawnSync;
+    /**
+     * Read the active trace root directory for the current launch, or
+     * `undefined` when tracing is disabled.
+     *
+     * @evidence contracts/common.md#principled-implementation Queried per spawn so root switches take effect immediately without stale singletons.
+     * @evidence contracts/common.md#clear-and-simple-design Zero-argument getter decouples trace root selection from `process.env`.
+     * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Signature only.
+     * @evidence contracts/common.md#meaningful-documentation States return contract for disabled and enabled tracing.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Must reflect current environment/root.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+     */
     readonly root: () => string | undefined;
     readonly limits?: Limits;
     readonly sampleIncarnation?: typeof traceNativeIncarnation;

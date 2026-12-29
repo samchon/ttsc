@@ -14,6 +14,14 @@ func (failingWriter) Write([]byte) (int, error) {
 	return 0, errors.New("write failed")
 }
 
+// TestWriteOptions verifies compiler option JSON generation, list element
+// metadata, Unicode ASCII fold emission, whitespace enumeration and writer
+// error propagation.
+//
+// @evidence contracts/testing.md#behavioral-verification Invokes writeOptions directly against an in-memory bytes.Buffer and a failing io.Writer and parses the emitted JSON payload.
+// @evidence contracts/testing.md#independent-expectations Independently asserts known TypeScript options (`strict`, `rootDirs`), Kelvin sign Unicode fold (`\u212a` -> `k`), ASCII/NBSP whitespace entries and error propagation.
+// @evidence contracts/testing.md#distinguishing-cases Distinguishes boolean options from list file-path options with element kinds, and successful encoding from writer failure.
+// @evidence contracts/testing.md#execution-ownership Pure in-process Go unit using in-memory writers; touches no filesystem or external process.
 func TestWriteOptions(t *testing.T) {
 	var buf bytes.Buffer
 	if err := writeOptions(&buf); err != nil {
