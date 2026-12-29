@@ -43,9 +43,6 @@ func (formatOrphanSemi) Visits() []shimast.Kind {
 }
 
 func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   opts, _ := formatOrphanSemiOptionsCache.getForContext(ctx)
   // Only the semi:false guard idiom is in scope.
   if opts.Semi == nil || *opts.Semi {

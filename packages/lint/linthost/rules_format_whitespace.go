@@ -45,10 +45,7 @@ func (formatWhitespace) Visits() []shimast.Kind {
 }
 
 func (formatWhitespace) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil {
-    return
-  }
-  if node != nil && node.Kind != shimast.KindSourceFile {
+  if node.Kind != shimast.KindSourceFile {
     normalizeSyntaxGaps(ctx, node)
     return
   }

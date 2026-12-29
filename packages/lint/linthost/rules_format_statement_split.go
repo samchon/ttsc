@@ -47,9 +47,6 @@ func (formatStatementSplit) Visits() []shimast.Kind {
 }
 
 func (formatStatementSplit) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil {
-    return
-  }
   layout := loadFormatLayout(ctx)
   var edits []TextEdit
   eachStatementSplit(ctx, func(list statementList, _, pos, end int) {

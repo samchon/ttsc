@@ -74,9 +74,6 @@ func (formatPrintWidth) Visits() []shimast.Kind {
 }
 
 func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   // Skip nested-print fires: if the visiting node has an ancestor
   // that also belongs to the rule's set, the outer reflow already
   // includes us. Acting at every level would emit overlapping edits
@@ -412,9 +409,6 @@ func ternaryArmIndentBonus(file *shimast.SourceFile, pos int) int {
 // nested fires when an enclosing reflow target already covers the
 // child.
 func hasReflowAncestor(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   for parent := node.Parent; parent != nil; parent = parent.Parent {
     if isReflowKind(parent.Kind) {
       return true
@@ -429,9 +423,6 @@ func hasReflowAncestor(node *shimast.Node) bool {
 // left-hand list, but an enclosing binary expression remains uncontrolled. So may
 // the value of an assignment whose layout is known.
 func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   skipOwningAssignment := isDestructuringAssignmentTarget(node)
   child := node
   for parent := node.Parent; parent != nil; parent = parent.Parent {
@@ -523,9 +514,6 @@ func hasUnbracedControlFlowAncestor(node *shimast.Node) bool {
 // of a nested call or literal would split a one-line `${…}` and never
 // match Prettier's output.
 func hasTemplateSubstitutionAncestor(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   for parent := node.Parent; parent != nil; parent = parent.Parent {
     if parent.Kind == shimast.KindTemplateExpression {
       return true
@@ -543,9 +531,6 @@ func hasTemplateSubstitutionAncestor(node *shimast.Node) bool {
 // wraps both the attribute `{…}` and the child `{…}`, so a single ancestor
 // walk covers both placements.
 func hasJsxExpressionAncestor(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   for parent := node.Parent; parent != nil; parent = parent.Parent {
     if parent.Kind == shimast.KindJsxExpression {
       return true
@@ -593,9 +578,6 @@ func isReflowKind(k shimast.Kind) bool {
 // minted and has no carrier slot for trivia. Abstaining keeps the comment
 // and the bytes.
 func hasNonChildComments(node *shimast.Node, file *shimast.SourceFile, start, end int) bool {
-  if node == nil {
-    return false
-  }
   gaps := commentGaps{file: file, cursor: start}
   return node.ForEachChild(gaps.commentBefore) || gapHasComment(file.Text(), gaps.cursor, end)
 }

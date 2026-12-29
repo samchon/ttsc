@@ -38,9 +38,6 @@ func (unicornNumberLiteralCase) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNumericLiteral, shimast.KindBigIntLiteral}
 }
 func (unicornNumberLiteralCase) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   source := ctx.File.Text()
   start := shimscanner.SkipTrivia(source, node.Pos())
   end := node.End()

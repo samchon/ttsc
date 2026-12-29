@@ -53,9 +53,6 @@ var jsdocTagSynonyms = map[string]string{
 }
 
 func (formatJSDoc) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil {
-    return
-  }
   opts, _ := formatJSDocOptionsCache.getForContext(ctx)
   synonyms := jsdocTagSynonyms
   if len(opts.TagSynonyms) > 0 {

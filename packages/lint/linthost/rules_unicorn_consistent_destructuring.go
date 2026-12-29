@@ -104,9 +104,6 @@ type unicornConsistentDestructuringState struct {
 }
 
 func (unicornConsistentDestructuring) Check(ctx *Context, root *shimast.Node) {
-  if ctx == nil || ctx.File == nil || root == nil {
-    return
-  }
   state := newUnicornConsistentDestructuringState(ctx)
   for _, member := range state.members {
     state.checkMember(member)
