@@ -332,6 +332,41 @@ export async function test_ttscgraph_atomic_exchange_freshness_and_deterministic
         `expected 1 atExit listener for 40 temp dirs, got ${atExitCount}`,
       );
       for (const task of exitTasks) task();
+
+      // Atomic staging rollback: if renameSync fails (target is an existing
+      // directory), staging .tmp file must be cleaned up and error rethrown.
+      const blockedTemp = path.join(root, "temp-f04-blocked");
+      fs.mkdirSync(blockedTemp, { recursive: true });
+      const blockedHost = {
+        ...host,
+        temporary: () => blockedTemp,
+        atExit: () => undefined,
+      };
+      const firstPub = ArtifactPublication.publish(
+        { cwd: project, tsconfig: "tsconfig.json" },
+        blockedHost as unknown as Parameters<
+          typeof ArtifactPublication.publish
+        >[1],
+      );
+      assert.ok(firstPub.file);
+      fs.rmSync(firstPub.file, { force: true });
+      fs.mkdirSync(firstPub.file);
+      assert.throws(() =>
+        ArtifactPublication.publish(
+          { cwd: project, tsconfig: "tsconfig.json" },
+          blockedHost as unknown as Parameters<
+            typeof ArtifactPublication.publish
+          >[1],
+        ),
+      );
+      const leftovers = fs
+        .readdirSync(path.dirname(firstPub.file))
+        .filter((entry) => entry.endsWith(".tmp"));
+      assert.deepEqual(
+        leftovers,
+        [],
+        "failed staging temp file must be removed",
+      );
     }
 
     // 4. F-12: Deterministic tie-breaking in runLookup and stable ordering in runOverview.
@@ -480,7 +515,31 @@ export async function test_ttscgraph_atomic_exchange_freshness_and_deterministic
       releaseRetired();
       await assert.rejects(second, /native session is closed/);
       await closing;
-      assert.ok(peerEvents);
+      // Redundant failure on an already-retired child is a safe no-op (line 441).
+      peerEvents.failed(new Error("duplicate late failure"));
+
+      // (b) Closing while beforeRequest is pending hits advance() closed guard (line 200).
+      let releaseBefore!: () => void;
+      const beforePending = new Promise<void>((resolve) => {
+        releaseBefore = resolve;
+      });
+      const stateBefore = new TtscGraphSessionState({
+        beforeRequest: () => beforePending,
+        afterChange: async () => false,
+        artifacts: () => "",
+        decode: TtscGraphProtocol.decode,
+        close: () => undefined,
+        open: () => {
+          throw new Error("must not open after close");
+        },
+      });
+      const pendingGraph = stateBefore.graph();
+      void pendingGraph.catch(() => undefined);
+      await settle(2);
+      const closingBefore = stateBefore.close();
+      releaseBefore();
+      await assert.rejects(pendingGraph, /native session is closed/);
+      await closingBefore;
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

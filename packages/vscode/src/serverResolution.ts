@@ -1151,11 +1151,10 @@ function compareProjectConfigNames(left: string, right: string): number {
     if (name === "jsconfig.json") return 2;
     return 3;
   };
-  return priority(left) - priority(right) || compareCodeUnits(left, right);
-}
-
-function compareCodeUnits(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+  return (
+    priority(left) - priority(right) ||
+    (left < right ? -1 : left > right ? 1 : 0)
+  );
 }
 
 function isJavaScriptLauncher(launcher: string): boolean {
