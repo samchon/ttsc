@@ -317,9 +317,7 @@
     "tests": [
       "packages/lint/linthost/unicorn_explicit_length_check_agrees_with_upstream_test.go"
     ],
-    "failures": [
-      "unicorn/explicit-length-check: finding 0 range: want [2,"
-    ]
+    "failures": ["unicorn/explicit-length-check: finding 0 range: want [2,"]
   },
   {
     "issue": 3777,
@@ -335,9 +333,7 @@
     "tests": [
       "packages/lint/linthost/unicorn_prefer_string_replace_all_agrees_with_upstream_test.go"
     ],
-    "failures": [
-      "a.replace(/a/gi, b); gives [], want the message"
-    ]
+    "failures": ["a.replace(/a/gi, b); gives [], want the message"]
   },
   {
     "issue": 3779,
@@ -455,7 +451,9 @@
     "tests": [
       "tests/test-playground/src/features/test_compiler_client_fences_connection_generations.ts"
     ],
-    "revert": ["packages/playground/src/react/createCompilerClient.ts"],
+    "moved": {
+      "packages/playground/src/react/internal/createCompilerClientSession.ts": "import { WorkerConnector } from \"tgrid\";\nimport { createCompilerClient } from \"../createCompilerClient\";\nexport type ICompilerConnector = any;\nlet activeFactory: (() => any) | undefined;\nconst bound = new WeakMap<object, any>();\nconst fakeOf = (self: object) => {\n  let fake = bound.get(self);\n  if (!fake) {\n    fake = activeFactory!();\n    bound.set(self, fake);\n  }\n  return fake;\n};\nconst prototype = WorkerConnector.prototype as any;\nprototype.connect = function (url: string, options?: { timeout?: number }) {\n  return fakeOf(this).connect(url, options);\n};\nprototype.getDriver = function () {\n  return fakeOf(this).getDriver();\n};\nprototype.close = function () {\n  return fakeOf(this).close();\n};\nexport function createCompilerClientSession(\n  createConnector: () => any,\n  workerUrl: string,\n) {\n  activeFactory = createConnector;\n  return createCompilerClient({ workerUrl });\n}"
+    },
     "failures": ["a Worker that never answers must fail its connection"]
   },
   {
