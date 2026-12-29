@@ -2,7 +2,7 @@ import fs from "node:fs";
 
 interface ConfigEvaluatorProcessResult {
   error?: Error;
-  signal: NodeJS.Signals | null;
+  signal: string | null;
   status: number | null;
 }
 

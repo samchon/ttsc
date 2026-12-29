@@ -199,7 +199,7 @@ export function readConfigPluginCache(
   cacheKey: string,
   configPath: string,
   resolutionRoot: string,
-  env: NodeJS.ProcessEnv,
+  env: Readonly<Record<string, string | undefined>>,
 ): ConfigPluginEvaluation | undefined {
   const dir = configCacheDir(configPath, resolutionRoot);
   if (dir === undefined) return undefined;
@@ -260,7 +260,7 @@ export function writeNativeConfigCache(
     environment: ConfigEnvironment;
     value: Record<string, unknown>;
   },
-  env: NodeJS.ProcessEnv,
+  env: Readonly<Record<string, string | undefined>>,
 ): void {
   // A typed base may have been read only by the isolated evaluator. Observe
   // it now so validation and the native key refer to the same bytes.
@@ -300,7 +300,7 @@ export function writeConfigCache(
   evaluation: { environment: ConfigEnvironment; [member: string]: unknown },
   configPath: string,
   resolutionRoot: string,
-  env: NodeJS.ProcessEnv,
+  env: Readonly<Record<string, string | undefined>>,
 ): void {
   try {
     const dir = configCacheDir(configPath, resolutionRoot);

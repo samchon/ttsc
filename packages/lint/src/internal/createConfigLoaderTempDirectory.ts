@@ -41,7 +41,7 @@ export function createConfigLoaderTempDirectory(
   systemTemp: string = os.tmpdir(),
   recordRoot: string | undefined = process.env.TTSC_PLUGIN_RECORD_ROOT,
   projectRoot?: string,
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
   volume: createConfigLoaderTempDirectory.IVolume = NATIVE,
 ): string {
   const create = (parent: string): string =>

@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import { type SpawnSyncOptions, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import nodeModule, { createRequire } from "node:module";
@@ -9,37 +8,65 @@ import { nearestPackageType } from "ttsc/tsconfig";
 import { beginLintTrace } from "./lintTrace";
 
 /**
+ * Pure-TypeScript spawn option subset forwarded to `LintConfigHost.run` so
+ * emitted `@ttsc/lint` declaration files never require `@types/node`.
+ *
+ * @evidence contracts/common.md#principled-implementation Declares only the spawnSync fields used by isolated lint config evaluation without referencing NodeJS or node:child_process types in public .d.ts files.
+ * @evidence contracts/common.md#clear-and-simple-design Small structural record assignable to Node's SpawnSyncOptions inside the default host.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Avoids leaking ambient NodeJS namespaces into consumer projects that omit @types/node.
+ * @evidence contracts/common.md#meaningful-documentation Prose explains why a pure-TS option subset replaces SpawnSyncOptions in exported declarations.
+ */
+export type LintConfigSpawnOptions = {
+  cwd?: string;
+  encoding?: "utf8";
+  env?: Readonly<Record<string, string | undefined>>;
+  maxBuffer?: number;
+  stdio?: unknown;
+  timeout?: number;
+  windowsHide?: boolean;
+};
+
+/**
  * What an evaluation takes from the process that asks for it.
  *
  * @evidence contracts/common.md#principled-implementation Injects process env, executable path, platform, registerHooks capability, call-scoped probe memo and spawnSync edge so isolated config evaluation is testable without spawning OS processes.
  * @evidence contracts/common.md#clear-and-simple-design Single host interface shared by default runtime execution and unit test doubles.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Avoids monkey-patching child_process or process globals.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Avoids monkey-patching child_process or process globals and avoids leaking NodeJS types into consumer .d.ts files.
  * @evidence contracts/common.md#meaningful-documentation Field docs state in-process registerHooks fast path and call-scoped probe memoization.
  */
 export type LintConfigHost = {
-  env: NodeJS.ProcessEnv;
+  env: Readonly<Record<string, string | undefined>>;
   execPath: string;
   /**
    * True when `execPath` is this Node process and already exposes
    * `module.registerHooks`.
    */
   inProcessRegisterHooks?: boolean;
-  platform: NodeJS.Platform;
+  platform: string;
   /**
    * Call-scoped probe memo shared across typed `extends` bases of one
    * descriptor load.
    */
   probeCache?: Map<string, string | null>;
+  /**
+   * Executes one isolated subprocess step (compiler listing, Node capability
+   * probe, or ttsx config evaluation) and returns its process result.
+   *
+   * @evidence contracts/common.md#principled-implementation Abstracts synchronous subprocess execution so production uses spawnSync while unit tests inject deterministic responses.
+   * @evidence contracts/common.md#clear-and-simple-design Single callback edge carrying command, args, options and settled pid/status/signal/stdout.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Keeps child_process types private so emitted declarations compile without @types/node.
+   * @evidence contracts/common.md#meaningful-documentation Prose names the subprocess steps executed through this edge.
+   */
   run: (
     command: string,
     args: readonly string[],
-    options: SpawnSyncOptions,
+    options: LintConfigSpawnOptions,
   ) => {
     error?: Error;
     pid: number;
-    signal: NodeJS.Signals | null;
+    signal: string | null;
     status: number | null;
-    stdout: string | Buffer | null;
+    stdout: string | Uint8Array | null;
   };
 };
 
@@ -61,7 +88,8 @@ export function defaultLintConfigHost(): LintConfigHost {
         "function",
     platform: process.platform,
     probeCache: new Map<string, string | null>(),
-    run: (command, args, options) => spawnSync(command, args, options),
+    run: (command, args, options) =>
+      spawnSync(command, args, options as SpawnSyncOptions),
   };
 }
 
@@ -79,7 +107,7 @@ export function listProjectSources(
   tsgoBinary: string | undefined,
   project: {
     cwd: string;
-    env: NodeJS.ProcessEnv;
+    env: Readonly<Record<string, string | undefined>>;
     loaderPath: string;
     tsconfigPath: string;
   },
@@ -169,9 +197,9 @@ export function linkNearestNodeModules(
  */
 export function nodeConfigLoaderEnv(
   nodeModules: string | undefined,
-  inherited: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...inherited };
+  inherited: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...inherited };
   // This child reports the config's actual dependency graph through its own
   // result envelope. An inherited descriptor channel would also record this
   // evaluator's disposable bootstrap and its ambient package-scope probes.
@@ -214,7 +242,7 @@ export function configToolAnchors(
  */
 export function resolveConfigTsgo(
   anchors: readonly string[],
-  env: NodeJS.ProcessEnv,
+  env: Readonly<Record<string, string | undefined>>,
 ): string | undefined {
   const explicit = env.TTSC_TSGO_BINARY?.trim();
   if (explicit) return explicit;
@@ -243,7 +271,7 @@ function tsgoBinaryFrom(anchor: string): string | undefined {
  */
 export function resolveTtsxLauncher(
   anchors: readonly string[],
-  env: NodeJS.ProcessEnv,
+  env: Readonly<Record<string, string | undefined>>,
 ): string {
   const explicit = env.TTSC_TTSX_BINARY?.trim();
   if (explicit) return explicit;
@@ -286,7 +314,7 @@ export function runTraced(
   owner: string,
   command: string,
   args: readonly string[],
-  options: SpawnSyncOptions,
+  options: LintConfigSpawnOptions,
 ): ReturnType<LintConfigHost["run"]> {
   const observation = beginLintTrace();
   if (observation === undefined) return host.run(command, args, options);
@@ -337,7 +365,7 @@ export function runTraced(
  */
 export function ttsxThroughNodeIfNeeded(
   binary: string,
-  env: NodeJS.ProcessEnv,
+  env: Readonly<Record<string, string | undefined>>,
   cwd: string,
   host: LintConfigHost,
 ): {
