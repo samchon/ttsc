@@ -67,7 +67,8 @@ export function createSandboxRequire(
 ): (specifier: string) => unknown {
   type ModuleObj = { exports: unknown };
   const cache = new Map<string, ModuleObj>();
-  const manifests = new Map<string, IPackJson>();
+  const manifests = new Map<string, IPackJson | null>();
+  const resolvedSpecifiers = new Map<string, string | null>();
 
   const has = (key: string): boolean =>
     Object.prototype.hasOwnProperty.call(pack, key);
@@ -80,7 +81,10 @@ export function createSandboxRequire(
   const readPackageJson = (mount: string): IPackJson | null => {
     if (manifests.has(mount)) return manifests.get(mount)!;
     const key = `${mount}/package.json`;
-    if (!has(key)) return null;
+    if (!has(key)) {
+      manifests.set(mount, null);
+      return null;
+    }
     try {
       const parsed = parseNodeJson(pack[key]!);
       if (
@@ -179,24 +183,37 @@ export function createSandboxRequire(
   };
 
   // Resolve a specifier (with optional `fromKey` for relative imports) to a
-  // pack key, or null if unknown.
+  // pack key, or null if unknown. Because `pack` is immutable for the
+  // resolver's lifetime, results are cached per `(scope, specifier)` so
+  // repeated requires do not re-scan exports maps or construct URLs.
   const resolveSpecifier = (
     specifier: string,
     fromKey: string | null,
   ): string | null => {
+    const scope = fromKey === null ? "\0root" : dirname(fromKey);
+    const cacheKey = `${scope}\0${specifier}`;
+    if (resolvedSpecifiers.has(cacheKey)) {
+      return resolvedSpecifiers.get(cacheKey)!;
+    }
+    let resolved: string | null;
     if (/^\.\.?(?:\/|$)/.test(specifier)) {
-      if (!fromKey) return null;
-      return resolveLegacyPath(dirname(fromKey), specifier);
+      resolved =
+        fromKey === null
+          ? null
+          : resolveLegacyPath(dirname(fromKey), specifier);
+    } else {
+      // Bare specifier. Split into package name + subpath.
+      const { pkg, subpath } = splitBareSpecifier(specifier);
+      const selfMount = selfReferenceMount(fromKey, pkg);
+      resolved =
+        selfMount !== null
+          ? resolvePackageEntry(selfMount, subpath)
+          : // A declared exports map is the public boundary. Only packages without
+            // one retain the historical packed-file fallback.
+            resolvePackageEntry(pkg, subpath);
     }
-    // Bare specifier. Split into package name + subpath.
-    const { pkg, subpath } = splitBareSpecifier(specifier);
-    const selfMount = selfReferenceMount(fromKey, pkg);
-    if (selfMount !== null) {
-      return resolvePackageEntry(selfMount, subpath);
-    }
-    // A declared exports map is the public boundary. Only packages without one
-    // retain the historical packed-file fallback.
-    return resolvePackageEntry(pkg, subpath);
+    resolvedSpecifiers.set(cacheKey, resolved);
+    return resolved;
   };
 
   const evaluate = (key: string): ModuleObj => {
