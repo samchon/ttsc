@@ -302,7 +302,12 @@ function matchParts(
   if (!hasGlobstar) {
     if (pattern.length !== candidate.length) return false;
     for (let index = 0; index < pattern.length; index++) {
-      if (!matchSegment(pattern[index]!, candidate[index]!)) return false;
+      const segment = pattern[index]!;
+      if (
+        segment.kind !== "globstar" &&
+        !matchSegment(segment, candidate[index]!)
+      )
+        return false;
     }
     return true;
   }
@@ -315,16 +320,19 @@ function matchParts(
     let matched: boolean;
     if (patternIndex === pattern.length) {
       matched = candidateIndex === candidate.length;
-    } else if (pattern[patternIndex]!.kind === "globstar") {
-      matched =
-        visit(patternIndex + 1, candidateIndex) ||
-        (candidateIndex !== candidate.length &&
-          visit(patternIndex, candidateIndex + 1));
     } else {
-      matched =
-        candidateIndex !== candidate.length &&
-        matchSegment(pattern[patternIndex]!, candidate[candidateIndex]!) &&
-        visit(patternIndex + 1, candidateIndex + 1);
+      const segment = pattern[patternIndex]!;
+      if (segment.kind === "globstar") {
+        matched =
+          visit(patternIndex + 1, candidateIndex) ||
+          (candidateIndex !== candidate.length &&
+            visit(patternIndex, candidateIndex + 1));
+      } else {
+        matched =
+          candidateIndex !== candidate.length &&
+          matchSegment(segment, candidate[candidateIndex]!) &&
+          visit(patternIndex + 1, candidateIndex + 1);
+      }
     }
     memo.set(key, matched);
     return matched;
@@ -341,11 +349,10 @@ function compileSegment(pattern: string): ProjectInputGlob.CompiledGlobSegment {
 }
 
 function matchSegment(
-  segment: ProjectInputGlob.CompiledGlobSegment,
+  segment: Exclude<ProjectInputGlob.CompiledGlobSegment, { kind: "globstar" }>,
   candidate: string,
 ): boolean {
-  if (segment.kind === "literal") return segment.value === candidate;
-  if (segment.kind === "pattern")
-    return matchesGlobSegment(segment.pattern, candidate);
-  return true;
+  return segment.kind === "literal"
+    ? segment.value === candidate
+    : matchesGlobSegment(segment.pattern, candidate);
 }
