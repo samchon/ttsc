@@ -712,12 +712,16 @@ type pluginHostInputScopes struct {
 // recording the process environment on the first read. A nil ledger records
 // nothing.
 func (inputs *pluginHostInputScopes) readEnvironment(name string) (string, bool) {
+  return inputs.readEnvironmentWithCase(name, runtime.GOOS == "windows")
+}
+
+func (inputs *pluginHostInputScopes) readEnvironmentWithCase(name string, caseInsensitive bool) (string, bool) {
   if inputs == nil {
     return os.LookupEnv(name)
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  if runtime.GOOS == "windows" {
+  if caseInsensitive {
     identity := strings.ToUpper(name)
     for recordedName := range inputs.environment {
       if strings.ToUpper(recordedName) == identity {
