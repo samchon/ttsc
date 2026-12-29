@@ -382,6 +382,14 @@ export function resolveProjectView(props: {
   projectDiscoveryFilesystem?: TtscProjectDiscoveryFilesystem;
   projectRoot?: string;
 
+  /**
+   * Whether to capture per-file watch-input baselines for discovery candidates
+   * and consulted configs. Worker deliveries keep the default (`true`); static
+   * fingerprint passes set `false` because they observe candidate identities
+   * themselves.
+   */
+  captureDiscoveryEvidence?: boolean;
+
   /** Reads one searched config; omission reads it from the disk. */
   readConfig?: typeof readProjectSelectionEntry;
 
@@ -418,22 +426,31 @@ export function resolveProjectView(props: {
         })
       : { consulted: [], tsconfig: nearest };
   const tsconfig = selection.tsconfig;
-  const discoveryInputs =
-    discovery === undefined
+  const captureEvidence = props.captureDiscoveryEvidence !== false;
+  const discoveryInputs: TtscWatchInput[] = captureEvidence
+    ? discovery === undefined
       ? [captureProjectDiscoveryInput(tsconfig)]
       : discovery.candidates.map((candidate) =>
           captureProjectDiscoveryInput(candidate.file, candidate.fileExists),
-        );
+        )
+    : discovery === undefined
+      ? [{ file: tsconfig }]
+      : discovery.candidates.map((candidate) => ({ file: candidate.file }));
   if (!discoveryInputs.some((input) => samePath(input.file, tsconfig))) {
-    discoveryInputs.push(captureProjectDiscoveryInput(tsconfig));
+    discoveryInputs.push(
+      captureEvidence
+        ? captureProjectDiscoveryInput(tsconfig)
+        : { file: tsconfig },
+    );
   }
   const discoveryIndexes = new Map(
     discoveryInputs.map((input, index) => [snapshotPathKey(input.file), index]),
   );
   for (const config of selection.consulted) {
-    const baseline = captureWatchInputBaseline(config);
-    const input: TtscWatchInput =
-      baseline === undefined
+    const input: TtscWatchInput = (() => {
+      if (!captureEvidence) return { file: config };
+      const baseline = captureWatchInputBaseline(config);
+      return baseline === undefined
         ? { file: config }
         : {
             evidence: {
@@ -446,6 +463,7 @@ export function resolveProjectView(props: {
             },
             file: config,
           };
+    })();
     const key = snapshotPathKey(config);
     const index = discoveryIndexes.get(key);
     if (index === undefined) {
@@ -453,14 +471,14 @@ export function resolveProjectView(props: {
       discoveryInputs.push(input);
     } else discoveryInputs[index] = input;
   }
+  const configs = props.configs ?? new TsconfigReadTransaction();
   return createProjectView({
     base,
     compilerOptions: props.compilerOptions,
     discoveryInputs,
     explicitProject,
     policy:
-      policies.get(tsconfig) ??
-      readProjectMembershipPolicy(tsconfig, props.configs),
+      policies.get(tsconfig) ?? readProjectMembershipPolicy(tsconfig, configs),
     tsconfig,
   });
 }
@@ -566,7 +584,11 @@ function fingerprintProjectViews(props: {
   const readText =
     props.readConfigText ?? ((file: string) => fs.readFileSync(file, "utf8"));
   const configs = new TsconfigReadTransaction(undefined, readText);
-  const primary = resolveProjectView({ ...props, configs });
+  const primary = resolveProjectView({
+    ...props,
+    captureDiscoveryEvidence: false,
+    configs,
+  });
   if (primary.explicitProject !== undefined) {
     return {
       discoveryInputs: [primary.tsconfig],

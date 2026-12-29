@@ -161,6 +161,11 @@ export function withTtsc<T extends MetroConfigLike>(
     openSession: openTtscTransformSession,
   },
 ): T {
+  const projectRoot =
+    typeof config.projectRoot === "string" && config.projectRoot.length !== 0
+      ? config.projectRoot
+      : process.cwd();
+  const requireFromProject = projectRequire(projectRoot);
   // Prepare the delivered-project snapshot backing the transformer's cache-key
   // fingerprint (see `core/fingerprint.ts`). This runs in the single Metro
   // config process before its workers exist. The snapshot owner serializes
@@ -168,22 +173,22 @@ export function withTtsc<T extends MetroConfigLike>(
   const snapshotRunId = prepareSnapshot(
     typeof config.projectRoot === "string" ? config.projectRoot : undefined,
   );
-  const chosenTransformer = chosenTransformerPath(config, options);
+  const chosenTransformer = chosenTransformerPath(
+    config,
+    options,
+    requireFromProject,
+  );
   host.environment[ENV_KEY] = serializeOptions(
-    selectUpstreamTransformer(config, options, chosenTransformer),
+    selectUpstreamTransformer(options, chosenTransformer, requireFromProject),
     snapshotRunId,
   );
   // The workers Metro forks next inherit the session, so the pool compiles
   // each generation once between them (samchon/ttsc#1390).
   host.openSession();
-  const projectRoot =
-    typeof config.projectRoot === "string" && config.projectRoot.length !== 0
-      ? config.projectRoot
-      : process.cwd();
   const alreadyWrapped = isOwnWorkerTransformer(config.transformerPath);
   const originalTransformerPath = alreadyWrapped
     ? existingOriginalWorkerPath(config)
-    : resolveWorkerTransformerPath(config, config.transformerPath);
+    : resolveWorkerTransformerPath(requireFromProject, config.transformerPath);
   const existingTransformerPath = config.transformer?.babelTransformerPath;
   const keepExistingTransformer =
     alreadyWrapped &&
@@ -223,7 +228,7 @@ function existingOriginalWorkerPath(config: MetroConfigLike): string {
 }
 
 function resolveWorkerTransformerPath(
-  config: MetroConfigLike,
+  requireFromProject: NodeJS.Require,
   declared: string | undefined,
 ): string {
   const specifier =
@@ -232,23 +237,27 @@ function resolveWorkerTransformerPath(
       : "metro-transform-worker";
   if (isAbsolute(specifier)) return specifier;
   try {
-    return projectRequire(config).resolve(specifier);
+    return requireFromProject.resolve(specifier);
   } catch {
     // Fall through to the project's Metro installation or the bare spelling.
   }
   try {
-    const metroManifest = projectRequire(config).resolve("metro/package.json");
+    const metroManifest = requireFromProject.resolve("metro/package.json");
     return createRequire(metroManifest).resolve(specifier);
   } catch {
     return specifier;
   }
 }
 
-function isOwnWorkerTransformer(declared: string | undefined): boolean {
+function isOwnMetroModule(
+  declared: string | undefined,
+  ownPath: string,
+  filenamePattern: RegExp,
+): boolean {
   if (typeof declared !== "string" || declared.length === 0) return false;
   const candidate = resolve(declared);
-  if (sameFile(candidate, workerModulePath())) return true;
-  if (!/^worker\.(?:js|mjs|cjs)$/i.test(basename(candidate))) return false;
+  if (sameFile(candidate, ownPath)) return true;
+  if (!filenamePattern.test(basename(candidate))) return false;
   try {
     const manifest = join(dirname(dirname(candidate)), "package.json");
     return (
@@ -259,8 +268,17 @@ function isOwnWorkerTransformer(declared: string | undefined): boolean {
       ).name === "@ttsc/metro"
     );
   } catch {
+    // No readable manifest beside it, so nothing identifies it as ours.
     return false;
   }
+}
+
+function isOwnWorkerTransformer(declared: string | undefined): boolean {
+  return isOwnMetroModule(
+    declared,
+    workerModulePath(),
+    /^worker\.(?:js|mjs|cjs)$/i,
+  );
 }
 
 /**
@@ -281,18 +299,19 @@ const CHOSEN_TRANSFORMER_KEY = "__ttscMetroChosenTransformerPath";
 function chosenTransformerPath(
   config: MetroConfigLike,
   options: TtscMetroOptions,
+  requireFromProject: NodeJS.Require,
 ): string | undefined {
   if (
     options.upstreamTransformer !== undefined &&
     options.upstreamTransformer.length !== 0
   )
-    return resolveFromProject(options.upstreamTransformer, config);
+    return resolveFromProject(options.upstreamTransformer, requireFromProject);
   const declared = config.transformer?.babelTransformerPath;
   if (typeof declared === "string" && declared.length !== 0) {
     // Resolve before judging. Ownership is a property of the module, not of
     // the string, and every spelling has to become one absolute path before
     // either question can be answered honestly.
-    const resolved = resolveFromProject(declared, config);
+    const resolved = resolveFromProject(declared, requireFromProject);
     if (!isOwnTransformer(resolved)) return resolved;
   }
   const kept = config.transformer?.[CHOSEN_TRANSFORMER_KEY];
@@ -309,9 +328,9 @@ function chosenTransformerPath(
  * (samchon/ttsc#1321).
  */
 function selectUpstreamTransformer(
-  config: MetroConfigLike,
   options: TtscMetroOptions,
   chosen: string | undefined,
+  requireFromProject: NodeJS.Require,
 ): TtscMetroOptions {
   // Automatic detection belongs here too: the candidates are the app's
   // packages, and only this process knows the project to look in. Nothing
@@ -319,7 +338,7 @@ function selectUpstreamTransformer(
   const upstream =
     chosen ??
     locateProjectUpstreamTransformer((specifier) =>
-      projectRequire(config).resolve(specifier),
+      requireFromProject.resolve(specifier),
     );
   return upstream === undefined
     ? options
@@ -352,20 +371,19 @@ function selectUpstreamTransformer(
  * names it in an error; inventing a path here would only move the failure
  * somewhere less legible.
  */
-function resolveFromProject(declared: string, config: MetroConfigLike): string {
+function resolveFromProject(
+  declared: string,
+  requireFromProject: NodeJS.Require,
+): string {
   try {
-    return projectRequire(config).resolve(declared);
+    return requireFromProject.resolve(declared);
   } catch {
     return declared;
   }
 }
 
 /** A `require` rooted in the Metro project, the owner of its transformers. */
-function projectRequire(config: MetroConfigLike): NodeJS.Require {
-  const base =
-    typeof config.projectRoot === "string" && config.projectRoot.length !== 0
-      ? config.projectRoot
-      : process.cwd();
+function projectRequire(base: string): NodeJS.Require {
   return createRequire(join(resolve(base), "package.json"));
 }
 
@@ -387,26 +405,11 @@ function projectRequire(config: MetroConfigLike): NodeJS.Require {
  * other copy.
  */
 function isOwnTransformer(declared: string): boolean {
-  const candidate = resolve(declared);
-  if (sameFile(candidate, transformerModulePath())) {
-    return true;
-  }
-  if (!/^transformer\.(?:js|mjs|cjs)$/i.test(basename(candidate))) {
-    return false;
-  }
-  try {
-    const manifest = join(dirname(dirname(candidate)), "package.json");
-    return (
-      (
-        ConfigJsonText.parse(readFileSync(manifest, "utf8")) as {
-          name?: unknown;
-        }
-      ).name === "@ttsc/metro"
-    );
-  } catch {
-    // No readable manifest beside it, so nothing identifies it as ours.
-    return false;
-  }
+  return isOwnMetroModule(
+    declared,
+    transformerModulePath(),
+    /^transformer\.(?:js|mjs|cjs)$/i,
+  );
 }
 
 /**

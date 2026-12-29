@@ -55,7 +55,6 @@ import {
   buildTransformEvidence,
   recordTransformEvidence,
 } from "./core/transformEvidence";
-import { resolveUpstreamTransformer } from "./core/upstream";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -196,7 +195,7 @@ export async function transform(
   worker: TransformWorker = own,
 ): Promise<{ ast: object }> {
   const opts = worker.options();
-  const upstream = resolveUpstreamTransformer(opts.upstreamTransformer);
+  const upstream = worker.upstream();
 
   // Gate on the project-relative path Metro supplies, so include/exclude
   // substrings match what the user writes (e.g. "src/generated") and never
@@ -408,7 +407,7 @@ export function transformKey(
       upstreamTransformer: opts.upstreamTransformer ?? null,
     }),
   );
-  const upstreamKey = upstreamCacheKey(opts.upstreamTransformer, args);
+  const upstreamKey = upstreamCacheKey(worker, args);
   hash.update(upstreamKey ?? `nonce:${randomBytes(32).toString("hex")}`);
   hash.update(
     computeProjectFingerprint({
@@ -466,12 +465,12 @@ function cacheKeyProjectRoot(args: unknown[]): string | undefined {
  * the empty string.
  */
 function upstreamCacheKey(
-  upstreamTransformer: string | undefined,
+  worker: TransformWorker,
   args: unknown[],
 ): string | undefined {
   let upstream;
   try {
-    upstream = resolveUpstreamTransformer(upstreamTransformer);
+    upstream = worker.upstream();
   } catch {
     return undefined;
   }
