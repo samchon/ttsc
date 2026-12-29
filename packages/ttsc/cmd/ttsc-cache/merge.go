@@ -54,6 +54,10 @@ type mergeBody struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Release publication is a one-shot explicit operation; a changed plan or input is verified afresh.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The plan and manifest have byte/count caps, input archives close after merging, staging ZIPs are removed on failure and output packs retain only verified immutable bytes.
 func MergeRecordedPacks(planPath string) error {
+  return mergeRecordedPacks(planPath, os.Stdout)
+}
+
+func mergeRecordedPacks(planPath string, output io.Writer) error {
   if !filepath.IsAbs(planPath) {
     return errors.New("merge plan must be absolute")
   }
@@ -245,7 +249,7 @@ func MergeRecordedPacks(planPath string) error {
   if writeErr != nil || syncErr != nil || closeErr != nil {
     return errors.Join(writeErr, syncErr, closeErr)
   }
-  return json.NewEncoder(os.Stdout).Encode(struct {
+  return json.NewEncoder(output).Encode(struct {
     ManifestSHA256 string `json:"manifestSHA256"`
     Actions        int    `json:"actions"`
     Packs          int    `json:"packs"`

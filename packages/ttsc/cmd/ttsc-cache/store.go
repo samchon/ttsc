@@ -9,6 +9,7 @@ import (
   "errors"
   "fmt"
   "io"
+  "net/http"
   "os"
   "path/filepath"
   "strconv"
@@ -17,6 +18,7 @@ import (
   "unicode/utf8"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
@@ -41,9 +43,14 @@ func (value mapping) binding(actionID string) string {
 
 var errUnboundMapping = errors.New("overlay action predates checked mappings")
 
+// maxPinnedBodies caps concurrently held open file descriptors for verified
+// artifact bodies so large builds never hit process FD limits (EMFILE).
+const maxPinnedBodies = 128
+
 type pinnedBody struct {
   file *os.File
   info os.FileInfo
+  used uint64
 }
 
 type artifactStore struct {
@@ -52,7 +59,10 @@ type artifactStore struct {
   base        map[string]packageartifacts.Action
   packs       map[string]packageartifacts.Pack
   pins        map[string]pinnedBody
+  pinClock    uint64
+  maxPins     int
   receiptName string
+  transport   http.RoundTripper
 
   // verifyBody checks a file whose contents have no reusable proof.
   verifyBody func(io.Reader, mapping) error
@@ -81,7 +91,7 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
   if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
     return nil, fmt.Errorf("artifact root is not an ordinary directory: %s", directory)
   }
-  physical, err := filepath.EvalSymlinks(directory)
+  physical, err := pathidentity.Physical(directory)
   if err != nil {
     return nil, err
   }
@@ -103,6 +113,7 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
     base:       make(map[string]packageartifacts.Action),
     packs:      make(map[string]packageartifacts.Pack),
     pins:       make(map[string]pinnedBody),
+    maxPins:    maxPinnedBodies,
     verifyBody: verifyBody,
     maxEntries: 100000,
     lookAgain:  func() <-chan time.Time { return time.After(50 * time.Millisecond) },
@@ -504,6 +515,9 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
       if err := checkPath(pin.info); err != nil {
         return "", err
       }
+      store.pinClock++
+      pin.used = store.pinClock
+      store.pins[relative] = pin
       return location, nil
     }
     delete(store.pins, relative)
@@ -540,7 +554,29 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
     file.Close()
     return "", err
   }
-  store.pins[relative] = pinnedBody{file: file, info: after}
+  limit := store.maxPins
+  if limit <= 0 {
+    limit = maxPinnedBodies
+  }
+  if len(store.pins) >= limit {
+    var oldestKey string
+    var oldestUsed uint64
+    first := true
+    for key, candidate := range store.pins {
+      if first || candidate.used < oldestUsed {
+        oldestKey = key
+        oldestUsed = candidate.used
+        first = false
+      }
+    }
+    if !first {
+      evicted := store.pins[oldestKey]
+      delete(store.pins, oldestKey)
+      _ = evicted.file.Close()
+    }
+  }
+  store.pinClock++
+  store.pins[relative] = pinnedBody{file: file, info: after, used: store.pinClock}
   return location, nil
 }
 

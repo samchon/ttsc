@@ -43,11 +43,12 @@ func main() {
   }
 }
 
-// run performs the one operation the arguments select. An unknown flag prints
-// the usage and ends the process with status 2. An argument that is no flag is
+// run performs the one operation the arguments select. An unknown flag returns
+// a parse error rather than exiting the process. An argument that is no flag is
 // ignored, and so is a publisher flag beside a tuple, a preparation or a build.
 func run(arguments []string, input io.Reader, output io.Writer) error {
-  flags := flag.NewFlagSet("ttsc-cache", flag.ExitOnError)
+  flags := flag.NewFlagSet("ttsc-cache", flag.ContinueOnError)
+  flags.SetOutput(io.Discard)
   rootPath := flags.String("root", "", "owned artifact cache root")
   manifestPath := flags.String("manifest", "", "authenticated publisher manifest")
   manifestDigest := flags.String("manifest-sha256", "", "trusted release metadata digest")
@@ -67,12 +68,14 @@ func run(arguments []string, input io.Reader, output io.Writer) error {
   packName := flags.String("pack-name", "", "safe transport pack name")
   outputDir := flags.String("out", "", "publisher output directory")
   receiptName := flags.String("receipt-name", "", "optional local per-build usage receipt ID")
-  flags.Parse(arguments)
+  if err := flags.Parse(arguments); err != nil {
+    return err
+  }
   if *merge {
     if *plan == "" || *rootPath != "" || *manifestPath != "" || *manifestDigest != "" || *prepare || *packNames != "" || *tupleMode || *goBinary != "" || *seal || *verify || *actionGraph != "" || *packageReceipts != "" || *release != "" || *sourceCommit != "" || *packURLBase != "" || *packName != "" || *outputDir != "" || *receiptName != "" {
       return errors.New("supply only -merge and -plan for release union")
     }
-    return MergeRecordedPacks(*plan)
+    return mergeRecordedPacks(*plan, output)
   }
   if *plan != "" {
     return errors.New("-plan requires -merge")

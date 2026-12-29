@@ -40,13 +40,14 @@ func run(stdin io.Reader, stdout io.Writer, stderr io.Writer) int {
   }
   defer unix.Close(wake[0])
   requests := make(chan Request, 256)
+  scanErr := make(chan error, 1)
   done := make(chan struct{})
   loop := &waker{fd: wake[1]}
   defer func() {
     close(done)
     loop.close()
   }()
-  go readRequests(stdin, requests, done, loop.wake)
+  go readRequests(stdin, requests, scanErr, done, loop.wake)
 
   h := newHelper(fd, stdout)
   fds := []unix.PollFd{
@@ -75,6 +76,14 @@ func run(stdin io.Reader, stdout io.Writer, stderr io.Writer) int {
         case request, open := <-requests:
           if !open {
             h.out.Flush()
+            select {
+            case err := <-scanErr:
+              if err != nil {
+                fmt.Fprintf(stderr, "ttsc __watch: %v\n", err)
+                return 1
+              }
+            default:
+            }
             return 0
           }
           if err := h.handle(request); err != nil {
@@ -118,8 +127,8 @@ func (w *waker) close() {
 }
 
 // readRequests decodes stdin into requests, waking the loop after each, and
-// closes the channel at the end of input.
-func readRequests(stdin io.Reader, requests chan<- Request, done <-chan struct{}, notify func()) {
+// closes the channel at the end of input. Scanner errors are reported on scanErr.
+func readRequests(stdin io.Reader, requests chan<- Request, scanErr chan<- error, done <-chan struct{}, notify func()) {
   defer notify()
   defer close(requests)
   scanner := bufio.NewScanner(stdin)
@@ -135,6 +144,9 @@ func readRequests(stdin io.Reader, requests chan<- Request, done <-chan struct{}
     case <-done:
       return
     }
+  }
+  if err := scanner.Err(); err != nil {
+    scanErr <- err
   }
 }
 
@@ -206,6 +218,7 @@ func (h *helper) handle(request Request) error {
 }
 
 func (h *helper) add(id int64, path string) {
+  h.remove(id)
   wd, err := unix.InotifyAddWatch(h.fd, path, watchMask)
   if err != nil {
     h.emit(Response{ID: id, Error: err.Error()})

@@ -58,7 +58,7 @@ func readGoTupleFrom(goBinary string, probe func(goBinary string, arguments ...s
   if !supportedGoVersion.MatchString(values["GOVERSION"]) {
     return tuple, errors.New("publisher cache protocol requires a stock Go 1.26 or 1.27 patch release")
   }
-  if values["GOVERSION"] == "" || values["GOOS"] == "" || values["GOARCH"] == "" {
+  if values["GOOS"] == "" || values["GOARCH"] == "" {
     return tuple, errors.New("Go did not report a complete artifact tuple")
   }
   toolHash := sha256.New()
