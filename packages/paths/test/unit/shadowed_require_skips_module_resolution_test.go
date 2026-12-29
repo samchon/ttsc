@@ -31,7 +31,8 @@ func TestShadowedRequireSkipsModuleResolution(t *testing.T) {
     "tsconfig.json":   `{"compilerOptions":{"target":"ES2022","module":"CommonJS","moduleResolution":"Bundler","noLib":true,"types":[],"paths":{"@/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"files":["src/shadowed.ts"]}`,
     "src/lib/lazy.ts": `export const lazy = 1;`,
     "src/shadowed.ts": `function require(id: string) { return id; }
-export const loaded = require("@/lazy");
+declare const dynamicName: string;
+export const loaded = [require("@/lazy"), require("node:fs"), require("./lib/lazy"), require(dynamicName)];
 `,
   })
   program, diagnostics, err := driver.LoadProgram(root, filepath.Join(root, "tsconfig.json"), driver.LoadProgramOptions{ForceNoEmit: true})
@@ -49,8 +50,8 @@ export const loaded = require("@/lazy");
     t.Fatal("missing shadowed.ts")
   }
   held := pathsProjection{specifiers: pathsModuleSpecifiers(file), tree: file}
-  if len(held.specifiers) != 1 || held.specifiers[0].loader == nil {
-    t.Fatalf("expected 1 require specifier, got %#v", held.specifiers)
+  if len(held.specifiers) != 2 || held.specifiers[0].loader == nil {
+    t.Fatalf("expected 2 non-relative require specifiers, got %#v", held.specifiers)
   }
 
   projected := pathsProject(rewriter, file, held)
@@ -59,6 +60,18 @@ export const loaded = require("@/lazy");
   }
   if count := len(rewriter.modules.required); count != 0 {
     t.Fatalf("shadowed require triggered %d compiler module resolutions, want 0", count)
+  }
+  // Non-alias require("node:fs") must be rejected by the cheap paths-table
+  // lookup before consulting isModuleLoader / checker, so its miss is cached
+  // in resolvedSpecs even when checker is nil.
+  unchecked := pathsNewRewriter(program)
+  unchecked.checker = nil
+  pathsProject(unchecked, file, held)
+  if spec, cached := unchecked.resolvedSpecs["node:fs"]; !cached || spec.matched {
+    t.Fatalf("non-alias require bypassed paths-table pre-check: cached=%t spec=%+v", cached, spec)
+  }
+  if _, cached := unchecked.resolvedSpecs["./lib/lazy"]; cached {
+    t.Fatal("relative require should never enter resolvedSpecs")
   }
 
   // Exercise nil and root/trailing-slash boundary helpers.
