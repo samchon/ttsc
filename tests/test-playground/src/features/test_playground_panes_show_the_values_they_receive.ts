@@ -10,6 +10,8 @@ import { OptionsPanel } from "../../../../packages/playground/src/react/OptionsP
 import { PlaygroundShell } from "../../../../packages/playground/src/react/PlaygroundShell";
 import { ResultViewer } from "../../../../packages/playground/src/react/ResultViewer";
 import { SourceEditor } from "../../../../packages/playground/src/react/SourceEditor";
+import { ExamplePickerMenu } from "../../../../packages/playground/src/react/internal/ExamplePickerMenu";
+import { PlaygroundBootErrorView } from "../../../../packages/playground/src/react/internal/PlaygroundBootErrorView";
 import type { ICompilerService } from "../../../../packages/playground/src/structures/ICompilerService";
 import type { IPlaygroundDependencyProgress } from "../../../../packages/playground/src/structures/IPlaygroundDependencyProgress";
 
@@ -95,6 +97,15 @@ export const test_playground_panes_show_the_values_they_receive = (): void => {
   assert.equal(
     counts(finding("error"), finding("error"), finding("warning")),
     "●|2 errors · 1 warning|▼ expand",
+  );
+  assert.equal(
+    textOf(
+      render(DiagnosticsPanel, {
+        diagnostics: [finding("error", "TS1"), finding("warning")],
+        defaultExpanded: true,
+      }),
+    ),
+    "●|1 error · 1 warning|▲ collapse|✗|2:3|TS1|a error|!|2:3|a warning",
   );
   assert.equal(
     textOf(
@@ -207,6 +218,36 @@ export const test_playground_panes_show_the_values_they_receive = (): void => {
   assert.ok(shellText.includes("2 lines"));
   assert.ok(shellText.includes("dist/playground.js"));
   assert.ok(shellText.includes("Execute"));
+  const bootErrorText = textOf(
+    render(PlaygroundBootErrorView, {
+      error: new Error("wasm missing"),
+      onRetry: () => {},
+    }),
+  );
+  assert.ok(bootErrorText.includes("Playground failed to boot."));
+  assert.ok(bootErrorText.includes("wasm missing"));
+  assert.ok(bootErrorText.includes("Retry"));
+  const menuText = textOf(
+    render(ExamplePickerMenu, {
+      groups: [
+        {
+          key: "intro",
+          label: "Intro",
+          items: [
+            {
+              id: "hello",
+              title: "Hello",
+              description: "Greeting",
+              group: "intro",
+              source: "export const hi = 1;",
+            },
+          ],
+        },
+      ],
+      onSelect: () => {},
+    }),
+  );
+  assert.equal(menuText, "Intro|Hello|Greeting");
   assert.equal(
     textOf(render(ConsoleViewer, { messages: [], empty: "empty console" })),
     "empty console",

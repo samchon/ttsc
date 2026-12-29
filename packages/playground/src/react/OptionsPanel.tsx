@@ -5,7 +5,12 @@ import { useEffect, useRef } from "react";
 import type { IOptionToggle } from "../structures/IOptionToggle";
 import type { ITransformOptions } from "../structures/ITransformOptions";
 import { DEFAULT_OPTION_TOGGLES } from "./DEFAULT_OPTION_TOGGLES";
-import { handleOptionsDialogKeyDown } from "./internal/handleOptionsDialogKeyDown";
+import {
+  collectDialogFocusables,
+  focusFirstDialogControl,
+  handleOptionsDialogKeyDown,
+  toggleTransformOption,
+} from "./internal/handleOptionsDialogKeyDown";
 
 interface OptionsPanelProps {
   options: ITransformOptions;
@@ -38,22 +43,17 @@ export function OptionsPanel({
 }: OptionsPanelProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  const toggle = (key: string) =>
-    onChange({ ...options, [key]: !options[key] });
-
   // Escape closes. Focus traps inside the dialog. The listener re-registers
   // whenever the parent supplies a new `onClose`, which an inline callback does
   // on every render, so it must not move focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const focusable = dialogRef.current
-        ? Array.from(
-            dialogRef.current.querySelectorAll<HTMLElement>(
-              'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-            ),
-          )
-        : [];
-      handleOptionsDialogKeyDown(e, focusable, document.activeElement, onClose);
+      handleOptionsDialogKeyDown(
+        e,
+        collectDialogFocusables(dialogRef.current),
+        document.activeElement,
+        onClose,
+      );
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -62,10 +62,7 @@ export function OptionsPanel({
   // Auto-focus the first focusable once, when the dialog opens. Toggling an
   // option re-renders the parent, and focus must stay on the toggled control.
   useEffect(() => {
-    const focusable = dialogRef.current?.querySelector<HTMLElement>(
-      'button, input, [tabindex]:not([tabindex="-1"])',
-    );
-    focusable?.focus();
+    focusFirstDialogControl(dialogRef.current);
   }, []);
 
   return (
@@ -110,7 +107,9 @@ export function OptionsPanel({
                   <input
                     type="checkbox"
                     checked={!!options[t.key]}
-                    onChange={() => toggle(t.key)}
+                    onChange={() =>
+                      onChange(toggleTransformOption(options, t.key))
+                    }
                     className="mt-1 w-4 h-4 accent-blue-500"
                   />
                   <div className="flex-1">

@@ -18,22 +18,13 @@ import { OptionsPanel } from "./OptionsPanel";
 import { ResultViewer } from "./ResultViewer";
 import { SourceEditor } from "./SourceEditor";
 import { createCompilerClient } from "./createCompilerClient";
+import { PlaygroundBootErrorView } from "./internal/PlaygroundBootErrorView";
 import {
   type PlaygroundBootPhase,
-  PlaygroundCompileSession,
   mergePlaygroundDiagnostics,
 } from "./internal/PlaygroundCompileSession";
-import { PlaygroundCompilerLifecycle } from "./internal/PlaygroundCompilerLifecycle";
-import { PlaygroundDependencySession } from "./internal/PlaygroundDependencySession";
-import { runPlaygroundExecution } from "./internal/PlaygroundExecuteSession";
-import { PlaygroundExecutionLifecycle } from "./internal/PlaygroundExecutionLifecycle";
-import {
-  type PlaygroundShareLabel,
-  PlaygroundShareSession,
-  decodeSharedPlaygroundSource,
-} from "./internal/PlaygroundShareSession";
-import { PlaygroundSource } from "./internal/PlaygroundSource";
-import { describeBootError } from "./internal/describeBootError";
+import type { PlaygroundShareLabel } from "./internal/PlaygroundShareSession";
+import { PlaygroundShellController } from "./internal/PlaygroundShellController";
 import { fillTransformOptions } from "./internal/fillTransformOptions";
 import {
   defaultResultCaption,
@@ -48,15 +39,16 @@ type Tab = "javascript" | "lint";
  * execution hook. Compile epochs and Worker generations fence stale RPC
  * results; Execute has its own cancellation boundary.
  *
- * Dependency installation, compile/lint scheduling, and link sharing are owned
- * by DOM-free sessions under `react/internal`; this shell wires React state and
- * layout to them. Site execution owns isolation; cancellation cannot preempt
- * synchronous code.
+ * All lifecycle coordination (dependency installation, compile/lint scheduling,
+ * link sharing, console batching and Execute fencing) is owned by
+ * `PlaygroundShellController` under `react/internal`; this shell wires React
+ * state and layout to it. Site execution owns isolation; cancellation cannot
+ * preempt synchronous code.
  *
- * @evidence contracts/common.md#principled-implementation Delegates dependency installation, compile/lint scheduling, share links, console batching and execution fencing to DOM-free sessions while React owns view state and layout.
- * @evidence contracts/common.md#clear-and-simple-design Each lifecycle owns its own timers, epochs and cancellation boundaries under react/internal so PlaygroundShell only connects callbacks and renders panes.
+ * @evidence contracts/common.md#principled-implementation Delegates all lifecycle coordination to PlaygroundShellController while React owns view state and layout.
+ * @evidence contracts/common.md#clear-and-simple-design Consolidates compiler, execution, source, dependency, compile and share lifecycles into one DOM-free controller so PlaygroundShell stays declarative.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Generation resets correct actual obsolete-worker state rather than wrapping errors with unbounded retry; ordinary plugin and transport errors stay visible and only terminal runtime failures require replacement.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs define session delegation, stale-result boundaries and isolation limits under the documentation skill.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs define controller delegation, stale-result boundaries and isolation limits under the documentation skill.
  */
 export function PlaygroundShell({
   workerUrl,
@@ -107,175 +99,76 @@ export function PlaygroundShell({
     string[]
   >([]);
 
-  const compilerLifecycle = useRef<PlaygroundCompilerLifecycle | null>(null);
-  if (compilerLifecycle.current === null) {
-    compilerLifecycle.current = new PlaygroundCompilerLifecycle();
-  }
-  const executionLifecycle = useRef<PlaygroundExecutionLifecycle | null>(null);
-  if (executionLifecycle.current === null) {
-    executionLifecycle.current = new PlaygroundExecutionLifecycle();
-  }
-  const latestSource = useRef<PlaygroundSource | null>(null);
-  if (latestSource.current === null) {
-    latestSource.current = new PlaygroundSource(source);
-  }
-
-  const dependencySession = useRef<PlaygroundDependencySession | null>(null);
-  if (dependencySession.current === null) {
-    dependencySession.current = new PlaygroundDependencySession({
-      lifecycle: compilerLifecycle.current,
-      source: latestSource.current,
-      preinstalledPackages: () => preinstalledRef.current,
-      connect: () => clientRef.current.connect(),
-      resetClient: () => clientRef.current.reset(),
-      onEditorLibs: setEditorExtraLibs,
-      onProgress: setDependencyProgress,
-      onPackages: setDependencyPackageNames,
-    });
-  }
-
-  const compileSession = useRef<PlaygroundCompileSession | null>(null);
-  if (compileSession.current === null) {
-    compileSession.current = new PlaygroundCompileSession({
-      lifecycle: compilerLifecycle.current,
-      dependencies: dependencySession.current,
-      connect: () => clientRef.current.connect(),
-      resetClient: () => clientRef.current.reset(),
-      onResult: setResult,
-      onLintDiagnostics: setLintDiagnostics,
-      onBootPhase: setBootPhase,
-      onBootError: setBootError,
-      onGenerationInvalidated: (reason, publishState) => {
-        executionLifecycle.current!.invalidate(reason);
-        if (publishState) {
-          setExecuting(false);
-          setBundleError(null);
-        }
-      },
-    });
-  }
-
-  const shareSession = useRef<PlaygroundShareSession | null>(null);
-  if (shareSession.current === null) {
-    shareSession.current = new PlaygroundShareSession({
-      getSource: () => latestSource.current!.text,
+  const controllerRef = useRef<PlaygroundShellController | null>(null);
+  if (controllerRef.current === null) {
+    controllerRef.current = new PlaygroundShellController({
+      initialSource: source,
+      getClient: () => clientRef.current,
+      getPreinstalledPackages: () => preinstalledRef.current,
       getHref: () => window.location.href,
       replaceUrl: (url) => window.history.replaceState(null, "", url),
       getClipboard: () => navigator.clipboard,
-      onLabel: setShareLabel,
-      onWarning: setShareWarn,
+      setSource,
+      setOptions,
+      setResult,
+      setLintDiagnostics,
+      setShareLabel,
+      setShareWarn,
+      setSourceFromURL,
+      setExecuting,
+      setBootPhase,
+      setBootError,
+      setBundleError,
+      clearConsole: () => setConsoleMessages([]),
+      appendConsole: (messages) =>
+        setConsoleMessages((shown) => [...shown, ...messages]),
+      setEditorExtraLibs,
+      setDependencyProgress,
+      setDependencyPackageNames,
     });
   }
+  const controller = controllerRef.current;
 
   const mergedExtraLibs = useMemo(
     () => ({ ...staticEditorLibs, ...editorExtraLibs }),
     [staticEditorLibs, editorExtraLibs],
   );
 
-  const updateSource = useCallback((next: string) => {
-    latestSource.current!.update(next, () => {
-      // Typing invalidates both the compile result and any click-driven Execute.
-      compileSession.current!.invalidateCompile();
-      executionLifecycle.current!.invalidate("source changed");
-      dependencySession.current!.cancelPending("source changed");
-      setExecuting(false);
-      setSource(next);
-    });
-  }, []);
-
-  const updateOptions = useCallback((next: ITransformOptions) => {
-    compileSession.current!.invalidateCompile();
-    executionLifecycle.current!.invalidate("compiler options changed");
-    setExecuting(false);
-    setOptions(next);
-  }, []);
-
-  // ── Decode source from URL on mount ──
-  useEffect(() => {
-    const decoded = decodeSharedPlaygroundSource(window.location.search);
-    if (decoded !== null) {
-      updateSource(decoded);
-      setSourceFromURL(true);
-    }
-  }, [updateSource]);
-
-  // Establish a generation boundary and eagerly boot the Worker for each client.
-  useEffect(() => {
-    const compiler = compileSession.current!;
-    compiler.invalidateGeneration("compiler client changed");
-    const cancelBoot = compiler.boot();
-    return () => {
-      cancelBoot();
-      compiler.invalidateGeneration(
-        "compiler client disposed",
-        undefined,
-        false,
-      );
-      void client.reset();
-    };
-  }, [client]);
-
-  // ── Schedule compile when source / options change ──
-  //
-  // `target` (the active tab) is intentionally NOT a dep: the compile produces
-  // the same result + lintDiagnostics regardless of which tab is active.
-  useEffect(() => {
-    if (bootPhase !== "ready") return;
-    const compiler = compileSession.current!;
-    compiler.schedule(source, options, latestSource.current!.version);
-    return () => compiler.cancelScheduled();
-  }, [source, options, bootPhase]);
-
-  useEffect(() => {
-    const compiler = compileSession.current!;
-    const dependencies = dependencySession.current!;
-    const share = shareSession.current!;
-    const execution = executionLifecycle.current!;
-    return () => {
-      share.dispose();
-      dependencies.dispose();
-      compiler.dispose();
-      execution.invalidate("playground unmounted");
-    };
-  }, []);
-
-  const onShare = useCallback(() => {
-    void shareSession.current!.share();
-  }, []);
-
-  const onPickExample = useCallback(
-    (id: string) => {
-      const example = examples.find((e) => e.id === id);
-      if (example) {
-        updateSource(example.source);
-        setSourceFromURL(false);
-      }
-    },
-    [examples, updateSource],
+  const updateSource = useCallback(
+    (next: string) => controller.updateSource(next),
+    [controller],
+  );
+  const updateOptions = useCallback(
+    (next: ITransformOptions) => controller.updateOptions(next),
+    [controller],
   );
 
-  const onReset = useCallback(() => {
-    updateSource(defaultScript);
-    setSourceFromURL(false);
-  }, [defaultScript, updateSource]);
+  useEffect(() => {
+    controller.applySharedUrl(window.location.search);
+  }, [controller]);
 
-  const onExecute = useCallback(() => {
-    if (!executeBundle) return Promise.resolve();
-    return runPlaygroundExecution({
-      execution: executionLifecycle.current!,
-      lifecycle: compilerLifecycle.current!,
-      compiler: compileSession.current!,
-      source: latestSource.current!,
-      transformOptions: options,
-      getRuntimeFiles: () => dependencySession.current!.runtimeFiles,
-      executeBundle,
-      setExecuting,
-      setBundleError,
-      clearConsole: () => setConsoleMessages([]),
-      appendConsole: (messages) =>
-        setConsoleMessages((shown) => [...shown, ...messages]),
-    });
-  }, [executeBundle, options]);
+  useEffect(() => controller.bindClient(client), [controller, client]);
+
+  useEffect(
+    () => controller.scheduleCompile(bootPhase, source, options),
+    [controller, bootPhase, source, options],
+  );
+
+  useEffect(() => () => controller.dispose(), [controller]);
+
+  const onShare = useCallback(() => void controller.share(), [controller]);
+  const onPickExample = useCallback(
+    (id: string) => void controller.pickExample(examples, id),
+    [controller, examples],
+  );
+  const onReset = useCallback(
+    () => controller.resetSource(defaultScript),
+    [controller, defaultScript],
+  );
+  const onExecute = useCallback(
+    () => controller.execute(executeBundle, options),
+    [controller, executeBundle, options],
+  );
 
   const allDiagnostics = useMemo(
     () => mergePlaygroundDiagnostics(result, lintDiagnostics),
@@ -301,21 +194,10 @@ export function PlaygroundShell({
 
   if (bootPhase === "failed") {
     return (
-      <div className="flex h-screen w-full flex-col items-center justify-center gap-5 bg-[#f7fbff] px-6 text-center text-[#102a43]">
-        <span className="text-red-400 text-3xl">⚠</span>
-        <h1 className="text-lg font-mono">Playground failed to boot.</h1>
-        <pre className="max-w-xl whitespace-pre-wrap break-words font-mono text-[12px] text-slate-500">
-          {describeBootError(bootError)}
-        </pre>
-        <button
-          onClick={() => {
-            void compileSession.current!.retryBoot();
-          }}
-          className="rounded-md bg-[#3178c6] px-5 py-2 font-mono text-xs text-white shadow-[0_8px_22px_rgba(49,120,198,0.24)] transition-colors hover:bg-[#235a97]"
-        >
-          Retry
-        </button>
-      </div>
+      <PlaygroundBootErrorView
+        error={bootError}
+        onRetry={() => void controller.retryBoot()}
+      />
     );
   }
 

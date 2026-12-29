@@ -7,6 +7,7 @@ import { normalizeError } from "../../../../packages/playground/src/compiler/nor
 import { NpmRequestCache } from "../../../../packages/playground/src/npm/internal/NpmRequestCache";
 import { createCompilerClient } from "../../../../packages/playground/src/react/createCompilerClient";
 import { EditorExtraLibs } from "../../../../packages/playground/src/react/internal/EditorExtraLibs";
+import { createExamplePickerDismissHandlers } from "../../../../packages/playground/src/react/internal/ExamplePickerMenu";
 import {
   PlaygroundClipboardFeedback,
   type PlaygroundClipboardStatus,
@@ -14,12 +15,18 @@ import {
 import { PlaygroundCompilerLifecycle } from "../../../../packages/playground/src/react/internal/PlaygroundCompilerLifecycle";
 import { runPlaygroundExecution } from "../../../../packages/playground/src/react/internal/PlaygroundExecuteSession";
 import { PlaygroundExecutionLifecycle } from "../../../../packages/playground/src/react/internal/PlaygroundExecutionLifecycle";
+import { PlaygroundShellController } from "../../../../packages/playground/src/react/internal/PlaygroundShellController";
 import { PlaygroundSource } from "../../../../packages/playground/src/react/internal/PlaygroundSource";
 import {
   type ISourceEditorMonaco,
   configureSourceEditorMonaco,
 } from "../../../../packages/playground/src/react/internal/configureSourceEditorMonaco";
-import { handleOptionsDialogKeyDown } from "../../../../packages/playground/src/react/internal/handleOptionsDialogKeyDown";
+import {
+  collectDialogFocusables,
+  focusFirstDialogControl,
+  handleOptionsDialogKeyDown,
+  toggleTransformOption,
+} from "../../../../packages/playground/src/react/internal/handleOptionsDialogKeyDown";
 import {
   defaultResultCaption,
   formatPlaygroundResultValue,
@@ -28,6 +35,7 @@ import {
 import { requiresCompilerWorkerReplacement } from "../../../../packages/playground/src/react/internal/recoverTerminalCompilerWorker";
 import type { ICompilerService } from "../../../../packages/playground/src/structures/ICompilerService";
 import type { IConsoleMessage } from "../../../../packages/playground/src/structures/IConsoleMessage";
+import type { ITransformOptions } from "../../../../packages/playground/src/structures/ITransformOptions";
 import { expireTimer } from "../../../utils/src/internal/expireTimer";
 
 /**
@@ -578,5 +586,184 @@ export const test_playground_execute_session_and_ui_helpers =
       });
       assert.equal(seenAborted, true);
       cache.close();
+    }
+
+    // 5. PlaygroundShellController, ExamplePicker dismiss handlers, and OptionsPanel helpers.
+    {
+      // ExamplePicker dismiss handlers.
+      let closedCount = 0;
+      const insideTarget = {} as EventTarget;
+      const outsideTarget = {} as EventTarget;
+      const dismiss = createExamplePickerDismissHandlers(
+        (target) => target === insideTarget,
+        () => {
+          closedCount++;
+        },
+      );
+      dismiss.onMouseDown({ target: insideTarget });
+      dismiss.onKeyDown({ key: "Enter" });
+      assert.equal(closedCount, 0);
+      dismiss.onMouseDown({ target: outsideTarget });
+      dismiss.onKeyDown({ key: "Escape" });
+      assert.equal(closedCount, 2);
+
+      // OptionsPanel option toggle and focus helpers.
+      assert.deepEqual(
+        toggleTransformOption({ typia: true, lint: false }, "lint"),
+        {
+          typia: true,
+          lint: true,
+        },
+      );
+      assert.deepEqual(collectDialogFocusables(null), []);
+      const focusLog: string[] = [];
+      const btn = { focus: () => focusLog.push("btn") };
+      assert.deepEqual(
+        collectDialogFocusables({ querySelectorAll: () => [btn] }),
+        [btn],
+      );
+      assert.equal(focusFirstDialogControl(null), false);
+      assert.equal(
+        focusFirstDialogControl({ querySelector: () => null }),
+        false,
+      );
+      assert.equal(focusFirstDialogControl({ querySelector: () => btn }), true);
+      assert.deepEqual(focusLog, ["btn"]);
+
+      // PlaygroundShellController end-to-end coordination without React or DOM.
+      let sourceState = "export const init = 0;";
+      let optionsState: ITransformOptions = { typia: true, lint: true };
+      let fromUrlState = false;
+      let bootPhaseState = "booting";
+      let shareUrlWritten = "";
+      let clientResets = 0;
+      const compiledSources: string[] = [];
+      const executedCodes: string[] = [];
+      const service: ICompilerService = {
+        installDependencies: async () => ({ installed: [], fileCount: 0 }),
+        compile: async (props) => {
+          compiledSources.push(props.source);
+          return {
+            type: "success",
+            target: "javascript",
+            value: props.source,
+          };
+        },
+        lint: async () => ({ diagnostics: [] }),
+        bundle: async (props) => ({
+          type: "success",
+          target: "javascript",
+          value: `/* bundled */ ${props.source}`,
+        }),
+      };
+      const fakeClient = {
+        connect: async () => service,
+        reset: async () => {
+          clientResets++;
+        },
+      };
+      const controller = new PlaygroundShellController({
+        initialSource: sourceState,
+        getClient: () => fakeClient,
+        getPreinstalledPackages: () => ["typia"],
+        getHref: () => "https://ttsc.dev/playground",
+        replaceUrl: (url) => {
+          shareUrlWritten = url;
+        },
+        getClipboard: () => ({ writeText: async () => {} }),
+        setSource: (next) => {
+          sourceState = next;
+        },
+        setOptions: (next) => {
+          optionsState = next;
+        },
+        setResult: () => {},
+        setLintDiagnostics: () => {},
+        setShareLabel: () => {},
+        setShareWarn: () => {},
+        setSourceFromURL: (v) => {
+          fromUrlState = v;
+        },
+        setExecuting: () => {},
+        setBootPhase: (phase) => {
+          bootPhaseState = phase;
+        },
+        setBootError: () => {},
+        setBundleError: () => {},
+        clearConsole: () => {},
+        appendConsole: () => {},
+        setEditorExtraLibs: () => {},
+        setDependencyProgress: () => {},
+        setDependencyPackageNames: () => {},
+      });
+
+      // bindClient eagerly boots to ready and returns cleanup that resets client.
+      const unbind = controller.bindClient(fakeClient);
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(bootPhaseState, "ready");
+
+      // applySharedUrl handles empty query and round-tripped share URLs.
+      assert.equal(controller.applySharedUrl(""), false);
+      controller.updateSource("export const shared = 1;");
+      await controller.share();
+      assert.ok(shareUrlWritten.includes("?script="));
+      controller.updateSource("export const overwritten = 2;");
+      assert.equal(
+        controller.applySharedUrl(new URL(shareUrlWritten).search),
+        true,
+      );
+      assert.equal(sourceState, "export const shared = 1;");
+      assert.equal(fromUrlState, true);
+
+      // pickExample and resetSource update source and clear fromUrlState.
+      const examples = [
+        {
+          id: "ex1",
+          title: "Ex 1",
+          description: "First",
+          group: "g",
+          source: "export const ex1 = 1;",
+        },
+      ];
+      assert.equal(controller.pickExample(examples, "missing"), false);
+      assert.equal(controller.pickExample(examples, "ex1"), true);
+      assert.equal(sourceState, "export const ex1 = 1;");
+      assert.equal(fromUrlState, false);
+      controller.resetSource("export const init = 0;");
+      assert.equal(sourceState, "export const init = 0;");
+
+      // updateOptions, scheduleCompile (booting vs ready), execute (undefined vs provided), retryBoot.
+      controller.updateOptions({ typia: true, lint: false });
+      assert.deepEqual(optionsState, { typia: true, lint: false });
+
+      const cancelBooting = controller.scheduleCompile(
+        "booting",
+        sourceState,
+        optionsState,
+      );
+      cancelBooting();
+      const cancelReady = controller.scheduleCompile(
+        "ready",
+        sourceState,
+        optionsState,
+      );
+      await expireTimer(280);
+      await new Promise<void>((r) => setTimeout(r, 0));
+      cancelReady();
+      assert.deepEqual(compiledSources, ["export const init = 0;"]);
+
+      await controller.execute(undefined, optionsState);
+      await controller.execute(async (code) => {
+        executedCodes.push(code);
+      }, optionsState);
+      assert.deepEqual(executedCodes, ["/* bundled */ export const init = 0;"]);
+
+      await controller.retryBoot();
+      assert.equal(clientResets, 1);
+
+      unbind();
+      assert.equal(clientResets, 2);
+      controller.dispose();
     }
   };
