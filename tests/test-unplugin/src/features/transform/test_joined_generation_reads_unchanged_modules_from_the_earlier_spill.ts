@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { ResidentTransformLineage } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformLineage";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TransformOutputSpill } from "../../../../../packages/unplugin/src/core/transform/cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { TtscTransformPredecessors } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformPredecessors";
@@ -54,10 +55,10 @@ export async function test_joined_generation_reads_unchanged_modules_from_the_ea
   const generation = (
     result: TtscCachedProjectTransform["result"],
   ): TtscCachedProjectTransform => ({
+    authority: GenerationAuthority.REUSABLE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(tsconfig),
     projectRoot: root,
-    projectSnapshotComplete: true,
     result,
     tsconfig,
   });
@@ -131,10 +132,10 @@ async function assertJoinedResultReleasesItsPredecessor(): Promise<void> {
   const generation = (
     result: TtscCachedProjectTransform["result"],
   ): TtscCachedProjectTransform => ({
+    authority: GenerationAuthority.REUSABLE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(tsconfig),
     projectRoot: root,
-    projectSnapshotComplete: true,
     result,
     tsconfig,
   });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
@@ -48,6 +49,7 @@ export function test_a_linked_project_joins_no_shared_group(): void {
   const generation = (projectRoot: string) => {
     const tsconfig = path.join(projectRoot, "tsconfig.json");
     return {
+      authority: GenerationAuthority.INCOMPLETE,
       projectRoot,
       tsconfig,
       membershipPolicy: readProjectMembershipPolicy(tsconfig),

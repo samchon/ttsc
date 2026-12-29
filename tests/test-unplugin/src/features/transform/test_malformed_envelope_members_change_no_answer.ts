@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { declaresCompleteDependencies } from "../../../../../packages/unplugin/src/core/transform/envelope/declaresCompleteDependencies";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
 import { envelopeGraphIndexes } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeGraphIndexes";
@@ -118,6 +119,7 @@ export function test_malformed_envelope_members_change_no_answer(): void {
     const pluginSources = selectPluginSourceInputs(result);
     const cached = {
       ...props,
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy,
       tsconfig: at("tsconfig.json"),

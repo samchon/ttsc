@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/resultFilesystem";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
@@ -28,7 +29,7 @@ export function captureUnitGenerationInputs(
   assert.equal(project.complete, true, "the project was read whole");
   cached.inputHashes = project.hashes;
   cached.projectDirectories = project.projectDirectories;
-  cached.projectSnapshotComplete = true;
+  cached.authority = GenerationAuthority.REUSABLE;
 
   const selected = selectExternalInputPaths({
     filesystem,

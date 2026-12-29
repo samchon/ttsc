@@ -1,3 +1,4 @@
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import { provesProjectWalk } from "./provesProjectWalk";
@@ -45,7 +46,7 @@ export function reproveProjectWalkAuthority(
     lostAuthority(host) ||
     lostAuthority(candidates) ||
     cached.result.type !== "success" ||
-    cached.projectSnapshotComplete !== true ||
+    !GenerationAuthority.isReusable(cached) ||
     cached.projectDirectories === undefined
   )
     return undefined;

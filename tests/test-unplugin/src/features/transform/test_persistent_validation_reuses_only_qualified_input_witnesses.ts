@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { createTransformCacheKey } from "../../../../../packages/unplugin/src/core/transform/cache/createTransformCacheKey";
@@ -192,6 +193,7 @@ export async function test_persistent_validation_reuses_only_qualified_input_wit
       ...(props.complete === true ? { dependenciesComplete: props.names } : {}),
     };
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy: {
         ...readProjectMembershipPolicy(config),

@@ -8,6 +8,7 @@ import type { TtscProjectDirectorySnapshot } from "../project/TtscProjectDirecto
 import type { TtscProjectMutationTracker } from "../tracker/TtscProjectMutationTracker";
 import type { TtscCompilerArgumentsWitness } from "../tsconfig/TtscCompilerArgumentsWitness";
 import type { TtscHostInputValidation } from "../validation/TtscHostInputValidation";
+import type { GenerationAuthority } from "./GenerationAuthority";
 
 /**
  * A single entry in the project transform cache.
@@ -49,10 +50,14 @@ import type { TtscHostInputValidation } from "../validation/TtscHostInputValidat
  */
 export interface TtscCachedProjectTransform {
   /**
-   * Coherent captured output whose disk freshness was lost; never shared or
-   * persisted.
+   * Explicit delivery and reuse authority of this generation.
+   *
+   * Replaces correlated optional completion/delivery flags with one exhaustive
+   * state variant so illegal combinations are unrepresentable and every
+   * consumer agrees on spill, predecessor, pass-sharing, persistence, and
+   * eviction boundaries.
    */
-  snapshotDeliveryOnly?: boolean;
+  authority: GenerationAuthority;
 
   /**
    * Borrowed generation-owned classifier, absent without a captured native
@@ -270,32 +275,6 @@ export interface TtscCachedProjectTransform {
    * it.
    */
   overtaken?: TtscOvertakenState;
-
-  /**
-   * Combined reusable-generation proof: stable project/config observations,
-   * compiler graph proofs, complete external authority, successful adoption
-   * comparison and universal manifest admission. A complete walk alone does not
-   * set this flag; false cannot authorize narrow or first-delivery reuse.
-   */
-  projectSnapshotComplete?: boolean;
-
-  /**
-   * A locally admitted answer with incomplete host observations cannot be
-   * retained for shared or persistent reuse. A separately admitted coherent
-   * local success may share first deliveries only in its explicit nonwatching
-   * pass (passDeliveryOnly). Successful answers need only explicit unavailable
-   * observations; diagnostic admission keeps its existing current-verdict
-   * policy. This flag never grants admission itself.
-   */
-  freshDeliveryOnly?: boolean;
-
-  /**
-   * Coherent local success whose only missing authority is host observation.
-   * WARNING (#1713): this grants neither persistent nor pooled reuse. The
-   * common proof owner requires an explicit nonwatching pass, a recorded
-   * source, first delivery and actual host-cache withdrawal on every delivery.
-   */
-  passDeliveryOnly?: boolean;
 
   /** Absolute path to the directory that owns the tsconfig. */
   projectRoot: string;

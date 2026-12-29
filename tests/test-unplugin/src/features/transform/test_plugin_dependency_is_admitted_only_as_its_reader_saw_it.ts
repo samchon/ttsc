@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { inputMetadataSignature } from "../../../../../packages/unplugin/src/core/transform/inputs/inputMetadataSignature";
 import type { TtscExternalDependencyWitness } from "../../../../../packages/unplugin/src/core/transform/validation/TtscExternalDependencyWitness";
@@ -51,6 +52,7 @@ export function test_plugin_dependency_is_admitted_only_as_its_reader_saw_it(): 
     graph?: ITtscCompilerTransformation.IReferenceGraph,
   ) => {
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy: PERMISSIVE_PROJECT_MEMBERSHIP_POLICY,
       projectRoot: root,

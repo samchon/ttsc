@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformHooks } from "../../../../../packages/unplugin/src/core/transform/watch/TtscTransformHooks";
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
@@ -34,6 +35,7 @@ export function test_watch_inputs_bind_the_released_generation_callback_to_its_m
   const project = (projectRoot: string) => {
     const tsconfig = path.join(projectRoot, "tsconfig.json");
     return {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy: readProjectMembershipPolicy(tsconfig),
       projectRoot,

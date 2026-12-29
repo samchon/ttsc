@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
 import { selectExternalInputPaths } from "../../../../../packages/unplugin/src/core/transform/envelope/selectExternalInputPaths";
@@ -92,6 +93,7 @@ export function test_a_scratch_config_joins_no_recorded_list(): void {
     },
   };
   const cached: TtscCachedProjectTransform = {
+    authority: GenerationAuthority.INCOMPLETE,
     projectRoot: root,
     tsconfig: config,
     result,
@@ -116,7 +118,7 @@ export function test_a_scratch_config_joins_no_recorded_list(): void {
     assert.equal(snapshot.complete, true);
     cached.inputHashes = snapshot.hashes;
     cached.projectDirectories = snapshot.projectDirectories;
-    cached.projectSnapshotComplete = true;
+    cached.authority = GenerationAuthority.REUSABLE;
     const select = (): string[] =>
       selectExternalInputPaths({
         projectRoot: root,

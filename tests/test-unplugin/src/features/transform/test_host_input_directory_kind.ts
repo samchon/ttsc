@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { hostInputStateHash } from "../../../../../packages/unplugin/src/core/transform/inputs/hostInputStateHash";
 import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/validation/captureExternalInputSnapshot";
@@ -41,6 +42,7 @@ export function test_host_input_directory_kind(): void {
     realpath: { ok: true, path: input },
   } as const;
   const cached = (typed: boolean): TtscCachedProjectTransform => ({
+    authority: GenerationAuthority.INCOMPLETE,
     projectRoot: root,
     tsconfig,
     inputHashes: {},

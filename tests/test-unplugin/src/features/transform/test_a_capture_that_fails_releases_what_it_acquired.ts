@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { disposeCachedTransform } from "../../../../../packages/unplugin/src/core/transform/cache/disposeCachedTransform";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
@@ -191,7 +192,7 @@ async function assertStage(
     const generation = await capture({});
     try {
       assert.equal(waits, 0, "nobody holds what the next capture needs");
-      assert.equal(generation.projectSnapshotComplete, true);
+      assert.equal(generation.authority, GenerationAuthority.REUSABLE);
       assert.ok(open.size > 1, "a generation keeps its watches");
       assert.equal(kept().length, 1, "and the folder of its clock");
       assert.deepEqual(locks(), []);

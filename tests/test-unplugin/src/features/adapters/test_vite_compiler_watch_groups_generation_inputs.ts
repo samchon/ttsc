@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformCache";
 import { evictGeneration } from "../../../../../packages/unplugin/src/core/transform/cache/evictGeneration";
@@ -57,6 +58,7 @@ export async function test_vite_compiler_watch_groups_generation_inputs(): Promi
     fs.writeFileSync(file, "export {};\n");
   fs.writeFileSync(config, '{"include":["*.ts"]}');
   const cached: TtscCachedProjectTransform = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(config),
     projectRoot: root,
@@ -204,6 +206,7 @@ async function assertLaterGenerationsTakeOver(): Promise<void> {
   const asked = new Set<string>();
   const generate = (label: string, config: string) => {
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: Object.fromEntries(
         [...names, config].map((name) => [name, hostInputStateHash(at(name))!]),
       ),
@@ -524,6 +527,7 @@ async function assertRetiredGenerationsAreCollected(): Promise<void> {
       dependenciesComplete: [key],
     };
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy: policy,
       projectRoot: root,

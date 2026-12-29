@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { transformFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/transformFilesystem";
@@ -38,6 +39,7 @@ export async function test_a_folder_named_as_a_config_is_proven_until_it_is_a_fi
     .update("ttsc:host-input:directory\0")
     .digest("hex");
   const cached: TtscCachedProjectTransform = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: fixture.good.membershipPolicy,
     projectRoot: fixture.root,

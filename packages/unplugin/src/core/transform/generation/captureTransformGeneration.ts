@@ -11,6 +11,7 @@ import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpl
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import { mergeMembershipPolicyOverlay } from "../../tsconfig/mergeMembershipPolicyOverlay";
 import { readTsconfigSourceSnapshot } from "../../tsconfig/readTsconfigSourceSnapshot";
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../cache/TRANSFORM_RESULT_FILESYSTEM";
 import { TRANSFORM_RESULT_MEMBERSHIP } from "../cache/TRANSFORM_RESULT_MEMBERSHIP";
 import { TransformOutputSpill } from "../cache/TransformOutputSpill";
@@ -847,7 +848,7 @@ export async function captureTransformGeneration(props: {
       membershipPolicy,
       projectDirectories: inputSnapshot.projectDirectories,
       tsconfig: props.tsconfig,
-      projectSnapshotComplete: false,
+      authority: GenerationAuthority.INCOMPLETE,
       projectRoot,
       result,
       scratchDirectory: envelopeScratchDirectory,
@@ -1184,11 +1185,14 @@ export async function captureTransformGeneration(props: {
         ),
       });
     }
-    cached.projectSnapshotComplete = stableProjectSnapshot;
-    cached.snapshotDeliveryOnly = snapshotDeliveryOnly;
-    if (cached.snapshotDeliveryOnly && props.deliveryEpoch !== undefined)
-      cached.passDeliveryOnly = true;
-    if (cached.snapshotDeliveryOnly)
+    cached.authority = snapshotDeliveryOnly
+      ? props.deliveryEpoch !== undefined
+        ? GenerationAuthority.SNAPSHOT_PASS
+        : GenerationAuthority.SNAPSHOT_SINGLE
+      : stableProjectSnapshot
+        ? GenerationAuthority.REUSABLE
+        : GenerationAuthority.INCOMPLETE;
+    if (GenerationAuthority.isSnapshotOnly(cached))
       cached.sourceHashes = captureTransformSourceHashes(
         cached,
         props.currentFile,

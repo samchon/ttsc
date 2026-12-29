@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
 import { resetTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/resetTtscTransformCache";
 import { transformFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/transformFilesystem";
@@ -133,6 +134,7 @@ export function test_cache_local_filesystem_views_isolate_failure_and_recovery()
     const identities = createHostPathIdentityContext(filesystem);
     const validation = {
       cached: {
+        authority: GenerationAuthority.INCOMPLETE,
         inputHashes: failedAgain.hashes,
         membershipPolicy: readProjectMembershipPolicy(
           path.join(roots[0]!, "tsconfig.json"),

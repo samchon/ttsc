@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { selectCachedGenerationAction } from "../../../../../packages/unplugin/src/core/transform/cache/selectCachedGenerationAction";
 import { walkProjectInputs } from "../../../../../packages/unplugin/src/core/transform/project/walkProjectInputs";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
@@ -71,8 +72,10 @@ export function test_cached_generation_action_keeps_or_replaces_the_actual_owner
       )
         good.result.workspaceReplayRequired = true;
       if (unregistered) delete good.deliveryEpoch;
-      if (variant === "incomplete") good.projectSnapshotComplete = false;
-      if (variant === "fresh-only") good.freshDeliveryOnly = true;
+      if (variant === "incomplete")
+        good.authority = GenerationAuthority.INCOMPLETE;
+      if (variant === "fresh-only")
+        good.authority = GenerationAuthority.FRESH_SINGLE;
       if (variant === "volatile") good.result.volatile = ["src/main.ts"];
       if (variant === "changed" || variant === "replaced") {
         delivered = "export const changed = 2;\n";

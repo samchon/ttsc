@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { createCachedDeliveryUnitFixture } from "./createCachedDeliveryUnitFixture";
 
 /**
@@ -18,13 +19,11 @@ export function createPassOnlyDeliveryFixture() {
    */
   const generation = () => ({
     ...good,
-    freshDeliveryOnly: true,
+    authority: GenerationAuthority.FRESH_PASS,
     inputHashes: {
       ...good.inputHashes,
       "src/other.ts": good.inputHashes["src/main.ts"]!,
     },
-    passDeliveryOnly: true,
-    projectSnapshotComplete: false,
     result: {
       ...good.result,
       typescript: { ...good.result.typescript, "src/other.ts": fixture.code },

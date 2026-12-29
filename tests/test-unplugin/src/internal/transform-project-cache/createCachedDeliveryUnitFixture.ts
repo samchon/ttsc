@@ -4,6 +4,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 
 import type { ResolvedTtscUnpluginOptions } from "../../../../../packages/unplugin/src/core/options/ResolvedTtscUnpluginOptions";
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformCache";
 import { beginTtscTransformBuild } from "../../../../../packages/unplugin/src/core/transform/cache/beginTtscTransformBuild";
@@ -57,7 +58,7 @@ export function createCachedDeliveryUnitFixture(): {
     },
     membershipPolicy: readProjectMembershipPolicy(tsconfig),
     projectRoot: root,
-    projectSnapshotComplete: true,
+    authority: GenerationAuthority.REUSABLE,
     result: { type: "success", typescript: { "src/main.ts": code } },
     tsconfig,
   };

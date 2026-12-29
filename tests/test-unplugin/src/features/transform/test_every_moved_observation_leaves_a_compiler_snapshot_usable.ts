@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import type { TtscGenerationProofFailure } from "../../../../../packages/unplugin/src/core/transform/generation/TtscGenerationProofFailure";
 import { compilerSnapshotFailureClassifier } from "../../../../../packages/unplugin/src/core/transform/generation/compilerSnapshotFailureClassifier";
@@ -116,6 +117,7 @@ function createGeneration(
     },
   };
   return {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: {
       excludedDirectories: [],

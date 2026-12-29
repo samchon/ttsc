@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscEnvelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/TtscEnvelopeDerivation";
 import { derivationIdentity } from "../../../../../packages/unplugin/src/core/transform/envelope/derivationIdentity";
 import { deriveWatchInputs } from "../../../../../packages/unplugin/src/core/transform/envelope/deriveWatchInputs";
@@ -118,6 +119,7 @@ export function test_transformttsc_bounds_watch_derivation_probes_per_module(): 
   const tsconfig = path.join(root, "tsconfig.json");
   const nearer = path.join(root, "src", "tsconfig.json");
   const cached = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(tsconfig),
     projectRoot: root,
