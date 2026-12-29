@@ -19,6 +19,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
+  "github.com/samchon/ttsc/packages/ttsc/internal/hexutil"
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
@@ -581,11 +582,7 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
 }
 
 func validID(value string) bool {
-  if len(value) != 64 {
-    return false
-  }
-  _, err := hex.DecodeString(value)
-  return err == nil && value == strings.ToLower(value)
+  return hexutil.IsLowerSHA256(value)
 }
 
 func randomName() string {

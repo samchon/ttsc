@@ -1038,6 +1038,11 @@ func (s *NativePluginSource) discoverCommandIDs() {
   }, func(message string) { s.log("%s", message) }, &s.commandIDs, &s.codeActionKinds, s.owners)
 }
 
+func (s *NativePluginSource) ownsCommand(command string) bool {
+  _, ok := s.owners[command]
+  return ok
+}
+
 func (s *NativePluginSource) pluginOwnsCommand(plugin NativeLSPPluginEntry, command string) bool {
   if strings.TrimSpace(command) == "" {
     return false

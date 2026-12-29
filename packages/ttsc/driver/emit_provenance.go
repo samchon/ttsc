@@ -5,7 +5,6 @@ import (
   "errors"
   "fmt"
   "path/filepath"
-  "runtime"
   "slices"
   "strings"
   "sync"
@@ -69,7 +68,7 @@ func (p *Program) NewEmitProvenanceRecorder(writeFile shimcompiler.WriteFile) (s
       return true
     case ".json":
       marker := filepath.Base(name)
-      if runtime.GOOS == "windows" {
+      if caseSensitivity == shimtspath.CaseInsensitive {
         marker = strings.ToLower(marker)
       }
       return marker == "package.json" || marker == "tsconfig.json" || marker == "jsconfig.json"

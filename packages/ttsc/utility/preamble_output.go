@@ -62,7 +62,7 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
     name shimtspath.RootedFilePath
     text string
   }
-  pending := map[shimtspath.PathKey]pendingMap{}
+  pending := map[shimtspath.PathKey][]pendingMap{}
   decisions := map[shimtspath.PathKey]preambleInsertion{}
   var mutex sync.Mutex
   writeMap := func(name shimtspath.RootedFilePath, text string, insertion preambleInsertion) error {
@@ -80,7 +80,18 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
       if insertion, seen := decisions[carrier]; seen {
         return writeMap(name, text, insertion)
       }
-      pending[output] = pendingMap{name: name, text: text}
+      waiting := pending[carrier]
+      replaced := false
+      for index := range waiting {
+        if waiting[index].name == name {
+          waiting[index].text = text
+          replaced = true
+          break
+        }
+      }
+      if !replaced {
+        pending[carrier] = append(waiting, pendingMap{name: name, text: text})
+      }
       return nil
     }
     insertion := preambleInsertion{}
@@ -98,9 +109,9 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
       }
     }
     decisions[output] = insertion
-    for mapKey, mapping := range pending {
-      if pairs[mapKey] == output {
-        delete(pending, mapKey)
+    if waiting, ok := pending[output]; ok {
+      delete(pending, output)
+      for _, mapping := range waiting {
         if err := writeMap(mapping.name, mapping.text, insertion); err != nil {
           return err
         }
@@ -111,8 +122,12 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
   finish := func() error {
     mutex.Lock()
     defer mutex.Unlock()
-    if len(pending) != 0 {
-      return fmt.Errorf("ttsc utility: %d source maps have no emitted carrier", len(pending))
+    remaining := 0
+    for _, waiting := range pending {
+      remaining += len(waiting)
+    }
+    if remaining != 0 {
+      return fmt.Errorf("ttsc utility: %d source maps have no emitted carrier", remaining)
     }
     return nil
   }

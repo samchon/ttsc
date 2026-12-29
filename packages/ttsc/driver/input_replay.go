@@ -53,6 +53,9 @@ func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
   if p == nil || p.mapped || p.inputObserver == nil || p.PluginObservationsIncomplete() {
     return false
   }
+  if !p.plugins.inputs.environmentIsCurrent() {
+    return false
+  }
   // A fresh ledger answers in the recorded form, so equality is the proof.
   current := inputledger.New(fs)
   // The ledger keeps one spelling per key. A change can split a recorded
@@ -88,13 +91,13 @@ func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
       return false
     }
   }
-  hashes, realpaths := p.PluginHostInputHashes(), p.PluginHostInputRealpaths()
-  for _, input := range p.PluginHostInputs() {
+  hostInputs, hashes, realpaths := p.plugins.inputs.hostReport()
+  for _, input := range hostInputs {
     if !hostInputIsCurrent(input, hashes, realpaths) {
       return false
     }
   }
-  return p.plugins.inputs.environmentIsCurrent()
+  return true
 }
 
 // The first read fixes a variable for all hooks in the generation, even

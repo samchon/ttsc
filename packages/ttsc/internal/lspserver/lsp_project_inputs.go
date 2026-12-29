@@ -16,6 +16,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
+  "github.com/samchon/ttsc/packages/ttsc/internal/hexutil"
 )
 
 // LSPProjectInputSnapshot carries contributor-declared dependencies and host
@@ -834,21 +835,19 @@ func projectInputSnapshotsEqual(
     }
   }
   for index := range left.ReloadFiles {
-    if pathidentity.Key(left.ReloadFiles[index]) !=
-      pathidentity.Key(right.ReloadFiles[index]) {
+    key := pathidentity.Key(left.ReloadFiles[index])
+    if key != pathidentity.Key(right.ReloadFiles[index]) {
       return false
     }
-    key := pathidentity.Key(left.ReloadFiles[index])
     if left.ReloadFileDigests[key] != right.ReloadFileDigests[key] {
       return false
     }
   }
   for index := range left.ReloadDirectories {
-    if pathidentity.Key(left.ReloadDirectories[index]) !=
-      pathidentity.Key(right.ReloadDirectories[index]) {
+    key := pathidentity.Key(left.ReloadDirectories[index])
+    if key != pathidentity.Key(right.ReloadDirectories[index]) {
       return false
     }
-    key := pathidentity.Key(left.ReloadDirectories[index])
     if left.ReloadDirectoryDigests[key] != right.ReloadDirectoryDigests[key] ||
       !sameReloadDirectoryEntries(left.ReloadDirectoryEntries[key], right.ReloadDirectoryEntries[key]) {
       return false
@@ -942,15 +941,7 @@ func projectInputSnapshotDigest(
 }
 
 func validProjectInputFingerprint(digest string) bool {
-  if len(digest) != sha256.Size*2 || strings.ToLower(digest) != digest {
-    return false
-  }
-  for _, char := range digest {
-    if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerSHA256(digest)
 }
 
 // normalizedReloadDirectoryEntries returns the sorted names a producer counts in
@@ -1178,19 +1169,15 @@ func matchProjectInputGlob(
   candidate []string,
   candidateCaseSensitive []bool,
 ) bool {
-  type position struct {
-    pattern   int
-    candidate int
-  }
-  memo := map[position]bool{}
-  visited := map[position]bool{}
+  stride := len(candidate) + 1
+  // 0 = unvisited, 1 = false, 2 = true
+  memo := make([]uint8, (len(pattern)+1)*stride)
   var visit func(int, int) bool
   visit = func(patternIndex int, candidateIndex int) bool {
-    key := position{pattern: patternIndex, candidate: candidateIndex}
-    if visited[key] {
-      return memo[key]
+    slot := patternIndex*stride + candidateIndex
+    if state := memo[slot]; state != 0 {
+      return state == 2
     }
-    visited[key] = true
     var matched bool
     switch {
     case patternIndex == len(pattern):
@@ -1209,7 +1196,11 @@ func matchProjectInputGlob(
         sensitive,
       ) && visit(patternIndex+1, candidateIndex+1)
     }
-    memo[key] = matched
+    if matched {
+      memo[slot] = 2
+    } else {
+      memo[slot] = 1
+    }
     return matched
   }
   return visit(0, 0)

@@ -3,7 +3,8 @@ package main
 import (
   "encoding/json"
   "errors"
-  "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/hexutil"
 )
 
 type usageReceipt struct {
@@ -32,15 +33,7 @@ func (usage *usageReceipt) record(destination *[]string, actionID string) {
 }
 
 func validReceiptName(value string) bool {
-  if len(value) != 32 {
-    return false
-  }
-  for _, char := range value {
-    if !strings.ContainsRune("0123456789abcdef", char) {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerHex(value, 32)
 }
 
 func writeUsageReceipt(store *artifactStore, usage usageReceipt) error {

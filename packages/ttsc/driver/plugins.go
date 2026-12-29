@@ -14,6 +14,7 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/internal/hexutil"
 )
 
 // LinkedPluginsEnv is the environment variable ttsc sets to pass the JSON
@@ -410,15 +411,7 @@ func (ctx PluginContext) ReportHostInputRealpath(file string, realpath *string) 
 }
 
 func isLowerSHA256(value string) bool {
-  if len(value) != 64 {
-    return false
-  }
-  for _, char := range value {
-    if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerSHA256(value)
 }
 
 // ReportHostInput declares an absolute file whose content or presence was
@@ -990,6 +983,63 @@ func (inputs *pluginHostInputScopes) realpathList() map[string]*string {
   return inputs.mergeObservationList(func(scope *pluginHostInputs) map[string]pluginHostInputHash {
     return scope.realpaths
   })
+}
+
+// hostReport collects the distinct reported host files together with their
+// agreed content-hash and realpath observations in a single pass over scopes.
+func (inputs *pluginHostInputScopes) hostReport() ([]string, map[string]*string, map[string]*string) {
+  if inputs == nil {
+    return nil, nil, nil
+  }
+  scopes := inputs.snapshot()
+  if len(scopes) == 0 {
+    return nil, nil, nil
+  }
+  union := map[string]struct{}{}
+  combinedHashes := map[string]pluginHostInputHash{}
+  combinedRealpaths := map[string]pluginHostInputHash{}
+  for _, scope := range scopes {
+    scope.mu.Lock()
+    for file := range scope.files {
+      union[file] = struct{}{}
+      mergeOneObservation(combinedHashes, file, scope.hashes)
+      mergeOneObservation(combinedRealpaths, file, scope.realpaths)
+    }
+    scope.mu.Unlock()
+  }
+  files := make([]string, 0, len(union))
+  for file := range union {
+    files = append(files, file)
+  }
+  sort.Strings(files)
+  return files, finalizeObservations(combinedHashes), finalizeObservations(combinedRealpaths)
+}
+
+func mergeOneObservation(combined map[string]pluginHostInputHash, file string, observed map[string]pluginHostInputHash) {
+  observation, exists := observed[file]
+  if !exists || !observation.known {
+    combined[file] = pluginHostInputHash{known: false}
+    return
+  }
+  previous, exists := combined[file]
+  if !exists {
+    combined[file] = pluginHostInputHash{hash: cloneStringPointer(observation.hash), known: true}
+  } else if !previous.known || !sameStringPointer(previous.hash, observation.hash) {
+    combined[file] = pluginHostInputHash{known: false}
+  }
+}
+
+func finalizeObservations(combined map[string]pluginHostInputHash) map[string]*string {
+  var result map[string]*string
+  for file, observation := range combined {
+    if observation.known {
+      if result == nil {
+        result = make(map[string]*string, len(combined))
+      }
+      result[file] = cloneStringPointer(observation.hash)
+    }
+  }
+  return result
 }
 
 var pluginRegistry []any

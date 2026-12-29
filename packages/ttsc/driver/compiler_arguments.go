@@ -76,6 +76,9 @@ func (p *Program) CompilerArgumentsAreCurrent() bool {
     if expected.read != nil {
       current.ReadFile(shimtspath.RootedFilePathFromPath(expected.path))
     }
+    if expected.realpath != nil {
+      current.Realpath(expected.path)
+    }
     actual, failure := current.Prove(string(expected.path))
     if failure != "" || (expected.read != nil && (actual.ReadFile == nil || *expected.read != *actual.ReadFile)) ||
       (expected.directory != nil && (actual.DirectoryExists == nil || *expected.directory != *actual.DirectoryExists)) ||
