@@ -5,6 +5,7 @@ import type { ResidentCheckProcessPool } from "../../../compiler/internal/Reside
 import type { ResidentCheckWatchChange } from "../../../compiler/internal/build/ResidentCheckWatchChange";
 import { ResidentCheckWatchSession } from "../../../compiler/internal/build/ResidentCheckWatchSession";
 import type { RunBuildOptions } from "../../../compiler/internal/build/RunBuildOptions";
+import { projectInputSnapshotsEqual } from "../../../compiler/internal/build/projectInputSnapshotsEqual";
 import { runBuild } from "../../../compiler/internal/build/runBuild";
 import { withWorkspaceInputFiles } from "../../../compiler/internal/build/withWorkspaceInputFiles";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
@@ -717,7 +718,7 @@ export class WorkspaceProjectWatch {
         unit.published = {
           ...unit.published,
           projectInputs: snapshot,
-          projectInputsKey: JSON.stringify(snapshot),
+          publishedProjectInputs: snapshot,
         };
       },
       onStaleWatchInputs: () => this.changed(unit),
@@ -741,14 +742,19 @@ export class WorkspaceProjectWatch {
     const snapshot = captured.projectInputs ?? unit.published?.projectInputs;
     if (snapshot !== undefined) {
       const merged = withWorkspaceInputFiles(snapshot, files);
-      const key = JSON.stringify(merged);
-      if (key !== unit.published?.projectInputsKey) {
+      if (
+        !projectInputSnapshotsEqual(
+          merged,
+          unit.published?.publishedProjectInputs,
+          true,
+        )
+      ) {
         await topology.setProjectInputs(merged);
         if (this.closed) return false;
         unit.published = {
           ...unit.published,
           projectInputs: snapshot,
-          projectInputsKey: key,
+          publishedProjectInputs: merged,
         };
         moved = true;
       }
@@ -1099,7 +1105,7 @@ interface Unit {
   published?: {
     descriptorInputs?: readonly string[];
     projectInputs?: ITtscProjectInputSnapshot;
-    projectInputsKey?: string;
+    publishedProjectInputs?: ITtscProjectInputSnapshot;
     pluginRoots?: readonly string[];
     pluginWorkspace?: Parameters<AsyncWatchTopology["setExtraInputs"]>[2];
   };

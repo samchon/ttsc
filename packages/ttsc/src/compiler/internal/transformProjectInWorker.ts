@@ -165,7 +165,7 @@ export function transformProjectInWorker(
 export function createTransformWorkerPool(
   maxIdle: number,
   create: () => Worker,
-): { park(worker: Worker): void; take(): Worker } {
+): { dispose(): void; park(worker: Worker): void; take(): Worker } {
   const idle: Worker[] = [];
   const retirements = new WeakMap<Worker, () => void>();
   return {
@@ -187,6 +187,18 @@ export function createTransformWorkerPool(
       worker.unref();
       idle.push(worker);
     },
+    dispose(): void {
+      while (idle.length > 0) {
+        const worker = idle.pop()!;
+        const retire = retirements.get(worker);
+        if (retire !== undefined) {
+          worker.off("error", retire);
+          worker.off("exit", retire);
+          retirements.delete(worker);
+        }
+        terminateQuietly(worker);
+      }
+    },
     take(): Worker {
       const worker = idle.pop();
       if (worker === undefined) return create();
@@ -200,6 +212,11 @@ export function createTransformWorkerPool(
     },
   };
 }
+
+/** Terminate all idle transform worker threads parked in this thread's pool. */
+transformProjectInWorker.dispose = (): void => {
+  POOL.dispose();
+};
 
 /** The worker threads of this thread: an idle one, or else a new one. */
 const POOL = createTransformWorkerPool(

@@ -103,7 +103,8 @@ export namespace PluginDescriptorInputRecorder {
     error?: unknown,
   ): void {
     if (resolution === undefined) return;
-    open.splice(open.lastIndexOf(resolution), 1);
+    const index = open.lastIndexOf(resolution);
+    if (index !== -1) open.splice(index, 1);
     attempt((recorder) => {
       recorder.endResolution(resolution.token, selected, error);
       report(recorder);

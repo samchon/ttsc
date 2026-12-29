@@ -690,7 +690,11 @@ export class AsyncWatchTopology {
     requestedBuild?: number,
   ): void {
     if (this.questions.size === 0 && this.doubts.size === 0) return;
-    if (change?.kind === "project") return;
+    if (change?.kind === "project") {
+      if (requestedBuild === undefined && change.path !== undefined)
+        this.dropDoubt(doubtKey(change, change.path));
+      return;
+    }
     if (change?.kind === "compiler" && change.path !== undefined) {
       this.questions.delete(change.path);
       if (
