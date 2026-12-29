@@ -41,11 +41,6 @@ export namespace TransformOutputSpill {
   const readers = new WeakMap<object, Spill>();
   /** The files a result reads from, own and inherited, each counted once. */
   const held = new WeakMap<ITtscCompilerTransformation, Set<Spill>>();
-  /** The inherited file of each module a result did not spill itself. */
-  const inherited = new WeakMap<
-    ITtscCompilerTransformation,
-    Map<string, Spill>
-  >();
   const dropped: Abandonments = new FinalizationRegistry<() => void>((end) =>
     end(),
   );
@@ -78,17 +73,14 @@ export namespace TransformOutputSpill {
   ): void {
     if (result.type !== "success" || held.has(result)) return;
     const spills = new Set<Spill>();
-    const modules = new Map<string, Spill>();
     for (const key of Object.keys(result.typescript)) {
       const get = Object.getOwnPropertyDescriptor(result.typescript, key)?.get;
       const spill = get === undefined ? undefined : readers.get(get);
       if (spill === undefined || !live.has(spill)) continue;
-      modules.set(key, spill);
       spills.add(spill);
     }
     for (const spill of spills) spill.holders += 1;
     held.set(result, spills);
-    if (modules.size !== 0) inherited.set(result, modules);
     abandonments.register(result, endOf(spills), spills);
   }
 
@@ -154,12 +146,13 @@ export namespace TransformOutputSpill {
 
     // Modules carried from an earlier result already live in its file, and
     // those of an adopted one in the shared store (samchon/ttsc#2313).
-    const carried = inherited.get(result);
-    const keys = Object.keys(result.typescript).filter(
-      (key) =>
-        carried?.has(key) !== true &&
-        !SharedCompilePayloads.owns(result.typescript, key),
-    );
+    const keys = Object.keys(result.typescript).filter((key) => {
+      const get = Object.getOwnPropertyDescriptor(result.typescript, key)?.get;
+      return (
+        (get === undefined || !readers.has(get)) &&
+        !SharedCompilePayloads.owns(result.typescript, key)
+      );
+    });
     let characters = 0;
     for (const key of keys) {
       characters += result.typescript[key]!.length;
@@ -268,7 +261,8 @@ export namespace TransformOutputSpill {
     result: ITtscCompilerTransformation.ISuccess,
     key: string,
   ): TtscTransformedOutput | undefined {
-    const spill = inherited.get(result)?.get(key) ?? generations.get(result);
+    const get = Object.getOwnPropertyDescriptor(result.typescript, key)?.get;
+    const spill = get === undefined ? undefined : readers.get(get);
     return spill === undefined ? undefined : readEntry(spill, key);
   }
 
