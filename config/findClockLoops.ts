@@ -22,13 +22,31 @@ export function findClockLoops(file: string, text: string): string[] {
   const reads = (node: ts.Node): boolean =>
     readsClock(node, clocks) || some(node, reads);
 
-  // A function can return what one declared below it said, so look again until
-  // a pass learns no new name.
+  // A function can return what one declared below it said, and a variable can
+  // alias a clock function directly, so look again until a pass learns no new
+  // name.
   for (let known = -1; known < clocks.size; ) {
     known = clocks.size;
     visit(source, (node) => {
       const name = nameOfFunction(node);
       if (name !== undefined && returns(node, reads)) clocks.add(name);
+      if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+        if (
+          ts.isIdentifier(node.name) &&
+          isClockFunctionReference(node.initializer, clocks)
+        )
+          clocks.add(node.name.text);
+        else if (ts.isObjectBindingPattern(node.name))
+          for (const element of node.name.elements) {
+            if (!ts.isIdentifier(element.name)) continue;
+            const property = element.propertyName ?? element.name;
+            if (
+              ts.isIdentifier(property) &&
+              /^(now|hrtime|uptime)$/.test(property.text)
+            )
+              clocks.add(element.name.text);
+          }
+      }
     });
   }
   const found: string[] = [];
@@ -48,21 +66,29 @@ export function findClockLoops(file: string, text: string): string[] {
   return found;
 }
 
+/** Whether an expression refers to a clock function without calling it. */
+function isClockFunctionReference(
+  node: ts.Expression,
+  clocks: ReadonlySet<string>,
+): boolean {
+  if (ts.isParenthesizedExpression(node))
+    return isClockFunctionReference(node.expression, clocks);
+  if (ts.isIdentifier(node))
+    return node.text === "Date" || clocks.has(node.text);
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    (/^(now|hrtime|uptime)$/.test(node.name.text) ||
+      (ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "hrtime"))
+  );
+}
+
 /** Whether this very node reads the clock. */
 function readsClock(node: ts.Node, clocks: ReadonlySet<string>): boolean {
   if (ts.isNewExpression(node))
     return isNamed(node.expression, "Date") && !node.arguments?.length;
   if (!ts.isCallExpression(node)) return false;
-  const { expression } = node;
-  if (ts.isIdentifier(expression))
-    return expression.text === "Date" || clocks.has(expression.text);
-  return (
-    ts.isPropertyAccessExpression(expression) &&
-    (/^(now|hrtime|uptime)$/.test(expression.name.text) ||
-      // process.hrtime.bigint()
-      (ts.isPropertyAccessExpression(expression.expression) &&
-        expression.expression.name.text === "hrtime"))
-  );
+  return isClockFunctionReference(node.expression, clocks);
 }
 
 /** The name by which its own source calls a function. */

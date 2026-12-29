@@ -64,9 +64,16 @@ function* listSources(root) {
   const { status, stdout, stderr } = spawnSync(
     "git",
     [
-      "ls-files", "-z", "--",
-      ":(glob)packages/*/src/**/*.ts", ":(glob)packages/*/src/**/*.tsx",
+      "ls-files",
+      "-z",
+      "--",
+      ":(glob)packages/*/src/**/*.ts",
+      ":(glob)packages/*/src/**/*.tsx",
+      ":(glob)packages/*/src/**/*.mts",
+      ":(glob)packages/*/src/**/*.cts",
       ":(exclude)*.d.ts",
+      ":(exclude)*.d.mts",
+      ":(exclude)*.d.cts",
     ],
     { cwd: root, encoding: "utf8" },
   );
@@ -95,12 +102,22 @@ function refuseClockLoops() {
   const { status, stdout, stderr } = spawnSync(
     "git",
     [
-      "grep", "-lE", String.raw`now *\(|hrtime|uptime|Date *\(|new Date`,
-      "--", "*.ts", "*.cjs", "*.mjs",
-      ":(exclude)test-e2e/", ":(exclude)utils/src/internal/passClock.ts",
+      "grep",
+      "-lE",
+      String.raw`(?:Date|performance)\.now|\bnow *\(|hrtime|uptime|Date *\(|new Date`,
+      "--",
+      "*.ts",
+      "*.tsx",
+      "*.cjs",
+      "*.cts",
+      "*.mjs",
+      "*.mts",
+      ":(exclude)test-e2e/",
+      ":(exclude)utils/src/internal/passClock.ts",
     ],
     { cwd: tests, encoding: "utf8" },
   );
+  if (status === 1) return;
   if (status !== 0) {
     console.error(`The search for clocks in unit cases failed: ${stderr}`);
     process.exitCode = 1;
@@ -109,6 +126,7 @@ function refuseClockLoops() {
   const loops = stdout
     .trim()
     .split("\n")
+    .filter(Boolean)
     .flatMap((file) =>
       findClockLoops(file, fs.readFileSync(path.join(tests, file), "utf8")),
     );

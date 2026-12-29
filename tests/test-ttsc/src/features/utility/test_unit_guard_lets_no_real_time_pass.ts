@@ -178,6 +178,7 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
       [2, 1],
       [50, 1],
       [51, deadline],
+      [2 ** 31, deadline],
     ] as const) {
       thread.outcome = "ok";
       assert.equal(atomics.wait(cell, 0, 0, asked), "ok");
@@ -191,6 +192,36 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
         () => atomics.wait(cell, 0, 0, 51),
         /wait 51 ms of real time/,
       );
+
+    // Async waitAsync holds finite periods longer than a turn via timers.
+    for (const turn of [undefined, 0, 1, Infinity]) {
+      const immediate = atomics.waitAsync!(cell, 0, 0, turn);
+      assert.equal(immediate.async, false);
+      assert.equal(thread.asyncWaited.pop(), turn);
+    }
+    const pendingTimeout = Promise.withResolvers<"ok" | "timed-out">();
+    thread.nextAsync = { async: true, value: pendingTimeout.promise };
+    const timed = atomics.waitAsync!(cell, 0, 0, 2 ** 31);
+    assert.equal(timed.async, true);
+    assert.equal(thread.asyncWaited.pop(), undefined);
+    assert.equal(thread.last().milliseconds, HANG_MS);
+    await thread.guard.expire(2 ** 31);
+    assert.equal(await timed.value, "timed-out");
+
+    const pendingNotify = Promise.withResolvers<"ok" | "timed-out">();
+    thread.nextAsync = { async: true, value: pendingNotify.promise };
+    const woken = atomics.waitAsync!(cell, 0, 0, 75);
+    assert.equal(woken.async, true);
+    const heldTimer = thread.last();
+    pendingNotify.resolve("ok");
+    assert.equal(await woken.value, "ok");
+    assert.equal(heldTimer.stopped, true);
+
+    const pendingHang = Promise.withResolvers<"ok" | "timed-out">();
+    thread.nextAsync = { async: true, value: pendingHang.promise };
+    atomics.waitAsync!(cell, 0, 0, 90);
+    assert.throws(() => thread.last().run(), /wait 90 ms of real time/);
+    thread.refused.length = 0;
   }
 
   // 5.
@@ -209,6 +240,23 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
   const limit = AbortSignal.timeout(minute);
   await expireTimer(minute);
   assert.equal(limit.aborted, true);
+  if (typeof Atomics.waitAsync === "function") {
+    const asyncCell = new Int32Array(new SharedArrayBuffer(8));
+    assert.deepEqual(Atomics.waitAsync(asyncCell, 0, 1, minute), {
+      async: false,
+      value: "not-equal",
+    });
+    const waited = Atomics.waitAsync(asyncCell, 0, 0, minute);
+    assert.equal(waited.async, true);
+    await expireTimer(minute);
+    assert.equal(await waited.value, "timed-out");
+
+    const notified = Atomics.waitAsync(asyncCell, 1, 0, minute);
+    assert.equal(notified.async, true);
+    Atomics.notify(asyncCell, 1, 1);
+    assert.equal(await notified.value, "ok");
+    assert.deepEqual(expireAllTimers(), []);
+  }
 }
 
 type Runtime = Parameters<typeof guardUnitTime>[0];
@@ -221,6 +269,7 @@ function createNode(mainThread: boolean) {
   const started: Timer[] = [];
   const pauses: unknown[] = [];
   const blocked: unknown[] = [];
+  const asyncWaited: unknown[] = [];
   const signalled: number[] = [];
   const refused: { deed: string; stack: string }[] = [];
   const start =
@@ -239,9 +288,14 @@ function createNode(mainThread: boolean) {
   };
   const node = {
     outcome: "ok",
+    nextAsync: undefined as
+      | { async: false; value: "not-equal" | "timed-out" }
+      | { async: true; value: Promise<"ok" | "timed-out"> }
+      | undefined,
     started,
     pauses,
     blocked,
+    asyncWaited,
     signalled,
     refused,
     last: () => started.at(-1)!,
@@ -269,6 +323,12 @@ function createNode(mainThread: boolean) {
         wait: (...[, , , milliseconds]: unknown[]): string => {
           blocked.push(milliseconds);
           return node.outcome;
+        },
+        waitAsync: (...[, , , milliseconds]: unknown[]) => {
+          asyncWaited.push(milliseconds);
+          const next = node.nextAsync;
+          node.nextAsync = undefined;
+          return next ?? { async: false as const, value: "not-equal" as const };
         },
       },
       signals: {

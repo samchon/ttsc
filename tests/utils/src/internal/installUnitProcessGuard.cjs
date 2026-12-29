@@ -140,7 +140,14 @@ guardUnitGlobals(
       ]),
     ],
     ["AbortSignal", AbortSignal, ["timeout"]],
-    ["Atomics", Atomics, ["wait"]],
+    [
+      "Atomics",
+      Atomics,
+      [
+        "wait",
+        ...(typeof Atomics.waitAsync === "function" ? ["waitAsync"] : []),
+      ],
+    ],
     ["Date", Date, ["now"]],
     ["process", process, ["arch", "execPath", "platform"]],
     ["process.stdout", process.stdout, ["write"]],

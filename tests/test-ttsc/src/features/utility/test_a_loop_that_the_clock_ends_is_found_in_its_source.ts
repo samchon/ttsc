@@ -36,6 +36,8 @@ export function test_a_loop_that_the_clock_ends_is_found_in_its_source(): void {
       "const late = () => now() > end;\nconst now = () => tick();\nconst tick = () => Date.now();\nwhile (!late()) step();",
       true,
     ],
+    ["const now = Date.now;\nwhile (now() < end) step();", true],
+    ["const { now: tick } = performance;\nwhile (tick() < end) step();", true],
     ["for (const x of xs) { if (Date.now() > end) break; }", true],
     [
       "for (const x of xs) { const now = Date.now(); if (now < end) continue; return; }",
