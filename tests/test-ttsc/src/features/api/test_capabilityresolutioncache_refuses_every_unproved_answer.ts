@@ -74,10 +74,11 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     ["returning", "endless"],
   ] as const)
     fs.symlinkSync(path.join(cwd, target), path.join(cwd, name), "junction");
+  const identitiesCache = path.join(cwd, "identities-cache");
   const identities = PluginContentIdentities.open({
     projectRoot: cwd,
-    cacheDir: TestProject.sharedPluginCache(),
-    env: process.env,
+    cacheDir: identitiesCache,
+    env: { TTSC_CACHE_DIR: identitiesCache },
   });
   assert.ok(identities);
   // The bytes and stamps of the Node runtime are part of the key.
