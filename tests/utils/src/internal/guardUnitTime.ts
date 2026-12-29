@@ -63,6 +63,7 @@ export function guardUnitTime(
   const { wait, waitAsync } = atomics;
 
   const held = new Map<NodeJS.Timeout, IPeriod>();
+  const waiters: IWaiter[] = [];
   /** Refuse a deed later, with the stack of the code that asks for it now. */
   const teller = (deed: string): (() => never) => {
     const { stack } = new Error("It was asked for here");
@@ -79,11 +80,17 @@ export function guardUnitTime(
     const timer = start(() => {
       if (held.delete(timer) && timer.hasRef()) tell();
     }, HANG_MS);
+    const period = Number(milliseconds);
     held.set(timer, {
-      milliseconds: Number(milliseconds),
+      milliseconds: period,
       repeats,
       run: AsyncLocalStorage.bind(run),
     });
+    for (let index = 0; index < waiters.length; ) {
+      if (waiters[index]!.milliseconds === period)
+        waiters.splice(index, 1)[0]!.wake();
+      else ++index;
+    }
     return timer;
   };
   const clear = (timer: Parameters<typeof stop>[0]): void => {
@@ -204,17 +211,43 @@ export function guardUnitTime(
     expire: async (milliseconds) => {
       const tell = teller(`end a timer of ${milliseconds} ms that never began`);
       let hung = false;
+      let waiter: IWaiter | undefined;
+      let resolveWait: (() => void) | undefined;
+      const wake = (): void => {
+        if (waiter !== undefined) {
+          const index = waiters.indexOf(waiter);
+          if (index !== -1) waiters.splice(index, 1);
+          waiter = undefined;
+        }
+        const resolve = resolveWait;
+        resolveWait = undefined;
+        resolve?.();
+      };
       const limit = start(() => {
         hung = true;
+        wake();
       }, HANG_MS);
+      const find = (): [NodeJS.Timeout, IPeriod] | undefined => {
+        for (const entry of held)
+          if (entry[1].milliseconds === milliseconds) return entry;
+        return undefined;
+      };
       try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
         while (!hung) {
+          const found = find();
+          if (found !== undefined) return end(found[0], found[1]);
+          await new Promise<void>((resolve) => {
+            resolveWait = resolve;
+            waiter = { milliseconds, wake };
+            waiters.push(waiter);
+          });
+          if (hung) break;
           await new Promise<void>((resolve) => setImmediate(resolve));
-          for (const [timer, period] of held)
-            if (period.milliseconds === milliseconds) return end(timer, period);
         }
         tell();
       } finally {
+        wake();
         stop(limit);
       }
     },
@@ -254,6 +287,12 @@ interface IPeriod {
   milliseconds: number;
   repeats: boolean;
   run: () => void;
+}
+
+/** One suspended `expire(milliseconds)` call waiting for a matching timer. */
+interface IWaiter {
+  milliseconds: number;
+  wake: () => void;
 }
 
 /** The functions through which a thread lets time pass; each is replaced. */

@@ -1,6 +1,13 @@
 import ts from "typescript";
 
 /**
+ * Pattern shared by `config/test-units.mjs` (`git grep -lE`) and unit tests to
+ * pre-filter sources that mention a clock API, including destructured `now`
+ * aliases (`const { now: tick } = performance`).
+ */
+export const CLOCK_LOOP_PREFILTER = String.raw`(^|[^A-Za-z0-9_])now([^A-Za-z0-9_]|$)|hrtime|uptime|Date *\(|new Date`;
+
+/**
  * Find the loops of a source that ask the clock how often to run.
  *
  * Such a loop waits for real time without a timer, so the unit guard cannot see

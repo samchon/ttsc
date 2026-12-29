@@ -11,14 +11,14 @@ import type inspector from "node:inspector";
  * @param target Module object whose sessions are guarded. The promises form of
  *   the module takes the method over as it loads, so guard before that.
  * @param refuse Tells the refused deed and throws.
- * @evidence contracts/common.md#principled-implementation Every count begins with one command of the inspector protocol, which each session posts through this method, so no case can start one unseen.
- * @evidence contracts/common.md#clear-and-simple-design One wrapper checks one command; which threads get it belongs to installUnitProcessGuard.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The refused command never reaches V8, and every other command passes unchanged.
+ * @evidence contracts/common.md#principled-implementation Every coverage-altering command of the inspector protocol passes through this method, so no case can start, take, stop or disable precise coverage unseen.
+ * @evidence contracts/common.md#clear-and-simple-design One wrapper checks one set of refused profiler commands; which threads get it belongs to installUnitProcessGuard.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Every refused command never reaches V8, and every other command passes unchanged.
  * @evidence contracts/common.md#meaningful-documentation States what a count in a shared thread breaks, what a case does instead and when to install the guard.
  * @evidence contracts/portability.md#os-neutral-implementation The inspector protocol is the same on every system.
- * @evidence contracts/performance.md#efficient-algorithms Each command costs one comparison of its name.
+ * @evidence contracts/performance.md#efficient-algorithms Each command costs one set lookup by its name.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every command is judged by its name alone; no answer is shared.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The replacement holds no state.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The replacement holds only the fixed four-name refusal set.
  */
 export function guardUnitProfiles(
   target: Pick<typeof inspector, "Session">,
@@ -30,8 +30,15 @@ export function guardUnitProfiles(
     this: inspector.Session,
     ...command: unknown[]
   ): void {
-    if (command[0] === "Profiler.startPreciseCoverage")
+    if (typeof command[0] === "string" && REFUSED_COMMANDS.has(command[0]))
       refuse("count calls outside runCoverageCase");
     Reflect.apply(post, this, command);
   };
 }
+
+const REFUSED_COMMANDS = new Set([
+  "Profiler.startPreciseCoverage",
+  "Profiler.stopPreciseCoverage",
+  "Profiler.takePreciseCoverage",
+  "Profiler.disable",
+]);

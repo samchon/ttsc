@@ -8,6 +8,16 @@ import (
 
 const unitFolds = true
 
+// unitIsWindowsDevice reports whether place is a Windows non-filesystem device
+// (`\\.\NUL` or a named pipe `\\.\pipe\...`). Drive-letter device paths such as
+// `\\.\C:\...` target real files and must remain guarded.
+//
+//go:linkname unitIsWindowsDevice
+func unitIsWindowsDevice(place string) bool {
+  return unitSame(place, `\\.\NUL`) ||
+    (len(place) >= 9 && unitSame(place[:9], `\\.\pipe\`))
+}
+
 // unitPhysical returns the absolute path of a name as the system spells it, with
 // every link in it followed and no short name, or nothing for a device, which
 // keeps no file.
@@ -18,8 +28,11 @@ func unitPhysical(_, name string, follow bool) string {
   if err != nil {
     return name
   }
-  if unitBegins(place, `\\.\`) {
+  if unitIsWindowsDevice(place) {
     return ""
+  }
+  if len(place) > 6 && unitBegins(place, `\\.\`) && place[5] == ':' {
+    place = place[4:]
   }
   for links := 0; follow && links < 64; links++ {
     if spelled := unitSpelling(place); spelled != "" {

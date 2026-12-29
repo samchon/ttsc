@@ -59,6 +59,8 @@ const nestedModules = [
 ].map((name) => `./packages/ttsc/${name}/...`);
 // Modules outside go.work, each with one or two small test binaries.
 const standaloneModules = [
+  ["config/go-unit-guard", "./check"],
+  ["config/go-unit-guard", "./link"],
   ["packages/ttsc/test/go-transformer", "./..."],
   ["packages/ttsc/test/fixtures/process-observer", "./..."],
   // Its compile-probe folder builds only inside a host.
@@ -191,8 +193,10 @@ function testFolders() {
       "ls-files",
       "-z",
       "--",
+      "config/*go.mod",
       "packages/*go.mod",
       "website/compiler/*go.mod",
+      "config/*_test.go",
       "packages/*_test.go",
       "website/compiler/*_test.go",
     ],

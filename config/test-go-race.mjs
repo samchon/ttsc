@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { judgeUnitSkip } from "../tests/utils/src/internal/judgeUnitSkip.ts";
+import { unitPopulation } from "../tests/utils/src/internal/unitPopulation.ts";
 import { judgeRaceTests } from "./judgeRaceTests.ts";
 
 // Runs the Go tests whose code shares state between goroutines under the race
@@ -73,7 +75,13 @@ for (const entries of commands.values()) {
   );
   if (result.error) throw result.error;
 
-  const verdict = judgeRaceTests(entries, result.status, result.stdout);
+  const verdict = judgeRaceTests(
+    entries,
+    result.status,
+    result.stdout,
+    (name, skipped) =>
+      judgeUnitSkip(unitPopulation.skips, name, skipped, process.platform),
+  );
   for (const { entry, tests } of verdict.passed)
     console.log(`${entry}: ${tests} passed`);
   // A pass has nothing to say, and a failure needs everything.
