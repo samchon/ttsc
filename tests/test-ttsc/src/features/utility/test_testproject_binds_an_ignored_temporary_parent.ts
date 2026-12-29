@@ -61,7 +61,7 @@ export function test_testproject_binds_an_ignored_temporary_parent(): void {
         [command, args, options],
         [
           "git",
-          ["check-ignore", "--quiet", "--"],
+          ["--no-optional-locks", "check-ignore", "--quiet", "--"],
           { cwd: checkout, encoding: "utf8", windowsHide: true },
         ],
       );
