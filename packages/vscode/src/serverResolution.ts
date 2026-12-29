@@ -20,7 +20,7 @@ import type { ServerProcessOptions } from "./ServerProcessOptions";
 import {
   filterCandidatesByPhysicalRoots,
   planRootsByPhysicalIdentity,
-} from "./clientRootPlanning.ts";
+} from "./clientRootPlanning";
 
 /**
  * Create the shared filesystem identity context used for language-client root
@@ -114,9 +114,10 @@ const WRAPPED_COMMAND_IDS = ["ttsc.lint.fixAll", "ttsc.format.document"];
  *   fixture-specific workaround, and no cache of Node is cleared.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
- *   Node createRequire, realpath, dirname/join/resolve and existsSync retain
- *   native package paths on Windows and POSIX, including junctions. No file
- *   path is parsed as a URL or interpolated into a command.
+ *   Node createRequire, realpath, dirname/join/resolve and statSync retain
+ *   native package paths on Windows and POSIX, including junctions, and reject
+ *   non-regular-file entries. No file path is parsed as a URL or interpolated
+ *   into a command.
  *
  * @evidence contracts/common.md#meaningful-documentation
  *   JSDoc states project package-anchor ownership, bin manifest selection, why
@@ -145,7 +146,7 @@ export function resolveTtscServerLauncher(
     );
     const installed = (resolve.paths("ttsc") ?? [])
       .map((directory) => path.join(directory, "ttsc", "package.json"))
-      .find((file) => fs.existsSync(file));
+      .find(isRegularFile);
     const packageJson =
       installed === undefined
         ? resolve("ttsc/package.json")
@@ -162,8 +163,11 @@ export function resolveTtscServerLauncher(
         ? manifest.bin.ttscserver
         : path.join("lib", "launcher", "ttscserver.js");
     const launcher = path.resolve(packageRoot, bin);
-    return fs.existsSync(launcher)
-      ? { launcher, version: String(manifest.version) }
+    return isRegularFile(launcher)
+      ? {
+          launcher,
+          version: typeof manifest.version === "string" ? manifest.version : "",
+        }
       : undefined;
   } catch {
     return undefined;
@@ -212,8 +216,9 @@ export function resolveTtscServerLauncher(
 export function findProjectRoot(
   start: string,
   stopAt?: string,
+  identities?: FilesystemPathIdentityContext,
 ): string | undefined {
-  const config = findProjectConfig(start, stopAt);
+  const config = findProjectConfig(start, stopAt, identities);
   return config ? path.dirname(config) : undefined;
 }
 
@@ -259,9 +264,9 @@ export function findProjectRoot(
  *   matching names.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   One identity context serves the whole walk, so boundary and directory
- *   identities are resolved once; nothing is cached across calls, so later
- *   disk changes are seen.
+ *   One identity context (supplied or created per walk) serves the whole walk,
+ *   so boundary and directory identities are resolved once; nothing is cached
+ *   across calls, so later disk changes are seen.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   It retains nothing after the synchronous walk.
@@ -269,14 +274,15 @@ export function findProjectRoot(
 export function findProjectConfig(
   start: string,
   stopAt?: string,
+  identities?: FilesystemPathIdentityContext,
 ): string | undefined {
   let dir = path.resolve(start);
   const boundary = stopAt ? path.resolve(stopAt) : undefined;
-  const identities = boundary
-    ? createServerRootPathIdentityContext()
+  const resolvedIdentities = boundary
+    ? (identities ?? createServerRootPathIdentityContext())
     : undefined;
   for (;;) {
-    if (boundary && !identities!.isWithin(boundary, dir)) {
+    if (boundary && !resolvedIdentities!.isWithin(boundary, dir)) {
       return undefined;
     }
     const config = projectConfigIn(dir);
@@ -285,7 +291,8 @@ export function findProjectConfig(
     }
     if (
       boundary &&
-      identities!.resolve(dir).key === identities!.resolve(boundary).key
+      resolvedIdentities!.resolve(dir).key ===
+        resolvedIdentities!.resolve(boundary).key
     ) {
       return undefined;
     }
@@ -333,21 +340,27 @@ export function findProjectConfig(
  *   W workspace entries plus the optional active file require O(W) local
  *   iteration and candidate storage, with one delegated config walk per entry.
  *
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   This function keeps no result across calls. The extension owns
- *   reconciliation-local directory memoization; config discovery here
- *   remains scoped to constructing one candidate list.
+ * @evidence contracts/performance.md#reuse-equivalent-work
+ *   One identity context (supplied by the caller or created once for the list)
+ *   serves every config walk in the call so repeated workspace boundaries are
+ *   probed once; nothing is kept across calls.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   It retains only the returned candidate array.
  */
 export function createResolutionCandidates(
   input: ResolutionCandidateInput,
+  identities?: FilesystemPathIdentityContext,
 ): ResolutionCandidate[] {
   const candidates: ResolutionCandidate[] = [];
+  const sharedIdentities = identities ?? createServerRootPathIdentityContext();
   if (input.activeFile) {
     const resolveFrom = path.dirname(input.activeFile);
-    const tsconfig = findProjectConfig(resolveFrom, input.activeWorkspaceRoot);
+    const tsconfig = findProjectConfig(
+      resolveFrom,
+      input.activeWorkspaceRoot,
+      sharedIdentities,
+    );
     candidates.push({
       cwd: tsconfig
         ? path.dirname(tsconfig)
@@ -357,7 +370,7 @@ export function createResolutionCandidates(
     });
   }
   for (const root of input.workspaceRoots ?? []) {
-    const tsconfig = findProjectConfig(root, root);
+    const tsconfig = findProjectConfig(root, root, sharedIdentities);
     candidates.push({
       cwd: tsconfig ? path.dirname(tsconfig) : root,
       resolveFrom: root,
@@ -1122,6 +1135,14 @@ export function rootKey(
   return identities.resolve(root).key;
 }
 
+function isRegularFile(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function projectConfigIn(dir: string): string | undefined {
   try {
     const matches = fs
@@ -1130,12 +1151,8 @@ function projectConfigIn(dir: string): string | undefined {
       .sort(compareProjectConfigNames);
     for (const name of matches) {
       const candidate = path.join(dir, name);
-      try {
-        if (fs.statSync(candidate).isFile()) {
-          return candidate;
-        }
-      } catch {
-        // A dangling or unreadable candidate must not suppress a usable sibling.
+      if (isRegularFile(candidate)) {
+        return candidate;
       }
     }
     return undefined;

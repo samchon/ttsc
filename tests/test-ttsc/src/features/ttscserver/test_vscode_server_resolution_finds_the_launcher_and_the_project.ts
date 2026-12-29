@@ -23,9 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    itself with and without its launcher.
  * 3. Resolve candidates for the configured packages and keep one owner per file.
  *
- * @evidence contracts/testing.md#behavioral-verification resolveTtscServerLauncher returns the app's launcher from two anchors, nothing from the root, and the version that a moved link names now; createResolutionCandidates returns the literal cwd, resolveFrom and tsconfig of each package; findProjectRoot stops at the workspace; filterNonOverlappingCandidates keeps the nested root alone.
+ * @evidence contracts/testing.md#behavioral-verification resolveTtscServerLauncher returns the app's launcher from two anchors, nothing from the root, skips a directory named package.json, rejects a directory launcher, normalizes an omitted version to empty string, and returns the version that a moved link names now; createResolutionCandidates returns the literal cwd, resolveFrom and tsconfig of each package and reuses a supplied identity context so repeated workspace boundary probes stay O(1); findProjectRoot stops at the workspace; filterNonOverlappingCandidates keeps the nested root alone.
  * @evidence contracts/testing.md#independent-expectations Expected paths are literals of the authored layout. Node itself refuses the deep launcher import with ERR_PACKAGE_PATH_NOT_EXPORTED, and the CLI's default config name is tsconfig.json.
- * @evidence contracts/testing.md#distinguishing-cases A nested install against a bare root, an exported manifest against a blocked subpath, a link that Node has already resolved against its new target, the canonical config beside its variants against a variant beside a directory of the canonical name, a script config beside its variant, a removed directory and the top of the disk, and an unconfigured package, the workspace itself and a start outside it below a config outside the workspace.
+ * @evidence contracts/testing.md#distinguishing-cases A nested install against a bare root, an exported manifest against a blocked subpath, a directory named package.json or bin.ttscserver against regular files, an omitted version against an explicit version, a link that Node has already resolved against its new target, the canonical config beside its variants against a variant beside a directory of the canonical name, a script config beside its variant, a removed directory and the top of the disk, an unconfigured package, the workspace itself and a start outside it below a config outside the workspace, and N against 2N workspace roots sharing one identity context.
  * @evidence contracts/testing.md#execution-ownership This unit runs the authored resolution functions in process over one temporary tree; no language client, launcher or compiler starts.
  */
 export function test_vscode_server_resolution_finds_the_launcher_and_the_project() {
@@ -91,6 +91,39 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
       expected,
       `launcher from ${anchor}`,
     );
+  assert.equal(
+    mod.resolveTtscServerLauncher(app)?.version,
+    "",
+    "omitted manifest version normalizes to empty string",
+  );
+
+  // A directory masquerading as package.json is skipped in favor of a valid
+  // ancestor install, and a directory at bin.ttscserver is rejected.
+  const nestedShadow = path.join(app, "nested");
+  fs.mkdirSync(
+    path.join(nestedShadow, "node_modules", "ttsc", "package.json"),
+    {
+      recursive: true,
+    },
+  );
+  assert.equal(
+    normalize(mod.resolveTtscServerLauncher(nestedShadow)?.launcher),
+    launcher,
+    "a directory named package.json must not shadow an ancestor install",
+  );
+  const dirBin = path.join(container, "dir-bin");
+  TestProject.writeFiles(dirBin, {
+    "node_modules/ttsc/package.json": JSON.stringify({
+      version: "1.0.0",
+      bin: { ttscserver: "server-dir" },
+    }),
+    "node_modules/ttsc/server-dir/keep.txt": "",
+  });
+  assert.equal(
+    mod.resolveTtscServerLauncher(dirBin),
+    undefined,
+    "a directory at bin.ttscserver is not a launcher",
+  );
 
   // A package manager upgrades by pointing the same link at another directory.
   const link = path.join(variant, "node_modules", "ttsc");
@@ -194,4 +227,33 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
       .map((candidate) => normalize(candidate.cwd)),
     [canonical],
   );
+
+  // Work-count guard: sharing one identity context across N and 2N lookups
+  // probes the shared workspace root realpath once (O(1)), not once per call.
+  const probeWorkspace = (count: number): number => {
+    let workspaceRealpathCalls = 0;
+    const normalizedWorkspace = path.resolve(workspace);
+    const identities = mod.createServerRootPathIdentityContext(
+      process.platform,
+      {
+        realpath: (candidate) => {
+          if (path.resolve(candidate) === normalizedWorkspace) {
+            workspaceRealpathCalls++;
+          }
+          return fs.realpathSync(candidate);
+        },
+      },
+    );
+    mod.createResolutionCandidates(
+      {
+        activeFile: path.join(canonical, "src", "main.ts"),
+        activeWorkspaceRoot: workspace,
+        workspaceRoots: Array.from({ length: count }, () => workspace),
+      },
+      identities,
+    );
+    return workspaceRealpathCalls;
+  };
+  assert.equal(probeWorkspace(4), 1, "workspace root probed once for 4 roots");
+  assert.equal(probeWorkspace(8), 1, "workspace root probed once for 8 roots");
 }

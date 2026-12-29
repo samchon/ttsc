@@ -22,7 +22,7 @@ import { AuthoredEditor } from "../../internal/AuthoredEditor";
  *
  * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor and authored files. The clients it created and stopped and the config argument of each server are asserted after each event.
  * @evidence contracts/testing.md#independent-expectations The expected config is the one that the authored directory holds under the documented priority of tsconfig.json.
- * @evidence contracts/testing.md#distinguishing-cases An unused, a used and a failed server meet a changed config, and the failed one also meets an unchanged config, which must not start again.
+ * @evidence contracts/testing.md#distinguishing-cases An unused, a used and a failed server meet a changed config, direct command dispatch hits an idle server whose config changed on disk, and the failed one also meets an unchanged config, which must not start again.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no editor and no server and waits for no time. Reuse with one config is owned by test_vscode_extension_keeps_what_a_short_visit_needs_again.
  */
 export const test_vscode_extension_starts_a_server_for_the_selected_config =
@@ -87,6 +87,26 @@ export const test_vscode_extension_starts_a_server_for_the_selected_config =
       "a project in use keeps its server",
     );
     assert.equal(editor.clients.length, 3);
+
+    // Direct command execution against an idle server also sees config changes:
+    // a's idle server still runs tsconfig.json while disk now has only jsconfig.json.
+    await show(editor, "b");
+    editor.take();
+    const aMain = AuthoredEditor.Uri.file(
+      path.join(root, "a", "src", "main.ts"),
+    );
+    await editor.command("ttsc.lint.fixAll", aMain);
+    assert.deepEqual(
+      editor.take(),
+      ["stop ttsc (a)", "unwatch a/**/{tsconfig,jsconfig}*.json"],
+      "direct command replaces an idle server whose config changed",
+    );
+    assert.deepEqual(configs(editor), [
+      "ttsc (a) jsconfig.json",
+      "ttsc (b) tsconfig.json",
+      "ttsc (a) tsconfig.json",
+      "ttsc (a) jsconfig.json",
+    ]);
     await editor.deactivate();
 
     // 3. A failure belongs to the config that the server was started with.
