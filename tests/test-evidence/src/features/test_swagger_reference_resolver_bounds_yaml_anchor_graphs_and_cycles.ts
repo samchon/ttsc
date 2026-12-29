@@ -18,16 +18,20 @@ import { TestProject } from "../../../utils/src/TestProject";
  * object cycle throws a stack overflow instead of reporting a document
  * problem.
  *
- * 1. Build a 28-level YAML anchor DAG inside an emended 3.2 schema pointing at a
+ * 1. Build a 16-level YAML anchor DAG inside an emended 3.2 schema pointing at a
  *    referenced leaf component and require linear target discovery and exact
  *    digest sensitivity to edits of the leaf.
- * 2. Pass YAML anchor object cycles inside a schema and inside a callback to
+ * 2. Resolve a diamond component graph (`Root -> Branch -> Leaf` plus `Root ->
+ *    Leaf`) and a shared anchor node referencing a digest-settled oversized
+ *    component twice to verify settled-target reuse in Tarjan's stack and
+ *    memoized component-digest propagation.
+ * 3. Pass YAML anchor object cycles inside a schema and inside a callback to
  *    `loadSwaggerOperations` and require clean document problems naming the
  *    object cycle instead of an uncaught stack overflow.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises both loadSwaggerOperations over YAML files containing real anchors and swaggerReferenceResolver directly with a referenceAt counter to verify O(N) DAG target discovery and explicit object-cycle refusal.
- * @evidence contracts/testing.md#independent-expectations The 28-level binary anchor DAG has 2^28 paths but only 28 distinct shared objects and 1 leaf `$ref`, so a visited-guarded traversal invokes `referenceAt` once per `$ref` occurrence (<= 2) rather than 2^28 times; cyclic schema objects must be refused cleanly with zero returned documents.
- * @evidence contracts/testing.md#distinguishing-cases Separates an acyclic shared YAML anchor DAG (accepted, digest tracks leaf edits) from cyclic YAML anchor objects in both schemas and callbacks (refused cleanly without RangeError).
+ * @evidence contracts/testing.md#behavioral-verification Exercises both loadSwaggerOperations over YAML files containing real anchors and swaggerReferenceResolver directly with a referenceAt counter to verify O(N) DAG target discovery, settled-target skipping, memoized component-digest propagation, and explicit object-cycle refusal.
+ * @evidence contracts/testing.md#independent-expectations The 16-level binary anchor DAG has 2^16 paths but only 16 distinct shared objects and 1 leaf `$ref`, so a visited-guarded traversal stays well below exponential lookups; diamond graphs reuse already-settled targets; memoized shared objects propagate the same component digest set as unshared copies; cyclic schema objects are refused cleanly with zero returned documents.
+ * @evidence contracts/testing.md#distinguishing-cases Separates acyclic shared YAML anchor DAGs, diamond `$ref` graphs, and memoized shared nodes referencing digest-settled components (all accepted with exact parity) from cyclic YAML anchor objects in both schemas and callbacks (refused cleanly without RangeError).
  * @evidence contracts/testing.md#execution-ownership Discovered by test-evidence's src/features runner; calls the maintained internal loader and resolver in-process over a temporary directory cleaned up in finally with no subprocess or network.
  */
 export async function test_swagger_reference_resolver_bounds_yaml_anchor_graphs_and_cycles(): Promise<void> {
@@ -107,6 +111,109 @@ export async function test_swagger_reference_resolver_bounds_yaml_anchor_graphs_
         assert.ok(
           tally.components.size === 1,
           "oversized anchor DAG component must settle into a group digest",
+        );
+      },
+    );
+
+    // 1b. Diamond $ref graph skips already-settled target on second branch,
+    //     and a memoized shared object referencing a digest-settled component
+    //     propagates cached component digests on reuse.
+    failures.row(
+      "diamond settled target reuse and memoized component digest propagation",
+      () => {
+        const componentAt = (
+          components: Record<string, unknown>,
+          ref: string,
+        ) => {
+          const prefix = "#/components/schemas/";
+          if (!ref.startsWith(prefix)) return undefined;
+          const name = ref.slice(prefix.length);
+          const schemas = components.schemas as
+            | Record<string, unknown>
+            | undefined;
+          if (!schemas || !Object.hasOwn(schemas, name)) return undefined;
+          return {
+            pointer: `/components/schemas/${name}`,
+            value: schemas[name],
+          };
+        };
+        const diamondDoc = {
+          openapi: "3.2.0",
+          "x-typia-emended-v12": true,
+          info: { title: "Diamond", version: "1.0.0" },
+          paths: {},
+          components: {
+            schemas: {
+              Root: {
+                type: "object",
+                properties: {
+                  branch: { $ref: "#/components/schemas/Branch" },
+                  leaf: { $ref: "#/components/schemas/Leaf" },
+                },
+              },
+              Branch: {
+                type: "object",
+                properties: {
+                  leaf: { $ref: "#/components/schemas/Leaf" },
+                },
+              },
+              Leaf: { type: "string", title: "leaf" },
+              Oversized: { type: "string", example: "x".repeat(1_100_000) },
+            },
+          },
+        };
+        const normalized = normalizeSwaggerDocument(diamondDoc, componentAt);
+        const resolve = swaggerReferenceResolver(normalized);
+
+        // Diamond: Leaf settles first, then Branch sees Leaf already settled.
+        const diamondTally = { size: 0, components: new Set<string>() };
+        const resolvedDiamond = resolve(
+          { $ref: "#/components/schemas/Root" },
+          diamondTally,
+        );
+        assert.deepEqual(resolvedDiamond, {
+          type: "object",
+          properties: {
+            branch: {
+              type: "object",
+              properties: {
+                leaf: { type: "string", title: "leaf" },
+              },
+            },
+            leaf: { type: "string", title: "leaf" },
+          },
+        });
+
+        // Shared object referencing an oversized (digest-settled) component
+        // hits walk memo on second occurrence and propagates cached components.
+        const sharedOversizedRef = { $ref: "#/components/schemas/Oversized" };
+        const sharedTally = { size: 0, components: new Set<string>() };
+        const resolvedShared = resolve(
+          {
+            type: "object",
+            properties: {
+              first: sharedOversizedRef,
+              second: sharedOversizedRef,
+            },
+          },
+          sharedTally,
+        );
+        const unsharedTally = { size: 0, components: new Set<string>() };
+        const resolvedUnshared = resolve(
+          {
+            type: "object",
+            properties: {
+              first: { $ref: "#/components/schemas/Oversized" },
+              second: { $ref: "#/components/schemas/Oversized" },
+            },
+          },
+          unsharedTally,
+        );
+        assert.deepEqual(resolvedShared, resolvedUnshared);
+        assert.equal(sharedTally.components.size, 1);
+        assert.deepEqual(
+          [...sharedTally.components],
+          [...unsharedTally.components],
         );
       },
     );

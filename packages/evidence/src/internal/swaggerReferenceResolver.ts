@@ -373,12 +373,7 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
       if (element === undefined || (key === "$ref" && referring)) continue;
       spend(state, key.length);
       if (isData(holder, key))
-        own.push([
-          key,
-          literalValue(element, undefined, undefined, (size) =>
-            spend(state, size),
-          ),
-        ]);
+        own.push([key, literalValue(element, (size) => spend(state, size))]);
       else own.push([key, walk(element, state)]);
     }
     return Object.fromEntries(own);
@@ -416,16 +411,11 @@ const spend = (state: IWalk, size: number): void => {
  */
 export const literalValue = (
   value: unknown,
-  tally?: ITally,
-  open: Set<object> = new Set<object>(),
   onSpend?: (size: number) => void,
+  open: Set<object> = new Set<object>(),
 ): unknown => {
-  const charge = (size: number): void => {
-    if (onSpend !== undefined) onSpend(size);
-    else if (tally !== undefined) tally.size += size;
-  };
   if (value === null || typeof value !== "object") {
-    charge(String(value).length);
+    if (onSpend !== undefined) onSpend(String(value).length);
     return value;
   }
   if (open.has(value))
@@ -433,11 +423,11 @@ export const literalValue = (
   open.add(value);
   try {
     return Array.isArray(value)
-      ? value.map((element) => literalValue(element, tally, open, onSpend))
+      ? value.map((element) => literalValue(element, onSpend, open))
       : Object.fromEntries(
           Object.entries(value).map(([key, element]) => {
-            charge(key.length);
-            return [key, literalValue(element, tally, open, onSpend)];
+            if (onSpend !== undefined) onSpend(key.length);
+            return [key, literalValue(element, onSpend, open)];
           }),
         );
   } finally {

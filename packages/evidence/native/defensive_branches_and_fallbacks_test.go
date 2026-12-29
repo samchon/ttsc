@@ -5,9 +5,11 @@ import (
   "io/fs"
   "os"
   "path/filepath"
+  "strings"
   "testing"
   "time"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -71,23 +73,31 @@ func (reader stubPathReader) EvalSymlinks(name string) (string, error) {
 
 /**
  * Verifies defensive nil/fallback branches across semantic hashing, graph node
- * projection, nil file-rule cache fallbacks, offset clamping, and physical path
- * termination bounds.
+ * projection, nil file-rule cache fallbacks, offset clamping, physical path
+ * termination bounds, host placement/review deduplication, loader import path
+ * normalization, Markdown hybrid parser contracts, and bodiless module scans.
  *
  *  1. Hash inventories containing nil unit, declaration, and review entries and
  *     require distinct digests from empty slices and from non-nil zero entries.
- *  2. Call `graphNodeKindOf` on unknown Prisma symbols, non-operation Swagger
- *     symbols, and TypeScript units and require `("", false)`.
- *  3. Call `fileRuleCleanCache.documentedHosts` on a nil cache receiver and
- *     `lineAt` with negative and past-EOF offsets.
- *  4. Drive `expandTypeScriptPath`, `canonicalTypeScriptDirectory`, and
- *     `physicalTypeScriptPath` with fake readers to verify termination at the
- *     filesystem root and at the 32-hop rewrite bound.
+ *  2. Call `graphNodeKindOf` and `graphRule.GraphNodes` on unsupported Prisma
+ *     symbols, non-operation Swagger symbols, and TypeScript units and require
+ *     no emitted node.
+ *  3. Call `fileRuleCleanCache.documentedHosts` on a nil cache receiver,
+ *     `lineAt` with negative and past-EOF offsets, `referenceCoverage.place`
+ *     with an empty `HostID`, `readHostTags` on duplicate shared-JSDoc nodes,
+ *     `typeScriptLoader.importsOf` with an unnormalized relative path, and
+ *     `scanTypeScriptInventory` on a bodiless `export namespace Empty;`.
+ *  4. Verify Goldmark block-parser contract methods on `markdownHybridBlock`,
+ *     `markdownHybridParser`, `markdownHybridCarry`, and `markdownHybridHeading`
+ *     alongside `scanMarkdownRegions` on an indented hybrid heading block.
+ *  5. Drive `resolveLinkedDirectory`, `expandTypeScriptPath`,
+ *     `canonicalTypeScriptDirectory`, and `physicalTypeScriptPath` with fake
+ *     readers to verify readlink-error, filesystem-root, and 32-hop bounds.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises computeInventorySemanticHash, graphNodeKindOf, fileRuleCleanCache.documentedHosts, lineAt, expandTypeScriptPath, canonicalTypeScriptDirectory, and physicalTypeScriptPath directly with authored edge inputs and stub ProjectInputReader implementations.
- * @evidence contracts/testing.md#independent-expectations Nil elements must hash differently from empty slices and non-nil zero values; unsupported node kinds must report false; clamped offsets must stay within [1, lineCount]; non-converging or absent filesystem readers must terminate cleanly without hanging.
- * @evidence contracts/testing.md#distinguishing-cases Covers nil vs empty vs populated inventory slices, supported vs unsupported artifact/symbol pairs, nil vs non-nil file-rule cache, below-zero vs in-bounds vs past-EOF offsets, and missing-to-root, unsettled-eval-failure, and 32-hop symlink-rewrite paths.
- * @evidence contracts/testing.md#execution-ownership TestDefensiveBranchesAndFallbacks is a native Go unit entry in packages/evidence/native running purely in memory with stub ProjectInputReader callbacks and no filesystem or subprocess effects.
+ * @evidence contracts/testing.md#behavioral-verification Exercises computeInventorySemanticHash, graphNodeKindOf, graphRule.GraphNodes, fileRuleCleanCache.documentedHosts, lineAt, referenceCoverage.place, readHostTags, typeScriptLoader.importsOf, scanTypeScriptInventory, Markdown hybrid parser methods, resolveLinkedDirectory, expandTypeScriptPath, canonicalTypeScriptDirectory, and physicalTypeScriptPath directly with authored edge inputs and stub ProjectInputReader implementations.
+ * @evidence contracts/testing.md#independent-expectations Nil elements must hash differently from empty slices and non-nil zero values; unsupported node kinds must report false and emit zero graph nodes; empty HostID placement must no-op; shared JSDoc nodes must deduplicate; unnormalized preloaded paths must resolve imports; bodiless namespaces must scan without panicking; hybrid parser flags must match CommonMark indentation/interruption rules; non-converging or readlink-failing readers must terminate cleanly.
+ * @evidence contracts/testing.md#distinguishing-cases Covers nil vs empty vs populated inventory slices, supported vs unsupported artifact/symbol pairs, nil vs non-nil file-rule cache, empty vs populated HostID, duplicate vs single JSDoc host nodes, unnormalized vs normalized preloaded paths, bodiless vs block namespaces, indented vs paragraph-interrupting hybrid blocks, and readlink-error, missing-to-root, unsettled-eval-failure, and 32-hop symlink-rewrite paths.
+ * @evidence contracts/testing.md#execution-ownership TestDefensiveBranchesAndFallbacks is a native Go unit entry in packages/evidence/native running purely in memory with stub ProjectInputReader callbacks and no subprocess effects.
  */
 func TestDefensiveBranchesAndFallbacks(t *testing.T) {
   t.Run("computeInventorySemanticHash distinguishes nil entries", func(t *testing.T) {
@@ -175,7 +185,126 @@ func TestDefensiveBranchesAndFallbacks(t *testing.T) {
       t.Fatalf("physicalTypeScriptPath must report unsettled after 32 non-converging expansions")
     }
 
+    // Readlink failure on a symlink pointing to a directory returns cleanly.
+    readlinkFail := evidenceInputReader{host: stubPathReader{
+      lstat:    func(name string) (os.FileInfo, error) { return stubLinkInfo{name: filepath.Base(name)}, nil },
+      stat:     func(name string) (os.FileInfo, error) { return stubDirInfo{name: filepath.Base(name)}, nil },
+      readlink: func(string) (string, error) { return "", errors.New("readlink denied") },
+    }}
+    if got, settled := resolveLinkedDirectory(sample, readlinkFail); !settled || got != sample {
+      t.Fatalf("resolveLinkedDirectory with failing Readlink = (%q, %v), want (%q, true)", got, settled, sample)
+    }
+
     // Verify nil-host rule.ProjectInputReader type compatibility on stub.
     var _ rule.ProjectInputReader = stubPathReader{}
+  })
+
+  t.Run("GraphNodes skips unsupported symbols and place ignores empty HostID", func(t *testing.T) {
+    base := populationBase{Absolute: t.TempDir(), Default: true}
+    files, err := newGlobSet([]string{"schema.prisma"})
+    if err != nil {
+      t.Fatal(err)
+    }
+    corpus := graphCorpus{
+      Config: graphConfig{
+        Claims: []claimSpec{
+          {
+            Index: 0,
+            Type:  artifactTypeScript,
+            Base:  base,
+            References: []referenceSpec{
+              {
+                Index:   0,
+                Type:    artifactPrisma,
+                Base:    base,
+                Files:   files,
+                Symbols: symbolSet{"enum": true},
+              },
+            },
+          },
+        },
+      },
+      graphInventories: graphInventories{
+        Prisma: map[string]*artifactInventory{
+          base.address("schema.prisma"): {
+            Path: "schema.prisma",
+            Type: artifactPrisma,
+            Units: []*evidenceUnit{
+              {
+                ID:       "prisma:schema.prisma:enum:Status",
+                Target:   "schema.prisma#Status",
+                Type:     artifactPrisma,
+                Symbol:   "enum",
+                Path:     "schema.prisma",
+                Line:     1,
+                Readable: "Prisma enum 'Status'",
+              },
+            },
+          },
+        },
+      },
+    }
+    if nodes := (graphRule{}).GraphNodes(&rule.GraphContext{State: &graphCycleState{Corpus: corpus}}); len(nodes) != 0 {
+      t.Fatalf("GraphNodes emitted nodes for unsupported symbol: %+v", nodes)
+    }
+    // Empty HostID placement is a safe no-op even with nil placed map.
+    (&referenceCoverage{}).place(&evidenceDeclaration{HostID: ""}, &evidenceUnit{ID: "u"})
+  })
+
+  t.Run("importsOf normalizes preloaded paths, readHostTags deduplicates shared JSDoc, and bodiless namespaces scan cleanly", func(t *testing.T) {
+    loader := &typeScriptLoader{
+      typeScriptFiles: &typeScriptFiles{
+        preloaded: map[string]*artifactInventory{
+          "src/a.ts": {
+            Imports: map[string]importBinding{
+              "Foo": {Specifier: "./foo", Imported: "Foo"},
+            },
+          },
+        },
+      },
+    }
+    imports, ok := loader.importsOf("./src/a.ts")
+    if !ok || imports["Foo"].Specifier != "./foo" {
+      t.Fatalf("importsOf(./src/a.ts) = (%+v, %v), want Foo -> ./foo", imports, ok)
+    }
+
+    sharedDocFile := parseTestSourceFile(t, "src/shared_doc.ts", "/**\n * @evidence spec.md#a Checked.\n * @evidenceReview spec.md#a #12345678 Verified.\n */\nexport const x = 1;\n")
+    stmt := sharedDocFile.Statements.Nodes[0]
+    cited, reviewed := readHostTags(sharedDocFile, documentedHost{
+      Nodes: []*shimast.Node{stmt, stmt},
+    })
+    if len(cited.order) != 1 || len(reviewed.byKey) != 1 {
+      t.Fatalf("readHostTags duplicate node dedup: cited=%d reviewed=%d, want 1 and 1", len(cited.order), len(reviewed.byKey))
+    }
+
+    bodiless := parseTestSourceFile(t, "src/bodiless.ts", "export namespace Empty;\n")
+    inv := scanTypeScriptInventory("src/bodiless.ts", bodiless)
+    if len(inv.Units) != 1 || inv.Units[0].Target != "Empty" {
+      t.Fatalf("bodiless namespace units = %+v, want [Empty]", inv.Units)
+    }
+  })
+
+  t.Run("Markdown hybrid parser Goldmark block contracts", func(t *testing.T) {
+    block := &markdownHybridBlock{}
+    if block.Dump(nil) == nil {
+      t.Fatalf("markdownHybridBlock.Dump returned nil")
+    }
+    hybrid := &markdownHybridParser{}
+    if hybrid.CanAcceptIndentedLine() {
+      t.Fatalf("markdownHybridParser.CanAcceptIndentedLine = true, want false")
+    }
+    carry := &markdownHybridCarry{Scan: hybrid}
+    if !carry.CanInterruptParagraph() {
+      t.Fatalf("markdownHybridCarry.CanInterruptParagraph = false, want true")
+    }
+    heading := &markdownHybridHeading{Scan: hybrid}
+    if !heading.CanInterruptParagraph() || heading.CanAcceptIndentedLine() {
+      t.Fatalf("markdownHybridHeading flags = (interrupt=%v, indented=%v), want (true, false)", heading.CanInterruptParagraph(), heading.CanAcceptIndentedLine())
+    }
+    content := "Paragraph line\n# Heading <pre>\n    indented\n</pre>\n"
+    lexical, _ := scanMarkdownRegions(content, strings.Split(content, "\n"))
+    if len(lexical) != 5 {
+      t.Fatalf("scanMarkdownRegions returned %d lines, want 5", len(lexical))
+    }
   })
 }
