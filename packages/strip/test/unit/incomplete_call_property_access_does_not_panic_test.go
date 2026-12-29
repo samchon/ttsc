@@ -1,9 +1,9 @@
 package strip_test
 
 import (
-	"testing"
+  "testing"
 
-	shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 // TestIncompleteCallPropertyAccessDoesNotPanic verifies that matching call
@@ -24,27 +24,27 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Multi-pattern default rules contrast with single-exact-pattern rules and a nested incomplete property access so both matching loops exercise their missing-name guard.
 // @evidence contracts/testing.md#execution-ownership In-process Go unit over factory-constructed AST nodes with no Program, files or subprocesses.
 func TestIncompleteCallPropertyAccessDoesNotPanic(t *testing.T) {
-	factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
-	direct := factory.NewPropertyAccessExpression(factory.NewIdentifier("console"), nil, nil, shimast.NodeFlagsNone)
-	nested := factory.NewPropertyAccessExpression(direct, nil, factory.NewIdentifier("log"), shimast.NodeFlagsNone)
+  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+  direct := factory.NewPropertyAccessExpression(factory.NewIdentifier("console"), nil, nil, shimast.NodeFlagsNone)
+  nested := factory.NewPropertyAccessExpression(direct, nil, factory.NewIdentifier("log"), shimast.NodeFlagsNone)
 
-	defaults, err := stripParseStrip(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	single, err := stripParseStrip(map[string]any{"calls": []any{"console.log"}, "statements": []any{}})
-	if err != nil {
-		t.Fatal(err)
-	}
+  defaults, err := stripParseStrip(nil)
+  if err != nil {
+    t.Fatal(err)
+  }
+  single, err := stripParseStrip(map[string]any{"calls": []any{"console.log"}, "statements": []any{}})
+  if err != nil {
+    t.Fatal(err)
+  }
 
-	for _, callee := range []*shimast.Node{direct, nested} {
-		call := factory.NewCallExpression(callee, nil, nil, factory.NewNodeList(nil), shimast.NodeFlagsNone)
-		stmt := factory.NewExpressionStatement(call)
-		if stripShouldStripStatement(stmt, defaults) {
-			t.Fatal("default multi-pattern policy stripped an incomplete property access")
-		}
-		if stripShouldStripStatement(stmt, single) {
-			t.Fatal("single-pattern policy stripped an incomplete property access")
-		}
-	}
+  for _, callee := range []*shimast.Node{direct, nested} {
+    call := factory.NewCallExpression(callee, nil, nil, factory.NewNodeList(nil), shimast.NodeFlagsNone)
+    stmt := factory.NewExpressionStatement(call)
+    if stripShouldStripStatement(stmt, defaults) {
+      t.Fatal("default multi-pattern policy stripped an incomplete property access")
+    }
+    if stripShouldStripStatement(stmt, single) {
+      t.Fatal("single-pattern policy stripped an incomplete property access")
+    }
+  }
 }

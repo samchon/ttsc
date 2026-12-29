@@ -31,10 +31,10 @@ type fullReporter struct {
   rangeRel    int
 }
 
-func (r *fullReporter) ReportFix(_ *shimast.Node, _ string, _ ...TextEdit)         { r.fixes++ }
-func (r *fullReporter) ReportRangeFix(_, _ int, _ string, _ ...TextEdit)           { r.rangeFixes++ }
+func (r *fullReporter) ReportFix(_ *shimast.Node, _ string, _ ...TextEdit)          { r.fixes++ }
+func (r *fullReporter) ReportRangeFix(_, _ int, _ string, _ ...TextEdit)            { r.rangeFixes++ }
 func (r *fullReporter) ReportSuggestion(_ *shimast.Node, _ string, _ ...Suggestion) { r.suggestions++ }
-func (r *fullReporter) ReportRangeSuggestion(_, _ int, _ string, _ ...Suggestion)  { r.rangeSugg++ }
+func (r *fullReporter) ReportRangeSuggestion(_, _ int, _ string, _ ...Suggestion)   { r.rangeSugg++ }
 func (r *fullReporter) ReportRelated(_ *shimast.Node, _ string, _ ...RelatedInformation) {
   r.related++
 }
@@ -52,7 +52,7 @@ func (r *minimalProjectReporter) Report(message string) { r.messages = append(r.
 
 type fullProjectReporter struct {
   minimalProjectReporter
-  state     any
+  state      any
   severities []Severity
 }
 

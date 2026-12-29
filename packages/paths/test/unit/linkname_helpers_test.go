@@ -5,58 +5,58 @@
 package paths_test
 
 import (
-	_ "unsafe"
+  _ "unsafe"
 
-	shimast "github.com/microsoft/typescript-go/shim/ast"
-	shimchecker "github.com/microsoft/typescript-go/shim/checker"
-	shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
-	shimtspath "github.com/microsoft/typescript-go/shim/tspath"
-	_ "github.com/samchon/ttsc/packages/paths/driver"
-	"github.com/samchon/ttsc/packages/ttsc/driver"
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  _ "github.com/samchon/ttsc/packages/paths/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
 type pathsRewriter struct {
-	checker         *shimchecker.Checker
-	program         *shimcompiler.Program
-	aliases         *shimcompiler.PathMappings
-	basePath        string
-	caseSensitivity shimtspath.CaseSensitivity
-	sourceFiles     map[string]*shimast.SourceFile
-	resolvedSpecs   map[string]pathsResolvedSpec
-	resolvedOutputs map[*shimast.SourceFile]string
-	modules         *pathsProgramModules
+  checker         *shimchecker.Checker
+  program         *shimcompiler.Program
+  aliases         *shimcompiler.PathMappings
+  basePath        string
+  caseSensitivity shimtspath.CaseSensitivity
+  sourceFiles     map[string]*shimast.SourceFile
+  resolvedSpecs   map[string]pathsResolvedSpec
+  resolvedOutputs map[*shimast.SourceFile]string
+  modules         *pathsProgramModules
 }
 
 type pathsProgramModules struct {
-	program  *shimcompiler.Program
-	required map[pathsModuleRequest]pathsResolvedModule
+  program  *shimcompiler.Program
+  required map[pathsModuleRequest]pathsResolvedModule
 }
 
 type pathsModuleRequest struct {
-	folder    string
-	specifier string
+  folder    string
+  specifier string
 }
 
 type pathsResolvedModule struct {
-	file     shimtspath.RootedFilePath
-	resolved bool
+  file     shimtspath.RootedFilePath
+  resolved bool
 }
 
 type pathsProjection struct {
-	specifiers []pathsModuleSpecifier
-	rewrites   []string
-	tree       *shimast.SourceFile
+  specifiers []pathsModuleSpecifier
+  rewrites   []string
+  tree       *shimast.SourceFile
 }
 
 type pathsModuleSpecifier struct {
-	literal *shimast.Node
-	loader  *shimast.Node
+  literal *shimast.Node
+  loader  *shimast.Node
 }
 
 type pathsResolvedSpec struct {
-	source  *shimast.SourceFile
-	matched bool
-	first   bool
+  source  *shimast.SourceFile
+  matched bool
+  first   bool
 }
 
 // registeredPlugins reads the registrations of this test process. The paths

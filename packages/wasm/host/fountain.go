@@ -18,18 +18,18 @@
 package host
 
 import (
-	"encoding/json"
-	"fmt"
-	"math"
-	"path/filepath"
-	"slices"
-	"sync"
+  "encoding/json"
+  "fmt"
+  "math"
+  "path/filepath"
+  "slices"
+  "sync"
 
-	"github.com/microsoft/typescript-go/shim/ast"
-	"github.com/microsoft/typescript-go/shim/astnav"
-	shimscanner "github.com/microsoft/typescript-go/shim/scanner"
+  "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/microsoft/typescript-go/shim/astnav"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 
-	"github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
 // snapshotEntry pairs a Program with the cwd it was loaded against so we can
@@ -44,9 +44,9 @@ import (
 // two fountain verbs invoked in the same frame could land their Checker
 // reads on opposite sides of an internal mutation and corrupt state.
 type snapshotEntry struct {
-	mu   sync.Mutex
-	prog *driver.Program
-	cwd  string
+  mu   sync.Mutex
+  prog *driver.Program
+  cwd  string
 }
 
 // SnapshotResult is the response shape for `snapshot()`.
@@ -61,8 +61,8 @@ type snapshotEntry struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work SnapshotResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation SnapshotResult is a data type and performs no native filesystem, path or process operation.
 type SnapshotResult struct {
-	// Handle is opaque and valid until released in this wasm instance.
-	Handle string `json:"handle"`
+  // Handle is opaque and valid until released in this wasm instance.
+  Handle string `json:"handle"`
 }
 
 // ReleaseSnapshotResult is the response shape for `releaseSnapshot()`.
@@ -76,8 +76,8 @@ type SnapshotResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work ReleaseSnapshotResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation ReleaseSnapshotResult is a data type and performs no native filesystem, path or process operation.
 type ReleaseSnapshotResult struct {
-	// Released is false when the handle was never present or already removed.
-	Released bool `json:"released"`
+  // Released is false when the handle was never present or already removed.
+  Released bool `json:"released"`
 }
 
 // ListSnapshotsResult is the response shape for `snapshots()`.
@@ -91,8 +91,8 @@ type ReleaseSnapshotResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work ListSnapshotsResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation ListSnapshotsResult is a data type and performs no native filesystem, path or process operation.
 type ListSnapshotsResult struct {
-	// Handles lists live registry keys in sorted order; empty encodes as [].
-	Handles []string `json:"handles"`
+  // Handles lists live registry keys in sorted order; empty encodes as [].
+  Handles []string `json:"handles"`
 }
 
 // GetSourceFilesResult is the response shape for `getSourceFiles()`.
@@ -106,8 +106,8 @@ type ListSnapshotsResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work GetSourceFilesResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation GetSourceFilesResult is a data type and performs no native filesystem, path or process operation.
 type GetSourceFilesResult struct {
-	// Files excludes declarations; paths outside cwd remain absolute slash paths.
-	Files []string `json:"files"`
+  // Files excludes declarations; paths outside cwd remain absolute slash paths.
+  Files []string `json:"files"`
 }
 
 // GetSourceFileTextResult is the response shape for `getSourceFileText()`.
@@ -121,8 +121,8 @@ type GetSourceFilesResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work GetSourceFileTextResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation GetSourceFileTextResult is a data type and performs no native filesystem, path or process operation.
 type GetSourceFileTextResult struct {
-	// Text is the source currently held by the retained Program, including rewrites.
-	Text string `json:"text"`
+  // Text is the source currently held by the retained Program, including rewrites.
+  Text string `json:"text"`
 }
 
 // GetDiagnosticsResult is the response shape for `getDiagnostics()`.
@@ -136,8 +136,8 @@ type GetSourceFileTextResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work GetDiagnosticsResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation GetDiagnosticsResult is a data type and performs no native filesystem, path or process operation.
 type GetDiagnosticsResult struct {
-	// Diagnostics is an initialized slice, so no selected messages encodes as [].
-	Diagnostics []CompileDiagnostic `json:"diagnostics"`
+  // Diagnostics is an initialized slice, so no selected messages encodes as [].
+  Diagnostics []CompileDiagnostic `json:"diagnostics"`
 }
 
 // NodeInfo is the serialized AST node returned by `getNodeAtPosition`.
@@ -151,21 +151,21 @@ type GetDiagnosticsResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work NodeInfo is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation NodeInfo is a data type and performs no native filesystem, path or process operation.
 type NodeInfo struct {
-	// Kind is the numeric TypeScript-Go AST kind.
-	Kind int `json:"kind"`
+  // Kind is the numeric TypeScript-Go AST kind.
+  Kind int `json:"kind"`
 
-	// KindName is its human-readable Stringer name.
-	KindName string `json:"kindName"`
+  // KindName is its human-readable Stringer name.
+  KindName string `json:"kindName"`
 
-	// Pos is the inclusive UTF-8 byte offset of the token's first byte, after any
-	// leading whitespace and comments.
-	Pos int `json:"pos"`
+  // Pos is the inclusive UTF-8 byte offset of the token's first byte, after any
+  // leading whitespace and comments.
+  Pos int `json:"pos"`
 
-	// End is the exclusive UTF-8 byte offset.
-	End int `json:"end"`
+  // End is the exclusive UTF-8 byte offset.
+  End int `json:"end"`
 
-	// Text is omitted when the scanner has no nonempty source spelling.
-	Text string `json:"text,omitempty"`
+  // Text is omitted when the scanner has no nonempty source spelling.
+  Text string `json:"text,omitempty"`
 }
 
 // GetNodeAtPositionResult is the response shape for `getNodeAtPosition()`.
@@ -179,8 +179,8 @@ type NodeInfo struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work GetNodeAtPositionResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation GetNodeAtPositionResult is a data type and performs no native filesystem, path or process operation.
 type GetNodeAtPositionResult struct {
-	// Node encodes as null when no syntax token touches the queried position.
-	Node *NodeInfo `json:"node"`
+  // Node encodes as null when no syntax token touches the queried position.
+  Node *NodeInfo `json:"node"`
 }
 
 // TypeInfo is the serialized type returned by `getTypeAtPosition`.
@@ -194,11 +194,11 @@ type GetNodeAtPositionResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work TypeInfo is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation TypeInfo is a data type and performs no native filesystem, path or process operation.
 type TypeInfo struct {
-	// Text is the checker's TypeToString presentation.
-	Text string `json:"text"`
+  // Text is the checker's TypeToString presentation.
+  Text string `json:"text"`
 
-	// Flags is the numeric TypeScript-Go TypeFlags bitmask.
-	Flags int `json:"flags"`
+  // Flags is the numeric TypeScript-Go TypeFlags bitmask.
+  Flags int `json:"flags"`
 }
 
 // GetTypeAtPositionResult is the response shape for `getTypeAtPosition()`.
@@ -212,8 +212,8 @@ type TypeInfo struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work GetTypeAtPositionResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation GetTypeAtPositionResult is a data type and performs no native filesystem, path or process operation.
 type GetTypeAtPositionResult struct {
-	// Type encodes as null when the touching token has no semantic type result.
-	Type *TypeInfo `json:"type"`
+  // Type encodes as null when the touching token has no semantic type result.
+  Type *TypeInfo `json:"type"`
 }
 
 // SymbolDeclaration is the serialized declaration site returned by
@@ -228,15 +228,15 @@ type GetTypeAtPositionResult struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work SymbolDeclaration is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation SymbolDeclaration is a data type and performs no native filesystem, path or process operation.
 type SymbolDeclaration struct {
-	// File is a project-relative or outside absolute path, nil for source-less nodes.
-	File *string `json:"file"`
+  // File is a project-relative or outside absolute path, nil for source-less nodes.
+  File *string `json:"file"`
 
-	// Pos is the inclusive UTF-8 byte offset of the declaration's first token,
-	// after any leading whitespace, comments and JSDoc.
-	Pos int `json:"pos"`
+  // Pos is the inclusive UTF-8 byte offset of the declaration's first token,
+  // after any leading whitespace, comments and JSDoc.
+  Pos int `json:"pos"`
 
-	// End is the declaration's exclusive UTF-8 byte offset.
-	End int `json:"end"`
+  // End is the declaration's exclusive UTF-8 byte offset.
+  End int `json:"end"`
 }
 
 // SymbolInfo is the serialized symbol returned by `getSymbolAtPosition`.
@@ -250,20 +250,20 @@ type SymbolDeclaration struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work SymbolInfo is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation SymbolInfo is a data type and performs no native filesystem, path or process operation.
 type SymbolInfo struct {
-	// Name is the raw name, including TypeScript internal prefix markers.
-	Name string `json:"name"`
+  // Name is the raw name, including TypeScript internal prefix markers.
+  Name string `json:"name"`
 
-	// Text is the optional checker-printed symbol representation.
-	Text string `json:"text,omitempty"`
+  // Text is the optional checker-printed symbol representation.
+  Text string `json:"text,omitempty"`
 
-	// Flags is the numeric TypeScript-Go SymbolFlags bitmask.
-	Flags int `json:"flags"`
+  // Flags is the numeric TypeScript-Go SymbolFlags bitmask.
+  Flags int `json:"flags"`
 
-	// Declarations contains at most 16 sites and is omitted when empty.
-	Declarations []SymbolDeclaration `json:"declarations,omitempty"`
+  // Declarations contains at most 16 sites and is omitted when empty.
+  Declarations []SymbolDeclaration `json:"declarations,omitempty"`
 
-	// DeclarationCount retains the original total and is omitted when zero.
-	DeclarationCount int `json:"declarationCount,omitempty"`
+  // DeclarationCount retains the original total and is omitted when zero.
+  DeclarationCount int `json:"declarationCount,omitempty"`
 }
 
 // GetSymbolAtPositionResult is the response shape for `getSymbolAtPosition()`.
@@ -277,36 +277,36 @@ type SymbolInfo struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work GetSymbolAtPositionResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation GetSymbolAtPositionResult is a data type and performs no native filesystem, path or process operation.
 type GetSymbolAtPositionResult struct {
-	// Symbol encodes as null when the touching token has no associated symbol.
-	Symbol *SymbolInfo `json:"symbol"`
+  // Symbol encodes as null when the touching token has no associated symbol.
+  Symbol *SymbolInfo `json:"symbol"`
 }
 
 // snapshot({cwd, tsconfig?}) loads the project once and retains the Program for
 // follow-up queries. The returned handle is opaque; treat it as a string.
 func (api *API) snapshot(options Options) Response {
-	cwd := options.text("cwd")
-	if cwd == "" {
-		return failure(2, "host.snapshot: \"cwd\" is required")
-	}
-	prog, diags, err := api.files.LoadProgram(cwd, tsconfigOption(options), driver.LoadProgramOptions{
-		ForceNoEmit: true,
-	})
-	if err != nil {
-		return failure(2, err.Error())
-	}
-	if prog == nil {
-		msg := "host.snapshot: project load failed"
-		if len(diags) > 0 {
-			msg = diags[0].Message
-		}
-		return failure(2, msg)
-	}
-	api.snapshotsMu.Lock()
-	defer api.snapshotsMu.Unlock()
-	api.handles++
-	handle := fmt.Sprintf("snap-%d", api.handles)
-	api.snapshots[handle] = &snapshotEntry{prog: prog, cwd: cwd}
-	return success(SnapshotResult{Handle: handle})
+  cwd := options.text("cwd")
+  if cwd == "" {
+    return failure(2, "host.snapshot: \"cwd\" is required")
+  }
+  prog, diags, err := api.files.LoadProgram(cwd, tsconfigOption(options), driver.LoadProgramOptions{
+    ForceNoEmit: true,
+  })
+  if err != nil {
+    return failure(2, err.Error())
+  }
+  if prog == nil {
+    msg := "host.snapshot: project load failed"
+    if len(diags) > 0 {
+      msg = diags[0].Message
+    }
+    return failure(2, msg)
+  }
+  api.snapshotsMu.Lock()
+  defer api.snapshotsMu.Unlock()
+  api.handles++
+  handle := fmt.Sprintf("snap-%d", api.handles)
+  api.snapshots[handle] = &snapshotEntry{prog: prog, cwd: cwd}
+  return success(SnapshotResult{Handle: handle})
 }
 
 // releaseSnapshot({handle}) removes a snapshot and closes its Program.
@@ -319,95 +319,95 @@ func (api *API) snapshot(options Options) Response {
 // (withSnapshot's RLock) finishes before the Program is closed. This is the
 // pair of the TOCTOU guarantee documented on withSnapshot.
 func (api *API) releaseSnapshot(options Options) Response {
-	handle := options.text("handle")
-	if handle == "" {
-		return failure(2, "host.releaseSnapshot: \"handle\" is required")
-	}
-	api.snapshotsMu.Lock()
-	defer api.snapshotsMu.Unlock()
-	entry, ok := api.snapshots[handle]
-	if !ok {
-		return success(ReleaseSnapshotResult{Released: false})
-	}
-	delete(api.snapshots, handle)
-	if entry.prog != nil {
-		// Recover from any panic inside Close so the rest of the wasm
-		// instance survives; the entry has already been removed from
-		// the table so the handle is effectively released either way.
-		func() {
-			defer func() { _ = recover() }()
-			_ = entry.prog.Close()
-		}()
-	}
-	return success(ReleaseSnapshotResult{Released: true})
+  handle := options.text("handle")
+  if handle == "" {
+    return failure(2, "host.releaseSnapshot: \"handle\" is required")
+  }
+  api.snapshotsMu.Lock()
+  defer api.snapshotsMu.Unlock()
+  entry, ok := api.snapshots[handle]
+  if !ok {
+    return success(ReleaseSnapshotResult{Released: false})
+  }
+  delete(api.snapshots, handle)
+  if entry.prog != nil {
+    // Recover from any panic inside Close so the rest of the wasm
+    // instance survives; the entry has already been removed from
+    // the table so the handle is effectively released either way.
+    func() {
+      defer func() { _ = recover() }()
+      _ = entry.prog.Close()
+    }()
+  }
+  return success(ReleaseSnapshotResult{Released: true})
 }
 
 // listSnapshots is a debug aid: it lets an embedder verify it has released what
 // it thinks it has.
 func (api *API) listSnapshots(Options) Response {
-	api.snapshotsMu.RLock()
-	handles := make([]string, 0, len(api.snapshots))
-	for h := range api.snapshots {
-		handles = append(handles, h)
-	}
-	api.snapshotsMu.RUnlock()
-	slices.Sort(handles)
-	return success(ListSnapshotsResult{Handles: handles})
+  api.snapshotsMu.RLock()
+  handles := make([]string, 0, len(api.snapshots))
+  for h := range api.snapshots {
+    handles = append(handles, h)
+  }
+  api.snapshotsMu.RUnlock()
+  slices.Sort(handles)
+  return success(ListSnapshotsResult{Handles: handles})
 }
 
 // getSourceFiles({handle}) lists the non-declaration source files in the
 // program, keyed by project-relative path (same convention as build/transform
 // output).
 func (api *API) getSourceFiles(options Options) Response {
-	return api.withSnapshot(options, func(entry *snapshotEntry) Response {
-		files := entry.prog.SourceFiles()
-		out := make([]string, 0, len(files))
-		for _, f := range files {
-			out = append(out, driver.TransformOutputKey(entry.cwd, string(f.FileName())))
-		}
-		return success(GetSourceFilesResult{Files: out})
-	})
+  return api.withSnapshot(options, func(entry *snapshotEntry) Response {
+    files := entry.prog.SourceFiles()
+    out := make([]string, 0, len(files))
+    for _, f := range files {
+      out = append(out, driver.TransformOutputKey(entry.cwd, string(f.FileName())))
+    }
+    return success(GetSourceFilesResult{Files: out})
+  })
 }
 
 // getSourceFileText({handle, path}) returns the current source text the Program
 // is holding for the file. After transform plugins have run, this reflects the
 // post-transform text.
 func (api *API) getSourceFileText(options Options) Response {
-	return api.withSnapshot(options, func(entry *snapshotEntry) Response {
-		path := options.text("path")
-		if path == "" {
-			return failure(2, "host.getSourceFileText: \"path\" is required")
-		}
-		file := resolveSnapshotFile(entry, path)
-		if file == nil {
-			return failure(2, fmt.Sprintf("host.getSourceFileText: file not found: %q", path))
-		}
-		return success(GetSourceFileTextResult{Text: file.Text()})
-	})
+  return api.withSnapshot(options, func(entry *snapshotEntry) Response {
+    path := options.text("path")
+    if path == "" {
+      return failure(2, "host.getSourceFileText: \"path\" is required")
+    }
+    file := resolveSnapshotFile(entry, path)
+    if file == nil {
+      return failure(2, fmt.Sprintf("host.getSourceFileText: file not found: %q", path))
+    }
+    return success(GetSourceFileTextResult{Text: file.Text()})
+  })
 }
 
 // getDiagnostics({handle, file?}) returns the same diagnostic shape as
 // build/check/transform. When `file` is set, results are filtered to that
 // project-relative path.
 func (api *API) getDiagnostics(options Options) Response {
-	return api.withSnapshot(options, func(entry *snapshotEntry) Response {
-		filter := options.text("file")
-		diags := entry.prog.Diagnostics()
-		out := make([]CompileDiagnostic, 0, len(diags))
-		for _, d := range diags {
-			if filter != "" {
-				if d.File == "" {
-					continue
-				}
-				slashed := filepath.ToSlash(d.File)
-				if driver.TransformOutputKey(entry.cwd, slashed) != filter && slashed != filter {
-					continue
-				}
-			}
-			out = append(out, NewCompileDiagnostic(d))
-		}
-		return success(GetDiagnosticsResult{Diagnostics: out})
-	})
+  return api.withSnapshot(options, func(entry *snapshotEntry) Response {
+    filter := options.text("file")
+    diags := entry.prog.Diagnostics()
+    out := make([]CompileDiagnostic, 0, len(diags))
+    for _, d := range diags {
+      if filter != "" {
+        if d.File == "" {
+          continue
+        }
+        slashed := filepath.ToSlash(d.File)
+        if driver.TransformOutputKey(entry.cwd, slashed) != filter && slashed != filter {
+          continue
+        }
+      }
+      out = append(out, NewCompileDiagnostic(d))
+    }
+    return success(GetDiagnosticsResult{Diagnostics: out})
+  })
 }
 
 // getNodeAtPosition({handle, path, position}) returns the token touching the
@@ -415,10 +415,10 @@ func (api *API) getDiagnostics(options Options) Response {
 // `{node: null}`. JS callers with a UTF-16 line/character pair must resolve it
 // to a byte offset first.
 func (api *API) getNodeAtPosition(options Options) Response {
-	return api.withSnapshotPosition(options, func(_ *snapshotEntry, file *ast.SourceFile, pos int) Response {
-		node := tokenAtPosition(file, pos)
-		return success(GetNodeAtPositionResult{Node: nodeInfoOf(file, node)})
-	})
+  return api.withSnapshotPosition(options, func(_ *snapshotEntry, file *ast.SourceFile, pos int) Response {
+    node := tokenAtPosition(file, pos)
+    return success(GetNodeAtPositionResult{Node: nodeInfoOf(file, node)})
+  })
 }
 
 // getTypeAtPosition({handle, path, position}) resolves the touching token, then
@@ -426,38 +426,38 @@ func (api *API) getNodeAtPosition(options Options) Response {
 // Returns `{type: null}` when no token has type semantics, including
 // whitespace, comments, and punctuation.
 func (api *API) getTypeAtPosition(options Options) Response {
-	return api.withSnapshotPosition(options, func(entry *snapshotEntry, file *ast.SourceFile, pos int) Response {
-		node := tokenAtPosition(file, pos)
-		if !hasTypeAtLocation(node) || entry.prog.Checker == nil {
-			return success(GetTypeAtPositionResult{Type: nil})
-		}
-		// The file itself holds every position, and the checker answers a node
-		// without a type with its error type, so neither result is nil.
-		t := entry.prog.Checker.GetTypeAtLocation(ast.GetNodeAtPosition(file, pos, false))
-		return success(GetTypeAtPositionResult{
-			Type: &TypeInfo{
-				Text:  entry.prog.Checker.TypeToString(t),
-				Flags: int(t.Flags()),
-			},
-		})
-	})
+  return api.withSnapshotPosition(options, func(entry *snapshotEntry, file *ast.SourceFile, pos int) Response {
+    node := tokenAtPosition(file, pos)
+    if !hasTypeAtLocation(node) || entry.prog.Checker == nil {
+      return success(GetTypeAtPositionResult{Type: nil})
+    }
+    // The file itself holds every position, and the checker answers a node
+    // without a type with its error type, so neither result is nil.
+    t := entry.prog.Checker.GetTypeAtLocation(ast.GetNodeAtPosition(file, pos, false))
+    return success(GetTypeAtPositionResult{
+      Type: &TypeInfo{
+        Text:  entry.prog.Checker.TypeToString(t),
+        Flags: int(t.Flags()),
+      },
+    })
+  })
 }
 
 // getSymbolAtPosition({handle, path, position}) returns `{symbol: null}` when
 // the touching token has no associated symbol, including punctuation,
 // whitespace, and comments.
 func (api *API) getSymbolAtPosition(options Options) Response {
-	return api.withSnapshotPosition(options, func(entry *snapshotEntry, file *ast.SourceFile, pos int) Response {
-		node := tokenAtPosition(file, pos)
-		if node == nil || entry.prog.Checker == nil {
-			return success(GetSymbolAtPositionResult{Symbol: nil})
-		}
-		sym := entry.prog.Checker.GetSymbolAtLocation(node)
-		if sym == nil {
-			return success(GetSymbolAtPositionResult{Symbol: nil})
-		}
-		return success(GetSymbolAtPositionResult{Symbol: symbolInfoOf(entry, sym)})
-	})
+  return api.withSnapshotPosition(options, func(entry *snapshotEntry, file *ast.SourceFile, pos int) Response {
+    node := tokenAtPosition(file, pos)
+    if node == nil || entry.prog.Checker == nil {
+      return success(GetSymbolAtPositionResult{Symbol: nil})
+    }
+    sym := entry.prog.Checker.GetSymbolAtLocation(node)
+    if sym == nil {
+      return success(GetSymbolAtPositionResult{Symbol: nil})
+    }
+    return success(GetSymbolAtPositionResult{Symbol: symbolInfoOf(entry, sym)})
+  })
 }
 
 // withSnapshot is the shared envelope for every read-only fountain verb. It
@@ -473,19 +473,19 @@ func (api *API) getSymbolAtPosition(options Options) Response {
 //     thread-safe; two fountain verbs invoked in the same frame could
 //     otherwise interleave Checker state mutations.
 func (api *API) withSnapshot(options Options, fn func(*snapshotEntry) Response) Response {
-	handle := options.text("handle")
-	if handle == "" {
-		return failure(2, "host: \"handle\" is required")
-	}
-	api.snapshotsMu.RLock()
-	defer api.snapshotsMu.RUnlock()
-	entry := api.snapshots[handle]
-	if entry == nil {
-		return failure(2, fmt.Sprintf("host: snapshot %q not found (already released or never created)", handle))
-	}
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	return fn(entry)
+  handle := options.text("handle")
+  if handle == "" {
+    return failure(2, "host: \"handle\" is required")
+  }
+  api.snapshotsMu.RLock()
+  defer api.snapshotsMu.RUnlock()
+  entry := api.snapshots[handle]
+  if entry == nil {
+    return failure(2, fmt.Sprintf("host: snapshot %q not found (already released or never created)", handle))
+  }
+  entry.mu.Lock()
+  defer entry.mu.Unlock()
+  return fn(entry)
 }
 
 // withSnapshotPosition is the shared envelope for the 3 position-bound
@@ -494,52 +494,52 @@ func (api *API) withSnapshot(options Options, fn func(*snapshotEntry) Response) 
 // position must address an existing byte, so the offset at end-of-file is
 // rejected before it can reach AST navigation.
 func (api *API) withSnapshotPosition(options Options, fn func(*snapshotEntry, *ast.SourceFile, int) Response) Response {
-	return api.withSnapshot(options, func(entry *snapshotEntry) Response {
-		path := options.text("path")
-		if path == "" {
-			return failure(2, "host: \"path\" is required")
-		}
-		offset, ok := options.number("position")
-		if !ok {
-			return failure(2, "host: \"position\" must be a number (byte offset)")
-		}
-		if math.IsNaN(offset) || math.IsInf(offset, 0) || math.Trunc(offset) != offset || offset < 0 {
-			return failure(2, "host: \"position\" must be a finite non-negative integer byte offset")
-		}
-		file := resolveSnapshotFile(entry, path)
-		if file == nil {
-			return failure(2, fmt.Sprintf("host: file %q not found in snapshot", path))
-		}
-		if offset >= float64(len(file.Text())) {
-			return failure(2, fmt.Sprintf("host: \"position\" %v is outside file length %d", offset, len(file.Text())))
-		}
-		return fn(entry, file, int(offset))
-	})
+  return api.withSnapshot(options, func(entry *snapshotEntry) Response {
+    path := options.text("path")
+    if path == "" {
+      return failure(2, "host: \"path\" is required")
+    }
+    offset, ok := options.number("position")
+    if !ok {
+      return failure(2, "host: \"position\" must be a number (byte offset)")
+    }
+    if math.IsNaN(offset) || math.IsInf(offset, 0) || math.Trunc(offset) != offset || offset < 0 {
+      return failure(2, "host: \"position\" must be a finite non-negative integer byte offset")
+    }
+    file := resolveSnapshotFile(entry, path)
+    if file == nil {
+      return failure(2, fmt.Sprintf("host: file %q not found in snapshot", path))
+    }
+    if offset >= float64(len(file.Text())) {
+      return failure(2, fmt.Sprintf("host: \"position\" %v is outside file length %d", offset, len(file.Text())))
+    }
+    return fn(entry, file, int(offset))
+  })
 }
 
 // tokenAtPosition resolves the exact token at pos. GetTouchingToken returns a
 // containing AST node when a gap has no token, so preserve the fountain
 // contract by filtering that fallback out explicitly.
 func tokenAtPosition(file *ast.SourceFile, pos int) *ast.Node {
-	node := astnav.GetTouchingToken(file, pos)
-	if node == nil || !ast.IsTokenKind(node.Kind) {
-		return nil
-	}
-	return node
+  node := astnav.GetTouchingToken(file, pos)
+  if node == nil || !ast.IsTokenKind(node.Kind) {
+    return nil
+  }
+  return node
 }
 
 // hasTypeAtLocation mirrors the public checker entrypoint's semantic cases.
 // It deliberately excludes punctuation tokens, whose checker fallback is the
 // error type even though a cursor query has no meaningful type answer.
 func hasTypeAtLocation(node *ast.Node) bool {
-	return node != nil && (ast.IsPartOfTypeNode(node) ||
-		ast.IsExpressionNode(node) ||
-		ast.IsTypeDeclaration(node) ||
-		ast.IsTypeDeclarationName(node) ||
-		ast.IsBindingElement(node) ||
-		ast.IsDeclaration(node) ||
-		ast.IsDeclarationNameOrImportPropertyName(node) ||
-		ast.IsBindingPattern(node))
+  return node != nil && (ast.IsPartOfTypeNode(node) ||
+    ast.IsExpressionNode(node) ||
+    ast.IsTypeDeclaration(node) ||
+    ast.IsTypeDeclarationName(node) ||
+    ast.IsBindingElement(node) ||
+    ast.IsDeclaration(node) ||
+    ast.IsDeclarationNameOrImportPropertyName(node) ||
+    ast.IsBindingPattern(node))
 }
 
 // resolveSnapshotFile finds a SourceFile by path, accepting either an
@@ -548,21 +548,21 @@ func hasTypeAtLocation(node *ast.Node) bool {
 // The Program resolves a relative path against the directory of its config,
 // which may hold another file of that name.
 func resolveSnapshotFile(entry *snapshotEntry, path string) *ast.SourceFile {
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(entry.cwd, path)
-	}
-	return entry.prog.SourceFile(path)
+  if !filepath.IsAbs(path) {
+    path = filepath.Join(entry.cwd, path)
+  }
+  return entry.prog.SourceFile(path)
 }
 
 // success wraps a JSON-able payload in the standard `{code, stdout, stderr,
 // result}` envelope. The payload is JSON-encoded into `result`; JS callers
 // `parseResult<T>` it the same way they do for build/check/transform.
 func success(payload any) Response {
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return failure(3, fmt.Sprintf("host: fountain result marshal failed: %v", err))
-	}
-	return Response{Result: string(data)}
+  data, err := json.Marshal(payload)
+  if err != nil {
+    return failure(3, fmt.Sprintf("host: fountain result marshal failed: %v", err))
+  }
+  return Response{Result: string(data)}
 }
 
 // nodeInfoOf converts a *ast.Node into the JSON-serializable NodeInfo.
@@ -571,54 +571,54 @@ func success(payload any) Response {
 // TypeScript-Go's Node.Pos is the full start, which includes that trivia, so
 // reporting it would give an interval wider than the Text it describes.
 func nodeInfoOf(file *ast.SourceFile, node *ast.Node) *NodeInfo {
-	if node == nil {
-		return nil
-	}
-	info := &NodeInfo{
-		Kind:     int(node.Kind),
-		KindName: astKindName(node.Kind),
-		Pos:      tokenStart(file, node),
-		End:      node.End(),
-	}
-	if text := shimscanner.GetTextOfNode(node); text != "" {
-		info.Text = text
-	}
-	return info
+  if node == nil {
+    return nil
+  }
+  info := &NodeInfo{
+    Kind:     int(node.Kind),
+    KindName: astKindName(node.Kind),
+    Pos:      tokenStart(file, node),
+    End:      node.End(),
+  }
+  if text := shimscanner.GetTextOfNode(node); text != "" {
+    info.Text = text
+  }
+  return info
 }
 
 // symbolInfoOf converts a *ast.Symbol into the JSON-serializable SymbolInfo,
 // including up to a few declaration sites so callers can implement "go to
 // definition" without follow-up snapshot queries.
 func symbolInfoOf(entry *snapshotEntry, sym *ast.Symbol) *SymbolInfo {
-	info := &SymbolInfo{
-		Name:  ast.SymbolNameOf(sym),
-		Text:  entry.prog.Checker.SymbolToString(sym),
-		Flags: int(ast.SymbolFlagsOf(sym)),
-	}
-	decls := ast.SymbolDeclarationsOf(sym)
-	if len(decls) > 0 {
-		// Cap at 16 to keep merged-namespace symbols (e.g. global lib types)
-		// from ballooning the response.
-		const maxDecls = 16
-		n := len(decls)
-		capped := n
-		if n > maxDecls {
-			capped = maxDecls
-		}
-		out := make([]SymbolDeclaration, 0, capped)
-		for _, d := range decls[:capped] {
-			item := SymbolDeclaration{Pos: d.Pos(), End: d.End()}
-			if file := ast.GetSourceFileOfNode(d); file != nil {
-				item.Pos = tokenStart(file, d)
-				key := driver.TransformOutputKey(entry.cwd, string(file.FileName()))
-				item.File = &key
-			}
-			out = append(out, item)
-		}
-		info.Declarations = out
-		info.DeclarationCount = n
-	}
-	return info
+  info := &SymbolInfo{
+    Name:  ast.SymbolNameOf(sym),
+    Text:  entry.prog.Checker.SymbolToString(sym),
+    Flags: int(ast.SymbolFlagsOf(sym)),
+  }
+  decls := ast.SymbolDeclarationsOf(sym)
+  if len(decls) > 0 {
+    // Cap at 16 to keep merged-namespace symbols (e.g. global lib types)
+    // from ballooning the response.
+    const maxDecls = 16
+    n := len(decls)
+    capped := n
+    if n > maxDecls {
+      capped = maxDecls
+    }
+    out := make([]SymbolDeclaration, 0, capped)
+    for _, d := range decls[:capped] {
+      item := SymbolDeclaration{Pos: d.Pos(), End: d.End()}
+      if file := ast.GetSourceFileOfNode(d); file != nil {
+        item.Pos = tokenStart(file, d)
+        key := driver.TransformOutputKey(entry.cwd, string(file.FileName()))
+        item.File = &key
+      }
+      out = append(out, item)
+    }
+    info.Declarations = out
+    info.DeclarationCount = n
+  }
+  return info
 }
 
 // tokenStart returns the byte offset of node's first token. It skips the leading
@@ -626,11 +626,11 @@ func symbolInfoOf(entry *snapshotEntry, sym *ast.Symbol) *SymbolInfo {
 // to a declaration is such a comment, so a declaration starts at its own first
 // token rather than at its documentation.
 func tokenStart(file *ast.SourceFile, node *ast.Node) int {
-	return shimscanner.GetTokenPosOfNode(node, file, false)
+  return shimscanner.GetTokenPosOfNode(node, file, false)
 }
 
 // astKindName renders an ast.Kind to its string representation. ast.Kind has
 // a Stringer impl in tsgo (`%v` produces "FunctionDeclaration" etc.).
 func astKindName(k ast.Kind) string {
-	return fmt.Sprintf("%v", k)
+  return fmt.Sprintf("%v", k)
 }
