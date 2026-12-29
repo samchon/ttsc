@@ -60,7 +60,18 @@ export namespace GenerationAuthority {
     kind: "snapshot-single",
   });
 
-  /** Classify the effective authority of `cached`. */
+  /**
+   * Classify the effective authority of `cached`.
+   *
+   * @evidence contracts/common.md#principled-implementation Maps the four generation authority flags onto one exhaustive six-variant discriminated union in strict precedence order.
+   * @evidence contracts/common.md#clear-and-simple-design Single classification entry point eliminates divergent flag combinations across consumers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Snapshot-only and fresh-only flags always take precedence over reusable snapshot completion.
+   * @evidence contracts/common.md#meaningful-documentation Summary and namespace prose document all six variants and their rules.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure boolean flag inspection without platform logic.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time branch check returning frozen singleton objects.
+   * @evidence contracts/performance.md#reuse-equivalent-work Reuses frozen singleton variant descriptors with zero allocation.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns shared immutable singletons and retains no per-generation state.
+   */
   export function of(
     cached: Pick<
       TtscCachedProjectTransform,
@@ -81,6 +92,15 @@ export namespace GenerationAuthority {
   /**
    * Whether `cached` is fully proven and eligible for spill, predecessor, or
    * persistent reuse.
+   *
+   * @evidence contracts/common.md#principled-implementation Returns true only when `of(cached)` classifies the generation as `reusable`.
+   * @evidence contracts/common.md#clear-and-simple-design Named predicate over `GenerationAuthority.of`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Incomplete, fresh-only, and snapshot-only generations never pass.
+   * @evidence contracts/common.md#meaningful-documentation States exact eligibility boundaries.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure variant check.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time classification and string equality.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure predicate over current generation flags.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   export function isReusable(cached: TtscCachedProjectTransform): boolean {
     return of(cached).kind === "reusable";
@@ -89,6 +109,15 @@ export namespace GenerationAuthority {
   /**
    * Whether `cached` may share first deliveries within its current explicit
    * pass.
+   *
+   * @evidence contracts/common.md#principled-implementation Admits only `reusable`, `fresh-pass`, and `snapshot-pass` variants for pass-scoped first-delivery sharing.
+   * @evidence contracts/common.md#clear-and-simple-design Named predicate over `GenerationAuthority.of`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Single-delivery and incomplete generations are refused.
+   * @evidence contracts/common.md#meaningful-documentation States exact pass-sharing scope.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure variant check.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time variant comparison.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure predicate over current generation flags.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   export function canSharePass(cached: TtscCachedProjectTransform): boolean {
     const kind = of(cached).kind;
@@ -100,6 +129,15 @@ export namespace GenerationAuthority {
   /**
    * Whether `cached` is a fresh-only local result (`fresh-pass` or
    * `fresh-single`).
+   *
+   * @evidence contracts/common.md#principled-implementation Distinguishes local fresh-only generations from reusable, incomplete, and snapshot-only authorities.
+   * @evidence contracts/common.md#clear-and-simple-design Named predicate over `GenerationAuthority.of`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Never conflates fresh-only results with reusable or snapshot-only generations.
+   * @evidence contracts/common.md#meaningful-documentation Names both matching fresh-only variants.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure variant check.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time variant comparison.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure predicate over current generation flags.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   export function isFreshOnly(cached: TtscCachedProjectTransform): boolean {
     const kind = of(cached).kind;
@@ -109,6 +147,15 @@ export namespace GenerationAuthority {
   /**
    * Whether `cached` is a captured native snapshot (`snapshot-pass` or
    * `snapshot-single`).
+   *
+   * @evidence contracts/common.md#principled-implementation Distinguishes snapshot-only authorities from reusable, incomplete, and fresh-only generations.
+   * @evidence contracts/common.md#clear-and-simple-design Named predicate over `GenerationAuthority.of`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Never treats snapshot-only captures as reusable generations.
+   * @evidence contracts/common.md#meaningful-documentation Names both matching snapshot-only variants.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure variant check.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time variant comparison.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure predicate over current generation flags.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   export function isSnapshotOnly(cached: TtscCachedProjectTransform): boolean {
     const kind = of(cached).kind;
@@ -118,6 +165,15 @@ export namespace GenerationAuthority {
   /**
    * Whether any delivery error must evict `cached` instead of leaving a
    * transient owner behind.
+   *
+   * @evidence contracts/common.md#principled-implementation Returns true for every fresh-only and snapshot-only variant so transient owners cannot linger after a delivery error.
+   * @evidence contracts/common.md#clear-and-simple-design Named predicate over `GenerationAuthority.of`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Never leaves transient generations retained after delivery refusal.
+   * @evidence contracts/common.md#meaningful-documentation Explains eviction policy on delivery errors.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure variant check.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time variant comparison.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure predicate over current generation flags.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   export function isTransientDelivery(
     cached: TtscCachedProjectTransform,

@@ -9,6 +9,8 @@ import { LINUX_WATCH_HELPER } from "./LINUX_WATCH_HELPER";
 import type { LinuxWatchHelper } from "./LinuxWatchHelper";
 import { routeLinuxWatchHelperLine } from "./routeLinuxWatchHelperLine";
 
+const tracedSpawn = SharedE2ETrace.observeSpawns().spawn;
+
 /**
  * Return the process-wide Linux watch helper, starting it on first use, or
  * `undefined` when there is none to start (samchon/ttsc#1426).
@@ -59,8 +61,6 @@ import { routeLinuxWatchHelperLine } from "./routeLinuxWatchHelperLine";
  *   Stdio and line assembly belong to that process lifetime; a partial output
  *   line retains its received text until framing completes or the stream ends.
  */
-const tracedSpawn = SharedE2ETrace.observeSpawns().spawn;
-
 export function getLinuxWatchHelper(
   /** How the host finds and starts the binary; its own ways when omitted. */
   host: {

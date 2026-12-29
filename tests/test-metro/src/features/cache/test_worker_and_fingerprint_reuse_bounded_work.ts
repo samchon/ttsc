@@ -152,14 +152,15 @@ module.exports = {
         environment: {} as Record<string, string | undefined>,
         openSession: () => undefined,
       };
-      const once = withTtsc(
-        {
-          projectRoot: root,
-          transformer: { babelTransformerPath: upstreamPath },
-        },
-        {},
-        host,
-      );
+      const baseConfig: {
+        projectRoot: string;
+        transformerPath?: string;
+        transformer: { babelTransformerPath: string };
+      } = {
+        projectRoot: root,
+        transformer: { babelTransformerPath: upstreamPath },
+      };
+      const once = withTtsc(baseConfig, {}, host);
       const twice = withTtsc(once, {}, host);
       assert.equal(twice.transformerPath, once.transformerPath);
       assert.equal(

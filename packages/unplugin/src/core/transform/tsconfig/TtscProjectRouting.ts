@@ -38,7 +38,18 @@ import { compilerEnvironmentIdentity } from "./compilerEnvironmentIdentity";
  * @evidence contracts/performance.md#bound-retention-and-release-resources A cache keeps one object, replaced by its next pass and dropped by its reset; no handle is held.
  */
 export interface TtscProjectRouting {
-  /** Translated bundler aliases, reused while alias input and reporter match. */
+  /**
+   * Translated bundler aliases, reused while alias input and reporter match.
+   *
+   * @evidence contracts/common.md#principled-implementation Reuses translated alias paths only when both the alias input reference and notice reporter are identical under Object.is.
+   * @evidence contracts/common.md#clear-and-simple-design Single pass-scoped helper wraps createAliasPaths without altering alias translation rules.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A changed alias object or reporter immediately recomputes through createAliasPaths.
+   * @evidence contracts/common.md#meaningful-documentation Summary states reuse boundary and ownership.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only; createAliasPaths owns path handling.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only; create owns the O(1) hit check.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signature only; create holds the pass-local memo.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Signature only; the routing object owns its last-entry cache.
+   */
   readonly aliasPaths: (
     aliases: unknown,
     notice?: (text: string) => void,
@@ -47,6 +58,15 @@ export interface TtscProjectRouting {
   /**
    * Generation cache key, reused for identical project and config inputs in one
    * pass.
+   *
+   * @evidence contracts/common.md#principled-implementation Reuses a generation key only when tsconfig, projectRoot, compilerEnvironment identity, aliasPaths, compilerOptions, and plugins all match.
+   * @evidence contracts/common.md#clear-and-simple-design Single pass-scoped helper wraps createTransformCacheKey without duplicating key serialization.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Any differing project, option, alias, plugin, or compiler-environment input computes a fresh key.
+   * @evidence contracts/common.md#meaningful-documentation Summary states per-pass key reuse scope.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Signature only; createTransformCacheKey owns path identity normalization.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Signature only; create owns the map lookup.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signature only; create holds the pass-local map.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Signature only; the routing object releases the map when the pass ends.
    */
   readonly cacheKey: (props: {
     aliasPaths: Record<string, string[]>;

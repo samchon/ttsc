@@ -11,6 +11,8 @@ import { routeWatchBrokerMessage } from "./routeWatchBrokerMessage";
 import { warnMissingFseventsBinding } from "./warnMissingFseventsBinding";
 import { watchBrokerSource } from "./watchBrokerSource";
 
+const tracedSpawn = SharedE2ETrace.observeSpawns().spawn;
+
 /**
  * Return this loaded adapter's watch broker, starting it on first use.
  *
@@ -78,8 +80,6 @@ import { watchBrokerSource } from "./watchBrokerSource";
  *   clears maps/releases drains; callback exceptions can interrupt it. This
  *   accessor owns no independent cancellation or child-exit deadline.
  */
-const tracedSpawn = SharedE2ETrace.observeSpawns().spawn;
-
 export function getWatchBroker(
   /** The system the broker starts on; this one when omitted. */
   host: {

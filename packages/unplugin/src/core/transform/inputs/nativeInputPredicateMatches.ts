@@ -51,6 +51,7 @@ export function nativeInputPredicateMatches(
           environment === undefined
             ? process.env.TTSC_E2E_TRACE
             : environment.TTSC_E2E_TRACE,
+          { requireDirectory: true },
         )?.("native-directory-replay-refused", {
           data: {
             file,

@@ -95,7 +95,18 @@ const NON_REUSABLE_RUN_PREFIX = "nonce:";
 /** Maximum unhealthy snapshot bases remembered in one process. */
 const MAX_UNHEALTHY_SNAPSHOTS = 64;
 
-/** Union of the snapshot state readable on disk. */
+/**
+ * Union of the snapshot state readable on disk.
+ *
+ * @evidence contracts/common.md#principled-implementation Carries only the validated epoch identifier and sorted absolute paths of unwalked delivered projects read from trusted snapshot documents.
+ * @evidence contracts/common.md#clear-and-simple-design Minimal two-field data contract shared between snapshot storage and fingerprint calculation.
+ * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Pure data interface without executable logic.
+ * @evidence contracts/common.md#meaningful-documentation Each field documents its exact role in epoch invalidation and project walks.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure interface carrying native absolute paths as opaque strings.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms Pure interface with no runtime computation.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure interface with no caching behavior.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Pure interface; callers own returned snapshot values.
+ */
 export interface SnapshotState {
   /** Random epoch id minted when the main snapshot was created. */
   id: string;
@@ -213,6 +224,15 @@ export function resolveFingerprintBase(
  * exact because an OS name cannot establish directory case sensitivity. A
  * differently spelled alias is recorded beside the project it names, but cannot
  * hide another one. Only the Windows volume root is case-normalized.
+ *
+ * @evidence contracts/common.md#principled-implementation Resolves the path and delegates volume-root normalization to filesystemPathIdentityKey without fabricating directory case folding.
+ * @evidence contracts/common.md#clear-and-simple-design One shared helper guarantees main-process baselines and worker recorders compare project paths under the same key rule.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Never lowercases non-volume path segments or guesses OS case sensitivity.
+ * @evidence contracts/common.md#meaningful-documentation Explains why only the Windows volume root is normalized while native name case stays intact.
+ * @evidence contracts/portability.md#os-neutral-implementation Uses Node path.resolve and ttsc/path-identity without ad-hoc platform string slicing.
+ * @evidence contracts/performance.md#efficient-algorithms Linear in path length with no filesystem I/O.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure path-string canonicalization with no shared cache.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a string and retains no state.
  */
 export function snapshotPathKey(file: string): string {
   return filesystemPathIdentityKey(path.resolve(file));
@@ -857,7 +877,18 @@ export function createSnapshotRecorder(
   };
 }
 
-/** Persist which projects one run's static key walked. */
+/**
+ * Persist which projects one run's static key walked.
+ *
+ * @evidence contracts/common.md#principled-implementation Validates the reusable run identity, refuses to overwrite an existing baseline with different walked projects, and publishes atomically via temp-file rename.
+ * @evidence contracts/common.md#clear-and-simple-design Single writer for immutable per-run key baselines consumed by worker snapshot recorders.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Rejects non-reusable run IDs and conflicting rewrites rather than silently replacing a live run's baseline.
+ * @evidence contracts/common.md#meaningful-documentation States immutability and run-identity preconditions.
+ * @evidence contracts/portability.md#os-neutral-implementation Uses Node path.join and atomic write-rename over the snapshot directory without shell commands.
+ * @evidence contracts/performance.md#efficient-algorithms Serializes the walked project list once; idempotent re-checks compare canonical stringified arrays.
+ * @evidence contracts/performance.md#reuse-equivalent-work Skips rewriting when the exact baseline for this runId is already persisted on disk.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Writes one immutable file per reusable run; prepareSnapshot sweeps baselines older than KEY_BASELINE_AGE_MS and retains no open handle.
+ */
 export function writeKeyBaseline(
   base: string,
   runId: string,
