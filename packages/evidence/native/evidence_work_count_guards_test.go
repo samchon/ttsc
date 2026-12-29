@@ -10,6 +10,7 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/yuin/goldmark/v2/parser"
 )
 
 type countingEvalSymlinksReader struct {
@@ -88,10 +89,15 @@ func (reader *countingEvalSymlinksReader) Unavailable() {
  *     `typeScriptSourcePaths.resolveFile` (without `PhysicalSource`) and require
  *     zero per-file `EvalSymlinks` calls for the regular files while still
  *     expanding the tilde file.
+ *  4. Scan a 200-line plain Markdown document and an HTML-commented Markdown
+ *     document via `scanMarkdownRegions` and require bounded allocations (no
+ *     4x per-line string copies or redundant baseline AST walks) while
+ *     preserving exact lexical parity across code spans, fences, comments,
+ *     escapes, `<pre>`, and MDX template carriers.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises materializeEntryUnits, typeScriptExportResolver.lookup, scanTypeScriptInventoryAt, todoRule.Check, and typeScriptSourcePaths.resolveFile directly in process with counting wrappers and allocation bounds.
- * @evidence contracts/testing.md#independent-expectations Reusing one ownedUnitIndex across traversal and lookup leaves every reached module indexed immediately after traversal; regular non-tilde files inside a settled physical directory need zero EvalSymlinks calls; comment-free files with `// @todo` need zero AST-walk map allocations.
- * @evidence contracts/testing.md#distinguishing-cases Distinguishes shared vs throwaway ownedUnitIndex, quoted-dot identities (`["a.b","c"]` vs `["a","b.c"]`), `// @todo` vs `/** @todo *\/`, `// @evidence` without `/**` vs valid `/** @evidence *\/`, and regular vs tilde-bearing filenames under a settled directory.
+ * @evidence contracts/testing.md#behavioral-verification Exercises materializeEntryUnits, typeScriptExportResolver.lookup, scanTypeScriptInventoryAt, todoRule.Check, typeScriptSourcePaths.resolveFile, and scanMarkdownRegions directly in process with counting wrappers and allocation bounds.
+ * @evidence contracts/testing.md#independent-expectations Reusing one ownedUnitIndex across traversal and lookup leaves every reached module indexed immediately after traversal; regular non-tilde files inside a settled physical directory need zero EvalSymlinks calls; comment-free files with `// @todo` need zero AST-walk map allocations; plain Markdown lines reuse the original line string with zero per-line masking copies and avoid walking the baseline Goldmark AST twice.
+ * @evidence contracts/testing.md#distinguishing-cases Distinguishes shared vs throwaway ownedUnitIndex, quoted-dot identities (`["a.b","c"]` vs `["a","b.c"]`), `// @todo` vs `/** @todo *\/`, `// @evidence` without `/**` vs valid `/** @evidence *\/`, regular vs tilde-bearing filenames under a settled directory, and plain vs HTML-commented vs hybrid `<pre>`/MDX Markdown documents.
  * @evidence contracts/testing.md#execution-ownership TestEvidenceWorkCountGuards is a native Go unit entry in packages/evidence/native using in-memory sources and one t.TempDir for regular/tilde file resolution, starting no child processes.
  */
 func TestEvidenceWorkCountGuards(t *testing.T) {
@@ -206,6 +212,85 @@ func TestEvidenceWorkCountGuards(t *testing.T) {
     }
     if counter.evalCalls <= evalsBeforeTilde {
       t.Fatalf("expected tilde-bearing filename to consult EvalSymlinks, calls stayed %d", counter.evalCalls)
+    }
+  })
+
+  t.Run("scanMarkdownRegions avoids redundant AST walks and plain-line allocations", func(t *testing.T) {
+    var plainBuilder strings.Builder
+    plainBuilder.WriteString("# Specification\n\n")
+    for i := range 200 {
+      plainBuilder.WriteString("Line " + decimal(i) + " describes the contract requirement clearly.\n")
+    }
+    plainContent := plainBuilder.String()
+    plainLines := strings.Split(plainContent, "\n")
+
+    plainBaseline := testing.AllocsPerRun(5, func() {
+      _ = parser.New().Parse([]byte(plainContent))
+    })
+    plainAllocs := testing.AllocsPerRun(5, func() {
+      lexical, spans := scanMarkdownRegions(plainContent, plainLines)
+      if len(lexical) != len(plainLines) || len(spans) != 0 {
+        t.Fatalf("unexpected plain scan result: lines=%d spans=%d", len(lexical), len(spans))
+      }
+    })
+    // Unrepaired scanMarkdownRegions added > 800 allocations above Goldmark's
+    // baseline parse (2 []byte + 2 string copies per line for 200 plain lines)
+    // plus a second baseline AST walk; lazy plain-line reuse adds O(1) allocs.
+    if overhead := plainAllocs - plainBaseline; overhead > 30 {
+      t.Fatalf("scanMarkdownRegions plain overhead above Goldmark parse = %v allocs/run (total=%v, baseline=%v), want <= 30", overhead, plainAllocs, plainBaseline)
+    }
+
+    var commentedBuilder strings.Builder
+    commentedBuilder.WriteString("# Specification\n<!-- @evidence docs/spec.md#a Checked. -->\n")
+    for i := range 200 {
+      commentedBuilder.WriteString("Paragraph line " + decimal(i) + " with no inline markup.\n")
+    }
+    commentedContent := commentedBuilder.String()
+    commentedLines := strings.Split(commentedContent, "\n")
+
+    commentedBaseline := testing.AllocsPerRun(5, func() {
+      _ = parser.New().Parse([]byte(commentedContent))
+    })
+    commentedAllocs := testing.AllocsPerRun(5, func() {
+      lexical, spans := scanMarkdownRegions(commentedContent, commentedLines)
+      if len(lexical) != len(commentedLines) || len(spans) != 1 {
+        t.Fatalf("unexpected commented scan result: lines=%d spans=%d", len(lexical), len(spans))
+      }
+    })
+    if overhead := commentedAllocs - commentedBaseline; overhead > 45 {
+      t.Fatalf("scanMarkdownRegions HTML-commented overhead above Goldmark parse = %v allocs/run (total=%v, baseline=%v), want <= 45", overhead, commentedAllocs, commentedBaseline)
+    }
+
+    // Exact parity across code spans, fenced blocks, escapes, comments, <pre>,
+    // MDX template carriers, and CRLF line endings.
+    mixed := "# Title\r\n" +
+      "See `a` and `b` plus \\*escaped\\*.\r\n" +
+      "<!-- one --> and <!-- two -->\r\n" +
+      "```ts\r\nconst code = 1;\r\n```\r\n" +
+      "<pre>\r\n# not a heading\r\n</pre>\r\n" +
+      "<Widget code={`# hidden`} />\r\n"
+    mixedLines := strings.Split(mixed, "\n")
+    lexical, spans := scanMarkdownRegions(mixed, mixedLines)
+    if len(spans) != 2 {
+      t.Fatalf("mixed scanMarkdownRegions spans = %v, want 2 comment spans", spans)
+    }
+    if lexical[0].Heading != "# Title" || lexical[0].Prose != "# Title" {
+      t.Fatalf("plain heading line mutated: %+v", lexical[0])
+    }
+    if !strings.Contains(lexical[1].Heading, "`a`") || strings.Contains(lexical[1].Prose, "`a`") {
+      t.Fatalf("inline code span visibility mismatch: %+v", lexical[1])
+    }
+    if strings.TrimSpace(lexical[2].Heading) != "and" || strings.TrimSpace(lexical[2].Prose) != "and" {
+      t.Fatalf("double HTML comment line mismatch: %+v", lexical[2])
+    }
+    if strings.TrimSpace(lexical[4].Heading) != "" {
+      t.Fatalf("fenced code line not masked in Heading: %+v", lexical[4])
+    }
+    if strings.Contains(lexical[7].Heading, "# not a heading") {
+      t.Fatalf("<pre> continuation line leaked heading: %+v", lexical[7])
+    }
+    if strings.Contains(lexical[9].Prose, "# hidden") {
+      t.Fatalf("MDX template carrier leaked prose: %+v", lexical[9])
     }
   })
 }

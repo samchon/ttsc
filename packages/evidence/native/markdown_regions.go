@@ -21,9 +21,10 @@ type markdownLexicalLine struct {
 
 // markdownRegion records a half-open range in the original UTF-8 source.
 type markdownRegion struct {
-  Start int
-  End   int
-  Block bool
+  Start   int
+  End     int
+  Block   bool
+  Comment bool
 }
 
 // markdownHybridParser adds the existing HTML/MDX example carriers to a
@@ -224,13 +225,13 @@ func markdownParserRegions(source string, document ast.Node, comments bool) []ma
     case *ast.HTMLBlock:
       if comments && value.HTMLBlockKind == ast.HTMLBlockKind2 {
         end, _ := markdownCommentEnd(source, value.Pos())
-        regions = append(regions, markdownRegion{Start: value.Pos(), End: end})
+        regions = append(regions, markdownRegion{Start: value.Pos(), End: end, Comment: true})
       }
     case *ast.RawHTML:
       if comments && strings.HasPrefix(source[value.Pos():], "<!--") {
         indices := value.Value.Indices()
         if len(indices) != 0 {
-          regions = append(regions, markdownRegion{Start: value.Pos(), End: indices[len(indices)-1].Stop})
+          regions = append(regions, markdownRegion{Start: value.Pos(), End: indices[len(indices)-1].Stop, Comment: true})
         }
       }
     }
@@ -247,19 +248,32 @@ func markdownParserRegions(source string, document ast.Node, comments bool) []ma
 // this scan of the whole document finds one too. A document without a carrier
 // outside code and comments therefore parses to the same tree a second time.
 func markdownHybridDocument(content string, baseline ast.Node) ast.Node {
-  scan := &markdownHybridParser{Source: content, Protected: markdownParserRegions(content, baseline, true), Ends: map[ast.Node]int{}}
+  document, _ := markdownHybridRegions(content, baseline)
+  return document
+}
+
+// markdownHybridRegions extracts code regions from baseline in one AST walk
+// whenever no HTML/MDX hybrid carrier opens, re-parsing with hybrid extensions
+// only when a carrier outside code and comments is found.
+func markdownHybridRegions(content string, baseline ast.Node) (ast.Node, []markdownRegion) {
+  if !strings.Contains(content, "<") && !strings.Contains(content, "={`") {
+    return baseline, markdownParserRegions(content, baseline, false)
+  }
+  protected := markdownParserRegions(content, baseline, true)
+  scan := &markdownHybridParser{Source: content, Protected: protected, Ends: map[ast.Node]int{}}
   if scan.findOwners(0, len(content)); len(scan.Owners) == 0 {
-    return baseline
+    return baseline, protected
   }
   scan.Owners = nil
   // All block entries share one receiver's ownership state. A known owner
   // resumes before new blocks; headings acquire carriers before ATX parsing,
   // and ordinary carriers acquire ownership after code and quote openers.
-  return parser.New(parser.WithBlockParsers(
+  hybrid := parser.New(parser.WithBlockParsers(
     util.Prioritized[parser.BlockParser](&markdownHybridCarry{Scan: scan}, 0),
     util.Prioritized[parser.BlockParser](&markdownHybridHeading{Scan: scan}, 590),
     util.Prioritized[parser.BlockParser](scan, 850),
   ), parser.WithInlineParsers(util.Prioritized[parser.InlineParser](&markdownHybridInline{Scan: scan}, 50))).Parse([]byte(content))
+  return hybrid, markdownParserRegions(content, hybrid, false)
 }
 
 // scanMarkdownRegions gives every annotation consumer the same original-byte
@@ -267,9 +281,15 @@ func markdownHybridDocument(content string, baseline ast.Node) ast.Node {
 // adds the existing permissive MDX carriers through public parser extension APIs.
 // No rendered text or normalized projection participates in source offsets.
 func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine, [][2]int) {
-  regions := markdownParserRegions(content, markdownHybridDocument(content, parser.New().Parse([]byte(content))), false)
-  code := make([]byte, len(content))
+  _, regions := markdownHybridRegions(content, parser.New().Parse([]byte(content)))
+  var code []byte
   for _, region := range regions {
+    if region.Comment {
+      continue
+    }
+    if code == nil {
+      code = make([]byte, len(content))
+    }
     kind := byte(1)
     if region.Block {
       kind = 2
@@ -285,12 +305,28 @@ func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine,
   offset := 0
   for index, rawLine := range lines {
     line := strings.TrimSuffix(rawLine, "\r")
-    heading, prose := []byte(line), []byte(line)
+    var heading, prose []byte
+    editProse := func() []byte {
+      if prose == nil {
+        prose = []byte(line)
+      }
+      return prose
+    }
+    editHeading := func() []byte {
+      if heading == nil {
+        heading = []byte(line)
+      }
+      return heading
+    }
     mask := func(start, end int, structural bool) {
+      p := editProse()
       for cursor := start; cursor < end; cursor++ {
-        prose[cursor] = ' '
-        if structural {
-          heading[cursor] = ' '
+        p[cursor] = ' '
+      }
+      if structural {
+        h := editHeading()
+        for cursor := start; cursor < end; cursor++ {
+          h[cursor] = ' '
         }
       }
     }
@@ -299,7 +335,7 @@ func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine,
         end := min(len(line), commentEnd-offset)
         mask(cursor, end, true)
         if commentStart < offset {
-          heading[cursor] = 'x'
+          editHeading()[cursor] = 'x'
         }
         cursor = end
         if commentClosed && offset+end == commentEnd {
@@ -313,25 +349,26 @@ func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine,
         continuation := opaqueStart < offset
         mask(cursor, end, continuation)
         if continuation {
-          heading[cursor] = 'x'
+          editHeading()[cursor] = 'x'
         }
-        prose[cursor] = 'x'
+        editProse()[cursor] = 'x'
         cursor = end
         continue
       }
-      if kind := code[offset+cursor]; kind != 0 {
+      if code != nil && code[offset+cursor] != 0 {
+        kind := code[offset+cursor]
         end := cursor + 1
         for end < len(line) && code[offset+end] == kind {
           end++
         }
         mask(cursor, end, kind == 2)
-        prose[cursor] = 'x'
+        editProse()[cursor] = 'x'
         cursor = end
         continue
       }
       if line[cursor] == '\\' && cursor+1 < len(line) && strings.ContainsRune("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", rune(line[cursor+1])) {
         mask(cursor, cursor+2, false)
-        prose[cursor] = 'x'
+        editProse()[cursor] = 'x'
         cursor += 2
         continue
       }
@@ -348,7 +385,14 @@ func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine,
       }
       cursor++
     }
-    lexical[index] = markdownLexicalLine{Heading: string(heading), Prose: string(prose)}
+    headingText, proseText := line, line
+    if heading != nil {
+      headingText = string(heading)
+    }
+    if prose != nil {
+      proseText = string(prose)
+    }
+    lexical[index] = markdownLexicalLine{Heading: headingText, Prose: proseText}
     offset += len(rawLine) + 1
   }
   return lexical, spans
