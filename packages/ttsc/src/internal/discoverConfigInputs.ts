@@ -19,6 +19,8 @@ import { observeConfigCandidate } from "./observeConfigCandidate";
  *   can report or refuse).
  * @param props.read Optional file reader override passed to
  *   {@link observeConfigCandidate}.
+ * @param props.resolveRealpath Optional physical-path resolver override passed
+ *   to {@link observeConfigCandidate}.
  * @evidence contracts/common.md#principled-implementation Mirrors native upward discovery by checking every candidate in a directory before stopping, retaining absent candidates that could supersede or make a match ambiguous, and halting on unreadable candidates when requested.
  * @evidence contracts/common.md#clear-and-simple-design One loop handles both explicit `configFile` and upward discovery, returning observations and matches together.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Directories never stop upward search as files, and unreadable paths never silently fall through to an ancestor when `stopOnUnreadable` is set.
@@ -34,6 +36,7 @@ export function discoverConfigInputs(props: {
   readonly configFile?: unknown;
   readonly stopOnUnreadable?: boolean;
   readonly read?: (file: string) => Uint8Array;
+  readonly resolveRealpath?: (file: string) => string | null;
 }): discoverConfigInputs.Result {
   const base = path.resolve(props.base);
   const inputs: string[] = [];
@@ -45,7 +48,11 @@ export function discoverConfigInputs(props: {
     | undefined;
 
   const record = (file: string): observeConfigCandidate.Result => {
-    const observed = observeConfigCandidate(file, props.read);
+    const observed = observeConfigCandidate(
+      file,
+      props.read,
+      props.resolveRealpath,
+    );
     inputs.push(file);
     if (observed.hash !== undefined) hashes[file] = observed.hash;
     realpaths[file] = observed.realpath;
@@ -55,6 +62,14 @@ export function discoverConfigInputs(props: {
     return observed;
   };
 
+  const finish = (): discoverConfigInputs.Result => ({
+    hashes,
+    inputs,
+    matches,
+    realpaths,
+    ...(unreadable !== undefined ? { unreadable } : {}),
+  });
+
   if (typeof props.configFile === "string" && props.configFile.trim() !== "") {
     const file = path.isAbsolute(props.configFile)
       ? path.resolve(props.configFile)
@@ -63,7 +78,7 @@ export function discoverConfigInputs(props: {
     if (observed.kind === "file" || observed.kind === "directory") {
       matches.push({ file, observed });
     }
-    return { hashes, inputs, matches, realpaths, unreadable };
+    return finish();
   }
 
   for (let directory = base; ; directory = path.dirname(directory)) {
@@ -86,7 +101,7 @@ export function discoverConfigInputs(props: {
     if (parent === directory) break;
   }
 
-  return { hashes, inputs, matches, realpaths, unreadable };
+  return finish();
 }
 
 /**

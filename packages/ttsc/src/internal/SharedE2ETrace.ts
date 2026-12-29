@@ -220,8 +220,10 @@ export namespace SharedE2ETrace {
     edge: SpawnEdge = NATIVE_EDGE,
   ): Pick<SpawnEdge, "spawn" | "spawnSync"> {
     const sample = edge.sampleIncarnation ?? traceNativeIncarnation;
+    const openOptions =
+      edge.limits !== undefined ? { limits: edge.limits } : {};
     const spawn = ((...args: Parameters<typeof nativeSpawn>): ChildProcess => {
-      const trace = open(edge.root(), { limits: edge.limits });
+      const trace = open(edge.root(), openOptions);
       if (trace === undefined)
         return Reflect.apply(edge.spawn, undefined, args);
       const hasArgs = Array.isArray(args[1]);
@@ -305,7 +307,7 @@ export namespace SharedE2ETrace {
     const spawnSync = ((
       ...args: Parameters<typeof nativeSpawnSync>
     ): SpawnSyncReturns<string | Buffer> => {
-      const trace = open(edge.root(), { limits: edge.limits });
+      const trace = open(edge.root(), openOptions);
       if (trace === undefined)
         return Reflect.apply(edge.spawnSync, undefined, args);
       const hasArgs = Array.isArray(args[1]);

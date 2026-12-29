@@ -106,6 +106,7 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
     assert.equal(found.hashes[dirCandidate], DIRECTORY_INPUT_HASH);
     assert.equal(found.hashes[parentConfig], expectedHash);
     assert.equal(found.hashes[path.join(nested, "demo.config.ts")], null);
+    assert.equal("unreadable" in found, false);
 
     // Explicit configFile observes only that file without walking upward.
     const explicit = discoverConfigInputs({
@@ -115,6 +116,46 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
     });
     assert.deepEqual(explicit.inputs, [parentConfig]);
     assert.equal(explicit.matches[0]!.file, parentConfig);
+    assert.equal("unreadable" in explicit, false);
+
+    // Upward discovery stops at the first unreadable candidate when stopOnUnreadable is true.
+    const unreadableErr = Object.assign(new Error("blocked"), {
+      code: "EACCES",
+    });
+    const blocked = discoverConfigInputs({
+      base: nested,
+      names: ["demo.config.json"],
+      stopOnUnreadable: true,
+      resolveRealpath: (candidate) => {
+        if (candidate === dirCandidate) throw unreadableErr;
+        return candidate;
+      },
+    });
+    assert.deepEqual(blocked.matches, []);
+    assert.deepEqual(blocked.unreadable, {
+      file: dirCandidate,
+      error: unreadableErr,
+    });
+    assert.equal(
+      blocked.inputs.includes(parentConfig),
+      false,
+      "stopOnUnreadable must halt before walking to parent directory",
+    );
+
+    // Upward discovery terminates cleanly at the filesystem root when no config exists.
+    const none = discoverConfigInputs({
+      base: nested,
+      names: ["ttsc-nonexistent-sentinel-config-9f4e2a.json"],
+    });
+    assert.deepEqual(none.matches, []);
+    assert.equal("unreadable" in none, false);
+    assert.ok(
+      none.inputs.some(
+        (candidate) =>
+          path.dirname(path.dirname(candidate)) === path.dirname(candidate),
+      ),
+      "walk reaches filesystem root before terminating",
+    );
   });
 
   ledger.row(
