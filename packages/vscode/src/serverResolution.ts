@@ -501,7 +501,7 @@ export function createServerExecutable(
   env: NodeJS.ProcessEnv = process.env,
 ): ServerExecutable {
   const launch = createServerLaunchCommand(launcher, candidate, platform, env);
-  const options = serverProcessOptions(candidate.cwd);
+  const options = serverProcessOptions(candidate.cwd, env);
   return {
     command: launch.command,
     args: launch.args,
@@ -1151,11 +1151,15 @@ function compareProjectConfigNames(left: string, right: string): number {
     if (name === "jsconfig.json") return 2;
     return 3;
   };
-  return priority(left) - priority(right) || left.localeCompare(right);
+  return priority(left) - priority(right) || compareCodeUnits(left, right);
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function isJavaScriptLauncher(launcher: string): boolean {
-  return [".js", ".cjs", ".mjs"].includes(path.extname(launcher));
+  return [".js", ".cjs", ".mjs"].includes(path.extname(launcher).toLowerCase());
 }
 
 function isWindowsCommandLauncher(launcher: string): boolean {
@@ -1287,6 +1291,7 @@ export function resolveTsgoBinary(base: string): string | undefined {
  */
 export function serverProcessOptions(
   cwd?: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): ServerProcessOptions | undefined {
   if (!cwd) {
     return undefined;
@@ -1296,9 +1301,9 @@ export function serverProcessOptions(
     cwd,
     env: tsgo
       ? {
-          ...process.env,
+          ...env,
           TTSC_TSGO_BINARY: tsgo,
         }
-      : process.env,
+      : env,
   };
 }
