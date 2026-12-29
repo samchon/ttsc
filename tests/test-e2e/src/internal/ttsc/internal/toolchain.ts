@@ -166,7 +166,7 @@ function scriptLauncher(): string {
       TestProject.WORKSPACE_ROOT,
       "packages",
       "ttsc",
-      "internal",
+      "driver",
       "e2etrace",
       "e2etrace.go",
     ),
