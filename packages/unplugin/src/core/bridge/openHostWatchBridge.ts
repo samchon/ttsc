@@ -19,6 +19,7 @@ import { membershipRecordDigest } from "./membershipRecordDigest";
 import { projectRecordWatchInputs } from "./projectRecordWatchInputs";
 import { projectSignals } from "./projectSignals";
 import { readProjectRecordFile } from "./readProjectRecordFile";
+import { selectStaleBridgeSignals } from "./selectStaleBridgeSignals";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
 import { writeProjectRecordFile } from "./writeProjectRecordFile";
 
@@ -839,64 +840,27 @@ export function openHostWatchBridge(
         if (requiredSignal) requiredSignalRecord = undefined;
       }
       if (!failed && delivery !== undefined) {
-        // Modules delivered earlier, from states this generation has left.
-        // Two matchers know every module a root file reaches that appeared or
-        // vanished. The membership of a record was proven by the observer when
-        // the bridge took it.
-        const differing =
-          previous === undefined
-            ? undefined
-            : differingWatchInputs(previous.inputs, inputs);
-        const moved =
-          differing?.membership === true &&
-          previous?.affected !== undefined &&
-          delivery.affected === undefined
-            ? undefined
-            : (differing?.files ?? NOTHING);
-        const matchers = [previous?.affected, delivery.affected].filter(
-          (matcher) => matcher !== undefined,
-        );
-        const reaching =
-          (inputs: ReadonlySet<string> | undefined) =>
-          (other: string): boolean =>
-            inputs === undefined ||
-            (inputs.size !== 0 &&
-              (matchers.length === 0 ||
-                matchers.some((matcher) => reachedBy(matcher, other, inputs))));
-        const untold = moved && new Set(without(moved, heard));
-        const reachesUntold = reaching(untold);
-        // The change moved the signals its old graph reached, and no others.
-        const known =
-          moved && new Set([...moved].filter((input) => heard?.has(input)));
-        const learned = (other: string): boolean =>
-          known !== undefined &&
-          known.size !== 0 &&
-          delivery.affected !== undefined &&
-          reachedBy(delivery.affected, other, known) &&
-          (told === undefined || !reachedBy(told, other, known));
-        const stale = select(
-          record,
-          project,
-          reaching(moved),
-          // Another compiler of this process that registered this generation
-          // already moved the restored ones.
-          first && heard !== undefined && moved?.size !== 0
-            ? (other) => reachesUntold(other) || learned(other)
-            : undefined,
-          untold?.size !== 0,
-        );
-        // Another worker of the pool may have run some from this generation.
-        const stands = (signal: string): boolean =>
-          host.pooled === true &&
-          delivery.digest !== undefined &&
-          projectSignals.acknowledged(signal, delivery.digest);
-        const modules = stale.modules.filter(
-          (other) =>
-            other !== key &&
-            !project.owed.has(other) &&
-            !stands(project.modules.get(other)!.signal),
-        );
-        const restored = stale.restored.filter((signal) => !stands(signal));
+        const { modules, restored } = selectStaleBridgeSignals({
+          delivery,
+          first,
+          heard,
+          inputs,
+          key,
+          modules: project.modules,
+          owed: project.owed,
+          pooled: host.pooled === true,
+          previous,
+          reachedBy,
+          select: (reaches, restoredReaches, includeUnknownRestored) =>
+            select(
+              record,
+              project,
+              reaches,
+              restoredReaches,
+              includeUnknownRestored,
+            ),
+          told,
+        });
         if (modules.length + restored.length !== 0)
           owe(record, project, modules, [], restored);
       }

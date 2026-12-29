@@ -13,6 +13,14 @@ import { processIsGone } from "../utils/processIsGone";
 import { SharedCompilePayloads } from "./SharedCompilePayloads";
 import type { TtscSharedCompileClaim } from "./TtscSharedCompileClaim";
 import type { TtscSharedCompilePublication } from "./TtscSharedCompilePublication";
+import {
+  type SharedCompileStoreMemo,
+  decodeSharedSourceMap,
+  extractPayloadKeys,
+  manifestWitness,
+  readManifestKeys,
+  writeSharedCompilePayloads,
+} from "./sharedCompileManifest";
 
 /** How often a lock holder proves it is still working. */
 const HEARTBEAT_MS = 1_000;
@@ -64,13 +72,6 @@ const KEPT_STORE_PUBLICATIONS = 32;
 const KEPT_STORE_BYTES = 256 * 1024 * 1024;
 
 /**
- * Store format: a manifest names each module and map by its content key, and
- * keeps a digest for each environment variable. Format 2 kept the values, so a
- * prune removes such a manifest like a damaged one (samchon/ttsc#3916).
- */
-const FORMAT = 3;
-
-/**
  * Publishers mark `<publication>.<owner>`. A lazy reader also inserts the
  * manifest fingerprint before the owner and saves the content keys (#3299).
  */
@@ -112,23 +113,8 @@ const MAX_SHARED_MARKERS = 256;
 /** Stores this process pruned on its first claim, bounded per process. */
 const PRUNED = new Set<string>();
 
-/**
- * What a publishing process already knows of a store, so a prune asks only
- * about what changed since the last one.
- */
-interface StoreMemo {
-  /** Named payloads per manifest path, valid for the file `witness` names. */
-  manifests: Map<
-    string,
-    { witness: string; fingerprint: string; keys: string[] | undefined }
-  >;
-
-  /** Byte size per content key, which its content fixes. */
-  sizes: Map<string, number>;
-}
-
 /** Memos of the stores this process published to. */
-const MEMOS = new Map<string, StoreMemo>();
+const MEMOS = new Map<string, SharedCompileStoreMemo>();
 
 /**
  * Each store has its own payloads even when two manifests are identical.
@@ -372,7 +358,10 @@ export async function claimSharedCompile(
     if (!PRUNED.has(canonicalStore)) {
       BoundedMap.add(PRUNED, canonicalStore, MAX_PRUNED_STORES);
       // Most processes only adopt, so what this prune learns is not retained.
-      const memo: StoreMemo = { manifests: new Map(), sizes: new Map() };
+      const memo: SharedCompileStoreMemo = {
+        manifests: new Map(),
+        sizes: new Map(),
+      };
       await prunePublications(shared, undefined, memo).catch(() => undefined);
     }
     for (;;) {
@@ -537,7 +526,11 @@ function holdLock(
         // Each module text and map is stored once under its content key, so
         // consecutive states share what did not change and no publication is
         // too large to share (samchon/ttsc#2143).
-        const { manifest, confirm } = await writePayloads(store, value, io);
+        const { manifest, confirm } = await writeSharedCompilePayloads(
+          store,
+          value,
+          io,
+        );
         const serialized = JSON.stringify(manifest);
         await io.writeFile(temporary, serialized, "utf8");
         // The write itself could have opened in a successor's generation.
@@ -694,7 +687,7 @@ function markerGone(
 async function prunePublications(
   shared: StoreAccess,
   own: DirectoryLock | undefined,
-  memo: StoreMemo,
+  memo: SharedCompileStoreMemo,
 ): Promise<void> {
   const { io, limits, store } = shared;
   // A concurrent removal leaves nothing to count. Any other inspection
@@ -738,7 +731,7 @@ async function prunePublications(
         const file = path.join(store, entry);
         const name = entry.slice(0, -".json".length);
         const stat = await io.stat(file, { bigint: true });
-        const manifest = await manifestKeys(file, stat, memo, io);
+        const manifest = await readManifestKeys(file, stat, memo, io);
         return {
           entry,
           file,
@@ -888,7 +881,8 @@ async function prunePublications(
       const file = path.join(store, entry);
       try {
         const stat = await io.stat(file, { bigint: true });
-        for (const key of (await manifestKeys(file, stat, memo, io)).keys ?? [])
+        for (const key of (await readManifestKeys(file, stat, memo, io)).keys ??
+          [])
           keys.add(key);
       } catch (error) {
         // Removed since the listing: it names nothing any more.
@@ -921,107 +915,6 @@ async function evictManifest(
   } finally {
     releaseLock(lock, lease);
   }
-}
-
-/**
- * Replacement installs a new file. Marking a use changes only its times.
- *
- * Plain stats round a 64-bit file id, so two files could share a witness.
- */
-function manifestWitness(stat: fs.BigIntStats): string {
-  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.size}`;
-}
-
-/** The manifest's fingerprint and keys, with no keys for a malformed file. */
-async function manifestKeys(
-  file: string,
-  stat: fs.BigIntStats,
-  memo: StoreMemo,
-  io: SharedCompilePayloads.IO,
-) {
-  const witness = manifestWitness(stat);
-  const known = memo.manifests.get(file);
-  if (known?.witness === witness) return known;
-  const text = await io.readFile(file, "utf8");
-  let manifest: unknown;
-  try {
-    manifest = JSON.parse(text);
-  } catch {
-    // A malformed manifest names nothing, and the prune removes it.
-  }
-  // Keep a compact list between prunes. A module and a map may even name
-  // the same bytes, which occupy only one file (#3240).
-  const keys = payloadKeys(manifest, true);
-  const fingerprint = crypto.createHash("sha256").update(text).digest("hex");
-  const record = { witness, keys, fingerprint };
-  memo.manifests.set(file, record);
-  return record;
-}
-
-/**
- * Content keys, or undefined for a bad manifest. Only pruning needs distinct
- * keys. Adoption checks membership against the store's own set.
- */
-function payloadKeys(
-  manifest: unknown,
-  distinct = false,
-): string[] | undefined {
-  if (
-    !WireSchema.isPlainRecord(manifest) ||
-    manifest.format !== FORMAT ||
-    !WireSchema.isPlainRecord(manifest.result)
-  )
-    return undefined;
-  const keys: string[] = [];
-  const seen = distinct ? new Set<string>() : undefined;
-  for (const field of ["typescript", "sourceMaps"] as const) {
-    const section = manifest.result[field];
-    if (section === undefined) continue;
-    if (!WireSchema.isPlainRecord(section)) return undefined;
-    for (const key of Object.values(section)) {
-      if (!SharedCompilePayloads.isKey(key)) return undefined;
-      if (seen?.has(key)) continue;
-      seen?.add(key);
-      keys.push(key);
-    }
-  }
-  return keys;
-}
-
-/**
- * Store the module texts and source maps of `value` and return the manifest
- * that names them, with the confirmation to run once the manifest is in place.
- * The manifest holds a digest for the value of each environment variable.
- */
-async function writePayloads(
-  store: string,
-  value: TtscSharedCompilePublication,
-  io: SharedCompilePayloads.IO,
-): Promise<{
-  manifest: Record<string, unknown>;
-  confirm: () => Promise<void>;
-}> {
-  const result = value.result;
-  const { confirm, ...sections } = await SharedCompilePayloads.write(
-    store,
-    result,
-    io,
-  );
-  const reads = result.environmentInputs;
-  return {
-    manifest: {
-      format: FORMAT,
-      ...value,
-      result: {
-        ...result,
-        ...(reads === undefined
-          ? {}
-          : { environmentInputs: EnvironmentInputDigests.of(reads) }),
-        ...sections,
-      },
-    },
-    confirm,
-  };
 }
 
 /**
@@ -1140,7 +1033,7 @@ async function readPublication(
     const fingerprint = crypto.createHash("sha256").update(bytes).digest("hex");
     if (REFUSED.get(store)?.has(fingerprint)) return undefined;
     const value: unknown = JSON.parse(bytes.toString("utf8"));
-    const keys = payloadKeys(value);
+    const keys = extractPayloadKeys(value);
     if (keys === undefined || !WireSchema.isPlainRecord(value))
       return undefined;
     // A compile that ended in diagnostics is published like one that
@@ -1215,7 +1108,9 @@ async function readPublication(
           typescript: section(result.typescript, (text) => text),
           ...(result.sourceMaps === undefined
             ? {}
-            : { sourceMaps: section(result.sourceMaps, decodeSourceMap) }),
+            : {
+                sourceMaps: section(result.sourceMaps, decodeSharedSourceMap),
+              }),
         },
       } as unknown as TtscSharedCompilePublication,
       fingerprint,
@@ -1225,11 +1120,4 @@ async function readPublication(
   } catch {
     return undefined;
   }
-}
-
-/** Decode a stored source map, or throw when it cannot support provenance. */
-function decodeSourceMap(text: string): unknown {
-  const map: unknown = JSON.parse(text);
-  if (!WireSchema.isSourceMap(map)) throw new Error("not a source map");
-  return map;
 }
