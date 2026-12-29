@@ -476,7 +476,7 @@ export function configDependenciesAreCurrent(
         dependency.digest === selected.observed.hash
       );
     }
-    if (dependency.realpath !== hostInputRealpath(dependency.path))
+    if (dependency.realpath !== safeHostInputRealpath(dependency.path))
       return false;
     if (dependency.entries !== undefined) {
       return Object.entries(dependency.entries).every(
@@ -501,6 +501,14 @@ export function configDependenciesAreCurrent(
     }
   });
   return current && found;
+}
+
+function safeHostInputRealpath(file: string): string | null {
+  try {
+    return hostInputRealpath(file);
+  } catch {
+    return null;
+  }
 }
 
 function configDirectoryDigest(location: string): string {
