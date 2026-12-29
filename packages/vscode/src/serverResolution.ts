@@ -1297,13 +1297,14 @@ export function serverProcessOptions(
     return undefined;
   }
   const tsgo = resolveTsgoBinary(cwd);
+  const base = env === process.env ? process.env : { ...process.env, ...env };
   return {
     cwd,
     env: tsgo
       ? {
-          ...env,
+          ...base,
           TTSC_TSGO_BINARY: tsgo,
         }
-      : env,
+      : base,
   };
 }
