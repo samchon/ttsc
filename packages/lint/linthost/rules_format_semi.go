@@ -115,17 +115,11 @@ func (formatSemi) Visits() []shimast.Kind {
 }
 
 func (formatSemi) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   opts, _ := formatSemiOptionsCache.getForContext(ctx)
   preferNever := opts.Prefer == "never"
 
   src := ctx.File.Text()
   end := node.End()
-  if end <= 0 || end > len(src) {
-    return
-  }
   if node.Kind == shimast.KindMappedType {
     mappedTypeSemicolon(ctx, src, node, preferNever)
     return
