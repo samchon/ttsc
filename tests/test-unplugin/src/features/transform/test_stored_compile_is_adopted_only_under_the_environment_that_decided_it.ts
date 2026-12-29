@@ -5,6 +5,7 @@ import path from "node:path";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { captureTransformGeneration } from "../../../../../packages/unplugin/src/core/transform/generation/captureTransformGeneration";
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
@@ -69,6 +70,7 @@ export async function test_stored_compile_is_adopted_only_under_the_environment_
 
   try {
     // 1. Every plugin declares its reads, or there is none.
+    const declaredLedger = new TestFailureLedger();
     for (const [label, changes, expected, stored] of [
       ["the first session", {}, 1, 1],
       ["the next one", {}, 0, 1],
@@ -85,9 +87,12 @@ export async function test_stored_compile_is_adopted_only_under_the_environment_
       ["with other module loading", { NODE_OPTIONS: "--no-addons" }, 1, 4],
       ["and the first again", {}, 0, 4],
     ] as [string, NodeJS.ProcessEnv, number, number][]) {
-      assert.equal(await capture(changes), expected, label);
-      assert.equal(publications(), stored, `${label}: stored compiles`);
+      await declaredLedger.rowAsync(`declared: ${label}`, async () => {
+        assert.equal(await capture(changes), expected, label);
+        assert.equal(publications(), stored, `${label}: stored compiles`);
+      });
     }
+    declaredLedger.throwIfFailed("declared environment adoption rows failed");
 
     // 2. A plugin that may have read any of them.
     project.answer = async () => ({
@@ -95,6 +100,7 @@ export async function test_stored_compile_is_adopted_only_under_the_environment_
       environmentReadsUndeclared: true,
     });
     project.write("a.ts", "export const a = 22;\n");
+    const undeclaredLedger = new TestFailureLedger();
     for (const [label, changes, expected] of [
       ["the first session", {}, 1],
       ["the next one", {}, 0],
@@ -106,8 +112,14 @@ export async function test_stored_compile_is_adopted_only_under_the_environment_
       ["in another terminal", { TERM_SESSION: "second" }, 1],
       ["which replaced the stored one", {}, 1],
       ["with a variable more", { MODE: "other" }, 1],
-    ] as [string, NodeJS.ProcessEnv, number][])
-      assert.equal(await capture(changes), expected, `undeclared, ${label}`);
+    ] as [string, NodeJS.ProcessEnv, number][]) {
+      await undeclaredLedger.rowAsync(`undeclared: ${label}`, async () => {
+        assert.equal(await capture(changes), expected, `undeclared, ${label}`);
+      });
+    }
+    undeclaredLedger.throwIfFailed(
+      "undeclared environment adoption rows failed",
+    );
   } finally {
     project.release();
   }
@@ -115,12 +127,17 @@ export async function test_stored_compile_is_adopted_only_under_the_environment_
   // 3. A record's identity, which another process of the host compares.
   const told = (changes: NodeJS.ProcessEnv = {}): string =>
     captureCompilerArguments({ ...base, ...changes }).identity;
+  const recordLedger = new TestFailureLedger();
   for (const changes of [
     { NODE_OPTIONS: "--no-addons" },
     { FORCE_COLOR: "1" },
     { TTSC_METRO_OPTIONS: "{}" },
     { TERM_SESSION: "second" },
-  ])
-    assert.equal(told(changes), told(), JSON.stringify(changes));
+  ]) {
+    recordLedger.row(`record identity ${JSON.stringify(changes)}`, () => {
+      assert.equal(told(changes), told(), JSON.stringify(changes));
+    });
+  }
+  recordLedger.throwIfFailed("record identity invariance rows failed");
   assert.notEqual(told({ TTSC_TSGO_SOURCE: compiler }), told());
 }

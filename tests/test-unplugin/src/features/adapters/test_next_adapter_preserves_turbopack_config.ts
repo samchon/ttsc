@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AUTOMATIC_RULE_GLOBS } from "../internal/adapter-next/AUTOMATIC_RULE_GLOBS";
 import { LOADER } from "../internal/adapter-next/LOADER";
@@ -78,12 +79,15 @@ export async function test_next_adapter_preserves_turbopack_config(): Promise<vo
     Object.keys(manual.turbopack?.rules ?? {}),
     AUTOMATIC_RULE_GLOBS,
   );
+  const ledger = new TestFailureLedger();
   for (const glob of AUTOMATIC_RULE_GLOBS) {
-    assert.equal(
-      loadersOf(manual.turbopack?.rules?.[glob]).filter(isTtscLoader).length,
-      1,
-      `${glob} must not be registered a second time`,
-    );
+    ledger.row(`manual ${glob}`, () => {
+      assert.equal(
+        loadersOf(manual.turbopack?.rules?.[glob]).filter(isTtscLoader).length,
+        1,
+        `${glob} must not be registered a second time`,
+      );
+    });
   }
 
   // A caller with another loader on the same glob keeps it, with ttsc placed
@@ -180,16 +184,18 @@ export async function test_next_adapter_preserves_turbopack_config(): Promise<vo
   assert.deepEqual(mixed.slice(1), mixedInput);
 
   for (const loader of LOADER_FORMS) {
-    const resolved = next({
-      turbopack: { rules: { "*.ts": [loader] } },
-    }).turbopack?.rules?.["*.ts"];
-    assert.ok(Array.isArray(resolved));
-    assert.equal(
-      resolved.length,
-      1,
-      `${JSON.stringify(loader)} must not be registered a second time`,
-    );
-    assert.deepEqual(resolved[0], loader);
+    ledger.row(`loader form ${JSON.stringify(loader)}`, () => {
+      const resolved = next({
+        turbopack: { rules: { "*.ts": [loader] } },
+      }).turbopack?.rules?.["*.ts"];
+      assert.ok(Array.isArray(resolved));
+      assert.equal(
+        resolved.length,
+        1,
+        `${JSON.stringify(loader)} must not be registered a second time`,
+      );
+      assert.deepEqual(resolved[0], loader);
+    });
   }
 
   const conditionalLoader = {
@@ -313,49 +319,51 @@ export async function test_next_adapter_preserves_turbopack_config(): Promise<vo
     "utf8",
   );
   for (const extension of ["js", "mjs"]) {
-    const identityLoader = path.join(
-      identityRoot,
-      "lib",
-      `turbopack.${extension}`,
-    );
-    fs.writeFileSync(identityLoader, "", "utf8");
-    const caseVariant = path.join(
-      identityRoot,
-      "LIB",
-      `TURBOPACK.${extension.toUpperCase()}`,
-    );
-    const caseVariantLoaders = loadersOf(
-      next({
-        turbopack: { rules: { "*.ts": [caseVariant] } },
-      }).turbopack?.rules?.["*.ts"],
-    );
-    if (fs.existsSync(caseVariant)) {
-      assert.deepEqual(
-        caseVariantLoaders,
-        [caseVariant],
-        `a case-insensitive filesystem identity must suppress the duplicate ${extension} loader`,
+    ledger.row(`identity extension ${extension}`, () => {
+      const identityLoader = path.join(
+        identityRoot,
+        "lib",
+        `turbopack.${extension}`,
       );
-    } else {
-      assert.equal(caseVariantLoaders[0], caseVariant);
-      assert.ok(
-        isTtscLoader(caseVariantLoaders[1]),
-        `a case-sensitive filesystem must not fold a missing ${extension} case variant`,
+      fs.writeFileSync(identityLoader, "", "utf8");
+      const caseVariant = path.join(
+        identityRoot,
+        "LIB",
+        `TURBOPACK.${extension.toUpperCase()}`,
       );
-    }
-
-    const upperSchemeUrl = pathToFileURL(identityLoader).href.replace(
-      /^file:/,
-      "FILE:",
-    );
-    assert.deepEqual(
-      loadersOf(
+      const caseVariantLoaders = loadersOf(
         next({
-          turbopack: { rules: { "*.ts": [upperSchemeUrl] } },
+          turbopack: { rules: { "*.ts": [caseVariant] } },
         }).turbopack?.rules?.["*.ts"],
-      ),
-      [upperSchemeUrl],
-      `the case-insensitive file URL scheme must preserve ${extension} loader ownership`,
-    );
+      );
+      if (fs.existsSync(caseVariant)) {
+        assert.deepEqual(
+          caseVariantLoaders,
+          [caseVariant],
+          `a case-insensitive filesystem identity must suppress the duplicate ${extension} loader`,
+        );
+      } else {
+        assert.equal(caseVariantLoaders[0], caseVariant);
+        assert.ok(
+          isTtscLoader(caseVariantLoaders[1]),
+          `a case-sensitive filesystem must not fold a missing ${extension} case variant`,
+        );
+      }
+
+      const upperSchemeUrl = pathToFileURL(identityLoader).href.replace(
+        /^file:/,
+        "FILE:",
+      );
+      assert.deepEqual(
+        loadersOf(
+          next({
+            turbopack: { rules: { "*.ts": [upperSchemeUrl] } },
+          }).turbopack?.rules?.["*.ts"],
+        ),
+        [upperSchemeUrl],
+        `the case-insensitive file URL scheme must preserve ${extension} loader ownership`,
+      );
+    });
   }
 
   // A sibling of the loader belongs to the package but is not its loader, and
@@ -363,40 +371,45 @@ export async function test_next_adapter_preserves_turbopack_config(): Promise<vo
   const sibling = path.join(identityRoot, "lib", "index.js");
   fs.writeFileSync(sibling, "", "utf8");
   for (const foreign of [sibling, "file://%"]) {
-    const loaders = loadersOf(
-      next({
-        turbopack: { rules: { "*.ts": [foreign] } },
-      }).turbopack?.rules?.["*.ts"],
-    );
-    assert.equal(loaders.length, 2, foreign);
-    assert.equal(loaders[0], foreign);
-    assert.ok(isTtscLoader(loaders[1]), `${foreign} is not the ttsc loader`);
+    ledger.row(`foreign ${foreign}`, () => {
+      const loaders = loadersOf(
+        next({
+          turbopack: { rules: { "*.ts": [foreign] } },
+        }).turbopack?.rules?.["*.ts"],
+      );
+      assert.equal(loaders.length, 2, foreign);
+      assert.equal(loaders[0], foreign);
+      assert.ok(isTtscLoader(loaders[1]), `${foreign} is not the ttsc loader`);
+    });
   }
 
   // A package manifest cannot own a loader path that does not name a regular
   // file. Both controls would be false positives if ownership were inferred
   // only from the lexical `lib/turbopack.js` suffix and neighboring manifest.
   for (const kind of ["missing", "directory"] as const) {
-    const invalidRoot = TestProject.tmpdir(`ttsc-next-loader-${kind}-`);
-    const invalidLoader = path.join(invalidRoot, "lib", "turbopack.js");
-    fs.mkdirSync(path.dirname(invalidLoader), { recursive: true });
-    if (kind === "directory") {
-      fs.mkdirSync(invalidLoader);
-    }
-    fs.writeFileSync(
-      path.join(invalidRoot, "package.json"),
-      JSON.stringify({ name: "@ttsc/unplugin" }),
-      "utf8",
-    );
-    const invalidLoaders = loadersOf(
-      next({
-        turbopack: { rules: { "*.ts": [invalidLoader] } },
-      }).turbopack?.rules?.["*.ts"],
-    );
-    assert.equal(invalidLoaders[0], invalidLoader);
-    assert.ok(
-      isTtscLoader(invalidLoaders[1]),
-      `an owned package's ${kind} loader path must not suppress the real loader`,
-    );
+    ledger.row(`invalid loader ${kind}`, () => {
+      const invalidRoot = TestProject.tmpdir(`ttsc-next-loader-${kind}-`);
+      const invalidLoader = path.join(invalidRoot, "lib", "turbopack.js");
+      fs.mkdirSync(path.dirname(invalidLoader), { recursive: true });
+      if (kind === "directory") {
+        fs.mkdirSync(invalidLoader);
+      }
+      fs.writeFileSync(
+        path.join(invalidRoot, "package.json"),
+        JSON.stringify({ name: "@ttsc/unplugin" }),
+        "utf8",
+      );
+      const invalidLoaders = loadersOf(
+        next({
+          turbopack: { rules: { "*.ts": [invalidLoader] } },
+        }).turbopack?.rules?.["*.ts"],
+      );
+      assert.equal(invalidLoaders[0], invalidLoader);
+      assert.ok(
+        isTtscLoader(invalidLoaders[1]),
+        `an owned package's ${kind} loader path must not suppress the real loader`,
+      );
+    });
   }
+  ledger.throwIfFailed("next adapter turbopack preservation rows failed");
 }

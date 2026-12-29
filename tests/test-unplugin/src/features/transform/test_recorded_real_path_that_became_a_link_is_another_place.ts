@@ -5,6 +5,7 @@ import path from "node:path";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { createHostPathIdentityContext } from "../../../../../packages/unplugin/src/core/transform/filesystem/createHostPathIdentityContext";
 import { sameHostInputRealpath } from "../../../../../packages/unplugin/src/core/transform/inputs/sameHostInputRealpath";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -68,14 +69,18 @@ export function test_recorded_real_path_that_became_a_link_is_another_place(): v
       "the compiler's separators and drive letter",
     );
   assert.equal(calls, 0, "one spelling needs no filesystem call");
+  const ledger = new TestFailureLedger();
   for (const name of ["caf\u00e9", "Cafe\u0301"]) {
-    const alias = path.join(root, name, "index.d.ts");
-    assert.equal(
-      holds(alias, current()),
-      fs.existsSync(alias),
-      "another spelling is equal where the filesystem says so",
-    );
+    ledger.row(`spelling ${JSON.stringify(name)}`, () => {
+      const alias = path.join(root, name, "index.d.ts");
+      assert.equal(
+        holds(alias, current()),
+        fs.existsSync(alias),
+        "another spelling is equal where the filesystem says so",
+      );
+    });
   }
+  ledger.throwIfFailed("alternate realpath spelling rows failed");
   assert.equal(holds(undefined, null), false, "nothing was recorded");
   assert.equal(holds(null, null), true, "neither resolves");
   assert.equal(holds(recorded, null), false, "the target is gone");

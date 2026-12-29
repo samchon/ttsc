@@ -15,6 +15,7 @@ import { recordGenerationProofFailure } from "../../../../../packages/unplugin/s
 import { collectProjectInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/project/collectProjectInputSnapshot";
 import { walkSnapshotComplete } from "../../../../../packages/unplugin/src/core/transform/validation/walkSnapshotComplete";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -108,17 +109,21 @@ export function test_cache_local_filesystem_views_isolate_failure_and_recovery()
     assert.ok(reads[0]! > 0);
     assert.ok(reads[1]! > 0);
     assert.ok(faults > 0);
+    const traceLedger = new TestFailureLedger();
     for (const [index, locations] of traces.entries()) {
-      for (const location of locations) {
-        const relative = path.relative(roots[1 - index]!, location);
-        assert.ok(
-          relative === ".." ||
-            relative.startsWith(".." + path.sep) ||
-            path.isAbsolute(relative),
-          "a cache must never observe its sibling project",
-        );
-      }
+      traceLedger.row(`trace isolation view ${index}`, () => {
+        for (const location of locations) {
+          const relative = path.relative(roots[1 - index]!, location);
+          assert.ok(
+            relative === ".." ||
+              relative.startsWith(".." + path.sep) ||
+              path.isAbsolute(relative),
+            "a cache must never observe its sibling project",
+          );
+        }
+      });
     }
+    traceLedger.throwIfFailed("cache-local filesystem view isolation failed");
     const failedAgain = observe(0);
     const attempts = [failed, failedAgain].map((snapshot) => {
       const failures = createGenerationProofFailures();

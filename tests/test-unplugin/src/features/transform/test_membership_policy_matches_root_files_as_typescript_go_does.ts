@@ -4,6 +4,7 @@ import path from "node:path";
 import { isPackageDirectory } from "../../../../../packages/unplugin/src/core/tsconfig/isPackageDirectory";
 import { matchesProjectRootFile } from "../../../../../packages/unplugin/src/core/tsconfig/matchesProjectRootFile";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -45,17 +46,21 @@ export async function test_membership_policy_matches_root_files_as_typescript_go
     });
     return readProjectMembershipPolicy(path.join(root, "tsconfig.json"));
   };
+  const ledger = new TestFailureLedger();
   const table = (
     config: Record<string, unknown>,
     rows: [string, boolean, boolean][],
   ): void => {
     const current = policy(config);
     for (const [relative, directory, expected] of rows) {
-      assert.equal(
-        matchesProjectRootFile(path.join(root, relative), current, directory),
-        expected,
-        `${JSON.stringify(config)}: ${relative}${directory ? "/" : ""}`,
-      );
+      const label = `${JSON.stringify(config)}: ${relative}${directory ? "/" : ""}`;
+      ledger.row(label, () => {
+        assert.equal(
+          matchesProjectRootFile(path.join(root, relative), current, directory),
+          expected,
+          label,
+        );
+      });
     }
   };
 
@@ -112,37 +117,55 @@ export async function test_membership_policy_matches_root_files_as_typescript_go
     ["bower_components", "BoWeR_CoMpOnEnTs"],
     ["jspm_packages", "JsPm_PaCkAgEs"],
   ] as const) {
-    assert.equal(isPackageDirectory(name), true);
-    assert.equal(isPackageDirectory(mixed), true);
-    assert.equal(isPackageDirectory(`prefix-${name}`), false);
-    assert.equal(isPackageDirectory(`${name}-suffix`), false);
-    assert.equal(
-      matchesProjectRootFile(`/project/${name}/main.ts`, posix, false, "linux"),
-      false,
-      "a complete package name remains excluded by a wildcard",
-    );
-    for (const ending of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
-      const different = `${name}${ending}`;
-      assert.equal(
-        isPackageDirectory(different),
-        false,
-        JSON.stringify(different),
-      );
-      assert.equal(
-        matchesProjectRootFile(`/project/${different}`, posix, true, "linux"),
-        true,
-        `wildcard directory admission: ${JSON.stringify(different)}`,
-      );
+    ledger.row(`package directory ${name}`, () => {
+      assert.equal(isPackageDirectory(name), true);
+      assert.equal(isPackageDirectory(mixed), true);
+      assert.equal(isPackageDirectory(`prefix-${name}`), false);
+      assert.equal(isPackageDirectory(`${name}-suffix`), false);
       assert.equal(
         matchesProjectRootFile(
-          `/project/${different}/main.ts`,
+          `/project/${name}/main.ts`,
           posix,
           false,
           "linux",
         ),
-        true,
-        `wildcard file admission: ${JSON.stringify(different)}`,
+        false,
+        "a complete package name remains excluded by a wildcard",
+      );
+    });
+    for (const ending of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
+      const different = `${name}${ending}`;
+      ledger.row(
+        `package directory line ending ${JSON.stringify(different)}`,
+        () => {
+          assert.equal(
+            isPackageDirectory(different),
+            false,
+            JSON.stringify(different),
+          );
+          assert.equal(
+            matchesProjectRootFile(
+              `/project/${different}`,
+              posix,
+              true,
+              "linux",
+            ),
+            true,
+            `wildcard directory admission: ${JSON.stringify(different)}`,
+          );
+          assert.equal(
+            matchesProjectRootFile(
+              `/project/${different}/main.ts`,
+              posix,
+              false,
+              "linux",
+            ),
+            true,
+            `wildcard file admission: ${JSON.stringify(different)}`,
+          );
+        },
       );
     }
   }
+  ledger.throwIfFailed("membership policy root file matching rows failed");
 }

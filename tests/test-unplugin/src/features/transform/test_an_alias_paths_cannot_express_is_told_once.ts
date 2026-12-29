@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { createAliasPaths } from "../../../../../packages/unplugin/src/core/transform/alias/createAliasPaths";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a wildcard alias is reported once for all deliveries, and a regular
@@ -22,28 +23,32 @@ import { createAliasPaths } from "../../../../../packages/unplugin/src/core/tran
 export function test_an_alias_paths_cannot_express_is_told_once(): void {
   const target = path.resolve("/alias-notice/library");
   const notices: string[] = [];
+  const ledger = new TestFailureLedger();
   for (const delivery of ["the first delivery", "the second delivery"]) {
-    assert.deepEqual(
-      createAliasPaths(
+    ledger.row(delivery, () => {
+      assert.deepEqual(
+        createAliasPaths(
+          [
+            { find: "@glob/*", replacement: target },
+            { find: /^~/, replacement: target },
+            { find: "@lib", replacement: target },
+          ],
+          (text) => void notices.push(text),
+        ),
+        {
+          "@lib": [target.replace(/\\/g, "/")],
+          "@lib/*": [path.join(target, "*").replace(/\\/g, "/")],
+        },
+        delivery,
+      );
+      assert.deepEqual(
+        notices,
         [
-          { find: "@glob/*", replacement: target },
-          { find: /^~/, replacement: target },
-          { find: "@lib", replacement: target },
+          'ttsc: the Vite alias "@glob/*" was not forwarded to the compile, because a "paths" key already reads "*" as its own wildcard. Declare it in your tsconfig\'s "paths" if ttsc must resolve through it.\n',
         ],
-        (text) => void notices.push(text),
-      ),
-      {
-        "@lib": [target.replace(/\\/g, "/")],
-        "@lib/*": [path.join(target, "*").replace(/\\/g, "/")],
-      },
-      delivery,
-    );
-    assert.deepEqual(
-      notices,
-      [
-        'ttsc: the Vite alias "@glob/*" was not forwarded to the compile, because a "paths" key already reads "*" as its own wildcard. Declare it in your tsconfig\'s "paths" if ttsc must resolve through it.\n',
-      ],
-      delivery,
-    );
+        delivery,
+      );
+    });
   }
+  ledger.throwIfFailed("untranslatable alias delivery rows failed");
 }

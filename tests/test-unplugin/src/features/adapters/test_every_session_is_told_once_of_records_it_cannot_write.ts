@@ -7,6 +7,7 @@ import { firstInSession } from "../../../../../packages/unplugin/src/core/bridge
 import { createTtscPluginOptions } from "../../../../../packages/unplugin/src/core/createTtscPluginOptions";
 import { TtscProjectRecordUnwritableError } from "../../../../../packages/unplugin/src/core/transform/errors/TtscProjectRecordUnwritableError";
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
@@ -65,14 +66,21 @@ export async function test_every_session_is_told_once_of_records_it_cannot_write
     building.configure();
     building.configure();
     assert.deepEqual(await told(), { cache: 1, record: 0 }, "configured twice");
+    const ledger = new TestFailureLedger();
     for (const build of ["first", "second"]) {
       await building.start();
-      for (const name of ["a.ts", "b.ts"])
-        assert.equal(
-          (await building.transform(name))?.code,
-          `/* compiled */ ${project.read(name)}`,
-        );
-      assert.deepEqual(await told(), { cache: 0, record: 1 }, `${build} build`);
+      for (const name of ["a.ts", "b.ts"]) {
+        await ledger.rowAsync(`${build} build ${name}`, async () => {
+          assert.equal(
+            (await building.transform(name))?.code,
+            `/* compiled */ ${project.read(name)}`,
+          );
+        });
+      }
+      const counts = await told();
+      ledger.row(`${build} build warnings`, () => {
+        assert.deepEqual(counts, { cache: 0, record: 1 }, `${build} build`);
+      });
     }
 
     const watching = openFarm(project, "development");
@@ -80,14 +88,21 @@ export async function test_every_session_is_told_once_of_records_it_cannot_write
     await watching.start();
     for (const pass of ["opening", "update"]) {
       if (pass === "update") watching.update();
-      for (const name of ["a.ts", "b.ts"])
-        await assert.rejects(
-          watching.transform(name),
-          TtscProjectRecordUnwritableError,
-          pass,
-        );
+      for (const name of ["a.ts", "b.ts"]) {
+        await ledger.rowAsync(`watching ${pass} ${name}`, async () => {
+          await assert.rejects(
+            watching.transform(name),
+            TtscProjectRecordUnwritableError,
+            pass,
+          );
+        });
+      }
     }
-    assert.deepEqual(await told(), { cache: 1, record: 1 }, "a later plugin");
+    const laterCounts = await told();
+    ledger.row("a later plugin warnings", () => {
+      assert.deepEqual(laterCounts, { cache: 1, record: 1 }, "a later plugin");
+    });
+    ledger.throwIfFailed("unwritable record warning session checks failed");
   } finally {
     process.off("warning", listen);
     project.release();

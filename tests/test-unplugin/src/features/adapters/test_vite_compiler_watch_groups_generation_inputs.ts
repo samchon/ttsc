@@ -17,6 +17,7 @@ import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/tra
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
 import { createViteServeWatchHooks } from "../../../../../packages/unplugin/src/core/vite/createViteServeWatchHooks";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { referencePath } from "../../../../utils/src/internal/referencePath";
 import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
@@ -402,17 +403,21 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
       authored.lists(file).map((input) => path.resolve(input)),
     ]),
   );
+  const ledger = new TestFailureLedger();
   for (const changed of changes) {
-    const affected = authored.select(changed);
-    const selected = files.filter(affected);
-    assert.deepEqual(
-      selected,
-      files.filter((file) =>
-        lists.get(file)!.some((input) => changed.has(input)),
-      ),
-      `the change of ${[...changed].join(" and ")}`,
-    );
-    answers.add(selected.map((file) => path.basename(file)).join());
+    const label = `the change of ${[...changed].join(" and ")}`;
+    ledger.row(label, () => {
+      const affected = authored.select(changed);
+      const selected = files.filter(affected);
+      assert.deepEqual(
+        selected,
+        files.filter((file) =>
+          lists.get(file)!.some((input) => changed.has(input)),
+        ),
+        label,
+      );
+      answers.add(selected.map((file) => path.basename(file)).join());
+    });
   }
   // A host may ask through a linked directory. The changed file reaches itself
   // through its cycle, and its own change is still no input of it.
@@ -442,8 +447,12 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
     "a.ts,b.ts,c.ts,volatile.ts,alone.ts,outside.ts",
     "complete.ts,alone.ts",
     "a.ts,b.ts,c.ts,complete.ts,volatile.ts,alone.ts,outside.ts",
-  ])
-    assert.ok(answers.has(answer), `some change selects [${answer}]`);
+  ]) {
+    ledger.row(`answer [${answer}]`, () => {
+      assert.ok(answers.has(answer), `some change selects [${answer}]`);
+    });
+  }
+  ledger.throwIfFailed("affected file watch list comparison rows failed");
 
   const names = Array.from({ length: 60 }, (_, index) => `chain-${index}.ts`);
   const chain = prepare({

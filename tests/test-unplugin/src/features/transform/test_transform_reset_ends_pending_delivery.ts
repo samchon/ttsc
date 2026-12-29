@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { resetTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/resetTtscTransformCache";
 import { withdrawTtscTransformGenerations } from "../../../../../packages/unplugin/src/core/transform/cache/withdrawTtscTransformGenerations";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
@@ -44,10 +45,14 @@ export async function test_transform_reset_ends_pending_delivery(): Promise<void
     const first = project.asked();
     assert.equal(first.length, 1, "reset caused a second capture");
     assert.equal(project.cache.size, 0);
-    for (const answer of answers) {
-      assert.equal(answer.status, "rejected");
-      assert.equal(answer.reason.name, "AbortError");
+    const ledger = new TestFailureLedger();
+    for (const [index, answer] of answers.entries()) {
+      ledger.row(`pending delivery ${index}`, () => {
+        assert.equal(answer.status, "rejected");
+        assert.equal(answer.reason.name, "AbortError");
+      });
     }
+    ledger.throwIfFailed("reset pending delivery settlement rows failed");
     const previous = first[0]!.reuse?.lease;
     assert.ok(previous);
 
@@ -69,7 +74,13 @@ export async function test_transform_reset_ends_pending_delivery(): Promise<void
     assert.equal(await retry, expected);
     const repeated = project.asked();
     assert.equal(repeated.length, 2);
-    for (const call of repeated) assert.equal(call.reuse?.lease, owner);
+    const retryLedger = new TestFailureLedger();
+    for (const [index, call] of repeated.entries()) {
+      retryLedger.row(`withdrawn retry call ${index}`, () => {
+        assert.equal(call.reuse?.lease, owner);
+      });
+    }
+    retryLedger.throwIfFailed("withdrawn retry lease rows failed");
   } finally {
     finish();
     project.release();

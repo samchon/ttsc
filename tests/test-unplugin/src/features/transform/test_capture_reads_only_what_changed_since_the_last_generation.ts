@@ -18,6 +18,7 @@ import { collectProjectInputSnapshot } from "../../../../../packages/unplugin/sr
 import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/validation/captureExternalInputSnapshot";
 import { compilerGraphInputProofFailures } from "../../../../../packages/unplugin/src/core/transform/validation/compilerGraphInputProofFailures";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
@@ -310,25 +311,32 @@ export function test_capture_reads_only_what_changed_since_the_last_generation()
   const second = recapture(first.next);
   assert.equal(second.complete, true);
   assert.deepEqual(second.read, [], "no unchanged input is read again");
+  const ledger = new TestFailureLedger();
   for (const file of outside) {
-    const text = fs.readFileSync(file, "utf8");
-    write(file, text.replace("1", "2"));
-    const changed = recapture(second.next);
-    assert.equal(changed.complete, false, "the compiler read other text");
-    assert.deepEqual(changed.read, [path.basename(file)]);
-    write(file, text);
-    const restored = recapture(second.next);
-    assert.equal(restored.complete, true);
-    assert.deepEqual(
-      restored.read,
-      [path.basename(file)],
-      "metadata that moved lends nothing",
-    );
-    // The accepted generation follows the restored file.
-    second.next.externalInputSignatures = recapture(
-      restored.next,
-    ).next.externalInputSignatures;
+    ledger.row(`external change ${path.basename(file)}`, () => {
+      const text = fs.readFileSync(file, "utf8");
+      try {
+        write(file, text.replace("1", "2"));
+        const changed = recapture(second.next);
+        assert.equal(changed.complete, false, "the compiler read other text");
+        assert.deepEqual(changed.read, [path.basename(file)]);
+      } finally {
+        write(file, text);
+      }
+      const restored = recapture(second.next);
+      assert.equal(restored.complete, true);
+      assert.deepEqual(
+        restored.read,
+        [path.basename(file)],
+        "metadata that moved lends nothing",
+      );
+      // The accepted generation follows the restored file.
+      second.next.externalInputSignatures = recapture(
+        restored.next,
+      ).next.externalInputSignatures;
+    });
   }
+  ledger.throwIfFailed("external input change/restore proof rows failed");
 
   // 5. The source baseline takes the walk's hash and reads what no walk covers.
   const outputs: ITtscCompilerTransformation.ISuccess = {

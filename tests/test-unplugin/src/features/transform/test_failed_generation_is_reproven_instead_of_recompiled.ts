@@ -13,6 +13,7 @@ import { selectCachedGenerationAction } from "../../../../../packages/unplugin/s
 import { selectOrEvict } from "../../../../../packages/unplugin/src/core/transform/cache/selectOrEvict";
 import { TtscPassVerdictError } from "../../../../../packages/unplugin/src/core/transform/errors/TtscPassVerdictError";
 import { transformTtsc } from "../../../../../packages/unplugin/src/core/transform/transformTtsc";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -78,24 +79,28 @@ export async function test_failed_generation_is_reproven_instead_of_recompiled()
     const observed = observeValidationUnitGeneration(root, failure());
     const generation = Promise.resolve(observed);
     persistent.set(key, generation);
+    const persistentLedger = new TestFailureLedger();
     for (const file of modules) {
-      await assert.rejects(
-        () =>
-          transformTtsc(
-            path.join(root, file),
-            source,
-            options,
-            undefined,
-            persistent,
-          ),
-        diagnosed,
-      );
-      assert.equal(
-        persistent.get(key),
-        generation,
-        "a failed generation stays cached for the next delivery to prove",
-      );
+      await persistentLedger.rowAsync(`persistent ${file}`, async () => {
+        await assert.rejects(
+          () =>
+            transformTtsc(
+              path.join(root, file),
+              source,
+              options,
+              undefined,
+              persistent,
+            ),
+          diagnosed,
+        );
+        assert.equal(
+          persistent.get(key),
+          generation,
+          "a failed generation stays cached for the next delivery to prove",
+        );
+      });
     }
+    persistentLedger.throwIfFailed("persistent failed generation rows failed");
   } finally {
     resetTtscTransformCache(persistent);
   }
@@ -115,13 +120,17 @@ export async function test_failed_generation_is_reproven_instead_of_recompiled()
       verdicts.push(error);
       return diagnosed(error);
     };
+    const passLedger = new TestFailureLedger();
     for (const pass of [1, 2]) {
       if (pass === 2) beginTtscTransformBuild(passes);
       for (const file of modules) {
-        await assert.rejects(() => deliver(file), capture);
-        assert.equal(passes.get(key), generation);
+        await passLedger.rowAsync(`pass ${pass} ${file}`, async () => {
+          await assert.rejects(() => deliver(file), capture);
+          assert.equal(passes.get(key), generation);
+        });
       }
     }
+    passLedger.throwIfFailed("pass failed generation delivery rows failed");
     assert.equal(verdicts.length, 6);
     assert.ok(verdicts[0] instanceof TtscPassVerdictError);
     assert.ok(verdicts[3] instanceof TtscPassVerdictError);
@@ -158,37 +167,47 @@ export async function test_failed_generation_is_reproven_instead_of_recompiled()
       type: "exception",
       error: new Error(marker),
     };
+    const gateLedger = new TestFailureLedger();
     for (const [result, kept] of [
       [failure(), true],
       [exception, false],
     ] as const) {
-      const generation: Promise<TtscCachedProjectTransform> = Promise.resolve({
-        ...observed!,
-        result,
+      gateLedger.row(`selectOrEvict ${result.type}`, () => {
+        const generation: Promise<TtscCachedProjectTransform> = Promise.resolve(
+          {
+            ...observed!,
+            result,
+          },
+        );
+        gate.set(key, generation);
+        const props = {
+          file: path.join(root, modules[0]!),
+          projectRoot: root,
+          result,
+          tsconfig,
+        };
+        assert.throws(
+          () => selectOrEvict(gate, key, generation, undefined, props),
+          diagnosed,
+        );
+        assert.equal(gate.has(key), kept);
+        gate.set(key, generation);
+        assert.throws(
+          () => selectOrEvict(gate, key, generation, 7, props),
+          (error: unknown) =>
+            error instanceof TtscPassVerdictError &&
+            error.epoch === 7 &&
+            error.resultType === result.type &&
+            diagnosed(error),
+        );
+        assert.equal(
+          gate.get(key),
+          generation,
+          "a pass retains either verdict",
+        );
       });
-      gate.set(key, generation);
-      const props = {
-        file: path.join(root, modules[0]!),
-        projectRoot: root,
-        result,
-        tsconfig,
-      };
-      assert.throws(
-        () => selectOrEvict(gate, key, generation, undefined, props),
-        diagnosed,
-      );
-      assert.equal(gate.has(key), kept);
-      gate.set(key, generation);
-      assert.throws(
-        () => selectOrEvict(gate, key, generation, 7, props),
-        (error: unknown) =>
-          error instanceof TtscPassVerdictError &&
-          error.epoch === 7 &&
-          error.resultType === result.type &&
-          diagnosed(error),
-      );
-      assert.equal(gate.get(key), generation, "a pass retains either verdict");
     }
+    gateLedger.throwIfFailed("selectOrEvict failure/exception rows failed");
   } finally {
     resetTtscTransformCache(gate);
   }

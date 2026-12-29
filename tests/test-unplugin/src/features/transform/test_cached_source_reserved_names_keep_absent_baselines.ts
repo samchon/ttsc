@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -55,97 +56,113 @@ export function test_cached_source_reserved_names_keep_absent_baselines(): void 
   const files = ["constructor", "__proto__", "ordinary"].map((name) =>
     path.join(root, name),
   );
+  const ledger = new TestFailureLedger();
   for (const file of files) {
-    assert.equal(
-      fs.lstatSync(file).isFile(),
-      true,
-      "the actual input is an ordinary extensionless file",
-    );
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(
-        cached.inputHashes,
-        path.basename(file),
-      ),
-      false,
-    );
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(
-        result.typescript,
-        path.basename(file),
-      ),
-      false,
-    );
-    assert.equal(
-      matchesCachedSource(
-        cached,
-        file,
-        fs.readFileSync(file, "utf8"),
-        undefined,
-      ),
-      true,
-      "an unchanged program admits an unrelated file without a baseline",
-    );
-    fs.appendFileSync(file, "unrelated edit\n");
-    assert.equal(
-      matchesCachedSource(
-        cached,
-        file,
-        fs.readFileSync(file, "utf8"),
-        undefined,
-      ),
-      true,
-      "excluded bytes do not become a program dependency",
-    );
+    ledger.row(`baseline ${path.basename(file)}`, () => {
+      assert.equal(
+        fs.lstatSync(file).isFile(),
+        true,
+        "the actual input is an ordinary extensionless file",
+      );
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(
+          cached.inputHashes,
+          path.basename(file),
+        ),
+        false,
+      );
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(
+          result.typescript,
+          path.basename(file),
+        ),
+        false,
+      );
+      assert.equal(
+        matchesCachedSource(
+          cached,
+          file,
+          fs.readFileSync(file, "utf8"),
+          undefined,
+        ),
+        true,
+        "an unchanged program admits an unrelated file without a baseline",
+      );
+      fs.appendFileSync(file, "unrelated edit\n");
+      assert.equal(
+        matchesCachedSource(
+          cached,
+          file,
+          fs.readFileSync(file, "utf8"),
+          undefined,
+        ),
+        true,
+        "excluded bytes do not become a program dependency",
+      );
+    });
   }
   fs.writeFileSync(
     path.join(root, "src", "main.ts"),
     "export const value = 2;\n",
   );
-  for (const file of files)
-    assert.equal(
-      matchesCachedSource(
-        cached,
-        file,
-        fs.readFileSync(file, "utf8"),
-        undefined,
-      ),
-      false,
-      "recorded source changed",
-    );
+  for (const file of files) {
+    ledger.row(`source changed ${path.basename(file)}`, () => {
+      assert.equal(
+        matchesCachedSource(
+          cached,
+          file,
+          fs.readFileSync(file, "utf8"),
+          undefined,
+        ),
+        false,
+        "recorded source changed",
+      );
+    });
+  }
   fs.writeFileSync(path.join(root, "src", "main.ts"), source);
-  for (const file of files)
-    assert.equal(
-      matchesCachedSource(
-        cached,
-        file,
-        fs.readFileSync(file, "utf8"),
-        undefined,
-      ),
-      true,
-      "recorded source recovered",
-    );
+  for (const file of files) {
+    ledger.row(`source recovered ${path.basename(file)}`, () => {
+      assert.equal(
+        matchesCachedSource(
+          cached,
+          file,
+          fs.readFileSync(file, "utf8"),
+          undefined,
+        ),
+        true,
+        "recorded source recovered",
+      );
+    });
+  }
   fs.writeFileSync(tsconfig, '{"files":["src/main.ts","constructor"]}');
-  for (const file of files)
-    assert.equal(
-      matchesCachedSource(
-        cached,
-        file,
-        fs.readFileSync(file, "utf8"),
-        undefined,
-      ),
-      false,
-      "recorded config changed",
-    );
+  for (const file of files) {
+    ledger.row(`config changed ${path.basename(file)}`, () => {
+      assert.equal(
+        matchesCachedSource(
+          cached,
+          file,
+          fs.readFileSync(file, "utf8"),
+          undefined,
+        ),
+        false,
+        "recorded config changed",
+      );
+    });
+  }
   fs.writeFileSync(tsconfig, config);
-  for (const file of files)
-    assert.equal(
-      matchesCachedSource(
-        cached,
-        file,
-        fs.readFileSync(file, "utf8"),
-        undefined,
-      ),
-      true,
-      "recorded config recovered",
-    );
+  for (const file of files) {
+    ledger.row(`config recovered ${path.basename(file)}`, () => {
+      assert.equal(
+        matchesCachedSource(
+          cached,
+          file,
+          fs.readFileSync(file, "utf8"),
+          undefined,
+        ),
+        true,
+        "recorded config recovered",
+      );
+    });
+  }
+  ledger.throwIfFailed("reserved-name cached source baseline rows failed");
 }

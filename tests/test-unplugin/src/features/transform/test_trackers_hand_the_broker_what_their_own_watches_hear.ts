@@ -8,6 +8,7 @@ import type { openBrokeredWatch } from "../../../../../packages/unplugin/src/cor
 import { registerBrokeredMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/registerBrokeredMutationTracker";
 import { createHostInputMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createHostInputMutationTracker";
 import { createProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createProjectMutationTracker";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -132,43 +133,50 @@ export async function test_trackers_hand_the_broker_what_their_own_watches_hear(
   // 2. The exact inputs, inside the project and outside.
   const inside = at("project", "types", "b.d.ts");
   const outside = at("shared", "c.d.ts");
+  const ledger = new TestFailureLedger();
   for (const events of ["all", "rename"] as const) {
-    const inputs = await createHostInputMutationTracker(
-      [inside, outside],
-      filesystem,
-      new Set([inside, outside]),
-      events,
-      project,
-      undefined,
-      undefined,
-      register,
-    );
-    assert.deepEqual(opened!.locations, [
-      { directory: project, recursive: true },
-      { directory: at("shared"), names: ["c.d.ts"] },
-    ]);
-    assert.equal(opened!.options.allEvents, events === "all");
-    assert.equal(opened!.options.probeRoot, project);
-    for (const [directory, names, file] of [
-      [project, ["types", "b.d.ts"], inside],
-      [at("shared"), ["c.d.ts"], outside],
-    ] as const) {
-      assert.deepEqual(
-        judge(inputs, directory, "change", ...names),
-        [events === "all" ? [file] : [], false],
-        `${events}: an edit of ${file}`,
+    await ledger.rowAsync(`host input tracker (${events})`, async () => {
+      const inputs = await createHostInputMutationTracker(
+        [inside, outside],
+        filesystem,
+        new Set([inside, outside]),
+        events,
+        project,
+        undefined,
+        undefined,
+        register,
       );
-      assert.deepEqual(
-        judge(inputs, directory, "rename", ...names),
-        [[file], true],
-        `${events}: a replaced ${file}`,
-      );
-    }
-    assert.deepEqual(
-      judge(inputs, at("shared"), "rename", "other.d.ts"),
-      [[], false],
-      "a file beside the input",
-    );
-    await close(inputs);
+      try {
+        assert.deepEqual(opened!.locations, [
+          { directory: project, recursive: true },
+          { directory: at("shared"), names: ["c.d.ts"] },
+        ]);
+        assert.equal(opened!.options.allEvents, events === "all");
+        assert.equal(opened!.options.probeRoot, project);
+        for (const [directory, names, file] of [
+          [project, ["types", "b.d.ts"], inside],
+          [at("shared"), ["c.d.ts"], outside],
+        ] as const) {
+          assert.deepEqual(
+            judge(inputs, directory, "change", ...names),
+            [events === "all" ? [file] : [], false],
+            `${events}: an edit of ${file}`,
+          );
+          assert.deepEqual(
+            judge(inputs, directory, "rename", ...names),
+            [[file], true],
+            `${events}: a replaced ${file}`,
+          );
+        }
+        assert.deepEqual(
+          judge(inputs, at("shared"), "rename", "other.d.ts"),
+          [[], false],
+          "a file beside the input",
+        );
+      } finally {
+        await close(inputs);
+      }
+    });
   }
+  ledger.throwIfFailed("brokered host input tracker rows failed");
 }
