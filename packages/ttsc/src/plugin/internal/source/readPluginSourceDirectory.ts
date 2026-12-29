@@ -19,8 +19,11 @@ import { readPosixDirectoryEntries } from "./readPosixDirectoryEntries";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller needs its own current entries.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The generator owns one temporary directory listing and no open handle.
  */
-export function* readPluginSourceDirectory(directory: string) {
-  if (process.platform === "win32") {
+export function* readPluginSourceDirectory(
+  directory: string,
+  platform: NodeJS.Platform = process.platform,
+) {
+  if (platform === "win32") {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true }))
       yield { entry, name: entry.name };
     return;

@@ -18,10 +18,11 @@ import { windowsEnvironmentNames } from "./windowsEnvironmentNames";
  */
 export function environmentInputReader(
   environment: NodeJS.ProcessEnv | ((name: string) => string | undefined),
+  platform: NodeJS.Platform = process.platform,
 ): (name: string) => string | null {
   if (typeof environment === "function")
     return (name) => environment(name) ?? null;
-  if (process.platform !== "win32")
+  if (platform !== "win32")
     return (name) =>
       Object.hasOwn(environment, name) ? (environment[name] ?? null) : null;
   let names: ReadonlyMap<string, string> | undefined;

@@ -39,8 +39,9 @@ export function resolveNativePackagePath(
   specifier: string,
   owner: "extended config" | "bundled Go executable",
   notice: (text: string) => void = (text) => void process.stderr.write(text),
+  platform: NodeJS.Platform = process.platform,
 ): string {
-  if (process.platform === "win32") return resolver.resolve(specifier);
+  if (platform === "win32") return resolver.resolve(specifier);
   let conditions: string[] | undefined;
   let observing = false;
   const observer =

@@ -32,15 +32,16 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 export function legacyGlobalCacheTargets(
   env: NodeJS.ProcessEnv = process.env,
   directories: Pick<typeof os, "homedir" | "tmpdir"> = os,
+  platform: NodeJS.Platform = process.platform,
 ): string[] {
   const roots = new Set<string>();
   const home = directories.homedir();
-  const xdg = SidecarEnvironment.read(env, "XDG_CACHE_HOME");
+  const xdg = SidecarEnvironment.read(env, "XDG_CACHE_HOME", platform);
   if (xdg && path.isAbsolute(xdg)) {
     roots.add(path.join(xdg, SourceBuildCacheLayout.TTSC_CACHE_DIRNAME));
   }
-  if (process.platform === "win32") {
-    const local = SidecarEnvironment.read(env, "LOCALAPPDATA");
+  if (platform === "win32") {
+    const local = SidecarEnvironment.read(env, "LOCALAPPDATA", platform);
     if (local && path.isAbsolute(local)) {
       roots.add(path.join(local, SourceBuildCacheLayout.TTSC_CACHE_DIRNAME));
     }
@@ -54,7 +55,7 @@ export function legacyGlobalCacheTargets(
         ),
       );
     }
-  } else if (process.platform === "darwin" && home) {
+  } else if (platform === "darwin" && home) {
     roots.add(
       path.join(
         home,
