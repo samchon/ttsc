@@ -560,11 +560,7 @@ export namespace ResidentTransformServeHosts {
 
   function removeScratch(scratch: string | undefined): void {
     if (scratch === undefined) return;
-    try {
-      fs.rmSync(scratch, { force: true, recursive: true });
-    } catch {
-      // The socket is closed either way; a leftover empty directory is inert.
-    }
+    OwnedTempDirectory.release(scratch);
   }
 
   /**

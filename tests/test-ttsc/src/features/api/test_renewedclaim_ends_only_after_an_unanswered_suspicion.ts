@@ -73,7 +73,7 @@ export function test_renewedclaim_ends_only_after_an_unanswered_suspicion(): voi
     );
 
   // 3. The owner's side.
-  const claims = ["written", "refused", "missing"].map((name) =>
+  const claims = ["written", "refused", "missing", "notdir"].map((name) =>
     path.join(root, name),
   );
   const renewal = (time: number): string[] => {
@@ -85,7 +85,8 @@ export function test_renewedclaim_ends_only_after_an_unanswered_suspicion(): voi
       tried.push(name);
       if (name === "written") return;
       throw Object.assign(new Error(name), {
-        code: name === "missing" ? "ENOENT" : "EIO",
+        code:
+          name === "missing" ? "ENOENT" : name === "notdir" ? "ENOTDIR" : "EIO",
       });
     });
     return tried;
@@ -93,7 +94,12 @@ export function test_renewedclaim_ends_only_after_an_unanswered_suspicion(): voi
   try {
     for (const claim of claims) RenewedClaim.add(claim);
     assert.deepEqual(renewal(now + 0.5 * day), []);
-    assert.deepEqual(renewal(now + 2 * day), ["written", "refused", "missing"]);
+    assert.deepEqual(renewal(now + 2 * day), [
+      "written",
+      "refused",
+      "missing",
+      "notdir",
+    ]);
     assert.deepEqual(renewal(now + 2.1 * day), ["refused"]);
     assert.deepEqual(renewal(now + 0.5 * day), ["written"]);
     RenewedClaim.remove(claims[0]!);

@@ -48,7 +48,7 @@ export namespace OwnedTempDirectory {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The canonical creator and the identity own the platform interfaces.
    * @evidence contracts/performance.md#efficient-algorithms One allocation, and one collection of each parent in a process's lifetime.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller needs a directory of its own.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory; its path stays at most a day after its removal, for one shared timer that never keeps the process alive. The path of each collected parent stays for the process's lifetime, and a process allocates below few of them.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory and releases or forgets its renewal claim when done. At most 64 collected parent paths are retained per process.
    */
   export function create(prefix: string, parent: string): string {
     const owned = ProcessIdentity.of().scope !== undefined;
@@ -60,32 +60,61 @@ export namespace OwnedTempDirectory {
     const physicalParent = path.dirname(directory);
     if (isMainThread && !collected.has(physicalParent)) {
       collected.add(physicalParent);
+      if (collected.size > MAX_COLLECTED_PARENTS)
+        collected.delete(collected.values().next().value!);
       collect(physicalParent);
     }
     return directory;
   }
 
   /**
+   * Drop the renewal claim of a directory this process created without removing
+   * it from the filesystem, for callers that remove the directory themselves
+   * with a custom identity check or non-recursive removal.
+   *
+   * @param directory A directory {@link create} gave this process.
+   * @evidence contracts/common.md#principled-implementation Deregistering stops further renewal once the caller has finished with the directory, so it neither retains memory nor disguises an abandoned leftover as live.
+   * @evidence contracts/common.md#clear-and-simple-design One call delegates directly to `RenewedClaim.remove`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Touches no filesystem entry; callers retain full control over removal safety.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to call `forget` instead of `release`.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure map deregistration without OS I/O.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time claim removal.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Deregistration is an ownership effect.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Frees the claim entry and lets the shared renewal timer stop when empty.
+   */
+  export function forget(directory: string): void {
+    RenewedClaim.remove(directory);
+  }
+
+  /**
    * Remove a directory of this process whose results were read, or leave it to
-   * {@link collect} of a later process.
+   * {@link collect} of a later process, and drop its renewal claim.
    *
    * On Windows another program that reads a file there, such as a virus
    * scanner, refuses the removal. The work itself has ended by then, so the
    * refusal neither fails it nor replaces its own error (samchon/ttsc#3981).
+   * Pass `{ recursive: false }` when only an empty directory may be removed so
+   * foreign files inside it are never deleted.
    *
    * @param directory A directory {@link create} gave this process.
-   * @evidence contracts/common.md#principled-implementation The results no longer depend on the directory, and the owner in its name lets a later process remove it.
+   * @param options Set `recursive: false` to use non-recursive `rmdirSync`.
+   * @evidence contracts/common.md#principled-implementation The results no longer depend on the directory; dropping the renewal claim prevents retention and lets a later process collect a refused leftover.
    * @evidence contracts/common.md#clear-and-simple-design One removal answers nothing, so a `finally` block needs no rule of its own.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a removal whose failure changes no result goes through here. An owner that must report one removes its directory itself.
-   * @evidence contracts/common.md#meaningful-documentation The prose names the refusal, who removes the directory then and why no error follows.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a removal whose failure changes no result goes through here. Non-recursive mode never deletes foreign children. An owner that must report a refusal removes its directory itself and calls `forget`.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the refusal, non-recursive mode, claim removal and why no error follows.
    * @evidence contracts/portability.md#os-neutral-implementation Every refusal of the system has the same answer, whatever its code is.
-   * @evidence contracts/performance.md#efficient-algorithms One recursive removal without a retry or a wait.
+   * @evidence contracts/performance.md#efficient-algorithms One removal without a retry or wait, plus constant-time claim deregistration.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each directory is removed once.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources What a refusal leaves lasts until a process after this one collects the parent.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Releases the renewal claim immediately; what a refusal leaves lasts until a later process collects the parent.
    */
-  export function release(directory: string): void {
+  export function release(
+    directory: string,
+    options?: { recursive?: boolean },
+  ): void {
+    RenewedClaim.remove(directory);
     try {
-      fs.rmSync(directory, { force: true, recursive: true });
+      if (options?.recursive === false) fs.rmdirSync(directory);
+      else fs.rmSync(directory, { force: true, recursive: true });
     } catch {
       // Left for a later process.
     }
@@ -166,6 +195,9 @@ const SETTLED_AGE_MS = 10 * 60 * 1000;
 
 /** The time after which one collection starts no further removal. */
 const TIME_LIMIT_MS = 1000;
+
+/** Maximum parent directories remembered as collected in one process. */
+const MAX_COLLECTED_PARENTS = 64;
 
 /** The physical parents this process has collected. */
 const collected = new Set<string>();
