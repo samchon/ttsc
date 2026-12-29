@@ -572,3 +572,171 @@ export async function mountViewer(host: ViewerHost): Promise<void> {
   graph.graphData({ nodes: data.nodes, links: data.links });
   host.setTimeout(fit, 700);
 }
+
+interface ThreeForceGraphInstance {
+  children: unknown[];
+  nodeId(id: string): this;
+  nodeRelSize(size: number): this;
+  nodeResolution(res: number): this;
+  nodeOpacity(opacity: number): this;
+  nodeVal(fn: (node: ViewerGraphNode) => number): this;
+  nodeColor(fn: (node: ViewerGraphNode) => string): this;
+  linkColor(fn: (link: ViewerGraphLink) => string): this;
+  linkOpacity(opacity: number): this;
+  linkWidth(width: number): this;
+  warmupTicks(ticks: number): this;
+  cooldownTicks(ticks: number): this;
+  getGraphBbox(): {
+    x: [number, number];
+    y: [number, number];
+    z: [number, number];
+  } | null;
+  onEngineStop(callback: () => void): unknown;
+  tickFrame(): void;
+  graphData(data: {
+    nodes: ViewerGraphNode[];
+    links: ViewerGraphLink[];
+  }): unknown;
+}
+
+/**
+ * Construct and wire the Three.js scene, camera, lights, WebGL renderer, orbit
+ * controls, force-graph instance, and raycaster from injected constructors.
+ *
+ * Keeps all scene configuration (background color, lighting, camera FOV,
+ * pixel-ratio clamp, orbit damping, force-graph styling, and raycast plumbing)
+ * pure and unit-testable while `main.ts` passes the real Three.js modules.
+ *
+ * @evidence contracts/common.md#principled-implementation Injects exact Three.js and three-forcegraph constructors so browser builds preserve tree-shaking while unit tests verify every scene configuration value.
+ * @evidence contracts/common.md#clear-and-simple-design Separates Three.js object configuration from browser globals in main.ts.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Uses explicit constructor injection without monkey-patching global Three.js modules or adding test branches.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs list the configured scene, lighting, camera, renderer, controls, graph and raycast behavior.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms runs once on viewer mount with O(1) setup; raycast delegates to Three.js.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work reuses a single Raycaster and Vector2 instance across pointermove events.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources scene and renderer lifetimes belong to the mounted browser document.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation configures injected browser WebGL abstractions without OS APIs.
+ */
+export function createThreeViewerScene(
+  three: {
+    Scene: new () => {
+      background: unknown;
+      add(object: unknown): unknown;
+    };
+    Color: new (hex: number) => unknown;
+    AmbientLight: new (hex: number, intensity: number) => unknown;
+    DirectionalLight: new (
+      hex: number,
+      intensity: number,
+    ) => {
+      position: { set(x: number, y: number, z: number): unknown };
+    };
+    PerspectiveCamera: new (
+      fov: number,
+      aspect: number,
+      near: number,
+      far: number,
+    ) => {
+      aspect: number;
+      near: number;
+      far: number;
+      position: { set(x: number, y: number, z: number): unknown };
+      updateProjectionMatrix(): void;
+    };
+    WebGLRenderer: new (options: { antialias: boolean }) => {
+      domElement: {
+        getBoundingClientRect(): {
+          left: number;
+          top: number;
+          width: number;
+          height: number;
+        };
+        addEventListener(
+          type: string,
+          listener: (event: { clientX: number; clientY: number }) => void,
+        ): void;
+      };
+      setPixelRatio(ratio: number): void;
+      setSize(width: number, height: number): void;
+      render(scene: unknown, camera: unknown): void;
+    };
+    OrbitControls: new (
+      camera: unknown,
+      domElement: unknown,
+    ) => {
+      enableDamping: boolean;
+      dampingFactor: number;
+      target: { set(x: number, y: number, z: number): unknown };
+      update(): void;
+    };
+    ThreeForceGraph: new () => ThreeForceGraphInstance;
+    Raycaster: new () => {
+      setFromCamera(pointer: unknown, camera: unknown): void;
+      intersectObjects(objects: unknown[], recursive: boolean): unknown[];
+    };
+    Vector2: new () => { set(x: number, y: number): unknown };
+    devicePixelRatio: number;
+  },
+  props: Parameters<ViewerHost["createScene"]>[0],
+): ReturnType<ViewerHost["createScene"]> {
+  const { container, width, height, nodeVal, nodeColor, linkColor } = props;
+  const scene = new three.Scene();
+  scene.background = new three.Color(0x0a0c10);
+  scene.add(new three.AmbientLight(0xffffff, 2));
+  const keyLight = new three.DirectionalLight(0xffffff, 0.8);
+  keyLight.position.set(1, 1, 1);
+  scene.add(keyLight);
+
+  const camera = new three.PerspectiveCamera(50, width / height, 0.1, 1e6);
+  camera.position.set(0, 0, 320);
+
+  const renderer = new three.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(three.devicePixelRatio, 2));
+  renderer.setSize(width, height);
+  (container as { appendChild(child: unknown): unknown }).appendChild(
+    renderer.domElement,
+  );
+
+  const controls = new three.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.18;
+
+  const graph = new three.ThreeForceGraph()
+    .nodeId("id")
+    .nodeRelSize(4)
+    .nodeResolution(12)
+    .nodeOpacity(0.95)
+    .nodeVal(nodeVal)
+    .nodeColor(nodeColor)
+    .linkColor(linkColor)
+    .linkOpacity(0.4)
+    .linkWidth(0)
+    .warmupTicks(20)
+    .cooldownTicks(160) as ReturnType<ViewerHost["createScene"]>["graph"] & {
+    children: unknown[];
+  };
+  scene.add(graph);
+
+  const raycaster = new three.Raycaster();
+  const pointer = new three.Vector2();
+  return {
+    camera,
+    controls,
+    graph,
+    renderer: {
+      setSize: (w, h) => renderer.setSize(w, h),
+      render: () => renderer.render(scene, camera),
+      getBoundingClientRect: () => renderer.domElement.getBoundingClientRect(),
+      onPointerMove: (listener) =>
+        renderer.domElement.addEventListener("pointermove", listener),
+      onPointerLeave: (listener) =>
+        renderer.domElement.addEventListener("pointerleave", listener),
+    },
+    raycast: (ndcX, ndcY) => {
+      pointer.set(ndcX, ndcY);
+      raycaster.setFromCamera(pointer, camera);
+      return raycaster.intersectObjects(graph.children, true) as ReturnType<
+        ReturnType<ViewerHost["createScene"]>["raycast"]
+      >;
+    },
+  };
+}

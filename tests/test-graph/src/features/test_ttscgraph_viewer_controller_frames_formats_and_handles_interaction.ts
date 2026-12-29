@@ -10,6 +10,7 @@ import {
   type ViewerGraphNode,
   type ViewerHost,
   computeCameraFit,
+  createThreeViewerScene,
   escapeHtml,
   findHitNode,
   formatTooltipHtml,
@@ -419,5 +420,236 @@ export async function test_ttscgraph_viewer_controller_frames_formats_and_handle
     );
     assert.equal(ticks, 6);
     assert.equal(renders, 7);
+  }
+
+  // 4. createThreeViewerScene configures Three.js scene, lights, camera,
+  //    renderer pixel ratio clamp, orbit controls, force-graph and raycaster.
+  {
+    const added: unknown[] = [];
+    const graphConfig: Record<string, unknown> = {};
+    const domListeners = new Map<
+      string,
+      (e: { clientX: number; clientY: number }) => void
+    >();
+    const containerChildren: unknown[] = [];
+    const raycastLog: unknown[] = [];
+    let pixelRatio = 0;
+    const renderCalls: unknown[] = [];
+    const sizeCalls: Array<[number, number]> = [];
+    const cameraPos: [number, number, number] = [0, 0, 0];
+    const lightPos: [number, number, number] = [0, 0, 0];
+    const pointerVec: [number, number] = [0, 0];
+    let sceneBg: unknown;
+    let controlsInstance:
+      | { enableDamping: boolean; dampingFactor: number }
+      | undefined;
+
+    class FakeScene {
+      public background: unknown;
+      public add(obj: unknown) {
+        added.push(obj);
+        sceneBg = this.background;
+      }
+    }
+    class FakeColor {
+      public constructor(public readonly hex: number) {}
+    }
+    class FakeAmbient {
+      public constructor(
+        public readonly hex: number,
+        public readonly intensity: number,
+      ) {}
+    }
+    class FakeDirectional {
+      public position = {
+        set: (x: number, y: number, z: number) => {
+          lightPos[0] = x;
+          lightPos[1] = y;
+          lightPos[2] = z;
+        },
+      };
+      public constructor(
+        public readonly hex: number,
+        public readonly intensity: number,
+      ) {}
+    }
+    class FakeCamera {
+      public position = {
+        set: (x: number, y: number, z: number) => {
+          cameraPos[0] = x;
+          cameraPos[1] = y;
+          cameraPos[2] = z;
+        },
+      };
+      public constructor(
+        public readonly fov: number,
+        public aspect: number,
+        public near: number,
+        public far: number,
+      ) {}
+      public updateProjectionMatrix() {}
+    }
+    class FakeRenderer {
+      public readonly domElement = {
+        getBoundingClientRect: () => ({
+          left: 1,
+          top: 2,
+          width: 300,
+          height: 200,
+        }),
+        addEventListener: (
+          type: string,
+          listener: (e: { clientX: number; clientY: number }) => void,
+        ) => {
+          domListeners.set(type, listener);
+        },
+      };
+      public constructor(public readonly options: { antialias: boolean }) {}
+      public setPixelRatio(ratio: number) {
+        pixelRatio = ratio;
+      }
+      public setSize(w: number, h: number) {
+        sizeCalls.push([w, h]);
+      }
+      public render(s: unknown, c: unknown) {
+        renderCalls.push([s, c]);
+      }
+    }
+    class FakeControls {
+      public enableDamping = false;
+      public dampingFactor = 0;
+      public target = { set: () => undefined };
+      public constructor(_cam: unknown, _el: unknown) {
+        controlsInstance = this;
+      }
+      public update() {}
+    }
+    class FakeForceGraph {
+      public children = [
+        { __graphObjType: "node", __data: sampleNode, parent: null },
+      ];
+      public nodeId(v: string) {
+        graphConfig.nodeId = v;
+        return this;
+      }
+      public nodeRelSize(v: number) {
+        graphConfig.nodeRelSize = v;
+        return this;
+      }
+      public nodeResolution(v: number) {
+        graphConfig.nodeResolution = v;
+        return this;
+      }
+      public nodeOpacity(v: number) {
+        graphConfig.nodeOpacity = v;
+        return this;
+      }
+      public nodeVal(v: (n: ViewerGraphNode) => number) {
+        graphConfig.nodeVal = v;
+        return this;
+      }
+      public nodeColor(v: (n: ViewerGraphNode) => string) {
+        graphConfig.nodeColor = v;
+        return this;
+      }
+      public linkColor(
+        v: (l: { source: string; target: string; kind: string }) => string,
+      ) {
+        graphConfig.linkColor = v;
+        return this;
+      }
+      public linkOpacity(v: number) {
+        graphConfig.linkOpacity = v;
+        return this;
+      }
+      public linkWidth(v: number) {
+        graphConfig.linkWidth = v;
+        return this;
+      }
+      public warmupTicks(v: number) {
+        graphConfig.warmupTicks = v;
+        return this;
+      }
+      public cooldownTicks(v: number) {
+        graphConfig.cooldownTicks = v;
+        return this;
+      }
+      public getGraphBbox() {
+        return null;
+      }
+      public onEngineStop() {}
+      public tickFrame() {}
+      public graphData() {}
+    }
+    class FakeRaycaster {
+      public setFromCamera(pointer: unknown, camera: unknown) {
+        raycastLog.push(["setFromCamera", pointer, camera]);
+      }
+      public intersectObjects(objects: unknown[], recursive: boolean) {
+        raycastLog.push(["intersectObjects", objects.length, recursive]);
+        return objects.map((object) => ({ object }));
+      }
+    }
+    class FakeVector2 {
+      public set(x: number, y: number) {
+        pointerVec[0] = x;
+        pointerVec[1] = y;
+      }
+    }
+
+    const wired = createThreeViewerScene(
+      {
+        Scene: FakeScene,
+        Color: FakeColor,
+        AmbientLight: FakeAmbient,
+        DirectionalLight: FakeDirectional,
+        PerspectiveCamera: FakeCamera,
+        WebGLRenderer: FakeRenderer,
+        OrbitControls: FakeControls,
+        ThreeForceGraph: FakeForceGraph,
+        Raycaster: FakeRaycaster,
+        Vector2: FakeVector2,
+        devicePixelRatio: 3, // clamped to 2
+      },
+      {
+        container: { appendChild: (c: unknown) => containerChildren.push(c) },
+        width: 800,
+        height: 400,
+        nodeVal: nodeRadiusValue,
+        nodeColor: nodeDisplayColor,
+        linkColor: linkDisplayColor,
+      },
+    );
+    assert.deepEqual(sceneBg, new FakeColor(0x0a0c10));
+    assert.equal(added.length, 3);
+    assert.deepEqual(lightPos, [1, 1, 1]);
+    assert.deepEqual(cameraPos, [0, 0, 320]);
+    assert.equal(pixelRatio, 2);
+    assert.deepEqual(sizeCalls, [[800, 400]]);
+    assert.equal(containerChildren.length, 1);
+    assert.equal(controlsInstance?.enableDamping, true);
+    assert.equal(controlsInstance?.dampingFactor, 0.18);
+    assert.equal(graphConfig.nodeId, "id");
+    assert.equal(graphConfig.warmupTicks, 20);
+    assert.equal(graphConfig.cooldownTicks, 160);
+
+    wired.renderer.setSize(640, 480);
+    wired.renderer.render();
+    assert.deepEqual(wired.renderer.getBoundingClientRect(), {
+      left: 1,
+      top: 2,
+      width: 300,
+      height: 200,
+    });
+    wired.renderer.onPointerMove(() => undefined);
+    wired.renderer.onPointerLeave(() => undefined);
+    assert.ok(
+      domListeners.has("pointermove") && domListeners.has("pointerleave"),
+    );
+    const hitResults = wired.raycast(0.25, -0.5);
+    assert.deepEqual(pointerVec, [0.25, -0.5]);
+    assert.equal(hitResults.length, 1);
+    assert.equal(renderCalls.length, 1);
+    assert.deepEqual(sizeCalls.at(-1), [640, 480]);
   }
 }

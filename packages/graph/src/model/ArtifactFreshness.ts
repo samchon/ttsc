@@ -144,13 +144,8 @@ function inputsAreStale(
 
 /** Whether an existing file was written, replaced or renamed since a time. */
 function movedSince(file: string, since: number): boolean {
-  try {
-    const stat = fs.statSync(file, { throwIfNoEntry: false });
-    return stat !== undefined && Math.max(stat.mtimeMs, stat.ctimeMs) >= since;
-  } catch (error) {
-    if (ArtifactInputs.isMissing(error)) return false;
-    throw error;
-  }
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat !== undefined && Math.max(stat.mtimeMs, stat.ctimeMs) >= since;
 }
 
 /** A file's physical path, or its own spelling once it is gone. */

@@ -5,6 +5,8 @@ import type { ITtscCapabilityPlugin } from "ttsc";
 
 import { ArtifactFreshness } from "../../../../packages/graph/src/model/ArtifactFreshness";
 import { ArtifactPublication } from "../../../../packages/graph/src/model/ArtifactPublication";
+import type { TtscGraphPeer } from "../../../../packages/graph/src/model/TtscGraphPeer";
+import { TtscGraphSessionState } from "../../../../packages/graph/src/model/TtscGraphSessionState";
 import { runDetails } from "../../../../packages/graph/src/server/runDetails";
 import { runEntrypoints } from "../../../../packages/graph/src/server/runEntrypoints";
 import { runOverview } from "../../../../packages/graph/src/server/runOverview";
@@ -16,6 +18,7 @@ import {
   type ResolverGraphNode,
   createSyntheticGraph,
 } from "../internal/resolverGraph";
+import { serveContract } from "./internal/graphContract";
 import { suppliedGraphHost } from "./internal/suppliedGraphHost";
 
 /**
@@ -39,23 +42,24 @@ import { suppliedGraphHost } from "./internal/suppliedGraphHost";
  * @evidence contracts/testing.md#distinguishing-cases Two hosts on one temp root plus 34 distinct temp roots on one host; ENOTDIR vs existing file; merged enum with both enumMembers and contains members under unlimited and capped limits; N vs 2N hub edges, M vs 2M class methods, and exported hotspot overlap across overview facets.
  * @evidence contracts/testing.md#execution-ownership Pure in-process unit test using supplied hosts, temporary directories under TestProject.tmpdir, and synthetic TtscGraphMemory graphs; zero external processes or network calls.
  */
-export function test_ttscgraph_host_exchanges_freshness_and_runner_guards(): void {
+export async function test_ttscgraph_host_exchanges_freshness_and_runner_guards(): Promise<void> {
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-graph-invariants-"),
   );
   try {
-    verifyPerHostExchanges(root);
+    await verifyPerHostExchanges(root);
     verifyFreshnessEnotdir(root);
     verifyMergedEnumNamespaceDetails();
     verifyEntrypointsZeroNeighborGuard();
     verifyTourOwnerExportFanInGuard();
     verifyOverviewSinglePassDegreeGuard();
+    await verifySessionStateCloseAndUnknownReplyEdges();
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
-function verifyPerHostExchanges(root: string): void {
+async function verifyPerHostExchanges(root: string): Promise<void> {
   const sharedTemp = path.join(root, "shared-tmp");
   fs.mkdirSync(sharedTemp, { recursive: true });
   const plugin: ITtscCapabilityPlugin = {
@@ -96,6 +100,47 @@ function verifyPerHostExchanges(root: string): void {
   );
   for (const exit of second.leaving) exit();
   assert.ok(!fs.existsSync(pub2.file), "host2 exit removes host2 exchange");
+
+  // Null project-inputs snapshot with empty graph-nodes (undefined pendingSources)
+  // treats readsDocuments("null") as false without throwing.
+  const nullHost = suppliedGraphHost({
+    temporary: sharedTemp,
+    plugins: () => [plugin],
+    run: ({ args }) =>
+      args[0] === "project-inputs"
+        ? { status: 0, stdout: "null" }
+        : { status: 0, stdout: "[]" },
+  });
+  const nullResident = await ArtifactPublication.publishResident(
+    { cwd: root, tsconfig: "tsconfig.json" },
+    () => undefined,
+    nullHost.host.resolver(),
+    nullHost.host,
+  );
+  assert.equal(nullResident.file, null);
+  assert.equal(nullResident.pending, undefined);
+  await nullResident.discovery.release();
+
+  // Staging rename failure cleans up its temporary file before rethrowing.
+  const failHost = makeHost(sharedTemp);
+  const firstFailPub = ArtifactPublication.publish(
+    { cwd: root, tsconfig: "tsconfig.json" },
+    failHost.host,
+  );
+  assert.ok(firstFailPub.file !== null);
+  fs.rmSync(firstFailPub.file);
+  fs.mkdirSync(firstFailPub.file);
+  assert.throws(() =>
+    ArtifactPublication.publish(
+      { cwd: root, tsconfig: "tsconfig.json" },
+      failHost.host,
+    ),
+  );
+  const leftovers = fs
+    .readdirSync(path.dirname(firstFailPub.file))
+    .filter((name) => name.endsWith(".tmp"));
+  assert.deepEqual(leftovers, [], "failed assemble must remove staging .tmp");
+  for (const exit of failHost.leaving) exit();
 
   // LRU eviction on one host across >32 distinct temp roots bounds claims.
   let activeTemp = path.join(root, "lru-0");
@@ -311,6 +356,24 @@ function verifyTourOwnerExportFanInGuard(): void {
         exported: true,
         evidence: { startLine: 1 },
       },
+      {
+        id: "src/service.ts#OrderService.handler:variable",
+        name: "handler",
+        qualifiedName: "OrderService.handler",
+        kind: "variable",
+        file: "src/service.ts",
+        external: false,
+        evidence: { startLine: 2 },
+      },
+      {
+        id: "src/service.ts#OrderService.label:variable",
+        name: "label",
+        qualifiedName: "OrderService.label",
+        kind: "variable",
+        file: "src/service.ts",
+        external: false,
+        evidence: { startLine: 2 },
+      },
       ...Array.from({ length: methodCount }, (_, i) => ({
         id: `src/service.ts#OrderService.action${i}:method`,
         name: `action${i}`,
@@ -323,6 +386,11 @@ function verifyTourOwnerExportFanInGuard(): void {
     ];
     const edges: ITtscGraphDump.IEdge[] = [
       { from: "src/index.ts#index:module", to: ownerId, kind: "exports" },
+      {
+        from: "src/service.ts#OrderService.handler:variable",
+        to: "src/worker.ts#doWork:function",
+        kind: "calls",
+      },
       ...Array.from({ length: methodCount }, (_, i) => ({
         from: `src/service.ts#OrderService.action${i}:method`,
         to: "src/worker.ts#doWork:function",
@@ -424,4 +492,83 @@ function verifyOverviewSinglePassDegreeGuard(): void {
     1,
     "runOverview(all) must compute non-structural outgoing degree once per node",
   );
+}
+
+async function verifySessionStateCloseAndUnknownReplyEdges(): Promise<void> {
+  const { steps } = serveContract();
+
+  // 1. Closing during beforeRequest causes advance() to reject closed.
+  {
+    let state!: TtscGraphSessionState;
+    state = new TtscGraphSessionState({
+      open: () => {
+        throw new Error(
+          "should not open peer when closed during beforeRequest",
+        );
+      },
+      decode: (line) => JSON.parse(line),
+      beforeRequest: async () => {
+        void state.close();
+      },
+      afterChange: async () => false,
+      artifacts: () => "",
+      close: async () => undefined,
+    });
+    await assert.rejects(state.graph(), /native session is closed/);
+  }
+
+  // 2. Closing while joining a retired peer after peer loss rejects inside
+  //    ensureChild(), and an unknown response id is ignored by receive().
+  {
+    let releaseClose!: () => void;
+    let peer!: TtscGraphPeer;
+    let onLine!: (line: string) => void;
+    let onFailed!: (error: Error) => void;
+    let requestCount = 0;
+    let state!: TtscGraphSessionState;
+    state = new TtscGraphSessionState({
+      open: (handlers) => {
+        onLine = handlers.line;
+        onFailed = handlers.failed;
+        peer = {
+          stderr: "",
+          exit: undefined,
+          write: (line) => {
+            const req = JSON.parse(line) as { id: number };
+            requestCount++;
+            if (requestCount === 1) {
+              // Unknown response id must be ignored cleanly.
+              state.receive(peer, {
+                protocolVersion: 1,
+                id: 9999,
+                mode: "unchanged",
+                changed: false,
+                capabilities: [],
+              });
+              onLine(JSON.stringify({ ...steps[0]!.response, id: req.id }));
+            } else {
+              onFailed(new Error("peer crashed"));
+            }
+          },
+          close: () =>
+            new Promise<void>((resolve) => {
+              releaseClose = resolve;
+            }),
+        };
+        return peer;
+      },
+      decode: (line) => JSON.parse(line),
+      beforeRequest: async () => undefined,
+      afterChange: async () => false,
+      artifacts: () => "",
+      close: async () => undefined,
+    });
+    await state.graph();
+    const second = state.graph();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const closing = state.close();
+    releaseClose();
+    await assert.rejects(second, /native session is closed/);
+    await closing;
+  }
 }

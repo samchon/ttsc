@@ -285,6 +285,22 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
       ],
     ]);
 
+    // A command that raced with a queued open event reuses the now-active
+    // client inside ensureClientForUri without spawning a duplicate.
+    await editor.fire("close", inB);
+    await editor.expire();
+    editor.take();
+    const beforeRace = editor.clients.length;
+    editor.documents = [main, other, inB];
+    const openQueued = editor.fire("open", inB);
+    const cmdQueued = editor.command("ttsc.lint.fixAll", inB.uri);
+    await Promise.all([openQueued, cmdQueued]);
+    assert.equal(
+      editor.clients.length,
+      beforeRace + 1,
+      "racing open + direct command must reuse the active client once",
+    );
+
     // Commands that the editor sends for code actions.
     const middleware = client.options.middleware!.executeCommand!;
     const own = `${executeCommandIDPrefix(at("a"))}ttsc.lint.fix`;

@@ -143,7 +143,6 @@ function insertTopK<T>(
   if (list.length === limit && !isBetter(candidate, list[limit - 1]!)) return;
   let index = list.length;
   while (index > 0 && isBetter(candidate, list[index - 1]!)) index--;
-  if (index >= limit) return;
   list.splice(index, 0, candidate);
   if (list.length > limit) list.pop();
 }
