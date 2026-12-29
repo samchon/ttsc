@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
+import { ConsoleViewer } from "../../../../packages/playground/src/react/ConsoleViewer";
 import { DependencyProgressModal } from "../../../../packages/playground/src/react/DependencyProgressModal";
 import { DiagnosticsPanel } from "../../../../packages/playground/src/react/DiagnosticsPanel";
 import { ExamplePicker } from "../../../../packages/playground/src/react/ExamplePicker";
@@ -128,6 +129,26 @@ export const test_playground_panes_show_the_values_they_receive = (): void => {
     [true, false],
   );
   assert.equal(render(ExamplePicker, { examples: [], onPick: () => {} }), "");
+  assert.equal(
+    textOf(render(ConsoleViewer, { messages: [], empty: "empty console" })),
+    "empty console",
+  );
+  assert.equal(
+    textOf(
+      render(ConsoleViewer, {
+        messages: [
+          { type: "log", value: ["ok", 42] },
+          { type: "info", value: [true] },
+          { type: "warn", value: ["careful"] },
+          { type: "error", value: [new Error("boom")] },
+          { type: "debug", value: [null] },
+          { type: "dir", value: [{ a: 1 }] },
+          { type: "table", value: [[1]] },
+        ],
+      }),
+    ),
+    "log|&quot;ok&quot;| |42|info|true|warn|&quot;careful&quot;|error|Error: boom|debug|null|dir|{ |a|: |1| }|table|[|1|]",
+  );
 };
 
 /** React as the playground resolves it; this package does not depend on it. */
