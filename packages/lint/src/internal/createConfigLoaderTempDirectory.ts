@@ -271,7 +271,16 @@ export namespace createConfigLoaderTempDirectory {
   /** What the allocator asks of the volumes it chooses between. */
   export interface IVolume {
     /** The path rules of the system the volumes belong to. */
-    path: typeof path;
+    path: {
+      readonly sep: string;
+      basename(p: string): string;
+      dirname(p: string): string;
+      isAbsolute(p: string): boolean;
+      join(...paths: string[]): string;
+      parse(p: string): { root: string };
+      relative(from: string, to: string): string;
+      resolve(...paths: string[]): string;
+    };
     /** The physical path. Throws with the system's code when it has none. */
     realpath: (location: string) => string;
     /** Whether the entry itself is a directory. A link to one is not. */

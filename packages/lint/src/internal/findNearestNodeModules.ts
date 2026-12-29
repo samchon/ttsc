@@ -16,7 +16,11 @@ import path from "node:path";
 export function findNearestNodeModules(
   start: string,
   edges: {
-    path: Pick<typeof path, "dirname" | "join" | "resolve">;
+    path: {
+      dirname(p: string): string;
+      join(...paths: string[]): string;
+      resolve(...paths: string[]): string;
+    };
     leadsToDirectory(location: string): boolean;
   } = { path, leadsToDirectory: findNearestNodeModules.leadsToDirectory },
 ): string | undefined {

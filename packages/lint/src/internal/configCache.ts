@@ -73,10 +73,18 @@ export type ConfigPluginEvaluation = {
  */
 export type SelectedConfig = {
   file: string;
-  observed: Extract<
-    observeConfigCandidate.Result,
-    { kind: "directory" | "file" }
-  >;
+  observed:
+    | {
+        readonly kind: "directory";
+        readonly hash: string;
+        readonly realpath: string | null;
+      }
+    | {
+        readonly kind: "file";
+        readonly content?: Uint8Array;
+        readonly hash?: string;
+        readonly realpath: string | null;
+      };
 };
 
 /**
