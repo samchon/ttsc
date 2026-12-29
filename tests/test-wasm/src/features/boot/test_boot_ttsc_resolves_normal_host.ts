@@ -1,5 +1,4 @@
 import { TestValidator } from "@nestia/e2e";
-import { bootTtsc } from "@ttsc/wasm";
 
 import { FAKE_API, withBootStubs } from "../../internal/bootHarness";
 
@@ -40,7 +39,7 @@ export const test_boot_ttsc_resolves_normal_host = async (): Promise<void> => {
           return new Promise<void>(() => {});
         },
       },
-      () => bootTtsc({ apiName, wasmUrl: "http://local/normal-host.wasm" }),
+      ({ boot }) => boot({ apiName, wasmUrl: "http://local/normal-host.wasm" }),
     );
 
     TestValidator.predicate(
