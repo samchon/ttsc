@@ -367,16 +367,17 @@ export function openHostWatchBridge(
    */
   const goOn = (record: string): void => {
     const project = projects.get(record);
-    if (project === undefined) return;
-    project.inputs = undefined;
-    project.probe = undefined;
-    project.due = false;
-    for (const module of project.modules.values()) module.state = nextState();
-    for (const key of [EVERY, ...project.modules.keys()])
-      project.owed.set(key, pass);
-    // The retry may have started its next timer before it failed.
-    if (project.timer === undefined)
-      schedule(record, project, following(project.delay));
+    if (project !== undefined) {
+      project.inputs = undefined;
+      project.probe = undefined;
+      project.due = false;
+      for (const module of project.modules.values()) module.state = nextState();
+      for (const key of [EVERY, ...project.modules.keys()])
+        project.owed.set(key, pass);
+      // The retry may have started its next timer before it failed.
+      if (project.timer === undefined)
+        schedule(record, project, following(project.delay));
+    }
   };
 
   /** Some generation has read every change, so no probe has to run. */

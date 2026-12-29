@@ -17,6 +17,7 @@ import { transformFilesystem } from "../../../../../packages/unplugin/src/core/t
 import { filesystemClockReferences } from "../../../../../packages/unplugin/src/core/transform/clock/filesystemClockReferences";
 import { filesystemListingDevices } from "../../../../../packages/unplugin/src/core/transform/clock/filesystemListingDevices";
 import { refreshFilesystemClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/refreshFilesystemClockReference";
+import { reportSuccessDiagnostics } from "../../../../../packages/unplugin/src/core/transform/diagnostics/reportSuccessDiagnostics";
 import { TtscUnstableGenerationError } from "../../../../../packages/unplugin/src/core/transform/errors/TtscUnstableGenerationError";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { userStateDirectory } from "../../../../../packages/unplugin/src/core/transform/filesystem/userStateDirectory";
@@ -231,7 +232,12 @@ export async function test_spill_storage_clock_and_transform_edge_branches(): Pr
         assert.equal(
           userStateDirectory(blockedName, root, true),
           undefined,
-          "a regular file at the segment path must be refused",
+          "a regular file at the segment path must be refused when create=true",
+        );
+        assert.equal(
+          userStateDirectory(blockedName, root, false),
+          undefined,
+          "a regular file at the segment path must be refused when create=false",
         );
         const absentName = `absent-segment-${process.pid}-${Date.now()}`;
         const absentPath = userStateDirectory(absentName, root, false);
@@ -306,6 +312,26 @@ export async function test_spill_storage_clock_and_transform_edge_branches(): Pr
           trees: new Map([[pluginDir, "digest"]]),
         }),
         false,
+      );
+      reportSuccessDiagnostics(
+        {
+          ...cached,
+          result: {
+            type: "success",
+            typescript: {},
+            diagnostics: [
+              {
+                category: "warning",
+                code: 1,
+                file: "src/main.ts",
+                line: 1,
+                character: 1,
+                messageText: "unit diagnostic default notice",
+              },
+            ],
+          },
+        },
+        undefined,
       );
     },
   );

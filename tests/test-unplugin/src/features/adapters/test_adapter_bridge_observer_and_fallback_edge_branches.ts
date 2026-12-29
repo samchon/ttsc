@@ -83,52 +83,52 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
   await ledger.rowAsync(
     "openHostWatchBridge falls back on refused restored signals, handles closed retry errors, and retains mid-pass changes on failed builds",
     async () => {
-      // 2a. Refused restored signal falls back to moving project signal (lines 299, 301).
+      // 2a. Refused restored signal falls back to moving project signal (lines 301, 303).
       const project = createSignalProject();
       const host = openSignalHost(project, { modules: true, passes: true });
       try {
         host.begin();
         host.deliver("a.ts");
         host.deliver("b.ts");
+        host.deliver("c.ts");
         host.bridge.compiled(undefined, true);
-        // Simulate a restored module whose signal path is blocked by a directory.
-        const blockedSignal = path.join(
-          path.dirname(project.record),
-          `${path.basename(project.record, ".json")}.blocked.signal`,
-        );
-        fs.mkdirSync(blockedSignal, { recursive: true });
-        project.moved();
-        // Force a restored-signal move failure on a second independent bridge reading the directory.
         const secondHost = openSignalHost(project, {
           modules: true,
           passes: true,
         });
         try {
           secondHost.begin();
+          secondHost.deliver("a.ts");
           secondHost.deliver("b.ts");
-          // Register an extra restored signal by placing a directory at module a's signal path.
-          const signalA = projectSignals.ofModule(
-            project.record,
-            project.source("a.ts"),
-          );
-          const projectSignal = projectSignals.ofProject(project.record);
-          fs.rmSync(signalA, { force: true });
-          fs.mkdirSync(signalA, { recursive: true });
-          const projectSignalBefore = fs.readFileSync(projectSignal, "utf8");
           secondHost.bridge.compiled(undefined, true);
-          // Edit types.d.ts: reaches b.ts (live) + a.ts (restored, whose signal is a directory -> refused=true -> project signal moves).
+          // Populate secondHost's restored-signal cache with c.ts first (b.ts reads types.d.ts).
           fs.writeFileSync(
             project.source("types.d.ts"),
-            "export type Edited = 2;\n",
+            "export type Warm = 1;\n",
           );
           secondHost.bridge.changed(project.source("types.d.ts"));
+          secondHost.begin();
+          secondHost.deliver("b.ts");
+          secondHost.bridge.compiled(undefined, true);
+          // Now block c.ts's restored signal file with a directory so moveSignal returns false.
+          const signalC = projectSignals.ofModule(
+            project.record,
+            project.source("c.ts"),
+          );
+          const projectSignal = projectSignals.ofProject(project.record);
+          fs.rmSync(signalC, { force: true });
+          fs.mkdirSync(signalC, { recursive: true });
+          const projectSignalBefore = fs.readFileSync(projectSignal, "utf8");
+          // Editing a.ts reaches only restored c.ts (count = 1 < 3 signals) -> enters restored loop -> refused = true -> project signal moves.
+          fs.writeFileSync(project.source("a.ts"), "export const a = 2;\n");
+          secondHost.bridge.changed(project.source("a.ts"));
           const projectSignalAfter = fs.readFileSync(projectSignal, "utf8");
           assert.notEqual(
             projectSignalAfter,
             projectSignalBefore,
             "refused restored module signal must fall back to moving the project signal",
           );
-          fs.rmSync(signalA, { force: true, recursive: true });
+          fs.rmSync(signalC, { force: true, recursive: true });
         } finally {
           await secondHost.bridge.close();
         }
@@ -298,10 +298,17 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
           "src/main.ts": "export const a = 1;\n",
         }),
       );
-      const policy = readProjectMembershipPolicy(
+      const basePolicy = readProjectMembershipPolicy(
         path.join(root, "tsconfig.json"),
       );
-      let failReaddir = false;
+      let failPolicyRead = false;
+      const throwingPolicy = {
+        ...basePolicy,
+        get excludedDirectories() {
+          if (failPolicyRead) throw new Error("membership compare failure");
+          return basePolicy.excludedDirectories;
+        },
+      };
       let notify:
         | ((eventType: string, file: string | null) => void)
         | undefined;
@@ -309,13 +316,7 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
       const observer = createInputObserver(
         ({ invalidate }) => invalidated.push(...invalidate),
         {
-          filesystem: {
-            ...DEFAULT_FILESYSTEM_OPERATIONS,
-            readdir: (directory) => {
-              if (failReaddir) throw new Error("transient readdir failure");
-              return DEFAULT_FILESYSTEM_OPERATIONS.readdir(directory);
-            },
-          },
+          filesystem: DEFAULT_FILESYSTEM_OPERATIONS,
           poll: () => ({ close: () => undefined }),
           watch: (_directory, listener) => {
             notify = listener;
@@ -336,12 +337,12 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
                 codec: "membership",
                 digest: "stale-digest",
                 directories: [root],
-                policy,
+                policy: throwingPolicy,
               },
             },
           },
         ]);
-        failReaddir = true;
+        failPolicyRead = true;
         assert.ok(notify !== undefined);
         notify("rename", "src");
         await observerWaves();

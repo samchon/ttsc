@@ -188,14 +188,15 @@ export function openBrokeredWatch(
   });
   // The watches can prove nothing any more, so they are given up.
   const abandon = (): void => {
-    if (!broker.registrations.has(id)) return;
-    try {
-      sink.failed();
-    } finally {
+    if (broker.registrations.has(id)) {
       try {
-        close();
-      } catch {
-        // The child is already gone; the watches are failed either way.
+        sink.failed();
+      } finally {
+        try {
+          close();
+        } catch {
+          // The child is already gone; the watches are failed either way.
+        }
       }
     }
   };

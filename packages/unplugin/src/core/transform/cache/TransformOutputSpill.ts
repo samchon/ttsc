@@ -350,8 +350,7 @@ export namespace TransformOutputSpill {
   }
 
   function retire(spill: Spill): void {
-    if (!live.delete(spill)) return;
-    close(spill);
+    if (live.delete(spill)) close(spill);
   }
 
   function ownMap(result: ITtscCompilerTransformation.ISuccess, key: string) {

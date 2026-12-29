@@ -297,19 +297,24 @@ export async function test_selection_precompilation_cache_key_and_observer_work_
       const externalDir = path.join(root, "external");
       const extA = path.join(externalDir, "a.ts");
       const extB = path.join(externalDir, "sub", "b.ts");
-      let externalStatCalls = 0;
+      let inOwnerB = false;
+      let ownerBStatCalls = 0;
+      let driftedAfterRealpath = false;
       let closedExternal = 0;
       const observer = createInputObserver(() => undefined, {
         filesystem: {
           ...DEFAULT_FILESYSTEM_OPERATIONS,
           statBigInt: (location) => {
             const stat = DEFAULT_FILESYSTEM_OPERATIONS.statBigInt(location);
-            if (path.resolve(location) === path.resolve(externalDir)) {
-              externalStatCalls += 1;
-              // Call 1: initial ensureScope identity for externalDir.
-              // Call 2: first check in ensureScope descendant search (matches).
-              // Call 3: second TOCTOU check after realpath (drifts -> failScope).
-              if (externalStatCalls === 3) {
+            if (
+              inOwnerB &&
+              path.resolve(location) === path.resolve(externalDir)
+            ) {
+              ownerBStatCalls += 1;
+              // Call 1 in owner-b: pre-realpath check in ensureScope (matches).
+              // Call 2 in owner-b: post-realpath TOCTOU check (drifts -> failScope).
+              if (ownerBStatCalls === 2) {
+                driftedAfterRealpath = true;
                 return Object.assign(
                   Object.create(Object.getPrototypeOf(stat)),
                   stat,
@@ -331,15 +336,17 @@ export async function test_selection_precompilation_cache_key_and_observer_work_
       try {
         observer.open(projectRoot, false);
         observer.replace("owner-a", [{ file: extA }], false, observer.begin());
+        inOwnerB = true;
         observer.replace("owner-b", [{ file: extB }], false, observer.begin());
-        assert.ok(
-          externalStatCalls >= 3,
-          "ensureScope must query injected operations.filesystem.statBigInt",
+        assert.equal(
+          driftedAfterRealpath,
+          true,
+          "ensureScope must recheck candidate identity after realpath",
         );
         assert.equal(
           closedExternal,
           1,
-          "TOCTOU identity drift on external scope must fail and close the drifted scope",
+          "TOCTOU identity drift after realpath must fail and close the drifted scope",
         );
       } finally {
         observer.dispose();
