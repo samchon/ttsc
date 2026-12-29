@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import type { IOptionToggle } from "../structures/IOptionToggle";
 import type { ITransformOptions } from "../structures/ITransformOptions";
 import { DEFAULT_OPTION_TOGGLES } from "./DEFAULT_OPTION_TOGGLES";
+import { handleOptionsDialogKeyDown } from "./internal/handleOptionsDialogKeyDown";
 
 interface OptionsPanelProps {
   options: ITransformOptions;
@@ -45,25 +46,14 @@ export function OptionsPanel({
   // on every render, so it must not move focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      if (e.key !== "Tab" || !dialogRef.current) return;
-      const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-      );
-      if (focusable.length === 0) return;
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
+      const focusable = dialogRef.current
+        ? Array.from(
+            dialogRef.current.querySelectorAll<HTMLElement>(
+              'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+            ),
+          )
+        : [];
+      handleOptionsDialogKeyDown(e, focusable, document.activeElement, onClose);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

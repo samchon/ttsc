@@ -3,7 +3,10 @@ import {
   decompressFromEncodedURIComponent,
 } from "lz-string";
 
-import { copyToClipboard } from "./copyToClipboard";
+import {
+  PlaygroundClipboardFeedback,
+  type PlaygroundClipboardStatus,
+} from "./PlaygroundClipboardFeedback";
 
 const DEFAULT_SHARE_URL_WARN_BYTES = 2000;
 const DEFAULT_SHARE_LABEL_RESET_MS = 1800;
@@ -130,14 +133,16 @@ export function decodeSharedPlaygroundSource(search: string): string | null {
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain epoch fencing and stable callback identity under the documentation skill.
  */
 export class PlaygroundShareSession {
-  private epoch = 0;
-  private labelTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly labelResetMs: number;
+  private readonly clipboardFeedback: PlaygroundClipboardFeedback;
   private readonly warnBytes: number;
 
   public constructor(private readonly options: IPlaygroundShareSessionOptions) {
-    this.labelResetMs = options.labelResetMs ?? DEFAULT_SHARE_LABEL_RESET_MS;
     this.warnBytes = options.warnBytes ?? DEFAULT_SHARE_URL_WARN_BYTES;
+    this.clipboardFeedback = new PlaygroundClipboardFeedback({
+      onStatus: (status) => this.options.onLabel(shareLabelForStatus(status)),
+      resetMs: options.labelResetMs ?? DEFAULT_SHARE_LABEL_RESET_MS,
+      resetOnFailed: true,
+    });
   }
 
   /**
@@ -166,22 +171,9 @@ export class PlaygroundShareSession {
       this.options.onWarning(null);
     }
 
-    const epoch = ++this.epoch;
-    this.clearLabelTimer();
-    return copyToClipboard(urlString, this.options.getClipboard()).then(
-      (accepted) => {
-        if (this.epoch !== epoch) return;
-        this.options.onLabel(accepted ? "Copied ✓" : "Copy failed");
-        this.clearLabelTimer();
-        const timer = setTimeout(() => {
-          if (this.labelTimer === timer && this.epoch === epoch) {
-            this.labelTimer = null;
-            this.options.onLabel("Share");
-          }
-        }, this.labelResetMs);
-        this.labelTimer = timer;
-      },
-    );
+    return this.clipboardFeedback
+      .copy(urlString, this.options.getClipboard())
+      .then(() => undefined);
   }
 
   /**
@@ -193,14 +185,14 @@ export class PlaygroundShareSession {
    * @evidence contracts/common.md#meaningful-documentation Native prose states disposal effect under the documentation skill.
    */
   public dispose(): void {
-    ++this.epoch;
-    this.clearLabelTimer();
+    this.clipboardFeedback.dispose();
   }
+}
 
-  private clearLabelTimer(): void {
-    if (this.labelTimer !== null) {
-      clearTimeout(this.labelTimer);
-      this.labelTimer = null;
-    }
-  }
+function shareLabelForStatus(
+  status: PlaygroundClipboardStatus,
+): PlaygroundShareLabel {
+  if (status === "copied") return "Copied ✓";
+  if (status === "failed") return "Copy failed";
+  return "Share";
 }

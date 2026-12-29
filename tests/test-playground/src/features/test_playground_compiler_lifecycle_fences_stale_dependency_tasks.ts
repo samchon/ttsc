@@ -191,4 +191,45 @@ export const test_playground_compiler_lifecycle_fences_stale_dependency_tasks =
     assert.equal(currentInstall, true);
     assert.deepEqual([...workerFiles], ["current/compiler.d.ts"]);
     assert.equal(resets, 1);
+
+    // Already-stale generation short-circuits before running reset or mutate.
+    assert.equal(
+      await lifecycle.resetWorkerIfCurrent(
+        oldGeneration,
+        async () => {
+          resets++;
+        },
+        clearDependencyGraph,
+      ),
+      false,
+    );
+    assert.equal(
+      await lifecycle.mutateWorkerIfCurrent(
+        oldGeneration,
+        () => true,
+        async () => {
+          workerFiles.add("unreachable");
+        },
+        async () => {
+          resets++;
+        },
+        clearDependencyGraph,
+      ),
+      false,
+    );
+
+    // Generation invalidated mid-mutate skips reconciliation reset.
+    const invalidatedMidMutate = await lifecycle.mutateWorkerIfCurrent(
+      installGeneration,
+      () => true,
+      async () => {
+        lifecycle.invalidate();
+      },
+      async () => {
+        resets++;
+      },
+      clearDependencyGraph,
+    );
+    assert.equal(invalidatedMidMutate, false);
+    assert.equal(resets, 1);
   };

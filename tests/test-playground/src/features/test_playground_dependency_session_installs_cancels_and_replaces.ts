@@ -96,7 +96,7 @@ export const test_playground_dependency_session_installs_cancels_and_replaces =
     const session = new PlaygroundDependencySession({
       lifecycle,
       source,
-      preinstalledPackages: ["typia"],
+      preinstalledPackages: () => ["typia"],
       connect: async () => service,
       resetClient: async () => {
         resetCount++;
@@ -224,5 +224,108 @@ export const test_playground_dependency_session_installs_cancels_and_replaces =
     assert.deepEqual(editorLibs, {});
     assert.deepEqual(session.runtimeFiles, {});
 
+    // 6. clear() resets state, quietMs: 0 skips quiet timer, abort error stays
+    // silent, workerMutated RPC throw resets Worker, and empty replacement clears roots.
+    session.clear("manual reset");
+    let mountThrowOnce = false;
+    let emptyCompilerFilesOnce = false;
+    const fastSource = new PlaygroundSource('import "zeta";');
+    let fastResets = 0;
+    const fastSession = new PlaygroundDependencySession({
+      lifecycle,
+      source: fastSource,
+      preinstalledPackages: ["typia"],
+      connect: async () =>
+        ({
+          installDependencies: async (
+            props: ICompilerService.IInstallDependenciesProps,
+          ) => {
+            if (mountThrowOnce) {
+              mountThrowOnce = false;
+              throw new Error("worker mount failed");
+            }
+            return {
+              installed: props.packages,
+              fileCount: Object.keys(props.files).length,
+            };
+          },
+        }) as unknown as ICompilerService,
+      resetClient: async () => {
+        fastResets++;
+      },
+      onEditorLibs: () => {},
+      onProgress: (p) => progresses.push(p),
+      onPackages: (p) => packageBatches.push(p),
+      installDependencies: async (packageNames, opts) => {
+        if (nextInstallError) {
+          const err = nextInstallError;
+          nextInstallError = null;
+          throw err;
+        }
+        if (emptyCompilerFilesOnce) {
+          emptyCompilerFilesOnce = false;
+          return {
+            resolvedDependencies: [],
+            packages: [],
+            compilerFiles: {},
+            editorLibs: {},
+            runtimeFiles: {},
+          };
+        }
+        opts?.onProgress?.({
+          phase: "done",
+          completed: 1,
+          total: 1,
+          message: "ok",
+        });
+        return makeInstallResult([...packageNames]);
+      },
+      quietMs: 0,
+      doneDismissMs: 50,
+      errorDismissMs: 50,
+    });
+
+    // AbortError thrown by installer stays silent and returns null.
+    const abortErr = new Error("aborted by caller");
+    abortErr.name = "AbortError";
+    nextInstallError = abortErr;
+    assert.equal(
+      await fastSession.installForSource(fastSource.text, fastSource.version),
+      null,
+    );
+
+    // Worker mount throw sets workerMutated and resets Worker before returning error.
+    mountThrowOnce = true;
+    const mountErr = await fastSession.installForSource(
+      fastSource.text,
+      fastSource.version,
+    );
+    assert.ok(mountErr instanceof Error);
+    assert.equal(mountErr.message, "worker mount failed");
+    assert.equal(fastResets, 1);
+
+    // Clean install then root removal with empty compilerFiles resets Worker cleanly.
+    assert.equal(
+      await fastSession.installForSource(fastSource.text, fastSource.version),
+      null,
+    );
+    fastSource.update("export const plain = 1;", () => {});
+    emptyCompilerFilesOnce = true;
+    assert.equal(
+      await fastSession.installForSource(fastSource.text, fastSource.version),
+      null,
+    );
+    assert.equal(fastResets, 2);
+
+    // Stale version returns null immediately without installing.
+    assert.equal(
+      await fastSession.installForSource(
+        'import "never";',
+        fastSource.version - 1,
+      ),
+      null,
+    );
+
+    fastSession.dispose();
     session.dispose();
   };

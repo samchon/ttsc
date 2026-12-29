@@ -131,6 +131,7 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
     });
 
     // 1. Initial boot fails, retryBoot resets client and reaches ready.
+    const staleGen = lifecycle.capture();
     const cancelBoot = compile.boot();
     await Promise.resolve();
     await Promise.resolve();
@@ -141,6 +142,32 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
     await compile.retryBoot();
     assert.equal(resetCount, 1);
     assert.equal(phases.at(-1), "ready");
+
+    // Stale generation claim returns undefined; fresh boot() succeeds to ready.
+    assert.equal(compile.invalidateGeneration("stale", staleGen), undefined);
+    const cancelReadyBoot = compile.boot();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(phases.at(-1), "ready");
+    cancelReadyBoot();
+
+    // retryBoot() handles connect failure and superseded reset cleanly.
+    failConnectOnce = true;
+    await compile.retryBoot();
+    assert.equal(phases.at(-1), "failed");
+    await compile.retryBoot();
+    assert.equal(phases.at(-1), "ready");
+    const resetBefore = resetCount;
+
+    // cancelScheduled() cancels pending debounce without running compile.
+    compile.schedule(
+      "export const never = 0;",
+      { typia: true, lint: false },
+      0,
+    );
+    compile.cancelScheduled();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(compileCalls, []);
 
     // 2. Debounce collapses superseded schedule; only the latest source compiles.
     compile.schedule("export const old = 1;", { typia: true, lint: true }, 0);
@@ -240,11 +267,11 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
       { typia: true, lint: false },
       source.version,
     );
-    assert.equal(resetCount, 2);
+    assert.equal(resetCount, resetBefore + 1);
     assert.equal(phases.at(-1), "failed");
 
     await compile.retryBoot();
-    assert.equal(resetCount, 3);
+    assert.equal(resetCount, resetBefore + 2);
     assert.equal(phases.at(-1), "ready");
     nextCompileResult = {
       type: "success",
@@ -265,7 +292,7 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
     await compile.run(source.text, { typia: true, lint: true }, source.version);
     assert.equal(
       resetCount,
-      4,
+      resetBefore + 3,
       "terminal Worker error surfaced through lint diagnostics must reset Worker",
     );
     assert.equal(phases.at(-1), "failed");
@@ -274,6 +301,69 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
       lintHistoryBeforeTerminal,
       "terminal Worker error must not be published as ordinary lint diagnostics",
     );
+
+    // Dependency errors in run() and bundle() (both non-terminal and terminal),
+    // plus terminal error result in bundle().
+    await compile.retryBoot();
+    const depErrorSession = new PlaygroundCompileSession({
+      lifecycle,
+      dependencies: {
+        installForSource: async () => nextDepError,
+        clear: () => {},
+      } as unknown as PlaygroundDependencySession,
+      connect,
+      resetClient,
+      onResult: (result) => results.push(result),
+      onLintDiagnostics: (diagnostics) => lintHistory.push(diagnostics),
+      onBootPhase: (phase) => phases.push(phase),
+      onBootError: (error) => bootErrors.push(error),
+    });
+    let nextDepError: unknown = new Error("npm 503");
+    await depErrorSession.run(source.text, { typia: true, lint: false }, 0);
+    assert.equal(results.at(-1)?.type, "error");
+    assert.deepEqual(
+      await depErrorSession.bundle(
+        execution.begin(),
+        lifecycle.capture(),
+        source.text,
+        { typia: true, lint: false },
+        0,
+      ),
+      { kind: "dependency-error", error: nextDepError },
+    );
+    nextDepError = terminal;
+    await depErrorSession.run(source.text, { typia: true, lint: false }, 0);
+    assert.equal(phases.at(-1), "failed");
+    await depErrorSession.retryBoot();
+    assert.deepEqual(
+      await depErrorSession.bundle(
+        execution.begin(),
+        lifecycle.capture(),
+        source.text,
+        { typia: true, lint: false },
+        0,
+      ),
+      { kind: "cancelled" },
+    );
+    await depErrorSession.retryBoot();
+    nextDepError = null;
+    service.bundle = async () => ({
+      type: "error",
+      target: "javascript",
+      value: { code: terminal.code, message: terminal.message },
+    });
+    assert.deepEqual(
+      await depErrorSession.bundle(
+        execution.begin(),
+        lifecycle.capture(),
+        source.text,
+        { typia: true, lint: false },
+        0,
+      ),
+      { kind: "cancelled" },
+    );
+    assert.equal(phases.at(-1), "failed");
+    depErrorSession.dispose();
 
     // 6. mergePlaygroundDiagnostics deduplicates and synthesizes TTSC_RUNTIME.
     const dup: ICompilerService.IDiagnostic = {

@@ -24,8 +24,8 @@ import {
   mergePlaygroundDiagnostics,
 } from "./internal/PlaygroundCompileSession";
 import { PlaygroundCompilerLifecycle } from "./internal/PlaygroundCompilerLifecycle";
-import { PlaygroundConsole } from "./internal/PlaygroundConsole";
 import { PlaygroundDependencySession } from "./internal/PlaygroundDependencySession";
+import { runPlaygroundExecution } from "./internal/PlaygroundExecuteSession";
 import { PlaygroundExecutionLifecycle } from "./internal/PlaygroundExecutionLifecycle";
 import {
   type PlaygroundShareLabel,
@@ -34,8 +34,12 @@ import {
 } from "./internal/PlaygroundShareSession";
 import { PlaygroundSource } from "./internal/PlaygroundSource";
 import { describeBootError } from "./internal/describeBootError";
-import { describeBundleFailure } from "./internal/describeBundleFailure";
 import { fillTransformOptions } from "./internal/fillTransformOptions";
+import {
+  defaultResultCaption,
+  formatPlaygroundResultValue,
+  handlePlaygroundShortcut,
+} from "./internal/playgroundShellHelpers";
 
 type Tab = "javascript" | "lint";
 
@@ -103,9 +107,18 @@ export function PlaygroundShell({
     string[]
   >([]);
 
-  const compilerLifecycle = useRef(new PlaygroundCompilerLifecycle());
-  const executionLifecycle = useRef(new PlaygroundExecutionLifecycle());
-  const latestSource = useRef(new PlaygroundSource(source));
+  const compilerLifecycle = useRef<PlaygroundCompilerLifecycle | null>(null);
+  if (compilerLifecycle.current === null) {
+    compilerLifecycle.current = new PlaygroundCompilerLifecycle();
+  }
+  const executionLifecycle = useRef<PlaygroundExecutionLifecycle | null>(null);
+  if (executionLifecycle.current === null) {
+    executionLifecycle.current = new PlaygroundExecutionLifecycle();
+  }
+  const latestSource = useRef<PlaygroundSource | null>(null);
+  if (latestSource.current === null) {
+    latestSource.current = new PlaygroundSource(source);
+  }
 
   const dependencySession = useRef<PlaygroundDependencySession | null>(null);
   if (dependencySession.current === null) {
@@ -133,7 +146,7 @@ export function PlaygroundShell({
       onBootPhase: setBootPhase,
       onBootError: setBootError,
       onGenerationInvalidated: (reason, publishState) => {
-        executionLifecycle.current.invalidate(reason);
+        executionLifecycle.current!.invalidate(reason);
         if (publishState) {
           setExecuting(false);
           setBundleError(null);
@@ -145,7 +158,7 @@ export function PlaygroundShell({
   const shareSession = useRef<PlaygroundShareSession | null>(null);
   if (shareSession.current === null) {
     shareSession.current = new PlaygroundShareSession({
-      getSource: () => latestSource.current.text,
+      getSource: () => latestSource.current!.text,
       getHref: () => window.location.href,
       replaceUrl: (url) => window.history.replaceState(null, "", url),
       getClipboard: () => navigator.clipboard,
@@ -160,10 +173,10 @@ export function PlaygroundShell({
   );
 
   const updateSource = useCallback((next: string) => {
-    latestSource.current.update(next, () => {
+    latestSource.current!.update(next, () => {
       // Typing invalidates both the compile result and any click-driven Execute.
       compileSession.current!.invalidateCompile();
-      executionLifecycle.current.invalidate("source changed");
+      executionLifecycle.current!.invalidate("source changed");
       dependencySession.current!.cancelPending("source changed");
       setExecuting(false);
       setSource(next);
@@ -172,7 +185,7 @@ export function PlaygroundShell({
 
   const updateOptions = useCallback((next: ITransformOptions) => {
     compileSession.current!.invalidateCompile();
-    executionLifecycle.current.invalidate("compiler options changed");
+    executionLifecycle.current!.invalidate("compiler options changed");
     setExecuting(false);
     setOptions(next);
   }, []);
@@ -209,7 +222,7 @@ export function PlaygroundShell({
   useEffect(() => {
     if (bootPhase !== "ready") return;
     const compiler = compileSession.current!;
-    compiler.schedule(source, options, latestSource.current.version);
+    compiler.schedule(source, options, latestSource.current!.version);
     return () => compiler.cancelScheduled();
   }, [source, options, bootPhase]);
 
@@ -217,7 +230,7 @@ export function PlaygroundShell({
     const compiler = compileSession.current!;
     const dependencies = dependencySession.current!;
     const share = shareSession.current!;
-    const execution = executionLifecycle.current;
+    const execution = executionLifecycle.current!;
     return () => {
       share.dispose();
       dependencies.dispose();
@@ -246,71 +259,22 @@ export function PlaygroundShell({
     setSourceFromURL(false);
   }, [defaultScript, updateSource]);
 
-  const onExecute = useCallback(async () => {
-    if (!executeBundle) return;
-    const attempt = executionLifecycle.current.begin();
-    const generation = compilerLifecycle.current.capture();
-    const compiler = compileSession.current!;
-    setExecuting(true);
-    setBundleError(null);
-    // Clear the previous run's console output up front so an early failure
-    // never leaves stale logs attributed to the new Execute attempt.
-    setConsoleMessages([]);
-    const output = new PlaygroundConsole(attempt, (messages) =>
-      setConsoleMessages((shown) => [...shown, ...messages]),
-    );
-    const push = output.push.bind(output);
-    try {
-      const currentSource = latestSource.current.text;
-      const currentVersion = latestSource.current.version;
-      const bundled = await compiler.bundle(
-        attempt,
-        generation,
-        currentSource,
-        options,
-        currentVersion,
-      );
-      if (bundled.kind === "cancelled") return;
-      if (bundled.kind === "dependency-error") {
-        push("error", [bundled.error]);
-        return;
-      }
-      const failure = describeBundleFailure(bundled.result);
-      if (failure !== null) {
-        setBundleError(failure);
-        push("error", [
-          bundled.result.type === "error" ? bundled.result.value : failure,
-        ]);
-        return;
-      }
-      const code = bundled.result.value as string;
-      const sandboxConsole = {
-        log: (...args: unknown[]) => push("log", args),
-        info: (...args: unknown[]) => push("info", args),
-        warn: (...args: unknown[]) => push("warn", args),
-        error: (...args: unknown[]) => push("error", args),
-        debug: (...args: unknown[]) => push("debug", args),
-        dir: (...args: unknown[]) => push("dir", args),
-        table: (...args: unknown[]) => push("table", args),
-      };
-      try {
-        await executeBundle(code, {
-          console: sandboxConsole,
-          runtimeFiles: dependencySession.current!.runtimeFiles,
-          signal: attempt.signal,
-        });
-        if (!generation.isCurrent()) return;
-      } catch (error) {
-        push("error", [error]);
-      }
-    } catch (error) {
-      if (!attempt.isCurrent() || !generation.isCurrent()) return;
-      if (await compiler.recoverTerminalWorker(error, generation)) return;
-      push("error", [error]);
-    } finally {
-      // The attempt stays current: the program's timers still print.
-      if (attempt.isCurrent()) setExecuting(false);
-    }
+  const onExecute = useCallback(() => {
+    if (!executeBundle) return Promise.resolve();
+    return runPlaygroundExecution({
+      execution: executionLifecycle.current!,
+      lifecycle: compilerLifecycle.current!,
+      compiler: compileSession.current!,
+      source: latestSource.current!,
+      transformOptions: options,
+      getRuntimeFiles: () => dependencySession.current!.runtimeFiles,
+      executeBundle,
+      setExecuting,
+      setBundleError,
+      clearConsole: () => setConsoleMessages([]),
+      appendConsole: (messages) =>
+        setConsoleMessages((shown) => [...shown, ...messages]),
+    });
   }, [executeBundle, options]);
 
   const allDiagnostics = useMemo(
@@ -320,22 +284,16 @@ export function PlaygroundShell({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      if (e.key === "Enter" && executeBundle) {
-        e.preventDefault();
-        void onExecute();
-      } else if (e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        onShare();
-      } else if (e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        document
-          .querySelector<HTMLButtonElement>(
-            "button[data-playground-examples-toggle]",
-          )
-          ?.click();
-      }
+      handlePlaygroundShortcut(e, {
+        onExecute: executeBundle ? () => void onExecute() : undefined,
+        onShare,
+        onToggleExamples: () =>
+          document
+            .querySelector<HTMLButtonElement>(
+              "button[data-playground-examples-toggle]",
+            )
+            ?.click(),
+      });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -466,14 +424,7 @@ export function PlaygroundShell({
             ) : (
               <ResultViewer
                 language={result?.type === "error" ? "json" : "javascript"}
-                value={
-                  result === null
-                    ? ""
-                    : result.type === "error"
-                      ? (JSON.stringify(result.value, null, 2) ??
-                        String(result.value))
-                      : result.value
-                }
+                value={formatPlaygroundResultValue(result)}
               />
             )}
           </div>
@@ -534,8 +485,4 @@ export function PlaygroundShell({
       />
     </div>
   );
-}
-
-function defaultResultCaption(_options: ITransformOptions): string {
-  return "dist/playground.js";
 }
