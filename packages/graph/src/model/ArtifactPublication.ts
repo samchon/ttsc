@@ -564,10 +564,16 @@ function exchangeDirectory(
     EXCHANGES.set(temporary, known);
     return known;
   }
-  if (known !== undefined) EXCHANGES.delete(temporary);
+  if (known !== undefined) {
+    OwnedTempDirectory.forget(known);
+    EXCHANGES.delete(temporary);
+  }
   if (EXCHANGES.size >= MAX_EXCHANGE_DIRECTORIES) {
-    const oldest = EXCHANGES.keys().next().value;
-    if (oldest !== undefined) EXCHANGES.delete(oldest);
+    const oldest = EXCHANGES.entries().next().value;
+    if (oldest !== undefined) {
+      OwnedTempDirectory.forget(oldest[1]);
+      EXCHANGES.delete(oldest[0]);
+    }
   }
   const directory = OwnedTempDirectory.create(
     `ttsc-graph-artifacts-${String(process.pid)}-`,
@@ -580,13 +586,7 @@ function exchangeDirectory(
     owned = directories;
     HOST_EXCHANGES.set(host, directories);
     host.atExit(() => {
-      for (const entry of directories) {
-        try {
-          fs.rmSync(entry, { force: true, recursive: true });
-        } catch {
-          // A producer may still read it; a later process collects it.
-        }
-      }
+      for (const entry of directories) OwnedTempDirectory.release(entry);
       directories.clear();
     });
   }
