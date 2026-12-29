@@ -31,13 +31,43 @@ export interface IBootRuntime {
   /** Current page/Worker location href used to resolve relative URLs, if any. */
   readonly locationHref?: string;
 
-  /** Synchronously load `wasm_exec.js` into {@link globals}. */
+  /**
+   * Synchronously load `wasm_exec.js` into {@link globals}.
+   *
+   * @evidence contracts/common.md#principled-implementation Mirrors browser Worker `importScripts` so runtime loading stays explicit at the injected boundary.
+   * @evidence contracts/common.md#clear-and-simple-design One synchronous script-load callback isolates `wasm_exec.js` installation from boot state.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Production calls native `importScripts`; tests supply a plain function without mutating globals.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states synchronous loading into `globals` under the documentation skill.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Interface method signature acquires and retains no runtime resource.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Interface method signature chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Interface method signature coordinates no shared computation.
+   */
   importScripts(url: string): void;
 
-  /** Fetch the `.wasm` binary with cancellation support. */
+  /**
+   * Fetch the `.wasm` binary with cancellation support.
+   *
+   * @evidence contracts/common.md#principled-implementation Mirrors standard `fetch(url, init)` so `AbortSignal` cancellation propagates through the injected boundary.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps binary network transfer behind one typed method on `IBootRuntime`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Production delegates to browser `fetch`; tests inject plain responses without global monkey-patching.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states fetch purpose and cancellation support under the documentation skill.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Interface method signature acquires and retains no runtime resource.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Interface method signature chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Interface method signature coordinates no shared computation.
+   */
   fetch(url: string, init?: RequestInit): Promise<Response>;
 
-  /** Compile and instantiate the fetched `.wasm` binary. */
+  /**
+   * Compile and instantiate the fetched `.wasm` binary.
+   *
+   * @evidence contracts/common.md#principled-implementation Mirrors `WebAssembly.instantiateStreaming` to stream compilation without buffering a duplicate binary.
+   * @evidence contracts/common.md#clear-and-simple-design Isolates WebAssembly instantiation behind one method on `IBootRuntime`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Production delegates to `WebAssembly.instantiateStreaming`; tests pass a plain double without mutating `WebAssembly`.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states streaming compilation and instantiation under the documentation skill.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Interface method signature acquires and retains no runtime resource.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Interface method signature chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Interface method signature coordinates no shared computation.
+   */
   instantiateStreaming(
     response: Response | PromiseLike<Response>,
     importObject: WebAssembly.Imports,

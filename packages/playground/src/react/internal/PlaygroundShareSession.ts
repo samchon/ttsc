@@ -31,22 +31,64 @@ export type PlaygroundShareLabel = "Share" | "Copied ✓" | "Copy failed";
  * @evidence contracts/common.md#meaningful-documentation Native prose explains the injected boundary under the documentation skill.
  */
 export interface IPlaygroundShareSessionOptions {
-  /** Read the latest source text synchronously (avoids stale React closures). */
+  /**
+   * Read the latest source text synchronously (avoids stale React closures).
+   *
+   * @evidence contracts/common.md#principled-implementation Reads the authoritative editor text at share time so keystroke listeners stay stable without encoding stale text.
+   * @evidence contracts/common.md#clear-and-simple-design Decouples share encoding from React state dependencies.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Reads live source directly rather than caching an outdated snapshot.
+   * @evidence contracts/common.md#meaningful-documentation Native prose explains synchronous read rationale under the documentation skill.
+   */
   getSource: () => string;
 
-  /** Read the current document URL used as the base for `?script=`. */
+  /**
+   * Read the current document URL used as the base for `?script=`.
+   *
+   * @evidence contracts/common.md#principled-implementation Supplies the real document location href so query encoding preserves origin, pathname and unrelated parameters.
+   * @evidence contracts/common.md#clear-and-simple-design Isolates `window.location.href` access behind one callback.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Production reads `window.location.href`; tests pass plain URL strings without global mutation.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states URL base role under the documentation skill.
+   */
   getHref: () => string;
 
-  /** Update the address bar to `url` without pushing a history entry. */
+  /**
+   * Update the address bar to `url` without pushing a history entry.
+   *
+   * @evidence contracts/common.md#principled-implementation Persists the encoded `?script=` URL via `history.replaceState` even if clipboard writing is unavailable or fails.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps browser history side effects outside URL encoding logic.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Delegates to browser history replacement without mutating global history in tests.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states non-pushing address-bar update under the documentation skill.
+   */
   replaceUrl: (url: string) => void;
 
-  /** Read the clipboard object, or undefined outside a secure context. */
+  /**
+   * Read the clipboard object, or undefined outside a secure context.
+   *
+   * @evidence contracts/common.md#principled-implementation Exposes optional clipboard availability explicitly so non-secure contexts surface failure instead of throwing.
+   * @evidence contracts/common.md#clear-and-simple-design Isolates `navigator.clipboard` access behind one narrow callback.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Production reads `navigator.clipboard`; tests supply plain doubles without mutating `navigator`.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states undefined return outside secure contexts under the documentation skill.
+   */
   getClipboard: () => Pick<Clipboard, "writeText"> | undefined;
 
-  /** Publish the current Share button label. */
+  /**
+   * Publish the current Share button label.
+   *
+   * @evidence contracts/common.md#principled-implementation Receives epoch-fenced idle, copied and copy-failed labels from the share session.
+   * @evidence contracts/common.md#clear-and-simple-design Separates React label state from share timer management.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only publishes confirmed clipboard outcomes or timed idle resets.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states label publication role under the documentation skill.
+   */
   onLabel: (label: PlaygroundShareLabel) => void;
 
-  /** Publish or clear the long-URL truncation warning. */
+  /**
+   * Publish or clear the long-URL truncation warning.
+   *
+   * @evidence contracts/common.md#principled-implementation Reports when an encoded share link exceeds the byte threshold and clears the warning when a shorter link is shared.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps warning UI state outside URL length calculation.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Compares real UTF-8 URL byte length against the configured threshold rather than suppressing long-link risk.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states warning publication and clearing under the documentation skill.
+   */
   onWarning: (warning: string | null) => void;
 
   /** Milliseconds before the Share label resets to `"Share"`. Defaults to 1800. */

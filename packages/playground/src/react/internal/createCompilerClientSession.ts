@@ -13,13 +13,34 @@ import type { ICompilerService } from "../../structures/ICompilerService";
  * @evidence contracts/common.md#meaningful-documentation Native prose explains the boundary and why it exists under the documentation skill.
  */
 export interface ICompilerConnector {
-  /** Open the Worker connection within the given timeout in milliseconds. */
+  /**
+   * Open the Worker connection within the given timeout in milliseconds.
+   *
+   * @evidence contracts/common.md#principled-implementation Mirrors tgrid's `WorkerConnector.connect` signature including the connection timeout option so stalled Workers fail deterministically.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps connection establishment behind one narrow method on `ICompilerConnector`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Production invokes tgrid's connector API; tests supply plain fake promises without prototype mutation.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states URL and millisecond timeout contract under the documentation skill.
+   */
   connect(workerUrl: string, options?: { timeout?: number }): Promise<void>;
 
-  /** Return the typed RPC driver after {@link connect} succeeds. */
+  /**
+   * Return the typed RPC driver after {@link connect} succeeds.
+   *
+   * @evidence contracts/common.md#principled-implementation Mirrors `WorkerConnector.getDriver` to expose the compiler RPC surface after handshake completion.
+   * @evidence contracts/common.md#clear-and-simple-design Separates driver acquisition from connection lifecycle state.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Returns the connector's real driver without synthesizing a fallback service.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states post-connect precondition under the documentation skill.
+   */
   getDriver(): ICompilerService;
 
-  /** Close the Worker connection and release its transport resources. */
+  /**
+   * Close the Worker connection and release its transport resources.
+   *
+   * @evidence contracts/common.md#principled-implementation Mirrors `WorkerConnector.close` so every invalidated or failed connector is disposed once.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps transport teardown behind one method shared by error eviction and reset.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Uses tgrid's supported close method without patching connector internals.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states resource release role under the documentation skill.
+   */
   close(): Promise<void>;
 }
 

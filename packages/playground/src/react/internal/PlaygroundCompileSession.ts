@@ -38,25 +38,74 @@ export interface IPlaygroundCompileSessionOptions {
   /** Dependency installer sharing the same compiler Worker generation. */
   dependencies: PlaygroundDependencySession;
 
-  /** Connect to (or reuse) the active compiler Worker service. */
+  /**
+   * Connect to (or reuse) the active compiler Worker service.
+   *
+   * @evidence contracts/common.md#principled-implementation Returns the current generation's compiler RPC service or rejects with the real boot failure.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps client connection ownership outside compile scheduling.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Delegates to the compiler client boundary without fabricating a fallback service.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states connection reuse under the documentation skill.
+   */
   connect: () => Promise<ICompilerService>;
 
-  /** Terminate and clear the active compiler Worker. */
+  /**
+   * Terminate and clear the active compiler Worker.
+   *
+   * @evidence contracts/common.md#principled-implementation Disposes the active Worker generation before retry or recovery reconnects.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps Worker teardown behind one injected callback.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Uses the client's supported reset boundary instead of patching transport internals.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states disposal responsibility under the documentation skill.
+   */
   resetClient: () => Promise<void>;
 
-  /** Publish the latest compile result. */
+  /**
+   * Publish the latest compile result.
+   *
+   * @evidence contracts/common.md#principled-implementation Delivers only generation- and epoch-fenced compile outcomes to the shell.
+   * @evidence contracts/common.md#clear-and-simple-design Separates React state updates from compile orchestration.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Publishes actual compiler or error results without synthetic success fallbacks.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states publication role under the documentation skill.
+   */
   onResult: (result: ICompilerService.IResult) => void;
 
-  /** Publish the latest lint diagnostics. */
+  /**
+   * Publish the latest lint diagnostics.
+   *
+   * @evidence contracts/common.md#principled-implementation Delivers fenced lint findings or an empty list when linting is explicitly disabled.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps lint state updates decoupled from React hooks.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Invoked only after a fenced lint result or explicit lint-off compile, never to wipe findings on transient errors.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states lint publication role under the documentation skill.
+   */
   onLintDiagnostics: (diagnostics: ICompilerService.IDiagnostic[]) => void;
 
-  /** Publish boot phase transitions. */
+  /**
+   * Publish boot phase transitions.
+   *
+   * @evidence contracts/common.md#principled-implementation Reports booting, ready and terminal failed phases for the current generation only.
+   * @evidence contracts/common.md#clear-and-simple-design Isolates boot UI state from session coordination.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Receives real lifecycle transitions without masking terminal boot failures.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states phase publication under the documentation skill.
+   */
   onBootPhase: (phase: PlaygroundBootPhase) => void;
 
-  /** Publish or clear the terminal boot error. */
+  /**
+   * Publish or clear the terminal boot error.
+   *
+   * @evidence contracts/common.md#principled-implementation Preserves the deciding boot or terminal runtime error for user display and clears it on reset.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps error-state storage in the shell while recovery owns when it changes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Passes the real thrown value rather than fabricating a generic message.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states error publication and clearing under the documentation skill.
+   */
   onBootError: (error: unknown) => void;
 
-  /** Notified whenever a compiler generation is invalidated. */
+  /**
+   * Notified whenever a compiler generation is invalidated.
+   *
+   * @evidence contracts/common.md#principled-implementation Lets dependent lifecycles such as execution abort active attempts atomically with generation invalidation.
+   * @evidence contracts/common.md#clear-and-simple-design Avoids circular dependencies between compile and execution lifecycles.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Forwards the exact invalidation reason and state-publication flag without suppressing cleanup.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states invalidation notification semantics under the documentation skill.
+   */
   onGenerationInvalidated?: (reason: string, publishState: boolean) => void;
 
   /**

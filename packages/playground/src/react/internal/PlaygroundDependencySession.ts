@@ -30,23 +30,58 @@ export interface IPlaygroundDependencySessionOptions {
   /** Packages already bundled in the playground and excluded from npm install. */
   preinstalledPackages: Iterable<string> | (() => Iterable<string>);
 
-  /** Connect to (or reuse) the active compiler Worker service. */
+  /**
+   * Connect to (or reuse) the active compiler Worker service.
+   *
+   * @evidence contracts/common.md#principled-implementation Supplies the compiler Worker RPC service used to mount installed dependency files.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps Worker transport outside dependency graph coordination.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Uses the real client boundary rather than mutating globals or Worker prototypes.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states connection role under the documentation skill.
+   */
   connect: () => Promise<ICompilerService>;
 
-  /** Terminate and clear the active compiler Worker. */
+  /**
+   * Terminate and clear the active compiler Worker.
+   *
+   * @evidence contracts/common.md#principled-implementation Replaces the mounted Worker when dependency roots are removed or a mid-install edit invalidates mounted files.
+   * @evidence contracts/common.md#clear-and-simple-design Isolates Worker disposal from dependency graph bookkeeping.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Invokes the client's supported reset boundary rather than partially mutating stale MemFS mounts.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states disposal role under the documentation skill.
+   */
   resetClient: () => Promise<void>;
 
-  /** Publish updated Monaco extra-lib declarations. */
+  /**
+   * Publish updated Monaco extra-lib declarations.
+   *
+   * @evidence contracts/common.md#principled-implementation Publishes either a full replacement map or incremental merger matching the mounted dependency graph.
+   * @evidence contracts/common.md#clear-and-simple-design Keeps React state updates outside the DOM-free dependency session.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Emits exact resolved declaration files without guessing synthetic typings.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states extra-lib publication under the documentation skill.
+   */
   onEditorLibs: (
     next:
       | Record<string, string>
       | ((previous: Record<string, string>) => Record<string, string>),
   ) => void;
 
-  /** Publish or hide dependency installation progress. */
+  /**
+   * Publish or hide dependency installation progress.
+   *
+   * @evidence contracts/common.md#principled-implementation Reports fenced fetching/done/error modal states and clears them via cancellable timers.
+   * @evidence contracts/common.md#clear-and-simple-design Decouples progress UI updates from registry installation orchestration.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Publishes real progress or null dismissal without leaving stale progress visible after reset.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states progress publication under the documentation skill.
+   */
   onProgress: (progress: IPlaygroundDependencyProgress | null) => void;
 
-  /** Publish the active list of package chips being installed. */
+  /**
+   * Publish the active list of package chips being installed.
+   *
+   * @evidence contracts/common.md#principled-implementation Mirrors the exact target package list of the active install request or clears it on invalidation.
+   * @evidence contracts/common.md#clear-and-simple-design Separates package-chip presentation from dependency resolution.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Publishes the actual discovered package names without duplicating discovery scans.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states package-chip publication under the documentation skill.
+   */
   onPackages: (packages: string[]) => void;
 
   /**
