@@ -1,6 +1,5 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
+import { discoverConfigInputs } from "ttsc/internal/config-input";
 
 import type { ITtscBannerPluginConfig } from "./structures";
 
@@ -147,7 +146,11 @@ export default function createTtscBanner(
     }
   }
 
-  const configInputs = bannerConfigInputs(context);
+  const configInputs = discoverConfigInputs({
+    base: context.pluginConfigDir ?? path.dirname(context.tsconfig),
+    configFile: (context.plugin as { configFile?: unknown }).configFile,
+    names: BANNER_CONFIG_FILENAMES,
+  });
   return {
     // The host reads only ttsc's own variables (`TTSC_NODE_BINARY` and its
     // kin) and `NODE_PATH`, which key a runtime build already, so a project
@@ -178,124 +181,3 @@ const BANNER_CONFIG_FILENAMES = [
   "banner.config.cts",
   "banner.config.mts",
 ];
-
-const DIRECTORY_INPUT_HASH = crypto
-  .createHash("sha256")
-  .update("ttsc:host-input:directory\0")
-  .digest("hex");
-
-/**
- * Mirror native config resolution for a nonblank string `configFile` or for
- * upward discovery, retaining the absent candidates that could supersede or
- * make ambiguous the match. Native evaluation rejects any other `configFile`.
- */
-function bannerConfigInputs(
-  context: TtscPluginFactoryContext<ITtscBannerPluginConfig>,
-): {
-  hashes: Record<string, string | null>;
-  inputs: string[];
-  realpaths: Record<string, string | null>;
-} {
-  const configFile = (context.plugin as { configFile?: unknown }).configFile;
-  const base = path.resolve(
-    context.pluginConfigDir ?? path.dirname(context.tsconfig),
-  );
-  if (typeof configFile === "string" && configFile.trim() !== "") {
-    const file = path.isAbsolute(configFile)
-      ? path.resolve(configFile)
-      : path.resolve(base, configFile);
-    const observed = observeConfigCandidate(file);
-    return {
-      hashes: observed.hash === undefined ? {} : { [file]: observed.hash },
-      inputs: [file],
-      realpaths: { [file]: observed.realpath },
-    };
-  }
-  return configDiscoveryInputs(base, BANNER_CONFIG_FILENAMES);
-}
-
-function configDiscoveryInputs(
-  base: string,
-  names: readonly string[],
-): {
-  hashes: Record<string, string | null>;
-  inputs: string[];
-  realpaths: Record<string, string | null>;
-} {
-  const inputs: string[] = [];
-  const hashes: Record<string, string | null> = {};
-  const realpaths: Record<string, string | null> = {};
-  for (let directory = base; ; directory = path.dirname(directory)) {
-    let foundFile = false;
-    for (const name of names) {
-      const candidate = path.join(directory, name);
-      const observed = observeConfigCandidate(candidate);
-      inputs.push(candidate);
-      if (observed.hash !== undefined) hashes[candidate] = observed.hash;
-      realpaths[candidate] = observed.realpath;
-      if (observed.existsAsFile) foundFile = true;
-    }
-    if (foundFile) break;
-    const parent = path.dirname(directory);
-    if (parent === directory) break;
-  }
-  return { hashes, inputs, realpaths };
-}
-
-function hostInputRealpath(file: string): string | null {
-  try {
-    return fs.realpathSync.native(file);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Observe one candidate's existence, content digest and physical target with a
- * single stat for absent paths. A directory is never a config file.
- */
-function observeConfigCandidate(file: string): {
-  existsAsFile: boolean;
-  hash?: string | null;
-  realpath: string | null;
-} {
-  let stat: fs.BigIntStats;
-  try {
-    stat = fs.statSync(file, { bigint: true });
-  } catch {
-    return { existsAsFile: false, hash: null, realpath: null };
-  }
-  const realpath = hostInputRealpath(file);
-  if (stat.isDirectory()) {
-    return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
-  }
-  if (!stat.isFile()) return { existsAsFile: true, realpath };
-  try {
-    // A pipe may replace the file after stat. Never wait for a writer (#3572).
-    const descriptor = fs.openSync(
-      file,
-      fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0),
-    );
-    try {
-      const opened = fs.fstatSync(descriptor, { bigint: true });
-      if (
-        !opened.isFile() ||
-        opened.dev !== stat.dev ||
-        opened.ino !== stat.ino
-      )
-        return { existsAsFile: true, realpath };
-      const hash = crypto
-        .createHash("sha256")
-        .update(fs.readFileSync(descriptor))
-        .digest("hex");
-      // Only a directory may publish the host's directory marker (#3343).
-      if (hash === DIRECTORY_INPUT_HASH)
-        return { existsAsFile: true, realpath };
-      return { existsAsFile: true, hash, realpath };
-    } finally {
-      fs.closeSync(descriptor);
-    }
-  } catch {
-    return { existsAsFile: true, hash: null, realpath };
-  }
-}

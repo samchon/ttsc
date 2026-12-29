@@ -47,12 +47,15 @@ func (c *fileASTCache) store(key, value any) {
 // Rules that read state outside the source keep their findings while everything
 // they recorded reading stands. Uncacheable contributor rules always re-run.
 type cachedFileLint struct {
-  resolved            ResolvedRuleConfig
-  astCache            *fileASTCache
-  directives          *lintInlineDirectives
-  astFindings         []*Finding
-  typeFindings        []*Finding
-  typeFindingsValid   bool
+  resolved          ResolvedRuleConfig
+  astCache          *fileASTCache
+  directives        *lintInlineDirectives
+  astFindings       []*Finding
+  typeFindings      []*Finding
+  typeFindingsValid bool
+  // typePackages holds the packages the type findings rest on. A name in a
+  // manifest can change without a type.
+  typePackages        []packageAnswer
   hasTypeRules        bool
   hasUncacheableRules bool
   ignored             bool
@@ -60,12 +63,17 @@ type cachedFileLint struct {
   hasObservedRules bool
   observedFindings []*Finding
   observedTargets  []*importTarget
+  // observedModules holds what the Program resolved the asked specifiers to.
+  observedModules []moduleAnswer
+  // observedIsolated is what a rule heard about `isolatedDeclarations`. A check
+  // that took the findings from disk holds none, because the hash of its settings
+  // covers every compiler option.
+  observedIsolated *bool
   // observedIndex and observedVersion name the import target index and its
   // version when the findings were made or their targets last confirmed.
-  observedIndex      *importTargets
-  observedVersion    uint64
-  observedTypesValid bool
-  observedUnwatched  bool
+  observedIndex     *importTargets
+  observedVersion   uint64
+  observedUnwatched bool
 }
 
 // countImports accounts for a result entering or leaving a file cache.
@@ -155,18 +163,18 @@ func (c *residentFileLintCache) invalidateAffectedTypeFindings(affected affected
   defer c.mu.Unlock()
   if !affected.allAffected {
     for file := range affected.files {
-      if entry, ok := c.entries[file]; ok && (entry.typeFindingsValid || entry.observedTypesValid) {
+      if entry, ok := c.entries[file]; ok && entry.typeFindingsValid {
         entry.typeFindings = nil
-        entry.typeFindingsValid, entry.observedTypesValid = false, false
+        entry.typeFindingsValid = false
         c.entries[file] = entry
       }
     }
     return
   }
   for file, entry := range c.entries {
-    if entry.typeFindingsValid || entry.observedTypesValid {
+    if entry.typeFindingsValid {
       entry.typeFindings = nil
-      entry.typeFindingsValid, entry.observedTypesValid = false, false
+      entry.typeFindingsValid = false
       c.entries[file] = entry
     }
   }
@@ -215,6 +223,28 @@ func (c *residentFileLintCache) confirmImports(index *importTargets, files []*sh
   return true
 }
 
+// confirmModules reports whether the Program still resolves what the observed
+// rules of files asked it for to the same files.
+func (c *residentFileLintCache) confirmModules(modules programModules, files []*shimast.SourceFile) bool {
+  for _, file := range files {
+    if !modules.stand(file, c.entries[file].observedModules) {
+      return false
+    }
+  }
+  return true
+}
+
+// confirmPackages reports whether the Program still finds what the type rules of
+// files asked for in the same packages.
+func (c *residentFileLintCache) confirmPackages(modules programModules, files []*shimast.SourceFile) bool {
+  for _, file := range files {
+    if !modules.packagesStand(c.entries[file].typePackages) {
+      return false
+    }
+  }
+  return true
+}
+
 func (c *residentFileLintCache) store(file *shimast.SourceFile, entry cachedFileLint) {
   if c == nil || file == nil {
     return
@@ -252,7 +282,7 @@ func (c *residentFileLintCache) remove(file *shimast.SourceFile) {
   delete(c.entries, file)
 }
 
-func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, findings []*Finding) {
+func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, findings []*Finding, packages []packageAnswer) {
   if c == nil || file == nil {
     return
   }
@@ -260,6 +290,7 @@ func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, fin
   if entry, ok := c.entries[file]; ok {
     entry.typeFindings = append([]*Finding(nil), findings...)
     entry.typeFindingsValid = true
+    entry.typePackages = packages
     c.entries[file] = entry
   }
   c.mu.Unlock()
@@ -293,8 +324,9 @@ func (c *residentFileLintCache) updateObserved(file *shimast.SourceFile, entry c
     c.keepImports(&entry)
     current.observedFindings = entry.observedFindings
     current.observedTargets = entry.observedTargets
+    current.observedModules = entry.observedModules
+    current.observedIsolated = entry.observedIsolated
     current.observedIndex, current.observedVersion = entry.observedIndex, entry.observedVersion
-    current.observedTypesValid = entry.observedTypesValid
     current.observedUnwatched = entry.observedUnwatched
     c.entries[file] = current
   }

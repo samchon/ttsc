@@ -4,9 +4,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsKeepsShadowedBindingsIndependentAndAvoidsCollisions verifies that the fixer compares separate lexical bindings with an authored whole-source output.
+// TestUnicornPreventAbbreviationsKeepsShadowedBindingsIndependentAndAvoidsCollisions
+// verifies that a name already taken in one scope adds a suffix in that scope
+// only.
 //
-// An existing error binding independently requires error_ only in its scope; the sibling scope can use error.
+// The collision belongs to the function that declares `error`. The function
+// beside it has no such binding.
+//
+//  1. Fix the parameter `err` of a function that declares `error` and of one
+//     that does not.
+//  2. Require `error_` in the first and `error` in the second in the authored
+//     output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer compares separate lexical bindings with an authored whole-source output.
 // @evidence contracts/testing.md#independent-expectations An existing error binding independently requires error_ only in its scope; the sibling scope can use error.

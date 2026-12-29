@@ -212,14 +212,17 @@ export interface ITtscLintCoreRules {
   "init-declarations"?: TtscLintRuleSetting;
 
   /**
-   * Reject a source file that declares more than one class.
+   * Reject a source file that declares more than one class. Class expressions
+   * count.
    *
    * @reference https://eslint.org/docs/latest/rules/max-classes-per-file
    */
   "max-classes-per-file"?: TtscLintRuleSetting;
 
   /**
-   * Reject block-statement nesting deeper than four levels inside a function.
+   * Reject statements nested deeper than four levels. Conditions, loops,
+   * `switch`, `try` and `with` count. Each function starts at zero, and so do
+   * the top level of a file and a static block.
    *
    * @reference https://eslint.org/docs/latest/rules/max-depth
    */
@@ -233,14 +236,16 @@ export interface ITtscLintCoreRules {
   "max-lines"?: TtscLintRuleSetting;
 
   /**
-   * Reject a function that spans more than fifty lines.
+   * Reject a function that spans more than fifty lines, parameters included. A
+   * function called where it stands is left out.
    *
    * @reference https://eslint.org/docs/latest/rules/max-lines-per-function
    */
   "max-lines-per-function"?: TtscLintRuleSetting;
 
   /**
-   * Reject callback nesting deeper than ten inside a single function.
+   * Reject callbacks nested deeper than ten levels. A callback is a function
+   * written as the argument of a call or called where it stands.
    *
    * @reference https://eslint.org/docs/latest/rules/max-nested-callbacks
    */
@@ -255,15 +260,15 @@ export interface ITtscLintCoreRules {
    * Every function-like declaration is checked: function declarations, function
    * expressions, arrow functions, methods, accessors, and constructors.
    * Function types are checked too. A `this: void` parameter does not count.
-   * The threshold is fixed at three to match the ESLint default; rule options
-   * are deferred.
+   * The threshold is fixed at three, the ESLint default.
    *
    * @reference https://eslint.org/docs/latest/rules/max-params
    */
   "max-params"?: TtscLintRuleSetting;
 
   /**
-   * Reject function bodies whose statement count exceeds ten.
+   * Reject function bodies whose statement count exceeds ten. The statements of
+   * nested blocks count, those of nested functions do not.
    *
    * @reference https://eslint.org/docs/latest/rules/max-statements
    */
@@ -280,12 +285,12 @@ export interface ITtscLintCoreRules {
   "no-alert"?: TtscLintRuleSetting;
 
   /**
-   * Reject identifier-based Array calls with zero or multiple arguments in
-   * favor of array literals. Single-argument and explicit-type-argument forms
-   * are exempt.
+   * Reject `Array(...)` and `new Array(...)` calls with no argument or several,
+   * in favor of array literals.
    *
-   * `Array(n)` and `[n]` behave differently for a single numeric argument, and
-   * the array literal is uniformly clearer.
+   * A call with a single argument that is no spread is left alone, because
+   * `Array(n)` makes `n` empty places while `[n]` holds one number. So is a
+   * call with type arguments.
    *
    * @reference https://eslint.org/docs/latest/rules/no-array-constructor
    */
@@ -303,11 +308,16 @@ export interface ITtscLintCoreRules {
   "no-async-promise-executor"?: TtscLintRuleSetting;
 
   /**
-   * Reject `await` expressions evaluated inside a loop body. The loop runs
-   * strictly serially because each iteration blocks on the previous one's
-   * microtask hop; independent operations may instead be started concurrently.
-   * The rule intentionally exempts `for await … of` because the awaitable
-   * iterator is the loop's whole reason for existing.
+   * Reject `await` expressions, and the implicit awaits of `for await ... of`
+   * and `await using`, in a repeated position of a loop: its body, test or
+   * update.
+   *
+   * The loop runs strictly serially. Independent operations may instead be
+   * started concurrently.
+   *
+   * The body of a `for await ... of` is exempt, because its iterations are
+   * asynchronous by intent. The statement itself is reported inside another
+   * loop.
    *
    * @reference https://eslint.org/docs/latest/rules/no-await-in-loop
    */
@@ -372,6 +382,9 @@ export interface ITtscLintCoreRules {
    * Reject assignment expressions inside conditions, such as `if (x = y)` —
    * almost always a typo for `==` / `===`.
    *
+   * An extra pair of parentheses, as in `if ((x = y))`, marks the assignment as
+   * intended.
+   *
    * @reference https://eslint.org/docs/latest/rules/no-cond-assign
    */
   "no-cond-assign"?: TtscLintRuleSetting;
@@ -391,9 +404,8 @@ export interface ITtscLintCoreRules {
    * (1)` or `if (false)`, in `if`, `while`, `do/while`, `for`, and ternary
    * expressions.
    *
-   * This severity-only native policy exempts literal `while (true)`, omitted
-   * for conditions and loops that yield; it does not expose upstream's
-   * checkLoops option.
+   * Intentional endless loops stay allowed: `while (true)`, `for (;;)`, and any
+   * loop of a generator that yields on its way around.
    *
    * @reference https://eslint.org/docs/latest/rules/no-constant-condition
    */
@@ -460,11 +472,14 @@ export interface ITtscLintCoreRules {
   "no-dupe-args"?: TtscLintRuleSetting;
 
   /**
-   * Reject two declarations of the same member on a single class. The later
-   * declaration silently overwrites the earlier one at runtime; the syntax
-   * permits it but the result is never what the author intended. A getter and a
-   * setter for the same property coexist; an instance member and a static
-   * member with the same name coexist.
+   * Reject two declarations of the same member on a single class.
+   *
+   * The later declaration silently overwrites the earlier one at runtime; the
+   * syntax permits it but the result is never what the author intended.
+   *
+   * A getter and a setter for the same property coexist; an instance member and
+   * a static member with the same name coexist. Overload signatures and
+   * computed names that are not literals are not checked.
    *
    * @reference https://eslint.org/docs/latest/rules/no-dupe-class-members
    */
@@ -516,8 +531,11 @@ export interface ITtscLintCoreRules {
   "no-else-return"?: TtscLintRuleOptionsSetting<ITtscLintCoreNoElseReturnRuleOptions>;
 
   /**
-   * Reject empty, uncommented blocks and switches. Set `allowEmptyCatch` to
-   * accept an uncommented empty catch clause; its default is `false`.
+   * Reject empty, uncommented blocks and switches. The bodies of functions and
+   * static blocks belong to `no-empty-function` and `no-empty-static-block`.
+   *
+   * Set `allowEmptyCatch` to accept an uncommented empty catch clause; its
+   * default is `false`.
    *
    * @reference https://eslint.org/docs/latest/rules/no-empty
    */
@@ -553,7 +571,7 @@ export interface ITtscLintCoreRules {
    * The stricter sibling rule `typescript/no-useless-empty-export` fires only
    * when another module-syntax statement is already present.
    *
-   * @reference https://eslint.org/docs/latest/rules/no-empty-named-blocks
+   * @reference https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-empty-named-blocks.md
    */
   "no-empty-named-blocks"?: TtscLintRuleSetting;
 
@@ -671,8 +689,12 @@ export interface ITtscLintCoreRules {
   /**
    * Reject writes to a binding introduced by an `import` declaration —
    * assignment (`x = …`), compound assignment, or increment/decrement of an
-   * imported name, plus property mutations of a namespace import (`ns.foo =
-   * …`). Imported bindings are read-only; the rule uses binding identity to
+   * imported name.
+   *
+   * For a namespace import, direct member writes (`ns.foo = …`), `delete`, and
+   * mutating calls such as `Object.assign(ns, value)` are reported too.
+   *
+   * Imported bindings are read-only; the rule uses binding identity to
    * distinguish imported names from same-spelled local shadows.
    *
    * @reference https://eslint.org/docs/latest/rules/no-import-assign
@@ -689,9 +711,11 @@ export interface ITtscLintCoreRules {
   "no-inner-declarations"?: TtscLintCoreNoInnerDeclarationsRuleSetting;
 
   /**
-   * Reject `this` references outside any function-like, class method, class
-   * field, or class-static-block context. A computed member name and a
-   * decorator belong to the code around the class.
+   * Reject `this` at the top of a file and in a function that nothing calls
+   * with a receiver.
+   *
+   * An arrow function takes the `this` around it, so it does not count. A
+   * computed member name and a decorator belong to the code around the class.
    *
    * @reference https://eslint.org/docs/latest/rules/no-invalid-this
    */
@@ -701,6 +725,9 @@ export interface ITtscLintCoreRules {
    * Reject irregular whitespace characters (zero-width space, non-breaking
    * space, etc.) in source — typically copy-paste artifacts from rich-text
    * editors.
+   *
+   * String literals are left alone, while comments, templates and JSX text are
+   * checked.
    *
    * @reference https://eslint.org/docs/latest/rules/no-irregular-whitespace
    */
@@ -868,8 +895,8 @@ export interface ITtscLintCoreRules {
   "no-new-symbol"?: TtscLintRuleSetting;
 
   /**
-   * Reject calling global non-callable objects as functions, such as `Math()`
-   * or `JSON()`.
+   * Reject calling or constructing the global objects `Math`, `JSON`,
+   * `Reflect`, `Atomics` and `Intl`, as in `Math()` or `new JSON()`.
    *
    * @reference https://eslint.org/docs/latest/rules/no-obj-calls
    */
@@ -940,8 +967,9 @@ export interface ITtscLintCoreRules {
   "no-proto"?: TtscLintRuleSetting;
 
   /**
-   * Reject `obj.hasOwnProperty(key)` and other direct `Object.prototype`
-   * builtins on user objects, since the property may be shadowed.
+   * Reject calling `obj.hasOwnProperty(key)`, `isPrototypeOf` or
+   * `propertyIsEnumerable` directly on an object, since the property may be
+   * shadowed.
    *
    * Use `Object.prototype.hasOwnProperty.call(obj, key)` or `Object.hasOwn`.
    *
@@ -1040,8 +1068,15 @@ export interface ITtscLintCoreRules {
   "no-setter-return"?: TtscLintRuleSetting;
 
   /**
-   * Reject a variable declaration that shadows a same-name binding in an
-   * enclosing scope.
+   * Reject a binding that shadows a same-name binding in an enclosing scope.
+   * Variables, parameters, patterns, functions, classes, enums, enum members
+   * and imported values count, and so do type aliases, interfaces, type
+   * parameters and type-only imports.
+   *
+   * A type and a value of one name do not shadow each other. An outer variable
+   * declared after the inner one is not reported, while an outer function, type
+   * alias or interface is, because it is hoisted. Names of namespaces and in
+   * ambient module bodies are left out.
    *
    * @reference https://eslint.org/docs/latest/rules/no-shadow
    */
@@ -1126,9 +1161,11 @@ export interface ITtscLintCoreRules {
    * `switch` that leaves on every path, or an endless loop.
    *
    * The rule reads the statement lists of files, namespaces, blocks and
-   * `switch` clauses, and reports each dead region once. Hoistable function
-   * declarations following the end are exempt because they are hoisted above
-   * the unreachable point.
+   * `switch` clauses, and reports each dead region once.
+   *
+   * Hoistable function declarations following the end are exempt because they
+   * are hoisted above the unreachable point. Interfaces, type aliases and a
+   * `var` without a value do nothing at run time, so they are exempt too.
    *
    * @reference https://eslint.org/docs/latest/rules/no-unreachable
    */
@@ -1257,8 +1294,11 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject unnecessary escape sequences in strings and regex literals, such as
-   * `"\."` or `/\,/`. Autofixable, except where the text without the backslash
-   * would mean something else.
+   * `"\."` or `/\,/`. Tagged templates and JSX attribute strings are not
+   * checked.
+   *
+   * Autofixable, except where the text without the backslash would mean
+   * something else.
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-escape
    */
@@ -1331,6 +1371,9 @@ export interface ITtscLintCoreRules {
    * Reject `function() { ... }` expressions passed as callback arguments —
    * prefer the arrow form.
    *
+   * A function that reads its own `this`, `arguments`, `new.target` or name is
+   * left alone, because an arrow has none of them.
+   *
    * @reference https://eslint.org/docs/latest/rules/prefer-arrow-callback
    */
   "prefer-arrow-callback"?: TtscLintRuleSetting;
@@ -1369,15 +1412,17 @@ export interface ITtscLintCoreRules {
    * Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)`
    * loop when the body uses the index only to read elements of that array.
    *
-   * @reference https://eslint.org/docs/latest/rules/prefer-for-of
+   * @reference https://typescript-eslint.io/rules/prefer-for-of
    */
   "prefer-for-of"?: TtscLintRuleSetting;
 
   /**
    * Prefer `Object.hasOwn(obj, key)` over
-   * `Object.prototype.hasOwnProperty.call(obj, key)`. The new helper is
-   * shorter, less error-prone, and matches the form linters elsewhere
-   * recommend.
+   * `Object.prototype.hasOwnProperty.call(obj, key)`, and over the same call
+   * through `Object.hasOwnProperty` or `{}.hasOwnProperty`.
+   *
+   * The new helper is shorter, less error-prone, and matches the form linters
+   * elsewhere recommend.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-object-has-own
    */
@@ -1416,6 +1461,8 @@ export interface ITtscLintCoreRules {
    * Reject reading from `arguments` in a non-arrow function body — prefer the
    * ES2015 rest-parameter form `(...args)`, which declares the variadic
    * contract on the signature and yields a real array.
+   *
+   * Named members such as `arguments.length` stay allowed.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-rest-params
    */
@@ -1488,9 +1535,11 @@ export interface ITtscLintCoreRules {
   "use-isnan"?: TtscLintRuleSetting;
 
   /**
-   * Check string literals on either side of an equality comparison with typeof
-   * against the documented result vocabulary, catching spellings such as
-   * `"undefiend"`. Ordering comparisons are outside this native policy.
+   * Require a string compared with `typeof`, on either side, to be one of the
+   * documented strings, catching spellings such as `"undefiend"`. A comparison
+   * with the bare `undefined` is reported too.
+   *
+   * Only equality comparisons are checked.
    *
    * @reference https://eslint.org/docs/latest/rules/valid-typeof
    */

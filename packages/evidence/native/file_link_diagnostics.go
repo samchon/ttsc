@@ -27,16 +27,9 @@ func diagnoseFileLinkTarget(loader *typeScriptLoader, module string, segments []
       }
       return "Missing TypeScript evidence export" + where + ": the module namespace '" + namespace + "' exports no declaration named '" + segments[len(exported.Address)] + "'. Correct the name inside that namespace."
     }
-    if len(exported.Address) > len(segments) {
-      continue
-    }
-    if encodeTypeScriptIdentity(exported.Address) != encodeTypeScriptIdentity(segments[:len(exported.Address)]) {
-      continue
-    }
+    // The address is a leading part of the segments, and the resolver has read
+    // the module that declares it.
     source := loader.inventory(exported.Path)
-    if source == nil || source.Source == nil {
-      continue
-    }
     local := exported.Local
     // Inventories use public local aliases, while the AST uses bindings.
     for _, entry := range source.Exports {
@@ -54,7 +47,7 @@ func diagnoseFileLinkTarget(loader *typeScriptLoader, module string, segments []
         }
       }
     }
-    if cause := inspectUnavailableDeclaration(source.Source.Statements, tail); cause != "" {
+    if cause := inspectUnavailableSource(source.Source, tail); cause != "" {
       return "Unsupported TypeScript evidence target" + where + ": " + cause + ". Cite a supported public declaration."
     }
     if len(segments) > len(exported.Address) {
@@ -62,37 +55,35 @@ func diagnoseFileLinkTarget(loader *typeScriptLoader, module string, segments []
     }
     return "Unsupported TypeScript evidence declaration" + where + ": the export is not a supported type, function, or property unit. Cite a supported declaration."
   }
-  if inventory.Source != nil && inventory.Source.Statements != nil {
-    for _, statement := range inventory.Source.Statements.Nodes {
-      if statement == nil {
-        continue
-      }
-      for _, declared := range topLevelDeclaredNames(statement) {
-        if declared.Name == segments[0] {
-          return "Unexported TypeScript evidence declaration" + where + ": '" + segments[0] + "' is a local binding, not a public export of this module. Use its public alias or default export."
-        }
+  for _, statement := range inventory.Source.Statements.Nodes {
+    for _, declared := range topLevelDeclaredNames(statement) {
+      if declared.Name == segments[0] {
+        return "Unexported TypeScript evidence declaration" + where + ": '" + segments[0] + "' is a local binding, not a public export of this module. Use its public alias or default export."
       }
     }
   }
-  if cause := inspectUnavailableDeclaration(inventory.Source.Statements, segments); cause != "" {
+  if cause := inspectUnavailableSource(inventory.Source, segments); cause != "" {
     return "Unsupported TypeScript evidence target" + where + ": " + cause + ". Export a supported declaration or correct the target."
   }
   return "Missing TypeScript evidence export" + where + ": the module exports no declaration named '" + segments[0] + "'. Use its public export name or correct the file."
 }
 
-func inspectUnavailableDeclaration(statements *shimast.NodeList, segments []string) string {
-  if statements == nil || len(segments) == 0 {
-    return ""
-  }
+func inspectUnavailableSource(file *shimast.SourceFile, segments []string) string {
+  return inspectUnavailableDeclaration(file.Statements, segments, file.IsDeclarationFile, exportsUnmarkedDeclarations(file))
+}
+
+// inspectUnavailableDeclaration names what keeps a declaration of one body from
+// being a unit, or answers nothing when the body holds no such declaration.
+// ambient and unmarked have the meaning that a typeScriptContainer gives its
+// ambient and implicit, so both agree on what a body exports.
+func inspectUnavailableDeclaration(statements *shimast.NodeList, segments []string, ambient bool, unmarked bool) string {
+  exports := collectLocalExportNames(statements)
   for _, statement := range statements.Nodes {
-    if statement == nil {
-      continue
-    }
     if typeScriptDeclarationName(statement) != segments[0] {
       continue
     }
     if len(segments) == 1 {
-      if !isSyntacticallyExported(statement) {
+      if len(publicTypeScriptExports(statement, segments[0], exports, true, unmarked)) == 0 {
         return "the declaration is not exported"
       }
       return "the declaration form is not supported by the evidence unit model"
@@ -111,9 +102,17 @@ func inspectUnavailableDeclaration(statements *shimast.NodeList, segments []stri
         members = node.AsTypeLiteralNode().Members
       }
     case shimast.KindModuleDeclaration:
+      inside := ambient || shimast.GetCombinedModifierFlags(statement)&shimast.ModifierFlagsAmbient != 0
       body := statement.AsModuleDeclaration().Body
+      // A dotted name nests one declaration in the body of another.
+      for body != nil && body.Kind == shimast.KindModuleDeclaration && len(tail) > 1 && declarationName(body.Name()) == tail[0] {
+        body, tail = body.AsModuleDeclaration().Body, tail[1:]
+      }
       if body != nil && body.Kind == shimast.KindModuleBlock {
-        return inspectUnavailableDeclaration(body.AsModuleBlock().Statements, tail)
+        block := body.AsModuleBlock().Statements
+        if cause := inspectUnavailableDeclaration(block, tail, inside, inside && !listsExports(block)); cause != "" {
+          return cause
+        }
       }
     }
     instance := class && len(tail) > 1 && tail[0] == "prototype"
@@ -124,14 +123,14 @@ func inspectUnavailableDeclaration(statements *shimast.NodeList, segments []stri
       continue
     }
     for _, member := range members.Nodes {
-      if member != nil && member.Kind == shimast.KindConstructor && instance {
+      if member.Kind == shimast.KindConstructor && instance {
         for _, parameter := range member.Parameters() {
-          if parameter != nil && isParameterProperty(parameter) && declarationName(parameter.Name()) == tail[0] && !isPublicClassMember(parameter) {
+          if isParameterProperty(parameter) && declarationName(parameter.Name()) == tail[0] && !isPublicClassMember(parameter) {
             return "the member is private or protected"
           }
         }
       }
-      if member == nil || member.Name() == nil {
+      if member.Name() == nil {
         continue
       }
       name := member.Name()

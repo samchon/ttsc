@@ -1,11 +1,13 @@
 import { hostToolDirectory } from "../bridge/hostToolDirectory";
 import { registerProjectRecord } from "../bridge/registerProjectRecord";
 import { isTransformTarget } from "../isTransformTarget";
+import type { ResolvedTtscUnpluginOptions } from "../options/ResolvedTtscUnpluginOptions";
 import { resolveOptions } from "../options/resolveOptions";
 import type { TtscTransformCache } from "../transform/cache/TtscTransformCache";
 import { TtscCompileFailureError } from "../transform/errors/TtscCompileFailureError";
 import { transformTtsc } from "../transform/transformTtsc";
 import { captureCompilerArguments } from "../transform/tsconfig/captureCompilerArguments";
+import { compilerEnvironmentIdentity } from "../transform/tsconfig/compilerEnvironmentIdentity";
 import { resolveCompilerEnvironment } from "../transform/tsconfig/resolveCompilerEnvironment";
 import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegistration";
 import type { TtscTransformHooks } from "../transform/watch/TtscTransformHooks";
@@ -13,6 +15,34 @@ import type { TtscTurbopackLoaderContext } from "./TtscTurbopackLoaderContext";
 import { createTurbopackLoaderBindings } from "./createTurbopackLoaderBindings";
 import type { createTurbopackWatchState } from "./createTurbopackWatchState";
 import { failedModuleSource } from "./failedModuleSource";
+
+/** Per-worker memo for argument digests and immutable/empty loader options. */
+const WORKER_MEMO = new WeakMap<
+  ReturnType<typeof createTurbopackWatchState>,
+  {
+    argsIdentity?: string;
+    emptyOptions?: ResolvedTtscUnpluginOptions;
+    envIdentity?: string;
+    frozenRawOptions?: object;
+    frozenResolvedOptions?: ResolvedTtscUnpluginOptions;
+  }
+>();
+
+function workerMemo(watchState: ReturnType<typeof createTurbopackWatchState>) {
+  let memo = WORKER_MEMO.get(watchState);
+  if (memo === undefined) {
+    memo = {};
+    WORKER_MEMO.set(watchState, memo);
+  }
+  return memo;
+}
+
+function isEmptyRecord(value: Record<string, unknown>): boolean {
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) return false;
+  }
+  return true;
+}
 
 /**
  * Run one Turbopack loader delivery over the state its worker owns.
@@ -105,9 +135,28 @@ export function runTurbopackLoader(
   const projectRoot = context.rootContext ?? worker.cwd();
   const toolDirectory = hostToolDirectory(projectRoot);
   const loaderOptions = bindings.readOptions();
-  const compilerArguments = captureCompilerArguments(
-    resolveCompilerEnvironment(loaderOptions.runExternalCode),
-  ).identity;
+  const memo = workerMemo(worker.watchState);
+  const compilerEnv = resolveCompilerEnvironment(loaderOptions.runExternalCode);
+  const envIdentity = compilerEnvironmentIdentity(compilerEnv);
+  let compilerArguments: string;
+  if (memo.envIdentity === envIdentity && memo.argsIdentity !== undefined) {
+    compilerArguments = memo.argsIdentity;
+  } else {
+    compilerArguments = captureCompilerArguments(compilerEnv).identity;
+    memo.envIdentity = envIdentity;
+    memo.argsIdentity = compilerArguments;
+  }
+  const resolvedOptions = isEmptyRecord(
+    loaderOptions as Record<string, unknown>,
+  )
+    ? (memo.emptyOptions ??= resolveOptions(loaderOptions))
+    : Object.isFrozen(loaderOptions)
+      ? memo.frozenRawOptions === loaderOptions &&
+        memo.frozenResolvedOptions !== undefined
+        ? memo.frozenResolvedOptions
+        : ((memo.frozenRawOptions = loaderOptions),
+          (memo.frozenResolvedOptions = resolveOptions(loaderOptions)))
+      : resolveOptions(loaderOptions);
   // Turbopack gives a loader no build start, so the records are proven at the
   // process's first delivery. A watching worker's bridge takes every record as
   // it opens, proving them as it does, and observes the projects the worker
@@ -144,6 +193,7 @@ export function runTurbopackLoader(
                   watchProject: addDependency,
                 },
               }),
+            session: bridge ?? worker.watchState,
             signalsModules: bridge !== undefined,
             toolDirectory,
             // Turbopack takes no record outside its root, so a watching worker
@@ -158,7 +208,7 @@ export function runTurbopackLoader(
   transformTtsc(
     file,
     source,
-    resolveOptions(loaderOptions),
+    resolvedOptions,
     undefined,
     worker.cache,
     hooks,

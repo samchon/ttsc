@@ -89,7 +89,7 @@ export async function test_out_of_program_modules_share_the_pass_proof(): Promis
     assert.ok((await walks("src/mod0.ts")) > 0);
     for (const file of outside) assert.equal(await walks(file), 0, file);
     assert.deepEqual(
-      [...(observed.missingOutputReported ?? [])].sort(),
+      [...(observed.reported?.missingOutput?.keys ?? [])].sort(),
       outside.map((file) => path.join(root, file)).sort(),
     );
 

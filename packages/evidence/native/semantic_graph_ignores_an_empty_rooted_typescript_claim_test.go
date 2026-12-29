@@ -1,6 +1,9 @@
 package evidence
 
-import "testing"
+import (
+  "strings"
+  "testing"
+)
 
 /**
  * Verifies graph ignores an empty rooted typescript claim.
@@ -29,5 +32,8 @@ func TestEvidenceSemanticGraphIgnoresAnEmptyRootedTypescriptClaim(t *testing.T) 
     t.Fatalf("a declaration outside the Program must not populate TypeScript claims: %q", outside)
   }
   // The first declaration that the Program supplies activates the claim.
-  assertProblemContains(t, runWorkspaceGraph(t, files, config), "Missing acknowledgement for 'docs/spec.md#alpha'")
+  activated := runWorkspaceGraph(t, files, config)
+  if len(activated) != 1 || !strings.Contains(activated[0], "Missing acknowledgement for 'docs/spec.md#alpha'") {
+    t.Fatalf("activating the rooted claim must report exactly Alpha, got %d: %q", len(activated), activated)
+  }
 }

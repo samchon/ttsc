@@ -4,9 +4,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsSeparatesGeneratedNamesAtCrossScopeReads verifies that the fixer checks authored suffix placement when an inner scope reads the outer binding.
+// TestUnicornPreventAbbreviationsSeparatesGeneratedNamesAtCrossScopeReads
+// verifies that an inner binding gets a suffix when its scope reads the outer
+// one.
 //
-// Renaming the inner declaration to the same candidate would capture the outer read, independently requiring an inner suffix.
+// With one name for both, the read of the outer binding would hit the inner
+// one before its declaration.
+//
+//  1. Fix `errCb` outside and `errorCb` inside, with a read of the outer one
+//     in the inner block.
+//  2. Require `errorCallback` outside and `errorCallback_` inside in the
+//     authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer checks authored suffix placement when an inner scope reads the outer binding.
 // @evidence contracts/testing.md#independent-expectations Renaming the inner declaration to the same candidate would capture the outer read, independently requiring an inner suffix.

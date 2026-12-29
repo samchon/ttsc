@@ -17,9 +17,6 @@ func recordPopulationFailure(
   kind artifactKind,
   base populationBase,
 ) {
-  if inventories == nil || base.Absolute == "" {
-    return
-  }
   inventories[populationFailureKey(kind, base)] = &artifactInventory{
     Type:        kind,
     LoadFailed:  true,

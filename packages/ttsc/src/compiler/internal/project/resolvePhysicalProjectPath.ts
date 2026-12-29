@@ -1,5 +1,6 @@
 import fs from "node:fs";
 
+import { keepDrive } from "../../../internal/pathIdentity/keepDrive";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 
 type Owner =
@@ -21,7 +22,7 @@ type Owner =
  * @evidence contracts/common.md#clear-and-simple-design Selection, root ownership and config inheritance share one physical path policy.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A successful byte lookup cannot authorize opening the UTF-8 lookalike of another file.
  * @evidence contracts/common.md#meaningful-documentation Identifies the physical-path requirement and the difference between unavailable lookup and a known byte path.
- * @evidence contracts/portability.md#os-neutral-implementation The existing Windows realpath preserves alias behavior. POSIX native realpath uses byte-level witnesses and qualifies their string spelling before returning an address.
+ * @evidence contracts/portability.md#os-neutral-implementation The existing Windows realpath preserves alias behavior, and a link to a network share keeps its own path, which the compiler can open. POSIX native realpath uses byte-level witnesses and qualifies their string spelling before returning an address.
  * @evidence contracts/performance.md#efficient-algorithms One filesystem realpath attempt plus POSIX path encoding, with no directory listing or input read.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Mutable aliases require a fresh native lookup.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The helper retains only call-local path text and returns no handle.
@@ -72,9 +73,12 @@ export namespace resolvePhysicalProjectPath {
   }
 }
 
-/** The host's physical path, as a byte witness where a string cannot hold it. */
+/**
+ * The host's physical path, as a byte witness where a string cannot hold it,
+ * and never as a network path the compiler refuses (samchon/ttsc#3717).
+ */
 function nativeRealpath(location: string): string {
   return process.platform === "win32"
-    ? fs.realpathSync(location)
+    ? keepDrive(location, fs.realpathSync(location))
     : RuntimeFilesystem.realpathWitness(location);
 }

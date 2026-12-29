@@ -9,6 +9,7 @@ import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/tr
 import { MISSING_INPUT_STATE } from "../../../../../packages/unplugin/src/core/transform/validation/MISSING_INPUT_STATE";
 import { captureUniversalHostInputValidation } from "../../../../../packages/unplugin/src/core/transform/validation/captureUniversalHostInputValidation";
 import { matchesUniversalHostInputProbes } from "../../../../../packages/unplugin/src/core/transform/validation/matchesUniversalHostInputProbes";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 
 /**
@@ -31,26 +32,18 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership The test-unplugin runner discovers this synchronous entry. It calls authored validation operations through supported filesystem stat and caseSensitive seams over real temporary directory entries and a handwritten generation. No compiler, installed consumer, watcher or product host runs; the fixture cache is disposed in finally.
  */
 export function test_universal_host_input_absence_follows_native_unicode_aliases(): void {
-  const failures: Error[] = [];
+  const failures = new TestFailureLedger();
   for (const sensitive of [false, true])
     for (const [requested, listed] of [
       ["\u00e9.config", "e\u0301.config"],
       ["K.config", "\u212a.config"],
       ["long-name.config", "SHORT~1.CONFIG"],
-    ]) {
-      try {
-        assertNativeAliasAbsence(sensitive, requested!, listed!);
-      } catch (cause) {
-        failures.push(
-          new Error(
-            `${sensitive ? "sensitive" : "insensitive"}: ${requested} -> ${listed}`,
-            { cause },
-          ),
-        );
-      }
-    }
-  if (failures.length)
-    throw new AggregateError(failures, "Native alias absence scenarios failed");
+    ])
+      failures.row(
+        `${sensitive ? "sensitive" : "insensitive"}: ${requested} -> ${listed}`,
+        () => assertNativeAliasAbsence(sensitive, requested!, listed!),
+      );
+  failures.throwIfFailed("Native alias absence scenarios failed");
 }
 
 /**

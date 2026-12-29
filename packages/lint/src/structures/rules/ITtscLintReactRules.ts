@@ -129,12 +129,10 @@ export interface ITtscLintReactRules {
   "react/jsx-no-target-blank"?: TtscLintRuleSetting;
 
   /**
-   * Reject JSX elements whose tag is an uppercase identifier with no
-   * value-level declaration anywhere in the source file.
+   * Reject a component, and the first name of a member tag such as `<A.B>`,
+   * when nothing in scope declares or imports it.
    *
-   * Lowercase tags are intrinsic HTML; qualified `<Foo.Bar>` forms are skipped
-   * because resolving the outer name requires module-level information that
-   * belongs to the type checker.
+   * A tag that starts with a lowercase letter is an element of the DOM.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/jsx-no-undef.md
    */
@@ -193,8 +191,11 @@ export interface ITtscLintReactRules {
   "react/no-danger"?: TtscLintRuleSetting;
 
   /**
-   * Reject combining `dangerouslySetInnerHTML` with JSX children — React throws
-   * at runtime in this case.
+   * Reject combining `dangerouslySetInnerHTML` with JSX children or a
+   * `children` prop. React throws at runtime in this case.
+   *
+   * A prop counts in JSX, in an object of the file that `{...props}` spreads,
+   * and in `React.createElement`.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-danger-with-children.md
    */
@@ -257,9 +258,16 @@ export interface ITtscLintReactRules {
   "react/no-unescaped-entities"?: TtscLintRuleSetting;
 
   /**
-   * Apply the native source-name/export policy to component-like modules,
-   * subject to the declared exemptions. This does not execute Fast Refresh or
-   * certify whether a runtime HMR boundary is valid.
+   * Keep React Fast Refresh component modules from exporting non-component
+   * values.
+   *
+   * In a file that exports a component, every other exported value is reported
+   * unless an option allows it. So are `export *`, a default export without a
+   * name, and a component that the file declares but never exports, when it
+   * exports no component at all.
+   *
+   * The rule reads `.tsx` and `.jsx` files, except those with `.test.`,
+   * `.spec.`, `.cy.` or `.stories.` in the name.
    *
    * @reference https://github.com/ArnaudBarre/eslint-plugin-react-refresh/blob/main/README.md
    */
@@ -286,11 +294,14 @@ export interface ITtscLintReactRules {
   "react/rules-of-hooks"?: TtscLintRuleSetting;
 
   /**
-   * Report calls to recognized state-setter bindings whose nearest function is
-   * a recognized effect callback. Conditional branches are not exempted; the
-   * check does not prove that an effect loops at runtime.
+   * Report calls that set state before the callback of `useEffect`,
+   * `useLayoutEffect` or `useInsertionEffect` returns, directly or through a
+   * function of the component.
    *
-   * @reference https://react.dev/learn/you-might-not-need-an-effect
+   * A call in a function inside the callback, one after an `await` and one that
+   * stores or depends on the value of a ref are accepted.
+   *
+   * @reference https://react.dev/reference/eslint-plugin-react-hooks/lints/set-state-in-effect
    */
   "react/set-state-in-effect"?: TtscLintRuleSetting;
 
@@ -306,12 +317,11 @@ export interface ITtscLintReactRules {
   "react/set-state-in-render"?: TtscLintRuleSetting;
 
   /**
-   * Reject string-form `style` values such as `style="color: red"` or
-   * `style={\`...`}`.
+   * Reject a literal text, number or truth value as the `style` prop, as in
+   * `style="color: red"`. A constant of the file that holds one counts too, and
+   * so does the `style` of `React.createElement`.
    *
-   * The native check reports statically known nonempty values and skips unknown
-   * expressions; it does not infer an expression's object type or execute
-   * React's runtime validation.
+   * The rule leaves every other expression alone and does not ask for its type.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/style-prop-object.md
    */

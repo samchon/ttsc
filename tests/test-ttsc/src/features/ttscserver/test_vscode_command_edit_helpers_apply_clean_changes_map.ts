@@ -18,7 +18,7 @@ import * as mod from "../../../../../packages/vscode/src/commandEdits";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls collectWorkspaceEditChanges, commandArgumentsContainDirtyURI, workspaceEditChangesTouchDirtyURI and shouldApplyCommandWorkspaceEdit and asserts the four collected edits (same-line, insertion, multiline, dirty-file) plus the boolean decisions.
  * @evidence contracts/testing.md#independent-expectations The input WorkspaceEdit is authored LSP JSON and the expected edit list, the undefined results and the booleans are literal values derived from the LSP range ordering rules and the dirty-set/prefix semantics, not computed by the helpers.
- * @evidence contracts/testing.md#distinguishing-cases Valid same-line, zero-width insertion and multiline edits are kept, while a range missing `character`, a negative line, a reversed multi-line range, a reversed same-line range and a non-array entry are dropped; null and `{changes: []}` give undefined; a nested dirty URI versus a clean URI, a changes list with and without the dirty file, and matching, foreign and empty command prefixes each give opposite answers.
+ * @evidence contracts/testing.md#distinguishing-cases Valid same-line, zero-width insertion and multiline edits are kept, while an edit without a range, a range missing `character`, a negative line, a reversed multi-line range, a reversed same-line range and a non-array entry are dropped; null and `{changes: []}` give undefined; a nested dirty URI versus a clean URI, a changes list with and without the dirty file, and matching, foreign and empty command prefixes each give opposite answers.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttscserver; it calls the pure commandEdits functions directly on authored data, round-tripping the result through JSON before asserting, with no editor host, language client or child process.
  */
 export async function test_vscode_command_edit_helpers_apply_clean_changes_map() {
@@ -73,6 +73,7 @@ export async function test_vscode_command_edit_helpers_apply_clean_changes_map()
               },
             ],
             "file:///ignored.ts": "not-an-array",
+            "file:///rangeless.ts": [{ newText: "skip-rangeless" }],
             "file:///negative.ts": [
               {
                 range: {

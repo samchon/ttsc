@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The index answers a temporary tree after each reported change.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses each link target. The counts follow from the known directories that each name covers.
 // @evidence contracts/testing.md#distinguishing-cases A directory, a directory with the suffix of a source, a config and a note separate the names that cover a listing from the one that does not.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the cases that need a file link are left out where the system does not permit one.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls over a temporary tree. A system that refuses a file link fails the case.
 func TestPhysicalPathsFollowEveryReportedName(t *testing.T) {
   runBesideOthers(t)
   root := realProjectPath(t.TempDir())
@@ -60,10 +60,7 @@ func TestPhysicalPathsFollowEveryReportedName(t *testing.T) {
   if err := os.Remove(config); err != nil {
     t.Fatal(err)
   }
-  if err := os.Symlink(sharedConfig, config); err != nil {
-    t.Logf("file links are not permitted here: %v", err)
-    return
-  }
+  linkFile(t, sharedConfig, config)
   index.follow(true, []string{config})
   if got := index.resolve(config); got != sharedConfig {
     t.Fatalf("the linked config resolved to %s, want %s", got, sharedConfig)
@@ -75,9 +72,7 @@ func TestPhysicalPathsFollowEveryReportedName(t *testing.T) {
   if err := os.Mkdir(source, 0o755); err != nil {
     t.Fatal(err)
   }
-  if err := os.Symlink(target, file); err != nil {
-    t.Fatal(err)
-  }
+  linkFile(t, target, file)
   index.follow(true, []string{source})
   if got := index.resolve(file); got != target {
     t.Fatalf("the source in a replaced directory resolved to %s, want %s", got, target)

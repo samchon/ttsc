@@ -20,8 +20,8 @@ import (
  *  3. Run a claim with `root: "."` and one with no root, and compare the output.
  *
  * @evidence contracts/testing.md#behavioral-verification resolvePopulationBase marks omitted, dot and dot-slash roots as default, with empty Declared and the project root as label. The rule diagnostics for omitted root and root dot must also agree exactly; this comparison supplements independent literal base-field expectations.
- * @evidence contracts/testing.md#independent-expectations The base-field expectations are authored literals from the contract that a root resolving onto the project root is the default base (Default true, empty Declared, label the slash-form project root). The diagnostic comparison has no literal oracle, only equality between two graph runs.
- * @evidence contracts/testing.md#distinguishing-cases Three spellings ('', '.', './') fold to the default base, and a '.' root is compared against an omitted root through the graph. No root resolving elsewhere is exercised here, and the test does not assert the compared diagnostic lists are non-empty.
+ * @evidence contracts/testing.md#independent-expectations The base-field expectations are authored literals from the contract that a root resolving onto the project root is the default base (Default true, empty Declared, label the slash-form project root). The uncited section of the authored document is the finding both runs owe.
+ * @evidence contracts/testing.md#distinguishing-cases Three spellings ('', '.', './') fold to the default base, and a '.' root is compared against an omitted root through the graph. Both runs owe one section, so two empty lists cannot pass. No root resolving elsewhere is exercised here.
  * @evidence contracts/testing.md#execution-ownership TestTheDefaultBaseCarriesNoDeclaredSpelling is a selectable native Go unit entry. resolvePopulationBase and populationRootLabel are called directly, and runRootedGraph holds the files in memory, parses the TypeScript fixture and calls graphRule.Check in-process; no consumer, Node process or product host is started.
  */
 func TestTheDefaultBaseCarriesNoDeclaredSpelling(t *testing.T) {
@@ -29,18 +29,22 @@ func TestTheDefaultBaseCarriesNoDeclaredSpelling(t *testing.T) {
   for _, declared := range []string{"", ".", "./"} {
     base := resolvePopulationBase(root, declared)
     if !base.Default || base.Declared != "" {
-      t.Fatalf("root %q must resolve to the default base, got %+v", declared, base)
+      t.Errorf("root %q must resolve to the default base, got %+v", declared, base)
     }
     if label := populationRootLabel(base); label != filepath.ToSlash(root) {
-      t.Fatalf("default label = %q, want the project root", label)
+      t.Errorf("default label of root %q = %q, want the project root", declared, label)
     }
   }
-  files := map[string]string{"project/src/sale.ts": "export interface ISale {}\n"}
+  files := map[string]string{
+    "project/docs/spec.md": "## Sale {#sale}\n",
+    "project/src/sale.ts":  "export interface ISale {}\n",
+  }
   reference := `"reference":{"type":"markdown","files":["docs/**"],"symbol":"h2"}`
   declared := runRootedGraph(t, files, `{"claims":[{"type":"typescript","root":".",`+
     `"files":["src/**/*.ts"],"symbol":"type",`+reference+`}]}`)
   omitted := runRootedGraph(t, files, `{"claims":[{"type":"typescript",`+
     `"files":["src/**/*.ts"],"symbol":"type",`+reference+`}]}`)
+  assertOwed(t, declared, "docs/spec.md#sale")
   if strings.Join(declared, "\n") != strings.Join(omitted, "\n") {
     t.Fatalf(
       "a root naming the project is the default base:\ndeclared:\n%s\nomitted:\n%s",

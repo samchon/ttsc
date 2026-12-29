@@ -49,7 +49,7 @@ export const test_import_starts_late = () => host.ran.push("import_late");`,
 export const test_healthy = async () => { host.ran.push("healthy"); };
 export const helper = () => host.ran.push("helper");
 export const test_value = 1;
-export const test_second = () => { host.ran.push("second"); return true; };`,
+export const test_second = () => { host.advance(25); host.ran.push("second"); return true; };`,
     test_skips: `host.advance(499);
 export const test_skips = async () => false;`,
     test_throws: `export const test_throws = async () => {
@@ -124,6 +124,8 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
     receipts: string[];
     /** Every report so far, in one line each but for the results of a file. */
     reports: () => (string | string[])[];
+    /** Reported durations for settled cases, keyed by case name. */
+    durations: () => Record<string, number>;
     state: { exitCode: number | undefined };
   }> => {
     const ran: string[] = [];
@@ -211,6 +213,19 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
       printed,
       receipts,
       state,
+      durations: () => {
+        const result: Record<string, number> = {};
+        for (const line of written
+          .toString("utf8")
+          .split("\n")
+          .filter(Boolean)) {
+          const report = JSON.parse(line) as UnitWorkerPool.Report;
+          if (report.type === "settled")
+            for (const item of report.results)
+              result[item.name] = item.milliseconds;
+        }
+        return result;
+      },
       reports: () => {
         assert.deepEqual(strays, [], "every deed here belongs to a case");
         return written
@@ -238,6 +253,7 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
   const names = Object.keys(sources).filter((name) => !apart.includes(name));
   const all = await serve(names);
   assert.equal(all.state.exitCode, undefined);
+  assert.equal(all.durations().test_second, 25);
   // Each deed is told before the file settles, and the outcome stays the case's.
   assert.deepEqual(all.reports(), [
     ["test_missing failed"],

@@ -11,14 +11,17 @@ import (
 // escaping, so `<`, `>`, and `&` in embedded source text (`sourcesContent`)
 // stay literal — matching TypeScript-Go's serializer and avoiding a byte-level
 // divergence from the maps tsgo emits natively.
-func marshalSourceMapJSON(v any) ([]byte, error) {
+//
+// The value is a string, a list of strings, or fields that were decoded before.
+// encoding/json refuses none of them, so another value is a caller's defect.
+func marshalSourceMapJSON(v any) []byte {
   var buf bytes.Buffer
   encoder := json.NewEncoder(&buf)
   encoder.SetEscapeHTML(false)
   if err := encoder.Encode(v); err != nil {
-    return nil, err
+    panic(err)
   }
-  return bytes.TrimRight(buf.Bytes(), "\n"), nil
+  return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
 // inlineSourceMapMarker is the full trailer tsgo writes before an inline
@@ -194,20 +197,12 @@ func AdjustSourceMapForPreamble(mapText string, dropLines int) (string, bool) {
     return mapText, false
   }
   if mappingsChanged {
-    encoded, err := marshalSourceMapJSON(rewritten)
-    if err != nil {
-      return mapText, false
-    }
-    doc["mappings"] = encoded
+    doc["mappings"] = marshalSourceMapJSON(rewritten)
   }
   if contentChanged {
     doc["sourcesContent"] = stripped
   }
-  out, err := marshalSourceMapJSON(doc)
-  if err != nil {
-    return mapText, false
-  }
-  return string(out), true
+  return string(marshalSourceMapJSON(doc)), true
 }
 
 // stripPreambleFromSourcesContent removes the leading dropLines lines (the
@@ -241,11 +236,7 @@ func stripPreambleFromSourcesContent(rawContent json.RawMessage, dropLines int, 
   if !changed {
     return nil, false
   }
-  encoded, err := marshalSourceMapJSON(contents)
-  if err != nil {
-    return nil, false
-  }
-  return encoded, true
+  return marshalSourceMapJSON(contents), true
 }
 
 // preambleSourceMask decodes a source map's `sources` array into a per-index flag

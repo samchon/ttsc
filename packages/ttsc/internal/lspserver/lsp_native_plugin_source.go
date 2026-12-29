@@ -11,9 +11,9 @@ import (
   "strings"
   "sync"
   "sync/atomic"
-  "time"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 const nativePluginCommandStdoutLimit = 4 * 1024 * 1024
@@ -248,12 +248,6 @@ type NativePluginSource struct {
   processes pluginProcesses
 }
 
-type limitedBuffer struct {
-  buf       bytes.Buffer
-  limit     int
-  truncated bool
-}
-
 // commandContext resolves the source lifetime even for a zero-value source.
 // residentMu also orders lazy initialization against Close.
 func (s *NativePluginSource) commandContext() context.Context {
@@ -287,33 +281,6 @@ func (s *NativePluginSource) Close() error {
   return nil
 }
 
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-  remaining := b.limit - b.Len()
-  if remaining <= 0 {
-    b.truncated = true
-    return len(p), nil
-  }
-  if len(p) > remaining {
-    _, _ = b.buf.Write(p[:remaining])
-    b.truncated = true
-    return len(p), nil
-  }
-  _, _ = b.buf.Write(p)
-  return len(p), nil
-}
-
-func (b *limitedBuffer) Len() int {
-  return b.buf.Len()
-}
-
-func (b *limitedBuffer) String() string {
-  return b.buf.String()
-}
-
-func (b *limitedBuffer) Bytes() []byte {
-  return b.buf.Bytes()
-}
-
 // NewNativePluginSource parses a launcher-produced manifest, discovers command
 // ownership, and initializes retained project inputs. Discovery failures are
 // logged and skipped; successful construction does not certify that every
@@ -336,10 +303,7 @@ func NewNativePluginSource(opts NativePluginSourceOptions) (*NativePluginSource,
       return nil, fmt.Errorf("ttscserver: invalid LSP plugin manifest: %w", err)
     }
   }
-  pluginsJSON, err := json.Marshal(manifest.Plugins)
-  if err != nil {
-    return nil, fmt.Errorf("ttscserver: encode plugin manifest: %w", err)
-  }
+  pluginsJSON, _ := json.Marshal(manifest.Plugins)
   sidecarCwd, sidecarTsconfig, err := nativeSidecarContext(opts.Cwd, opts.Tsconfig, manifest.ProjectContext)
   if err != nil {
     return nil, err
@@ -453,7 +417,7 @@ func NewNativePluginSource(opts NativePluginSourceOptions) (*NativePluginSource,
 // @evidence contracts/performance.md#reuse-equivalent-work Resident requests share sidecar state and carry queued invalidations; actual freshness still depends on caller notifications and producer behavior. Last-good project records have per-producer generation guards, not a common filesystem capture, and document replies are not cached solely by URI.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Per-command output caps do not bound aggregate document/project values or concurrent callers. Last-good project records and their nested payloads have no aggregate age/byte budget and survive Close while the source is reachable; shallow diagnostic copies can share nested data with returned values. Native commands have source cancellation and post-exit/cancellation WaitDelay but no open-session computation deadline; Close does not certify all task or descendant termination.
 func (s *NativePluginSource) Diagnostics(doc LSPDocumentVersion) LSPDiagnosticsResult {
-  if s == nil || doc.URI == "" {
+  if doc.URI == "" {
     return LSPDiagnosticsResult{}
   }
   generation := s.projectDiagnosticsSequence.Add(1)
@@ -519,7 +483,7 @@ func (s *NativePluginSource) CodeActions(uri string, rng LSPRange, ctx LSPCodeAc
 // codeActionsFor is CodeActions for an editor request, which ends without an
 // answer once the editor cancelled it.
 func (s *NativePluginSource) codeActionsFor(request context.Context, uri string, rng LSPRange, ctx LSPCodeActionContext) []LSPCodeAction {
-  if s == nil || uri == "" {
+  if uri == "" {
     return nil
   }
   rangeJSON, _ := json.Marshal(rng)
@@ -588,9 +552,6 @@ func (s *NativePluginSource) ExecuteCommand(command string, args []json.RawMessa
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The provider supplies current state and nothing is reused here.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The source keeps one callback until it is replaced or the source is released.
 func (s *NativePluginSource) SetDocumentOverlayProvider(provider func() []DocumentOverlay) {
-  if s == nil {
-    return
-  }
   s.residentMu.Lock()
   defer s.residentMu.Unlock()
   s.overlayProvider = provider
@@ -606,10 +567,7 @@ func (s *NativePluginSource) runExecuteCommand(
   stdin io.Reader,
   cmdArgs []string,
 ) ([]byte, error) {
-  raw, err := json.Marshal(args)
-  if err != nil {
-    return nil, err
-  }
+  raw, _ := json.Marshal(args)
   req := serveClientRequest{
     Verb:          "lsp-execute-command",
     Command:       command,
@@ -665,9 +623,6 @@ func (s *NativePluginSource) ExecuteCommandWithContent(command string, args []js
 // executeCommandFor is ExecuteCommandWithContent for an editor request, which
 // ends with the request's error once the editor cancelled it.
 func (s *NativePluginSource) executeCommandFor(request context.Context, command string, args []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error) {
-  if s == nil {
-    return nil, ErrCommandNotHandled
-  }
   plugin, ok := s.owners[command]
   if !ok {
     return nil, ErrCommandNotHandled
@@ -719,7 +674,7 @@ func decodeNativeLSPWorkspaceEdit(plugin NativeLSPPluginEntry, body []byte) (*LS
 // @evidence contracts/performance.md#reuse-equivalent-work Immutable session descriptors authorize sharing the construction-time command list among all callers.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned copy transfers to the caller; source lifetime owns the original list.
 func (s *NativePluginSource) CommandIDs() []string {
-  if s == nil || len(s.commandIDs) == 0 {
+  if len(s.commandIDs) == 0 {
     return nil
   }
   out := make([]string, len(s.commandIDs))
@@ -752,9 +707,6 @@ func (s *NativePluginSource) CommandIDs() []string {
 // @evidence contracts/performance.md#reuse-equivalent-work Callers share a flattened view of per-producer last-good records. Successful stores publish individually, so a response can mix refresh generations; retained data does not certify current inputs after failures or missing notifications.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned slices transfer to the caller and share immutable string bytes with stored records. Corpus publication owns retained data; Close revokes scheduling but does not clear these fields while the source remains reachable.
 func (s *NativePluginSource) CompletionHints() []LSPCompletionHint {
-  if s == nil {
-    return nil
-  }
   s.hintsMu.RLock()
   defer s.hintsMu.RUnlock()
   if len(s.completionHints) == 0 {
@@ -766,6 +718,15 @@ func (s *NativePluginSource) CompletionHints() []LSPCompletionHint {
     out[index].Items = append([]LSPCompletionItem(nil), out[index].Items...)
   }
   return out
+}
+
+// publishedCompletionHints borrows the published corpus for a reader that does
+// not change it. storeCompletionHints replaces the corpus and never edits a
+// published one, so the reader needs no lock afterwards (#3614).
+func (s *NativePluginSource) publishedCompletionHints() []LSPCompletionHint {
+  s.hintsMu.RLock()
+  defer s.hintsMu.RUnlock()
+  return s.completionHints
 }
 
 // RefreshCompletionHints schedules one asynchronous corpus rediscovery.
@@ -792,7 +753,7 @@ func (s *NativePluginSource) CompletionHints() []LSPCompletionHint {
 // @evidence contracts/performance.md#reuse-equivalent-work Concurrent notifications share one active cycle and at most one rerun, while successful stores expose the latest producer generation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One worker and one pending rerun bound simultaneous scheduler state, not total cycles or producer runtime. Close rejects schedules and requests native cancellation without joining the running task or observer. Replies have per-producer caps, but retained last-good corpora/string bytes have no aggregate age/byte budget and are not cleared by Close; callback completion also has no deadline here.
 func (s *NativePluginSource) RefreshCompletionHints() {
-  if s == nil || len(s.plugins) == 0 {
+  if len(s.plugins) == 0 {
     return
   }
   s.hintsRefresh.schedule(s.discoverCompletionHints)
@@ -811,9 +772,6 @@ func (s *NativePluginSource) RefreshCompletionHints() {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Refresh scheduling owns coalesced work rather than this callback setter.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One function reference is retained, replaced or cleared under hintsMu, but its captured reachable data has no byte budget imposed here. Previously copied callbacks can still begin or finish after replacement; the setter does not join their execution or cancel their effects.
 func (s *NativePluginSource) SetCompletionHintsObserver(fn func()) {
-  if s == nil {
-    return
-  }
   s.hintsMu.Lock()
   defer s.hintsMu.Unlock()
   s.hintsObserver = fn
@@ -1062,7 +1020,7 @@ func usableNativeCompletionItems(items []LSPCompletionItem) []LSPCompletionItem 
 // @evidence contracts/performance.md#reuse-equivalent-work Immutable session descriptors permit reuse of construction-time capabilities.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned copy transfers ownership; the source owns its original list.
 func (s *NativePluginSource) CodeActionKinds() []string {
-  if s == nil || len(s.codeActionKinds) == 0 {
+  if len(s.codeActionKinds) == 0 {
     return nil
   }
   out := make([]string, len(s.codeActionKinds))
@@ -1118,22 +1076,20 @@ func (s *NativePluginSource) runWithStdin(plugin NativeLSPPluginEntry, command s
     return nil, fmt.Errorf("ttscserver: %s has no binary", pluginLabel(plugin))
   }
   // Rules have no computation deadline, but session teardown cancels their
-  // processes. WaitDelay bounds pipe draining after exit or cancellation when
-  // a descendant inherited the child's output handles.
+  // processes.
   ctx := s.commandContext()
   if err := ctx.Err(); err != nil {
     return nil, err
   }
   allArgs := nativePluginCommandArgs(plugin, command, s.cwd, s.tsconfig, s.pluginsJSON, s.projectContextJSON, args)
   cmd := exec.CommandContext(ctx, plugin.Binary, allArgs...)
-  cmd.WaitDelay = time.Second
   cmd.Dir = s.cwd
   cmd.Env = os.Environ()
   if stdin != nil {
     cmd.Stdin = stdin
   }
-  stdout := limitedBuffer{limit: nativePluginCommandStdoutLimit}
-  stderr := limitedBuffer{limit: nativePluginCommandStderrLimit}
+  stdout := childprocess.Buffer{Limit: nativePluginCommandStdoutLimit}
+  stderr := childprocess.Buffer{Limit: nativePluginCommandStderrLimit}
   cmd.Stdout = &stdout
   cmd.Stderr = &stderr
   err := s.operations().run(cmd)
@@ -1146,7 +1102,7 @@ func hasDirectCodeActionEdit(edit json.RawMessage) bool {
 }
 
 func (s *NativePluginSource) log(format string, args ...any) {
-  if s == nil || s.err == nil {
+  if s.err == nil {
     return
   }
   s.logMu.Lock()

@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ResidentCheckProcess } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcess";
+import { ResidentCheckProcessHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessHost";
+import type { ResidentCheckRequest } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckRequest";
 import { ResidentTransformServeHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHost";
 import { parseNativeCompileOutput } from "../../../../../packages/ttsc/src/compiler/internal/compileProjectInMemory";
 import { parseNativeTransformOutput } from "../../../../../packages/ttsc/src/compiler/internal/parseNativeTransformOutput";
 import { runNativeCheckWithObservations } from "../../../../../packages/ttsc/src/compiler/internal/runNativeCheckWithObservations";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
+import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
 import { authorTransformServe } from "../../internal/authorTransformServe";
 
 /**
@@ -16,8 +21,10 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  * Both sides ignore a member they do not know. A name that differs would pass
  * the units of each side and lose a dependency, a proof or a reuse grant. The
  * Go units `TestTransformMessagesMatchTheLaunchersMessages`,
- * `TestCheckObservationRecordMatchesTheLaunchersMessage` and
- * `TestAPIResultsMatchTheLaunchersMessages` hold the hosts to the same recorded
+ * `TestCheckObservationRecordMatchesTheLaunchersMessage`,
+ * `TestAPIResultsMatchTheLaunchersMessages`,
+ * `TestCheckServeMessagesMatchTheLaunchersMessages` and
+ * `TestMessagesMatchTheLaunchersMessages` hold the hosts to the same recorded
  * messages.
  *
  * 1. Decode the recorded transform, check and compile results and require every
@@ -26,11 +33,15 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  *    its other observations alongside the failure.
  * 2. Ask a resident host with every reuse grant, require the recorded request, and
  *    read the recorded reply.
+ * 3. Send a resident check every member of a cycle, with a reply that names the
+ *    files. Send it again with a reply that refers to them, and require the
+ *    request to say that they are held. Release the project, and require the
+ *    whole recorded request and a result without files.
  *
- * @evidence contracts/testing.md#behavioral-verification The production decoders and the production resident client handle the recorded messages, and complete values are compared.
+ * @evidence contracts/testing.md#behavioral-verification The production decoders and the production resident clients handle the recorded messages, and complete values are compared.
  * @evidence contracts/testing.md#independent-expectations The messages are recorded literals to which the Go units hold the types that write and read them.
- * @evidence contracts/testing.md#distinguishing-cases Every member of each message is set. An empty path beside valid entries invalidates the whole compiler proof even when the associated predicate is well formed.
- * @evidence contracts/testing.md#execution-ownership A unit over one recorded file. The check record passes through the private file the launcher names, and the resident host lives in this process.
+ * @evidence contracts/testing.md#distinguishing-cases Every member of each message is set. An empty path beside valid entries invalidates the whole compiler proof even when the associated predicate is well formed. The named, the held and the released file list differ in one member each.
+ * @evidence contracts/testing.md#execution-ownership A unit over one recorded file. The check record passes through the private file the launcher names, and the resident hosts and the owner thread live in this process.
  */
 export async function test_host_messages_survive_the_launcher(): Promise<void> {
   const messages = native(
@@ -155,6 +166,54 @@ export async function test_host_messages_survive_the_launcher(): Promise<void> {
     stderr: "",
     stdout: "",
   });
+
+  // 3. The resident check's request and reply. A list and the mark that stands
+  // for it exclude each other, so each comes in a reply of its own.
+  const { programFilesHeld, release, ...cycle } = messages.checkServeRequest!;
+  const { programFilesUnchanged, ...listed } = messages.checkServeReply!;
+  const { programFiles, ...checked } = listed;
+  const {
+    checkedFiles: _checkedFiles,
+    incrementalDiagnostics: _incrementalDiagnostics,
+    parsedFiles: _parsedFiles,
+    ...telemetry
+  } = checked.telemetry as Record<string, unknown>;
+  const expected = { ...checked, diagnostics: [], telemetry };
+  let sent: object = listed;
+  const checker = AuthoredHostProcess.starter({
+    line: (_line, host) => void host.stdout.write(`${JSON.stringify(sent)}\n`),
+  });
+  const options = { args: ["check-serve"], binary: "/host", cwd: "/", env: {} };
+  const owner = new ResidentCheckProcessHost(options, checker.start);
+  const thread = new AuthoredOwnerThread();
+  const checks = new ResidentCheckProcess(options, thread.worker);
+  const ask = async (payload: object) => {
+    const answered = checks.request(payload as ResidentCheckRequest);
+    const command = thread.commands.at(-1)!;
+    assert.ok(command.kind === "request");
+    const { id, line, project, release: ends } = command;
+    const result = await owner.request(line, project, ends);
+    thread.emit("message", { kind: "result", id, result });
+    return { request: JSON.parse(line) as unknown, result: await answered };
+  };
+  try {
+    assert.deepEqual(await ask(cycle), {
+      request: cycle,
+      result: { ...expected, programFiles },
+    });
+    sent = { ...checked, programFilesUnchanged };
+    assert.deepEqual(await ask(cycle), {
+      request: { ...cycle, programFilesHeld },
+      result: { ...expected, programFiles },
+    });
+    assert.deepEqual(await ask({ ...cycle, release }), {
+      request: messages.checkServeRequest,
+      result: expected,
+    });
+  } finally {
+    checks.dispose();
+    await owner.close();
+  }
 }
 
 /** Spell the recorded absolute paths as this system does. */

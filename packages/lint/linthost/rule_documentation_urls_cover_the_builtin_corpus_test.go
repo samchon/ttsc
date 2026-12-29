@@ -19,16 +19,24 @@ import (
 //  1. Walk every registered rule that the ledger marks built-in.
 //  2. Assert format rules map to nothing and all others map to their family's
 //     documentation base.
-//  3. Assert website links anchor on the rule name lowercased with `/` removed.
+//  3. Assert the three rules whose page lies elsewhere link to that page.
+//  4. Assert website links anchor on the rule name lowercased with `/` removed.
 //
 // @evidence contracts/testing.md#behavioral-verification ruleDocumentationURL derives the exact authored core, Unicorn, TypeScript and website-family URL forms for every active built-in registration, while format rules deliberately return no URL; both mapped and unmapped populations must be nonempty.
 // @evidence contracts/testing.md#independent-expectations The supported diagnostic documentation-link contract supplies literal base URLs, upstream suffix rules and website anchor grammar. Expectations do not read the product URL constants; anchor normalization mirrors the specified grammar and does not independently prove remote page existence.
-// @evidence contracts/testing.md#distinguishing-cases Owns live built-in family routing, deliberate format absence, authored lowercase/slash-free anchor expectations for that population, and nondegenerate mapped/unmapped counts. It does not add an uppercase control or contributor/retired-name provenance case.
+// @evidence contracts/testing.md#distinguishing-cases Owns live built-in family routing, the three rules whose page their name does not lead to, deliberate format absence, authored lowercase/slash-free anchor expectations for that population, and nondegenerate mapped/unmapped counts. It does not add an uppercase control or contributor/retired-name provenance case.
 // @evidence contracts/testing.md#execution-ownership TestRuleDocumentationURLsCoverTheBuiltinCorpus calls the actual URL resolver over runtime registrations in one Go unit process. It compares resolver return strings directly, without rendering diagnostic metadata or checking documentation, manifest or file existence, and starts no product host.
 func TestRuleDocumentationURLsCoverTheBuiltinCorpus(t *testing.T) {
   upstreamBases := map[string]string{
-    "unicorn":    "https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/",
+    "unicorn":    "https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/",
     "typescript": "https://typescript-eslint.io/rules/",
+  }
+
+  // The pages that the plain name would miss.
+  elsewhere := map[string]string{
+    "no-empty-named-blocks":        "https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-empty-named-blocks.md",
+    "prefer-for-of":                "https://typescript-eslint.io/rules/prefer-for-of",
+    "typescript/no-array-for-each": "https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-array-for-each.md",
   }
 
   mapped, unmapped := 0, 0
@@ -41,22 +49,31 @@ func TestRuleDocumentationURLsCoverTheBuiltinCorpus(t *testing.T) {
 
     if family == "format" {
       if got != "" {
-        t.Fatalf("format rule %q linked to %q, but no per-rule format page exists", name, got)
+        t.Errorf("format rule %q linked to %q, but no per-rule format page exists", name, got)
       }
       unmapped++
       continue
     }
     if got == "" {
-      t.Fatalf("built-in rule %q derived no documentation URL; add its family to "+
+      t.Errorf("built-in rule %q derived no documentation URL; add its family to "+
         "websiteDocumentedRuleFamilies once website/src/content/docs/lint/rules/%s.mdx "+
         "documents it, or exclude the family deliberately", name, family)
+      delete(elsewhere, name)
+      continue
     }
     mapped++
+    if want, ok := elsewhere[name]; ok {
+      if got != want {
+        t.Errorf("rule %q = %q, want %q", name, got, want)
+      }
+      delete(elsewhere, name)
+      continue
+    }
 
     switch {
     case !prefixed:
       if want := "https://eslint.org/docs/latest/rules/" + name; got != want {
-        t.Fatalf("core rule %q = %q, want %q", name, got, want)
+        t.Errorf("core rule %q = %q, want %q", name, got, want)
       }
     case upstreamBases[family] != "":
       want := upstreamBases[family] + bare
@@ -64,22 +81,21 @@ func TestRuleDocumentationURLsCoverTheBuiltinCorpus(t *testing.T) {
         want += ".md"
       }
       if got != want {
-        t.Fatalf("%s rule %q = %q, want %q", family, name, got, want)
+        t.Errorf("%s rule %q = %q, want %q", family, name, got, want)
       }
     default:
+      // The anchor is a github-slugger id: lowercase, no separator.
       want := "https://ttsc.dev/docs/lint/rules/" + family + "#" +
         strings.ToLower(strings.ReplaceAll(name, "/", ""))
       if got != want {
-        t.Fatalf("website rule %q = %q, want %q", name, got, want)
-      }
-      // The anchor is a github-slugger id: lowercase, no separator.
-      _, anchor, _ := strings.Cut(got, "#")
-      if anchor != strings.ToLower(anchor) || strings.Contains(anchor, "/") {
-        t.Fatalf("website rule %q produced an unslugged anchor %q", name, anchor)
+        t.Errorf("website rule %q = %q, want %q", name, got, want)
       }
     }
   }
 
+  if len(elsewhere) != 0 {
+    t.Errorf("rules without a registration: %v", elsewhere)
+  }
   if mapped == 0 || unmapped == 0 {
     t.Fatalf("corpus sweep degenerate: mapped=%d unmapped=%d", mapped, unmapped)
   }

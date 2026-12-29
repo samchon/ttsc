@@ -1,7 +1,6 @@
 package main
 
 import (
-  "bytes"
   "context"
   "crypto/sha256"
   "encoding/hex"
@@ -16,6 +15,7 @@ import (
   "strings"
   "time"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
@@ -58,7 +58,7 @@ func readGoTupleFrom(goBinary string, probe func(goBinary string, arguments ...s
   if !supportedGoVersion.MatchString(values["GOVERSION"]) {
     return tuple, errors.New("publisher cache protocol requires a stock Go 1.26 or 1.27 patch release")
   }
-  if values["GOVERSION"] == "" || values["GOOS"] == "" || values["GOARCH"] == "" {
+  if values["GOOS"] == "" || values["GOARCH"] == "" {
     return tuple, errors.New("Go did not report a complete artifact tuple")
   }
   toolHash := sha256.New()
@@ -90,31 +90,23 @@ func readGoTupleFrom(goBinary string, probe func(goBinary string, arguments ...s
 // error handling, so publisher packs stay valid within each release line.
 var supportedGoVersion = regexp.MustCompile(`^go1\.2[67]\.(0|[1-9][0-9]*)$`)
 
+// errProbeTooLarge refuses an answer that no stock Go command gives.
+var errProbeTooLarge = errors.New("stock Go identity output is too large")
+
 func runGoProbe(goBinary string, arguments ...string) ([]byte, error) {
   ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
   defer cancel()
-  command := exec.CommandContext(ctx, goBinary, arguments...)
-  output := boundedBuffer{limit: 64 << 10}
+  return goProbe(exec.CommandContext(ctx, goBinary, arguments...))
+}
+
+// goProbe runs a prepared Go command and returns what it printed.
+func goProbe(command *exec.Cmd) ([]byte, error) {
+  output := childprocess.Buffer{Limit: 64 << 10, Refusal: errProbeTooLarge}
   command.Stdout = &output
-  diagnostic := boundedBuffer{limit: 16 << 10}
+  diagnostic := childprocess.Buffer{Limit: 16 << 10, Refusal: errProbeTooLarge}
   command.Stderr = &diagnostic
-  if err := command.Run(); err != nil {
-    return nil, fmt.Errorf("stock Go probe %s failed: %w (%s)", strings.Join(arguments, " "), err, strings.TrimSpace(diagnostic.buffer.String()))
+  if err := childprocess.Run(command); err != nil {
+    return nil, fmt.Errorf("stock Go probe %s failed: %w (%s)", strings.Join(command.Args[1:], " "), err, strings.TrimSpace(diagnostic.String()))
   }
-  return output.buffer.Bytes(), nil
-}
-
-// boundedBuffer refuses what a probe writes past its limit. The buffer is not
-// embedded: its ReadFrom would be promoted, and the copy of a process's stream
-// prefers that to Write, which holds the limit.
-type boundedBuffer struct {
-  buffer bytes.Buffer
-  limit  int
-}
-
-func (bounded *boundedBuffer) Write(value []byte) (int, error) {
-  if len(value) > bounded.limit-bounded.buffer.Len() {
-    return 0, errors.New("stock Go identity output is too large")
-  }
-  return bounded.buffer.Write(value)
+  return output.Bytes(), nil
 }

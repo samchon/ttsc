@@ -4,9 +4,18 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsRecognizesOnlyCanonicalStaticRequireCalls verifies that actual fix execution checks named require near-misses and the empty-specifier clean counterpart.
+// TestUnicornPreventAbbreviationsRecognizesOnlyCanonicalStaticRequireCalls
+// verifies that a call which only resembles `require("…")` is an ordinary
+// value.
 //
-// The supported import recognizer independently requires a direct single static-string argument, leaving other initializers as ordinary variable bindings.
+// Only a direct call with one string literal names a module. The import
+// options must not switch off the check of any other binding.
+//
+//  1. Turn `checkDefaultAndNamespaceImports` off.
+//  2. Fix bindings of a call with a second argument, an optional call and a
+//     template argument, and require the rename.
+//  3. Lint a binding of `require("")`, which is still an import, and require
+//     silence.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution checks named require near-misses and the empty-specifier clean counterpart.
 // @evidence contracts/testing.md#independent-expectations The supported import recognizer independently requires a direct single static-string argument, leaving other initializers as ordinary variable bindings.

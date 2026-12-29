@@ -29,7 +29,7 @@ func tracedValue(ctx *Context, node *shimast.Node) *shimast.Node {
       return binding.declaration
     case shimast.KindVariableDeclaration:
       initializer := binding.declaration.Initializer()
-      if initializer == nil || binding.declaration.Name() != binding.name || securityFactsOf(ctx).writes(ctx, binding) {
+      if initializer == nil || binding.declaration.Name() != binding.name || bindingFactsOf(ctx).writes(ctx, binding) {
         return node
       }
       node = initializer
@@ -37,6 +37,20 @@ func tracedValue(ctx *Context, node *shimast.Node) *shimast.Node {
       return node
     }
   }
+}
+
+// constantInitializer returns what the `const` that the identifier reads was set
+// to, or nil.
+func constantInitializer(ctx *Context, identifier *shimast.Node) *shimast.Node {
+  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
+  if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
+    return nil
+  }
+  declaration := binding.declaration.AsVariableDeclaration()
+  if declaration.Name() != binding.name || !shimast.IsConst(binding.declaration.Parent) {
+    return nil
+  }
+  return declaration.Initializer
 }
 
 // constantValue returns the primitive that an expression spells, with its kind:

@@ -13,6 +13,8 @@ import (
   "runtime"
   "strings"
   "unicode/utf8"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // NativePluginSelectionInputs carries the launcher-declared selection baseline
@@ -136,8 +138,8 @@ func newPluginSelectionInputs(
           directory,
         )
       }
-      resolved := realProjectInputPath(directory)
-      key := projectInputPathKey(resolved)
+      resolved := pathidentity.Real(directory)
+      key := pathidentity.Key(resolved)
       entry := out.directories[key]
       if entry == nil {
         entry = &pluginSelectionDirectory{
@@ -278,7 +280,7 @@ func (inputs pluginSelectionInputs) matchesChange(probes *projectInputProbes, lo
   if len(inputs.directories) == 0 {
     return false
   }
-  native := projectInputFilesystemPath(location)
+  native := pathidentity.Plain(location)
   changed := probes.pathKey(probes.realPath(native))
   parent := probes.pathKey(probes.realPath(filepath.Dir(native)))
   within := strings.TrimRight(changed, "/") + "/"
@@ -383,8 +385,8 @@ func (inputs *pluginSelectionInputs) holdDiscoveryManifests(
         manifest,
       )
     }
-    directory := inputs.directories[projectInputPathKey(
-      realProjectInputPath(filepath.Dir(manifest)),
+    directory := inputs.directories[pathidentity.Key(
+      pathidentity.Real(filepath.Dir(manifest)),
     )]
     name := filepath.Base(manifest)
     if directory == nil {
@@ -419,7 +421,7 @@ func (inputs pluginSelectionInputs) discoveryManifestProjection(
   location string,
   digest string,
 ) (string, bool) {
-  native := projectInputFilesystemPath(location)
+  native := pathidentity.Plain(location)
   info, err := os.Lstat(native)
   if err != nil || !info.Mode().IsRegular() ||
     projectInputEntryIsLink(native, info.Mode()) {
@@ -475,10 +477,8 @@ func projectDiscoveryManifest(
     if err != nil {
       return "", false
     }
-    name, ok := token.(string)
-    if !ok {
-      return "", false
-    }
+    // The decoder takes nothing but a string for a name.
+    name, _ := token.(string)
     var value json.RawMessage
     if err := decoder.Decode(&value); err != nil {
       return "", false
@@ -499,8 +499,8 @@ func projectDiscoveryManifest(
 
 // knownSource reports whether location is one of the source directories.
 func (inputs pluginSelectionInputs) knownSource(location string) bool {
-  directory, ok := inputs.directories[projectInputPathKey(
-    realProjectInputPath(location),
+  directory, ok := inputs.directories[pathidentity.Key(
+    pathidentity.Real(location),
   )]
   return ok && directory.listing
 }
@@ -529,7 +529,7 @@ func (inputs pluginSelectionInputs) pruned(name string) bool {
 }
 
 // has reports whether a file is recorded under the name a listing spells, by
-// the case semantics of the directory itself (projectInputPathKey): a Windows
+// the case semantics of the directory itself (pathidentity.Key): a Windows
 // directory opted into case sensitivity, or a case-sensitive macOS volume,
 // holds Foo.go and foo.go as two files, and folding by platform alone would take
 // a new foo.go for the recorded Foo.go.
@@ -537,9 +537,9 @@ func (directory *pluginSelectionDirectory) has(name string) bool {
   if _, ok := directory.files[name]; ok {
     return true
   }
-  key := projectInputPathKey(filepath.Join(directory.path, name))
+  key := pathidentity.Key(filepath.Join(directory.path, name))
   for candidate := range directory.files {
-    if projectInputPathKey(filepath.Join(directory.path, candidate)) == key {
+    if pathidentity.Key(filepath.Join(directory.path, candidate)) == key {
       return true
     }
   }

@@ -15,6 +15,8 @@ import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/s
  * 2. Require the authored transform order and each original object identity.
  * 3. Require an empty result for no descriptors or only excluded descriptors.
  * 4. Count serialization and compare argument and registration membership.
+ * 5. List the plugins of a host whose environment asks for the check, and of one
+ *    that lacks its mode or its arguments.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual linkedTransformPlugins collector and its ownership predicate, asserting selected descriptors, reference identity and unchanged input order rather than predicting the manifest through another filter.
  * @evidence contracts/testing.md#independent-expectations Two authored transform/linked descriptors are the literal accepted population. A check/linked descriptor lacks transform stage, and transform/executable lacks linked ownership; expected arrays list these contract distinctions independently of the implementation.
@@ -94,4 +96,21 @@ export function test_linked_transform_plugins_preserves_selected_order_and_ident
   });
   assert.deepEqual(names(manifest.argv), ["first", "second"]);
   assert.deepEqual(manifest.linked, [first, second, check]);
+
+  // 5.
+  for (const [mode, args, expected] of [
+    ["1", "[]", [first, second, check]],
+    ["transform", "[]", [first, second, check]],
+    ["0", "[]", [first, second]],
+    ["1", undefined, [first, second]],
+  ] as const) {
+    const told: Record<string, string | undefined> = {
+      TTSC_LINKED_CHECK_DIAGNOSTICS: mode,
+      TTSC_LINKED_LINT_ARGS: args,
+    };
+    assert.deepEqual(
+      linkedNativeCheck.plugins(input, (name) => told[name]),
+      expected,
+    );
+  }
 }

@@ -186,7 +186,7 @@ func readsBeforeAssignment(ctx *Context, expr *shimast.Node) bool {
   }
   declaration := node.AsVariableDeclaration()
   return declaration.Initializer == nil && declaration.ExclamationToken == nil &&
-    nearestFunctionLike(node) == nearestFunctionLike(expr)
+    nearestFunction(node) == nearestFunction(expr)
 }
 
 // isConstTypeReference reports whether the type node is the bare

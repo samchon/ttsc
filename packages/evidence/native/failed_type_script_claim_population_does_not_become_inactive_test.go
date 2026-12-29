@@ -29,19 +29,14 @@ func TestFailedTypeScriptClaimPopulationDoesNotBecomeInactive(t *testing.T) {
     "reference":{"type":"markdown","files":["docs/spec.md"],"symbol":"h2"}
   }]}`)
   address := config.Claims[0].Base.addressOf("src/claim.ts")
-  active := activeGraphConfig(
-    config,
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{
-      address.Key: {
-        Address:    address.Key,
-        Path:       address.Display,
-        Type:       artifactTypeScript,
-        LoadFailed: true,
-      },
+  active := activeGraphConfig(config, graphInventories{TypeScript: map[string]*artifactInventory{
+    address.Key: {
+      Address:    address.Key,
+      Path:       address.Display,
+      Type:       artifactTypeScript,
+      LoadFailed: true,
     },
-  )
+  }})
   if len(active.Claims) != 1 {
     t.Fatal("a failed TypeScript population must remain active until its contents are knowable")
   }

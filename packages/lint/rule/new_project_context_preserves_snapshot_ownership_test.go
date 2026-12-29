@@ -41,14 +41,16 @@ func TestNewProjectContextPreservesSnapshotOwnership(t *testing.T) {
   }
   for _, context := range []*rule.ProjectContext{first, second} {
     if len(context.Sources) != 2 || context.Sources[0] != sourceA || context.Sources[1] != sourceB || string(context.Options) != `{"mode":"strict"}` {
-      t.Fatalf("input mutation changed snapshot: %#v", context)
+      t.Errorf("input mutation changed snapshot: %#v", context)
     }
   }
-  first.Sources[1] = nil
-  first.Options[0] = 'Y'
-  first.Identity.PhysicalProjectRoot = "/mutated"
-  if len(second.Sources) != 2 || second.Sources[0] != sourceA || second.Sources[1] != sourceB || second.Identity != identity || string(second.Options) != `{"mode":"strict"}` || sources[0] != nil || sources[1] != sourceB || options[0] != 'X' {
-    t.Fatalf("result storage aliases sibling or input: second=%#v sources=%v options=%q", second, sources, options)
+  if len(first.Sources) == 2 && len(first.Options) != 0 {
+    first.Sources[1] = nil
+    first.Options[0] = 'Y'
+    first.Identity.PhysicalProjectRoot = "/mutated"
+    if len(second.Sources) != 2 || second.Sources[0] != sourceA || second.Sources[1] != sourceB || second.Identity != identity || string(second.Options) != `{"mode":"strict"}` || sources[0] != nil || sources[1] != sourceB || options[0] != 'X' {
+      t.Errorf("result storage aliases sibling or input: second=%#v sources=%v options=%q", second, sources, options)
+    }
   }
   for _, empty := range []struct {
     sources []*shimast.SourceFile
@@ -56,7 +58,7 @@ func TestNewProjectContextPreservesSnapshotOwnership(t *testing.T) {
   }{{nil, nil}, {[]*shimast.SourceFile{}, json.RawMessage{}}} {
     context := rule.NewProjectContext(rule.ProjectIdentity{}, empty.sources, nil, rule.SeverityOff, empty.options, nil)
     if context == nil || context.Identity != (rule.ProjectIdentity{}) || context.Checker != nil || context.Severity != rule.SeverityOff || len(context.Sources) != 0 || len(context.Options) != 0 {
-      t.Fatalf("empty context manufactured inputs: %#v", context)
+      t.Errorf("empty context manufactured inputs: %#v", context)
     }
   }
 }

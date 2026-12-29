@@ -36,7 +36,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The committed shards' node, edge and diagnostic rows must equal a full projection of the same session, and after each structural change the full projection of a session that never saw the earlier states. A complete shard projection over the store must also find nothing to send and build equal indexes.
 // @evidence contracts/testing.md#independent-expectations The oracle is differential. The projection of the same session shares its compiler; the later session shares only the disk, so it exposes a stale Program too. Neither can detect a defect of the shared checker or extraction. The linked declaration's node count is a literal: one, and none while its folder is gone. TS2318 follows from the selected lib, TS2322 from the authored assignment, and tsc reports neither beside a syntax error.
-// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, edits that reach files without an import, private declarations that move while the declaration output stays equal, a syntax error and its repair, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
+// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, edits that reach files without an import, private declarations that move while the declaration output stays equal, a syntax error and its repair, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session. A variable declared twice holds two object literals, and every edge of the second needs a node in its shard.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsMatchFullDumpOracle is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   root := t.TempDir()
@@ -73,6 +73,10 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   writeGraphFile(t, filepath.Join(root, "src", "modelReader.ts"), "import { Model } from './model';\nexport function read(model: Model): number { return model.extra.mark; }\n")
   writeGraphFile(t, global, script("GlobalOne", "return new GlobalOne();"))
   writeGraphFile(t, filepath.Join(root, "src", "globalReader.ts"), "export const globalMark = pickGlobal().mark;\n")
+
+  // The second declaration names no member of the variable, and its members
+  // still have facts (samchon/ttsc#4011).
+  writeGraphFile(t, filepath.Join(root, "src", "repeated.ts"), "import { useLinked } from './linked';\nvar api = { open: () => useLinked() };\nvar api = { close: () => useLinked() };\nexport { api };\n")
 
   // The public shape of this file prints the members of what each export
   // returns, and never says which private declaration they belong to. Only the
@@ -313,7 +317,7 @@ func assertServeShardFactsMatchDump(t *testing.T, session *graphSession, complet
       owned[file] = slices.Sorted(slices.Values(ids))
     }
     return map[string]any{
-      "manifest": store.manifest(nil), "shard set": store.combined, "reported shards": store.reported, "source keys": store.sourceKeys, "source files": store.sourceFiles,
+      "manifest": store.manifest(nil), "shard set": store.combined, "reported shards": store.reported, "source keys": store.sourceKeys, "source files": store.sourceFiles, "spellings": store.spellings,
       "node owners": store.nodeOwners, "references": store.references, "external nodes": store.externalNodes,
       "nodes": slices.Sorted(maps.Keys(store.nodes)), "file nodes": owned, "external wire ids": store.externalWireIDs,
       "implementation sources": store.implementationSources, "reverse dependencies": store.reverseDependencies,

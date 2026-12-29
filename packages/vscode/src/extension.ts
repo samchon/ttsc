@@ -68,8 +68,7 @@ class TtscLanguageClient extends LanguageClient implements EditorClient {
   }
 
   public retire(): void {
-    const controller = expectedRestartHandlers.get(this);
-    if (controller) controller.phase = "retired";
+    expectedRestartHandlers.get(this)!.phase = "retired";
   }
 
   public get starting(): Promise<void> | undefined {

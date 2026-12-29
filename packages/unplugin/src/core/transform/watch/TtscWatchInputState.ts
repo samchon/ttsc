@@ -27,6 +27,13 @@ export type TtscWatchInputState =
 
       /** Raw byte state, including the file tag for the directory digest. */
       hash: string;
+
+      /**
+       * The discovery projection of a package manifest that plugin discovery
+       * alone read (`discoveryManifestProjections`). Such a manifest holds
+       * while this does, whatever its bytes are.
+       */
+      manifest?: string;
     }
   | {
       /** A realized compiler-graph input, including its physical target. */

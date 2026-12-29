@@ -22,7 +22,11 @@ export namespace WatchBrokerTransport {
    * only means queued, with actual acknowledgment or failure still
    * outstanding.
    *
-   * @evidence contracts/common.md#principled-implementation Native and IPC transports preserve separate queue acceptance and observed backend replies.
+   * `send` of a child answers false for a full backlog too, which it still
+   * delivers. Only a closed channel refuses a message, and the child then
+   * reports an error of its own.
+   *
+   * @evidence contracts/common.md#principled-implementation Native and IPC transports preserve separate queue acceptance and observed backend replies. A backlog is no refusal on either.
    * @evidence contracts/common.md#clear-and-simple-design One selection delegates framing to the startup-owned transport.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No queue result is upgraded into readiness or a native drain.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the limited meaning of the returned boolean.
@@ -32,9 +36,10 @@ export namespace WatchBrokerTransport {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The selected sender and request owner retain queued bytes and outstanding acknowledgment state.
    */
   export function send(broker: WatchBroker, message: unknown): boolean {
-    return broker.transport === undefined
-      ? broker.child.send?.(message as object) === true
-      : broker.transport.send(message);
+    if (broker.transport !== undefined) return broker.transport.send(message);
+    const connected = broker.child.connected;
+    broker.child.send?.(message as object);
+    return connected;
   }
 
   /**

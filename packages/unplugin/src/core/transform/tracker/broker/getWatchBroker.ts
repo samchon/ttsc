@@ -1,13 +1,17 @@
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import readline from "node:readline";
 import { resolveBinary } from "ttsc/binary";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 
-import { traceProcessSpawn } from "../../../tracing/traceProcessSpawn";
+import { stopWatchHelper } from "../stopWatchHelper";
 import { WATCH_BROKER } from "./WATCH_BROKER";
 import type { WatchBroker } from "./WatchBroker";
 import { fseventsBindingPath } from "./fseventsBindingPath";
 import { routeWatchBrokerMessage } from "./routeWatchBrokerMessage";
 import { warnMissingFseventsBinding } from "./warnMissingFseventsBinding";
 import { watchBrokerSource } from "./watchBrokerSource";
+
+const tracedSpawn = SharedE2ETrace.observeSpawns().spawn;
 
 /**
  * Return this loaded adapter's watch broker, starting it on first use.
@@ -83,13 +87,19 @@ export function getWatchBroker(
     fseventsBinding: () => string | null;
     platform: NodeJS.Platform;
     resolveBinary: () => string | null;
-    spawn: typeof traceProcessSpawn;
+    spawn: (
+      command: string,
+      args: string[],
+      options: SpawnOptions,
+    ) => ChildProcess;
+    warnMissingBinding: () => void;
   } = {
     execPath: process.execPath,
     fseventsBinding: fseventsBindingPath,
     platform: process.platform,
     resolveBinary,
-    spawn: traceProcessSpawn,
+    spawn: tracedSpawn,
+    warnMissingBinding: warnMissingFseventsBinding,
   },
 ): WatchBroker {
   if (WATCH_BROKER.current !== undefined) {
@@ -97,7 +107,7 @@ export function getWatchBroker(
   }
   const fsevents =
     host.platform === "darwin" ? host.fseventsBinding() : undefined;
-  if (fsevents === null) warnMissingFseventsBinding();
+  if (fsevents === null) host.warnMissingBinding();
   const native = host.platform === "win32";
   const binary = native ? host.resolveBinary() : host.execPath;
   if (binary === null)
@@ -137,13 +147,18 @@ export function getWatchBroker(
       WATCH_BROKER.current = undefined;
     }
   };
+  // Before anything below can throw: a start that the system refused reports it
+  // in a later turn, and an error nobody hears ends the host.
+  child.on("error", fail);
+  child.on("exit", fail);
   if (native) {
     // All Windows registrations share one direct native child. No Node watcher,
     // nested child, global runtime patch, or access-time system change is needed.
     const input = child.stdin;
     const output = child.stdout;
-    if (input === null || output === null) {
-      child.kill();
+    // Node leaves the streams of a refused start undefined, against its types.
+    if (!input || !output) {
+      stopWatchHelper(child);
       throw new Error("The native watch helper has no protocol pipes");
     }
     broker.transport = {
@@ -154,7 +169,7 @@ export function getWatchBroker(
         input.write(JSON.stringify(message) + "\n", (error) => {
           if (error !== null && error !== undefined) {
             fail();
-            child.kill();
+            stopWatchHelper(child);
           }
         });
         return true;
@@ -178,7 +193,7 @@ export function getWatchBroker(
     };
     const lost = (): void => {
       fail();
-      child.kill();
+      stopWatchHelper(child);
     };
     input.on("error", lost);
     output.on("error", lost);
@@ -198,8 +213,6 @@ export function getWatchBroker(
         routeWatchBrokerMessage(broker, message);
       });
   }
-  child.on("error", fail);
-  child.on("exit", fail);
   child.on("message", (message: unknown) =>
     routeWatchBrokerMessage(broker, message),
   );

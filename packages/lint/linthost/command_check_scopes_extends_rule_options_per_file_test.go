@@ -6,10 +6,16 @@ import (
   "testing"
 )
 
-// TestCommandCheckScopesExtendsRuleOptionsPerFile covers the complete command
-// path, including project-rule binding around ConfigStore. Both files contain
-// both selectable nodes; each must report only the option tuple from entries
-// that match its own path.
+// TestCommandCheckScopesExtendsRuleOptionsPerFile verifies each file is judged
+// with the severity and options of the config entries that match its path.
+//
+// Both files contain both selectable nodes, so options that leak from one entry
+// to the other show as a further finding.
+//
+//  1. Extend a config that forbids variables by an entry for `tests/**` that
+//     forbids `debugger`.
+//  2. Check two equal files, one of them in `tests`.
+//  3. Require one finding for each, with its own severity and message.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual check renders exactly two no-restricted-syntax findings: main.ts gets inherited VariableDeclaration error and tests/unit.ts gets matching DebuggerStatement warning, although both sources contain both node kinds.
 // @evidence contracts/testing.md#independent-expectations Independently authored extends base/child JSON, selectors, literal source kinds and severity/message checks specify each file outcome; exact total two rejects duplicate or leaked options.

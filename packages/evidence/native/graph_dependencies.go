@@ -179,8 +179,8 @@ type typeScriptPopulation struct {
 }
 
 // include adds the Program populations that config selects.
-func (dependencies *graphDependencies) include(config graphConfig, root string, paths *typeScriptSourcePaths) {
-  for _, entry := range typeScriptMatchBasesWithPaths(config, root, paths) {
+func (dependencies *graphDependencies) include(config graphConfig, paths *typeScriptSourcePaths) {
+  for _, entry := range typeScriptMatchBases(config, paths) {
     dependencies.populations = append(dependencies.populations, typeScriptPopulation{
       globs: entry.globs, resolved: entry.resolved,
     })
@@ -274,9 +274,6 @@ func (modules *loadedModules) answer(question moduleQuestion, target string) {
 }
 
 func (modules *loadedModules) record(inventory *artifactInventory, address artifactAddress) {
-  if modules == nil || inventory == nil || inventory.Source == nil {
-    return
-  }
   if modules.consumed == nil {
     modules.consumed, modules.names = map[*shimast.SourceFile]artifactAddress{}, map[string]struct{}{}
   }
@@ -310,9 +307,6 @@ func programModulesFingerprint(sources []*shimast.SourceFile, physical func(stri
     _, _ = hash.WriteString(text)
   }
   for _, source := range sources {
-    if source == nil {
-      continue
-    }
     name := string(source.FileName())
     write(name)
     if physical != nil {
@@ -338,7 +332,7 @@ func newGraphEvaluationProof(trace *rule.ProjectInputTrace, modules *loadedModul
 
 // stands reports whether the evaluation would consume the same again, and keeps
 // the inventories of the sources it consumed in the project's live generation.
-func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext, inputs rule.ProjectInputReader) bool {
+func (proof *graphEvaluationProof) stands(project string, ctx *rule.ProjectContext, inputs rule.ProjectInputReader, cache *typeScriptInventoryCache) bool {
   var live []*shimast.SourceFile
   if proof.indexed {
     if programModulesFingerprint(ctx.Sources, ctx.PhysicalSource) != proof.modules {
@@ -351,9 +345,6 @@ func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext,
     }
     if len(proof.consumed) != 0 {
       for _, source := range ctx.Sources {
-        if source == nil {
-          continue
-        }
         if _, ok := proof.names[string(source.FileName())]; !ok {
           continue
         }
@@ -362,16 +353,13 @@ func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext,
         }
         live = append(live, source)
       }
-      if len(live) != len(proof.consumed) {
-        return false
-      }
     }
   }
   if !proof.trace.Stands(inputs) {
     return false
   }
   for _, source := range live {
-    typeScriptInventories.scanForProject(root, proof.consumed[weak.Make(source)], source)
+    cache.scanForProject(project, proof.consumed[weak.Make(source)], source)
   }
   return true
 }

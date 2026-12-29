@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
 
-import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
-import { RuntimeBuildInputs } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildInputs";
-import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
-import { TestProject } from "../../../../utils/src/TestProject";
-import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import { answerCommands } from "../../internal/answerCommands";
+import { authorRuntimeBuild } from "../../internal/authorRuntimeBuild";
 
 /**
  * Verifies that a runtime build is stored and served only when its request, its
@@ -21,11 +16,8 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Change one part of a provable request at a time and require no proof owner.
  * 2. Take the name of a request, then move each thing the name was read from.
- * 3. Judge results that lack or falsify one part of their report.
- * 4. Give a parked build back the observations it carried, and no others. Read the
- *    trace of a run after it, while the program writes beside its project, or
- *    before the next one where no clock can order the inputs or the request
- *    names a language.
+ * 3. Judge results that lack or falsify one part of their report, and graphs of a
+ *    host after they were recorded.
  *
  * @evidence contracts/testing.md#behavioral-verification The production factory, its names and its admission run over a real project; no answer of theirs is replaced.
  * @evidence contracts/testing.md#independent-expectations Each row states its verdict as a literal beside the one thing it changes, and the unchanged request and result are accepted first.
@@ -33,46 +25,12 @@ import { answerCommands } from "../../internal/answerCommands";
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; the authored compiler is resolved and read, and a command to it fails the case.
  */
 export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove(): void {
-  const root = TestProject.physicalPath(
-    TestProject.createProject({
-      "package.json": '{"private":true}',
-      "tsconfig.json": '{"compilerOptions":{},"include":["src"]}',
-      "src/main.ts": "export const value = 1;\n",
+  const { compiler, at, resolve, selected, create, nameOf, host } =
+    authorRuntimeBuild({
       "descriptor.json": "first",
       "arguments.txt": "--strict true\n",
-    }),
-  );
-  const compiler = new AuthoredCompiler(root);
-  const at = (name: string): string => path.join(root, ...name.split("/"));
-  type Execution = ReturnType<typeof BuildExecution.resolveExecutionContext>;
-  const resolve = (options: RunBuildOptions = {}): Execution =>
-    compiler.run(() =>
-      BuildExecution.resolveExecutionContext({
-        cwd: root,
-        env: { TTSC_TSGO_BINARY: undefined },
-        plugins: false,
-        ...options,
-      }),
-    );
-  const selected = resolve();
-  assert.equal(selected.tsgo.binary, compiler.binary);
-  const request: RunBuildOptions = {
-    emit: true,
-    env: { E2E_INPUT: "on" },
-    forceEmitProvenance: true,
-    isolateOutputsTo: at("private/first"),
-    runtimeCacheDir: at("cache/runtime-builds"),
-  };
-  const create = (
-    options: RunBuildOptions = {},
-    execution: Partial<Execution> = {},
-  ) =>
-    compiler.run(() =>
-      RuntimeBuildInputs.create(
-        { ...request, ...options },
-        { ...selected, ...execution },
-      ),
-    );
+    });
+  type Execution = typeof selected;
 
   // 1. Requests. `loaded` is what a plugin load says it read.
   const load = (flags: Record<string, unknown> = {}): Partial<Execution> => ({
@@ -94,22 +52,6 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
       ...flags,
     } as unknown as NonNullable<Execution["pluginLoad"]>,
   });
-  const host = (
-    stage: "check" | "transform",
-    capabilities: Record<string, unknown>,
-  ): Partial<Execution> => ({
-    nativePlugins: [
-      {
-        binary: at("descriptor.json"),
-        capabilities,
-        config: {},
-        kind: "executable",
-        name: "host",
-        source: root,
-        stage,
-      } as unknown as ITtscLoadedNativePlugin,
-    ],
-  });
   const requests: [string, boolean, RunBuildOptions, Partial<Execution>?][] = [
     ["the plain request", true, {}],
     ["a complete plugin load", true, {}, load()],
@@ -126,7 +68,14 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
       host("transform", { emitObservations: true }),
     ],
     ["no store", false, { runtimeCacheDir: undefined }],
+    [
+      "a store below a file",
+      false,
+      { runtimeCacheDir: at("descriptor.json/runtime-builds") },
+      { identities: undefined },
+    ],
     ["public outputs", false, { isolateOutputsTo: undefined }],
+    ["outputs without sources", false, { forceEmitProvenance: undefined }],
     ["a check only", false, { emit: false }],
     ["an unstated emit", false, { emit: undefined }],
     ["a format", false, { format: true }],
@@ -171,6 +120,27 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
       {},
       load({ workspaceReplayRequired: true }),
     ],
+    [
+      "a host input without its hash",
+      false,
+      {},
+      load({ hostInputs: [at("descriptor.json"), at("package.json")] }),
+    ],
+    [
+      "a host input without its place",
+      false,
+      {},
+      load({ hostInputRealpaths: {} }),
+    ],
+    [
+      "one that is proven later",
+      true,
+      {},
+      load({
+        deferredHostInputs: [at("package.json")],
+        hostInputs: [at("descriptor.json"), at("package.json")],
+      }),
+    ],
     ["a silent check", false, {}, host("check", { emitObservations: true })],
     [
       "a silent transform",
@@ -183,8 +153,6 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
     assert.equal(create(options, execution) !== undefined, provable, name);
 
   // 2. Names.
-  const nameOf = (proof: ReturnType<typeof create>): string | undefined =>
-    compiler.run(() => proof!.identity());
   const plain = nameOf(create());
   assert.equal(typeof plain, "string");
   assert.equal(
@@ -198,6 +166,11 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
     "its depth is, because source maps are relative to it",
   );
   assert.notEqual(nameOf(create({ passthrough: ["--strict", "true"] })), plain);
+  assert.notEqual(
+    nameOf(create({ skipDiagnosticsCheck: true })),
+    plain,
+    "an emit without its check must not pass for one with it",
+  );
 
   for (const [index, option] of [
     "runExternalCode",
@@ -244,6 +217,49 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
     ),
     undefined,
     "a descriptor input lay elsewhere",
+  );
+
+  // A build that runs while a descriptor is loaded is never stored.
+  for (const [value, named] of [
+    ["1", false],
+    ["0", true],
+  ] as const)
+    assert.equal(
+      nameOf(create({ env: { TTSC_PLUGIN_DESCRIPTOR_LOAD: value } })) !==
+        undefined,
+      named,
+      `a descriptor load: ${value}`,
+    );
+
+  // A host runs in Node. An untrusted option keeps the answer of an earlier
+  // probe out, so each name asks the Node it is given.
+  const inNode = create(
+    { env: { NODE_OPTIONS: "--import ./preload.mjs" } },
+    host("check", { checkObservations: true }),
+  )!;
+  for (const registerHooks of [true, false])
+    assert.equal(
+      answerCommands(
+        ({ binary }) => assert.fail(`an unexpected command: ${binary}`),
+        inNode.identity,
+        () => ({
+          stdout: JSON.stringify({
+            bun: false,
+            executable: at("arguments.txt"),
+            registerHooks,
+          }),
+        }),
+      ) !== undefined,
+      registerHooks,
+      `a Node that takes hooks: ${registerHooks}`,
+    );
+
+  // No Go command is answered here, so the state of a source is not proven.
+  fs.mkdirSync(at("plugin"));
+  assert.equal(
+    nameOf(create({}, load({ pluginSources: { [at("plugin")]: "state" } }))),
+    undefined,
+    "a plugin source has another state",
   );
 
   const passthrough = ["@arguments.txt"];
@@ -372,128 +388,50 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
       name,
     );
 
-  // 4. A native host reports its own reads, so only the compiler is traced.
-  assert.equal(compiler.run(hosted.beforeBuild), undefined);
-  assert.equal(typeof compiler.run(checked.beforeBuild), "function");
-  const observations = { [source]: { fileExists: true } };
-  const manifests = { [at("package.json")]: "projection" };
-  const parked: [string, unknown, boolean, boolean][] = [
-    ["no state", null, false, false],
-    ["no observations", { observations: null, manifests }, false, false],
-    ["a list of observations", { observations: [], manifests }, false, false],
-    ["a trace without its clock", { trace: "" }, false, false],
-    ["both", { observations, manifests }, true, true],
-    ["no manifest", { observations, manifests: {} }, true, false],
-    ["a list of manifests", { observations, manifests: [] }, true, false],
-    ["a broken manifest", { observations, manifests: { a: 1 } }, true, false],
-  ];
-  for (const [name, state, observed, projected] of parked) {
-    const recorded = checked.recordParked(passed, state);
-    assert.deepEqual(
-      [recorded.compilerObservations, recorded.manifestProjections],
-      [observed ? observations : undefined, projected ? manifests : undefined],
-      name,
-    );
-    assert.equal(checked.record(passed), passed, `${name}: used once`);
+  // A host's graph is stored without the questions that the compiler answered,
+  // and a gap in its report must outlast that.
+  const complete: NonNullable<TtscBuildResult["graph"]> = {
+    configs: [at("tsconfig.json")],
+    edges: { "src/main.ts": [] },
+    globals: [],
+    inputHashes: {},
+    inputObservations: { "src/main.ts": { fileExists: true } },
+    inputRealpaths: {},
+  };
+  for (const [name, change, admitted] of [
+    ["a complete graph", {}, true],
+    ["no question", { inputObservations: {} }, true],
+    ["no record of its questions", { inputObservations: undefined }, false],
+    [
+      "a hash of an input it did not observe",
+      { inputHashes: { "ghost.ts": null } },
+      false,
+    ],
+    ["a place of one", { inputRealpaths: { "ghost.ts": null } }, false],
+    ["a failed proof", { inputProofFailures: { bad: "changed" } }, false],
+    [
+      "another answer than the compiler's",
+      { inputObservations: { "src/main.ts": { fileExists: false } } },
+      false,
+    ],
+  ] as [string, Partial<typeof complete>, boolean][]) {
+    const reported = {
+      ...passed,
+      compilerObservations: { [source]: { fileExists: true } },
+      graph: { ...complete, ...change },
+    };
+    for (const [record, result] of [
+      ["fresh", hosted.record(reported)],
+      ["parked", hosted.recordParked(reported, {})],
+    ] as const)
+      assert.equal(
+        hosted.admit(result, at("private/first")),
+        admitted,
+        `${name}, ${record}`,
+      );
   }
-  const own = { ...passed, compilerObservations: {} };
-  assert.equal(
-    checked.recordParked(own, { observations, manifests }),
-    own,
-    "a result keeps what its producer reported",
-  );
+
   assert.deepEqual(compiler.taken(), [], "no compiler starts");
-
-  // The trace of the emitting run, read after it. A clock reference taken
-  // before the compile must show that no input moved since.
-  compiler.settle();
-  const clocked = create()!;
-  const marker = at(
-    `cache/runtime-builds/pretrace-${crypto
-      .createHash("sha256")
-      .update(nameOf(clocked)!)
-      .digest("hex")}`,
-  );
-  const library = path.join(path.dirname(compiler.binary), "lib.d.ts");
-  const listing = [library, source, ""].join("\n");
-  const report = compiler.run(clocked.beforeBuild)!;
-  type State = { trace?: string; references: [string, string][] };
-  report(listing, 1);
-  assert.equal((clocked.parked() as State).trace, undefined, "a failed run");
-  report(listing, 0);
-  // The program runs now. It writes beside its config, and another one beside
-  // the project (samchon/ttsc#2897).
-  fs.writeFileSync(at("run.log"), "");
-  fs.rmSync(fs.mkdtempSync(`${root}-beside-`), { recursive: true });
-  // A parked state lies in a file until another process reads it.
-  const state = JSON.parse(JSON.stringify(clocked.parked())) as State;
-  const replayed = (result: TtscBuildResult): string | undefined =>
-    checked.replay(result, at("private/first"));
-  assert.equal(replayed(passed), "", "a result without observations");
-  const proven = create()!.recordParked(passed, state);
-  assert.equal(proven.compilerObservations?.[source]?.readFile?.ok, true);
-  assert.equal(replayed(proven), undefined, "nothing moved");
-
-  const moved = state.references.map(([device]) => [device, "0"]);
-  assert.equal(
-    clocked.recordParked(passed, { ...state, references: moved }),
-    passed,
-    "an input moved after the reference",
-  );
-  assert.equal(fs.existsSync(marker), false, "the next run can prove it");
-  assert.equal(
-    clocked.recordParked(passed, { ...state, references: [] }),
-    passed,
-    "no clock tells the time of this device",
-  );
-  assert.equal(fs.existsSync(marker), true, "nor will it in the next run");
-
-  // So the next build asks for the trace before its compile.
-  assert.equal(compiler.run(clocked.beforeBuild), undefined);
-  const tracing = [
-    "--listFilesOnly",
-    "true",
-    "--listEmittedFiles",
-    "false",
-    "--traceResolution",
-    "true",
-    "--locale",
-    "en",
-  ];
-  assert.deepEqual(
-    compiler.taken().map(({ args }) => args.slice(-8)),
-    [tracing],
-  );
-  // A compiler told a language would trace in it, so it never traces its emit
-  // (samchon/ttsc#2914).
-  const localized = { passthrough: ["--locale", "ko"] };
-  const translated = create(localized, resolve(localized))!;
-  assert.equal(typeof nameOf(translated), "string");
-  assert.equal(compiler.run(translated.beforeBuild), undefined);
-  assert.deepEqual(
-    compiler
-      .taken()
-      .map(({ args }) => [args.includes("ko"), args.slice(-8)] as const),
-    [[true, tracing]],
-  );
-  assert.equal(
-    translated.record(passed).compilerObservations?.[source]?.readFile?.ok,
-    true,
-  );
-  const asked = clocked.record(passed);
-  assert.equal(asked.compilerObservations?.[source]?.readFile?.ok, true);
-  assert.equal(replayed(asked), undefined);
-  for (const reply of [
-    { status: 1, stdout: listing },
-    { signal: "SIGKILL" as const, stdout: listing },
-    { error: new Error("not started"), stdout: listing },
-  ]) {
-    answerCommands(() => reply, clocked.beforeBuild);
-    assert.equal(clocked.record(passed), passed, "no answer, no observations");
-  }
-  fs.writeFileSync(source, "export const value = 2;\n");
-  assert.equal(replayed(asked), source, "the source moved");
-
   fs.rmSync(compiler.binary);
   assert.equal(nameOf(checked), undefined, "the compiler is gone");
 }

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
 import { resolveSourceBuildCachePaths } from "../../../plugin/internal/source/resolveSourceBuildCachePaths";
+import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 
 /**
  * Approximate the compiler's file-name case policy before its reported answer
@@ -72,7 +73,10 @@ export function compilerUsesCaseSensitiveFileNames(
       props.cacheDir,
       env,
     );
-    if (!props.cacheDir && !env.TTSC_CACHE_DIR) {
+    if (
+      !props.cacheDir &&
+      !SidecarEnvironment.read(env, "TTSC_CACHE_DIR", platform)
+    ) {
       SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(paths.root);
       root = SourceBuildCacheLayout.canonicalPluginCacheRoot(paths.pluginRoot);
     } else {
@@ -91,12 +95,17 @@ export function compilerUsesCaseSensitiveFileNames(
   } catch (error) {
     answer = (error as NodeJS.ErrnoException).code === "ENOENT";
   }
+  if (ANSWERS.size >= MAX_ANSWERS) {
+    const oldest = ANSWERS.keys().next().value;
+    if (oldest !== undefined) ANSWERS.delete(oldest);
+  }
   ANSWERS.set(root, answer);
   return answer;
 }
 
 /** Answers by physical plugin cache root, fixed like the compiler's own. */
 const ANSWERS = new Map<string, boolean>();
+const MAX_ANSWERS = 64;
 
 /**
  * Flip the case of every character, as TypeScript-Go's `swapCase` does: a

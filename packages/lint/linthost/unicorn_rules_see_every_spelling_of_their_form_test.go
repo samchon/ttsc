@@ -34,7 +34,7 @@ func TestUnicornRulesSeeEverySpellingOfTheirForm(t *testing.T) {
     {"unicorn/prefer-module", "const module = a; module.b; c.module; f({ exports: 1 }); function g(exports) { exports.b = 1; }", nil},
     {"unicorn/new-for-builtins", "Intl.Collator(); globalThis.Map(); BigInt64Array(1); SuppressedError(a, b); new globalThis.String('a'); Temporal.Now(); new WebAssembly(); WebAssembly.Module(a);", []string{"Intl.Collator()", "globalThis.Map()", "BigInt64Array(1)", "SuppressedError(a, b)", "new globalThis.String('a')", "Temporal.Now()", "new WebAssembly()", "WebAssembly.Module(a)"}},
     {"unicorn/new-for-builtins", "new Intl.Collator(); a.Map(); Temporal.Now.instant(); WebAssembly.instantiate(a); { const Intl = b; Intl.Collator(); }", nil},
-    {"unicorn/explicit-length-check", "a = b && c.length; Boolean(d.length); Boolean(e.length || g.size);", []string{"c.length", "d.length", "e.length", "g.size"}},
+    {"unicorn/explicit-length-check", "a = b && c.length; Boolean(d.length); Boolean(e.length || g.size);", []string{"c.length", "Boolean(d.length)", "e.length", "g.size"}},
     {"unicorn/explicit-length-check", "a = b || c.length; f(d.length); { const Boolean = f; Boolean(e.length); }", nil},
     {"unicorn/no-typeof-undefined", "if ((typeof a.b) === ('undefined') || typeof a.b === (`undefined`)) {}", []string{"typeof"}},
   })

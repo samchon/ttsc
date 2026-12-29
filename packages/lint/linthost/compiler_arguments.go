@@ -12,6 +12,9 @@ import (
   "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/compilerproject"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // compilerArguments is one parsed invocation and the response-file observations
@@ -20,7 +23,6 @@ import (
 type compilerArguments struct {
   commandLine *tsoptions.ParsedCommandLine
   diagnostics []*shimast.Diagnostic
-  directory   shimtspath.RootedDirectoryPath
   inputs      []string
   identity    string
   reusable    bool
@@ -30,7 +32,7 @@ type compilerArguments struct {
 // even when the compiler's case policy merges ledger keys. Parsing is serial;
 // the shared ledger still withdraws reuse for conflicting observations.
 type argumentObservationFS struct {
-  *inputObservationFS
+  *inputledger.Ledger
   inputs []string
   seen   map[string]struct{}
 }
@@ -44,7 +46,7 @@ func (fs *argumentObservationFS) record(path string) {
 
 func (fs *argumentObservationFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
   fs.record(string(path))
-  return fs.inputObservationFS.ReadFile(path)
+  return fs.Ledger.ReadFile(path)
 }
 
 // prepareCompilerArguments preserves nil inheritance, explicit empty suppression
@@ -54,13 +56,6 @@ func (fs *argumentObservationFS) ReadFile(path shimtspath.RootedFilePath) (strin
 // Maps, parser data and input names belong to this call's result, with no handle
 // or historical cache. Cost follows argument, path and response-file bytes.
 func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd string) (*compilerArguments, error) {
-  if !filepath.IsAbs(cwd) {
-    absolute, err := filepath.Abs(cwd)
-    if err != nil {
-      return nil, err
-    }
-    cwd = absolute
-  }
   if args == nil {
     inherited, err := decodeTsgoArgs("")
     if err != nil {
@@ -82,12 +77,12 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
   if !ok {
     return nil, fmt.Errorf("loadProgram: tsgo args cwd is not absolute: %s", directory)
   }
-  observer := &argumentObservationFS{inputObservationFS: newInputObservationFS(fs), seen: map[string]struct{}{}}
+  observer := &argumentObservationFS{Ledger: inputledger.New(fs), seen: map[string]struct{}{}}
   if len(args) != 0 {
     observer.record(string(rooted))
     observer.DirectoryExists(rooted)
   }
-  commandLine, diagnostics := parseTsgoArgs(args, observer, rooted)
+  commandLine, diagnostics := compilerproject.ParseArguments(args, observer, rooted)
   inputs := observer.inputs
   hash := sha256.New()
   write := func(value string) {
@@ -104,7 +99,11 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
   write(strconv.Itoa(len(inputs)))
   reusable := true
   for _, input := range inputs {
-    digest, physical, failure := observer.proof(input)
+    var digest, physical *string
+    observation, failure := observer.Prove(input)
+    if failure == "" {
+      digest, physical, failure = observation.Legacy()
+    }
     reusable = reusable && failure == ""
     write(input)
     write(string(failure))
@@ -120,7 +119,7 @@ func prepareCompilerArguments(cwd string, fs vfs.FS, args []string, argumentCwd 
     }
   }
   return &compilerArguments{
-    commandLine: commandLine, diagnostics: diagnostics, directory: rooted,
+    commandLine: commandLine, diagnostics: diagnostics,
     inputs: inputs, identity: hex.EncodeToString(hash.Sum(nil)), reusable: reusable,
   }, nil
 }

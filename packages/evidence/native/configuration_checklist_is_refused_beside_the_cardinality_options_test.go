@@ -2,6 +2,7 @@ package evidence
 
 import (
   "encoding/json"
+  "slices"
   "strings"
   "testing"
 )
@@ -15,18 +16,18 @@ import (
  *  2. Decode each graph, disabled and enabled alike.
  *  3. Assert each contradiction is named on its own and both are named together.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual decodeGraphConfig and decoded native model are evaluated; this case asserts enabled and disabled claims both report a contradiction; the final disabled-claim result names each option and both together without reporting an absent option.
+ * @evidence contracts/testing.md#behavioral-verification decodeGraphConfig refuses the checklist beside each option and beside both; the enabled and the disabled claim must return the same problems, which name each configured option and no absent one.
  *
- * @evidence contracts/testing.md#independent-expectations The documented per-host/per-item checklist obligation contradicts uniqueEvidence and singleEvidencePerSymbol. Each enabled/disabled claim must yield a problem; the helper returns only the disabled=true diagnostics for the precise contradiction and absent-option assertions, so exact enabled-claim diagnostic attribution remains unasserted.
+ * @evidence contracts/testing.md#independent-expectations The documented per-host/per-item checklist obligation contradicts uniqueEvidence and singleEvidencePerSymbol. `disabled` removes a claim after decoding, so it cannot change a problem of the configuration. The texts are literals.
  *
- * @evidence contracts/testing.md#distinguishing-cases Enabled and disabled claims both report a contradiction; the final disabled-claim result names each option and both together without reporting an absent option.
+ * @evidence contracts/testing.md#distinguishing-cases Each option alone, both together, and each of them enabled and disabled. The option that is not configured must stay unnamed.
  *
  * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticChecklistIsRefusedBesideTheCardinalityOptions is the selectable unit entry in packages/evidence/native, compiled beside its owning implementation in the shared Go unit process. It invokes decodeGraphConfig and its decoder/assertion helpers in process; its JSON artifact/package names are input strings and trigger no installation, artifact loader, native plugin build, or child process. Its local table variants remain owned by this entry.
  */
 func TestEvidenceSemanticChecklistIsRefusedBesideTheCardinalityOptions(t *testing.T) {
   decode := func(t *testing.T, options string) []string {
     t.Helper()
-    collected := []string{}
+    var collected []string
     for _, disabled := range []string{"false", "true"} {
       _, problems := decodeGraphConfig(json.RawMessage(`{"claims":[{
         "type":"typescript",
@@ -42,24 +43,31 @@ func TestEvidenceSemanticChecklistIsRefusedBesideTheCardinalityOptions(t *testin
       if len(problems) == 0 {
         t.Fatalf("disabled=%s accepted a contradictory policy", disabled)
       }
+      if collected != nil && !slices.Equal(collected, problems) {
+        t.Fatalf("a disabled claim is judged differently:\n%s\nenabled:\n%s", strings.Join(problems, "\n"), strings.Join(collected, "\n"))
+      }
       collected = problems
     }
     return collected
   }
 
-  unique := decode(t, `"uniqueEvidence":true`)
-  assertProblemContains(t, unique, "checklist and uniqueEvidence cannot both hold")
-  if strings.Contains(strings.Join(unique, "\n"), "singleEvidencePerSymbol cannot") {
-    t.Fatalf("the unpaired option was reported:\n%s", strings.Join(unique, "\n"))
-  }
-
-  single := decode(t, `"singleEvidencePerSymbol":true`)
-  assertProblemContains(t, single, "checklist and singleEvidencePerSymbol cannot both hold")
-  if strings.Contains(strings.Join(single, "\n"), "uniqueEvidence cannot") {
-    t.Fatalf("the unpaired option was reported:\n%s", strings.Join(single, "\n"))
-  }
-
-  both := decode(t, `"uniqueEvidence":true,"singleEvidencePerSymbol":true`)
-  assertProblemContains(t, both, "checklist and uniqueEvidence cannot both hold")
-  assertProblemContains(t, both, "checklist and singleEvidencePerSymbol cannot both hold")
+  t.Run("uniqueEvidence", func(t *testing.T) {
+    problems := decode(t, `"uniqueEvidence":true`)
+    assertProblemContains(t, problems, "checklist and uniqueEvidence cannot both hold")
+    if strings.Contains(strings.Join(problems, "\n"), "singleEvidencePerSymbol cannot") {
+      t.Errorf("the unpaired option was reported:\n%s", strings.Join(problems, "\n"))
+    }
+  })
+  t.Run("singleEvidencePerSymbol", func(t *testing.T) {
+    problems := decode(t, `"singleEvidencePerSymbol":true`)
+    assertProblemContains(t, problems, "checklist and singleEvidencePerSymbol cannot both hold")
+    if strings.Contains(strings.Join(problems, "\n"), "uniqueEvidence cannot") {
+      t.Errorf("the unpaired option was reported:\n%s", strings.Join(problems, "\n"))
+    }
+  })
+  t.Run("both", func(t *testing.T) {
+    problems := decode(t, `"uniqueEvidence":true,"singleEvidencePerSymbol":true`)
+    assertProblemContains(t, problems, "checklist and uniqueEvidence cannot both hold")
+    assertProblemContains(t, problems, "checklist and singleEvidencePerSymbol cannot both hold")
+  })
 }

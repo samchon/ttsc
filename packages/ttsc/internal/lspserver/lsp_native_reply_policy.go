@@ -6,6 +6,8 @@ import (
   "fmt"
   "io"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
 )
 
 // nativeCodeActionRejection reports the first admission failure. Ownership is
@@ -155,22 +157,22 @@ func nativeSidecarContext(cwd, tsconfig string, context json.RawMessage) (string
 }
 
 // nativePluginCommandResult adapts the actual Run outcome and bounded buffers.
-// A failed command uses stderr or the returned error, marking retained stderr
-// at its limit. Successful stdout overflow is rejected before bytes are served.
+// A failed command uses stderr or the returned error, and says when stderr was
+// longer than its limit. Successful stdout overflow is rejected before bytes are served.
 // Common: Outcome precedence and byte limits are the source's existing policy;
 // supplied buffers do not certify an OS execution. Trim/copy costs follow the
 // retained bytes, bounded by their buffer owners. No process is started or held.
-func nativePluginCommandResult(plugin NativeLSPPluginEntry, command string, runErr error, stdout, stderr *limitedBuffer) ([]byte, error) {
+func nativePluginCommandResult(plugin NativeLSPPluginEntry, command string, runErr error, stdout, stderr *childprocess.Buffer) ([]byte, error) {
   if runErr != nil {
     msg := strings.TrimSpace(stderr.String())
     if msg == "" {
       msg = runErr.Error()
-    } else if stderr.truncated || stderr.Len() >= nativePluginCommandStderrLimit {
+    } else if stderr.Exceeded {
       msg += " (stderr truncated)"
     }
     return nil, fmt.Errorf("ttscserver: %s %s failed: %s", pluginLabel(plugin), command, msg)
   }
-  if stdout.truncated {
+  if stdout.Exceeded {
     return nil, fmt.Errorf("ttscserver: %s %s produced more than %d bytes on stdout", pluginLabel(plugin), command, nativePluginCommandStdoutLimit)
   }
   return bytes.TrimSpace(stdout.Bytes()), nil

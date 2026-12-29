@@ -1,6 +1,8 @@
 import type { OpenApi } from "@typia/interface";
 import { OpenApiConverter } from "@typia/utils";
 
+import { SWAGGER_METHODS } from "./SWAGGER_METHODS";
+
 /**
  * Normalizes schema targets without letting a version converter rebase their
  * references to an unrelated component with the same final token.
@@ -306,17 +308,7 @@ const swaggerSchemaVisitor = (
     extensions(value, true);
     if (Array.isArray(value.parameters)) value.parameters.forEach(parameter);
     const operations = [
-      ...[
-        "get",
-        "put",
-        "post",
-        "delete",
-        "options",
-        "head",
-        "patch",
-        "trace",
-        "query",
-      ].map((key) => value[key]),
+      ...SWAGGER_METHODS.map((key) => value[key]),
       ...Object.values(value.additionalOperations ?? {}),
       ...Object.values(value["x-additionalOperations"] ?? {}),
     ];

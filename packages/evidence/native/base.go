@@ -27,7 +27,6 @@ import (
 // does: moving the base moves the address space with it (`graph.go`,
 // `materializePackageGlobReference`).
 type populationBase struct {
-  inputs evidenceInputReader
   // Absolute is the canonical directory, and the identity two populations are
   // judged the same base by.
   Absolute string
@@ -226,11 +225,9 @@ func resolveGraphBases(root string, config *graphConfig) {
   for claimIndex := range config.Claims {
     claim := &config.Claims[claimIndex]
     claim.Base = resolvePopulationBase(root, claim.Root)
-    claim.Base.inputs = config.inputs
     for referenceIndex := range claim.References {
       reference := &claim.References[referenceIndex]
       reference.Base = resolvePopulationBase(root, reference.Root)
-      reference.Base.inputs = config.inputs
     }
   }
 }
@@ -321,11 +318,11 @@ func populationRootLabel(base populationBase) string {
 // The default base is excluded because `Check` already validated the project
 // root, and its diagnostic names the ttsc project identity as the repair rather
 // than a configuration property that does not exist there.
-func baseDirectoryProblem(base populationBase, kind artifactKind) string {
+func baseDirectoryProblem(base populationBase, kind artifactKind, inputs evidenceInputReader) string {
   if base.Default {
     return ""
   }
-  info, err := base.inputs.Stat(base.Absolute)
+  info, err := inputs.Stat(base.Absolute)
   if err == nil && info.IsDir() {
     return ""
   }
@@ -352,7 +349,7 @@ func baseDirectoryProblem(base populationBase, kind artifactKind) string {
   // is that a path means the same thing on both.
   occupied := err == nil
   if errors.Is(err, fs.ErrNotExist) {
-    if _, linkErr := base.inputs.Lstat(base.Absolute); linkErr == nil {
+    if _, linkErr := inputs.Lstat(base.Absolute); linkErr == nil {
       occupied = true
     }
   }
@@ -533,57 +530,13 @@ func describeBaseDirectoryProblem(
 // several times for one base and share the ancestors of every base, but the
 // reader of a Check answers a repeated question itself (`checkInputs`), so each
 // component costs the host one `os.Lstat` per Check.
-func resolvedBaseDirectory(base populationBase) (string, bool) {
-  from, resolved := resolveLinkedPath(base.Absolute, base.inputs)
+func resolvedBaseDirectory(base populationBase, inputs evidenceInputReader) (string, bool) {
+  from, resolved := resolveLinkedPath(base.Absolute, inputs)
   if !resolved {
     return from, false
   }
-  info, err := base.inputs.Lstat(from)
+  info, err := inputs.Lstat(from)
   return from, err == nil && info.IsDir()
-}
-
-// resolveLinkedPath resolves a link at any component of an absolute path.
-//
-// `filepath.EvalSymlinks` does this in one call and cannot be used, for the
-// reason `resolveLinkedDirectory` exists at all: it returns a Windows junction
-// unchanged, which is the link a package manager creates there. So the walk is
-// by hand, and it asks the same resolver at every prefix.
-//
-// The volume is taken off first and never split. A Windows drive root and a UNC
-// share are one component whose separator is part of them, and joining their
-// pieces back would name a different location, which is the same hazard
-// `normalizeRootPath` hand-cleans for a declared spelling. A base that is the
-// share itself has nothing left to walk, and it returns unchanged rather than
-// gaining the separator this walk starts from: a spelling that differs from
-// the base by one character resolves to the same directory and compares as
-// though it did not, so every consumer would pay the second spelling forever
-// on a path with no link in it.
-//
-// A component whose chain outran the resolver ends the walk. Joining the rest
-// onto it would produce a path the filesystem opens and every string
-// comparison misses, which is the same silent failure as an unresolved leaf, one component
-// further up.
-func resolveLinkedPath(absolute string, readers ...evidenceInputReader) (string, bool) {
-  inputs := inputReader(readers)
-  volume := filepath.VolumeName(absolute)
-  rest := absolute[len(volume):]
-  current := volume + string(filepath.Separator)
-  walked := false
-  for _, segment := range strings.Split(filepath.ToSlash(rest), "/") {
-    if segment == "" {
-      continue
-    }
-    walked = true
-    resolved, settled := resolveLinkedDirectory(filepath.Join(current, segment), inputs)
-    if !settled {
-      return filepath.FromSlash(resolved), false
-    }
-    current = resolved
-  }
-  if !walked {
-    return filepath.Clean(absolute), true
-  }
-  return filepath.FromSlash(current), true
 }
 
 // unresolvedBaseProblem reports a base whose links this rule stops following
@@ -760,32 +713,43 @@ func normalizeRootPath(value string) (string, string) {
   if strings.TrimSpace(value) != value {
     return "", "the root must not have leading or trailing whitespace."
   }
-  normalized := strings.ReplaceAll(value, "\\", "/")
-  if strings.ContainsAny(normalized, "*?") {
+  if strings.ContainsAny(value, "*?") {
     return "", "'" + value + "' is a glob; a root names one directory, and the patterns that select files inside it belong in 'files'."
   }
-  if hasWindowsDrivePrefix(normalized) && !strings.HasPrefix(normalized[2:], "/") {
+  if isDriveRelative(value) {
     return "", "'" + value + "' is drive-relative, so it resolves against whatever directory that drive currently sits on rather than against a stable base. Write the full path."
   }
-  // A UNC share is cleaned by hand because `path.Clean` collapses its leading
-  // `//` into one slash, which turns `//server/share` into an absolute path on
-  // the local volume — a different location that still looks like the one that
-  // was written.
-  if strings.HasPrefix(normalized, "//") {
-    normalized = "//" + strings.TrimPrefix(path.Clean(normalized), "/")
-  } else {
-    normalized = path.Clean(normalized)
-  }
+  normalized := cleanDeclaredPath(value)
   if normalized == "." {
     return "", ""
   }
-  // `path.Clean` reads a drive prefix as an ordinary segment and strips the
-  // separator behind it, so `C:/` becomes `C:` — which the Windows path API
-  // then calls relative and resolves against the project. The separator is
-  // restored rather than the clean skipped, because a drive root is the one
-  // directory whose separator is part of its identity.
-  if len(normalized) == 2 && hasWindowsDrivePrefix(normalized) {
-    return normalized + "/", ""
-  }
   return normalized, ""
+}
+
+// isDriveRelative reports whether a path as its author wrote it names a Windows
+// drive without its root.
+func isDriveRelative(value string) bool {
+  return hasWindowsDrivePrefix(value) && (len(value) == 2 || value[2] != '/' && value[2] != '\\')
+}
+
+// cleanDeclaredPath gives a path as its author wrote it its one spelling: forward
+// slashes and no redundant segment. It keeps the two prefixes that `path.Clean`
+// does not know.
+//
+// The leading `//` of a UNC share collapses into one slash there, which turns
+// `//server/share` into an absolute path on the local volume, a different
+// location that still looks like the one that was written. A drive prefix is an
+// ordinary segment there, so `C:/` loses the separator behind it and becomes
+// `C:`, which the Windows path API calls relative and resolves against the
+// project.
+func cleanDeclaredPath(value string) string {
+  normalized := strings.ReplaceAll(value, "\\", "/")
+  cleaned := path.Clean(normalized)
+  if strings.HasPrefix(normalized, "//") {
+    return "/" + cleaned
+  }
+  if len(cleaned) == 2 && hasWindowsDrivePrefix(cleaned) {
+    return cleaned + "/"
+  }
+  return cleaned
 }

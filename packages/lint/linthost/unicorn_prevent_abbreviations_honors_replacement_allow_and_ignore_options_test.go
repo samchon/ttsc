@@ -6,9 +6,18 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsHonorsReplacementAllowAndIgnoreOptions verifies that the engine/fixer checks one custom cmd report and the authored complete output.
+// TestUnicornPreventAbbreviationsHonorsReplacementAllowAndIgnoreOptions
+// verifies that a table without the defaults, an allowed name and an ignored
+// pattern each decide what is reported.
 //
-// Explicit dictionary replacement, allowList and ignore policies independently leave err/ignoredCmd/allowedCmd unchanged.
+// The three options answer different questions, and one source with a name
+// for each shows that none of them hides another.
+//
+//  1. Lint `err`, `cmd`, `ignoredCmd` and `allowedCmd` with only `cmd` in the
+//     table.
+//  2. Require one finding, and `cmd` in its message.
+//  3. Compare the fixed source with the authored one, where the other three
+//     are unchanged.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine/fixer checks one custom cmd report and the authored complete output.
 // @evidence contracts/testing.md#independent-expectations Explicit dictionary replacement, allowList and ignore policies independently leave err/ignoredCmd/allowedCmd unchanged.

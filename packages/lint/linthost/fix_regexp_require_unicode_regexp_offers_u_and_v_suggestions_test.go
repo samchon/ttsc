@@ -46,16 +46,16 @@ func TestFixRegexpRequireUnicodeRegexpOffersUAndVSuggestions(t *testing.T) {
   for index, want := range expected {
     suggestion := finding.Suggestions[index]
     if suggestion.Title != want.title {
-      t.Fatalf("suggestion %d title = %q, want %q", index, suggestion.Title, want.title)
+      t.Errorf("suggestion %d title = %q, want %q", index, suggestion.Title, want.title)
     }
     rewritten, applied := applyFindingFixesToText(source, []*Finding{{Fix: suggestion.Edits}})
     if applied != 1 || rewritten != want.result {
-      t.Fatalf("suggestion %d: applied=%d\nwant %q\ngot  %q", index, applied, want.result, rewritten)
+      t.Errorf("suggestion %d: applied=%d\nwant %q\ngot  %q", index, applied, want.result, rewritten)
     }
   }
   automatic, applied := applyFindingFixesToText(source, findings)
   if applied != 0 || automatic != source {
-    t.Fatalf("automatic edits changed source: applied=%d source=%q", applied, automatic)
+    t.Errorf("automatic edits changed source: applied=%d source=%q", applied, automatic)
   }
 
   assertRuleSkipsSource(

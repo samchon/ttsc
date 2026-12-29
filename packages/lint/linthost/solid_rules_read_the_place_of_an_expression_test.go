@@ -34,6 +34,8 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/jsx-no-undef", "function f(b) {} const c = f; function F() { const D = c; return <D />; } namespace N {} declare namespace J {} <a use:c />; <a use:b />; <D />; <Show />; <N.E />; <J.K />;", []string{"<D />", "<Show />", "use:b"}},
     // Upstream takes a type for a value, and rendering one throws.
     {"solid/jsx-no-undef", "interface T {} <T />;", []string{"<T />"}},
+    // A namespace is known in its own scope alone.
+    {"solid/jsx-no-undef", "namespace N { declare namespace M {} <M.A />; } <M.B />; <a use:N />;", []string{"<M.B />"}},
 
     {"solid/prefer-for", "<a>{xs.map((x) => <b />)}</a>; <>{xs.map(function () {})}</>; <a>{(xs?.map((x) => x))}</a>; <a>{xs['map']((x) => <b />)}</a>;", []string{"xs.map((x) => <b />)", "xs.map(function () {})", "xs?.map((x) => x)", "xs['map']((x) => <b />)"}},
     {"solid/prefer-for", "<>{c && xs.map((x) => <b />)}</>; <a>{c ? xs.map((x) => <b />) : null}</a>; <a>{xs.map((x) => x) ?? d}</a>; <a b={xs.map((x) => x)} />; <a>{f(xs.map((x) => x))}</a>; <a>{xs.map((x) => x).length}</a>; <a>{xs.map((x) => x) ? 1 : 2}</a>; <a>{xs.map(f)}</a>; <a>{xs.filter((x) => x)}</a>; <a>{xs.map((x) => x, y)}</a>; <a>{xs.map((x) => x) + 1}</a>; xs.map((x) => <b />); <a>{() => { xs.map((x) => x); }}</a>; <a>{...xs.map((x) => <b />)}</a>;", nil},
@@ -78,6 +80,11 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/components-return-once", "function A() { if (b) return <c />; return <d />; } const B = () => { if (b) { return <c />; } return (d ? <e /> : <f />); }; const C = function () { if (b) return null; return d && <e />; }; const D = function E() { if (b) return 1; return d || <e />; };", []string{"return <c />;", "return <c />;", "d ? <e /> : <f />", "return null;", "d && <e />", "return 1;", "d || <e />"}},
     {"solid/components-return-once", "function B() { return b ? <c /> : <d />; } const D = Hoc(() => { if (b) return 1; return <c />; }); f(() => { if (b) return 1; return <c />; }); function E() { return b ?? <c />; interface I {} }", []string{"b ? <c /> : <d />", "return 1;", "b ?? <c />"}},
     {"solid/components-return-once", "function a() { if (b) return <c />; return <d />; } function C() { const f = () => { return 1; }; return <d onClick={f} />; } function D() { if (b) return 1; return 2; } <a>{function E() { if (b) return <c />; return <d />; }}</a>;", nil},
+    // A function called where it is written has no name to tell a helper by.
+    {"solid/components-return-once", "(() => { if (b) return 1; return <c />; })(); function D() { if (b) return <c />; e(); } function F() { const g = <c />; } function H() { i(<c />); return; }", []string{"return 1;", "return <c />;"}},
+
+    // The scopes tell which name is the import, so the rule asks for no type.
+    {"solid/no-react-deps", "import { createEffect } from 'solid-js'; import * as S from 'solid-js'; createEffect(() => {}, [a]); S.createMemo(() => 1, [b]); f()(() => {}, [c]); (createEffect) => createEffect(() => {}, [d]); (S) => S.createMemo(() => 1, [e]);", []string{"[a]", "[b]"}},
 
     {"solid/no-destructure", "const F = ({ a }) => <b />; function G({ a: c }) { return <></>; } const H = function ({ d }) { return <b>c</b>; }; const I = Hoc(({ e }) => <b />); const J = { K({ f }) { return <b />; } };", []string{"{ a }", "{ a: c }", "{ d }", "{ e }", "{ f }"}},
     {"solid/no-destructure", "const F = (p) => <b />; const G = ({ a }, b) => <c />; const H = ({ a }) => a; <a>{({ b }) => <c />}</a>; xs.map(({ a }) => <b />); const i = ({ a }) => <b />; const J = ({ a } = {}) => <b />; const K = (...{ a }) => <b />;", nil},
@@ -110,6 +117,7 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/self-closing-comp", "<a></a>; <b> </b>; <C>\n  </C>; <d>\u00a0\n</d>; <e>{}</e>; <f>g</f>; <h />; <></>;", []string{"<a>", "<C>"}},
     {"solid/style-prop", "<a style='b: c' />; <a style={'b: d'} />; <a style={`b: ${c}`} />; <a style={{ fontSize: 1 }} />; <a style={b} />; <a style />; <a css='b: c' />;", []string{"style='b: c'", "style={'b: d'}", "style={`b: ${c}`}", "fontSize"}},
     {"solid/style-prop", "<a style={{ width: 1, height: 2, margin: 3, 'padding': 4, 'border-width': 5, 'font-size': 6 }} />; <a style={{ width: 0, height: '1px', opacity: 7, '--myWidth': 8, [b]: 9, ...c, padding }} />;", []string{"1", "2", "3", "4", "5", "6"}},
+    {"solid/style-prop", "<a style={{ width() {}, get height() { return 1; } }} />;", nil},
     // Upstream asks for a unit on these numbers, which CSS takes as they are.
     {"solid/style-prop", "<a style={{ 'line-height': 1, 'stroke-width': 2, 'font-size-adjust': 0.5, 'border-image-width': 3, '-webkit-border-image-width': 4, 'mask-border-width': 5, '-webkit-mask-box-image-width': 6 }} />;", nil},
     // Upstream reads a number only where it is written.
@@ -187,10 +195,12 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     check(row.rule, "import { createSignal } from 'solid-js'; "+row.source, row.want)
     check(row.rule, row.source, nil)
   }
-  // Cutting either specifier out would drop the comment beside it.
+  // Cutting either specifier out of the first two would drop the comment.
   for _, source := range []string{
     "import { createEffect, /* c */ render } from 'solid-js';\n",
     "import { render /* c */ } from 'solid-js';\nimport { hydrate } from 'solid-js/web';\n",
+    // A literal without its closing quote has no range to rewrite.
+    "import { render } from 'solid-js\n",
   } {
     assertReportOnlySnapshot(t, "solid/imports", source)
   }

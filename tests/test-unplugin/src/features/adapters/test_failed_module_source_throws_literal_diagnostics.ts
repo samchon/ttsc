@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { failedModuleSource } from "../../../../../packages/unplugin/src/core/turbopack/failedModuleSource";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies the failed-module representation throws the diagnostic itself when
@@ -18,17 +19,21 @@ import { failedModuleSource } from "../../../../../packages/unplugin/src/core/tu
  * @evidence contracts/testing.md#execution-ownership One discoverable adapters unit directly calls the owning source encoder and evaluates its returned JavaScript in-process. No native compiler, installed artifact, worker, process or host loader starts; existing E2E originals remain untouched.
  */
 export function test_failed_module_source_throws_literal_diagnostics(): void {
+  const ledger = new TestFailureLedger();
   for (const message of [
     "literal compile failure",
     "",
     'quoted "diagnostic" and \\ path\nnext line',
     '"; throw new Error("escaped"); //\n\u2028\u2029',
   ]) {
-    assert.throws(
-      () => new Function(failedModuleSource(new Error(message)))(),
-      (failure: unknown) =>
-        failure instanceof Error && failure.message === message,
-      `evaluation must throw the exact diagnostic ${JSON.stringify(message)}`,
+    ledger.row(JSON.stringify(message), () =>
+      assert.throws(
+        () => new Function(failedModuleSource(new Error(message)))(),
+        (failure: unknown) =>
+          failure instanceof Error && failure.message === message,
+        `evaluation must throw the exact diagnostic ${JSON.stringify(message)}`,
+      ),
     );
   }
+  ledger.throwIfFailed("failedModuleSource diagnostic encoding failed");
 }

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { filesystemPathIdentityKey } from "../../internal/pathIdentity/filesystemPathIdentityKey";
+import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
 import { RuntimeEmitBundle } from "./build/RuntimeEmitBundle";
 import { isOutsideRelativePath } from "./isOutsideRelativePath";
 
@@ -304,7 +305,7 @@ export class EmitOwnershipIndex {
    */
   public find(source: string): string | null {
     this.assertAvailable(source);
-    return this.findPhysical(fs.realpathSync.native(path.resolve(source)));
+    return this.findPhysical(nativeRealpath(path.resolve(source)));
   }
 
   /**

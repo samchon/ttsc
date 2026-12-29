@@ -4,11 +4,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import type { ILocalSource } from "./ILocalSource";
+import { LocalSource } from "./LocalSource";
 import { canonicalDigest, withoutKeys } from "./canonicalDigest";
 
-const MAX_SCHEMA_BYTES: number = 16 * 1024 * 1024;
 const ANSI_PATTERN: RegExp = /\x1b\[[0-9;]*m/gu;
-const UTF8_DECODER: TextDecoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * The separator between a path and its hash inside the composite digest.
@@ -110,8 +109,9 @@ export const loadPrismaModels = async (
     sets: Array<{ id: string; files: string[] }>;
   },
   open: (location: string, flags: "r") => Promise<ILocalSource> = fs.open,
+  createResolver: (filename: string) => NodeRequire = createRequire,
 ) => {
-  const parser: IPrismaParser = resolveParser(request.root);
+  const parser: IPrismaParser = resolveParser(request.root, createResolver);
   const loaded: Array<IPrismaSchemaInventory | IPrismaSchemaProblem> =
     await Promise.all(
       request.sets.map(async (set) => {
@@ -127,7 +127,7 @@ export const loadPrismaModels = async (
         } catch (error) {
           return {
             id: set.id,
-            message: errorMessage(error),
+            message: LocalSource.errorMessage(error),
             digest,
           } satisfies IPrismaSchemaProblem;
         }
@@ -160,14 +160,17 @@ interface IPrismaParser {
  * the fallback needs to say so; a reader whose schema is fine has no other way
  * to learn that the verdict came from a version they never installed.
  */
-const resolveParser = (root: string): IPrismaParser => {
+const resolveParser = (
+  root: string,
+  createResolver: (filename: string) => NodeRequire,
+): IPrismaParser => {
   const failures: string[] = [];
   for (const origin of ["project", "plugin"] as const) {
     try {
       const resolver: NodeRequire =
         origin === "project"
-          ? createRequire(path.join(root, "package.json"))
-          : createRequire(__filename);
+          ? createResolver(path.join(root, "package.json"))
+          : createResolver(__filename);
       const manifest: { version?: string } = resolver(
         "@prisma/prisma-schema-wasm/package.json",
       );
@@ -182,7 +185,7 @@ const resolveParser = (root: string): IPrismaParser => {
         origin,
       };
     } catch (error) {
-      failures.push(`${origin}: ${errorMessage(error)}`);
+      failures.push(`${origin}: ${LocalSource.errorMessage(error)}`);
     }
   }
   throw new Error(
@@ -206,8 +209,19 @@ const readSet = async (
     // population resolves against the root its configuration declares rather
     // than against the project. The caller sends the paths its own walk
     // produced, so this side only resolves them the same way.
-    const content: Buffer = await readSchema(root, source, open);
-    files.push([source, decodeUtf8(content)]);
+    const content: Buffer = await LocalSource.read(
+      path.resolve(root, source),
+      open,
+      {
+        notFile: () =>
+          new Error(`the Prisma schema source '${source}' is not a file`),
+        tooLarge: () =>
+          new Error(
+            `the Prisma schema '${source}' exceeds the ${LocalSource.MAX_BYTES} byte limit`,
+          ),
+      },
+    );
+    files.push([source, LocalSource.decodeUtf8(content)]);
     composite.update(source, "utf8");
     composite.update(SEPARATOR);
     composite.update(createHash("sha256").update(content).digest("hex"));
@@ -215,67 +229,6 @@ const readSet = async (
   }
   return { files, digest: composite.digest("hex") };
 };
-
-/**
- * Reads one schema through one handle, including a sentinel beyond the limit.
- *
- * Stat is admission, not a bound on later bytes. Each short read fills its
- * current chunk, so retained backing allocations grow with accepted bytes
- * rather than with the number of reads. Each acquired-handle path awaits a
- * close attempt. A close rejection becomes a set problem and may replace a
- * prior read error; a rejected close does not certify resource release. This is
- * a per-file acquisition bound; decoding, parser input and native
- * digest/location reads have separate costs, not a whole-process memory quota.
- */
-const readSchema = async (
-  root: string,
-  source: string,
-  open: (location: string, flags: "r") => Promise<ILocalSource>,
-): Promise<Buffer> => {
-  const handle = await open(path.resolve(root, source), "r");
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile())
-      throw new Error(`the Prisma schema source '${source}' is not a file`);
-    const sizeError = () =>
-      new Error(
-        `the Prisma schema '${source}' exceeds the ${MAX_SCHEMA_BYTES} byte limit`,
-      );
-    if (stat.size > MAX_SCHEMA_BYTES) throw sizeError();
-    const chunks: Buffer[] = [];
-    let length = 0;
-    let chunk = Buffer.allocUnsafe(64 * 1024);
-    let used = 0;
-    while (true) {
-      const { bytesRead } = await handle.read(
-        chunk,
-        used,
-        Math.min(chunk.length - used, MAX_SCHEMA_BYTES - length + 1),
-        null,
-      );
-      if (bytesRead === 0) {
-        if (used > 0) chunks.push(chunk.subarray(0, used));
-        break;
-      }
-      length += bytesRead;
-      if (length > MAX_SCHEMA_BYTES) throw sizeError();
-      used += bytesRead;
-      if (used === chunk.length) {
-        chunks.push(chunk);
-        chunk = Buffer.allocUnsafe(
-          Math.min(64 * 1024, MAX_SCHEMA_BYTES - length + 1),
-        );
-        used = 0;
-      }
-    }
-    return Buffer.concat(chunks, length);
-  } finally {
-    await handle.close();
-  }
-};
-
-const decodeUtf8 = (content: Uint8Array): string =>
-  UTF8_DECODER.decode(content);
 
 /**
  * Runs the parser over one whole set and classifies what it declares.
@@ -355,7 +308,7 @@ const modelsOf = (
  * stream is not a terminal, and the text is not, because it names the line.
  */
 const parserFailure = (error: unknown): string => {
-  const raw: string = errorMessage(error);
+  const raw: string = LocalSource.errorMessage(error);
   try {
     const envelope: { message?: unknown } = JSON.parse(raw);
     if (typeof envelope.message === "string")
@@ -373,6 +326,3 @@ const isInventory = (
 const isProblem = (
   value: IPrismaSchemaInventory | IPrismaSchemaProblem,
 ): value is IPrismaSchemaProblem => "message" in value;
-
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);

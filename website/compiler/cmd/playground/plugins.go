@@ -31,11 +31,17 @@ type lintPlugin struct{}
 func (lintPlugin) Name() string { return "@ttsc/lint" }
 
 func (lintPlugin) Run(invocation *host.PluginInvocation) int {
+  return runLint(invocation, os.TempDir())
+}
+
+// runLint lints with the playground's rules, which it keeps under temp while it
+// runs.
+func runLint(invocation *host.PluginInvocation, temp string) int {
   command := invocation.Command
   if command == "" {
     command = "check"
   }
-  args, release, err := ensureLintConfig(invocation.Args, os.TempDir())
+  args, release, err := ensureLintConfig(invocation.Args, temp)
   if err != nil {
     fmt.Fprintf(invocation.Stderr, "@ttsc/lint: write the playground rules: %v\n", err)
     return 2
@@ -55,14 +61,10 @@ func ensureLintConfig(args []string, parent string) (selected []string, release 
       return args, func() {}, nil
     }
   }
-  // A browser starts without a temp directory.
-  if err := os.MkdirAll(parent, 0o755); err != nil {
-    return nil, nil, err
-  }
+  // A browser starts without a temp directory. MkdirTemp reports a parent that
+  // cannot be made.
+  _ = os.MkdirAll(parent, 0o755)
   directory, err := os.MkdirTemp(parent, "ttsc-playground-lint-")
-  if err != nil {
-    return nil, nil, err
-  }
   release = func() { _ = os.RemoveAll(directory) }
   location := filepath.Join(directory, "lint.config.json")
   // Strings in maps always encode.
@@ -70,7 +72,10 @@ func ensureLintConfig(args []string, parent string) (selected []string, release 
     "rules":  playgroundLintRules,
     "format": map[string]any{"severity": "off"},
   })
-  if err := os.WriteFile(location, config, 0o644); err != nil {
+  if err == nil {
+    err = os.WriteFile(location, config, 0o644)
+  }
+  if err != nil {
     release()
     return nil, nil, err
   }

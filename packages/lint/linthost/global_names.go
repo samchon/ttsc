@@ -3,7 +3,7 @@
 // The answer comes from the scopes of the file alone, so a rule needs no type
 // checker for it. A name that the file declares or imports as a value is not the
 // global. One that an ambient declaration only says to exist is. A type of the
-// same name decides nothing here: scopeShadowsGlobalType answers for types.
+// same name decides nothing for a value, and a value nothing for a type.
 package linthost
 
 import (
@@ -21,7 +21,7 @@ func isGlobalObject(ctx *Context, node *shimast.Node, names ...string) bool {
     return false
   }
   if node.Kind == shimast.KindThisKeyword {
-    return ctx.File.ExternalModuleIndicator == nil && !hasThisBindingAncestor(node)
+    return ctx.File.ExternalModuleIndicator == nil && thisOwner(node) == nil
   }
   if member, ok := referenceMemberParts(node); ok {
     return member.staticKey != nil && !member.private && slices.Contains(names, *member.staticKey) &&
@@ -81,10 +81,12 @@ func readsGlobal(ctx *Context, node *shimast.Node, names ...string) string {
 }
 
 // readsGlobalType returns the name in names of the global type that a type
-// reference reads, or "".
-func readsGlobalType(reference *shimast.Node, names ...string) string {
-  name := identifierText(referencedTypeName(reference))
-  if !slices.Contains(names, name) || scopeShadowsGlobalType(reference, name) {
+// reference reads, or "". Any type of that name in the file hides the global one,
+// also an ambient one, and an import does, whatever its module exports.
+func readsGlobalType(ctx *Context, reference *shimast.Node, names ...string) string {
+  typeName := referencedTypeName(reference)
+  name := identifierText(typeName)
+  if !slices.Contains(names, name) || lexicalScopesOf(ctx, typeName).typeOf(typeName) != nil {
     return ""
   }
   return name
@@ -133,7 +135,7 @@ func readsNodeGlobal(ctx *Context, node *shimast.Node, name, module string, path
   if readsGlobal(ctx, node, name) != "" {
     return true
   }
-  source := securityModulePathOf(ctx, node)
+  source := modulePathOf(ctx, node)
   return source != nil && strings.TrimPrefix(source.module, "node:") == module && slices.Equal(source.path, path)
 }
 

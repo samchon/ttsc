@@ -9,6 +9,7 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
+  "github.com/samchon/ttsc/packages/ttsc/driver/importnames"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
 )
 
@@ -32,15 +33,26 @@ type importBinding struct {
 // or cycle — so the form the rule recommends must be the form it can resolve.
 func collectImportBindings(file *shimast.SourceFile) map[string]importBinding {
   bindings := map[string]importBinding{}
-  if file == nil || file.Statements == nil {
-    return bindings
-  }
   for _, statement := range file.Statements.Nodes {
-    if statement == nil || statement.Kind != shimast.KindImportDeclaration {
+    if statement.Kind == shimast.KindImportEqualsDeclaration {
+      // `import x = require("m")` names the module as a whole, as a namespace
+      // import does. `import x = A.B` names no module.
+      declaration := statement.AsImportEqualsDeclaration()
+      if declaration.ModuleReference.Kind != shimast.KindExternalModuleReference {
+        continue
+      }
+      name := declarationName(statement.Name())
+      specifier := stringLiteralText(declaration.ModuleReference.AsExternalModuleReference().Expression)
+      if name != "" && specifier != "" {
+        bindings[name] = importBinding{Local: name, Specifier: specifier, Namespace: true, TypeOnly: declaration.IsTypeOnly}
+      }
+      continue
+    }
+    if statement.Kind != shimast.KindImportDeclaration {
       continue
     }
     declaration := statement.AsImportDeclaration()
-    if declaration == nil || declaration.ImportClause == nil {
+    if declaration.ImportClause == nil {
       continue
     }
     specifier := stringLiteralText(declaration.ModuleSpecifier)
@@ -48,9 +60,6 @@ func collectImportBindings(file *shimast.SourceFile) map[string]importBinding {
       continue
     }
     clause := declaration.ImportClause.AsImportClause()
-    if clause == nil {
-      continue
-    }
     if name := declarationName(declaration.ImportClause.Name()); name != "" {
       bindings[name] = importBinding{
         Local:     name,
@@ -74,17 +83,8 @@ func collectImportBindings(file *shimast.SourceFile) map[string]importBinding {
       }
     case shimast.KindNamedImports:
       named := clause.NamedBindings.AsNamedImports()
-      if named == nil || named.Elements == nil {
-        continue
-      }
       for _, element := range named.Elements.Nodes {
-        if element == nil || element.Kind != shimast.KindImportSpecifier {
-          continue
-        }
         specifierNode := element.AsImportSpecifier()
-        if specifierNode == nil {
-          continue
-        }
         local := declarationName(element.Name())
         imported := local
         if specifierNode.PropertyName != nil {
@@ -112,52 +112,27 @@ func stringLiteralText(node *shimast.Node) string {
   return node.Text()
 }
 
-// typeScriptModuleExtensions are the suffixes an extensionless specifier may
-// take, a source file before the declaration file that would describe it.
-var typeScriptModuleExtensions = []string{
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".d.ts",
-  ".d.mts",
-  ".d.cts",
-}
-
-// moduleCandidates lists the files a specifier may denote, most specific first.
+// moduleCandidates lists the files a specifier may denote, most specific first:
+// those its own extension names, and those behind an appended extension or in a
+// directory of that name.
 //
-// The `.js` rewrite is not a convenience: under `nodenext` a TypeScript source
-// must spell its sibling as `./x.js`, so refusing to map it back would make the
-// correct import form unresolvable.
-func moduleCandidates(base string) []string {
+// The second list is long and seldom needed, so a caller asks it only when the
+// first has no answer.
+func moduleCandidates(base string) (named []string, appended []string) {
   if isTypeScriptPath(base) {
-    return []string{base}
+    named = append(named, base)
   }
-  substitutions := map[string][]string{
-    ".js":  {".ts", ".tsx", ".d.ts"},
-    ".jsx": {".tsx", ".ts", ".d.ts"},
-    ".mjs": {".mts", ".d.mts"},
-    ".cjs": {".cts", ".d.cts"},
+  named = append(named, importnames.TypeScriptSources(base)...)
+  for _, extension := range importnames.TypeScriptExtensions {
+    appended = append(appended, base+extension)
   }
-  if extensions, emitted := substitutions[path.Ext(base)]; emitted {
-    stripped := strings.TrimSuffix(base, path.Ext(base))
-    candidates := make([]string, 0, len(extensions))
-    for _, extension := range extensions {
-      candidates = append(candidates, stripped+extension)
-    }
-    return candidates
-  }
-  candidates := []string{}
-  for _, extension := range typeScriptModuleExtensions {
-    candidates = append(candidates, base+extension)
-  }
-  return append(candidates, directoryCandidates(base)...)
+  return named, append(appended, directoryCandidates(base)...)
 }
 
 // directoryCandidates lists the files that answer for a directory.
 func directoryCandidates(directory string) []string {
-  candidates := make([]string, 0, len(typeScriptModuleExtensions))
-  for _, extension := range typeScriptModuleExtensions {
+  candidates := make([]string, 0, len(importnames.TypeScriptExtensions))
+  for _, extension := range importnames.TypeScriptExtensions {
     candidates = append(candidates, path.Join(directory, "index"+extension))
   }
   return candidates
@@ -202,8 +177,7 @@ func splitPackageSpecifier(specifier string) (string, string) {
 // readPackageManifest decodes an installed package's manifest as Node and
 // TypeScript read it, a leading byte order mark included, or returns nil when
 // it is absent or malformed.
-func readPackageManifest(root string, relative string, readers ...evidenceInputReader) map[string]json.RawMessage {
-  inputs := inputReader(readers)
+func readPackageManifest(root string, relative string, inputs evidenceInputReader) map[string]json.RawMessage {
   content, err := inputs.ReadFile(path.Join(strings.ReplaceAll(root, "\\", "/"), relative))
   if err != nil {
     return nil
@@ -242,7 +216,8 @@ func packageTypeEntries(
   declared := ""
   redirected := subpath
   if subpath == "" {
-    declared = cmp.Or(field("types"), field("typings"))
+    // The compiler reads `typings` first and skips an empty field.
+    declared = cmp.Or(field("typings"), field("types"))
     redirected = cmp.Or(declared, field("main"), "index")
   }
   entries := typesVersionsEntries(manifest["typesVersions"], path.Clean(redirected))
@@ -278,7 +253,7 @@ func packageTypeEntries(
 // units under the module that matched instead — which is how
 // `functional.health.get` collapses to `get`.
 func typeScriptEntryTarget(target string) string {
-  for _, extension := range typeScriptModuleExtensions {
+  for _, extension := range importnames.TypeScriptExtensions {
     if strings.HasSuffix(target, extension) {
       return target
     }

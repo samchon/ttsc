@@ -8,6 +8,7 @@ import { claimRuntimeProjectDirectory } from "../../../../../packages/ttsc/src/l
 import { resolveRuntimeCleanTargets } from "../../../../../packages/ttsc/src/launcher/internal/runtime/resolveRuntimeCleanTargets";
 import { runtimeRunKey } from "../../../../../packages/ttsc/src/launcher/internal/runtime/runtimeRunKey";
 import { withRuntimeDirectoryLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/withRuntimeDirectoryLock";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -43,14 +44,7 @@ export function test_runtime_owner_index_preserves_claims_and_conservative_clean
   const runtime = path.join(cache, "ttsx");
   const runs = path.join(runtime, "project");
   fs.mkdirSync(runs, { recursive: true });
-  const failures: Error[] = [];
-  const check = (identity: string, verify: () => void): void => {
-    try {
-      verify();
-    } catch (cause) {
-      failures.push(new Error(identity, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   const pid = process.pid;
   const record = `owner-${pid}.json`;
   const remoteRecord = JSON.stringify({
@@ -100,14 +94,14 @@ export function test_runtime_owner_index_preserves_claims_and_conservative_clean
       ["live owner wins beside uncertain evidence", mixed, "live"],
       ["local and remote owners", shared, "live"],
     ] as const) {
-      check(identity, () =>
+      ledger.row(identity, () =>
         assert.equal(ProcessOwnedDirectory.ownership(directory), expected),
       );
     }
     withRuntimeDirectoryLock(runtime, () =>
       ProcessOwnedDirectory.relinquish(shared),
     );
-    check("release preserves another owner", () => {
+    ledger.row("release preserves another owner", () => {
       assert.equal(fs.existsSync(path.join(shared, record)), false);
       assert.equal(
         fs.readFileSync(path.join(shared, otherRecord), "utf8"),
@@ -120,17 +114,15 @@ export function test_runtime_owner_index_preserves_claims_and_conservative_clean
       assert.equal(ProcessOwnedDirectory.ownership(shared), "live");
     });
     const key = runtimeRunKey();
-    check("same-process nonce identity", () => {
+    ledger.row("same-process nonce identity", () => {
       assert.match(key, new RegExp(`^${pid}-[0-9a-f]{16}$`));
       assert.equal(runtimeRunKey(), key);
       assert.notEqual(key, String(pid));
     });
-    try {
+    ledger.row("real locked claim", () => {
       claimed = claimRuntimeProjectDirectory(runtime, key);
-    } catch (cause) {
-      failures.push(new Error("real locked claim", { cause }));
-    }
-    check("claim does not replace the remote pid-only run", () => {
+    });
+    ledger.row("claim does not replace the remote pid-only run", () => {
       assert.equal(
         fs.readFileSync(path.join(remote, "in-use.txt"), "utf8"),
         "preserved",
@@ -152,7 +144,7 @@ export function test_runtime_owner_index_preserves_claims_and_conservative_clean
       );
     });
     withRuntimeDirectoryLock(runtime, () => ProcessOwnedDirectory.sweep(runs));
-    check("sweep preserves every authored protected run", () => {
+    ledger.row("sweep preserves every authored protected run", () => {
       for (const directory of [
         legacy,
         malformed,
@@ -167,7 +159,7 @@ export function test_runtime_owner_index_preserves_claims_and_conservative_clean
         );
       }
     });
-    check("clean selects no protected run", () => {
+    ledger.row("clean selects no protected run", () => {
       const plan = withRuntimeDirectoryLock(runtime, () =>
         resolveRuntimeCleanTargets(cache),
       );
@@ -190,15 +182,12 @@ export function test_runtime_owner_index_preserves_claims_and_conservative_clean
   } finally {
     if (claimed !== undefined) {
       const ownedClaim = claimed;
-      try {
+      ledger.row("claim relinquishment", () => {
         withRuntimeDirectoryLock(runtime, () =>
           ProcessOwnedDirectory.relinquish(ownedClaim),
         );
-      } catch (cause) {
-        failures.push(new Error("claim relinquishment", { cause }));
-      }
+      });
     }
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "runtime owner/index matrix failed");
+  ledger.throwIfFailed("runtime owner/index matrix failed");
 }

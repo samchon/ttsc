@@ -1,10 +1,10 @@
 package evidence
 
-// evidenceMemory is what the graph remembers of schemas and documents from one
-// Check to the next.
+// evidenceMemory owns all cross-cycle caches of one graphRule instance.
 //
 // The registered rule owns the memory of its process, and a unit test hands its
-// own to the rule it builds. The zero value remembers nothing.
+// own to the rule it builds. The zero value remembers nothing and runs cleanly
+// without touching any shared global state.
 //
 // This is the rule's own state, not the project state the host publishes. The
 // `@ttsc/lint` contributor contract forbids caching a `SetState` value across
@@ -13,12 +13,30 @@ package evidence
 // this because a project rule runs before any file rule. The mutexes of its
 // caches are not for that walk — they are because a resident host may hold
 // several projects at once, and paying for a lock on a path that skips a
-// process spawn is not a trade worth thinking about.
+// process spawn or full AST walk is not a trade worth thinking about.
 //
 // The entries live as long as the process does. Both hosts that reuse them are
 // line-protocol loops in one process, so exit disposes them; the contributor API
 // exposes no earlier disposal hook, which is why each cache has a bound.
 type evidenceMemory struct {
+  // rounds counts the passes this graphRule makes over its projects.
+  rounds *checkRounds
+
+  // configs holds decoded graph configurations by raw JSON options.
+  configs *graphConfigCache
+
+  // evaluations holds latest graph evaluation diagnostics and proofs per project.
+  evaluations *graphEvalCache
+
+  // typescript holds two-generation Program TypeScript inventories per project.
+  typescript *typeScriptInventoryCache
+
+  // diskTypeScript holds parsed disk TypeScript inventories by parse key and digest.
+  diskTypeScript *diskTypeScriptInventoryCache
+
+  // markdown holds scanned Markdown inventories by address and content digest.
+  markdown *markdownInventoryCache
+
   // schemas holds parse outcomes by schema content.
   schemas *prismaCache
 
@@ -30,8 +48,8 @@ type evidenceMemory struct {
   documents *swaggerCache
 
   // remotes holds a URL's operations for the process lifetime, keyed by the
-  // address rather than by content, within the same entry bound as documents: a
-  // session reading more distinct URLs than the bound fetches the oldest again.
+  // address rather than by content, within the same bound as documents: a URL
+  // that several rounds did not read may be fetched again.
   //
   // A remote document has no key without fetching it, so it cannot be
   // revalidated the way a local file is. The choice is therefore not "cache or
@@ -52,10 +70,17 @@ type evidenceMemory struct {
 }
 
 func newEvidenceMemory() evidenceMemory {
+  rounds := &checkRounds{}
   return evidenceMemory{
-    schemas:   newPrismaCache(),
-    scans:     newPrismaScanCache(prismaScanCacheLimit),
-    documents: newSwaggerCache(),
-    remotes:   newSwaggerCache(),
+    rounds:         rounds,
+    configs:        newGraphConfigCache(rounds),
+    evaluations:    newGraphEvalCache(rounds),
+    typescript:     newTypeScriptInventoryCache(rounds),
+    diskTypeScript: newDiskTypeScriptInventoryCache(rounds),
+    markdown:       newMarkdownInventoryCache(rounds),
+    schemas:        newPrismaCache(rounds),
+    scans:          newPrismaScanCache(prismaScanCacheLimit, rounds),
+    documents:      newSwaggerCache(rounds),
+    remotes:        newSwaggerCache(rounds),
   }
 }

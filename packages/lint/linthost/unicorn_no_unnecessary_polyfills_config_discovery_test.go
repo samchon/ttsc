@@ -28,14 +28,9 @@ func runNoUnnecessaryPolyfillsInProject(t *testing.T, files map[string]string, r
   filePath := filepath.Join(root, filepath.FromSlash(rel))
   writeFile(t, filePath, source)
 
-  var engine *Engine
-  if options == "" {
-    engine = NewEngine(RuleConfig{unicornNoUnnecessaryPolyfillsRuleName: SeverityError})
-  } else {
-    engine = NewEngineWithResolver(InlineRuleResolver{
-      Rules:   RuleConfig{unicornNoUnnecessaryPolyfillsRuleName: SeverityError},
-      Options: RuleOptionsMap{unicornNoUnnecessaryPolyfillsRuleName: []byte(options)},
-    })
+  engine, err := newRuleSnapshotEngine(unicornNoUnnecessaryPolyfillsRuleName, []byte(options))
+  if err != nil {
+    t.Fatal(err)
   }
   engine.SetCurrentDirectory(root)
   file := parseTSFile(t, filePath, source)

@@ -15,7 +15,6 @@ import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
-import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
 import { CommonJsRuntimeSource } from "./CommonJsRuntimeSource";
@@ -435,50 +434,14 @@ function resolve(
   }
 }
 
-/** Report one input the evaluation read outside a module resolution. */
-function recordPluginDescriptorInput(
-  record: PluginDescriptorInputObserver.InputRecord,
-): void {
+/** Report the configs the evaluation read outside a module resolution. */
+function recordPluginDescriptorProjectInputs(inputs: Iterable<string>): void {
   if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return;
-  PluginDescriptorInputReport.append(
-    PluginDescriptorInputObserver.observe(record, () =>
-      PluginDescriptorInputObservation.invalidate(),
-    ),
-  );
+  for (const input of inputs)
+    PluginDescriptorInputReport.append(
+      PluginDescriptorInputObserver.observe({ resolved: path.resolve(input) }),
+    );
 }
-
-function pluginDescriptorInputRealpath(file: string): string | null {
-  try {
-    return RuntimeFilesystem.realpathWitness(file);
-  } catch {
-    return null;
-  }
-}
-
-function pluginDescriptorInputHash(file: string): string | null {
-  try {
-    const info = fs.statSync(file);
-    if (info.isDirectory()) {
-      return PLUGIN_DESCRIPTOR_DIRECTORY_HASH;
-    }
-    const content = info.isFile()
-      ? RuntimeFilesystem.readObservedRegularFile(file)
-      : undefined;
-    if (content === undefined) return null;
-    const hash = crypto.createHash("sha256").update(content).digest("hex");
-    if (hash === PLUGIN_DESCRIPTOR_DIRECTORY_HASH)
-      PluginDescriptorInputObservation.invalidate();
-    return hash;
-  } catch {
-    return null;
-  }
-}
-
-/** Stable public fingerprint for an existing directory candidate's kind. */
-const PLUGIN_DESCRIPTOR_DIRECTORY_HASH = crypto
-  .createHash("sha256")
-  .update("ttsc:host-input:directory\0")
-  .digest("hex");
 
 function runtimeFilePath(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -805,143 +768,26 @@ function isProcessEntry(real: string): boolean {
 let processEntry: { spelling: string; physical: string } | undefined;
 
 /**
- * Read one owning config while its discovered chain stays unchanged.
- *
- * A preliminary read discovers `extends`; an accepted read is bracketed by
- * equal fingerprints over that exact chain. If churn never settles, ttsx can
- * still execute the last project but reports every observed config as unstable,
- * preventing a later snapshot from certifying the torn result.
+ * Read one owning config. A descriptor evaluation also reports the files it was
+ * read from, as `PluginDescriptorProjectInputs.read` observes them.
  */
 function readPluginDescriptorProjectConfig(
   tsconfig: string,
   templateOptions?: Record<string, unknown>,
 ): ReturnType<typeof readProjectConfig> {
-  const { readProjectConfig: readConfig } = runtimeBuildPath();
-  const read = () =>
+  const { PluginDescriptorProjectInputs, readProjectConfig: readConfig } =
+    runtimeBuildPath();
+  const readProject = () =>
     readConfig({ cwd: path.dirname(tsconfig), tsconfig }, templateOptions);
-  if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return read();
-
-  const observed = new Set<string>([path.resolve(tsconfig)]);
-  let project: ReturnType<typeof readProjectConfig>;
-  try {
-    project = read();
-  } catch (error) {
-    recordPluginDescriptorProjectInputs(observed, true);
-    throw error;
-  }
-  if (!project.configInputsComplete)
-    PluginDescriptorInputObservation.invalidate();
-  let inputs = normalizedProjectConfigPaths(project, tsconfig);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    for (const input of inputs) observed.add(input);
-    const before = pluginDescriptorInputHashes(inputs);
-    const beforeRealpaths = pluginDescriptorInputRealpaths(inputs);
-    const beforeSignatures = HostInputMetadataSignatures.observeAll(inputs);
-    let candidate: ReturnType<typeof readProjectConfig>;
-    try {
-      // A retry can drop an inherited option. Keep only this read's paths.
-      if (templateOptions !== undefined)
-        for (const key of Object.keys(templateOptions))
-          delete templateOptions[key];
-      candidate = read();
-    } catch (error) {
-      recordPluginDescriptorProjectInputs(observed, true);
-      throw error;
-    }
-    if (!candidate.configInputsComplete)
-      PluginDescriptorInputObservation.invalidate();
-    const candidateInputs = normalizedProjectConfigPaths(candidate, tsconfig);
-    for (const input of candidateInputs) observed.add(input);
-    const after = pluginDescriptorInputHashes(candidateInputs);
-    const afterRealpaths = pluginDescriptorInputRealpaths(candidateInputs);
-    const afterSignatures =
-      HostInputMetadataSignatures.observeAll(candidateInputs);
-    if (
-      equalPluginDescriptorInputLists(inputs, candidateInputs) &&
-      equalPluginDescriptorInputHashes(before, after) &&
-      equalPluginDescriptorInputHashes(beforeRealpaths, afterRealpaths) &&
-      beforeSignatures !== undefined &&
-      afterSignatures !== undefined &&
-      equalPluginDescriptorInputHashes(beforeSignatures, afterSignatures)
-    ) {
-      for (const input of candidateInputs) {
-        recordPluginDescriptorInput({
-          hash: after[input]!,
-          realpath: afterRealpaths[input]!,
-          resolved: input,
-        });
-      }
-      return candidate;
-    }
-    project = candidate;
-    inputs = candidateInputs;
-  }
-  recordPluginDescriptorProjectInputs(observed, true);
-  return project;
-}
-
-function normalizedProjectConfigPaths(
-  project: ReturnType<typeof readProjectConfig>,
-  requestedConfig: string,
-): string[] {
-  return [
-    ...new Set(
-      [
-        requestedConfig,
-        ...project.configPaths,
-        ...(project.configInputs ?? []),
-      ].map((file) => path.resolve(file)),
-    ),
-  ].sort();
-}
-
-function pluginDescriptorInputHashes(
-  inputs: readonly string[],
-): Record<string, string | null> {
-  return Object.fromEntries(
-    inputs.map((input) => [input, pluginDescriptorInputHash(input)]),
-  );
-}
-
-function pluginDescriptorInputRealpaths(
-  inputs: readonly string[],
-): Record<string, string | null> {
-  return Object.fromEntries(
-    inputs.map((input) => [input, pluginDescriptorInputRealpath(input)]),
-  );
-}
-
-function equalPluginDescriptorInputLists(
-  first: readonly string[],
-  second: readonly string[],
-): boolean {
-  return (
-    first.length === second.length &&
-    first.every((input, index) => input === second[index])
-  );
-}
-
-function equalPluginDescriptorInputHashes(
-  first: Readonly<Record<string, string | null>>,
-  second: Readonly<Record<string, string | null>>,
-): boolean {
-  return (
-    Object.keys(first).length === Object.keys(second).length &&
-    Object.entries(first).every(([input, hash]) => second[input] === hash)
-  );
-}
-
-function recordPluginDescriptorProjectInputs(
-  inputs: Iterable<string>,
-  unstable: boolean = false,
-): void {
-  for (const input of inputs) {
-    const resolved = path.resolve(input);
-    recordPluginDescriptorInput({
-      resolved,
-      ...(unstable ? { unstable: true } : {}),
-    });
-  }
+  if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1")
+    return readProject();
+  return PluginDescriptorProjectInputs.read({
+    tsconfig,
+    readProject,
+    templateOptions,
+    report: PluginDescriptorInputReport.append,
+    invalidate: PluginDescriptorInputObservation.invalidate,
+  });
 }
 
 /**
@@ -1031,6 +877,7 @@ function emitDescriptorSourcesAlone(
 ): ReadonlyMap<string, string> {
   const {
     DescriptorEmitIndependence,
+    OwnedTempDirectory,
     createProjectTempDirectory,
     resolveTsgo,
     spawnNative,
@@ -1052,7 +899,7 @@ function emitDescriptorSourcesAlone(
       },
     });
   } finally {
-    fs.rmSync(directory, { force: true, recursive: true });
+    OwnedTempDirectory.release(directory);
   }
 }
 
@@ -1114,6 +961,7 @@ function emitOrphanSource(
   format: "commonjs" | "module",
 ): string | null {
   const {
+    OwnedTempDirectory,
     RuntimeIsolatedEmit,
     createProjectTempDirectory,
     recordCacheFileUse,
@@ -1206,7 +1054,7 @@ function emitOrphanSource(
     if (error instanceof RuntimeEmitOwnershipError) throw error;
     return null;
   } finally {
-    fs.rmSync(outDir, { force: true, recursive: true });
+    OwnedTempDirectory.release(outDir);
   }
 }
 
@@ -1229,6 +1077,7 @@ function readCommonJsScanSource(
   offer: (output: ServedSource | null) => void,
 ): string | null {
   const {
+    OwnedTempDirectory,
     RuntimeIsolatedEmit,
     RuntimeModuleFormat,
     createProjectTempDirectory,
@@ -1286,7 +1135,7 @@ function readCommonJsScanSource(
     if (error instanceof RuntimeEmitOwnershipError) throw error;
     return null;
   } finally {
-    fs.rmSync(outDir, { force: true, recursive: true });
+    OwnedTempDirectory.release(outDir);
   }
 }
 
@@ -2741,10 +2590,10 @@ function readFileOrNull(file: string | null): string | null {
  * but never resolved, so a `rootDir` that is itself a symlinked directory stays
  * unresolved. `project.root` arrives through plain `fs.realpathSync`, which
  * follows reparse points but leaves a Windows 8.3 component alone — and
- * {@link realPath} uses `fs.realpathSync.native`, which expands it. The
- * ownership index resolves both sides itself, so a stale spelling cannot make
- * it answer wrongly, but a physical one keeps every lookup on its cheap forward
- * mirror instead of the inverse scan.
+ * {@link realPath} uses `nativeRealpath`, which expands it. The ownership index
+ * resolves both sides itself, so a stale spelling cannot make it answer
+ * wrongly, but a physical one keeps every lookup on its cheap forward mirror
+ * instead of the inverse scan.
  *
  * The entry lane applies the same private-root policy and physical-resolution
  * pass. Volume roots do not enumerate or authorize other source files.

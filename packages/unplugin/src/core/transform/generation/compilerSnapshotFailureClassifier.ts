@@ -2,6 +2,10 @@ import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
 import type { TtscGenerationProofFailure } from "./TtscGenerationProofFailure";
+import { proofFailureKindsThatSay } from "./proofFailureKindsThatSay";
+
+/** Failures that say an input or the project became newer than the compile. */
+const FRESHNESS_KINDS = proofFailureKindsThatSay("moved");
 
 /**
  * Index one native snapshot's recorded inputs for streaming freshness
@@ -35,32 +39,8 @@ export function compilerSnapshotFailureClassifier(
       hash,
     ]),
   );
-  const freshnessKinds = new Set([
-    "content-changed",
-    "realpath-changed",
-    "graph-content-changed",
-    "graph-realpath-changed",
-    "accessible-entries-changed",
-    "file-exists-changed",
-    "directory-exists-changed",
-    "stat-changed",
-    "read-file-changed",
-    "native-file-changed",
-    "native-directory-changed",
-    "native-entry-changed",
-    "native-optional-file-changed",
-    "input-content-changed",
-    "input-metadata-changed",
-    "directory-membership-changed",
-    "directory-changed-during-walk",
-    "file-changed-during-read",
-    "project-membership-event",
-    "membership-policy-learned",
-    "snapshot-mismatch",
-    "changed-during-validation",
-  ]);
   return (failure) => {
-    if (!freshnessKinds.has(failure.kind)) return false;
+    if (!FRESHNESS_KINDS.has(failure.kind)) return false;
     if (failure.domain === "project") return true;
     if (failure.path === undefined) return false;
     const file = path.resolve(failure.path);

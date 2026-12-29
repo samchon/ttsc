@@ -2,174 +2,200 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
-import { TestProject } from "../../../../utils/src/TestProject";
+import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { createLockClaims } from "../../internal/shared-compile/createLockClaims";
 
 /**
  * Verifies a damaged store cannot keep a transform waiting for a publication
  * that no worker can write (#3388).
  *
- * 1. Claim over files, directory links and a directory in place of an owner.
- * 2. Refuse inspection or retirement and check the original token survives.
- * 3. Release or replace the holder during retirement and let the waiter retry.
+ * 1. Claim over a link, a link to nothing, a file and a directory of another kind.
+ * 2. Refuse a look at the lock, its record, its takeover or its acquisition, and
+ *    check that the holder keeps it.
+ * 3. Release or replace the holder at a look or during a takeover, and let the
+ *    waiter try again.
  *
  * @evidence contracts/testing.md#behavioral-verification
- *   Calls claimSharedCompile over native entries. The pause counts waits and
- *   bounds a stalled claim. Each refusal targets one store operation.
+ *   Real claims meet real entries. The pause counts waits and bounds a stalled
+ *   claim. Each refusal targets one operation of the lock.
  * @evidence contracts/testing.md#independent-expectations
  *   A caller without a claim can compile locally. An unusable lock gives it
- *   nothing to wait for. A competing owner keeps its own token until release.
+ *   nothing to wait for. A lock that could not be read for a moment is worth
+ *   one wait.
  * @evidence contracts/testing.md#distinguishing-cases
- *   Broken and live links, malformed entries and denied operations leave no
- *   claim. A concurrent change allows a later claim. The former holder unit
- *   owns heartbeat timing, silent unnamed directories and competing waiters.
+ *   Broken and live links, foreign entries and denied operations leave no
+ *   claim. A concurrent change allows a later claim. The units of DirectoryLock
+ *   own how each of its operations answers a refusal.
  * @evidence contracts/testing.md#execution-ownership
  *   The exported unit uses one temporary store, per-call filesystem operations
  *   and a pause callback. No compiler, child process or timer delay is needed.
  */
 export async function test_shared_compile_bypasses_unusable_locks(): Promise<void> {
-  const native = fs.promises;
-  const store = TestProject.tmpdir("ttsc-unplugin-lock-");
-  const identity = "a".repeat(32);
-  const state = "b".repeat(64);
-  const lock = path.join(store, `${identity}-${state}.lock`);
-  const owner = path.join(lock, "owner");
-  const dead = `${0x7fffffff}:gone`;
-  const live = `${process.pid}:here`;
-  const unusable = async (io = native) => {
-    let waits = 0;
-    const claim = await claimSharedCompile(store, identity, state, {
-      adopt: true,
-      environment: {},
-      io,
-      pause: async () => {
-        if (++waits > 1) throw new Error("stalled waiter");
-      },
-    });
-    if (claim?.kind === "compile") claim.release();
-    assert.equal(waits, 0, "an unusable lock must not wait");
-    assert.equal(claim, undefined);
+  const { acquire, dispose, hold, lock, store } = await createLockClaims();
+  const current = path.join(lock, "current");
+  const refuse = (code: string): never => {
+    throw Object.assign(new Error("denied"), { code });
   };
-
-  // The first claim also prunes. A link to a departed holder's directory
-  // belongs to neither the pruner nor a new claimant.
-  const target = path.join(store, "target");
-  const file = path.join(target, "owner");
-  const other = path.join(store, "other.lock");
-  const moved = path.join(store, "moved");
-  const kind = process.platform === "win32" ? "junction" : "dir";
-  fs.mkdirSync(target);
-  fs.writeFileSync(file, dead);
-  fs.symlinkSync(target, other, kind);
-  fs.mkdirSync(moved);
-  fs.symlinkSync(moved, lock, kind);
-  fs.rmdirSync(moved);
-  await unusable();
-  assert.ok(fs.lstatSync(lock).isSymbolicLink());
-  assert.ok(fs.lstatSync(other).isSymbolicLink());
-  fs.unlinkSync(lock);
-  fs.renameSync(other, lock);
-  await unusable();
-  assert.ok(fs.lstatSync(lock).isSymbolicLink());
-  assert.equal(fs.readFileSync(file, "utf8"), dead);
-  fs.unlinkSync(lock);
-
-  fs.writeFileSync(lock, "other");
-  await unusable();
-  assert.equal(fs.readFileSync(lock, "utf8"), "other");
-  fs.unlinkSync(lock);
-  fs.mkdirSync(lock);
-  fs.mkdirSync(owner);
-  await unusable();
-  assert.ok(fs.lstatSync(owner).isDirectory());
-  fs.rmdirSync(owner);
-
-  fs.writeFileSync(owner, dead);
-  for (const [operation, code, count] of [
-    ["lstat", "ENOENT", 2],
-    ["lstat", "EACCES", 1],
-    ["readFile", "EACCES", 1],
-    ["rename", "EACCES", 1],
-    ["moved", "EACCES", 1],
-  ] as const) {
-    let denied = 0;
-    const io = new Proxy(native, {
-      get: (host, property) => {
-        const member = Reflect.get(host, property);
-        if (property !== (operation === "moved" ? "readFile" : operation))
-          return member;
-        return async (...args: unknown[]) => {
-          const source = args[0];
-          if (
-            operation === "moved"
-              ? String(source).includes(".retired")
-              : source === (operation === "readFile" ? owner : lock)
-          ) {
-            if (++denied > count) throw new Error("repeated refusal");
-            throw Object.assign(new Error("denied"), { code });
-          }
-          return Reflect.apply(member, host, args);
-        };
-      },
-    });
-    await unusable(io);
-    assert.equal(denied, count, operation);
-    assert.equal(fs.readFileSync(owner, "utf8"), dead, operation);
-  }
-
-  // A real release during inspection opens the path on the very next claim.
-  let released = false;
-  const retry = await claimSharedCompile(store, identity, state, {
-    adopt: false,
-    io: new Proxy(native, {
-      get: (host, property) => {
-        const member = Reflect.get(host, property);
-        if (property !== "lstat") return member;
-        return async (...args: unknown[]) => {
-          if (args[0] === lock && !released) {
-            released = true;
-            fs.rmSync(lock, { recursive: true });
-          }
-          return Reflect.apply(member, host, args);
-        };
-      },
-    }),
-    pause: async () => {
-      throw new Error("released before inspection");
-    },
-  });
-  if (retry?.kind === "compile") retry.release();
-  assert.ok(released);
-  assert.equal(retry?.kind, "compile");
-
-  for (const replaced of [false, true]) {
-    fs.mkdirSync(lock);
-    fs.writeFileSync(owner, dead);
+  const ask = async (
+    files: Partial<typeof fs> = {},
+    look: () => void = () => undefined,
+  ) => {
     let waits = 0;
-    const claim = await claimSharedCompile(store, identity, state, {
-      adopt: false,
-      io: {
-        ...native,
-        rename: async (from, to) => {
-          if (from === lock) {
-            if (replaced) fs.writeFileSync(owner, live);
-            else fs.rmSync(lock, { recursive: true });
-          }
-          await native.rename(from, to);
+    const claim = await acquire({
+      clock: {
+        now: () => 0,
+        pause: async () => {
+          if (++waits > 1) throw new Error("stalled waiter");
+          look();
         },
       },
-      pause: async () => {
-        if (++waits > 1) throw new Error("ignored release");
-        if (replaced) {
-          assert.equal(fs.readFileSync(owner, "utf8"), live);
-          fs.rmSync(lock, { recursive: true });
-        }
-      },
+      files,
     });
     if (claim?.kind === "compile") claim.release();
-    assert.equal(claim?.kind, "compile");
-    assert.equal(waits, 1);
-    assert.equal(fs.existsSync(lock), false);
-  }
-  assert.deepEqual(fs.readdirSync(store), ["target"]);
+    return { claim: claim?.kind, waits };
+  };
+  const ledger = new TestFailureLedger();
+
+  const target = path.join(store.directory, "target");
+  const kept = path.join(target, "current");
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  for (const [label, make, remains] of [
+    [
+      "a link",
+      () => {
+        fs.mkdirSync(kept, { recursive: true });
+        fs.symlinkSync(target, lock, kind);
+      },
+      () => fs.lstatSync(lock).isSymbolicLink() && fs.existsSync(kept),
+    ],
+    [
+      "a link to nothing",
+      () => {
+        fs.mkdirSync(target, { recursive: true });
+        fs.symlinkSync(target, lock, kind);
+        fs.rmSync(target, { recursive: true });
+      },
+      () => fs.lstatSync(lock).isSymbolicLink(),
+    ],
+    [
+      "a file",
+      () => fs.writeFileSync(lock, "other"),
+      () => fs.readFileSync(lock, "utf8") === "other",
+    ],
+    [
+      "a directory of another kind",
+      () => {
+        fs.mkdirSync(lock);
+        fs.writeFileSync(path.join(lock, "owner"), "other");
+      },
+      () => fs.readFileSync(path.join(lock, "owner"), "utf8") === "other",
+    ],
+  ] as const)
+    await ledger.rowAsync(label, async () => {
+      make();
+      try {
+        assert.deepEqual(await ask(), { claim: undefined, waits: 0 });
+        assert.equal(remains(), true, "it is left alone");
+      } finally {
+        if (fs.lstatSync(lock).isDirectory())
+          fs.rmSync(lock, { recursive: true });
+        else fs.unlinkSync(lock);
+      }
+    });
+
+  for (const [label, files, waits] of [
+    [
+      "a look that is refused",
+      {
+        lstatSync: ((place: string, options: fs.StatSyncOptions) =>
+          place === lock
+            ? refuse("EACCES")
+            : fs.lstatSync(place, options)) as typeof fs.lstatSync,
+      },
+      0,
+    ],
+    [
+      "a record that is refused",
+      {
+        openSync: (file, flags, mode) =>
+          file === path.join(current, "generation")
+            ? refuse("EACCES")
+            : fs.openSync(file, flags, mode),
+      },
+      1,
+    ],
+    [
+      "a takeover that is refused",
+      {
+        renameSync: (from, to) =>
+          from === current ? refuse("EIO") : fs.renameSync(from, to),
+      },
+      0,
+    ],
+  ] as [string, Partial<typeof fs>, number][])
+    await ledger.rowAsync(label, async () => {
+      const dead = await hold();
+      TestDirectoryLock.rewrite(lock, { pid: TestDirectoryLock.ABSENT_PID });
+      const generation = TestDirectoryLock.holder(lock);
+      try {
+        assert.deepEqual(await ask(files), { claim: undefined, waits });
+        assert.equal(TestDirectoryLock.holder(lock), generation);
+      } finally {
+        dead.release();
+      }
+    });
+  await ledger.rowAsync("a free lock that nobody gets", async () => {
+    let attempts = 0;
+    const answer = await ask({
+      renameSync: (from, to) => {
+        if (to === current) {
+          ++attempts;
+          refuse("EPERM");
+        }
+        fs.renameSync(from, to);
+      },
+    });
+    assert.deepEqual(answer, { claim: undefined, waits: 0 });
+    assert.equal(attempts, 3);
+  });
+
+  await ledger.rowAsync("a release right before the look", async () => {
+    const holder = await hold();
+    const answer = await ask({
+      lstatSync: ((place: string, options: fs.StatSyncOptions) => {
+        if (place === lock) holder.release();
+        return fs.lstatSync(place, options);
+      }) as typeof fs.lstatSync,
+    });
+    assert.deepEqual(answer, { claim: "compile", waits: 0 });
+  });
+  for (const replaced of [false, true])
+    await ledger.rowAsync(`a takeover, replaced: ${replaced}`, async () => {
+      const dead = await hold();
+      TestDirectoryLock.rewrite(lock, { pid: TestDirectoryLock.ABSENT_PID });
+      let changed = false;
+      let successor: string | undefined;
+      const answer = await ask(
+        {
+          renameSync: (from, to) => {
+            if (from === current && !changed) {
+              changed = true;
+              if (replaced) successor = TestDirectoryLock.succeed(lock);
+              else TestDirectoryLock.free(lock);
+            }
+            fs.renameSync(from, to);
+          },
+        },
+        () => {
+          assert.equal(TestDirectoryLock.holder(lock), successor);
+          if (replaced) TestDirectoryLock.free(lock);
+        },
+      );
+      dead.release();
+      assert.deepEqual(answer, { claim: "compile", waits: 1 });
+    });
+  ledger.row("what remains", () => assert.deepEqual(store.locks(), []));
+  await dispose();
+  ledger.throwIfFailed("a lock that no worker can use");
 }

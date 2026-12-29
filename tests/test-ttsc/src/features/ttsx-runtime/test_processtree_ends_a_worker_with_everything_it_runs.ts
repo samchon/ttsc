@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import vm from "node:vm";
 import type { WorkerOptions } from "node:worker_threads";
 
-import { ProcessTree } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessTree";
+import { ProcessTree } from "../../../../../packages/ttsc/src/system/process/ProcessTree";
 
 /**
  * Verifies a background worker is started, stopped and ended with its owner by
@@ -15,16 +15,16 @@ import { ProcessTree } from "../../../../../packages/ttsc/src/launcher/internal/
  * writing into a run directory that is being removed (#2043).
  *
  * 1. Start a worker on each platform and read the exact request.
- * 2. Stop running, ended and unstarted workers, with a group that accepts and one
- *    that refuses the signal, and settle only when the worker closed. The
- *    signal is the one that no preload of the program can handle.
+ * 2. Stop running and ended workers, with a group that accepts and one that
+ *    refuses the signal, and settle only when the worker closed. The signal is
+ *    the one that no preload of the program can handle.
  * 3. Follow an owner on each platform, with a thread that starts, fails and cannot
  *    start, and run the watcher's own script against an owner that stays, one
  *    that is gone and one that goes later.
  *
  * @evidence contracts/testing.md#behavioral-verification The production namespace composes every request and the watcher script it hands over is executed as it is.
  * @evidence contracts/testing.md#independent-expectations Requests and signals are written out: a POSIX group is its leader's negated pid, and Windows has no group to signal.
- * @evidence contracts/testing.md#distinguishing-cases Three platforms, a refused group, a child without a pid, an exit code, an ending signal, a present, absent and disappearing owner are separate rows.
+ * @evidence contracts/testing.md#distinguishing-cases Three platforms, a refused group, an exit code, an ending signal, a present, absent and disappearing owner are separate rows.
  * @evidence contracts/testing.md#execution-ownership The operating system is passed in, so no process or thread starts and no state outlives the case.
  */
 export async function test_processtree_ends_a_worker_with_everything_it_runs(): Promise<void> {
@@ -72,12 +72,11 @@ export async function test_processtree_ends_a_worker_with_everything_it_runs(): 
     worker.emit("close", null, "SIGKILL");
     await stopped;
 
-    // A group that refuses the signal, or a child that never got a pid.
+    // A group that refuses the signal.
     refused = true;
-    for (const alone of [child(42), child(undefined)]) {
-      ProcessTree.killSync(alone, system);
-      assert.deepEqual(alone.kills, ["SIGKILL"]);
-    }
+    const alone = child(42);
+    ProcessTree.killSync(alone, system);
+    assert.deepEqual(alone.kills, ["SIGKILL"]);
     refused = false;
     signals.length = 0;
 
@@ -164,7 +163,7 @@ export async function test_processtree_ends_a_worker_with_everything_it_runs(): 
 type Child = ChildProcess & { kills: unknown[] };
 
 /** A running child as Node hands it over. */
-function child(pid: number | undefined): Child {
+function child(pid: number): Child {
   const made = Object.assign(new EventEmitter(), {
     pid,
     exitCode: null,

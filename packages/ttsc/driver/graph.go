@@ -11,6 +11,8 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // bundledScheme prefixes the virtual paths of the TypeScript-Go standard
@@ -130,7 +132,7 @@ func (proof *LinkedCheckInputProof) observe(name string, next TransformInputObse
   if proof.Failures[name] != "" {
     return
   }
-  observation, failure := mergeInputObservation(proof.Observations[name], next)
+  observation, failure := proof.Observations[name].Merge(next)
   if failure != "" {
     proof.fail(name, string(failure))
     return
@@ -241,7 +243,7 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
       for index, key := range carried {
         carried[index] = transformInputPath(cwd, key)
       }
-      prog.inputObserver.adopt(carried, prog.replacedInputs)
+      prog.inputObserver.Adopt(carried, prog.replacedInputs)
     }
   }
   prog.replacedInputs = nil
@@ -345,7 +347,7 @@ func (graph *TransformGraph) attachInputProof(prog *Program, cwd string) {
 // attachObservedInputProof projects only this observer's existing predicates.
 // Failed CLI/config loads use it without constructing a compiler Program;
 // successful graph construction retains the same realized-source requirements.
-func (graph *TransformGraph) attachObservedInputProof(observer *inputObservationFS, cwd string) {
+func (graph *TransformGraph) attachObservedInputProof(observer *inputledger.Ledger, cwd string) {
   inputs := map[string]struct{}{}
   realized := map[string]struct{}{}
   addRealized := func(input string) {
@@ -381,14 +383,14 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
     failures = map[string]string{}
   }
   for input := range inputs {
-    observation, predicateFailure := observer.predicateProof(transformInputPath(cwd, input))
+    observation, predicateFailure := observer.Prove(transformInputPath(cwd, input))
     if predicateFailure == "" {
       observations[input] = observation
     }
     var hash, realpath *string
     legacyFailure := predicateFailure
     if predicateFailure == "" {
-      hash, realpath, legacyFailure = legacyProofFromObservation(observation)
+      hash, realpath, legacyFailure = observation.Legacy()
     }
     if legacyFailure != "" {
       // A resolver input can have a complete predicate proof that the legacy
@@ -397,7 +399,7 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
       // for that input; only a predicate failure, or any realized-input
       // failure, makes the generation inadmissible.
       _, isRealized := realized[input]
-      if isRealized || (predicateFailure != "" && predicateFailure != inputProofUnobserved) {
+      if isRealized || (predicateFailure != "" && predicateFailure != inputledger.FailureUnobserved) {
         failures[input] = string(legacyFailure)
       }
       continue
@@ -474,19 +476,18 @@ func configChain(prog *Program, cwd string) []string {
 // can join sections by key.
 //
 // @evidence contracts/common.md#principled-implementation One key convention keeps source, dependency, and graph sections joinable across project boundaries.
-// @evidence contracts/common.md#clear-and-simple-design Native relative-path calculation and one escape predicate choose serialization.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Structural traversal and cross-volume checks replace guessed string-prefix roots.
+// @evidence contracts/common.md#clear-and-simple-design pathidentity decides whether the file lies inside, and this function only chooses the spelling.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Paths are compared name by name, so neither a sibling with a common beginning nor a folder `..x` is misplaced.
 // @evidence contracts/common.md#meaningful-documentation Native prose states absolute input and outside-root behavior following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation filepath.Rel handles volumes and separators; ToSlash supplies envelope spelling.
-// @evidence contracts/performance.md#efficient-algorithms Native filepath.Rel normalization, volume/segment comparisons, escape-prefix checks and ToSlash output copying scale with cwd/fileName/relative path text. Delegation does not make this conversion constant work; the relative result is preferred when structurally within cwd, with no filesystem traversal or repeated collection scan.
+// @evidence contracts/portability.md#os-neutral-implementation Volumes, separators and the letter case follow the running system; ToSlash supplies envelope spelling.
+// @evidence contracts/performance.md#efficient-algorithms One walk over the names of cwd and one conversion of the separators, without a question to the disk.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This conversion owns no repeated-work coordinator.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the caller-owned result is retained.
 func TransformOutputKey(cwd, fileName string) string {
-  rel, err := filepath.Rel(cwd, fileName)
-  if err != nil || isOutsideRelativePath(rel) {
-    return filepath.ToSlash(fileName)
+  if relative, inside := pathidentity.SystemRelative(cwd, fileName); inside {
+    return filepath.ToSlash(relative)
   }
-  return filepath.ToSlash(rel)
+  return filepath.ToSlash(fileName)
 }
 
 // transformInputPath is the native path of an envelope key.
@@ -496,10 +497,4 @@ func transformInputPath(cwd, key string) string {
     return file
   }
   return filepath.Join(cwd, file)
-}
-
-// isOutsideRelativePath reports whether rel escapes the project root (starts
-// with ".." or is exactly "..").
-func isOutsideRelativePath(rel string) bool {
-  return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

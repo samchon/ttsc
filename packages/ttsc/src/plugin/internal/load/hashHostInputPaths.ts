@@ -26,48 +26,14 @@ import { HostInputObservationPhase } from "./HostInputObservationPhase";
  */
 export function hashHostInputPaths(
   files: readonly string[],
-  observed?: Map<string, string | null> | HostInputObservationPhase.Phase,
-  observe?: (file: string) => string | null,
+  phase: HostInputObservationPhase.Phase = HostInputObservationPhase.create(),
 ): Record<string, string | null> {
+  HostInputObservationPhase.hashKnownFiles(files, phase);
   const out: Record<string, string | null> = {};
-  if (observe !== undefined) {
-    const map = HostInputObservationPhase.isPhase(observed)
-      ? observed.hashes
-      : observed;
-    for (const file of files) {
-      const resolved = path.resolve(file);
-      if (Object.prototype.hasOwnProperty.call(out, resolved)) continue;
-      let digest: string | null | undefined;
-      if (map !== undefined && map.has(resolved)) {
-        digest = map.get(resolved);
-      } else {
-        digest = observe(resolved);
-        map?.set(resolved, digest);
-      }
-      if (digest !== undefined) out[resolved] = digest;
-    }
-    return out;
-  }
-  const phase = HostInputObservationPhase.isPhase(observed)
-    ? observed
-    : HostInputObservationPhase.create();
-  const legacyMap = HostInputObservationPhase.isPhase(observed)
-    ? undefined
-    : observed;
-  if (legacyMap === undefined)
-    HostInputObservationPhase.hashKnownFiles(files, phase);
   for (const file of files) {
     const resolved = path.resolve(file);
-    if (Object.prototype.hasOwnProperty.call(out, resolved)) continue;
-    let digest: string | null | undefined;
-    if (legacyMap !== undefined && legacyMap.has(resolved)) {
-      digest = legacyMap.get(resolved)!;
-    } else {
-      digest = HostInputObservationPhase.hash(resolved, phase);
-      if (digest === undefined) continue;
-      legacyMap?.set(resolved, digest);
-    }
-    out[resolved] = digest;
+    const digest = HostInputObservationPhase.hash(resolved, phase);
+    if (digest !== undefined) out[resolved] = digest;
   }
   return out;
 }

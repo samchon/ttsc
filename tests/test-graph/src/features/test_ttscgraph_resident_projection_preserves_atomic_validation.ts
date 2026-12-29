@@ -79,8 +79,8 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
       ({ tx }) => (tx.protocolVersion = 2),
     ],
     [
-      "ttscgraph sends dump schema v9, this client reads v8",
-      ({ tx }) => (tx.schemaVersion = 9),
+      "ttscgraph sends dump schema v10, this client reads v9",
+      ({ tx }) => (tx.schemaVersion = 10),
     ],
     ["native transaction sequence is invalid", ({ tx }) => (tx.sequence = 0)],
     ["native transaction sequence is invalid", ({ tx }) => (tx.sequence = 1.5)],
@@ -670,7 +670,7 @@ function transaction(
   };
   return {
     protocolVersion: 1,
-    schemaVersion: 8,
+    schemaVersion: 9,
     project: "/fixture",
     ...fields,
     sequence,

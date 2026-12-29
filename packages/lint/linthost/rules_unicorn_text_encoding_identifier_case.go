@@ -162,7 +162,7 @@ func unicornTextEncodingIsJsxCharsetAttribute(node *shimast.Node) bool {
     return false
   }
   attrName := strings.ToLower(jsxAttrName(jsxAttr.Name()))
-  switch strings.ToLower(jsxTagName(tagName)) {
+  switch strings.ToLower(identifierText(tagName)) {
   case "meta":
     return attrName == "charset"
   case "form":

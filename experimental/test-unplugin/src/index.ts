@@ -1,9 +1,12 @@
+import assert from "node:assert/strict";
 import cp from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 
+import { ExperimentCommands } from "../../shared/src/ExperimentCommands.ts";
+import { ExperimentTarballs } from "../../shared/src/ExperimentTarballs.ts";
+import { assertConsoleOutput } from "../../shared/src/assertConsoleOutput.ts";
 import { test_packed_bun_build } from "./contracts/builds/test_packed_bun_build.mjs";
 import { test_packed_bun_runtime } from "./contracts/builds/test_packed_bun_runtime.mjs";
 import { test_packed_entrypoints } from "./contracts/builds/test_packed_entrypoints.mjs";
@@ -20,7 +23,6 @@ import { test_packed_webpack } from "./contracts/builds/test_packed_webpack.mjs"
 
 const experimentRoot = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(experimentRoot, "../..");
-const tarballs = path.join(root, "experimental", "tarballs");
 const workspace = path.join(experimentRoot, ".tmp", "project");
 const dependencyStore = path.join(experimentRoot, ".tmp", "install");
 // The consumer is rebuilt each run; its content-keyed plugin cache survives
@@ -33,7 +35,15 @@ const pluginCache = path.resolve(
 const skipPack = process.argv.includes("--skip-pack");
 const platformKey = `${process.platform}-${process.arch}`;
 const platformTarball = `ttsc-${platformKey}`;
-const installedPlugins = ["banner", "lint", "paths", "strip"];
+const allTarballs = [
+  "ttsc",
+  platformTarball,
+  "unplugin",
+  "banner",
+  "lint",
+  "paths",
+  "strip",
+];
 const registryDependencies = [
   "@farmfe/core@1.7.11",
   "@react-router/dev@8.4.0",
@@ -52,7 +62,7 @@ const registryDependencies = [
   "react-dom@19.2.7",
   // Native TypeScript 7 ships no classic JS compiler API, which Next's built-in
   // TypeScript integration loads at build start. ttsc instead receives the
-  // workspace `tsc` binary through TTSC_TSGO_BINARY (set in `run`), so the
+  // workspace `tsc` binary through TTSC_TSGO_BINARY (set in `commands`), so the
   // consumer only needs the legacy compiler here to satisfy Next.
   "typescript@6.0.3",
   "vite@7.3.6",
@@ -134,9 +144,9 @@ const buildPhases = {
 
 /**
  * Absolute path to the workspace's native `tsc` binary, forwarded to ttsc via
- * TTSC_TSGO_BINARY (see `run`). This lets the experimental consumer omit the
- * native `typescript` package, which Next would otherwise discover and fail on
- * (its TypeScript integration cannot load native TypeScript 7).
+ * TTSC_TSGO_BINARY (see `commands`). This lets the experimental consumer omit
+ * the native `typescript` package, which Next would otherwise discover and fail
+ * on (its TypeScript integration cannot load native TypeScript 7).
  */
 function resolveTscBinary() {
   const packageJson = requireFromRoot.resolve("typescript/package.json");
@@ -149,12 +159,20 @@ function resolveTscBinary() {
     process.platform === "win32" ? "tsc.exe" : "tsc",
   );
 }
-const TSC_BINARY = resolveTscBinary();
+const commands = new ExperimentCommands({
+  // ttsc resolves the native `tsc` binary from here, so the consumer need
+  // not install the native `typescript` package (Next cannot load it).
+  TTSC_TSGO_BINARY: resolveTscBinary(),
+  TTSC_CACHE_DIR: pluginCache,
+});
+const run = (command: string, cwd: string) => commands.run(command, cwd);
+const tarballs = new ExperimentTarballs(root, commands);
 
 // A failure ends the process through its exit code rather than as an uncaught
 // exception, which exits at once: macOS takes writes to a pipe
-// asynchronously, so the output `run` writes for a failed command just before
-// it throws, the host matrix's failure detail among it, was cut short there.
+// asynchronously, so the output `commands` writes for a failed command just
+// before it throws, the host matrix's failure detail among it, was cut short
+// there.
 try {
   const phase = process.argv
     .find((argument) => argument.startsWith("--validation-phase="))
@@ -175,7 +193,8 @@ export async function test_unplugin_package_e2e() {
     commandExists("bun"),
     "The complete adapter contract requires Bun on PATH (CI pins its version).",
   );
-  if (!skipPack) prepareCurrentTarballs();
+  if (!skipPack)
+    tarballs.pack(allTarballs, process.env.TTSC_UNPLUGIN_SKIP_BUILD !== "1");
   prepareWorkspace();
   installTarballs();
   const failed = await runIndependent(
@@ -221,39 +240,6 @@ function executeBuildPhase(phase: string): Promise<number> {
     child.on("error", (error) => console.error(error));
     child.on("close", (code) => resolve(code ?? 1));
   });
-}
-
-function prepareCurrentTarballs() {
-  if (process.env.TTSC_UNPLUGIN_SKIP_BUILD !== "1") run("pnpm run build", root);
-
-  fs.mkdirSync(tarballs, { recursive: true });
-  for (const name of [
-    "ttsc",
-    platformTarball,
-    "unplugin",
-    ...installedPlugins,
-  ]) {
-    fs.rmSync(path.join(tarballs, `${name}.tgz`), { force: true });
-  }
-
-  packPackage("ttsc", "ttsc");
-  packPackage(platformTarball, platformTarball);
-  packPackage("unplugin", "unplugin");
-  for (const name of installedPlugins) packPackage(name, name);
-}
-
-function packPackage(packageDirName, tarballName) {
-  const packageDir = path.join(root, "packages", packageDirName);
-  assert(fs.existsSync(packageDir), `${packageDirName} package must exist`);
-
-  // Straight into the tarball directory, as the workflows pack: a
-  // tarball packed into the package directory outlives the run there.
-  const output = path.join(tarballs, `${tarballName}.tgz`);
-  run(`pnpm pack --out ${JSON.stringify(output)}`, packageDir);
-  assert(
-    fs.existsSync(output),
-    `${packageDirName} package tarball must be created`,
-  );
 }
 
 function prepareWorkspace() {
@@ -830,25 +816,11 @@ function installTarballs() {
     path.join(dependencyStore, "package.json"),
     JSON.stringify({ private: true, name: "ttsc-validation-dependencies" }),
   );
-  const command = [
-    "npm install",
-    "--ignore-scripts",
-    "--no-audit",
-    "--no-fund",
-    // Retry transient npm registry errors (ECONNRESET / 5xx mid-stream
-    // resets) before failing the run. Default `--fetch-retries=2` was
-    // not enough on macOS runners; bump to 5 with explicit timeouts.
-    "--fetch-retries=5",
-    "--fetch-retry-mintimeout=10000",
-    "--fetch-retry-maxtimeout=60000",
-    ...registryDependencies,
-    "typescript-native@npm:typescript@7.0.2",
-    tarball("ttsc"),
-    tarball(platformTarball),
-    tarball("unplugin"),
-    ...installedPlugins.map(tarball),
-  ].join(" ");
-  run(command, dependencyStore);
+  tarballs.install(
+    dependencyStore,
+    [...registryDependencies, "typescript-native@npm:typescript@7.0.2"],
+    allTarballs,
+  );
   const installed = JSON.parse(
     fs.readFileSync(path.join(dependencyStore, "package.json"), "utf8"),
   ).dependencies;
@@ -891,7 +863,7 @@ function verifyEcosystemContracts() {
     path.join(workspace, "contracts"),
     { recursive: true },
   );
-  run("node contracts/index.mjs", workspace, {}, { inheritOutput: true });
+  commands.run("node contracts/index.mjs", workspace, "inherit");
 }
 
 function verifyViteBuild() {
@@ -1039,7 +1011,8 @@ function assertBuiltOutput(relative, expected, label) {
   );
   assertConsoleOutput(
     `node ${relative}`,
-    runNode([output], workspace, `node ${relative}`).stdout,
+    commands.execute(process.execPath, [output], workspace, `node ${relative}`)
+      .stdout,
     expected,
   );
 }
@@ -1076,68 +1049,4 @@ function commandExists(command) {
     windowsHide: true,
   });
   return result.status === 0;
-}
-
-function assertConsoleOutput(command, stdout, expected) {
-  const actual = stdout.trim();
-  assert(
-    actual === expected,
-    `${command} must print ${JSON.stringify(expected)} to stdout, got ${JSON.stringify(actual)}`,
-  );
-}
-
-function tarball(name) {
-  const file = path.join(tarballs, `${name}.tgz`);
-  assert(fs.existsSync(file), `${name}.tgz must exist`);
-  return file;
-}
-
-function run(command, cwd, extraEnv = {}, options = { inheritOutput: false }) {
-  console.log(`$ ${command}`);
-  try {
-    const result = cp.execSync(command, {
-      cwd,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        ...extraEnv,
-        npm_config_cache:
-          process.env.npm_config_cache ||
-          path.join(os.tmpdir(), "ttsc-npm-cache"),
-        // ttsc resolves the native `tsc` binary from here, so the consumer need
-        // not install the native `typescript` package (Next cannot load it).
-        TTSC_TSGO_BINARY: TSC_BINARY,
-        TTSC_CACHE_DIR: pluginCache,
-      },
-      maxBuffer: 1024 * 1024 * 64,
-      stdio: options.inheritOutput ? "inherit" : ["ignore", "pipe", "pipe"],
-    });
-    if (result) process.stdout.write(result);
-    return { stdout: result ?? "" };
-  } catch (error) {
-    if (error.stdout) process.stdout.write(error.stdout);
-    if (error.stderr) process.stderr.write(error.stderr);
-    throw error;
-  }
-}
-
-function runNode(args, cwd, label) {
-  console.log(`$ ${label ?? [process.execPath, ...args].join(" ")}`);
-  const result = cp.spawnSync(process.execPath, args, {
-    cwd,
-    encoding: "utf8",
-    env: process.env,
-    maxBuffer: 1024 * 1024 * 64,
-    windowsHide: true,
-  });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
-  assert(result.status === 0, `node ${args.join(" ")} failed`);
-  return result;
-}
-
-function assert(condition, message) {
-  if (!condition) {
-    throw new Error(message);
-  }
 }

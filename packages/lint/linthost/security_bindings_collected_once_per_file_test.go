@@ -43,11 +43,11 @@ func TestSecurityBindingsCollectedOncePerFile(t *testing.T) {
   })
   engine.SetSerial(true)
 
-  before := securityWrittenCollectCount.Load()
+  before := writtenCollectCount.Load()
   if got := len(engine.Run(files, nil)); got != want {
     t.Errorf("the rules report %d calls, want %d", got, want)
   }
-  if got := securityWrittenCollectCount.Load() - before; got != int64(len(files)) {
+  if got := writtenCollectCount.Load() - before; got != int64(len(files)) {
     t.Errorf("the rules searched %d files %d times", len(files), got)
   }
 }

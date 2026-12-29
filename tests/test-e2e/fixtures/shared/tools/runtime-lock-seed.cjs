@@ -1,4 +1,4 @@
-const { acquireDependencyBuildLock } = require(process.env.TTSC_E2E_LOCK_IMPLEMENTATION);
+const { ttsxLock } = require(process.env.TTSC_E2E_LOCK_IMPLEMENTATION);
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -33,7 +33,7 @@ try {
 fs.writeFileSync(process.env.TTSC_E2E_REGISTER_DIAGNOSTICS, JSON.stringify({ includedRejected: true, firstExecuted: true, excludedRejected: true, markersAbsent: !fs.existsSync(marker) }));
 // Checked preparation uses this namespace before the terminal lock is held.
 // Holding it across the register builds would block the same compiler owner.
-if (acquireDependencyBuildLock(process.env.TTSC_E2E_LOCK_DIRECTORY) === null)
+if (typeof ttsxLock(process.env.TTSC_E2E_LOCK_DIRECTORY).acquire() === "string")
   throw new Error("the lock was not acquired");
 console.log("holder-acquired");
 require(process.env.TTSC_E2E_MISSING_OWNED_SOURCE);

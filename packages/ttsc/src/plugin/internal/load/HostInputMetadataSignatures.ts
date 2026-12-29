@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
+
 /**
  * Observe host-input metadata signatures that survive content-preserving reads
  * while exposing A-B-A replacement.
@@ -295,10 +297,5 @@ export namespace HostInputMetadataSignatures {
       if (parent === current) return undefined;
       current = parent;
     }
-  }
-
-  function isMissingPathError(error: unknown): boolean {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    return code === "ENOENT" || code === "ENOTDIR";
   }
 }

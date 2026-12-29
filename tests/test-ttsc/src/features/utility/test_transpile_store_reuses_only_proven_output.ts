@@ -43,6 +43,7 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
       directory,
       version,
       load: () => ({
+        JsxEmit: { ReactJSX: "jsx" },
         ModuleKind: { CommonJS: "cjs", ESNext: "esm" },
         ScriptTarget: { ESNext: "latest" },
         transpileModule: (

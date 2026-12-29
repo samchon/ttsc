@@ -14,6 +14,7 @@ import (
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // observedProjectInputRule exercises the optional actual reader contract in the
@@ -145,7 +146,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   if *prog.inputReader.inputs[document] != hex.EncodeToString(rawSum[:]) {
     t.Fatal("raw host hash substituted decoded compiler text")
   }
-  proof, failure := prog.inputObserver.predicateProof(document)
+  proof, failure := prog.inputObserver.Prove(document)
   if failure != "" || proof.ReadFile == nil || proof.ReadFile.Hash == *prog.inputReader.inputs[document] {
     t.Fatal("raw and decoded proofs collapsed")
   }
@@ -186,7 +187,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   if err != nil || len(rawListing) != 2 {
     t.Fatalf("native listing: %v %v", rawListing, err)
   }
-  rawProof, rawFailure := prog.inputObserver.predicateProof(tree)
+  rawProof, rawFailure := prog.inputObserver.Prove(tree)
   if rawFailure != "" || rawProof.AccessibleEntries != nil {
     t.Fatalf("raw ReadDir borrowed compiler query authority: %#v %s", rawProof, rawFailure)
   }
@@ -202,13 +203,12 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   if _, err := prog.inputReader.ReadDir(tree); err != nil {
     t.Fatal(err)
   }
-  compilerProof, compilerFailure := prog.inputObserver.predicateProof(tree)
+  compilerProof, compilerFailure := prog.inputObserver.Prove(tree)
   if compilerFailure != "" || compilerProof.AccessibleEntries == nil || prog.inputReader.incomplete {
     t.Fatalf("raw/compiler queries conflicted: %#v %s", compilerProof, compilerFailure)
   }
   graphAfterListing := prog.checkGraph()
-  listingKey := lintInputKey(prog.cwd, tree)
-  if got := graphAfterListing.InputObservations[listingKey].NativePredicates; len(got) != 1 || got[0].Digest != directory.Digest {
+  if got := graphAfterListing.InputObservations["walk"].NativePredicates; len(got) != 1 || got[0].Digest != directory.Digest {
     t.Fatalf("same-generation publisher lost native listing: %#v", got)
   }
   failureReader := newProjectInputReader(prog.inputObserver)
@@ -262,7 +262,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
 
   // One path whose answers contradict each other is left out, and the rest is
   // no complete proof any more.
-  holds := func(observations map[string]transformInputObservation) bool {
+  holds := func(observations map[string]inputledger.Observation) bool {
     _, held := observations[document]
     return held
   }
@@ -270,7 +270,8 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   if !complete || !holds(before) {
     t.Fatalf("the observations before a contradiction: complete = %t, document = %t", complete, holds(before))
   }
-  prog.inputObserver.observe(document, observedInput{proof: transformInputObservation{FileExists: boolPointer(false)}})
+  exists := false
+  prog.inputObserver.Observe(document, inputledger.Observation{FileExists: &exists})
   after, complete := prog.compilerObservations()
   if complete || holds(after) || len(after) != len(before)-1 {
     t.Fatalf("the observations after a contradiction: complete = %t, document = %t, %d of %d paths", complete, holds(after), len(after), len(before))

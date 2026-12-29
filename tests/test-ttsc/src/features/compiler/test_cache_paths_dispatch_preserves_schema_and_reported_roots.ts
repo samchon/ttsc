@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { runTtsc } from "../../../../../packages/ttsc/src/launcher/internal/runTtsc";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies cache command parsing and reporting through its source dispatcher.
@@ -14,11 +15,12 @@ import { runTtsc } from "../../../../../packages/ttsc/src/launcher/internal/runT
  *
  * 1. Query canonical, mixed-case, project-alias and `TTSC_CACHE_DIR` env arguments
  *    with explicit and relocated roots.
- * 2. Require independently authored path fields for each successful query.
+ * 2. Require independently authored path fields for each successful query. Read
+ *    the same roots as text, from a directory without a project.
  * 3. Reject attached/spaced JSON values and unsupported/unknown options with their
- *    literal errors.
+ *    literal errors, and a project that is not there.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual runTtsc and its private parseCachePathsArgs, project resolver and cache report operation. Four accepted argv/environment queries require status zero and literal cwd/project/cache/plugin/Go roots plus required, cacheable and accelerator arrays. Four invalid lists require status two, empty stdout and exact stderr.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual runTtsc and its private parseCachePathsArgs, project resolver and cache report operation. Four accepted argv/environment queries require status zero and literal cwd/project/cache/plugin/Go roots plus required, cacheable and accelerator arrays. Six invalid lists require status two, empty stdout and exact stderr.
  * @evidence contracts/testing.md#independent-expectations Expected path components, source provenance and complete error messages are authored literals from the cache command contract; one command's report is never used as another's oracle.
  * @evidence contracts/testing.md#distinguishing-cases Canonical and uppercase JSON/cwd/cache names contrast with JSON attached true, spaced false, unsupported binary and unknown options. Project alias -P selects the authored tsconfig while explicit flag, default and TTSC_CACHE_DIR-relocated cache roots are all checked.
  * @evidence contracts/testing.md#execution-ownership This direct source unit uses a temporary resolver input and streams of its own, spawns no command and builds no artifact. The whole command belongs here: its refusals, its report, its status and both streams.
@@ -29,14 +31,9 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
   );
   let stdout = "";
   let stderr = "";
-  const failures: Error[] = [];
-  const check = (argv: readonly string[], action: () => void): void => {
-    try {
-      action();
-    } catch (cause) {
-      failures.push(new Error(argv.join(" "), { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
+  const check = (argv: readonly string[], action: () => void): void =>
+    ledger.row(argv.join(" "), action);
   const environment: NodeJS.ProcessEnv = {};
   const host = {
     environment,
@@ -111,7 +108,43 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
         requiredRoots: [path.join(externalCache, "plugins")],
       });
     });
+    // No config lies above the temporary directory itself.
+    const bare = path.dirname(root);
+    stdout = stderr = "";
+    check([`--cwd=${bare}`], () => {
+      assert.equal(
+        runTtsc(["cache", "paths", `--cwd=${bare}`, "--cache-dir=own"], host),
+        0,
+      );
+      assert.equal(stderr, "");
+      assert.deepEqual(stdout.split("\n"), [
+        "ttsc source-plugin cache paths:",
+        `  cache root       ${path.join(bare, "own")}`,
+        `  plugin binaries  ${path.join(bare, "own", "plugins")}`,
+        `  go build cache   ${goRoot} (TTSC_GO_CACHE_DIR)`,
+        "",
+        "Persist this required cache to skip cold plugin rebuilds:",
+        `  ${path.join(bare, "own", "plugins")}`,
+        "Optionally persist this Go object accelerator for future cache misses:",
+        `  ${goRoot}`,
+        "",
+      ]);
+    });
+    stdout = stderr = "";
+    check(["-P", "absent.json"], () => {
+      assert.equal(
+        runTtsc(["cache", "paths", "--cwd", root, "-P", "absent.json"], host),
+        2,
+      );
+      assert.equal(stdout, "");
+      assert.match(stderr, /absent\.json/);
+    });
     for (const [argv, expected] of [
+      [["--cwd"], "ttsc: --cwd requires a value\n"],
+      [
+        ["--cache-dir", "--json"],
+        'ttsc: --cache-dir requires a value (next token "--json" starts with "-")\n',
+      ],
       [["--json=true"], "ttsc: --json does not take a value\n"],
       [["--json", "false"], 'ttsc: cache paths does not support "false"\n'],
       [["--binary", "tsgo"], 'ttsc: cache paths does not support "--binary"\n'],
@@ -135,6 +168,5 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
       retryDelay: 100,
     });
   }
-  if (failures.length)
-    throw new AggregateError(failures, "cache dispatcher source cases failed");
+  ledger.throwIfFailed("cache dispatcher source cases failed");
 }

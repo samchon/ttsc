@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -61,13 +62,13 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
   const complete = {
     compilerArguments: { identity: hash, runExternalCode: true },
     dependencies: ["/root/lib.d.ts"],
-    environmentInputs: { MODE: null },
+    environmentInputs: { MODE: hash },
     globals: ["/root/env.d.ts"],
     inputs: {
       folder: { identity: "id", missing: true, unavailable: "not-file" },
       gone: { identity: "id", missing: true, unavailable: "missing" },
       graph: input({ codec: "graph", hash: "x", realpath: null }),
-      host: input({ codec: "host", hash: "x" }),
+      host: input({ codec: "host", hash: "x", manifest: "x" }),
       linked: input({ codec: "graph", hash: "x", realpath: "/real" }),
       predicates: input({
         codec: "predicates",
@@ -115,36 +116,52 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     return readProjectRecordFile(file);
   };
 
+  const ledger = new TestFailureLedger();
+
   // 1. The whole record, and the other values the format allows.
-  assert.deepEqual(read(complete), complete);
+  ledger.row("complete record", () =>
+    assert.deepEqual(read(complete), complete),
+  );
   for (const key of ["host", "folder"] as const)
     for (const workspace of [null, {}, { entries: [] }])
-      assert.equal(
-        read(changed(`inputs.${key}`, { ...complete.inputs[key], workspace })),
-        undefined,
-        "live workspace evidence cannot come from disk",
+      ledger.row(`workspace ${key}: ${JSON.stringify(workspace)}`, () =>
+        assert.equal(
+          read(
+            changed(`inputs.${key}`, { ...complete.inputs[key], workspace }),
+          ),
+          undefined,
+          "live workspace evidence cannot come from disk",
+        ),
       );
-  assert.equal(
-    read(changed("membership", { ...complete.membership, codec: "host" })),
-    undefined,
-    "the observer chooses the membership codec",
+  ledger.row("membership codec", () =>
+    assert.equal(
+      read(changed("membership", { ...complete.membership, codec: "host" })),
+      undefined,
+      "the observer chooses the membership codec",
+    ),
   );
-  assert.deepEqual(
-    read(changed("membership", { ...complete.membership, extra: true })),
-    complete,
+  ledger.row("membership extra", () =>
+    assert.deepEqual(
+      read(changed("membership", { ...complete.membership, extra: true })),
+      complete,
+    ),
   );
   for (const [at, value] of [
     ["membership", null],
     ["recoveryTree.digest", hash],
   ] as const) {
-    const record = changed(at, value);
-    assert.deepEqual(read(record), record, at);
+    ledger.row(`allowed ${at}`, () => {
+      const record = changed(at, value);
+      assert.deepEqual(read(record), record, at);
+    });
   }
   for (const value of [false, 1, "true"])
-    assert.deepEqual(
-      read(changed("privateStorage", value)),
-      changed("privateStorage", undefined),
-      "only true marks private storage",
+    ledger.row(`privateStorage ${JSON.stringify(value)}`, () =>
+      assert.deepEqual(
+        read(changed("privateStorage", value)),
+        changed("privateStorage", undefined),
+        "only true marks private storage",
+      ),
     );
 
   const P = "membership.policy";
@@ -156,10 +173,18 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     compilerArguments: dictionary,
     "compilerArguments.runExternalCode": flag,
     dependencies: list,
-    environmentInputs: dictionary,
+    // An older version kept the value itself, or null for an unset variable.
+    environmentInputs: [
+      ...dictionary,
+      { MODE: "production" },
+      { MODE: null },
+      { MODE: hash.toUpperCase() },
+      { "": hash },
+    ],
     globals: list,
     "inputs.gone.unavailable": ["elsewhere", null, true],
     "inputs.host.state": dictionary,
+    "inputs.host.state.manifest": text,
     recoveryTree: dictionary,
     routed: list,
     told: [false, 1, null],
@@ -216,16 +241,20 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
 
   // 2. An optional field may be absent.
   for (const at of Object.keys(optional)) {
-    const record = changed(at, undefined);
-    assert.deepEqual(read(record), record, `without ${at}`);
+    ledger.row(`without ${at}`, () => {
+      const record = changed(at, undefined);
+      assert.deepEqual(read(record), record, `without ${at}`);
+    });
   }
 
   // 3. A wrong shape refuses the record, and so does a missing required field.
   const refused = (at: string, value: unknown): void =>
-    assert.equal(
-      read(changed(at, value)),
-      undefined,
-      `${at}: ${JSON.stringify(value)}`,
+    ledger.row(`${at}: ${JSON.stringify(value)}`, () =>
+      assert.equal(
+        read(changed(at, value)),
+        undefined,
+        `${at}: ${JSON.stringify(value)}`,
+      ),
     );
   for (const at of Object.keys(required)) refused(at, undefined);
   for (const table of [optional, required])
@@ -242,9 +271,18 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     JSON.stringify(complete).slice(0, -1),
     JSON.stringify(complete).replace('"signal":1', '"signal":1e999'),
   ]) {
-    fs.writeFileSync(file, damaged);
-    assert.equal(readProjectRecordFile(file), undefined, damaged.slice(0, 20));
+    ledger.row(`damaged ${damaged.slice(0, 20)}`, () => {
+      fs.writeFileSync(file, damaged);
+      assert.equal(
+        readProjectRecordFile(file),
+        undefined,
+        damaged.slice(0, 20),
+      );
+    });
   }
-  fs.rmSync(file);
-  assert.equal(readProjectRecordFile(file), undefined, "absent");
+  ledger.row("absent", () => {
+    fs.rmSync(file);
+    assert.equal(readProjectRecordFile(file), undefined, "absent");
+  });
+  ledger.throwIfFailed("Project record reader schema checks failed");
 }

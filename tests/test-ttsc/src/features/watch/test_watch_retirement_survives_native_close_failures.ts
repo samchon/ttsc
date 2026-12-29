@@ -1,198 +1,126 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 
 import type { DirectoryWatcher } from "../../../../../packages/ttsc/src/launcher/internal/watch/DirectoryWatcher";
-import type { FilesystemWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/FilesystemWatch";
-import { InotifyQueueGauge } from "../../../../../packages/ttsc/src/launcher/internal/watch/InotifyQueueGauge";
-import { endWatchWithDirectory } from "../../../../../packages/ttsc/src/launcher/internal/watch/endWatchWithDirectory";
 import { syncWatchers } from "../../../../../packages/ttsc/src/launcher/internal/watch/syncWatchers";
-import { TestProject } from "../../../../utils/src/TestProject";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { authorWatchHandles } from "../../internal/authorWatchHandles";
 
 /**
- * Verifies that a native close failure leaves no sibling behind (#3141).
+ * Verifies a reconciled set of watches keeps no watch that failed, whatever the
+ * close of a handle throws (samchon/ttsc#3141).
  *
- * 1. Retire three Linux handles together and refuse two closes.
- * 2. Fail a Windows parent that refuses to close and check both children.
- * 3. Fail a live registration and then retire two obsolete registrations.
- * 4. Reject thrown and reported setup errors. Check cleanup and retry (#3333).
+ * 1. Fail a live watch whose close refuses: its failure is reported and its key
+ *    leaves the set.
+ * 2. Drop two watches of which one refuses to close: the other closes too, and the
+ *    next pass has nothing left to close.
+ * 3. Refuse a subscription and the close after it: the report holds both errors,
+ *    the subscription first.
+ * 4. Fail a live watch while another one opens and is refused: the first is told
+ *    as ended and the second as never opened (samchon/ttsc#3397).
  *
- * @evidence contracts/testing.md#behavioral-verification The adapters receive close and error callbacks through their normal registration paths.
- * @evidence contracts/testing.md#independent-expectations Named handles record the order of attempts. Each thrown object and reported backend error must reach the caller.
- * @evidence contracts/testing.md#distinguishing-cases Deferred release, a failing shared parent, an active error and obsolete handles have different owners. A failed Windows subscription must reject setup even when the callback returns. A stale failure must spare the replacement.
- * @evidence contracts/testing.md#execution-ownership The unit owns all directories, handles and deferred callbacks. No operating system watch or timer runs.
+ * @evidence contracts/testing.md#behavioral-verification The real reconciliation opens, fails and closes handles that the unit supplied.
+ * @evidence contracts/testing.md#independent-expectations The names of the handles give the order of the closes, and every thrown or reported error is an authored object.
+ * @evidence contracts/testing.md#distinguishing-cases A live, an obsolete and an unpublished handle refuse to close in turn. A healthy handle stands behind the one that refuses.
+ * @evidence contracts/testing.md#execution-ownership Each row owns its set and its handles. No native watch opens.
  */
 export function test_watch_retirement_survives_native_close_failures(): void {
-  const closed: string[] = [];
-  const failures = new Map<string, Error>();
-  const listeners = new Map<string, (error: Error) => void>();
-  const reports: unknown[] = [];
+  const ledger = new TestFailureLedger();
   const backend = new Error("backend");
   const refusal = new Error("close");
-  const other = new Error("another close");
-  const open = (name: string): DirectoryWatcher => ({
-    close: () => {
-      closed.push(name);
-      if (failures.has(name)) throw failures.get(name);
-    },
-    on: (_, report) => listeners.set(name, report),
-  });
-  const native = open as unknown as FilesystemWatch;
-  const pending: (() => void)[] = [];
-  const gauge = new InotifyQueueGauge(native, 8, (task) => pending.push(task));
-  const options = { persistent: true } as const;
-  failures.set("a", refusal).set("c", other);
-  for (const name of ["a", "b", "c"])
-    gauge.watch(name, options, () => undefined).close();
-  assert.equal(pending.length, 1);
-  assert.throws(pending.shift()!, (error: unknown) => {
-    assert.deepEqual(closed.splice(0), ["a", "b", "c"], "lost retired handle");
-    assert.ok(error instanceof AggregateError);
-    assert.equal(error.errors[0], refusal);
-    assert.equal(error.errors[1], other);
-    return true;
-  });
-  gauge.watch("d", options, () => undefined).close();
-  pending.shift()!();
-  assert.deepEqual(closed.splice(0), ["d"]);
+  const wanted = (names: readonly string[]) =>
+    new Map(names.map((name) => [name, name]));
+  /** A set with these watches open, and what it reported since. */
+  const start = (...names: string[]) => {
+    const handles = authorWatchHandles();
+    const live = new Map<string, DirectoryWatcher>();
+    const reports: unknown[] = [];
+    const sync = (...next: string[]) =>
+      syncWatchers(live, wanted(next), handles.open, (_location, error) =>
+        reports.push(error),
+      );
+    assert.ok(sync(...names));
+    return { ...handles, live, reports, sync };
+  };
 
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-parent-"));
-  const children = ["one", "two"].map((name) => path.join(root, name));
-  const watch = endWatchWithDirectory(native);
-  failures.set(root, refusal);
-  const handles = children.map((name) => {
-    fs.mkdirSync(name);
-    const handle = watch(name, options, () => undefined);
-    handle.on("error", (error) => reports.push(error));
-    return handle;
-  });
-  assert.throws(
-    () => listeners.get(root)!(backend),
-    (error: unknown) => error === refusal,
-  );
-  assert.deepEqual(reports.splice(0), [backend, backend]);
-  for (const handle of handles) handle.close();
-  assert.deepEqual(closed.splice(0), [root, ...children]);
-
-  const live = new Map<string, DirectoryWatcher>();
-  const sync = (...names: string[]) =>
-    syncWatchers(
-      live,
-      new Map(names.map((name) => [name, name])),
-      open,
-      (_, error) => reports.push(error),
+  ledger.row("a live watch fails and refuses to close", () => {
+    const { closed, fail, live, refusals, reports } = start("a", "b");
+    refusals.set("a", refusal);
+    assert.throws(
+      () => fail("a", backend),
+      (error: unknown) => error === refusal,
     );
-  assert.ok(sync("a", "c", "d"));
-  assert.throws(
-    () => listeners.get("a")!(backend),
-    (error: unknown) => error === refusal,
-  );
-  assert.equal(reports.shift(), backend);
-  assert.throws(
-    () => sync(),
-    (error: unknown) => error === other,
-  );
-  assert.ok(sync());
-  assert.deepEqual(closed, ["a", "c", "d"]);
-  assert.equal(live.size, 0);
-
-  const broken = (name: string): DirectoryWatcher => ({
-    ...open(name),
-    on: () => {
-      throw backend;
-    },
+    assert.deepEqual(reports, [backend]);
+    assert.deepEqual(closed, ["a"]);
+    assert.deepEqual([...live.keys()], ["b"]);
   });
-  const subscribed = syncWatchers(
-    live,
-    new Map([["a", "a"]]),
-    broken,
-    (_, error) => reports.push(error),
-  );
-  assert.equal(subscribed, false);
-  const failure = reports.shift();
-  assert.ok(failure instanceof AggregateError);
-  assert.equal(failure.errors[0], backend);
-  assert.equal(failure.errors[1], refusal);
-  assert.deepEqual(closed.splice(0), ["a", "c", "d", "a"]);
-  assert.equal(live.size, 0);
-
-  failures.clear();
-  const child = children[0]!;
-  for (const target of [child, root])
-    for (const mode of ["report", "throw"]) {
-      let reject = true;
-      let stale!: (error: Error) => void;
-      const at = (name: string): DirectoryWatcher => {
-        if (!reject || name !== target) return open(name);
+  ledger.row("an obsolete watch refuses to close", () => {
+    const { closed, live, refusals, reports, sync } = start("a", "b");
+    refusals.set("a", refusal);
+    assert.throws(
+      () => sync(),
+      (error: unknown) => error === refusal,
+    );
+    assert.deepEqual(closed, ["a", "b"]);
+    assert.equal(live.size, 0);
+    assert.ok(sync());
+    assert.deepEqual(closed, ["a", "b"], "closed a retired handle again");
+    assert.deepEqual(reports, []);
+  });
+  ledger.row("a refused subscription refuses to close", () => {
+    const { closed, live, open, refusals, reports } = start();
+    refusals.set("a", refusal);
+    const complete = syncWatchers(
+      live,
+      wanted(["a"]),
+      (location): DirectoryWatcher => ({
+        ...open(location),
+        on: () => {
+          throw backend;
+        },
+      }),
+      (_location, error) => reports.push(error),
+    );
+    assert.equal(complete, false);
+    assert.equal(live.size, 0);
+    assert.deepEqual(closed, ["a"]);
+    assert.equal(reports.length, 1);
+    const report = reports[0];
+    assert.ok(report instanceof AggregateError);
+    assert.deepEqual(report.errors, [backend, refusal]);
+  });
+  ledger.row("a live watch fails while another one opens", () => {
+    const live = new Map<string, DirectoryWatcher>();
+    const phases: string[] = [];
+    const registrations: (() => boolean)[] = [];
+    let end!: (error: Error) => void;
+    const complete = syncWatchers(
+      live,
+      wanted(["live", "refused"]),
+      (location, _key, current): DirectoryWatcher => {
+        assert.ok(current());
+        registrations.push(current);
         return {
-          ...open(name),
-          on: (_, report) => {
-            stale = report;
-            if (mode === "throw") throw backend;
-            report(backend);
+          on: (_event, report) => {
+            if (location === "live") {
+              end = report;
+              return;
+            }
+            end(backend);
+            report(refusal);
           },
+          close: () => assert.equal(current(), false),
         };
-      };
-      const windows = endWatchWithDirectory(at as unknown as FilesystemWatch);
-      const start = () =>
-        syncWatchers(
-          live,
-          new Map([[child, child]]),
-          (name) => windows(name, options, () => undefined),
-          (_, error) => reports.push(error),
-        );
-      assert.equal(start(), false, "published a failed Windows subscription");
-      assert.equal(live.size, 0);
-      assert.equal(reports.shift(), backend);
-      const expected = target === root ? [root] : [root, child];
-      assert.deepEqual(closed.splice(0), expected);
-
-      reject = false;
-      assert.ok(start());
-      stale(other);
-      assert.equal(live.size, 1);
-      assert.equal(reports.length, 0);
-      assert.ok(sync());
-      assert.deepEqual(closed.splice(0), [root, child]);
-    }
-
-  for (const target of [child, root]) {
-    const remove = (
-      name: string,
-      _: unknown,
-      emit: (event: string, filename: string) => void,
-    ): DirectoryWatcher => {
-      if (name === target) emit("rename", path.win32.toNamespacedPath(name));
-      return open(name);
-    };
-    const watch = endWatchWithDirectory(remove as unknown as FilesystemWatch);
-    assert.throws(() => watch(child, options, () => undefined), {
-      code: "ENOENT",
-    });
-    const expected = target === root ? [root] : [root, child];
-    assert.deepEqual(closed.splice(0), expected);
-  }
-
-  const sibling = children[1]!;
-  const refuse = (name: string): DirectoryWatcher =>
-    name === child
-      ? { ...open(name), on: (_, report) => report(backend) }
-      : open(name);
-  const shared = endWatchWithDirectory(refuse as unknown as FilesystemWatch);
-  const active = shared(sibling, options, () => undefined);
-  active.on("error", (error) => reports.push(error));
-  failures.set(child, refusal);
-  assert.throws(
-    () => shared(child, options, () => undefined),
-    (error: unknown) => {
-      assert.ok(error instanceof AggregateError);
-      assert.equal(error.errors[0], backend);
-      assert.equal(error.errors[1], refusal);
-      return true;
-    },
-  );
-  assert.deepEqual(closed.splice(0), [child]);
-  listeners.get(root)!(backend);
-  assert.equal(reports.shift(), backend);
-  assert.deepEqual(closed, [root, sibling]);
+      },
+      (location, _error, _missing, ended) =>
+        phases.push(ended ? `ended ${location}` : `setup ${location}`),
+    );
+    assert.equal(complete, false);
+    assert.deepEqual(phases, ["ended live", "setup refused"]);
+    assert.deepEqual(
+      registrations.map((current) => current()),
+      [false, false],
+    );
+    assert.equal(live.size, 0);
+  });
+  ledger.throwIfFailed("a failed watch stayed in the set");
 }

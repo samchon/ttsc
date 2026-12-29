@@ -4,7 +4,7 @@ This walkthrough is for plugin authors implementing statement removal through th
 
 `@ttsc/strip` deletes `debugger;` statements and call expressions whose callee matches a pattern like `console.log` or `assert.*` from TypeScript source before emit. The package introduces the patterns every "remove a syntactic construct" plugin uses: matching call shapes, filtering `NodeList.Nodes`, recursing into block-bodied statements, and the embedded-statement substitution trick (replacing `if (x) console.log(y)` with `if (x);` rather than `if (x)`, which would be invalid).
 
-If you completed [`@ttsc/banner`](/docs/development/walkthroughs/banner), the standalone `main.go` dispatcher will look familiar. Strip's dispatcher is identical except for the package name. The published descriptor points at linked `driver/` source, so the new material on this page is the linked rewriter in `driver/strip.go`.
+If you completed [`@ttsc/banner`](/docs/development/walkthroughs/banner), the standalone `main.go` will look familiar. Strip's differs only in the package name. The published descriptor points at linked `driver/` source, so the new material on this page is the linked rewriter in `driver/strip.go`.
 
 ## What it does for the consumer
 
@@ -55,17 +55,22 @@ Two configuration knobs:
 
 ## Directory layout
 
-`packages/strip/src/index.ts` defines the descriptor factory. `src/structures/ITtscStripConfig.ts` defines the consumer config type, re-exported by the entry. Run `pnpm --filter @ttsc/strip build` to generate `lib/index.js` and `lib/index.d.ts`, the runtime and type entries selected by the package manifest.
+`packages/strip/src/createTtscStrip.ts` defines the descriptor factory and `src/structures/ITtscStripConfig.ts` the consumer config type. `src/index.ts` re-exports both. Run `pnpm --filter @ttsc/strip build` to generate `lib/index.js` and `lib/index.d.ts`, the runtime and type entries selected by the package manifest.
 
-The linked transform lives in `driver/strip.go`, with config loading in `driver/config.go`. `driver/config_evaluation.cjs` is the program that evaluates a JavaScript or TypeScript config in a Node.js process. `plugin/main.go` is the standalone dispatcher and `plugin/strip.go` imports the linked driver. The Go source remains in the published package because the host compiles it for the selected native toolchain.
+The linked transform lives in `driver/strip.go`, with config discovery in `driver/config.go`. The shared `configloader.Loader` of `packages/ttsc/driver/configloader` evaluates the file that discovery found, in a Node.js process unless it is JSON. `driver/config_reader.cjs` is the part of that process that belongs to strip: it reads the config object out of what the module exports. `plugin/main.go` is the standalone dispatcher and `plugin/strip.go` imports the linked driver. The Go source remains in the published package because the host compiles it for the selected native toolchain.
 
-## The TypeScript descriptor (`src/index.ts`)
+## The TypeScript descriptor (`src/createTtscStrip.ts`)
 
 The default-exported factory validates plugin-entry keys and returns the native registration. Its core registration is:
 
 ```ts
 const configInputs = stripConfigInputs(context);
 return {
+  capabilities: {
+    emitProvenance: true,
+    environmentInputs: true,
+    preservesCheckSources: true,
+  },
   hostInputHashes: configInputs.hashes,
   hostInputRealpaths: configInputs.realpaths,
   hostInputs: configInputs.inputs,
@@ -76,6 +81,8 @@ return {
 ```
 
 The host supplies the loaded module's absolute directory in `context.dirname`, so the sibling Go source resolves independently of the caller's working directory. The build uses the workspace TypeScript compiler and emits both JavaScript and declarations from maintained TypeScript source.
+
+`capabilities` states what the host may rely on. The linked driver records which source each output came from, reads no environment variable that the build key lacks, and can check without changing the parsed sources. See [Plugin protocol](/docs/development/concepts/protocol#shape) for each field.
 
 Discovery starts from `context.pluginConfigDir` when supplied, otherwise from the tsconfig directory. An explicit nonblank string `configFile` records only that path. Implicit discovery records all seven candidate names in each ancestor directory until it finds a file or reaches the filesystem root. Directory candidates do not stop the walk.
 
@@ -93,7 +100,6 @@ Identical structure to banner's standalone sidecar, with `@ttsc/strip` in the pa
 package main
 
 import (
-  "fmt"
   "os"
 
   "github.com/samchon/ttsc/packages/ttsc/utility"
@@ -106,25 +112,11 @@ func main() {
 }
 
 func run(args []string) int {
-  if len(args) == 0 {
-    fmt.Fprintln(os.Stderr, "@ttsc/strip: command required (expected build|transform|check|version)")
-    return 2
-  }
-  switch args[0] {
-  case "-v", "--version", "version":
-    fmt.Fprintf(os.Stdout, "@ttsc/strip %s\n", version)
-    return 0
-  case "build":     return utility.RunBuild(args[1:])
-  case "transform": return utility.RunTransform(args[1:])
-  case "check":     return utility.RunCheck(args[1:])
-  default:
-    fmt.Fprintf(os.Stderr, "@ttsc/strip: unknown command %q\n", args[0])
-    return 2
-  }
+  return utility.RunCommandWithIO("@ttsc/strip", version, args, os.Stdout, os.Stderr)
 }
 ```
 
-Same `run` shape, same exit codes, same subcommand surface as [banner](/docs/development/walkthroughs/banner#the-standalone-sidecar-pluginmaingo). The interesting code lives in the shared host.
+`utility.RunCommandWithIO` reads the subcommand, so all three utility plugins share the same exit codes and subcommands. It is described in [banner](/docs/development/walkthroughs/banner#the-standalone-sidecar-pluginmaingo). The strip-specific code is in the linked driver.
 
 ## The real logic: `stripRewriter` in `driver/strip.go`
 
@@ -132,9 +124,9 @@ The strip-specific code in [`packages/strip/driver/strip.go`](https://github.com
 
 1. **Parse the config**: load `strip.config.*` (or use defaults) into a `*stripRewriter` value.
 2. **Apply to every source file**: for each `SourceFile` in the Program, filter top-level statements and recurse.
-3. **Recurse into block-bodied statements**: function bodies, blocks, etc. Carry their own statement lists.
+3. **Recurse into block-bodied statements**: function bodies, blocks and similar nodes carry their own statement lists.
 4. **Substitute embedded statements**: `if (x) <strip-me>;` becomes `if (x);` (an `EmptyStatement`) so the parent syntax stays valid.
-5. **Match call patterns**: turn `call.Expression` into a dotted name and test against the pattern set.
+5. **Match call patterns**: collect the names of `call.Expression` and test them against the pattern set.
 
 ### 1. Parsing the config
 
@@ -142,6 +134,8 @@ The strip-specific code in [`packages/strip/driver/strip.go`](https://github.com
 type stripRewriter struct {
   calls         []callPattern
   stripDebugger bool
+  check         func()
+  maxParts      int
 }
 
 type callPattern struct {
@@ -166,13 +160,14 @@ func parseStrip(config map[string]any) (*stripRewriter, error) {
   if err != nil {
     return nil, fmt.Errorf("@ttsc/strip: %w", err)
   }
-  out := &stripRewriter{}
+  out := &stripRewriter{calls: make([]callPattern, 0, len(calls))}
   for _, call := range calls {
     pattern, err := parseCallPattern(call)
     if err != nil {
       return nil, fmt.Errorf("@ttsc/strip: %w", err)
     }
     out.calls = append(out.calls, pattern)
+    out.maxParts = max(out.maxParts, len(pattern.parts)+1)
   }
   for _, statement := range statements {
     switch statement {
@@ -185,6 +180,8 @@ func parseStrip(config map[string]any) (*stripRewriter, error) {
   return out, nil
 }
 ```
+
+`maxParts` bounds how many names the matcher keeps for one call (step 6). `check` belongs to step 2.
 
 Three details:
 
@@ -214,31 +211,67 @@ Go has no `class` keyword and no constructors. You call a function like `parseSt
 
 ### 2. Apply to every source file
 
-The linked driver registers itself with the host in `init()` (`driver.RegisterPlugin(plugin{})`). At build time the host hands the parsed Program to `ApplyProgram`, the plugin's single entry point:
+The linked driver registers itself with the host in `init()` (`driver.RegisterPlugin(plugin{})`). At build time the host hands the parsed Program to `ApplyProgram`:
 
 ```go
 func (plugin) ApplyProgram(prog *driver.Program, ctx driver.PluginContext) error {
-  config, err := loadStripConfigMapWithReporters(nativeConfigLoaderEdge(), ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx.ReportHostInput, ctx.ReportHostInputHash, ctx.ReportHostInputRealpath, ctx.ReportObservationIncomplete)
+  rewriter, err := prepareStrip(ctx)
   if err != nil {
     return err
   }
-  rewriter, err := parseStrip(config)
-  if err != nil {
-    return err
-  }
+  // The statements in front of it and the configured patterns decide the
+  // rewrite, never a type and never another file, so what a file's output
+  // depends on is that file's own text plus strip.config.*, which was reported
+  // above as a host input (samchon/ttsc#1263).
   ctx.ReportDependenciesComplete()
-  for _, file := range prog.SourceFiles() {
-    rewriter.apply(file)
+  if len(rewriter.calls) == 0 && !rewriter.stripDebugger {
+    return nil
+  }
+  // Traversal is synchronous. Reset the same one-shot check for each file.
+  var current *shimast.SourceFile
+  var check func()
+  if prog.Checker != nil {
+    check = func() { prog.Checker.GetDiagnostics(context.Background(), current) }
+  }
+  for _, current = range prog.SourceFiles() {
+    rewriter.check = check
+    rewriter.apply(current)
   }
   return nil
 }
+
+func prepareStrip(ctx driver.PluginContext) (*stripRewriter, error) {
+  config, err := loadStripConfigMap(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)
+  if err != nil {
+    return nil, err
+  }
+  return parseStrip(config)
+}
 ```
 
-`loadStripConfigMapWithReporters` (in `driver/config.go`) rejects unsupported inline keys on the tsconfig entry, then resolves the config file: an explicit `configFile` wins, otherwise `strip.config.*` is discovered by upward walk. It reports observed configuration inputs and any incomplete observation to the host. The resulting map feeds `parseStrip` from step 1.
+`loadStripConfigMap` (in `driver/config.go`) rejects unsupported inline keys on the tsconfig entry, then resolves the config file: an explicit `configFile` wins, otherwise `strip.config.*` is discovered by upward walk. It reports observed configuration inputs and any incomplete observation to the host. The resulting map feeds `parseStrip` from step 1.
+
+Without a pattern there is nothing to remove, so `ApplyProgram` returns before it visits a file.
 
 The rewrite reads each file's AST and the reported configuration, so it can declare its source dependencies complete. Configuration observation has a separate completeness signal; this declaration does not override it.
 
 `prog.SourceFiles()` drops declaration files, but it returns every non-declaration implementation source resident in the Program, including imported raw TypeScript or JavaScript dependencies. This plugin deliberately applies the strip rules to that complete implementation-source set; filter paths explicitly if a plugin should mutate project-owned files only.
+
+**`rewriter.check`** protects inferred types. The checker infers a type when it is first asked, and for some types it searches the whole function body. If `console.log(yield 1)` were removed first, the declaration of its generator would lose the yielded type. So `keepTypes` has the file checked once, before the first removal of such a statement:
+
+```go
+func (s *stripRewriter) keepTypes(stmt *shimast.Node) {
+  if s.check == nil || !infersFromStatement(stmt) {
+    return
+  }
+  s.check()
+  s.check = nil
+}
+```
+
+`infersFromStatement` finds the constructs in question: a `yield`, an assignment, `++` or `--`, a `for...in` or `for...of` loop, or the name `arguments`. A file without them is never checked for this reason.
+
+The driver has two more entry points. `CheckProgram` reports the same configuration errors and leaves the AST alone. `SourceTransform` returns a new tree instead of changing the parsed one, so a resident host can keep its Program.
 
 Then `(*stripRewriter).apply`:
 
@@ -262,24 +295,48 @@ func filterStatements(list *shimast.NodeList, strip *stripRewriter) {
   if list == nil || len(list.Nodes) == 0 {
     return
   }
-  out := list.Nodes[:0]
-  for _, stmt := range list.Nodes {
-    if shouldStripStatement(stmt, strip) {
-      continue
-    }
-    out = append(out, stmt)
+  if strip.check == nil {
+    list.Nodes = slices.DeleteFunc(list.Nodes, func(stmt *shimast.Node) bool {
+      return shouldStripStatement(stmt, strip)
+    })
+    return
   }
-  clear(list.Nodes[len(out):])
-  list.Nodes = out
+  // A later removal can still need the checker to see the original list.
+  // Remember decisions until then and leave untouched lists alone (#3145).
+  type span struct{ start, end int }
+  var local [8]span
+  removed := local[:0]
+  for index, stmt := range list.Nodes {
+    if shouldStripStatement(stmt, strip) {
+      strip.keepTypes(stmt)
+      if last := len(removed) - 1; last >= 0 && removed[last].end == index {
+        removed[last].end++
+      } else {
+        removed = append(removed, span{index, index + 1})
+      }
+    }
+  }
+  if len(removed) == 0 {
+    return
+  }
+  write, start := removed[0].start, removed[0].end
+  for _, gap := range removed[1:] {
+    write += copy(list.Nodes[write:], list.Nodes[start:gap.start])
+    start = gap.end
+  }
+  write += copy(list.Nodes[write:], list.Nodes[start:])
+  clear(list.Nodes[write:])
+  list.Nodes = list.Nodes[:write]
 }
 ```
 
-- **`list.Nodes[:0]`**: starts an empty output slice over the existing backing array. The output position never passes the current read position, so appending retained statements cannot overwrite unread entries.
-- **`for _, stmt := range list.Nodes`**: iterate over a slice. The first value is the index (we discard it with `_`); the second is a copy of the element. For pointer-element slices like `[]*Node`, the copy is the pointer, not the underlying struct. Since Go 1.22 the loop variable `stmt` is scoped _per iteration_, so closures capture distinct values each pass. Pre-1.22 code reused one variable across iterations, a classic foot-gun when saving `stmt` into a goroutine or callback.
-- **`continue`**: skip to the next iteration. Here it means "drop this statement; do not append to `out`."
-- **`append(out, stmt)`**: Go's variadic list-extend. `append` returns a (possibly new) slice; you must reassign the result.
-- **`clear(list.Nodes[len(out):])`**: clears removed tail references in the retained backing array, allowing discarded subtrees to be collected when no other owner holds them.
-- **`list.Nodes = out`**: publishes the shortened slice without allocating a replacement backing array.
+- **`slices.DeleteFunc`**: without a checker nothing can read the original list later, so each match is removed at once. The function moves the retained entries forward and clears the tail.
+- **`removed`**: with a checker, `keepTypes` may still need the original list for a later statement. The first loop therefore only records which ranges to remove, and joins neighbours into one range.
+- **`var local [8]span`**: a small array that `removed` starts on, so up to eight ranges need no slice growth. `append` returns a (possibly new) slice; you must reassign the result.
+- **`len(removed) == 0`**: a list without a match is left untouched.
+- **`copy(list.Nodes[write:], list.Nodes[start:gap.start])`**: moves the statements between two removed ranges forward. The write position never passes the read position.
+- **`clear(list.Nodes[write:])`**: clears the removed tail references, so discarded subtrees can be collected when no other owner holds them.
+- **`list.Nodes = list.Nodes[:write]`**: publishes the shortened slice without a replacement backing array.
 
 The function is in-place: it mutates `list.Nodes` to a smaller slice and is therefore visible to anyone holding a pointer to the same `*NodeList`. This is exactly what the printer reads when it renders the file back to TypeScript text.
 
@@ -287,7 +344,7 @@ The function is in-place: it mutates `list.Nodes` to a smaller slice and is ther
 
 There is no `Node.Remove()` API. The `shimast` package treats AST nodes as plain data; structural mutation is just slice manipulation. This keeps the model simple, the printer iterates `Statements.Nodes` directly without any deletion bookkeeping, at the cost of forcing the plugin author to think in terms of list rewrites.
 
-For _leaf-text mutations_ (changing an identifier or string literal in place), the picture is different and you need the synthesize-flag invariant. See the [`@ttsc/paths` walkthrough](/docs/development/walkthroughs/paths#6-mutating-a-string-literal--the-synthesize-flag-invariant) for the canonical pattern.
+For _leaf-text mutations_ (changing an identifier or string literal in place), the picture is different and you need the synthesize-flag invariant. See the [`@ttsc/paths` walkthrough](/docs/development/walkthroughs/paths#6-mutating-a-string-literal-the-synthesize-flag-invariant) for the canonical pattern.
 
 ### 4. Recurse into block-bodied statements
 
@@ -296,37 +353,46 @@ func filterChildStatements(node *shimast.Node, strip *stripRewriter) {
   if node == nil {
     return
   }
-  filterEmbeddedStatements(node, strip)
-  if node.CanHaveStatements() {
-    filterStatements(node.StatementList(), strip)
-  }
-  node.ForEachChild(func(child *shimast.Node) bool {
-    filterChildStatements(child, strip)
+  var walk func(*shimast.Node) bool
+  walk = func(current *shimast.Node) bool {
+    if current == nil {
+      return false
+    }
+    filterEmbeddedStatements(current, strip)
+    if current.CanHaveStatements() {
+      filterStatements(current.StatementList(), strip)
+    }
+    current.ForEachChild(walk)
     return false
-  })
+  }
+  walk(node)
 }
 ```
 
-Three things happen per node:
+One closure, `walk`, visits every node. Three things happen per node:
 
 1. **`filterEmbeddedStatements`** handles statements that live in _single-statement slots_ (the body of `if (x) <stmt>`, `while (x) <stmt>`, etc.). See step 5 below.
-2. **`node.CanHaveStatements()`** identifies nodes exposing a statement list. `filterStatements` compacts that list without recursing. (`CanHaveStatements` and `StatementList` are methods on `*shimast.Node` itself; the full surface is in [AST & Checker](/docs/development/concepts/tsgo#ast-basics).)
-3. **`node.ForEachChild(fn)`** owns recursion into retained children, including nested function bodies, lambdas and arrow expressions. List filtering and embedded-statement replacement leave traversal to this one path, avoiding repeated visits to the same subtree.
+2. **`current.CanHaveStatements()`** identifies nodes exposing a statement list. `filterStatements` compacts that list without recursing. (`CanHaveStatements` and `StatementList` are methods on `*shimast.Node` itself; the full surface is in [AST & Checker](/docs/development/concepts/tsgo#ast-basics).)
+3. **`current.ForEachChild(walk)`** owns recursion into retained children, including nested function bodies, lambdas and arrow expressions. List filtering and embedded-statement replacement leave traversal to this one path, avoiding repeated visits to the same subtree.
 
-The visitor passes `func(child) bool` returning `false`. The contract: returning `true` short-circuits the iteration; returning `false` keeps going. Strip never short-circuits, so it always returns `false`.
+`walk` returns `false`. The contract: returning `true` short-circuits the iteration; returning `false` keeps going. Strip never short-circuits, so it always returns `false`.
 
 ### Sidebar: closures and the `func(...) bool` shape
 
-`node.ForEachChild` takes a function literal, Go's closure syntax:
+`ForEachChild` takes a function value, and `walk` is a function literal, Go's closure syntax:
 
 ```go
-node.ForEachChild(func(child *shimast.Node) bool {
-  filterChildStatements(child, strip)
+var walk func(*shimast.Node) bool
+walk = func(current *shimast.Node) bool {
+  // ...
+  current.ForEachChild(walk)
   return false
-})
+}
 ```
 
-Closures in Go capture variables **by reference**, not by value. The inner function sees later mutations to the captured variable. Here `strip` is captured so the recursive call still has the rewriter state; nothing mutates `strip` after the closure is created, so the capture-by-reference detail is invisible. It matters when you capture a loop variable you intend to reassign or pass into a goroutine. The pre-1.22 loop-variable trap mentioned above is exactly this. This closure shape is the standard Go pattern for tree walking; you will see it again in the `@ttsc/paths` `rewriter`.
+The variable is declared before the literal is assigned, because the body names `walk` itself. `walk := func(...)` would not compile here.
+
+Closures in Go capture variables **by reference**, not by value. The inner function sees later changes to a captured variable. Here `walk` reads `strip` and itself, and neither changes after the assignment. One closure serves the whole file, so the walk does not allocate a new one per node.
 
 ### Sidebar: check `Kind` before `node.AsX()`
 
@@ -364,14 +430,17 @@ func filterEmbeddedStatements(node *shimast.Node, strip *stripRewriter) {
     stmt := node.AsWhileStatement()
     stmt.Statement = filterEmbeddedStatement(stmt.Statement, strip)
   case shimast.KindForStatement:
-    // ... same pattern
+    stmt := node.AsForStatement()
+    stmt.Statement = filterEmbeddedStatement(stmt.Statement, strip)
   case shimast.KindForInStatement, shimast.KindForOfStatement:
     stmt := node.AsForInOrOfStatement()
     stmt.Statement = filterEmbeddedStatement(stmt.Statement, strip)
   case shimast.KindWithStatement:
-    // ... same pattern
+    stmt := node.AsWithStatement()
+    stmt.Statement = filterEmbeddedStatement(stmt.Statement, strip)
   case shimast.KindLabeledStatement:
-    // ... same pattern
+    stmt := node.AsLabeledStatement()
+    stmt.Statement = filterEmbeddedStatement(stmt.Statement, strip)
   }
 }
 
@@ -380,6 +449,7 @@ func filterEmbeddedStatement(stmt *shimast.Statement, strip *stripRewriter) *shi
     return nil
   }
   if shouldStripStatement(stmt, strip) {
+    strip.keepTypes(stmt)
     return emptyStatement(stmt)
   }
   return stmt
@@ -422,65 +492,70 @@ func shouldStripStatement(node *shimast.Node, strip *stripRewriter) bool {
   case shimast.KindDebuggerStatement:
     return strip.stripDebugger
   case shimast.KindExpressionStatement:
-    expr := node.AsExpressionStatement().Expression
-    name, ok := callExpressionName(expr)
-    return ok && strip.matchesCall(name)
+    if len(strip.calls) == 0 {
+      return false
+    }
+    return strip.matchesCallExpression(node.AsExpressionStatement().Expression)
   default:
     return false
   }
 }
 
-func callExpressionName(expr *shimast.Node) (string, bool) {
+func (s *stripRewriter) matchesCallExpression(expr *shimast.Node) bool {
   if expr == nil || expr.Kind != shimast.KindCallExpression {
-    return "", false
-  }
-  call := expr.AsCallExpression()
-  return dottedName(call.Expression)
-}
-
-func dottedName(expr *shimast.Node) (string, bool) {
-  var suffix []string
-  for expr != nil && expr.Kind == shimast.KindPropertyAccessExpression {
-    prop := expr.AsPropertyAccessExpression()
-    if prop.Name() == nil {
-      return "", false
-    }
-    suffix = append(suffix, prop.Name().Text())
-    expr = prop.Expression
-  }
-  if expr == nil || expr.Kind != shimast.KindIdentifier {
-    return "", false
-  }
-  if len(suffix) == 0 {
-    return expr.Text(), true
-  }
-  var name strings.Builder
-  name.WriteString(expr.Text())
-  for i := len(suffix) - 1; i >= 0; i-- {
-    name.WriteByte('.')
-    name.WriteString(suffix[i])
-  }
-  return name.String(), true
-}
-```
-
-`dottedName` converts `console.log` into the string `"console.log"`:
-
-- `console.log` is a `PropertyAccessExpression` with expression `console` (an `Identifier`) and name `log` (another `Identifier`).
-- The loop collects property names from right to left, reaches the identifier `console`, then writes the identifier and reversed suffix through one `strings.Builder`. Long chains avoid repeatedly copying a growing prefix.
-
-For shapes such as `obj["log"]()` and `(this as Logger).log()`, `dottedName` returns `("", false)` because the callee is not an identifier/property-access chain. Optional access or call tokens do not change those node kinds, so `console?.log()` and `console.log?.()` still produce `"console.log"` and match the configured pattern. Strip recognizes the syntax without evaluating the callee; stripping the statement also removes its argument effects.
-
-`expr.Text()` is safe after the `expr == nil || expr.Kind != shimast.KindIdentifier` guard because it excludes nil and every non-identifier kind before the call. See [Pitfalls → AST and Checker](/docs/development/reference/pitfalls#ast-and-checker).
-
-The matcher itself:
-
-```go
-func (s *stripRewriter) matchesCall(name string) bool {
-  if len(s.calls) == 0 {
     return false
   }
-  parts := strings.Split(name, ".")
+  callee := expr.AsCallExpression().Expression
+  // The syntax tree already presents the names in reverse order. A single
+  // exact pattern can reject a different tail without walking to the root.
+  if len(s.calls) == 1 && !s.calls[0].wildcard {
+    parts := s.calls[0].parts
+    for i := len(parts) - 1; i > 0; i-- {
+      if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
+        return false
+      }
+      prop := callee.AsPropertyAccessExpression()
+      if name := prop.Name(); name == nil || name.Text() != parts[i] {
+        return false
+      }
+      callee = prop.Expression
+    }
+    return callee != nil && callee.Kind == shimast.KindIdentifier && callee.Text() == parts[0]
+  }
+  // The walk sees the tail first. Once the buffer fills, overwrite the
+  // oldest name. No pattern can inspect a name beyond maxParts (#3272).
+  var buf [8]string
+  parts := buf[:0]
+  oldest := 0
+  for {
+    name := callee
+    if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
+      prop := callee.AsPropertyAccessExpression()
+      name, callee = prop.Name(), prop.Expression
+      if name == nil || callee == nil {
+        return false
+      }
+    } else if callee != nil && callee.Kind == shimast.KindIdentifier {
+      callee = nil
+    } else {
+      return false
+    }
+    if len(parts) < s.maxParts {
+      parts = append(parts, name.Text())
+    } else {
+      parts[oldest] = name.Text()
+      oldest++
+      if oldest == len(parts) {
+        oldest = 0
+      }
+    }
+    if callee == nil {
+      break
+    }
+  }
+  // The two runs on either side of the wrap are both in reverse order.
+  slices.Reverse(parts[:oldest])
+  slices.Reverse(parts[oldest:])
   for _, pattern := range s.calls {
     if pattern.matchesParts(parts) {
       return true
@@ -488,7 +563,22 @@ func (s *stripRewriter) matchesCall(name string) bool {
   }
   return false
 }
+```
 
+The matcher never builds the string `"console.log"`. It reads the names from the tree:
+
+- `console.log` is a `PropertyAccessExpression` with expression `console` (an `Identifier`) and name `log` (another `Identifier`). The tree therefore presents the last name first.
+- With one exact pattern, the first loop compares from the last name and stops at the first difference.
+- Otherwise the second loop collects the names in `parts`, which holds at most `maxParts` of them. No pattern can look at a name beyond that, so a longer chain overwrites the oldest entry.
+- The two `slices.Reverse` calls bring `parts` into source order.
+
+For shapes such as `obj["log"]()` and `(this as Logger).log()`, the matcher returns `false` because the callee is not a chain of identifiers and property accesses. Optional access or call tokens do not change those node kinds, so `console?.log()` and `console.log?.()` still match `console.log`. Strip recognizes the syntax without evaluating the callee; stripping the statement also removes its argument effects.
+
+`callee.Text()` is safe because the kind is checked before the call. See [Pitfalls → AST and Checker](/docs/development/reference/pitfalls#ast-and-checker).
+
+Each pattern then compares itself with `parts`:
+
+```go
 func (p callPattern) matchesParts(parts []string) bool {
   if p.wildcard {
     if len(parts) <= len(p.parts) {
@@ -502,16 +592,16 @@ func (p callPattern) matchesParts(parts []string) bool {
 
 For `console.log`, `parts = ["console", "log"]`. A pattern `console.log` with `wildcard: false` requires exact length and element-equality. A pattern `console.*` (parsed into `parts: ["console"], wildcard: true`) requires _strictly more_ name segments than pattern segments. Note the early-return `if len(parts) <= len(p.parts) { return false }`, so `console.*` matches `console.log` but **not** the bare identifier `console`. After that guard, the prefix segments must match element-wise.
 
-The call name is segmented once and reused across candidate patterns.
+The names are collected once and reused across candidate patterns.
 
 ## What to copy, what to ignore
 
 **Copy:**
 
-- The `filterStatements` shape: compact retained statements in the existing backing array, clear removed tail references and publish the shorter slice. Let one visitor own recursion into retained children.
+- The `filterStatements` shape: decide first, then compact the retained statements in the existing backing array and clear the tail. Let one visitor own recursion into retained children.
 - The `filterEmbeddedStatements` enumeration of statement kinds. If you ever need to walk single-statement-bearing nodes, this list is exhaustive for ES2022.
 - The `emptyStatement` constructor pattern: factory → set `Synthesized` flag → preserve `Loc`. This is the right shape whenever your rewrite must substitute a placeholder for a removed node.
-- The `dottedName` loop and builder when recognizing `pkg.fn` or `obj.method` callees. Check node kinds before calling typed accessors.
+- The first loop of `matchesCallExpression` when recognizing one `pkg.fn` or `obj.method` callee. Check node kinds before calling typed accessors.
 
 **Do not copy:**
 
@@ -520,15 +610,16 @@ The call name is segmented once and reused across candidate patterns.
 
 ## Test coverage
 
-The `stripRewriter` is exercised two ways:
+The package is tested three ways:
 
 - **Package-local Go tests** in [`packages/strip/test`](https://github.com/samchon/ttsc/tree/master/packages/strip/test/): run the command and the linked plugin in the test process against fixture projects, one decision per file.
-- **End-to-end TypeScript fixtures** under [`tests/test-ttsc/src/features/`](https://github.com/samchon/ttsc/tree/master/tests/test-ttsc/src/features/): spawn the real `ttsc` launcher and assert on emitted `dist/` files.
+- **TypeScript unit tests** in [`tests/test-strip`](https://github.com/samchon/ttsc/tree/master/tests/test-strip/): check the descriptor factory and the config reader.
+- **End-to-end TypeScript tests** under [`tests/test-e2e/src/features/`](https://github.com/samchon/ttsc/tree/master/tests/test-e2e/src/features/): spawn the real `ttsc` launcher and assert on emitted `dist/` files.
 
 Pick the strip tests as your template when you write your own. They cover the structural-mutation shape your plugin probably also has.
 
 ## Where to read next
 
 - [`@ttsc/paths`](/docs/development/walkthroughs/paths): leaf-text mutation, the synthesize-flag invariant, and Program-backed alias resolution.
-- [AST & Checker → Recognizing Calls](/docs/development/concepts/tsgo#recognizing-calls): the same `dottedName` pattern, in the protocol docs.
+- [AST & Checker → Recognizing Calls](/docs/development/concepts/tsgo#recognizing-calls): a simpler `dottedName` helper for the same callee shapes.
 - [Authoring → End-to-end transform](/docs/development/authoring/end-to-end): write your own `debugger;` remover from scratch, following the third-party plugin shape.

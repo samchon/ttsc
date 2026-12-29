@@ -110,10 +110,11 @@ export class ClientRegistry<C extends ManagedClient> {
   /**
    * Start a client for a root that has none, without waiting for its server.
    *
-   * `launcher` names one version of the server. After a failed start, the same
-   * one is tried again only with `retry`, which stands for a decision of the
-   * user. An unused client of another one ends first, so an upgrade takes
-   * effect when a project is opened again, as if its server had not stayed.
+   * `launcher` names one version of the server and its config. After a failed
+   * start, the same one is tried again only with `retry`, which stands for a
+   * decision of the user. An unused client of another one ends first, so an
+   * upgrade takes effect when a project is opened again, as if its server had
+   * not stayed.
    *
    * @evidence contracts/common.md#principled-implementation
    *   The entry is registered before its start settles, so a stop or a request

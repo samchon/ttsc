@@ -28,7 +28,7 @@ import (
  *  1. Load two sources of each kind and compare the one process they ask with its literal request.
  *  2. Load again and require the answer from memory. Load a graph without either kind and require no process.
  *  3. End the process in every other way, and require the reason, a failed inventory and a new attempt afterwards. Let a process outlive its time and write past its limit, and require the limits both bridges carry.
- *  4. Check one graph with both kinds, and let the registered bridge refuse an absent program.
+ *  4. Check one graph with both kinds, and let the registered bridge refuse an absent program and bound the wait for its streams.
  *
  * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run the program of bridge.cjs once with the project as directory and argument, their loader's name, and the JSON request before the recorder on standard input. A success is remembered, and nothing else is: a missing Node.js, a silent or explained exit, a signal, unreadable output, a timeout and an overflow each name their reason in one diagnostic.
  * @evidence contracts/testing.md#independent-expectations The command, the request bytes and every message are literals. Only the texts of the program and of the recorder are read from their owners.
@@ -55,15 +55,13 @@ func TestEvidenceBridge(t *testing.T) {
   // load runs both loaders over one bridge and returns their diagnostics.
   load := func(kind string, bridge evidenceBridgeEdge) (map[string]*artifactInventory, []string) {
     t.Helper()
+    session := evidenceSession{bridge: bridge, memory: memory}
     if kind == "prisma" {
       config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
-      config.bridge, config.memory = bridge, memory
-      inventories, problems := loadPrismaInventories(root, config)
+      inventories, problems := loadPrismaInventories(root, config, newPrismaCapture(session))
       return inventories, problemMessages(problems)
     }
-    config := swaggerCacheConfig(t, "a.json", "b.json")
-    config.bridge, config.memory = bridge, memory
-    inventories, problems := loadSwaggerInventories(root, config)
+    inventories, problems := loadSwaggerInventories(root, swaggerCacheConfig(t, "a.json", "b.json"), session)
     return inventories, problemMessages(problems)
   }
 
@@ -75,7 +73,7 @@ func TestEvidenceBridge(t *testing.T) {
       kind:    "prisma",
       loader:  "loadPrismaModels",
       request: `{"root":` + string(quoted) + `,"sets":[{"id":"schema","files":["prisma/a.prisma","prisma/b.prisma"]}]}`,
-      answer:  `{"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma", "prisma/b.prisma"}) + `","models":[]}],"problems":[]}`,
+      answer:  `{"documents":[{"id":"schema","digest":"` + prismaContentDigest(root, []string{"prisma/a.prisma", "prisma/b.prisma"}, newPrismaCapture(evidenceSession{})) + `","models":[]}],"problems":[]}`,
       prefix:  "Evidence graph could not run its Prisma schema loader: ",
       suffix:  ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm.",
       bridge:  prismaBridge,
@@ -183,9 +181,8 @@ func TestEvidenceBridge(t *testing.T) {
 
   // Zero edges cannot be asked: neither loader may reach one.
   markdown := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"markdown","files":["docs/**/*.md"],"symbol":"h2"}}]}`)
-  markdown.bridge = evidenceBridgeEdge{}
-  prisma, prismaProblems := loadPrismaInventories(root, markdown)
-  swagger, swaggerProblems := loadSwaggerInventories(root, markdown)
+  prisma, prismaProblems := loadPrismaInventories(root, markdown, newPrismaCapture(evidenceSession{}))
+  swagger, swaggerProblems := loadSwaggerInventories(root, markdown, evidenceSession{})
   if len(prisma)+len(swagger)+len(prismaProblems)+len(swaggerProblems) != 0 {
     t.Errorf("a graph of Markdown alone: %v %v %v %v", prisma, swagger, prismaProblems, swaggerProblems)
   }
@@ -247,8 +244,17 @@ func TestEvidenceBridge(t *testing.T) {
       }
     }
   }
-  if reflect.ValueOf(native.run).Pointer() != reflect.ValueOf((*exec.Cmd).Run).Pointer() {
-    t.Fatal("the registered rule does not run its process to the end")
+  if native.run == nil {
+    t.Fatal("the registered rule has no bridge")
+  }
+  // The error of the command keeps os/exec from starting anything. A descendant
+  // of a real process can hold its streams open.
+  unstarted := &exec.Cmd{Path: "absent", Err: errors.New("no such program")}
+  if err := native.run(unstarted); err != unstarted.Err {
+    t.Errorf("a program that cannot start returned %v", err)
+  }
+  if unstarted.WaitDelay != time.Second {
+    t.Errorf("a bridge that has ended is waited for %v, want one second", unstarted.WaitDelay)
   }
   if native.now == nil {
     t.Error("the registered rule keeps no answer for the next launch")

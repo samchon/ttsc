@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -17,7 +18,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations on real temporary documents and compares nonempty operation digests for every named variant. Missing effective contracts, a whole-document hash, or sorting arbitrary arrays each contradict a contrasting assertion.
  * @evidence contracts/testing.md#independent-expectations OpenAPI's operation/path/root server precedence, operation/root security precedence, OR alternatives and scope membership determine equality independently of the digest algorithm. No implementation hash is used as a golden value.
- * @evidence contracts/testing.md#distinguishing-cases Covers root and path inheritance, equivalent explicit contracts, operation overrides, empty security, anonymous alternatives, used and unused schemes, AND versus OR, reordered and duplicate alternatives/scopes, ordered servers and response literals, and absent/empty/default root servers. A separate Swagger 2 group covers host/scheme changes and inherited, explicit, removed, used and unused authentication. The existing reference-provenance units retain recursive and converter coverage.
+ * @evidence contracts/testing.md#distinguishing-cases Covers root and path inheritance, equivalent explicit contracts, operation overrides, empty security, anonymous alternatives, used and unused schemes, AND versus OR, reordered and duplicate alternatives/scopes, ordered servers and response literals, a schema property named `__proto__`, and absent/empty/default root servers. A separate Swagger 2 group covers host/scheme changes and inherited, explicit, removed, used and unused authentication. The existing reference-provenance units retain recursive and converter coverage.
  * @evidence contracts/testing.md#execution-ownership The test-evidence runner discovers this exported entry. It calls the maintained loader in-process using real files; it builds no native artifact or consumer and starts no product host. One batch loads all variants and each independent assertion is collected before throwing; temporary inputs are removed in finally.
  */
 export async function test_swagger_operation_digests_cover_effective_contracts(): Promise<void> {
@@ -146,6 +147,18 @@ export async function test_swagger_operation_digests_cover_effective_contracts()
       "application/json": { example: [2, 1] },
     };
   });
+  // JSON.parse makes a key of `__proto__`, which an object literal does not.
+  for (const type of ["string", "number"])
+    variant(`prototype-${type}`, (d) => {
+      d.paths["/a"].get.responses["200"].content = {
+        "application/json": {
+          schema: {
+            type: "object",
+            properties: JSON.parse(`{"__proto__":{"type":"${type}"}}`),
+          },
+        },
+      };
+    });
   variant("absent-servers", (d) => {
     delete d.servers;
   });
@@ -223,14 +236,8 @@ export async function test_swagger_operation_digests_cover_effective_contracts()
     edit(document);
     variants[`v2-${name}`] = document;
   }
-  const failures: unknown[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   try {
     await Promise.all(
       Object.entries(variants).map(([name, value]) =>
@@ -298,6 +305,7 @@ export async function test_swagger_operation_digests_cover_effective_contracts()
     compare("anonymous", "operation-empty", false);
     compare("servers-ordered", "servers-reversed", false);
     compare("literal", "literal-reversed", false);
+    compare("prototype-string", "prototype-number", false);
     compare("absent-servers", "empty-servers", true);
     compare("absent-servers", "default-servers", true);
     compare("version-3.1", "baseline", true);
@@ -316,14 +324,13 @@ export async function test_swagger_operation_digests_cover_effective_contracts()
         assert.equal(get(name, "/isolated"), get("baseline", "/isolated")),
       );
   } catch (cause) {
-    failures.push(cause);
+    failures.add(cause);
   } finally {
     try {
       await fs.rm(root, { recursive: true, force: true });
     } catch (cause) {
-      failures.push(new Error("temporary input cleanup", { cause }));
+      failures.add(new Error("temporary input cleanup", { cause }));
     }
   }
-  if (failures.length)
-    throw new AggregateError(failures, "Effective Swagger contracts failed");
+  failures.throwIfFailed("Effective Swagger contracts failed");
 }

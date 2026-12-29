@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CompilerTarget } from "../../../../../packages/ttsc/src/plugin/internal/source/CompilerTarget";
+import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginAdmission";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -13,10 +14,12 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 1. Distinguish absent sources, files and directories at internal/batch.
  * 2. Merge the batch tag into caller and stored flags without mutation.
  * 3. Preserve lookalike tags and leave malformed syntax to Go.
+ * 4. Declare a source whose path holds a NUL, and off Windows one that is a link
+ *    to itself. The environment stays and is not proven.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production CompilerTarget.buildEnv over temporary compiler source directories and a temporary GOENV file, asserting exact GOFLAGS values, input immutability and caller tag preservation.
  * @evidence contracts/testing.md#independent-expectations Expected GOFLAGS values, tag names (ttsc_compiler_batch and ttsc_typescript_7_1) and line results come directly from the compiler batch contract and Go's -tags=a,b flag syntax rather than the implementation under test.
- * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags, an empty variable over stored flags, legacy lists whose tags hold a comma, a space, an apostrophe or both quotes, and lookalike tags in buildEnv.
+ * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags, an empty variable over stored flags, legacy lists whose tags hold a comma, a space, an apostrophe or both quotes, lookalike tags, an unclosed quote around and inside the flag, and a source that is absent against one that cannot be looked at.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` reports the stored GOFLAGS of the temporary GOENV file.
  */
 export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): void {
@@ -151,6 +154,39 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
       expected,
     );
 
-  const malformed = { ...declaredBase, GOFLAGS: "'-tags=unclosed" };
-  assert.equal(buildEnv(malformed, "7.1"), malformed);
+  for (const GOFLAGS of ["'-tags=unclosed", "-tags='unclosed"]) {
+    const malformed = { ...declaredBase, GOFLAGS };
+    assert.equal(buildEnv(malformed, "7.1"), malformed);
+  }
+
+  // A source that cannot be looked at adds nothing, and proves nothing. Windows
+  // answers a loop of links as an absent folder, but no system takes a NUL.
+  const unread = [path.join(root, "a\0b")];
+  if (process.platform !== "win32") {
+    const cycle = path.join(root, "cycle");
+    fs.symlinkSync(cycle, cycle, "dir");
+    unread.push(cycle);
+  }
+  for (const [source, holds] of [
+    [withoutBatch, true] as const,
+    ...unread.map((source) => [source, false] as const),
+  ]) {
+    const env = { ...base, [variable]: source };
+    const witness: PluginBuildEnvironmentWitness.Record = new Map();
+    assert.equal(
+      go.run(() =>
+        CompilerTarget.buildEnv(
+          env,
+          "7.1",
+          root,
+          undefined,
+          undefined,
+          witness,
+        ),
+      ),
+      env,
+    );
+    assert.equal(witness.has(path.join(source, "internal", "batch")), true);
+    assert.equal(PluginBuildEnvironmentWitness.holds(witness), holds, source);
+  }
 }

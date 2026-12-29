@@ -7,7 +7,8 @@ import (
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // Session is a resident compiler host for incremental type-checking: it keeps a
@@ -53,8 +54,9 @@ type Session struct {
 
 // NewSession loads the project over an overlay filesystem and keeps the
 // resulting program resident. cwd must be absolute; tsconfig may be relative.
-// The session installs its own DefaultFS overlay, replacing options.FS. A
-// failed or absent program load returns no Session, with the load diagnostics.
+// The session installs its own overlay over DefaultFS, or over the disk that
+// options.ReadFile reads, replacing options.FS. A failed or absent program load
+// returns no Session, with the load diagnostics.
 //
 // @evidence contracts/common.md#principled-implementation Loading over the same overlay retained by the session lets subsequent edits reach the compiler's filesystem.
 // @evidence contracts/common.md#clear-and-simple-design Construction creates one overlay and delegates config and checker setup to LoadProgram.
@@ -65,7 +67,7 @@ type Session struct {
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves later session edits; updates use its existing compiler state instead of loading on every request.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A successful session owns the current checker lease and retains its Program, native filesystem caches and overlay. Program data, metadata and distinct overridden text have no session-wide byte/population cap. Close releases the checker lease; dropping caller ownership allows remaining state to be reclaimed only when other aliases no longer retain it.
 func NewSession(cwd, tsconfig string, options LoadProgramOptions) (*Session, []Diagnostic, error) {
-  overlay := NewOverlayFS(DefaultFS())
+  overlay := NewOverlayFS(readingFS(options.ReadFile))
   options.FS = overlay
   prog, diags, err := loadProgram(cwd, tsconfig, options, registeredPlugins(), nil)
   if err != nil {
@@ -133,42 +135,31 @@ func (s *Session) rememberMissed() {
 // observer's only when it is checked, so both are asked (samchon/ttsc#2925).
 func (p *Program) missedLookups() shimcompiler.MissedLookups {
   var missed shimcompiler.MissedLookups
-  var listed map[string]observedInput
-  for _, observer := range []*inputObservationFS{p.inputObserver, p.sourceInputs} {
-    if observer == nil {
+  read := func(held inputledger.Held) bool {
+    return held.Observation.ReadFile != nil && held.Observation.ReadFile.OK
+  }
+  for held, before := range inputledger.Answers(p.inputObserver, p.sourceInputs) {
+    noFile, noDirectory := held.NoFile && !before.NoFile, held.NoDirectory && !before.NoDirectory
+    // The config parse and the module resolver have separate package
+    // caches. Both leave their manifest reads here, even after renew (#3370).
+    manifest := read(held) && !read(before) && strings.EqualFold(shimtspath.GetBaseFileName(held.Key), "package.json")
+    if !noFile && !noDirectory && !manifest {
       continue
     }
-    // The second round reads the first record too, so both stay locked until the
-    // end. lockCompilerInputs uses the same order (#3506).
-    observer.mu.Lock()
-    defer observer.mu.Unlock()
-    for _, key := range observer.observationOrder {
-      observed, before := observer.observations[key], listed[key]
-      noFile, noDirectory := observed.noFile && !before.noFile, observed.noDirectory && !before.noDirectory
-      // The config parse and the module resolver have separate package
-      // caches. Both leave their manifest reads here, even after renew (#3370).
-      manifest := observed.proof.ReadFile != nil && observed.proof.ReadFile.OK &&
-        (before.proof.ReadFile == nil || !before.proof.ReadFile.OK) &&
-        strings.EqualFold(shimtspath.GetBaseFileName(key), "package.json")
-      if !noFile && !noDirectory && !manifest {
-        continue
-      }
-      // A key is spelled in lower case only where the disk ignores case.
-      path, ok := shimtspath.TryRootedPathFromNormalized(key)
-      if !ok {
-        continue
-      }
-      if noFile {
-        missed.Files = append(missed.Files, shimtspath.RootedFilePathFromPath(path))
-      }
-      if noDirectory {
-        missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
-      }
-      if manifest {
-        missed.Manifests = append(missed.Manifests, shimtspath.RootedFilePathFromPath(path))
-      }
+    // A key is spelled in lower case only where the disk ignores case.
+    path, ok := shimtspath.TryRootedPathFromNormalized(held.Key)
+    if !ok {
+      continue
     }
-    listed = observer.observations
+    if noFile {
+      missed.Files = append(missed.Files, shimtspath.RootedFilePathFromPath(path))
+    }
+    if noDirectory {
+      missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
+    }
+    if manifest {
+      missed.Manifests = append(missed.Manifests, shimtspath.RootedFilePathFromPath(path))
+    }
   }
   return missed
 }
@@ -408,11 +399,11 @@ func parsedFrom(file *ast.SourceFile, text string) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text.
 // @evidence contracts/common.md#meaningful-documentation Native prose states both results, the preamble and who asks.
 // @evidence contracts/portability.md#os-neutral-implementation The compiler's rooted path conversion and case policy produce the lookup key.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and one comparison of the text. An equal text adds the disk questions of MissedMembers.Has.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and one comparison of the text. Where the letter case does not count, the folders of the file are listed once. An equal text adds the disk questions of MissedMembers.Has.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The question coordinates no shared computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question acquires and retains nothing.
 func (s *Session) Holds(absPath, content string) (member, same bool) {
-  file, redirected := s.indexedSource(absPath)
+  file, redirected := s.indexedSource(absPath, s.respelledSources())
   if file == nil {
     return false, false
   }
@@ -499,10 +490,10 @@ func (s *Session) renew() {
     }
     snapshot.renew(files)
   }
-  replaced := p.inputObserver.renew(p.configInputs)
+  replaced := p.inputObserver.Renew(p.configInputs)
   if p.sourceInputs != nil {
     // Checking the generation joined these answers to the observer's.
-    p.sourceInputs.renew(nil)
+    p.sourceInputs.Renew(nil)
   }
   // A batch constructs at most one Program, so these are the answers the last
   // graph was built with.
@@ -554,7 +545,7 @@ func (s *Session) Contains(absPath string) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
 // @evidence contracts/portability.md#os-neutral-implementation Configs and manifests use the physical paths the session's filesystem reports under the Program's case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. A folded key needs a live spelling check. The first candidate indexes the resolution inputs.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. A folded key needs the listings of its folders, each read once per batch. The first candidate indexes the resolution inputs.
 // @evidence contracts/performance.md#reuse-equivalent-work Edits that preserve resolutions keep the manifest index. A member supplies its key for lookup probes and its file name for a certified advance.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The manifest spellings and renamed targets remain indexed until the next Program construction.
 func (s *Session) Accepts(absPaths ...string) bool {
@@ -565,8 +556,9 @@ func (s *Session) Accepts(absPaths ...string) bool {
 // Only a successful batch authorizes its caller to use them.
 func (s *Session) accepts(absPaths []string, collect func(*ast.SourceFile)) bool {
   members := make([]shimtspath.PathKey, 0, len(absPaths))
+  respelled := s.respelledSources()
   for _, path := range absPaths {
-    file, redirected := s.indexedSource(path)
+    file, redirected := s.indexedSource(path, respelled)
     if file == nil || redirected || s.configures(file) {
       return false
     }
@@ -600,16 +592,25 @@ func (s *Session) lookupSource(absPath string) (*ast.SourceFile, shimtspath.Root
   return program.GetSourceFileByPath(key), name, key
 }
 
+// respelledSources starts the question of one batch, or returns nil without a
+// Program.
+func (s *Session) respelledSources() *shimcompiler.RespelledSources {
+  if s.prog == nil || s.prog.TSProgram == nil {
+    return nil
+  }
+  return s.missed.Respelled(s.prog.TSProgram, s.overlay.disk())
+}
+
 // indexedSource keeps redirected entries visible to Contains so an external
 // input cannot bypass resolution. A folded key can also hide a rename of
-// the file or a parent (#3486). Either the report or the live disk can
-// supply the new spelling. A link to another key is no evidence of a rename.
-func (s *Session) indexedSource(absPath string) (file *ast.SourceFile, redirected bool) {
-  file, name, key := s.lookupSource(absPath)
+// the file or a parent (#3486), which respelled finds on the live disk for the
+// whole batch.
+func (s *Session) indexedSource(absPath string, respelled *shimcompiler.RespelledSources) (file *ast.SourceFile, redirected bool) {
+  file, _, key := s.lookupSource(absPath)
   if file == nil || file.PathKey() != key {
     return file, file != nil
   }
-  return file, s.missed.Respelled(s.prog.TSProgram, s.overlay.disk(), file, name)
+  return file, respelled.Has(file)
 }
 
 // Program returns the resident driver facade, reflecting every Apply so far.

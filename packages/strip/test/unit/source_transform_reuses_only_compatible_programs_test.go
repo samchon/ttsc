@@ -18,13 +18,13 @@ import (
 // projection must match the ordinary printer even for embedded statements and
 // for statements an earlier projection copied.
 //
-// 1. Compare text and maps with fresh in-place transforms for three policies, one of which removes only debugger statements.
+// 1. Compare text and maps with fresh in-place transforms for four policies. One removes only debugger statements, and one removes nothing.
 // 2. Chain both policies, so that the second reads the first one's copies.
 // 3. Change a plugin input and require fresh output from the same Program.
 // 4. Change a dependency, resolution, root membership and project reference, and require new Programs that stay lendable.
 //
 // @evidence contracts/testing.md#behavioral-verification The native Program pointer, source text, source map and plugin inputs expose compiler reuse and per-owner output independently.
-// @evidence contracts/testing.md#independent-expectations Ordinary in-place strip supplies the text and map oracle. For each policy one literal must stay and one must be gone, and main.ts must be declared complete in both modes.
+// @evidence contracts/testing.md#independent-expectations Ordinary in-place strip supplies the text and map oracle. For each policy one literal must stay and one must be absent, and main.ts must be declared complete in both modes.
 // @evidence contracts/testing.md#distinguishing-cases Different policies share one graph. In the chain the first policy empties a callback inside a statement the second removes; a projection that asks that copied statement for its parent leaves a semicolon the ordinary transform does not. Dependency bytes, a newly preferred module and additional roots invalidate the graph.
 // @evidence contracts/testing.md#execution-ownership The strip Go unit suite loads the registered plugin and compiler in-process over its private project, whose sources need only the ES5 library. The chain registers that same plugin value once more, behind the manifests of every other case. Each load has a new invocation snapshot.
 func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
@@ -35,6 +35,7 @@ func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
     "a.strip.json":   `{"calls":["console.log"]}`,
     "b.strip.json":   `{"calls":["console.warn"]}`,
     "c.strip.json":   `{"statements":["debugger"]}`,
+    "d.strip.json":   `{"calls":[],"statements":[]}`,
     "console.d.ts":   "declare const console: { log(value: unknown): void; warn(value: unknown): void };\n",
     "value/index.ts": "export const value = 1;\n",
     "main.ts":        "import { value } from './value';\nconsole.log(value);\nif (value) console.warn(value);\nconsole.warn(() => { console.log(value); });\ndebugger;\nexport { value };\n",
@@ -119,6 +120,7 @@ func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
   check("a", a, "console.warn", "console.log", false)
   check("b", b, "console.log", "console.warn", true)
   check("b", []string{"c.strip.json"}, "console.log", "debugger", true)
+  check("b", []string{"d.strip.json"}, "debugger", "use strict", true)
   check("b", []string{"a.strip.json", "b.strip.json"}, "export { value }", "console.", true)
   shared.WriteFile(t, filepath.Join(root, "b.strip.json"), `{"calls":["console.log"]}`)
   check("b", b, "console.warn", "console.log", true)

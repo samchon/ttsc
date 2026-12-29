@@ -6,24 +6,18 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
 
 import type { ILocalSource } from "./ILocalSource";
+import { LocalSource } from "./LocalSource";
+import { SWAGGER_METHODS } from "./SWAGGER_METHODS";
 import { canonicalDigest } from "./canonicalDigest";
 import { normalizeSwaggerDocument } from "./normalizeSwaggerDocument";
+import { redactSwaggerUrls } from "./redactSwaggerUrls";
+import {
+  literalValue,
+  swaggerReferenceResolver,
+} from "./swaggerReferenceResolver";
 import { withSwaggerPathItems } from "./withSwaggerPathItems";
 
-const MAX_DOCUMENT_BYTES: number = 16 * 1024 * 1024;
 const REMOTE_TIMEOUT_MILLISECONDS: number = 30_000;
-const UTF8_DECODER: TextDecoder = new TextDecoder("utf-8", { fatal: true });
-const METHODS = [
-  "get",
-  "post",
-  "put",
-  "delete",
-  "options",
-  "head",
-  "patch",
-  "trace",
-  "query",
-] as const satisfies readonly OpenApi.Method[];
 
 interface ISwaggerDocumentInventory {
   source: string;
@@ -94,8 +88,8 @@ interface ISwaggerTransport {
 }
 
 const NATIVE_TRANSPORT: ISwaggerTransport = {
-  fetch: (source, init) => fetch(source, init),
-  deadline: (milliseconds) => AbortSignal.timeout(milliseconds),
+  fetch,
+  deadline: AbortSignal.timeout.bind(AbortSignal),
 };
 
 /**
@@ -203,9 +197,10 @@ export const loadSwaggerOperations = async (
         } catch (error) {
           return {
             source,
-            message: source.includes("://")
-              ? redactSwaggerUrls(errorMessage(error), source)
-              : errorMessage(error),
+            message: redactSwaggerUrls(
+              LocalSource.errorMessage(error),
+              source.includes("://") ? source : undefined,
+            ),
             digest,
             ...referencesOf(references),
           } satisfies ISwaggerDocumentProblem;
@@ -254,58 +249,21 @@ const readSource = async (
   // project or on an absolute path. The native decoder is what validates the
   // spelling; this side only has to resolve it the same way, which
   // `path.resolve` already does for both forms.
-  const location: string = path.resolve(root, source);
-  const handle = await open(location, "r");
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile())
-      throw new Error("the local Swagger source is not a file");
-    if (stat.size > MAX_DOCUMENT_BYTES) throw documentSizeError();
-    // The file can grow after stat. Read at most the limit plus one sentinel
-    // byte from this same handle, rather than allocating its new whole size.
-    const chunks: Buffer[] = [];
-    let length = 0;
-    let chunk = Buffer.allocUnsafe(64 * 1024);
-    let used = 0;
-    while (true) {
-      const { bytesRead } = await handle.read(
-        chunk,
-        used,
-        Math.min(chunk.length - used, MAX_DOCUMENT_BYTES - length + 1),
-        null,
-      );
-      if (bytesRead === 0) {
-        if (used > 0) chunks.push(chunk.subarray(0, used));
-        break;
-      }
-      length += bytesRead;
-      if (length > MAX_DOCUMENT_BYTES) throw documentSizeError();
-      used += bytesRead;
-      // Short reads fill the same buffer. Retaining a new 64KiB backing
-      // allocation for every one-byte read would defeat the memory bound.
-      if (used === chunk.length) {
-        chunks.push(chunk);
-        chunk = Buffer.allocUnsafe(
-          Math.min(64 * 1024, MAX_DOCUMENT_BYTES - length + 1),
-        );
-        used = 0;
-      }
-    }
-    const content = Buffer.concat(chunks, length);
-    // Cache identity hashes exactly the accepted raw bytes. Invalid UTF-8 is
-    // an unreadable source and returns no read result or content-cache digest.
-    return {
-      text: decodeUtf8(content),
-      digest: createHash("sha256").update(content).digest("hex"),
-    };
-  } finally {
-    await handle.close();
-  }
+  const content = await LocalSource.read(path.resolve(root, source), open, {
+    notFile: () => new Error("the local Swagger source is not a file"),
+    tooLarge: documentSizeError,
+  });
+  // Cache identity hashes exactly the accepted raw bytes. Invalid UTF-8 is
+  // an unreadable source and returns no read result or content-cache digest.
+  return {
+    text: LocalSource.decodeUtf8(content),
+    digest: createHash("sha256").update(content).digest("hex"),
+  };
 };
 
 const documentSizeError = (): Error =>
   new Error(
-    `the Swagger document exceeds the ${MAX_DOCUMENT_BYTES} byte limit`,
+    `the Swagger document exceeds the ${LocalSource.MAX_BYTES} byte limit`,
   );
 
 const readRemoteSource = async (
@@ -332,11 +290,9 @@ const readRemoteSource = async (
     const next: ReadableStreamReadResult<Uint8Array> = await reader.read();
     if (next.done) break;
     length += next.value.byteLength;
-    if (length > MAX_DOCUMENT_BYTES) {
+    if (length > LocalSource.MAX_BYTES) {
       await reader.cancel();
-      throw new Error(
-        `the Swagger document exceeds the ${MAX_DOCUMENT_BYTES} byte limit`,
-      );
+      throw documentSizeError();
     }
     chunks.push(next.value);
   }
@@ -346,11 +302,8 @@ const readRemoteSource = async (
     content.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return decodeUtf8(content);
+  return LocalSource.decodeUtf8(content);
 };
-
-const decodeUtf8 = (content: Uint8Array): string =>
-  UTF8_DECODER.decode(content);
 
 /** Every operation of one document, whose path items may lie in several files. */
 const operationsOf = (parts: INormalizedDocument[]): ISwaggerOperation[] => {
@@ -382,10 +335,10 @@ const partOperationsOf = (
 ): ISwaggerOperation[] => {
   const document = normalized.document;
   const defaultSecurity = canonicalSecurity(document.security ?? []);
-  const resolvedTargets = new Map<string, unknown>();
+  const resolve = swaggerReferenceResolver(normalized);
   const operations: ISwaggerOperation[] = [];
   for (const [operationPath, item] of Object.entries(document.paths ?? {})) {
-    for (const method of METHODS) {
+    for (const method of SWAGGER_METHODS) {
       const operation: OpenApi.IOperation | undefined = item[method];
       if (operation !== undefined)
         operations.push(
@@ -396,7 +349,7 @@ const partOperationsOf = (
             item,
             normalized,
             defaultSecurity,
-            resolvedTargets,
+            resolve,
           ),
         );
     }
@@ -411,7 +364,7 @@ const partOperationsOf = (
           item,
           normalized,
           defaultSecurity,
-          resolvedTargets,
+          resolve,
         ),
       );
   }
@@ -425,7 +378,7 @@ const operationOf = (
   item: OpenApi.IPath,
   normalized: INormalizedDocument,
   defaultSecurity: Record<string, string[]>[],
-  resolvedTargets: Map<string, unknown>,
+  resolve: ReturnType<typeof swaggerReferenceResolver>,
 ): ISwaggerOperation => {
   if (!operationPath.startsWith("/"))
     throw new Error(
@@ -450,12 +403,10 @@ const operationOf = (
   // Resolve on original holders before copying: literal-position provenance is
   // keyed by object identity. Inheritance is represented outside the written
   // operation so explicit equivalent overrides cannot duplicate its contract.
-  const resolved = withResolvedReferences(
-    operation,
-    normalized,
-    resolvedTargets,
-  ) as Record<string, unknown>;
+  const tally = { size: 0, components: new Set<string>() };
+  const resolved = resolve(operation, tally) as Record<string, unknown>;
   const { servers: _servers, security: _security, ...content } = resolved;
+  const resolvedSchemes = resolve(usedSchemes, tally);
   return {
     method: method.toUpperCase(),
     path: operationPath,
@@ -463,11 +414,11 @@ const operationOf = (
       operation: content,
       servers: literalValue(servers?.length ? servers : [{ url: "/" }]),
       security,
-      securitySchemes: withResolvedReferences(
-        usedSchemes,
-        normalized,
-        resolvedTargets,
-      ),
+      securitySchemes: resolvedSchemes,
+      // Absent without one, so the digest of every other operation stands.
+      ...(tally.components.size === 0
+        ? {}
+        : { components: [...tally.components].sort() }),
     }),
   };
 };
@@ -496,225 +447,6 @@ const canonicalSecurity = (
   return [...alternatives.entries()]
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([, requirement]) => requirement);
-};
-
-/**
- * Redacts remote URL presentation even when a URL is not parseable.
- *
- * The complete configured spelling is replaced before scanning reflected URLs.
- * Lexical authority/query/fragment boundaries also protect malformed host and
- * percent escapes that the URL parser would reject. This changes only error
- * text; transport requests and returned source/cache identities stay
- * untouched.
- */
-const redactSwaggerUrls = (message: string, source: string): string => {
-  const display = (value: string): string => {
-    const suffix = value.search(/[?#]/u);
-    const base = suffix < 0 ? value : value.slice(0, suffix);
-    const scheme = base.indexOf("://");
-    if (scheme < 0) return "<redacted URL>";
-    const start = scheme + 3;
-    const slash = base.indexOf("/", start);
-    const end = slash < 0 ? base.length : slash;
-    const user = base.lastIndexOf("@", end);
-    let authority = base.slice(start);
-    if (user >= start) authority = "***@" + base.slice(user + 1);
-    else
-      try {
-        new URL(base.slice(0, end));
-      } catch {
-        // A malformed authority can be truncated userinfo. It has no safe host.
-        authority = "[redacted]" + base.slice(end);
-      }
-    return base.slice(0, start) + authority + (suffix < 0 ? "" : "?[redacted]");
-  };
-  return message
-    .replaceAll(source, display(source))
-    .replace(/https?:\/\/[^\s"'<>]+/giu, display);
-};
-
-/**
- * Replaces every local `$ref` into `components` with what it names.
- *
- * The converter preserves references rather than inlining them, so an operation
- * is often no more than `{"$ref": "#/components/schemas/IMember"}` where its
- * request and response bodies should be. A digest over the operation as written
- * therefore covers the name of a contract and not the contract, and changing
- * every property of a DTO expires no review of the endpoint that carries it.
- * That is the failure this feature exists to remove, on the artifact kind whose
- * whole content lives behind a reference.
- *
- * Any pointer under `#/components/` is followed, not only one into `schemas`,
- * because a request body, a response, a parameter, a header, a callback and a
- * link are all declarable there and each is part of the operation a reviewer
- * read. The converter inlines some of them and copies the others. A pointer
- * anywhere else is left as written: `#/paths/...` would fold one operation's
- * content into another's and reintroduce the cross-expiry this replaces.
- *
- * Siblings of a `$ref` are kept and override what it resolves to, which is what
- * OpenAPI 3.1 says they do. A reference already open on the path above is left
- * as written. The guard uses the decoded pointer, so percent-encoded and plain
- * spellings of the same recursive component stop at the same boundary. Two
- * operations reaching one cycle by different routes can still differ. An
- * undeclared or malformed reference is left as written too: a broken document
- * is not a digest question, and inventing an empty schema for it would make two
- * different broken documents agree. Normalization retains the original pointer
- * identity behind private schema aliases, so a version converter cannot change
- * the recursion boundary or bind an unresolved reference to an unrelated
- * component. Literal example, default, const, enum and extension values are
- * hashed as data, not dereferenced.
- */
-const withResolvedReferences = (
-  value: unknown,
-  normalized: INormalizedDocument,
-  resolvedTargets: Map<string, unknown> = new Map<string, unknown>(),
-): unknown =>
-  resolveReferences(value, normalized, new Set<string>(), resolvedTargets)
-    .value;
-
-/**
- * Recursively resolves `$ref` targets while memoizing strictly acyclic
- * component targets for the current document.
- *
- * A target is cached only when resolving its full subtree encountered no open
- * ancestor pointer (`hitCycle === false`). That guarantees the target's
- * reachable graph is a finite acyclic DAG, so no ancestor in any later call can
- * ever be reached from it and cyclic routes remain exact.
- */
-const resolveReferences = (
-  value: unknown,
-  normalized: INormalizedDocument,
-  open: Set<string>,
-  resolvedTargets: Map<string, unknown>,
-): { value: unknown; hitCycle: boolean } => {
-  if (value === null || typeof value !== "object")
-    return { value, hitCycle: false };
-  if (Array.isArray(value)) {
-    let hitCycle = false;
-    const out = value.map((element) => {
-      const child = resolveReferences(
-        element,
-        normalized,
-        open,
-        resolvedTargets,
-      );
-      if (child.hitCycle) hitCycle = true;
-      return child.value;
-    });
-    return { value: out, hitCycle };
-  }
-  // The converter writes the attributes a reference does not have as undefined.
-  // Such a key says nothing, so it must not override the target's own.
-  const entries: Array<[string, unknown]> = Object.entries(
-    value as Record<string, unknown>,
-  ).filter(([, element]) => element !== undefined);
-  const reference: unknown = (value as Record<string, unknown>)["$ref"];
-  const preserved =
-    typeof reference === "string"
-      ? normalized.referenceAt(reference)
-      : undefined;
-  const target = preserved?.target;
-  const cyclicReference = target !== undefined && open.has(target.pointer);
-  if (target === undefined || cyclicReference) {
-    let hitCycle = cyclicReference;
-    const out: Record<string, unknown> = {};
-    for (const [key, element] of entries) {
-      if (key === "$ref" && preserved !== undefined) {
-        out[key] = preserved.reference;
-      } else if (normalized.isLiteral(value, key) || key.startsWith("x-")) {
-        out[key] = literalValue(element);
-      } else {
-        const child = resolveReferences(
-          element,
-          normalized,
-          open,
-          resolvedTargets,
-        );
-        if (child.hitCycle) hitCycle = true;
-        out[key] = child.value;
-      }
-    }
-    return { value: out, hitCycle };
-  }
-  const hasSiblings = entries.length > 1;
-  const hasCached = resolvedTargets.has(target.pointer);
-  if (hasCached && !hasSiblings)
-    return { value: resolvedTargets.get(target.pointer), hitCycle: false };
-  open.add(target.pointer);
-  try {
-    let resolved: unknown;
-    let hitCycle = false;
-    if (hasCached) {
-      resolved = resolvedTargets.get(target.pointer);
-    } else {
-      const targetResult = resolveReferences(
-        target.value,
-        normalized,
-        open,
-        resolvedTargets,
-      );
-      resolved = targetResult.value;
-      hitCycle = targetResult.hitCycle;
-      if (!targetResult.hitCycle) resolvedTargets.set(target.pointer, resolved);
-    }
-    if (!hasSiblings) return { value: resolved, hitCycle };
-    const siblings: Record<string, unknown> = {};
-    for (const [key, element] of entries) {
-      if (key === "$ref") continue;
-      if (normalized.isLiteral(value, key) || key.startsWith("x-")) {
-        siblings[key] = literalValue(element);
-      } else {
-        const child = resolveReferences(
-          element,
-          normalized,
-          open,
-          resolvedTargets,
-        );
-        if (child.hitCycle) hitCycle = true;
-        siblings[key] = child.value;
-      }
-    }
-    if (resolved === null || typeof resolved !== "object")
-      return { value: siblings, hitCycle };
-    return {
-      value: {
-        ...(resolved as Record<string, unknown>),
-        ...siblings,
-      },
-      hitCycle,
-    };
-  } finally {
-    open.delete(target.pointer);
-  }
-};
-
-/**
- * Copies data without interpreting `$ref`, refusing non-JSON object cycles.
- *
- * Each occurrence contributes its JSON value, even when YAML anchors share an
- * acyclic child. The active path is released in finally; the allocated value
- * lasts through hashing. This is not a total memory or depth bound.
- */
-const literalValue = (
-  value: unknown,
-  open: Set<object> = new Set<object>(),
-): unknown => {
-  if (value === null || typeof value !== "object") return value;
-  if (open.has(value))
-    throw new Error("a Swagger literal value contains an object cycle");
-  open.add(value);
-  try {
-    return Array.isArray(value)
-      ? value.map((element) => literalValue(element, open))
-      : Object.fromEntries(
-          Object.entries(value).map(([key, element]) => [
-            key,
-            literalValue(element, open),
-          ]),
-        );
-  } finally {
-    open.delete(value);
-  }
 };
 
 const COMPONENT_REFERENCE_PREFIX = "/components/";
@@ -782,6 +514,3 @@ const isInventory = (
 const isProblem = (
   value: ISwaggerDocumentInventory | ISwaggerDocumentProblem,
 ): value is ISwaggerDocumentProblem => "message" in value;
-
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);

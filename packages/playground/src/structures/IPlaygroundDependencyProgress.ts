@@ -2,7 +2,8 @@ import type { IPlaygroundDependencyProgressPhase } from "./IPlaygroundDependency
 
 /**
  * One dependency-install progress event. Package identity may be absent for
- * aggregate completion; completed and total count package work, not bytes.
+ * aggregate completion; completed and total count distinct packages, not bytes,
+ * and total grows as dependencies are found.
  *
  * @evidence contracts/common.md#principled-implementation Phase and optional package identity express both per-package transitions and aggregate completion without inventing an identity for the latter.
  * @evidence contracts/common.md#clear-and-simple-design One event record carries display progress without exposing the installer's queue internals.

@@ -173,6 +173,12 @@ var OutputPathsFor = tsccompiler.OutputPathsFor
 
 type ParsedFileCache = tsccompiler.ParsedFileCache
 
+type PathMappings = tsccompiler.PathMappings
+
+func PathMappingsOf(p0 *tsccore.CompilerOptions) *tsccompiler.PathMappings {
+  return tsccompiler.PathMappingsOf(p0)
+}
+
 func PrintFileWithSourceMap(p0 *tscprinter.EmitContext, p1 *tscast.Node, p2 *tscast.SourceFile, p3 *tsccore.CompilerOptions, p4 tsccompiler.SourceMapHost, p5 tsctspath.RootedFilePath, p6 tsctspath.RootedFilePath) tsccompiler.PrintedFile {
   return tsccompiler.PrintFileWithSourceMap(p0, p1, p2, p3, p4, p5, p6)
 }
@@ -248,6 +254,8 @@ func ResolutionsOf(p0 *tsccompiler.Program) tsccompiler.ProgramResolutions {
 // ResolveModuleName holds the bridge function: its signature uses a type no bridge
 // exposes (github.com/microsoft/TypeScript/tsc/internal/module.ResolvedModule).
 var ResolveModuleName = tsccompiler.ResolveModuleName
+
+type RespelledSources = tsccompiler.RespelledSources
 
 func ReuseProgram(p0 *tsccompiler.Program, p1 tsctspath.PathKey, p2 tsccompiler.CompilerHost) (*tsccompiler.Program, bool) {
   return tsccompiler.ReuseProgram(p0, p1, p2)

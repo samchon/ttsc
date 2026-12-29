@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { JoiningSourceScan } from "../../../../../packages/ttsc/src/compiler/internal/build/JoiningSourceScan";
 import { SourceImports } from "../../../../../packages/ttsc/src/compiler/internal/input/SourceImports";
 import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/internal/watch/SilentImportScan";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies that a word in prose cannot hide a later import from either scan.
@@ -24,6 +26,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership The unit owns its source and disconnects its in-process inspector in finally.
  */
 export async function test_source_imports_after_prose(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.tmpdir("ttsc-prose-");
   const file = path.join(root, "main.ts");
   const target = path.join(root, "new");

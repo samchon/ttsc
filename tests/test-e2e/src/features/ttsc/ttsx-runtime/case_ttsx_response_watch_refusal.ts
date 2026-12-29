@@ -83,11 +83,11 @@ export async function case_ttsx_response_watch_refusal(
       let stderr = "";
       let exit: (typeof receipts)[number]["exit"];
       let spawnError: Error | undefined;
-      child.stdout?.on("data", (bytes) => {
-        stdout += bytes.toString();
+      child.stdout?.setEncoding("utf8").on("data", (text: string) => {
+        stdout += text;
       });
-      child.stderr?.on("data", (bytes) => {
-        stderr += bytes.toString();
+      child.stderr?.setEncoding("utf8").on("data", (text: string) => {
+        stderr += text;
       });
       child.once("error", (error) => {
         spawnError = error;

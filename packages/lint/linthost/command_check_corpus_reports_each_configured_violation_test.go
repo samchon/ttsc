@@ -115,10 +115,10 @@ void _empty;
     "--cwd", root, "--plugins-json", lintManifest(t), "--noEmit",
   }, &stdout, &stderr)
   rendered := ansiControlSequencePattern.ReplaceAllString(stderr.String(), "")
-  banner := regexp.MustCompile(`(?m)main\.ts:(\d+):\d+\s+-\s+(error|warning)\s+TS\d+:\s*\[([@\w/-]+)\]`)
+  words := map[Severity]string{SeverityError: "error", SeverityWarn: "warning"}
   actual := []string{}
-  for _, match := range banner.FindAllStringSubmatch(rendered, -1) {
-    actual = append(actual, match[1]+" "+match[2]+" "+match[3])
+  for _, finding := range renderedRuleFindings(t, rendered, "main.ts") {
+    actual = append(actual, strconv.Itoa(finding.Line)+" "+words[finding.Severity]+" "+finding.Rule)
   }
   sort.Strings(expected)
   sort.Strings(actual)

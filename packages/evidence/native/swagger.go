@@ -1,8 +1,6 @@
 package evidence
 
 import (
-  "bytes"
-  "errors"
   "net/url"
   "os"
   "regexp"
@@ -63,6 +61,10 @@ type swaggerDocumentInventory struct {
 type swaggerReference struct {
   Location string `json:"location"`
   Digest   string `json:"digest"`
+  // Refusal records the native read error when a local reference could not be
+  // read at caching time, so a different failure kind invalidates the entry
+  // while an unchanged refusal continues to hit.
+  Refusal string `json:"refusal,omitempty"`
 }
 
 // swaggerDocumentProblem is one source the normalizer refused. Digest carries
@@ -90,6 +92,7 @@ type swaggerOperation struct {
 func loadSwaggerInventories(
   root string,
   config graphConfig,
+  session evidenceSession,
 ) (map[string]*artifactInventory, graphDiagnostics) {
   sources := configuredSwaggerSources(config)
   inventories := map[string]*artifactInventory{}
@@ -108,11 +111,11 @@ func loadSwaggerInventories(
   // two-hundred-operation one pay nearly the same. A resident host repeats
   // this every cycle, so an unchanged document is re-normalized on every
   // TypeScript keystroke that triggers a rebuild.
-  config.inputs.Unavailable()
+  session.inputs.Unavailable()
   digests := map[string]string{}
   refusals := map[string]string{}
   for _, source := range sources {
-    digest, refusal := readSwaggerSource(root, source, config.inputs)
+    digest, refusal := readSwaggerSource(root, source, session.inputs)
     if digest != "" {
       digests[source] = digest
     }
@@ -120,9 +123,8 @@ func loadSwaggerInventories(
       refusals[source] = refusal
     }
   }
-  trace := newEvidenceBridgeTrace("swagger")
+  trace := session.bridge.trace.open("swagger")
   if trace != nil {
-    trace.nativeLookup = true
     trace.record("bridge-lookup", os.Getpid(), map[string]any{
       "bridge": "swagger", "root": root, "sources": sources,
       "nativeDigests": digests, "nativeLookup": true,
@@ -132,12 +134,12 @@ func loadSwaggerInventories(
   problems := graphDiagnostics{}
   // Opened by the first document that memory does not hold.
   kept := sync.OnceValue(func() *bridgeAnswers {
-    return openBridgeAnswers(config.bridge, swaggerBridge, root)
+    return openBridgeAnswers(session.bridge, swaggerBridge, root)
   })
   for _, source := range sources {
     // A remote answer expires with time, which no read shows.
     if isRemoteSwaggerSource(source) {
-      config.inputs.unrepeatable()
+      session.inputs.unrepeatable()
     }
     if refusal, refused := refusals[source]; refused {
       problems = problems.add(
@@ -149,9 +151,9 @@ func loadSwaggerInventories(
       )
       continue
     }
-    outcome, hit := config.memory.lookupSwaggerDocument(root, source, digests[source], config.inputs)
-    if !hit && digests[source] != "" && config.memory.recallSwaggerDocument(kept(), root, source, digests[source]) {
-      outcome, hit = config.memory.lookupSwaggerDocument(root, source, digests[source], config.inputs)
+    outcome, hit := session.memory.lookupSwaggerDocument(root, source, digests[source], session.inputs)
+    if !hit && digests[source] != "" && session.memory.recallSwaggerDocument(kept(), root, source, digests[source]) {
+      outcome, hit = session.memory.lookupSwaggerDocument(root, source, digests[source], session.inputs)
     }
     if !hit {
       if trace != nil {
@@ -179,9 +181,9 @@ func loadSwaggerInventories(
   }
   // The answers below are final once the next cycle finds them in the cache. A
   // loader that failed is asked again.
-  config.inputs.unrepeatable()
+  session.inputs.unrepeatable()
 
-  result, err := normalizeSwaggerSources(config.bridge, root, pending, trace)
+  result, err := normalizeSwaggerSources(session.bridge, root, pending, trace)
   if err != nil {
     reason := causeText(err)
     for _, source := range pending {
@@ -201,8 +203,12 @@ func loadSwaggerInventories(
     }
     return inventories, problems.add(pendingSeverity, message)
   }
-  kept().keep(result.Observed, lastingSwaggerOutcomes(root, result))
-  return inventories, append(problems, settleSwaggerAnswer(root, config, inventories, pending, result)...)
+  standing := make([]string, 0, 2*len(digests))
+  for source, digest := range digests {
+    standing = append(standing, digest, locatedSwaggerDigest(root, source, digest))
+  }
+  kept().keep(result.Observed, lastingSwaggerOutcomes(root, result), standing...)
+  return inventories, append(problems, settleSwaggerAnswer(root, config, session, inventories, pending, result)...)
 }
 
 // settleSwaggerAnswer files one normalizer answer under the sources that were
@@ -215,12 +221,13 @@ func loadSwaggerInventories(
 func settleSwaggerAnswer(
   root string,
   config graphConfig,
+  session evidenceSession,
   inventories map[string]*artifactInventory,
   pending []string,
   result swaggerNormalizationResult,
 ) graphDiagnostics {
   problems := graphDiagnostics{}
-  severity := artifactSeverity(config, artifactSwagger)
+  severity := normalizerSeverity(config)
   seen := map[string]bool{}
   for _, document := range result.Documents {
     inventory := inventories[document.Source]
@@ -247,7 +254,7 @@ func settleSwaggerAnswer(
       swaggerSeverity(config, document.Source),
       swaggerUnitsFromOutcome(document.Source, inventory, outcome)...,
     )
-    config.memory.rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
+    session.memory.rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
   }
   for _, problem := range result.Problems {
     inventory := inventories[problem.Source]
@@ -259,16 +266,22 @@ func settleSwaggerAnswer(
       continue
     }
     seen[problem.Source] = true
+    references := append([]swaggerReference(nil), problem.References...)
+    for index, reference := range references {
+      if reference.Digest == "" && !isRemoteSwaggerSource(reference.Location) {
+        _, references[index].Refusal = readSwaggerSource("", reference.Location, session.inputs)
+      }
+    }
     outcome := swaggerDocumentOutcome{
       Rejected:   true,
       Problem:    problem.Message,
-      References: problem.References,
+      References: references,
     }
     problems = problems.add(
       swaggerSeverity(config, problem.Source),
       swaggerUnitsFromOutcome(problem.Source, inventory, outcome)...,
     )
-    config.memory.rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
+    session.memory.rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
   }
   for _, source := range pending {
     if seen[source] {
@@ -415,43 +428,13 @@ func displaySwaggerSource(source string) string {
   return base
 }
 
-// redactSwaggerError sanitizes remote diagnostic presentation, including every
-// repeated or foreign URL reflected by an external error. Exact source lookup
-// and cache state retain their raw keys. Local filesystem causes stay intact.
+// redactSwaggerError sanitizes diagnostic presentation for every reflected URL,
+// including remote `$ref` URLs surfaced while normalizing a local Swagger file.
+// Exact source lookup and cache state retain their raw keys; local filesystem
+// paths stay intact.
 func redactSwaggerError(source string, message string) string {
-  if displaySwaggerSource(source) == source && !isRemoteSwaggerSource(source) {
-    return message
+  if display := displaySwaggerSource(source); display != source {
+    message = strings.ReplaceAll(message, source, display)
   }
-  message = strings.ReplaceAll(message, source, displaySwaggerSource(source))
   return swaggerErrorURL.ReplaceAllStringFunc(message, displaySwaggerSource)
 }
-
-// errOutputLimit ends the copy of a stream that outgrew its limitedBuffer.
-var errOutputLimit = errors.New("process output exceeded its limit")
-
-// limitedBuffer keeps the first Limit bytes of a stream and refuses the rest.
-type limitedBuffer struct {
-  // kept is no embedded field: its ReadFrom and WriteString, which io.Copy and
-  // io.WriteString prefer, would let every byte past the limit.
-  kept  bytes.Buffer
-  Limit int
-  // Exceeded observes the existing failure boundary without changing its bytes
-  // or return error. A captured prefix cannot be a complete wire observation.
-  Exceeded bool
-}
-
-func (buffer *limitedBuffer) Write(content []byte) (int, error) {
-  if buffer.kept.Len()+len(content) > buffer.Limit {
-    buffer.Exceeded = true
-    remaining := buffer.Limit - buffer.kept.Len()
-    if remaining > 0 {
-      _, _ = buffer.kept.Write(content[:remaining])
-    }
-    return len(content), errOutputLimit
-  }
-  return buffer.kept.Write(content)
-}
-
-func (buffer *limitedBuffer) Bytes() []byte { return buffer.kept.Bytes() }
-
-func (buffer *limitedBuffer) String() string { return buffer.kept.String() }

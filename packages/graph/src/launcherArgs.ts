@@ -124,14 +124,14 @@ export function projectOptions(values: ParsedLauncherOptions): IProjectOptions {
 /**
  * Read a bounded non-negative integer option without JavaScript coercion.
  *
- * The value must be present, decimal digits and a safe integer no greater than
- * maximum. Missing parser state is an internal error; invalid text is an
- * argument error.
+ * The caller has found the option among the parsed ones. Its value must be
+ * decimal digits and a safe integer no greater than maximum; any other text is
+ * an argument error.
  *
  * @evidence contracts/common.md#principled-implementation Decimal syntax plus safe-integer and maximum checks exclude coercible nonintegers and precision loss before returning a number.
  * @evidence contracts/common.md#clear-and-simple-design One validator owns nonnegative parsing and is reused by the positive validator.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Bounds are supplied by the option contract rather than expected fixture values.
- * @evidence contracts/common.md#meaningful-documentation Native prose explains numeric domain and the distinction between missing state and invalid input.
+ * @evidence contracts/common.md#meaningful-documentation Native prose explains the numeric domain, what the caller has checked and which text is refused.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Numeric option validation has no native filesystem or process operation.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources returns a number and retains nothing.
  * @evidenceExclude contracts/performance.md#efficient-algorithms one digit-pattern test and one Number conversion of a single option value.
@@ -142,10 +142,7 @@ export function nonNegativeIntegerOption(
   key: string,
   maximum: number,
 ): number {
-  const value = stringValue(values, key);
-  if (value === undefined) {
-    throw new Error(`Missing required parsed option ${key}`);
-  }
+  const value = stringValue(values, key)!;
   if (!/^\d+$/.test(value)) {
     throw new GraphArgumentError(`${optionName(key)} must be an integer`);
   }

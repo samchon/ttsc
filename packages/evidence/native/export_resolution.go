@@ -87,9 +87,6 @@ func (resolver *typeScriptExportResolver) load(entry string) {
   declarations := map[string]bool{}
   if inventory.Source != nil && inventory.Source.Statements != nil {
     for _, statement := range inventory.Source.Statements.Nodes {
-      if statement == nil {
-        continue
-      }
       for _, declaration := range topLevelDeclaredNames(statement) {
         declarations[declaration.Name] = true
       }

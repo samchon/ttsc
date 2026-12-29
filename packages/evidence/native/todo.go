@@ -22,7 +22,9 @@ import (
 // no options; per-directory scoping belongs in the outer `files` setting of
 // `lint.config.ts`, and the host refuses a configured options object on the
 // rule's behalf.
-type todoRule struct{}
+type todoRule struct {
+  cache *fileRuleCleanCache
+}
 
 func (todoRule) Name() string { return todoRuleName }
 
@@ -38,19 +40,13 @@ func (todoRule) AcceptsTtscLintOptions() bool { return false }
 
 func (todoRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
-func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  if node.Kind != shimast.KindSourceFile {
-    return
-  }
-  if fileRuleCache.isTodoClean(ctx.File) {
+func (ruleImpl todoRule) Check(ctx *rule.Context, node *shimast.Node) {
+  if ruleImpl.cache.isTodoClean(ctx.File) {
     return
   }
   content := ctx.File.Text()
-  if !containsFoldASCII(content, "@todo") {
-    fileRuleCache.markTodoClean(ctx.File)
+  if !containsFold(content, "@todo") {
+    ruleImpl.cache.markTodoClean(ctx.File)
     return
   }
   // One physical block is one ledger entry. TypeScript cascades a leading
@@ -64,9 +60,6 @@ func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
   reported := false
   walkTypeScriptNode(node, func(current *shimast.Node) {
     for _, doc := range current.JSDoc(ctx.File) {
-      if doc == nil || doc.Pos() < 0 || doc.End() > len(content) {
-        continue
-      }
       if seen[doc.Pos()] {
         continue
       }
@@ -79,11 +72,9 @@ func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
     }
   })
   if !reported {
-    fileRuleCache.markTodoClean(ctx.File)
+    ruleImpl.cache.markTodoClean(ctx.File)
   }
 }
-
-func init() { rule.Register(todoRule{}) }
 
 func todoMessage(entry string) string {
   found := "Unrealized '@todo'"
@@ -107,10 +98,6 @@ func todoMessage(entry string) string {
 // fence inside an entry's text stays part of it, so the example is not cut out
 // of the debt it follows.
 func todoEntries(comment string) []string {
-  comment = strings.TrimSpace(comment)
-  comment = strings.TrimPrefix(comment, "/**")
-  comment = strings.TrimPrefix(comment, "/*")
-  comment = strings.TrimSuffix(comment, "*/")
   entries := []string{}
   var pending []string
   flush := func() {
@@ -121,9 +108,7 @@ func todoEntries(comment string) []string {
     pending = nil
   }
   fence := commentFence{}
-  for _, rawLine := range strings.Split(comment, "\n") {
-    line := strings.TrimSpace(rawLine)
-    line = strings.TrimSpace(strings.TrimPrefix(line, "*"))
+  for _, line := range documentationLines(comment) {
     if fence.consume(line) {
       if pending != nil && line != "" {
         pending = append(pending, line)

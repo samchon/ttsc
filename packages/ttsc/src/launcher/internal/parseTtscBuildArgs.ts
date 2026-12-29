@@ -86,6 +86,8 @@ export function parseTtscBuildArgs(argv: readonly string[]) {
     files,
     fix: false,
     format: false,
+    // The command prints its help and does no work (samchon/ttsc#3637).
+    help: getBoolean(result, "--help") === true,
     outDir: getString(result, "--outDir")?.replaceAll("\\", "/"),
     passthrough,
     // `false` is the build pipeline's "no plugin entry" selection, the same

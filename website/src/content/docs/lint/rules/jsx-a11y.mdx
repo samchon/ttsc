@@ -4,7 +4,7 @@ JSX accessibility rules from `eslint-plugin-jsx-a11y`, applied to TSX (and JSX-i
 
 Checks the static structure of JSX elements against WAI-ARIA authoring guidance: interactive controls should be focusable, labels should reference a control, ARIA properties should match the element role, and so on.
 
-Runtime accessibility issues require live audits; this family catches the statically-decidable subset.
+Runtime accessibility issues require live audits; this family catches the statically-decidable subset. The rules take no options, so a component such as `<Link>` cannot be registered as an anchor. They offer no fix, because the file does not show which text or role is right.
 
 A JSX spread attribute (`<Comp {...props} />`) makes the element's prop set unknown at lint time. Rules that report on the _absence_ of an attribute (a missing `alt`, `lang`, `title`, required ARIA prop, keyboard handler, …) stay quiet on elements that carry a spread, because the spread may provide it. Rules that report on an attribute _explicitly present_ next to the spread (a literal `href="#"`, a redundant `alt`, a `role` on an unsupported element) still fire.
 
@@ -16,7 +16,7 @@ Source: [`eslint-plugin-jsx-a11y`](https://github.com/jsx-eslint/eslint-plugin-j
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 ### Disallow
 
@@ -40,20 +40,20 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`jsx-a11y/alt-text`](#rule-jsx-a11y-alt-text): Require image-like JSX elements to expose alt text or an ARIA label.
 - [`jsx-a11y/anchor-ambiguous-text`](#rule-jsx-a11y-anchor-ambiguous-text): Reject `<a>` elements whose visible text is one of a small set of phrases.
 - [`jsx-a11y/anchor-has-content`](#rule-jsx-a11y-anchor-has-content): Reject empty JSX anchors with no accessible content.
-- [`jsx-a11y/anchor-is-valid`](#rule-jsx-a11y-anchor-is-valid): Reject anchors with missing, `#`-only, empty, or `javascript:` `href` values, all.
+- [`jsx-a11y/anchor-is-valid`](#rule-jsx-a11y-anchor-is-valid): Reject anchors with missing, `#`-only, empty, or `javascript:` `href` values.
 - [`jsx-a11y/aria-activedescendant-has-tabindex`](#rule-jsx-a11y-aria-activedescendant-has-tabindex): Require `tabIndex` on an unfocusable element carrying `aria-activedescendant`.
-- [`jsx-a11y/aria-props`](#rule-jsx-a11y-aria-props): Reject `aria-*` JSX attribute names.
+- [`jsx-a11y/aria-props`](#rule-jsx-a11y-aria-props): Reject `aria-*` JSX attribute names that WAI-ARIA does not define.
 - [`jsx-a11y/aria-proptypes`](#rule-jsx-a11y-aria-proptypes): Validate literal values supplied to ARIA properties against the type the spec declares for them.
 - [`jsx-a11y/aria-role`](#rule-jsx-a11y-aria-role): Require `role` values to be a concrete, non-abstract WAI-ARIA role.
-- [`jsx-a11y/aria-unsupported-elements`](#rule-jsx-a11y-aria-unsupported-elements): Reject ARIA roles and attributes on elements.
-- [`jsx-a11y/autocomplete-valid`](#rule-jsx-a11y-autocomplete-valid): Validate the literal `autocomplete` token against the HTML spec vocabulary and against the `type` of the surrounding.
+- [`jsx-a11y/aria-unsupported-elements`](#rule-jsx-a11y-aria-unsupported-elements): Reject ARIA roles and attributes on elements that do not support them.
+- [`jsx-a11y/autocomplete-valid`](#rule-jsx-a11y-autocomplete-valid): Validate the literal `autocomplete` token of an `<input>` against the HTML vocabulary and the input `type`.
 - [`jsx-a11y/click-events-have-key-events`](#rule-jsx-a11y-click-events-have-key-events): Require keyboard handlers alongside `onClick` on non-interactive JSX elements.
 - [`jsx-a11y/control-has-associated-label`](#rule-jsx-a11y-control-has-associated-label): Require interactive controls to have an accessible label.
-- [`jsx-a11y/heading-has-content`](#rule-jsx-a11y-heading-has-content): Reject empty JSX headings , assistive technology cannot announce content.
+- [`jsx-a11y/heading-has-content`](#rule-jsx-a11y-heading-has-content): Reject empty JSX headings.
 - [`jsx-a11y/html-has-lang`](#rule-jsx-a11y-html-has-lang): Require `<html>` JSX elements to declare a non-empty `lang` attribute.
 - [`jsx-a11y/iframe-has-title`](#rule-jsx-a11y-iframe-has-title): Require every `<iframe>` JSX element to declare a non-empty `title`.
 - [`jsx-a11y/img-redundant-alt`](#rule-jsx-a11y-img-redundant-alt): Reject redundant words such as _image_, _photo_, or _picture_ inside the `alt` attribute of an `<img>`.
-- [`jsx-a11y/interactive-supports-focus`](#rule-jsx-a11y-interactive-supports-focus): Require elements with interactive ARIA roles.
+- [`jsx-a11y/interactive-supports-focus`](#rule-jsx-a11y-interactive-supports-focus): Require elements with interactive ARIA roles to be focusable.
 - [`jsx-a11y/label-has-associated-control`](#rule-jsx-a11y-label-has-associated-control): Require `<label>` elements to either wrap a form control or reference one via `htmlFor`.
 - [`jsx-a11y/label-has-for`](#rule-jsx-a11y-label-has-for): Deprecated predecessor of `label-has-associated-control`.
 - [`jsx-a11y/lang`](#rule-jsx-a11y-lang): Require the `<html lang>` value to be a valid IETF BCP-47 tag.
@@ -281,7 +281,7 @@ export const X = () => <h1 />;
 
 ### `jsx-a11y/html-has-lang`
 
-Require `<html>` JSX elements to declare a non-empty `lang` attribute so screen readers can pick the correct pronunciation. Largely superseded by `jsx-a11y/lang`, which also validates the tag value.
+Require `<html>` JSX elements to declare a non-empty `lang` attribute so screen readers can pick the correct pronunciation. `jsx-a11y/lang` validates the tag value.
 
 Example:
 
@@ -363,7 +363,7 @@ export const X = () => <label>Email</label>;
 
 ### `jsx-a11y/lang`
 
-Require the `<html lang>` value to be a valid IETF BCP-47 tag (`"en"`, `"en-US"`, ...). Superset of `html-has-lang`, since it also catches present-but-invalid tags like `lang="foo"`.
+Require the `<html lang>` value to be a valid IETF BCP-47 tag (`"en"`, `"en-US"`, ...). The rule reports a present but invalid tag such as `lang="not-a-language"`. A missing `lang` belongs to `jsx-a11y/html-has-lang`, and a computed value is not checked.
 
 Example:
 

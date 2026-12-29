@@ -4,9 +4,14 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsFalseReplacementDisablesCompoundMatches verifies that the real engine requires silence for ref and someRef with the explicit false patch.
+// TestUnicornPreventAbbreviationsFalseReplacementDisablesCompoundMatches
+// verifies that `false` for a word turns it off inside compound names too.
 //
-// Disabling a dictionary term independently applies to its standalone and compound matches.
+// A project that accepts `ref` accepts `someRef` as well. The word is the
+// unit that the option names.
+//
+//  1. Lint `ref` and `someRef` with `ref` set to false.
+//  2. Require no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification The real engine requires silence for ref and someRef with the explicit false patch.
 // @evidence contracts/testing.md#independent-expectations Disabling a dictionary term independently applies to its standalone and compound matches.

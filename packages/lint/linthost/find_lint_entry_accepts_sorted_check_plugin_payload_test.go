@@ -32,10 +32,7 @@ func TestFindLintEntryAcceptsSortedCheckPluginPayload(t *testing.T) {
   if err != nil {
     t.Fatalf("ParsePlugins: %v", err)
   }
-  entry, err := FindLintEntry(entries)
-  if err != nil {
-    t.Fatalf("FindLintEntry: %v", err)
-  }
+  entry := FindLintEntry(entries)
   if entry == nil {
     t.Fatal("FindLintEntry returned nil")
   }
@@ -46,8 +43,8 @@ func TestFindLintEntryAcceptsSortedCheckPluginPayload(t *testing.T) {
     t.Fatalf("descriptor position, payload or ownership lost: %+v", entry)
   }
   for _, absent := range [][]PluginEntry{nil, {entries[0], entries[2]}} {
-    if found, err := FindLintEntry(absent); err != nil || found != nil {
-      t.Fatalf("absent lint descriptor selected: %+v / %v", found, err)
+    if found := FindLintEntry(absent); found != nil {
+      t.Errorf("absent lint descriptor selected: %+v", found)
     }
   }
 }

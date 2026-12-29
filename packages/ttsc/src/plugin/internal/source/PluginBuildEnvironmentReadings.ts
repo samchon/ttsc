@@ -2,9 +2,9 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 
-import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import { HostProcessStart } from "../../../system/process/HostProcessStart";
 import { CompilerTarget } from "./CompilerTarget";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";

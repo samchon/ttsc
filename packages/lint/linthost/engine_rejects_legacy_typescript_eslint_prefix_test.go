@@ -7,7 +7,7 @@ import "testing"
 // rather than aliasing to the canonical `typescript/<id>` spelling.
 //
 //  1. Build an engine with `@typescript-eslint/no-explicit-any` enabled.
-//  2. Inspect `UnknownRules()` and `EnabledRules()`.
+//  2. Inspect `UnknownRules()` and the enabled rules.
 //  3. Assert the legacy name surfaces as unknown and the canonical id is NOT
 //     auto-enabled.
 //
@@ -23,7 +23,7 @@ func TestEngineRejectsLegacyTypescriptEslintPrefix(t *testing.T) {
   if len(unknown) != 1 || unknown[0] != "@typescript-eslint/no-explicit-any" {
     t.Fatalf("want [@typescript-eslint/no-explicit-any] in unknown, got %v", unknown)
   }
-  if _, ok := engine.EnabledRules()["typescript/no-explicit-any"]; ok {
+  if _, ok := engine.enabled["typescript/no-explicit-any"]; ok {
     t.Errorf("legacy `@typescript-eslint/no-explicit-any` must NOT alias to canonical `typescript/no-explicit-any`")
   }
   canonical := NewEngine(RuleConfig{"typescript/no-explicit-any": SeverityError})
@@ -33,7 +33,7 @@ func TestEngineRejectsLegacyTypescriptEslintPrefix(t *testing.T) {
   if unknown := canonical.UnknownRules(); len(unknown) != 0 {
     t.Fatalf("canonical spelling was unknown: %v", unknown)
   }
-  if enabled := canonical.EnabledRules(); len(enabled) != 1 || enabled["typescript/no-explicit-any"] != SeverityError {
+  if enabled := canonical.enabled; len(enabled) != 1 || enabled["typescript/no-explicit-any"] != SeverityError {
     t.Fatalf("canonical spelling did not bind: %v", enabled)
   }
 }

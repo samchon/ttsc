@@ -110,20 +110,6 @@ func noUselessConcatOperand(node *shimast.Node, near func(*shimast.BinaryExpress
   return nil
 }
 
-// isStringLikeLiteral reports whether `node` is a string literal or a
-// no-substitution template literal — the two kinds that can be trivially
-// concatenated with `+`.
-func isStringLikeLiteral(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return true
-  }
-  return false
-}
-
 // noOctal: `010` octal literal. Has to be opt-in via `0o10` in
 // modern code; the legacy form is silently confusing.
 // https://eslint.org/docs/latest/rules/no-octal
@@ -138,9 +124,6 @@ func (noOctal) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, "Octal literals should not be used.")
   }
 }
-
-// isAsciiDigit reports whether b is an ASCII decimal digit (0–9).
-func isAsciiDigit(b byte) bool { return b >= '0' && b <= '9' }
 
 func init() {
   Register(noTemplateCurlyInString{})

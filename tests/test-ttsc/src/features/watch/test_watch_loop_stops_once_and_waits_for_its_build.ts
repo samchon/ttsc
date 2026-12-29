@@ -12,9 +12,12 @@ import { AuthoredWatchLoop } from "../../internal/AuthoredWatchLoop";
  * 1. Send the parent's channel what is no stop: the watch goes on.
  * 2. Stop an idle watch twice, by each signal, a closed channel and a request:
  *    session and watchers are closed once, the signals are released, and the
- *    status is that of the build before. Only the request is answered.
+ *    status is that of the build before. Only the request is answered. A change
+ *    that a delegated project tells afterwards is not asked for and builds
+ *    nothing.
  * 3. Stop during a build: the watch waits for it and prints nothing of it, whether
  *    it is refused or completes. No build completed, so the status is success.
+ *    A parent that waits for the watch to settle gets no answer any more.
  * 4. Interrupt again while it waits: that ends the process, since the watch no
  *    longer holds it, while the signals a closing terminal repeats do not.
  *
@@ -81,6 +84,11 @@ export async function test_watch_loop_stops_once_and_waits_for_its_build(): Prom
         ? [{ id: "end", status: 3, type: "ttsc.watch.stopped" }]
         : [],
     );
+    idle.delegate.onChange({ kind: "compiler", path: idle.at("main.ts") }, () =>
+      assert.fail("an ended watch asks for no batch"),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(idle.builds.length, 1, `${name} is followed by no build`);
     assert.deepEqual(idle.errors, []);
 
     for (const outcome of outcomes(name)) {
@@ -98,6 +106,7 @@ export async function test_watch_loop_stops_once_and_waits_for_its_build(): Prom
       );
       await started;
       busy.output.length = 0;
+      busy.host.emit("message", { id: "late", type: "ttsc.watch.settle" });
       const retired = new Promise<void>((resolve) =>
         busy.thread.once("exit", () => resolve()),
       );
@@ -120,6 +129,11 @@ export async function test_watch_loop_stops_once_and_waits_for_its_build(): Prom
       assert.equal(
         busy.sent.filter(({ type }) => type === "ttsc.watch.stopped").length,
         name === "stop" ? 1 : 0,
+      );
+      assert.equal(
+        busy.sent.some(({ id }) => id === "late"),
+        false,
+        "a watch that ended did not settle",
       );
       assert.deepEqual(
         [busy.host.exitCode, busy.output, busy.errors, busy.builds.length],

@@ -6,19 +6,24 @@ import (
   "encoding/json"
   "hash"
   "sort"
-  "sync/atomic"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// graphEvalCacheLimit caps how many distinct projects retain their latest
-// graph-evaluation diagnostics in a resident process.
+// graphEvalCacheLimit bounds the projects whose latest graph-evaluation
+// diagnostics stay although no recent round checked them.
 const graphEvalCacheLimit = 64
 
-// graphEvaluations remembers the latest `materializeClaimStates` +
-// `evaluateEvidenceGraph` diagnostics per project root, keyed by a structural
+type graphEvalCacheEntry struct {
+  digest      [32]byte
+  diagnostics graphDiagnostics
+  proof       *graphEvaluationProof
+}
+
+// graphEvalCache remembers the latest `materializeClaimStates` +
+// `evaluateEvidenceGraph` diagnostics per project key, keyed by a structural
 // SHA-256 digest of configuration, pre-evaluation diagnostics, and every
-// materialized inventory's immutable semantic hash.
+// materialized inventory's immutable semantic hash. A nil cache holds nothing.
 //
 // In a single-Program workspace checking several projects after a single-file
 // edit, untouched sibling projects — and even the edited project when the edit
@@ -28,32 +33,17 @@ const graphEvalCacheLimit = 64
 // through the loader; the entry's proof records those reads and repeats them.
 // Only diagnostics (strings and severities) and that proof are stored, and the
 // proof refers to sources weakly.
-var graphEvaluations = newGraphEvalCache()
-
-type graphEvalCacheEntry struct {
-  project     string
-  digest      [32]byte
-  diagnostics graphDiagnostics
-  proof       *graphEvaluationProof
-}
-
 type graphEvalCache struct {
   lruCache[string, *graphEvalCacheEntry]
-  // evaluations counts the graphs that were evaluated.
-  evaluations atomic.Int64
 }
 
-func (cache *graphEvalCache) count() { cache.evaluations.Add(1) }
-
-func newGraphEvalCache() *graphEvalCache {
-  return newGraphEvalCacheWithLimit(graphEvalCacheLimit)
+func newGraphEvalCache(rounds ...*checkRounds) *graphEvalCache {
+  return newGraphEvalCacheWithLimit(graphEvalCacheLimit, rounds...)
 }
 
-func newGraphEvalCacheWithLimit(limit int) *graphEvalCache {
+func newGraphEvalCacheWithLimit(limit int, rounds ...*checkRounds) *graphEvalCache {
   return &graphEvalCache{
-    lruCache: newLRUCache(limit, graphEvalCacheLimit, func(entry *graphEvalCacheEntry) string {
-      return entry.project
-    }),
+    lruCache: newLRUCache[string, *graphEvalCacheEntry](limit, rounds...),
   }
 }
 
@@ -61,17 +51,10 @@ func (cache *graphEvalCache) lookup(project string, digest [32]byte) (graphDiagn
   if cache == nil {
     return nil, nil, false
   }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  element, exists := cache.entries[project]
-  if !exists {
+  entry, exists := cache.get(project)
+  if !exists || entry.digest != digest {
     return nil, nil, false
   }
-  entry := element.Value.(*graphEvalCacheEntry)
-  if entry.digest != digest {
-    return nil, nil, false
-  }
-  cache.order.MoveToBack(element)
   return append(graphDiagnostics(nil), entry.diagnostics...), entry.proof, true
 }
 
@@ -79,13 +62,9 @@ func (cache *graphEvalCache) store(project string, digest [32]byte, diagnostics 
   if cache == nil {
     return
   }
-  copied := append(graphDiagnostics(nil), diagnostics...)
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  cache.putLocked(project, &graphEvalCacheEntry{
-    project:     project,
+  cache.put(project, &graphEvalCacheEntry{
     digest:      digest,
-    diagnostics: copied,
+    diagnostics: append(graphDiagnostics(nil), diagnostics...),
     proof:       proof,
   })
 }
@@ -95,24 +74,22 @@ func graphEvaluationDigest(
   severity rule.Severity,
   rawOptions json.RawMessage,
   preDiagnostics graphDiagnostics,
-  typescript map[string]*artifactInventory,
-  markdown map[string]*artifactInventory,
-  prisma map[string]*artifactInventory,
-  swagger map[string]*artifactInventory,
+  inventories graphInventories,
 ) [32]byte {
   hasher := sha256.New()
   writeHashString(hasher, root)
   writeHashInt(hasher, int(severity))
   writeHashBytes(hasher, rawOptions)
-  writeHashInt(hasher, len(preDiagnostics))
-  for _, diagnostic := range preDiagnostics {
+  canonicalDiagnostics := preDiagnostics.canonical()
+  writeHashInt(hasher, len(canonicalDiagnostics))
+  for _, diagnostic := range canonicalDiagnostics {
     writeHashInt(hasher, int(diagnostic.Severity))
     writeHashString(hasher, diagnostic.Message)
   }
-  writeInventoryMapHash(hasher, typescript)
-  writeInventoryMapHash(hasher, markdown)
-  writeInventoryMapHash(hasher, prisma)
-  writeInventoryMapHash(hasher, swagger)
+  writeInventoryMapHash(hasher, inventories.TypeScript)
+  writeInventoryMapHash(hasher, inventories.Markdown)
+  writeInventoryMapHash(hasher, inventories.Prisma)
+  writeInventoryMapHash(hasher, inventories.Swagger)
   var sum [32]byte
   copy(sum[:], hasher.Sum(nil))
   return sum
@@ -147,9 +124,6 @@ func inventorySemanticHash(inventory *artifactInventory) [32]byte {
 // Callers compute this once before publishing a cached inventory so cached
 // inventories remain strictly immutable and race-free.
 func computeInventorySemanticHash(inventory *artifactInventory) [32]byte {
-  if inventory == nil {
-    return [32]byte{}
-  }
   hasher := sha256.New()
   writeHashString(hasher, string(inventory.Type))
   writeHashString(hasher, inventory.Address)

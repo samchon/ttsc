@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsFalseReplacementStopsCaseVariantFallback verifies that the actual engine accepts err under a false entry despite an enabled differently cased key.
+// TestUnicornPreventAbbreviationsFalseReplacementStopsCaseVariantFallback
+// verifies that `false` for a word wins over an entry for the same word in
+// another case.
 //
-// The supported exact false override independently prevents case-variant fallback from reviving the disabled spelling.
+// The rule looks a word up in several cases. The entry that matches exactly
+// has to end the search even when it says no.
+//
+//  1. Lint `err` with `err` set to false and `Err` given a replacement.
+//  2. Require no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual engine accepts err under a false entry despite an enabled differently cased key.
 // @evidence contracts/testing.md#independent-expectations The supported exact false override independently prevents case-variant fallback from reviving the disabled spelling.

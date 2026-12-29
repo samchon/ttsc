@@ -10,6 +10,8 @@ import { compilerIncludeDirectories } from "../../../../../packages/ttsc/src/int
  * 1. Compare absolute and relative includes from a nested config.
  * 2. Combine a flat root with a nested recursive include.
  * 3. Add recursion at the root in both orders.
+ * 4. Answer nothing without a config or with type options of the command line, and
+ *    pass over a config that holds no declarations.
  *
  * @evidence contracts/testing.md#behavioral-verification The production selector supplies the bases and the descent predicate used by trace and watch.
  * @evidence contracts/testing.md#independent-expectations Native path parsing gives the volume root. Only the pattern with a directory wildcard can match a child directory's files.
@@ -42,4 +44,19 @@ export function test_compiler_include_directories_keep_the_filesystem_root(): vo
     assert.deepEqual(selected.includes, [{ base: root, recursive: true }]);
     assert.equal(selected.descends(root, "other"), true);
   }
+
+  assert.equal(compilerIncludeDirectories([], []), undefined);
+  assert.equal(
+    compilerIncludeDirectories([config], ["--types", "node"], () => ({})),
+    undefined,
+  );
+  const broken = path.join(nested, "broken.json");
+  const empty = path.join(nested, "empty.json");
+  assert.deepEqual(
+    compilerIncludeDirectories([broken, empty, config], [], (file) => {
+      if (file === broken) throw new Error("unreadable");
+      return file === empty ? null : { include: ["sub/*.ts"] };
+    })?.includes,
+    [{ base: path.join(nested, "sub"), recursive: true }],
+  );
 }

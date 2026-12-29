@@ -153,8 +153,7 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
   if all != 5 {
     t.Fatalf("the first check linted %d files, want 5\n%s", all, first)
   }
-  // idle counts the files whose rules read what nothing confirms between two
-  // invocations, so that they run in each.
+  // No write of a check carries this time, so a file that holds it stayed.
   long := time.Unix(1e9, 0)
   for _, name := range []string{"check.tsbuildinfo", "lint-state.json"} {
     if err := os.Chtimes(filepath.Join(incremental, name), long, long); err != nil {
@@ -169,6 +168,8 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     }
     return names
   }
+  // idle counts the files whose rules read what nothing confirms between two
+  // invocations, so that they run in each.
   second, idle := check("unchanged", "one")
   if second != first || idle >= all-1 {
     t.Fatalf("an unchanged check linted %d files and reports\n%s\nwant\n%s", idle, second, first)
@@ -253,9 +254,7 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
   }{
     {"a complete proof", residentRuleConfigState{
       dependencies: []configDependencyFingerprint{{Path: "lint.config.ts", IdentityStable: true}},
-      files:        map[string]bool{"lint.config.ts": true},
     }, true},
-    {"a file without a digest", residentRuleConfigState{files: map[string]bool{"lint.config.ts": false}}, false},
     {"a dependency that moved", residentRuleConfigState{dependencies: []configDependencyFingerprint{{Path: "lint.config.ts"}}}, false},
   } {
     rules := incrementalConfigProof{RuleConfig{"no-var": SeverityError}, proof.state}

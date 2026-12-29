@@ -1,4 +1,9 @@
 import path from "node:path";
+import {
+  extendsSpecifiers,
+  jsconfigAllowsJavaScript,
+  resolveCompilerOptionPath,
+} from "ttsc/tsconfig";
 
 import { realpath } from "../observer/realpath";
 import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolicy";
@@ -9,7 +14,6 @@ import { findDeclaredFileSpecs } from "./findDeclaredFileSpecs";
 import { findDeclaredValue } from "./findDeclaredValue";
 import { flattenDirectoryExclusionOrigins } from "./flattenDirectoryExclusionOrigins";
 import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSeparators";
-import { resolveConfigDirTemplatePath } from "./resolveConfigDirTemplatePath";
 import { resolveMembershipInputExtensions } from "./resolveMembershipInputExtensions";
 import { resolveRealPath } from "./resolveRealPath";
 
@@ -27,13 +31,13 @@ const DEFAULT_INCLUDE_SPEC = "**/*";
  * root matcher still applies extension, package and hidden-path admission; this
  * policy does not enumerate every dependency in the compiler program.
  *
- * `allowJs` (implicitly enabled by `checkJs`), effective `resolveJsonModule`
- * and literal content mapper extensions prime root-discovery suffixes, not the
- * complete set of imported or externally observed program inputs. `outDir`,
- * `declarationDir`, and plain `exclude` entries supply conservative directory
- * exclusions for that discovery walk. TypeScript supplies the two output
- * directories as implicit exclusions only when no top-level `exclude` replaces
- * that default.
+ * `allowJs` (implicitly enabled by `checkJs` and by the name `jsconfig.json`),
+ * effective `resolveJsonModule` and literal content mapper extensions prime
+ * root-discovery suffixes, not the complete set of imported or externally
+ * observed program inputs. `outDir`, `declarationDir`, and plain `exclude`
+ * entries supply conservative directory exclusions for that discovery walk.
+ * TypeScript supplies the two output directories as implicit exclusions only
+ * when no top-level `exclude` replaces that default.
  *
  * A glob in `exclude` is no directory exclusion. Failing to exclude costs a
  * walk; excluding the wrong tree hides real sources, and this function refuses
@@ -124,21 +128,26 @@ export function readProjectMembershipPolicy(
   const option = (key: string): unknown =>
     findDeclaredValue(
       resolved,
-      (parsed) => {
+      (parsed, file) => {
         const options = (
           parsed as { compilerOptions?: Record<string, unknown> }
         ).compilerOptions;
-        // Boxing null stops inheritance: upstream clears the inherited value.
-        return options !== null &&
-          typeof options === "object" &&
-          Object.hasOwn(options, key)
-          ? { value: options[key] }
-          : undefined;
+        const own =
+          options !== null && typeof options === "object"
+            ? options[key]
+            : undefined;
+        if (key !== "allowJs") return own;
+        // The options of a base are merged, and so are those of a config that
+        // extends one.
+        const { extends: bases } = parsed as { extends?: unknown };
+        const merges =
+          file !== resolved || extendsSpecifiers(bases).length !== 0;
+        return jsconfigAllowsJavaScript(file, own, merges) ? true : own;
       },
       new Set(),
       sources,
       configs,
-    )?.value.value;
+    )?.value;
   const booleanOption = (key: string): boolean | undefined => {
     const value = option(key);
     return typeof value === "boolean" ? value : undefined;
@@ -199,19 +208,17 @@ export function readProjectMembershipPolicy(
           return undefined;
         }
         const value = options[key];
-        return typeof value === "string" || value === null
-          ? { value }
-          : undefined;
+        return typeof value === "string" || value === null ? value : undefined;
       },
       new Set(),
       sources,
       configs,
     );
-    if (declared !== null && declared.value.value !== null) {
-      directoryExclusionOrigins[key] = resolveConfigDirTemplatePath(
+    if (declared !== null) {
+      directoryExclusionOrigins[key] = resolveCompilerOptionPath(
         declared.baseDir,
-        declared.value.value,
-        path.dirname(resolved),
+        configDir,
+        declared.value,
       );
     }
   }
@@ -256,11 +263,7 @@ export function readProjectMembershipPolicy(
         continue;
       }
       directoryExclusionOrigins.exclude.push(
-        resolveConfigDirTemplatePath(
-          excludeList.baseDir,
-          plain,
-          path.dirname(resolved),
-        ),
+        resolveCompilerOptionPath(excludeList.baseDir, configDir, plain),
       );
     }
   }

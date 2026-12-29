@@ -3,7 +3,6 @@ package driver
 import (
   "encoding/base64"
   "encoding/json"
-  "errors"
   "fmt"
   "maps"
   "os"
@@ -16,6 +15,9 @@ import (
   "github.com/microsoft/typescript-go/shim/bundled"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // compilationSnapshotFS retains the first compiler text, identity and directory
@@ -355,7 +357,7 @@ func (s *compilationSnapshotFS) physicalKey(key string) string {
 }
 
 func (s *compilationSnapshotFS) key(path string) string {
-  return shimtspath.Canonicalize(s.caseSensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, s.caseSensitivity)
 }
 
 func (s *compilationSnapshotFS) realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
@@ -530,8 +532,9 @@ func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirec
 
 // save transfers actual read answers to the next sequential native stage. A
 // complete temporary file is renamed over the private document; no reader is
-// allowed to start until this stage returns. Failed publication leaves no new
-// snapshot authority and the stage reports the native failure.
+// allowed to start until this stage returns. Failed publication leaves the
+// document as it was and no second file with the source text, and the stage
+// reports the native failure.
 func (s *compilationSnapshotFS) save() error {
   s.mu.Lock()
   defer s.mu.Unlock()
@@ -540,17 +543,11 @@ func (s *compilationSnapshotFS) save() error {
   }
   document := s.data
   document.Reads = encodeSnapshotReads(s.data.Reads)
-  staging := s.path + ".next"
-  file, err := os.OpenFile(staging, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-  if err != nil {
-    return err
-  }
   // The document holds all source text, so it is written from the encoder's
   // buffer and not from a copy of it.
-  if err := errors.Join(json.NewEncoder(file).Encode(document), file.Close()); err != nil {
-    return err
-  }
-  if err := os.Rename(staging, s.path); err != nil {
+  if err := atomicfile.Replace(s.path+".next", s.path, func(file *os.File) error {
+    return json.NewEncoder(file).Encode(document)
+  }); err != nil {
     return err
   }
   s.dirty = false

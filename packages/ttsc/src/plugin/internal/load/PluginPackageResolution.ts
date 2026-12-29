@@ -236,28 +236,6 @@ export namespace PluginPackageResolution {
   }
 
   /**
-   * Every package-scope candidate through the first regular manifest file.
-   *
-   * The starting location must exist so its file/directory kind can be read.
-   *
-   * @evidence contracts/common.md#principled-implementation Start-kind selection and native parent traversal collect missing nearer candidates through the first actual manifest; parent equality terminates at the filesystem root.
-   * @evidence contracts/common.md#clear-and-simple-design This operation enumerates scope inputs independently of canonicalizing the selected manifest, preserving missing candidate spellings for invalidation.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts It stops at the actual nearest regular manifest, without assuming a fixed workspace depth or adding every farther ancestor as a workaround.
-   * @evidence contracts/common.md#meaningful-documentation Native JSDoc states candidate bounds and the existing-start-path requirement, with separate tag prose following the documentation skill.
-   * @evidence contracts/portability.md#os-neutral-implementation Native stat/resolve/dirname provide OS-neutral starting kind and root termination, including Windows volume roots.
-   * @evidence contracts/performance.md#efficient-algorithms The initial kind stat and one manifest-kind query per ancestor accompany native path resolve/dirname work. Candidate storage includes complete path strings at each visited depth; native lookup/link topology and path-text processing are not bounded by ancestor count alone.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Current ancestor candidates are observed per query rather than cached.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned candidate array is caller-owned and no handle or global population is retained.
-   */
-  export function collectNearestPackageJsonCandidates(
-    location: string,
-    isFile: (file: string) => boolean = existingFile,
-  ): string[] {
-    return findNearestPackageJsonWithCandidates(location, isFile).candidates;
-  }
-
-  /**
    * Read a package manifest, or `undefined` when the file is absent or is not a
    * JSON object. A malformed manifest throws naming the file: these are usually
    * files the user did not author, which makes an unattributed `JSON.parse`

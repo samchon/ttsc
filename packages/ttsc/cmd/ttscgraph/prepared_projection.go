@@ -28,12 +28,14 @@ type preparedShardProjection struct {
 // serveHost is what a resident server takes from outside its process: the Git
 // command that judges ignored sources, the variables that place its
 // configuration, and the name its snapshots carry. executable tells this build
-// from every other one; a host without it stores no answers.
+// from every other one; a host without it stores no answers. read reads one file
+// of the project, for the compiler too; nil is os.ReadFile.
 type serveHost struct {
   git         graph.GitCommand
   environment func(string) string
   producer    graph.Producer
   executable  string
+  read        func(string) ([]byte, error)
 }
 
 func nativeServeHost() serveHost {

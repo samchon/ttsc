@@ -4,15 +4,15 @@ import { findDeclaredValue } from "./findDeclaredValue";
 /**
  * Locate one compiler option while retaining its declaring directory.
  *
- * Own key presence is significant even for null or undefined values; the caller
- * decides whether the selected option value is usable. An optional
+ * A declared null clears the option and is no value. Every other own value is
+ * returned as it is, and the caller decides whether it is usable. An optional
  * decoded-source map or graph transaction belongs to one caller read;
  * independent option searches retain their selectors and physical ancestry
  * contexts.
  *
  * @evidence contracts/common.md#principled-implementation
- *   A wrapper preserves key presence through the generic selector, so the own
- *   declaration overrides inherited values without losing its directory.
+ *   The selector tells an own value, an own null and no declaration apart, so
+ *   the shared reader merges them as the compiler does and keeps the directory.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   This adapter owns compilerOptions lookup while shared traversal owns config
@@ -27,7 +27,7 @@ import { findDeclaredValue } from "./findDeclaredValue";
  *   value chosen to make generated configuration pass.
  *
  * @evidence contracts/common.md#meaningful-documentation
- *   Native paragraphs explain the declaring anchor and key-presence distinction,
+ *   Native paragraphs explain the declaring anchor and the meaning of null,
  *   the facts a template-path reader needs beyond the return type.
  * @evidence contracts/performance.md#efficient-algorithms
  *   One own-key selector delegates contextual memoized inheritance. Acyclic
@@ -50,12 +50,15 @@ export function findDeclaredCompilerOption(
     (parsed) => {
       const options = (parsed as { compilerOptions?: Record<string, unknown> })
         .compilerOptions;
-      return typeof options === "object" &&
-        options !== null &&
-        !Array.isArray(options) &&
-        Object.prototype.hasOwnProperty.call(options, key)
-        ? { value: options[key] }
-        : undefined;
+      if (
+        typeof options !== "object" ||
+        options === null ||
+        Array.isArray(options) ||
+        !Object.prototype.hasOwnProperty.call(options, key)
+      )
+        return undefined;
+      const value = options[key];
+      return value === null ? null : { value };
     },
     new Set(),
     undefined,

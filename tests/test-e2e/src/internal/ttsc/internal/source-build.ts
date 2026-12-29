@@ -12,26 +12,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { PluginBuildLockProtocol } from "../../../../../../packages/ttsc/lib/plugin/internal/source/PluginBuildLockProtocol.js";
-import { SourceBuildCacheLayout } from "../../../../../../packages/ttsc/lib/plugin/internal/source/SourceBuildCacheLayout.js";
-import { acquirePluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/acquirePluginBuildLock.js";
-import { autoQuoteGoModToken } from "../../../../../../packages/ttsc/lib/plugin/internal/source/autoQuoteGoModToken.js";
+import { LockRecord } from "../../../../../../packages/ttsc/lib/internal/LockRecord.js";
 import { buildSourcePlugin } from "../../../../../../packages/ttsc/lib/plugin/internal/source/buildSourcePlugin.js";
 import { computeCacheKey } from "../../../../../../packages/ttsc/lib/plugin/internal/source/computeCacheKey.js";
 import { ensureExecutableGoToolchain } from "../../../../../../packages/ttsc/lib/plugin/internal/source/ensureExecutableGoToolchain.js";
-import { formatDuration } from "../../../../../../packages/ttsc/lib/plugin/internal/source/formatDuration.js";
 import { formatGoWorkPath } from "../../../../../../packages/ttsc/lib/plugin/internal/source/formatGoWorkPath.js";
-import { inspectPluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/inspectPluginBuildLock.js";
-import { pruneCacheFileRoot } from "../../../../../../packages/ttsc/lib/plugin/internal/source/pruneCacheFileRoot.js";
+import { pluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/pluginBuildLock.js";
 import { pruneGoBuildCacheRoot } from "../../../../../../packages/ttsc/lib/plugin/internal/source/pruneGoBuildCacheRoot.js";
-import { prunePluginCacheRoot } from "../../../../../../packages/ttsc/lib/plugin/internal/source/prunePluginCacheRoot.js";
-import { reclaimPluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/reclaimPluginBuildLock.js";
-import { recordCacheFileUse } from "../../../../../../packages/ttsc/lib/plugin/internal/source/recordCacheFileUse.js";
-import { releasePluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/releasePluginBuildLock.js";
 import { resolvePluginCacheRoot } from "../../../../../../packages/ttsc/lib/plugin/internal/source/resolvePluginCacheRoot.js";
 import { resolveSourceBuildCachePaths } from "../../../../../../packages/ttsc/lib/plugin/internal/source/resolveSourceBuildCachePaths.js";
-import { waitForPluginBinary } from "../../../../../../packages/ttsc/lib/plugin/internal/source/waitForPluginBinary.js";
 import { withGoBuildCacheLease } from "../../../../../../packages/ttsc/lib/plugin/internal/source/withGoBuildCacheLease.js";
+import { DirectoryLock } from "../../../../../../packages/ttsc/lib/system/lock/DirectoryLock.js";
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
 
 const child_process = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
@@ -343,11 +334,11 @@ function spawnNodeWorker(opts: {
       },
       (opts.timeoutMs ?? 120_000) + 1_000,
     );
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      stdout += text;
     });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
+    child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr += text;
     });
     child.on("error", (error) => {
       workerError = error;
@@ -382,7 +373,9 @@ function sourceBuildLibraryPath(module: string): string {
  * through the `FAKE_GO_BUILD_*` environment hooks of `createFakeGoBinary`.
  *
  * The runner prints the built (or reused) binary path on stdout and exits 0; a
- * build failure prints the error message on stderr and exits 1.
+ * build failure prints the error message on stderr and exits 1. A waiter leaves
+ * no trace in the lock. The runner therefore writes `waiting-<pid>` into `root`
+ * when it finds the key held, and then waits as the builder does by itself.
  */
 function createSourcePluginWorkerScript(opts: {
   cacheDir: string;
@@ -390,12 +383,17 @@ function createSourcePluginWorkerScript(opts: {
   root: string;
   source: string;
 }): string {
-  const libraryPath = sourceBuildLibraryPath("buildSourcePlugin");
+  const [build, wait] = ["buildSourcePlugin", "waitForPluginBinary"].map(
+    (module) => JSON.stringify(sourceBuildLibraryPath(module)),
+  );
+  const receipt = JSON.stringify(waitingReceipt(opts.root, ""));
   const script = path.join(opts.root, "build-source-plugin-worker.cjs");
   fs.writeFileSync(
     script,
     [
-      `const { buildSourcePlugin } = require(${JSON.stringify(libraryPath)});`,
+      'const fs = require("node:fs");',
+      `const { buildSourcePlugin } = require(${build});`,
+      `const { waitForPluginBinary } = require(${wait});`,
       "try {",
       "  const binary = buildSourcePlugin({",
       `    baseDir: ${JSON.stringify(opts.root)},`,
@@ -406,6 +404,10 @@ function createSourcePluginWorkerScript(opts: {
       `    source: ${JSON.stringify(opts.source)},`,
       '    ttscVersion: "1.0.0",',
       '    tsgoVersion: "7.0.0-dev",',
+      "    wait: (request) => {",
+      `      fs.writeFileSync(${receipt} + process.pid, "");`,
+      "      return waitForPluginBinary(request);",
+      "    },",
       "  });",
       '  process.stdout.write(binary + "\\n");',
       "} catch (error) {",
@@ -444,7 +446,15 @@ function spawnSourcePluginWorker(opts: {
   });
 }
 
-/** Wait for the second process to publish a fence for the held generation. */
+/** The file by which a worker tells that it found the key held. */
+function waitingReceipt(root: string, pid: number | ""): string {
+  return path.join(root, `waiting-${pid}`);
+}
+
+/**
+ * Wait until the second process has found the key held, and check that the
+ * first one holds it from before that moment until after it.
+ */
 async function waitForSourcePluginWaiter(opts: {
   project: string;
   cache: string;
@@ -454,15 +464,9 @@ async function waitForSourcePluginWaiter(opts: {
   assert.ok(opts.holderPid && opts.waiterPid);
   assert.notEqual(opts.holderPid, opts.waiterPid);
   const { pluginRoot } = resolveSourceBuildCachePaths(opts.project, opts.cache);
-  const {
-    PLUGIN_BUILD_LOCK_CURRENT_DIR: currentName,
-    PLUGIN_BUILD_LOCK_GENERATION_FILE: generationName,
-    PLUGIN_BUILD_LOCK_OBSERVERS_DIR: observersName,
-    PLUGIN_BUILD_LOCK_OWNER_FILE: ownerName,
-  } = PluginBuildLockProtocol;
   const currentGenerations = fs
     .readdirSync(pluginRoot)
-    .map((entry) => path.join(pluginRoot, entry, currentName))
+    .map((entry) => path.join(pluginRoot, entry, DirectoryLock.CURRENT))
     .filter(fs.existsSync);
   assert.equal(
     currentGenerations.length,
@@ -470,25 +474,18 @@ async function waitForSourcePluginWaiter(opts: {
     "expected one held plugin generation",
   );
   const current = currentGenerations[0]!;
-  const generationFile = path.join(current, generationName);
+  const generationFile = path.join(current, LockRecord.GENERATION);
   const generation = fs.readFileSync(generationFile, "utf8").trim();
   assert.match(generation, /^[0-9a-f]{32}$/);
   const owner = JSON.parse(
-    fs.readFileSync(path.join(current, ownerName), "utf8"),
+    fs.readFileSync(path.join(current, LockRecord.OWNER), "utf8"),
   );
   assert.equal(owner.pid, opts.holderPid);
   assert.equal(owner.generation, generation);
-  const observers = path.join(current, observersName);
+  const receipt = waitingReceipt(opts.project, opts.waiterPid);
   await waitForCondition(
-    () =>
-      fs.existsSync(observers) &&
-      fs.readdirSync(observers).some((entry) => {
-        const receipt = JSON.parse(
-          fs.readFileSync(path.join(observers, entry, ownerName), "utf8"),
-        );
-        return receipt.pid === opts.waiterPid;
-      }),
-    `waiter ${opts.waiterPid} to observe held generation ${generation}`,
+    () => fs.existsSync(receipt),
+    `waiter ${opts.waiterPid} to find held generation ${generation}`,
   );
   assert.equal(fs.readFileSync(generationFile, "utf8").trim(), generation);
 }
@@ -514,38 +511,24 @@ async function waitForCondition(
 }
 
 export {
-  acquirePluginBuildLock,
   assert,
-  autoQuoteGoModToken,
   buildSourcePlugin,
   child_process,
   computeCacheKey,
   createFakeGoBinary,
   ensureExecutableGoToolchain,
-  fakeGoScript,
   fakeLocalGoEnvironment,
   createSourcePluginWorkerScript,
-  formatDuration,
   formatGoWorkPath,
   fs,
-  inspectPluginBuildLock,
   os,
   path,
-  pruneCacheFileRoot,
-  prunePluginCacheRoot,
+  pluginBuildLock,
   pruneGoBuildCacheRoot,
-  reclaimPluginBuildLock,
-  recordCacheFileUse,
-  releasePluginBuildLock,
   resolvePluginCacheRoot,
-  resolveSourceBuildCachePaths,
   shellQuote,
-  spawnNodeWorker,
-  sourceBuildLibraryPath,
   spawnSourcePluginWorker,
   waitForSourcePluginWaiter,
-  SourceBuildCacheLayout,
   waitForCondition,
-  waitForPluginBinary,
   withGoBuildCacheLease,
 };

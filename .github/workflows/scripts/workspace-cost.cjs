@@ -30,7 +30,7 @@ function traceCounts(directory) {
       const { event, data, argv } = JSON.parse(line);
       assert.notEqual(event, "integrity-failure", JSON.stringify(data));
       if (event === "program-construction") ++programs;
-      if (event === "process-result" && data?.started && data.origin === "spawnSyncResilient" && argv?.[1] === "check")
+      if (event === "process-result" && data?.started && data.origin === "spawnNative" && argv?.[1] === "check")
         ++checks;
     }
     fs.unlinkSync(path.join(directory, name));

@@ -36,6 +36,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Each loop schedules and cancels for itself: a host without a release never calls it, a release before the answer finds no finding in the output, and a request or an end of the input that cancels nothing leads to a release during the next answer or after the exit. The residentmemory unit owns the idle period.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary files. The loops run in a synctest bubble, so the period costs no time, and no binary starts.
 func TestResidentLintHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
+  // The runtime counts the forced collections of the whole process.
+  runAlone(t)
   root := seedLintProject(t, "var legacy = 1;\nJSON.stringify(legacy);\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}

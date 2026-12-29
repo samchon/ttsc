@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { assertSharedHostCompatibility } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/assertSharedHostCompatibility";
-import { pluginLabel } from "../../../../../packages/ttsc/src/plugin/internal/load/pluginLabel";
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
-import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -16,16 +13,14 @@ import type { answerCommands } from "../../internal/answerCommands";
  * for it, in the module, context and tool that belong to it.
  *
  * Excluded main files once claimed executable ownership, a line expression read
- * package clauses out of comments, and labels chose a host. An unrelated
- * ancestor workspace or another module's manifest gives a further wrong
- * answer.
+ * package clauses out of comments. An unrelated ancestor workspace or another
+ * module's manifest gives a further wrong answer.
  *
  * 1. Give each answer of Go to a source whose text says the opposite.
  * 2. Observe two modules in one batch: one question each, in the module's own
  *    copy, with its own Go tool, the caller's build context and no ttsc
  *    overlay.
  * 3. Propose nested, root and check sources, and admit packages inside a host.
- * 4. Derive the shared-host rule from the kinds alone, and labels from the plugin.
  *
  * @evidence contracts/testing.md#behavioral-verification The whole selection and its verdict run over real modules; the launch owner answers Go, and each `go list` records the workspace it would have read.
  * @evidence contracts/testing.md#independent-expectations Each answer has the shape `go list -e -json` prints, and the kind, order, directory, tool and manifest of every row are literals.
@@ -273,60 +268,5 @@ export function test_native_source_classification_takes_the_package_go_selected(
   assert.throws(() => admit("../outside"), /invalid package selection target/);
   assert.throws(() => admit("."), /invalid package selection target/);
 
-  // 4. Kinds and binaries decide who may share a pass; labels never do.
-  const host = (
-    kind: "executable" | "linked",
-    binary: string,
-    stage: "check" | "transform" = "transform",
-  ): ITtscLoadedNativePlugin => ({
-    binary,
-    config: { transform: "@ttsc/banner" },
-    kind,
-    name: "@ttsc/banner",
-    source: binary,
-    stage,
-  });
-  const named = (plugins: readonly ITtscLoadedNativePlugin[]): string =>
-    plugins.map(({ kind, binary }) => `${kind} ${binary}`).join(", ");
-  const [one, two] = [host("executable", "/one"), host("executable", "/two")];
-  for (const [plugins, pass, refusal] of [
-    [[], "emit", undefined],
-    [[one], "source-to-source", undefined],
-    [[one, host("executable", "/one")], "emit", undefined],
-    [[host("linked", "/two"), one], "emit", undefined],
-    [
-      [one, two],
-      "emit",
-      "multiple compiler native backends cannot share one emit pass",
-    ],
-    [
-      [one, two],
-      "source-to-source",
-      "multiple transform native backends cannot share one source-to-source pass",
-    ],
-    [
-      [host("linked", "/two", "check"), one],
-      "emit",
-      "multiple compiler native backends cannot share one emit pass",
-    ],
-  ] as const)
-    ledger.row(`${pass}: ${named(plugins)}`, () => {
-      if (refusal === undefined) assertSharedHostCompatibility(plugins, pass);
-      else
-        assert.throws(() => assertSharedHostCompatibility(plugins, pass), {
-          message: `ttsc: ${refusal}; compose transform libraries through one aggregate native host`,
-        });
-    });
-  for (const [name, transform, label] of [
-    ["chosen", "specifier", "chosen"],
-    ["", "specifier", "specifier"],
-    ["", "", "#7"],
-  ] as const)
-    ledger.row(`labelled ${label}`, () =>
-      assert.equal(
-        pluginLabel({ name, source: "/one" }, { transform }, 7),
-        label,
-      ),
-    );
   ledger.throwIfFailed("native source classification");
 }

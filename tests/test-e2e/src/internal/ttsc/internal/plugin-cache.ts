@@ -4,11 +4,12 @@
  *
  * `buildSourcePlugin` keys cached binaries by (plugin source, contributors,
  * overlays, go binary, ttsc/tsgo versions), so identical inputs resolve to the
- * same warm entry. Feature tests run sequentially (`DynamicExecutor.validate`
- * with the default `simultaneous: 1`), so pointing every plugin-using test that
- * does not observe build stderr at one cache root means only the first test for
- * a given plugin cold-builds; the rest hit warm. That cuts roughly twenty cold
- * `@ttsc/lint` builds (ten-plus seconds each) down to one per distinct plugin.
+ * same warm entry. `runCandidateBoundaries` awaits the boundaries of a process
+ * one after another. With every plugin-using case that does not observe build
+ * stderr on one cache root, only the first case for a given plugin builds it
+ * cold, and the rest hit warm. That cuts roughly twenty cold `@ttsc/lint`
+ * builds (ten-plus seconds each) down to one per distinct plugin. A cell's
+ * companion process has a root of its own.
  *
  * Tests whose purpose IS to observe a cold build, a warm cache hit, cache
  * pruning, invalidation, or a build failure keep their own isolated

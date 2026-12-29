@@ -305,9 +305,8 @@ func shiftPreambleMap(text string, insertion preambleInsertion) (string, error) 
   var buffer bytes.Buffer
   encoder := json.NewEncoder(&buffer)
   encoder.SetEscapeHTML(false)
-  if err := encoder.Encode(document); err != nil {
-    return "", err
-  }
+  // Every value was parsed from text above, so encoding cannot fail.
+  _ = encoder.Encode(document)
   return strings.TrimSuffix(buffer.String(), "\n"), nil
 }
 

@@ -1,6 +1,9 @@
 package driver
 
-import shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+import (
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
+)
 
 // compilerArgumentObservation freezes the argument phase's response read and
 // base-directory identity before config parsing can add other predicates.
@@ -13,10 +16,10 @@ type compilerArgumentObservation struct {
   realpath  *TransformInputRealpathObservation
 }
 
-func captureCompilerArgumentObservations(observer *inputObservationFS, paths []string) []compilerArgumentObservation {
+func captureCompilerArgumentObservations(observer *inputledger.Ledger, paths []string) []compilerArgumentObservation {
   observations := make([]compilerArgumentObservation, 0, len(paths))
   for _, path := range paths {
-    proof, failure := observer.predicateProof(path)
+    proof, failure := observer.Prove(path)
     rooted, ok := shimtspath.TryRootedPathFromAbsolute(shimtspath.NormalizePath(path))
     entry := compilerArgumentObservation{path: rooted, complete: failure == "" && ok}
     if proof.ReadFile != nil {
@@ -62,7 +65,7 @@ func (p *Program) CompilerArgumentsAreCurrent() bool {
   if len(p.compilerArguments) == 0 {
     return true
   }
-  current := newInputObservationFS(DefaultFS())
+  current := inputledger.New(DefaultFS())
   for _, expected := range p.compilerArguments {
     if !expected.complete {
       return false
@@ -71,16 +74,12 @@ func (p *Program) CompilerArgumentsAreCurrent() bool {
       current.DirectoryExists(shimtspath.RootedDirectoryPathFromPath(expected.path))
     }
     if expected.read != nil {
-      file, ok := shimtspath.TryRootedFilePathFromAbsolute(string(expected.path))
-      if !ok {
-        return false
-      }
-      current.ReadFile(file)
+      current.ReadFile(shimtspath.RootedFilePathFromPath(expected.path))
     }
-    actual, failure := current.predicateProof(string(expected.path))
-    if failure != "" || (expected.read != nil && (actual.ReadFile == nil || !sameReadObservation(expected.read, actual.ReadFile))) ||
+    actual, failure := current.Prove(string(expected.path))
+    if failure != "" || (expected.read != nil && (actual.ReadFile == nil || *expected.read != *actual.ReadFile)) ||
       (expected.directory != nil && (actual.DirectoryExists == nil || *expected.directory != *actual.DirectoryExists)) ||
-      (expected.realpath != nil && (actual.Realpath == nil || !sameRealpathObservation(expected.realpath, actual.Realpath))) {
+      (expected.realpath != nil && (actual.Realpath == nil || *expected.realpath != *actual.Realpath)) {
       return false
     }
   }

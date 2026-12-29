@@ -11,12 +11,20 @@ import { Worker } from "node:worker_threads";
  * receipt after the assertions and a clean exit count. Decide platform skips
  * before starting the thread. A skip inside it fails the case (#3574).
  *
+ * The unit coverage must not count in the thread. V8 has one set of counts per
+ * isolate and keeps the block counts of a function when a second count starts,
+ * so the case would read calls from before its own. Node starts that count by
+ * the `NODE_V8_COVERAGE` of the process, not by the variables given to the
+ * thread, so the thread ends it before it loads the case. The variable is left
+ * out as well, because Node reads that copy to write a report at the exit. What
+ * the thread runs is therefore missing from the unit coverage.
+ *
  * @param url Module URL of the test that runs directly in the worker.
  * @evidence contracts/common.md#principled-implementation The worker awaits the named test and reports the runner's false skip result separately. An error, skip, missing or mismatched receipt or nonzero exit fails the case.
  * @evidence contracts/common.md#clear-and-simple-design Each test owns its counts. This helper owns the isolate, loader and completion checks.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Worker startup inherits the process guard and uses the unit loader. No assertion is bypassed or retried.
  * @evidence contracts/common.md#meaningful-documentation The comment states the reason for isolation, the caller's thread branch and the conditions for completion.
- * @evidence contracts/portability.md#os-neutral-implementation Native URL conversion and basename select the export. The thread inherits the parent's arguments, working directory and temporary root, checked on exit.
+ * @evidence contracts/portability.md#os-neutral-implementation Native URL conversion and basename select the export. The thread inherits the parent's arguments, working directory and temporary root, checked on exit. The variable and the inspector protocol are the same on every system.
  * @evidence contracts/performance.md#efficient-algorithms Each case starts one worker and compares one receipt proportional to the argument and path bytes. Module loading and the test dominate the cost.
  * @evidence contracts/performance.md#reuse-equivalent-work Reusing an isolate would carry earlier compilation into the counts. One worker serves all measurements of this case.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The parent retains the last receipt and one error until worker exit. The unit runner owns the deadline if the thread hangs.
@@ -27,9 +35,16 @@ export function runCoverageCase(url: string): Promise<void> {
     "../../../../config/register-unit-loader.mjs",
     import.meta.url,
   ).href;
+  const { NODE_V8_COVERAGE: _count, ...env } = process.env;
   return new Promise<void>((resolve, reject) => {
     const worker = new Worker(
       `import("node:worker_threads").then(async ({ parentPort, workerData }) => {
+        const { Session } = await import("node:inspector");
+        const session = new Session();
+        session.connect();
+        session.post("Profiler.enable");
+        session.post("Profiler.stopPreciseCoverage");
+        session.disconnect();
         const { loader, url, name } = workerData;
         await import(loader);
         const entry = await import(url);
@@ -39,7 +54,7 @@ export function runCoverageCase(url: string): Promise<void> {
           execArgv: process.execArgv, cwd: process.cwd(),
           temporaryRoot: (await import("node:os")).tmpdir() });
       }).catch(error => { console.dir(error, { depth: null }); throw error; });`,
-      { eval: true, workerData: { loader, url, name } },
+      { env, eval: true, workerData: { loader, url, name } },
     );
     let receipt: unknown;
     let failed = false;

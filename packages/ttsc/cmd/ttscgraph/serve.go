@@ -12,7 +12,6 @@ import (
   "maps"
   "os"
   "path/filepath"
-  "runtime"
   "slices"
   "sort"
   "strings"
@@ -25,6 +24,8 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
@@ -82,13 +83,13 @@ var fullSnapshotCapabilities = []string{
 var serveCapabilities = fullSnapshotCapabilities
 
 // capabilities is what THIS session proves, which is the shared list plus the
-// artifact claim when a plugin published one.
+// artifact claim when it was handed a published set, also an empty one.
 //
 // The claim has to be conditional for the same reason it is on the dump command:
 // a project that publishes no artifacts and a session that was never handed any
 // are the same absent nodes, and only the claim separates them.
 func (s *graphSession) capabilities() []string {
-  if len(s.artifacts) == 0 {
+  if s.artifacts == nil {
     return fullSnapshotCapabilities
   }
   return append(
@@ -112,9 +113,9 @@ func (s *graphSession) provenance(texts map[string]string) graph.Provenance {
 }
 
 // artifactProducer names the second producer behind this session's artifact
-// nodes, and is nil when it has none.
+// nodes, and is nil when no set was handed to it.
 func (s *graphSession) artifactProducer() *graph.Producer {
-  if len(s.artifacts) == 0 {
+  if s.artifacts == nil {
     return nil
   }
   return &graph.Producer{Tool: "@ttsc/lint graph-nodes"}
@@ -219,7 +220,9 @@ type graphSession struct {
   artifactsDigest [sha256.Size]byte
 
   // compiler is nil in a session that gave a stored answer, until something
-  // changes. configs then names the projects whose folders a request lists.
+  // changes. configs names the projects whose folders a request lists. They are
+  // the ones the states below were captured from, since a changed config file
+  // reloads. A request therefore parses none of them again (samchon/ttsc#3581).
   compiler     *driver.Session
   configs      []*shimtsoptions.ParsedCommandLine
   loadOptions  driver.LoadProgramOptions
@@ -286,11 +289,16 @@ func newGraphSessionWithArtifacts(
   options driver.LoadProgramOptions,
 ) (*graphSession, error) {
   session := unloadedGraphSession(cwd, tsconfig, options)
-  session.artifacts = artifacts
-  if err := session.reload(); err != nil {
+  if err := session.start(artifacts); err != nil {
     return nil, err
   }
   return session, nil
+}
+
+// start loads the Program of an unloaded session.
+func (s *graphSession) start(artifacts []graph.Artifact) error {
+  s.artifacts = artifacts
+  return s.reload()
 }
 
 // unloadedGraphSession is a session without a Program.
@@ -321,19 +329,23 @@ func openGraphSession(
   if session := answers.restore(named); session != nil {
     return session, nil
   }
-  session, err := newGraphSessionWithArtifacts(cwd, tsconfig, artifacts, options)
-  if err != nil {
+  session := unloadedGraphSession(cwd, tsconfig, options)
+  session.takeHost(host)
+  if err := session.start(artifacts); err != nil {
     return nil, err
   }
-  session.takeHost(host)
   return session, nil
 }
 
-// takeHost makes the session ask host for what lies outside its process.
+// takeHost makes an unloaded session ask host for what lies outside its process.
 func (s *graphSession) takeHost(host serveHost) {
   s.ignored.git = host.git
   s.ignored.environment = host.environment
   s.producer = host.producer
+  s.disk = newDiskWitness(s.cwd)
+  if host.read != nil {
+    s.disk.read = host.read
+  }
 }
 
 // adoptArtifacts makes what the request states the set this session applies,
@@ -491,10 +503,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
 
   s.disk.begin()
   if s.unrecorded {
-    if err := s.reload(); err != nil {
-      return nil, err
-    }
-    return &graphChange{mode: serveModeReload, full: true}, nil
+    return s.reloaded()
   }
 
   configChanged, err := hashesChanged(s.disk, s.configHashes)
@@ -502,40 +511,22 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     return nil, err
   }
   if configChanged {
-    if err := s.reload(); err != nil {
-      return nil, err
-    }
-    return &graphChange{mode: serveModeReload, full: true}, nil
+    return s.reloaded()
   }
 
   // Compare with the parser's captured answers: a later response baseline
   // could otherwise label an older Program with newer argument bytes.
   // A stored answer has no arguments.
   if s.compiler != nil && !s.compiler.Program().CompilerArgumentsAreCurrent() {
-    if err := s.reload(); err != nil {
-      return nil, err
-    }
-    return &graphChange{mode: serveModeReload, full: true}, nil
+    return s.reloaded()
   }
 
   if diskStatesChanged(s.disk, s.auxStates) {
-    if err := s.reload(); err != nil {
-      return nil, err
-    }
-    return &graphChange{mode: serveModeReload, full: true}, nil
+    return s.reloaded()
   }
 
-  configs := s.configs
-  if s.compiler != nil {
-    if configs, err = parsedConfigs(s.compiler.Program()); err != nil {
-      return nil, err
-    }
-  }
-  if !slices.Equal(s.rootFiles, projectRootFilesFromConfigs(configs, true)) {
-    if err := s.reload(); err != nil {
-      return nil, err
-    }
-    return &graphChange{mode: serveModeReload, full: true}, nil
+  if !slices.Equal(s.rootFiles, projectRootFilesFromConfigs(s.configs, true)) {
+    return s.reloaded()
   }
 
   s.disk.observe(slices.Collect(maps.Keys(s.sourceHashes)))
@@ -544,10 +535,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     return nil, err
   }
   if deleted {
-    if err := s.reload(); err != nil {
-      return nil, err
-    }
-    return &graphChange{mode: serveModeReload, full: true}, nil
+    return s.reloaded()
   }
   if len(changed) == 0 && s.pending == nil {
     return nil, nil
@@ -557,10 +545,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   }
   // What a stored answer saved the start is owed to the first change.
   if s.compiler == nil || s.compiler.Program().HasLinkedProgramPlugins() {
-    if err := s.reload(); err != nil {
-      return nil, err
-    }
-    return &graphChange{mode: serveModeReload, full: true}, nil
+    return s.reloaded()
   }
 
   mode := serveModeIncremental
@@ -574,23 +559,13 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   programWide := map[string]bool{}
   for _, path := range paths {
     source := s.compiler.Program().SourceFile(path)
-    if source == nil {
-      if err := s.reload(); err != nil {
-        return nil, err
-      }
-      return &graphChange{mode: serveModeReload, full: true}, nil
-    }
-    if source.IsDeclarationFile {
+    if source == nil || source.IsDeclarationFile {
       mode = serveModeRebuild
       full = true
       continue
     }
     if trackPublicShape {
-      shape, err := publicShape(s.compiler.Program(), source)
-      if err != nil {
-        return nil, err
-      }
-      oldShapes[path] = shape
+      oldShapes[path] = publicShape(s.compiler.Program(), source)
       programWide[path] = globalinputs.AffectsProgramWideTypes(source)
     }
   }
@@ -599,6 +574,8 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   // records the edit, every failure leaves it unrecorded.
   s.unrecorded = true
   s.beginMapping(s.auxStates)
+  s.disk.beginLoad()
+  defer s.disk.endLoad()
   edits := make([]driver.SessionEdit, 0, len(paths))
   for _, path := range paths {
     edits = append(edits, driver.SessionEdit{Path: path, Content: changed[path].text})
@@ -614,10 +591,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     source := s.compiler.Program().SourceFile(path)
     expected := driver.ApplySourcePreambleToFile(path, edit.text, s.compiler.Program().SourcePreamble)
     if source == nil || shimast.SourceFileInputText(source) != expected {
-      if err := s.reload(); err != nil {
-        return nil, err
-      }
-      return &graphChange{mode: serveModeReload, full: true}, nil
+      return s.reloaded()
     }
     if source.IsDeclarationFile {
       mode = serveModeRebuild
@@ -626,9 +600,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     // The overlay was parsed from the decoded bytes already checked on disk.
     // Bind that comparison to the final source object. Capture still observes
     // fresh metadata and reads again if the original disk proof no longer holds.
-    if s.disk != nil {
-      s.disk.texts[path] = diskText{source: source, hash: edit.hash, state: edit.hash}
-    }
+    s.disk.texts[path] = newDiskText(source, edit.hash, edit.hash, edit.text)
   }
   if structure {
     err = s.captureEdits(paths)
@@ -645,7 +617,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     for _, path := range paths {
       source := s.compiler.Program().SourceFile(path)
       // A shape that cannot be told counts as moved.
-      if shape, err := publicShape(s.compiler.Program(), source); err == nil && shape == oldShapes[path] {
+      if shape := publicShape(s.compiler.Program(), source); shape != "" && shape == oldShapes[path] {
         continue
       }
       if programWide[path] && !globalinputs.AffectsProgramWideTypes(source) {
@@ -676,32 +648,42 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
 
 // publicShape is what the facts of other files take from source: the types it
 // makes public and the declarations behind their members (samchon/ttsc#2554).
-func publicShape(program *driver.Program, source *shimast.SourceFile) (string, error) {
+// It is empty when the compiler cannot tell it.
+func publicShape(program *driver.Program, source *shimast.SourceFile) string {
   shape, err := program.DeclarationShapeDigest(source)
   if err != nil {
-    return "", err
+    return ""
   }
-  return shape + "\x00" + graph.PublicMemberIdentities(program, source), nil
+  return shape + "\x00" + graph.PublicMemberIdentities(program, source)
+}
+
+// reloaded loads the project again for a request, and is its change.
+func (s *graphSession) reloaded() (*graphChange, error) {
+  if err := s.reload(); err != nil {
+    return nil, err
+  }
+  return &graphChange{mode: serveModeReload, full: true}, nil
 }
 
 // reload replaces the compiler session with one built from the disk. The files
 // the previous Program parsed serve the next one wherever they still read the
 // same text, so a new root file costs its own parse and not the project's
-// (samchon/ttsc#2218).
+// (samchon/ttsc#2218). The compiler reads through the witness, which hashes the
+// bytes it hands over, so the capture reads only what moved since.
 func (s *graphSession) reload() error {
   options := s.loadOptions
   if s.compiler != nil {
     options.LendFrom = s.compiler.Program()
   }
   s.beginMapping(nil)
+  options.ReadFile = s.disk.load
+  s.disk.beginLoad()
+  defer s.disk.endLoad()
   next, diags, err := driver.NewSession(s.cwd, s.tsconfig, options)
   if err != nil {
     return err
   }
   if next == nil {
-    if len(diags) == 0 {
-      return errors.New("ttscgraph: compiler session was not created")
-    }
     return invalidProjectError(diags)
   }
   previous := s.compiler
@@ -712,7 +694,6 @@ func (s *graphSession) reload() error {
     return err
   }
   s.unrecorded = false
-  s.configs = nil
   if previous != nil {
     _ = previous.Close()
   }
@@ -769,6 +750,14 @@ func (s *graphSession) captureState() error {
   for _, path := range missingRootInputs(configs, sourceHashes) {
     inputs = append(inputs, auxiliaryInput{path: path})
   }
+  for _, source := range program.TSProgram.SourceFiles() {
+    // A source without a hash shows as an input when its state can be told.
+    path := string(source.FileName())
+    if _, told := sourceHashes[path]; !told && filepath.IsAbs(path) {
+      inputs = append(inputs, auxiliaryInput{path: path})
+    }
+  }
+  s.configs = configs
   s.configHashes = configHashes
   s.auxStates = captureDiskStates(s.disk, compactAuxiliaryInputs(inputs))
   loaded.supersede(s.auxStates)
@@ -827,10 +816,7 @@ func fileDigests(hashes map[string][sha256.Size]byte) []graph.FileDigest {
 func rootFileEntries(roots []string) []graph.RootFile {
   out := make([]graph.RootFile, 0, len(roots))
   for _, root := range roots {
-    config, file, found := strings.Cut(root, "\x00")
-    if !found {
-      continue
-    }
+    config, file, _ := strings.Cut(root, "\x00")
     out = append(out, graph.RootFile{Config: config, File: file})
   }
   return out
@@ -914,9 +900,6 @@ func projectRootFilesFromConfigs(configs []*shimtsoptions.ParsedCommandLine, rel
 }
 
 func parsedConfigs(program *driver.Program) ([]*shimtsoptions.ParsedCommandLine, error) {
-  if program == nil || program.ParsedConfig == nil {
-    return nil, errors.New("ttscgraph: compiler program omitted its parsed config")
-  }
   resolved := make(map[string]*shimtsoptions.ParsedCommandLine)
   for _, parsed := range program.TSProgram.GetResolvedProjectReferences() {
     if parsed != nil {
@@ -957,9 +940,6 @@ func referencedConfigs(
           return nil, err
         }
         if child == nil {
-          if len(diags) == 0 {
-            return nil, fmt.Errorf("ttscgraph: project reference was not parsed: %s", reference)
-          }
           return nil, invalidProjectError(diags)
         }
         resolved[reference] = child
@@ -994,111 +974,109 @@ func invalidProjectError(diags []driver.Diagnostic) error {
 // something it can never reproduce.
 //
 // A source whose metadata still stands for the bytes compared before, and whose
-// resident object is the one compared, keeps that comparison.
+// resident object is the one compared, keeps that comparison. One the compiler
+// has just read is compared with that reading unless its metadata moved since.
+//
+// A source whose state the system does not tell is in neither map. The graph
+// describes it without disk evidence.
 func hashProgramSources(disk *diskWitness, program *driver.Program) (map[string][sha256.Size]byte, map[string]string, error) {
   return hashSources(disk, program, program.TSProgram.SourceFiles())
 }
 
 // hashSources is hashProgramSources for the given sources of program.
 func hashSources(disk *diskWitness, program *driver.Program, sources []*shimast.SourceFile) (map[string][sha256.Size]byte, map[string]string, error) {
-  hashes := make(map[string][sha256.Size]byte)
-  digests := make(map[string]string)
-  if disk != nil {
-    paths := []string{}
-    for _, source := range sources {
-      if source != nil && filepath.IsAbs(string(source.FileName())) {
-        paths = append(paths, string(source.FileName()))
-      }
-    }
-    disk.observe(paths)
-  }
+  files := make(map[string]*shimast.SourceFile, len(sources))
   for _, source := range sources {
     // Virtual sources (tsgo's `bundled:///` libs) have no on-disk identity;
     // real project files always carry an absolute path.
-    if source == nil || !filepath.IsAbs(string(source.FileName())) {
+    if source != nil && filepath.IsAbs(string(source.FileName())) {
+      files[string(source.FileName())] = source
+    }
+  }
+  paths := slices.Sorted(maps.Keys(files))
+  disk.observe(paths)
+  texts := make([]diskText, len(paths))
+  failures := make([]error, len(paths))
+  forEachConcurrently(len(paths), func(index int) {
+    texts[index], failures[index] = compareSource(disk, program, paths[index], files[paths[index]])
+  })
+  hashes := make(map[string][sha256.Size]byte, len(paths))
+  digests := make(map[string]string, len(paths))
+  for index, path := range paths {
+    if err := failures[index]; err == errUntoldSource {
       continue
-    }
-    metadata := disk.stat(string(source.FileName()))
-    if hash, ok := disk.proven(string(source.FileName()), metadata); ok {
-      text := disk.texts[string(source.FileName())]
-      if text.source == source && text.hash == hash {
-        hashes[string(source.FileName())] = text.state
-        digests[string(source.FileName())] = graph.Digest(hash)
-        continue
-      }
-    }
-    switch metadata.status {
-    case diskMissing, diskDirectory:
+    } else if errors.Is(err, os.ErrNotExist) {
       // The file vanished while the compiler session was loading. Hash the
       // resident text so the next snapshot revisits the path, observes the
       // deletion, and reloads instead of serving the vanished file forever.
-      hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
+      hashes[path] = sha256.Sum256([]byte(files[path].Text()))
       continue
-    case diskFile:
-      // Parallel disk.observe already observed an existing regular file.
-    default:
-      info, err := os.Stat(string(source.FileName()))
-      if err != nil {
-        if errors.Is(err, os.ErrNotExist) {
-          hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
-        }
-        continue
-      }
-      if info.IsDir() {
-        hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
-        continue
-      }
-    }
-    content, rawHash, err := disk.content(string(source.FileName()), metadata)
-    if err != nil {
-      if metadata.status == diskFile && errors.Is(err, os.ErrNotExist) {
-        hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
-        continue
-      }
-      return nil, nil, fmt.Errorf("ttscgraph: read %s: %w", source.FileName(), err)
+    } else if err != nil {
+      return nil, nil, fmt.Errorf("ttscgraph: read %s: %w", path, err)
     }
     // The bytes were read, so their digest is a fact regardless of whether they
     // match what the checker holds. When they do not, the manifest's text and
     // disk digests disagree, which is precisely what a consumer needs to see.
-    digests[string(source.FileName())] = graph.Digest(rawHash)
-    // Compare disk identity with the compiler's original input. Mapped checker
-    // text can differ by design; upstream retains its pre-mapping text. The
-    // filesystem also strips BOMs and decodes UTF-16 before parsing.
-    decoded, ok := shimvfs.DecodeBytes(string(content))
-    if !ok {
-      return nil, nil, fmt.Errorf("ttscgraph: decode %s", source.FileName())
-    }
-    expected := driver.ApplySourcePreambleToFile(string(source.FileName()), decoded, program.SourcePreamble)
-    if shimast.SourceFileInputText(source) == expected {
-      hashes[string(source.FileName())] = rawHash
-    } else {
-      // Force the next snapshot to revisit a file that changed while the
-      // compiler session was loading instead of blessing mismatched disk text.
-      mismatchHash := rawHash
-      mismatchHash[0] ^= 0xff
-      hashes[string(source.FileName())] = mismatchHash
-    }
-    if disk != nil {
-      disk.texts[string(source.FileName())] = diskText{
-        source: source,
-        hash:   rawHash,
-        state:  hashes[string(source.FileName())],
-      }
-    }
+    hashes[path] = texts[index].state
+    digests[path] = graph.Digest(texts[index].hash)
+    disk.texts[path] = texts[index]
   }
   return hashes, digests, nil
+}
+
+// errUntoldSource is the answer for a source of which the system tells neither
+// that it is there nor that it is missing.
+var errUntoldSource = errors.New("the state of the source is unknown")
+
+// compareSource compares source with the bytes at path.
+func compareSource(disk *diskWitness, program *driver.Program, path string, source *shimast.SourceFile) (diskText, error) {
+  metadata := disk.stat(path)
+  if hash, ok := disk.proven(path, metadata); ok {
+    if text := disk.texts[path]; text.source == source && text.hash == hash {
+      return text, nil
+    }
+  }
+  file, ok := disk.parsed(path, metadata)
+  if !ok {
+    // Reading a directory is not the error of a missing file.
+    if metadata.status == diskMissing || metadata.status == diskDirectory {
+      return diskText{}, os.ErrNotExist
+    }
+    if metadata.status == diskUnknown {
+      info, err := disk.inspect(path)
+      if err != nil && !errors.Is(err, os.ErrNotExist) {
+        return diskText{}, errUntoldSource
+      }
+      if err != nil || info.IsDir() {
+        return diskText{}, os.ErrNotExist
+      }
+    }
+    content, hash, err := disk.content(path, metadata)
+    if err != nil {
+      return diskText{}, err
+    }
+    file.hash = hash
+    file.text, _ = shimvfs.DecodeBytes(string(content))
+  }
+  // Compare disk identity with the compiler's original input. Mapped checker
+  // text can differ by design; upstream retains its pre-mapping text. The
+  // filesystem also strips BOMs and decodes UTF-16 before parsing.
+  expected := driver.ApplySourcePreambleToFile(path, file.text, program.SourcePreamble)
+  state := file.hash
+  if shimast.SourceFileInputText(source) != expected {
+    // Force the next snapshot to revisit a file that changed while the
+    // compiler session was loading instead of blessing mismatched disk text.
+    state[0] ^= 0xff
+  }
+  return newDiskText(source, file.hash, state, file.text), nil
 }
 
 func hashFiles(disk *diskWitness, paths []string) (map[string][sha256.Size]byte, error) {
   hashes := make(map[string][sha256.Size]byte, len(paths))
   for _, path := range paths {
-    metadata := disk.stat(path)
-    hash, ok := disk.proven(path, metadata)
-    if !ok {
-      var err error
-      if _, hash, err = disk.content(path, metadata); err != nil {
-        return nil, fmt.Errorf("ttscgraph: read %s: %w", path, err)
-      }
+    hash, err := disk.hash(path)
+    if err != nil {
+      return nil, fmt.Errorf("ttscgraph: read %s: %w", path, err)
     }
     hashes[path] = hash
   }
@@ -1107,22 +1085,12 @@ func hashFiles(disk *diskWitness, paths []string) (map[string][sha256.Size]byte,
 
 func hashesChanged(disk *diskWitness, previous map[string][sha256.Size]byte) (bool, error) {
   for path, oldHash := range previous {
-    metadata := disk.stat(path)
-    if hash, ok := disk.proven(path, metadata); ok {
-      if hash != oldHash {
-        return true, nil
-      }
-      continue
-    }
-    _, hash, err := disk.content(path, metadata)
-    if err != nil {
-      if errors.Is(err, os.ErrNotExist) {
-        return true, nil
-      }
-      return false, fmt.Errorf("ttscgraph: read %s: %w", path, err)
-    }
-    if hash != oldHash {
+    hash, err := disk.hash(path)
+    if errors.Is(err, os.ErrNotExist) || err == nil && hash != oldHash {
       return true, nil
+    }
+    if err != nil {
+      return false, fmt.Errorf("ttscgraph: read %s: %w", path, err)
     }
   }
   return false, nil
@@ -1155,10 +1123,7 @@ func changedSources(disk *diskWitness, previous map[string][sha256.Size]byte) (m
     }
     if hash != oldHash {
       // Compiler overlays accept decoded text, not encoded filesystem bytes.
-      decoded, ok := shimvfs.DecodeBytes(string(content))
-      if !ok {
-        return nil, false, fmt.Errorf("ttscgraph: decode %s", path)
-      }
+      decoded, _ := shimvfs.DecodeBytes(string(content))
       changed[path] = changedSource{text: decoded, hash: hash}
     }
   }
@@ -1303,9 +1268,6 @@ func auxiliaryInputs(program *driver.Program, cwd string) []auxiliaryInput {
 func compactAuxiliaryInputs(inputs []auxiliaryInput) []auxiliaryInput {
   byPath := make(map[string]auxiliaryInput, len(inputs))
   for _, input := range inputs {
-    if strings.TrimSpace(input.path) == "" {
-      continue
-    }
     if previous, exists := byPath[input.path]; exists {
       input.directoryEntries = previous.directoryEntries || input.directoryEntries
       // A path that also participates as a manifest or other content-bearing
@@ -1326,41 +1288,11 @@ func compactAuxiliaryInputs(inputs []auxiliaryInput) []auxiliaryInput {
   return output
 }
 
-// accessibleDirectoryEntriesHash mirrors TypeScript-Go's accessible-entry
-// classification and sorted name order for a directory enumeration input.
+// accessibleDirectoryEntriesHash is the hash of what the compiler sees in a
+// directory: its files, its folders and the links that lead to one.
 func accessibleDirectoryEntriesHash(directory string) [sha256.Size]byte {
-  hash := sha256.New()
-  entries, err := os.ReadDir(directory)
-  if err == nil {
-    for _, entry := range entries {
-      kind := byte(0)
-      switch {
-      case entry.Type().IsDir():
-        kind = 'D'
-      case entry.Type().IsRegular():
-        kind = 'F'
-      case entry.Type()&os.ModeSymlink != 0 || (runtime.GOOS == "windows" && entry.Type()&os.ModeIrregular != 0):
-        if info, statErr := os.Stat(filepath.Join(directory, entry.Name())); statErr == nil {
-          if info.IsDir() {
-            kind = 'D'
-          } else if info.Mode().IsRegular() {
-            kind = 'F'
-          }
-        }
-      default:
-        continue
-      }
-      if kind == 0 {
-        continue
-      }
-      _, _ = hash.Write([]byte{kind})
-      _, _ = hash.Write([]byte(entry.Name()))
-      _, _ = hash.Write([]byte{0})
-    }
-  }
-  var digest [sha256.Size]byte
-  copy(digest[:], hash.Sum(nil))
-  return digest
+  entries := driver.DefaultFS().GetAccessibleEntries(shimtspath.ToRootedDirectoryPath(directory, ""))
+  return sha256.Sum256(wireJSON([][]string{entries.Files, entries.Directories}))
 }
 
 func appendAncestorInputs(inputs []string, directory, stop string) []string {
@@ -1396,7 +1328,7 @@ func (c command) runServe(args []string, host serveHost) int {
     "path to the artifacts a plugin published (JSON); absent or missing means none",
   )
   if err := fs.Parse(args); err != nil {
-    return 2
+    return flagStatus(err)
   }
   options, err := graphCompilerOptions(fs, *permissionFlag)
   if err != nil {
@@ -1413,17 +1345,10 @@ func (c command) runServe(args []string, host serveHost) int {
     return 1
   }
 
-  cwd := strings.TrimSpace(*cwdFlag)
-  if cwd == "" {
-    resolved, err := c.getwd()
-    if err != nil {
-      fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
-      return 2
-    }
-    cwd = resolved
-  }
-  if abs, err := filepath.Abs(cwd); err == nil {
-    cwd = abs
+  cwd, err := hostcommand.WorkingDirectory(strings.TrimSpace(*cwdFlag), c.getwd)
+  if err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
+    return 2
   }
   cwd = shimtspath.ResolvePath(cwd)
   tsconfig := strings.TrimSpace(*tsconfigFlag)
@@ -1438,27 +1363,21 @@ func (c command) runServe(args []string, host serveHost) int {
 // memory returns the garbage of the answers once the server idles
 // (samchon/ttsc#2329).
 func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
-  scanner := bufio.NewScanner(c.stdin)
-  scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-  answers := openStoredAnswers(cwd, tsconfig, artifacts, host, options)
-  var session *graphSession
+  server := snapshotServer{
+    cwd:       cwd,
+    tsconfig:  tsconfig,
+    artifacts: artifacts,
+    host:      host,
+    options:   options,
+    answers:   openStoredAnswers(cwd, tsconfig, artifacts, host, options),
+  }
   defer func() {
-    if session != nil {
-      _ = session.Close()
+    if server.session != nil {
+      _ = server.session.Close()
     }
   }()
 
-  // The end of the input cancels a release too, since exit returns the memory.
-  nextRequest := func() bool {
-    scanned := scanner.Scan()
-    memory.BeforeRequest()
-    return scanned
-  }
-  for ; nextRequest(); memory.AfterAnswer() {
-    line := strings.TrimSpace(scanner.Text())
-    if line == "" {
-      continue
-    }
+  if err := residenthost.Serve(c.stdin, "read serve request", memory, func(line string) error {
     var request serveRequest
     if err := json.Unmarshal([]byte(line), &request); err != nil {
       // A response is addressed by id, and an unparseable line has no id to
@@ -1471,126 +1390,112 @@ func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.A
       // the stream is not the protocol. Fail it: the exit carries this stderr
       // to the client, which rejects every pending request with it — an
       // outcome, where the dropped frame was silence.
-      fmt.Fprintf(c.stderr, "ttscgraph: unaddressable serve request: %v\n", err)
-      return 1
+      return fmt.Errorf("unaddressable serve request: %w", err)
     }
-    requestStarted := time.Now()
-    if request.GraphSnapshotVersion != 0 && request.GraphSnapshotVersion != graphSnapshotProtocolVersion {
-      if err := c.encodeServeResponseWithTrace(errorResponse(
-        request.ID,
-        fmt.Sprintf(
-          "ttscgraph: unsupported graph snapshot protocol v%d (supported: v%d)",
-          request.GraphSnapshotVersion,
-          graphSnapshotProtocolVersion,
-        ),
-      ), requestStarted, 0, 0, 0); err != nil {
-        fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
-        return 1
-      }
-      continue
+    started := time.Now()
+    response, spent := server.answer(request)
+    if err := c.encodeServeResponseWithTrace(response, started, spent); err != nil {
+      return fmt.Errorf("write serve response: %w", err)
     }
-    var loadDuration time.Duration
-    if session == nil {
-      loadStarted := time.Now()
-      if request.GraphSnapshotVersion == 0 {
-        // Only shards are stored, and a client speaks one protocol.
-        answers = nil
-      }
-      created, err := openGraphSession(cwd, tsconfig, artifacts, request.Artifacts, host, options, answers)
-      loadDuration = time.Since(loadStarted)
-      if err != nil {
-        if err := c.encodeServeResponseWithTrace(
-          errorResponse(request.ID, err.Error()),
-          requestStarted,
-          loadDuration,
-          0,
-          0,
-        ); err != nil {
-          fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
-          return 1
-        }
-        continue
-      }
-      session = created
+    if response.Snapshot != nil {
+      server.answers.record(server.session, response.Snapshot)
     }
-    if session.requestProtocolSelected && session.requestProtocol != request.GraphSnapshotVersion {
-      if err := c.encodeServeResponseWithTrace(errorResponse(
-        request.ID,
-        "ttscgraph: graphSnapshotVersion cannot change within one resident session",
-      ), requestStarted, loadDuration, 0, 0); err != nil {
-        fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
-        return 1
-      }
-      continue
-    }
-    session.requestProtocol = request.GraphSnapshotVersion
-    session.requestProtocolSelected = true
-    named := request.Artifacts
-    if session.restored != nil {
-      // The stored answer was proven for the set this request names.
-      named = nil
-    }
-    if replaced, err := session.adoptArtifacts(named); err != nil {
-      if err := c.encodeServeResponseWithTrace(errorResponse(
-        request.ID,
-        fmt.Sprintf("ttscgraph: could not read the published artifacts: %v", err),
-      ), requestStarted, loadDuration, 0, 0); err != nil {
-        fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
-        return 1
-      }
-      continue
-    } else if replaced {
-      session.invalidateArtifacts()
-    }
-    var dump *graph.Dump
-    var snapshot *serveGraphSnapshot
-    var mode string
-    var changed bool
-    var semanticDuration time.Duration
-    var exportDuration time.Duration
-    var err error
-    if request.GraphSnapshotVersion == graphSnapshotProtocolVersion {
-      snapshot, mode, changed, semanticDuration, exportDuration, err = session.snapshotShardsWithTiming(request.Compact)
-    } else {
-      dump, mode, changed, err = session.Snapshot()
-    }
-    response := newServeResponse(request.ID)
-    // The envelope answers for THIS session, not for the command in general. An
-    // `unchanged` response carries no dump, so the envelope is the only place a
-    // client learns what this server proves — and a session holding artifacts
-    // publishes a dump that claims them. Leaving the shared list here made the
-    // envelope and the dump disagree on the one frame that has no dump to check.
-    response.Capabilities = session.capabilities()
-    response.Dump = dump
-    response.Snapshot = snapshot
-    response.Mode = mode
-    response.Changed = changed
-    if err != nil {
-      response.Error = err.Error()
-      response.Dump = nil
-      response.Snapshot = nil
-      response.Mode = serveModeError
-      response.Changed = false
-    }
-    if err := c.encodeServeResponseWithTrace(
-      response,
-      requestStarted,
-      loadDuration,
-      semanticDuration,
-      exportDuration,
-    ); err != nil {
-      fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
-      return 1
-    }
-    if snapshot != nil {
-      answers.record(session, snapshot)
-    }
-  }
-  if err := scanner.Err(); err != nil {
-    fmt.Fprintf(c.stderr, "ttscgraph: read serve request: %v\n", err)
+    return nil
+  }); err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
     return 1
   }
   return 0
+}
+
+// snapshotServer is the state of one server between its requests.
+type snapshotServer struct {
+  cwd       string
+  tsconfig  string
+  artifacts []graph.Artifact
+  host      serveHost
+  options   driver.LoadProgramOptions
+  answers   *storedAnswers
+
+  // session is nil until a request could load the project.
+  session *graphSession
+}
+
+// serveDurations is what one request spent on each phase before its answer was
+// encoded.
+type serveDurations struct {
+  load     time.Duration
+  semantic time.Duration
+  export   time.Duration
+}
+
+// answer computes the response to one request. A request that fails leaves the
+// server ready for the next one.
+func (s *snapshotServer) answer(request serveRequest) (serveResponse, serveDurations) {
+  var spent serveDurations
+  if request.GraphSnapshotVersion != 0 && request.GraphSnapshotVersion != graphSnapshotProtocolVersion {
+    return errorResponse(request.ID, fmt.Sprintf(
+      "ttscgraph: unsupported graph snapshot protocol v%d (supported: v%d)",
+      request.GraphSnapshotVersion,
+      graphSnapshotProtocolVersion,
+    )), spent
+  }
+  if s.session == nil {
+    started := time.Now()
+    if request.GraphSnapshotVersion == 0 {
+      // Only shards are stored, and a client speaks one protocol.
+      s.answers = nil
+    }
+    created, err := openGraphSession(s.cwd, s.tsconfig, s.artifacts, request.Artifacts, s.host, s.options, s.answers)
+    spent.load = time.Since(started)
+    if err != nil {
+      return errorResponse(request.ID, err.Error()), spent
+    }
+    s.session = created
+  }
+  session := s.session
+  if session.requestProtocolSelected && session.requestProtocol != request.GraphSnapshotVersion {
+    return errorResponse(
+      request.ID,
+      "ttscgraph: graphSnapshotVersion cannot change within one resident session",
+    ), spent
+  }
+  session.requestProtocol = request.GraphSnapshotVersion
+  session.requestProtocolSelected = true
+  named := request.Artifacts
+  if session.restored != nil {
+    // The stored answer was proven for the set this request names.
+    named = nil
+  }
+  if replaced, err := session.adoptArtifacts(named); err != nil {
+    return errorResponse(
+      request.ID,
+      fmt.Sprintf("ttscgraph: could not read the published artifacts: %v", err),
+    ), spent
+  } else if replaced {
+    session.invalidateArtifacts()
+  }
+  response := newServeResponse(request.ID)
+  // The envelope answers for THIS session, not for the command in general. An
+  // `unchanged` response carries no dump, so the envelope is the only place a
+  // client learns what this server proves — and a session holding artifacts
+  // publishes a dump that claims them. Leaving the shared list here made the
+  // envelope and the dump disagree on the one frame that has no dump to check.
+  response.Capabilities = session.capabilities()
+  var err error
+  if request.GraphSnapshotVersion == graphSnapshotProtocolVersion {
+    response.Snapshot, response.Mode, response.Changed, spent.semantic, spent.export, err = session.snapshotShardsWithTiming(request.Compact)
+  } else {
+    response.Dump, response.Mode, response.Changed, err = session.Snapshot()
+  }
+  if err != nil {
+    response.Error = err.Error()
+    response.Dump = nil
+    response.Snapshot = nil
+    response.Mode = serveModeError
+    response.Changed = false
+  }
+  return response, spent
 }
 
 // encodeServeResponseWithTrace accounts for every addressed response, including
@@ -1598,9 +1503,7 @@ func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.A
 func (c command) encodeServeResponseWithTrace(
   response serveResponse,
   requestStarted time.Time,
-  loadDuration time.Duration,
-  semanticDuration time.Duration,
-  exportDuration time.Duration,
+  spent serveDurations,
 ) error {
   encodeStarted := time.Now()
   if err := writeServeResponse(c.stdout, response); err != nil {
@@ -1609,9 +1512,7 @@ func (c command) encodeServeResponseWithTrace(
   c.writeServePhaseTrace(
     response.ID,
     response.Mode,
-    loadDuration,
-    semanticDuration,
-    exportDuration,
+    spent,
     time.Since(encodeStarted),
     time.Since(requestStarted),
   )
@@ -1628,12 +1529,8 @@ func writeServeResponse(output io.Writer, response serveResponse) error {
     upserts, envelope.Upserts = envelope.Upserts, []serveGraphShardUpsert{}
     response.Snapshot = &envelope
   }
-  encoded, err := json.Marshal(response)
-  if err != nil {
-    return err
-  }
   // No string of the envelope can hold this: JSON escapes a quote inside one.
-  head, tail, found := bytes.Cut(encoded, []byte(`"upserts":[]`))
+  head, tail, found := bytes.Cut(wireJSON(response), []byte(`"upserts":[]`))
   writer := bufio.NewWriterSize(output, 64*1024)
   _, _ = writer.Write(head)
   if found {
@@ -1658,9 +1555,7 @@ func writeServeResponse(output io.Writer, response serveResponse) error {
 func (c command) writeServePhaseTrace(
   request int,
   mode string,
-  load time.Duration,
-  semantic time.Duration,
-  export time.Duration,
+  spent serveDurations,
   encode time.Duration,
   total time.Duration,
 ) {
@@ -1671,9 +1566,9 @@ func (c command) writeServePhaseTrace(
     name     string
     duration time.Duration
   }{
-    {name: "native-load", duration: load},
-    {name: "semantic-refresh", duration: semantic},
-    {name: "shard-export", duration: export},
+    {name: "native-load", duration: spent.load},
+    {name: "semantic-refresh", duration: spent.semantic},
+    {name: "shard-export", duration: spent.export},
     {name: "encode", duration: encode},
     {name: "producer-total", duration: total},
   }

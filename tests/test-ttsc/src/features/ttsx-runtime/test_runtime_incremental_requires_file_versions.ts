@@ -12,7 +12,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Admit both upstream file version forms and reject missing versions.
  * 3. Deny pending owners, malformed lists and aliases still awaiting emit. Refuse
  *    an output with two owners, a moved or unreadable owner, another hard
- *    link's version, or no ordinary file of its own.
+ *    link's version, no ordinary file of its own, or a stale name of the file
+ *    that stays.
  * 4. Drop the outputs of a removed source, and every output of a failed check.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production carry verifier over private source, output and build info files.
@@ -168,6 +169,26 @@ export function test_runtime_incremental_requires_file_versions(): void {
     true,
     "a file this build wrote needs no proof",
   );
+  // Removing a stale name of a kept file could remove the file itself where
+  // names differ in case alone.
+  const stale = path.join(dir, "stale.js");
+  for (const linked of [false, true]) {
+    if (linked) fs.linkSync(output, stale);
+    else fs.writeFileSync(stale, "stale");
+    assert.equal(
+      accepts(both, {
+        seed: {
+          previousEmitDir: dir,
+          emittedSources: { [output]: [source] },
+          seededFiles: ["a.js", "stale.js"],
+          buildInfoFile,
+        },
+      }),
+      !linked,
+    );
+    assert.equal(fs.existsSync(stale), linked);
+  }
+  fs.unlinkSync(stale);
   fs.unlinkSync(output);
   assert.equal(accepts({}), false, "a missing output");
   fs.mkdirSync(output);

@@ -16,7 +16,7 @@ Source: [`eslint-plugin-react-perf`](https://github.com/cvazac/eslint-plugin-rea
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 - [`react-perf/jsx-no-new-array-as-prop`](#rule-react-perf-jsx-no-new-array-as-prop): Reject array literals passed inline as a JSX prop.
 - [`react-perf/jsx-no-new-function-as-prop`](#rule-react-perf-jsx-no-new-function-as-prop): Reject inline `function` expressions, arrow functions and `handler.bind(...)` calls passed as a JSX prop.
@@ -29,7 +29,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### `react-perf/jsx-no-new-array-as-prop`
 
-Reject array literals (`[...]`) passed inline as a JSX prop. Hoist the array outside the render or stabilize it with `useMemo`.
+Reject array literals (`[...]`) passed inline as a JSX prop. `Array(...)` and `new Array(...)` count too. Hoist the array outside the render or stabilize it with `useMemo`.
 
 Options:
 
@@ -52,7 +52,7 @@ const a = <Child items={[1, 2, 3]} />;
 
 ### `react-perf/jsx-no-new-function-as-prop`
 
-Reject inline `function` expressions, arrow functions and `handler.bind(...)` calls passed as a JSX prop. Stabilize with `useCallback`.
+Reject inline `function` expressions, arrow functions and `handler.bind(...)` calls passed as a JSX prop. `Function(...)` and `new Function(...)` count too. Stabilize with `useCallback`.
 
 Options:
 
@@ -90,7 +90,7 @@ const a = <Child onClick={() => JSON.stringify("click")} />;
 
 ### `react-perf/jsx-no-new-object-as-prop`
 
-Reject inline object literals (`{...}`) passed as a JSX prop.
+Reject inline object literals (`{...}`) passed as a JSX prop. `Object(...)` and `new Object(...)` count too.
 
 A fresh object on every render invalidates the shallow-equal check used by `React.memo` and `useMemo` consumers, so any downstream memoization keyed on that prop is wasted.
 

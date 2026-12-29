@@ -4,8 +4,8 @@
 // escape, while a hex escape silently widens to a Unicode escape at
 // runtime anyway. The rule nudges authors toward the Unicode form.
 //
-// AST-only: visit `KindStringLiteral`, `KindNoSubstitutionTemplateLiteral`,
-// and the `KindTemplateHead`/`Middle`/`Tail` elements an interpolated
+// AST-only: visit `KindStringLiteral`, `KindRegularExpressionLiteral`,
+// `KindNoSubstitutionTemplateLiteral`, and the `KindTemplateHead`/`Middle`/`Tail` elements an interpolated
 // template (or a template literal type) is built from, read each token's raw
 // source text via `nodeText` (the parser already decodes escapes into the
 // `.Text` value, so a normal accessor would see `©` instead of `\xA9`), and
@@ -15,7 +15,7 @@
 // See `literal_escape_scan.go` for the parity and digit-width rules the scan
 // enforces.
 //
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-hex-escape.md
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-hex-escape.md
 package linthost
 
 import (
@@ -28,6 +28,7 @@ func (unicornNoHexEscape) Name() string { return "unicorn/no-hex-escape" }
 func (unicornNoHexEscape) Visits() []shimast.Kind {
   return []shimast.Kind{
     shimast.KindStringLiteral,
+    shimast.KindRegularExpressionLiteral,
     shimast.KindNoSubstitutionTemplateLiteral,
     shimast.KindTemplateHead,
     shimast.KindTemplateMiddle,

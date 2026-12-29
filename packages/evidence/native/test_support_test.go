@@ -2,13 +2,12 @@ package evidence
 
 import (
   "encoding/json"
-  "errors"
+  "maps"
   "os"
   "path/filepath"
   "runtime"
   "sort"
   "strings"
-  "syscall"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -146,16 +145,7 @@ func runIndexRuleAtSeverity(t *testing.T, root string, files map[string]string, 
     if !isTypeScriptTestPath(relative) {
       continue
     }
-    normalized := shimtspath.RootedFilePathFromAbsolute(absolute)
-    kind := shimcore.ScriptKindTS
-    if strings.HasSuffix(strings.ToLower(relative), ".tsx") {
-      kind = shimcore.ScriptKindTSX
-    }
-    sources = append(sources, shimparser.ParseSourceFile(
-      shimast.SourceFileParseOptions{FileName: normalized},
-      content,
-      kind,
-    ))
+    sources = append(sources, parseTestSource(absolute, content))
   }
   reporter := &capturedProjectReporter{}
   context := rule.NewProjectContext(
@@ -223,22 +213,27 @@ func testSourcePath(path string) shimtspath.RootedFilePath {
   )
 }
 
+// parseTestSource parses content under the grammar that the absolute path selects.
+func parseTestSource(absolute string, content string) *shimast.SourceFile {
+  kind := shimcore.ScriptKindTS
+  if strings.HasSuffix(strings.ToLower(absolute), ".tsx") {
+    kind = shimcore.ScriptKindTSX
+  }
+  return shimparser.ParseSourceFile(
+    shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(absolute)},
+    content,
+    kind,
+  )
+}
+
+// parseTestSourceFile parses the source that testSourcePath names.
 func parseTestSourceFile(
   t *testing.T,
   path string,
   content string,
 ) *shimast.SourceFile {
   t.Helper()
-  absolute := testSourcePath(path)
-  kind := shimcore.ScriptKindTS
-  if strings.HasSuffix(strings.ToLower(path), ".tsx") {
-    kind = shimcore.ScriptKindTSX
-  }
-  return shimparser.ParseSourceFile(
-    shimast.SourceFileParseOptions{FileName: absolute},
-    content,
-    kind,
-  )
+  return parseTestSource(string(testSourcePath(path)), content)
 }
 
 func runSingularRule(t *testing.T, path string, content string) []string {
@@ -272,6 +267,21 @@ func runDocumentedRule(
     file.AsNode(),
   )
   return reporter.messages
+}
+
+// assertDocumentedBy requires that the documented rule accepts source, and that
+// it reports exactly the listed identity once block is taken out of it.
+//
+// A rule that selects no declaration is as silent as a satisfied one. The
+// identity is written out as a diagnostic spells it, such as "type 'ISale'".
+func assertDocumentedBy(t *testing.T, path string, source string, block string, identity string) {
+  t.Helper()
+  assertNoProblems(t, runDocumentedRule(t, path, source, ""))
+  bare := strings.Replace(source, block+"\n", "", 1)
+  if block == "" || bare == source {
+    t.Fatalf("the source holds no line %q to take away", block)
+  }
+  assertReported(t, runDocumentedRule(t, path, bare, ""), "Missing JSDoc on exported "+identity+". ")
 }
 
 // runTodoRule drives the todo rule with no options, the only form the host
@@ -316,29 +326,6 @@ func anchoredGraph(root string, config graphConfig) graphConfig {
   return config
 }
 
-func assertSilent[T string | graphDiagnostic](t *testing.T, problems []T) {
-  messages := problemMessages(problems)
-  t.Helper()
-  if len(messages) != 0 {
-    t.Fatalf("expected no diagnostics, got:\n%s", strings.Join(messages, "\n"))
-  }
-}
-
-func assertReportedAmong[T string | graphDiagnostic](t *testing.T, problems []T, expected string) {
-  messages := problemMessages(problems)
-  t.Helper()
-  for _, message := range messages {
-    if strings.Contains(message, expected) {
-      return
-    }
-  }
-  t.Fatalf(
-    "expected one diagnostic containing %q, got:\n%s",
-    expected,
-    strings.Join(messages, "\n"),
-  )
-}
-
 func assertReported[T string | graphDiagnostic](t *testing.T, problems []T, expected string) {
   messages := problemMessages(problems)
   t.Helper()
@@ -371,13 +358,7 @@ func parseTypeScriptInventory(
   content string,
 ) *artifactInventory {
   t.Helper()
-  absolute := testSourcePath(path)
-  file := shimparser.ParseSourceFile(
-    shimast.SourceFileParseOptions{FileName: absolute},
-    content,
-    shimcore.ScriptKindTS,
-  )
-  return scanTypeScriptInventory(path, file)
+  return scanTypeScriptInventory(path, parseTestSourceFile(t, path, content))
 }
 
 func assertNoProblems[T string | graphDiagnostic](t *testing.T, problems []T) {
@@ -403,6 +384,83 @@ func assertProblemContains[T string | graphDiagnostic](t *testing.T, problems []
   )
 }
 
+// assertOwed requires one missing acknowledgement per target and nothing else.
+//
+// A claim without a selected host reports nothing, so silence cannot show that
+// a host exists. A case about a host leaves one unit uncited and requires it.
+func assertOwed[T string | graphDiagnostic](t *testing.T, problems []T, targets ...string) {
+  t.Helper()
+  messages := problemMessages(problems)
+  if len(messages) != len(targets) {
+    t.Fatalf("expected missing acknowledgements for %q only, got:\n%s", targets, strings.Join(messages, "\n"))
+  }
+  expected := map[string]int{}
+  for _, target := range targets {
+    expected[target]++
+  }
+  for target, count := range expected {
+    if owed := countProblemsContaining(messages, "Missing acknowledgement for '"+target+"'"); owed != count {
+      t.Fatalf("%q is owed %d times, want %d:\n%s", target, owed, count, strings.Join(messages, "\n"))
+    }
+  }
+}
+
+// owedUnit is one unit that a case expects to lack an acknowledgement: its kind
+// as a diagnostic spells it, such as "Markdown H2", and its target.
+type owedUnit struct {
+  kind   string
+  target string
+}
+
+// assertSatisfied requires that the citations of files answer for exactly the
+// listed units and leave nothing else to report.
+//
+// A claim without a selected host and a reference that selects nothing are as
+// silent as a satisfied claim. The same files without their citation tags must
+// therefore report one missing acknowledgement for each listed unit.
+func assertSatisfied(
+  t *testing.T,
+  run func(t *testing.T, files map[string]string, config string) []string,
+  files map[string]string,
+  config string,
+  units ...owedUnit,
+) {
+  t.Helper()
+  if len(units) == 0 {
+    t.Fatal("a satisfied claim must name the units that its citations answer for")
+  }
+  assertNoProblems(t, run(t, files, config))
+  assertUnacknowledged(t, run(t, withoutCitations(t, files), config), units...)
+}
+
+// assertUnacknowledged is assertOwed for a case that also states the kinds.
+func assertUnacknowledged(t *testing.T, problems []string, units ...owedUnit) {
+  t.Helper()
+  targets := make([]string, 0, len(units))
+  for _, unit := range units {
+    targets = append(targets, unit.target)
+    if countProblemsContaining(problems, "Missing acknowledgement for '"+unit.target+"' ("+unit.kind+" '") == 0 {
+      t.Fatalf("no %s %q is owed, got:\n%s", unit.kind, unit.target, strings.Join(problems, "\n"))
+    }
+  }
+  assertOwed(t, problems, targets...)
+}
+
+// withoutCitations takes the citation tags out of files and leaves the text
+// behind them, so that every declaration and heading stays where it was.
+func withoutCitations(t *testing.T, files map[string]string) map[string]string {
+  t.Helper()
+  tags := strings.NewReplacer("@evidenceExclude ", "", "@evidence ", "", "@link ", "")
+  bare := make(map[string]string, len(files))
+  for path, content := range files {
+    bare[path] = tags.Replace(content)
+  }
+  if maps.Equal(files, bare) {
+    t.Fatal("no file holds a citation to take away")
+  }
+  return bare
+}
+
 func countProblemsContaining[T string | graphDiagnostic](problems []T, expected string) int {
   messages := problemMessages(problems)
   count := 0
@@ -414,16 +472,6 @@ func countProblemsContaining[T string | graphDiagnostic](problems []T, expected 
   return count
 }
 
-// windowsPrivilegeNotHeld is ERROR_PRIVILEGE_NOT_HELD, the answer Windows gives
-// when a process without SeCreateSymbolicLinkPrivilege creates a symbolic link.
-const windowsPrivilegeNotHeld = syscall.Errno(1314)
-
-// linkWindowsPopulationDirectory creates a Windows directory junction, which
-// needs no privilege.
-func linkWindowsPopulationDirectory(target, link string) error {
-  return windowsjunction.Create(link, target)
-}
-
 // linkDirectory creates a directory link fixture: a symbolic link on POSIX and
 // a directory junction on Windows. The product's resolver treats a junction as
 // a link exactly as it treats a symbolic link, and a junction needs no
@@ -431,23 +479,9 @@ func linkWindowsPopulationDirectory(target, link string) error {
 func linkDirectory(t *testing.T, target string, link string) error {
   t.Helper()
   if runtime.GOOS == "windows" {
-    return linkWindowsPopulationDirectory(target, link)
+    return windowsjunction.Create(link, target)
   }
   return os.Symlink(target, link)
-}
-
-// linkFile creates a symbolic link to a file. A junction links directories
-// only and a hard link is a regular entry that never reaches the symbolic-link
-// branch, so on a Windows host that refuses file symbolic links this ends the
-// test as skipped, and only for that exact refusal; any other error is returned
-// for the caller to fail on.
-func linkFile(t *testing.T, target string, link string) error {
-  t.Helper()
-  err := os.Symlink(target, link)
-  if err != nil && runtime.GOOS == "windows" && errors.Is(err, windowsPrivilegeNotHeld) {
-    t.Skipf("SKIPPED: this host cannot create a file symbolic link (%v) and a junction links directories only; no coverage is claimed here and the case runs where file links can be created", err)
-  }
-  return err
 }
 
 func problemMessages[T string | graphDiagnostic](problems []T) []string {

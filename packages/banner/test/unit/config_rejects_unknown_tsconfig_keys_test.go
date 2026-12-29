@@ -57,4 +57,13 @@ func TestConfigRejectsUnknownTsconfigKeys(t *testing.T) {
       t.Fatalf("resolveBannerText should reject %q, got %v", key, err)
     }
   }
+
+  // Multiple unsupported keys must report the lexicographically smallest key
+  // deterministically rather than depending on Go map iteration order.
+  for range 20 {
+    err := bannerValidateBannerConfig(map[string]any{"zebra": 1, "alpha": 2, "text": 3})
+    if err == nil || !strings.Contains(err.Error(), `unsupported key "alpha"`) {
+      t.Fatalf("multi-key rejection must deterministically report alpha, got %v", err)
+    }
+  }
 }

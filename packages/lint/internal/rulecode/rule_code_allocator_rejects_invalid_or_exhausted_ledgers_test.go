@@ -33,7 +33,7 @@ func TestRuleCodeAllocatorRejectsInvalidOrExhaustedLedgers(t *testing.T) {
   errorClasses := []string{"out-of-range diagnostic code", "out-of-range diagnostic code", "share diagnostic code"}
   for index, ledger := range invalidLedgers {
     if _, err := rulecode.Allocate(ledger, nil); err == nil || !strings.Contains(err.Error(), errorClasses[index]) {
-      t.Fatalf("invalid ledger %d: expected %q, got %v; input %#v", index, errorClasses[index], err, ledger)
+      t.Errorf("invalid ledger %d: expected %q, got %v; input %#v", index, errorClasses[index], err, ledger)
     }
   }
 

@@ -46,8 +46,8 @@ type Target struct {
 // resolve is Resolve with the graph's memo in front of it.
 //
 // The edge pass walks the same AST more than once by construction: `collectCalls`
-// and `collectTypeRefs` each descend the whole container tree, and a closure's
-// body is walked again for every container that encloses it. Every one of those
+// and `collectTypeRefs` each descend every use of a source, and a closure's body
+// is walked again for every declaration that encloses it. Every one of those
 // visits asked the checker again, and for an identifier that is not a cheap
 // lookup — typescript-go caches a resolved property access on the node, but a
 // plain identifier goes back through `resolveEntityName` and a full scope walk
@@ -56,9 +56,6 @@ type Target struct {
 // A node's resolution cannot change while the program is fixed, which it is for
 // the length of a build, so the second answer is always the first one.
 func (g *Graph) resolve(checker *shimchecker.Checker, ref *shimast.Node) *Target {
-  if ref == nil {
-    return nil
-  }
   if cached, hit := g.resolved[ref]; hit {
     return cached
   }
@@ -88,9 +85,6 @@ func Resolve(checker *shimchecker.Checker, ref *shimast.Node) *Target {
   // named property and must not be mistaken for the index variable's symbol.
   if ref.Kind == shimast.KindElementAccessExpression {
     argument := ref.AsElementAccessExpression().ArgumentExpression
-    if argument == nil {
-      return nil
-    }
     switch argument.Kind {
     case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindNumericLiteral:
       ref = argument

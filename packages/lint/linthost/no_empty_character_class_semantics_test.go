@@ -7,10 +7,15 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestNoEmptyCharacterClassUsesParsedClassSemantics keeps the core and regexp
-// rule ids on one canonical predicate. It covers legacy, Unicode, Unicode Sets,
-// nested class-set, escaped delimiter, range, negation, and invalid-syntax
-// boundaries through the public engine surface.
+// TestNoEmptyCharacterClassUsesParsedClassSemantics verifies that the core
+// rule and the regexp rule report the same empty character classes.
+//
+// Both rules read one predicate over the parsed pattern. A pattern that does
+// not parse has no class to judge.
+//
+//  1. Lint patterns without a flag, with `u` and with `v`: empty, negated,
+//     nested, escaped and invalid.
+//  2. Compare the reported lines of each rule with the four authored ones.
 //
 // @evidence contracts/testing.md#behavioral-verification Both bare and namespaced rules report only four syntactically valid empty classes.
 // @evidence contracts/testing.md#independent-expectations Authored lines 1,5,7,9 follow ECMAScript legacy/u/v class meaning; negated classes match characters and malformed regexes must not receive this valid-class diagnostic.
@@ -56,7 +61,7 @@ const duplicateFlag = /[]/uu;
   want := []int{1, 5, 7, 9}
   for _, rule := range []string{"no-empty-character-class", "regexp/no-empty-character-class"} {
     if !reflect.DeepEqual(lines[rule], want) {
-      t.Fatalf("%s lines = %v, want %v; all=%v", rule, lines[rule], want, lines)
+      t.Errorf("%s lines = %v, want %v; all=%v", rule, lines[rule], want, lines)
     }
   }
 }

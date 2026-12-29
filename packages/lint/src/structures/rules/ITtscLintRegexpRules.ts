@@ -91,16 +91,27 @@ export interface ITtscLintRegexpRules {
   "regexp/no-empty-lookarounds-assertion"?: TtscLintRuleSetting;
 
   /**
-   * Reject misleading Unicode characters in regex classes. Alias of the bare
-   * misleading-character check.
+   * Reject a visible character of several parts in a class or before a
+   * quantifier. A class matches each part alone, and a quantifier repeats the
+   * last part only.
+   *
+   * A joined emoji, a national flag and a letter with a combining mark have
+   * several parts. Without the `u` or `v` flag, every character beyond U+FFFF
+   * has two. The rule reads the characters as they are written, so it does not
+   * judge an escape such as `\u{1f44d}`.
    *
    * @reference https://ota-meshi.github.io/eslint-plugin-regexp/rules/no-misleading-unicode-character.html
    */
   "regexp/no-misleading-unicode-character"?: TtscLintRuleSetting;
 
   /**
-   * Reject single-character character classes such as `/[x]/` — `/x/` is
-   * equivalent.
+   * Reject character classes of one member such as `/[x]/`, `/[.]/` or
+   * `/[\d]/`, which mean the same without the brackets.
+   *
+   * Accepted are `[=]`, as upstream does by default, `[\b]`, which is a
+   * backspace, and a class whose member would join the token before it:
+   * `/(a)\1[0]/` is not `/(a)\10/`. In a class nested in a `v`-mode class, only
+   * a letter or digit is reported. The rule offers no fix.
    *
    * @reference https://ota-meshi.github.io/eslint-plugin-regexp/rules/no-useless-character-class.html
    */
@@ -132,9 +143,15 @@ export interface ITtscLintRegexpRules {
   "regexp/no-useless-flag"?: TtscLintRuleSetting;
 
   /**
-   * Reject quantifiers that do not change the match — constant-one counts
-   * (`/a{1}/`), `?` on patterns already matching the empty string
-   * (`/(?:a+|b*)?/`), and quantifiers on non-consuming atoms (`/(?:\b)+/`).
+   * Reject quantifiers without which the literal matches the same text:
+   * constant-one counts (`/a{1}/`, `/a{1,1}/`), `?` on patterns already
+   * matching the empty string (`/(?:a+|b*)?/`), and quantifiers on
+   * non-consuming atoms (`/(?:\b)+/`).
+   *
+   * Unlike upstream, a `?` that changes the match is left alone, as in
+   * `/(?:|a)?/`: the group alone tries the empty string first, and with the `?`
+   * it tries `a` first. `/(?:\b)?/` is left alone too, because the `?` makes
+   * the assertion optional.
    *
    * Autofixable for the constant-one count, except where the next character
    * would change the meaning of the deletion: a lazy marker (`/a{1}?/` is
@@ -154,8 +171,8 @@ export interface ITtscLintRegexpRules {
   "regexp/no-useless-two-nums-quantifier"?: TtscLintRuleSetting;
 
   /**
-   * Reject zero-repeat quantifiers (`/a{0}/`, `/a{0,0}/`) — the atom
-   * contributes no repetitions. The surrounding pattern can still match.
+   * Reject zero-repeat quantifiers (`/a{0}/`, `/a{0,0}/`), which match nothing
+   * in place of the atom.
    *
    * Diagnostic-only: the correction is to delete the atom or repair the bound,
    * and which one was meant is not recoverable from the source.

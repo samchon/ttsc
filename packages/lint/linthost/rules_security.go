@@ -1,9 +1,7 @@
 package linthost
 
 import (
-  "slices"
   "strings"
-  "sync/atomic"
   "unicode/utf8"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -11,47 +9,17 @@ import (
 
 const securityRulePrefix = "security/"
 
-// securityFactsKey keeps the securityFacts of a file in its memo.
-type securityFactsKey struct{}
+// securityStaticKey keeps the judgments of isSecurityStaticBinding in the memo of
+// a file. Each binding is judged once, however many calls read it.
+type securityStaticKey struct{}
 
-// securityFacts is what the security rules learned about the bindings of a
-// file. Each binding is judged once, however many calls read it.
-type securityFacts struct {
-  static  map[*shadowBinding]bool
-  modules map[*shadowBinding]*securityModulePath
-  written map[*shadowBinding]bool
-}
-
-// securityModulePath names a member of a module: `promises.readFile` of `fs`.
-// An empty path is the module itself.
-type securityModulePath struct {
-  module string
-  path   []string
-}
-
-// securityWrittenCollectCount counts the searches for the written bindings of a
-// file. A test requires one for each file.
-var securityWrittenCollectCount atomic.Int64
-
-func securityFactsOf(ctx *Context) *securityFacts {
-  if cached, ok := ctx.fileValue(securityFactsKey{}); ok {
-    return cached.(*securityFacts)
+func securityStaticBindings(ctx *Context) map[*lexicalBinding]bool {
+  if cached, ok := ctx.fileValue(securityStaticKey{}); ok {
+    return cached.(map[*lexicalBinding]bool)
   }
-  facts := &securityFacts{
-    static:  map[*shadowBinding]bool{},
-    modules: map[*shadowBinding]*securityModulePath{},
-  }
-  ctx.setFileValue(securityFactsKey{}, facts)
-  return facts
-}
-
-// writes reports whether the file gives binding another value after its
-// declaration.
-func (facts *securityFacts) writes(ctx *Context, binding *shadowBinding) bool {
-  if facts.written == nil {
-    facts.written = securityWrittenBindings(ctx)
-  }
-  return facts.written[binding]
+  static := map[*lexicalBinding]bool{}
+  ctx.setFileValue(securityStaticKey{}, static)
+  return static
 }
 
 type securityDetectBidiCharacters struct{}
@@ -63,9 +31,6 @@ func (securityDetectBidiCharacters) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (securityDetectBidiCharacters) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   for pos, r := range ctx.File.Text() {
     if isBidiControlRune(r) {
       ctx.ReportRange(pos, pos+utf8.RuneLen(r), "Detected potential trojan source bidi control character.")
@@ -83,9 +48,6 @@ func (securityDetectBufferNoassert) Visits() []shimast.Kind {
 }
 func (securityDetectBufferNoassert) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Arguments == nil {
-    return
-  }
   _, method, ok := propertyAccessParts(call.Expression)
   if !ok {
     return
@@ -105,19 +67,16 @@ func (securityDetectChildProcess) Visits() []shimast.Kind {
 }
 func (securityDetectChildProcess) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil {
-    return
-  }
   if module, ok := requireCallModule(call); ok && isChildProcessModule(module) {
     if !isKeptRequire(node) {
       ctx.Report(node, "Found require(\""+module+"\").")
     }
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if len(call.Arguments.Nodes) == 0 {
     return
   }
-  member := securityModulePathOf(ctx, call.Expression)
+  member := modulePathOf(ctx, call.Expression)
   if member != nil && isChildProcessModule(member.module) && len(member.path) == 1 && member.path[0] == "exec" &&
     !isSecurityStaticExpression(ctx, call.Arguments.Nodes[0]) {
     ctx.Report(node, "Found child_process.exec() with non-literal first argument.")
@@ -128,9 +87,6 @@ func (securityDetectChildProcess) Check(ctx *Context, node *shimast.Node) {
 // a member of it, so the calls of that name or member decide.
 func isKeptRequire(node *shimast.Node) bool {
   _, parent := outsideWrappers(node)
-  if parent == nil {
-    return false
-  }
   switch parent.Kind {
   case shimast.KindVariableDeclaration, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
     return true
@@ -214,8 +170,7 @@ func (securityDetectNewBuffer) Check(ctx *Context, node *shimast.Node) {
 // Each edit removes `new` and replaces the callee while leaving the argument
 // list untouched. It consumes only whitespace immediately after `new`, so a
 // comment between `new` and `Buffer` stays in the source. Returns nil when
-// those token ranges cannot be bounded or the callee cannot stand where `new`
-// stood, which downgrades the caller to a plain diagnostic.
+// the callee cannot stand where `new` stood, which downgrades the caller to a plain diagnostic.
 func securityNewBufferReplacements(
   file *shimast.SourceFile,
   node *shimast.Node,
@@ -223,15 +178,8 @@ func securityNewBufferReplacements(
 ) []Suggestion {
   pos, _ := tokenRange(file, node)
   calleePos, calleeEnd := tokenRange(file, expr.Expression)
-  if pos < 0 || expr.Expression == nil || calleePos < pos+len("new") {
-    return nil
-  }
   src := file.Text()
-  newEnd := pos + len("new")
-  if newEnd > len(src) || src[pos:newEnd] != "new" || calleeEnd <= calleePos {
-    return nil
-  }
-  removeEnd := newEnd
+  removeEnd := pos + len("new")
   for removeEnd < calleePos &&
     (src[removeEnd] == ' ' || src[removeEnd] == '\t' || src[removeEnd] == '\r' || src[removeEnd] == '\n') {
     removeEnd++
@@ -267,8 +215,8 @@ func (securityDetectNoCSRFBeforeMethodOverride) Check(ctx *Context, _ *shimast.N
   seenCSRF := false
   forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
-    _, method, ok := propertyAccessParts(call.Expression)
-    if !ok {
+    object, method, ok := propertyAccessParts(call.Expression)
+    if !ok || (method != "csrf" && method != "methodOverride") || !readsExpress(ctx, object) {
       return
     }
     switch method {
@@ -280,6 +228,16 @@ func (securityDetectNoCSRFBeforeMethodOverride) Check(ctx *Context, _ *shimast.N
       }
     }
   })
+}
+
+// readsExpress reports whether node reads the module `express`, or an `express`
+// that the file does not declare.
+func readsExpress(ctx *Context, node *shimast.Node) bool {
+  if readsBareGlobal(ctx, unwrapReferenceExpression(node), "express") {
+    return true
+  }
+  member := modulePathOf(ctx, node)
+  return member != nil && member.module == "express" && len(member.path) == 0
 }
 
 type securityDetectNonLiteralFSFilename struct{}
@@ -295,7 +253,7 @@ func (securityDetectNonLiteralFSFilename) Check(ctx *Context, node *shimast.Node
   if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return
   }
-  member := securityModulePathOf(ctx, call.Expression)
+  member := modulePathOf(ctx, call.Expression)
   if member == nil || !isFSModule(member.module) {
     return
   }
@@ -401,41 +359,20 @@ func (securityDetectPseudoRandomBytes) Check(ctx *Context, node *shimast.Node) {
     return
   }
   message := "Found the deprecated crypto.pseudoRandomBytes name. Use `crypto.randomBytes` instead."
-  edits := securityRandomBytesEdits(ctx.File, node)
-  if len(edits) == 0 {
-    ctx.Report(node, message)
+  // Only the member name is replaced, so `crypto.pseudoRandomBytes` passed around
+  // as a value, not just called, is repaired the same way.
+  namePos, nameEnd := tokenRange(ctx.File, node.Name())
+  edit := TextEdit{Pos: namePos, End: nameEnd, Text: "randomBytes"}
+  // The rewrite is imposed only when the declaration this reference reads is an
+  // import or a require of the `crypto` module of Node that no later write
+  // replaces. An undeclared `crypto` can come from another script or runtime, so
+  // it receives the same edit as an opt-in suggestion instead.
+  if member := modulePathOf(ctx, obj); member != nil && isNodeCryptoModule(member.module) && len(member.path) == 0 &&
+    !bindingFactsOf(ctx).writes(ctx, lexicalScopesOf(ctx, obj).bindingOf(obj)) {
+    ctx.ReportFix(node, message, edit)
     return
   }
-  if member := securityModulePathOf(ctx, obj); member != nil && isNodeCryptoModule(member.module) && len(member.path) == 0 &&
-    !securityFactsOf(ctx).writes(ctx, lexicalScopesOf(ctx, obj).bindingOf(obj)) {
-    ctx.ReportFix(node, message, edits...)
-    return
-  }
-  ctx.ReportSuggestion(node, message, "Replace with `crypto.randomBytes`.", edits...)
-}
-
-// securityRandomBytesEdits renames the member being accessed to `randomBytes`
-// and touches nothing else.
-//
-// The caller imposes the rewrite only when the declaration this reference reads
-// is an import or a require of Node's `crypto` module. A parameter or a local
-// of that name can be an application object, so that shape receives the same
-// edit as an opt-in suggestion instead.
-//
-// Only the member name is replaced, so `crypto.pseudoRandomBytes` passed
-// around as a value — not just called — is repaired the same way. Returns nil
-// when the name token cannot be located, which downgrades the caller to a
-// plain diagnostic.
-func securityRandomBytesEdits(file *shimast.SourceFile, node *shimast.Node) []TextEdit {
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return nil
-  }
-  pos, end := tokenRange(file, access.Name())
-  if pos < 0 {
-    return nil
-  }
-  return []TextEdit{{Pos: pos, End: end, Text: "randomBytes"}}
+  ctx.ReportSuggestion(node, message, "Replace with `crypto.randomBytes`.", edit)
 }
 
 func isNodeCryptoModule(module string) bool {
@@ -446,17 +383,12 @@ type securityDetectUnsafeRegex struct{}
 
 func (securityDetectUnsafeRegex) Name() string { return securityRulePrefix + "detect-unsafe-regex" }
 func (securityDetectUnsafeRegex) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindRegularExpressionLiteral, shimast.KindNewExpression}
+  return []shimast.Kind{shimast.KindRegularExpressionLiteral, shimast.KindNewExpression, shimast.KindCallExpression}
 }
 func (securityDetectUnsafeRegex) Check(ctx *Context, node *shimast.Node) {
   pattern, flags := "", ""
   if node.Kind == shimast.KindRegularExpressionLiteral {
-    text := nodeText(ctx.File, node)
-    end := strings.LastIndex(text, "/")
-    if end <= 0 {
-      return
-    }
-    pattern, flags = text[1:end], text[end+1:]
+    pattern, flags, _ = cutRegexpLiteral(nodeText(ctx.File, node))
   } else {
     args := node.Arguments()
     if len(args) == 0 || readsGlobal(ctx, node.Expression(), "RegExp") == "" {
@@ -469,174 +401,11 @@ func (securityDetectUnsafeRegex) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// securityWrittenBindings returns the bindings the file writes to after their
-// declaration, with those that a second `var` declares again.
-func securityWrittenBindings(ctx *Context) map[*shadowBinding]bool {
-  securityWrittenCollectCount.Add(1)
-  written := map[*shadowBinding]bool{}
-  forEachFileNodeOf(ctx, writeKinds, func(node *shimast.Node) {
-    for _, target := range writeTargetIdentifiers(node) {
-      if binding := lexicalScopesOf(ctx, target).bindingOf(target); binding != nil {
-        written[binding] = true
-      }
-    }
-  })
-  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
-    for _, name := range bindingIdentifierNodes(node.AsVariableDeclaration().Name()) {
-      if binding := lexicalScopesOf(ctx, name).bindingOf(name); binding != nil && binding.name != name {
-        written[binding] = true
-      }
-    }
-  })
-  return written
-}
-
-// securityModulePathOf returns the member of a module that node reads through
-// an import, a require, the variables that hold them and their members, or nil.
-// It follows the declaration of each name, as eslint-plugin-security does.
-func securityModulePathOf(ctx *Context, node *shimast.Node) *securityModulePath {
-  node = unwrapReferenceExpression(node)
-  if node == nil {
-    return nil
-  }
-  if node.Kind == shimast.KindIdentifier {
-    return securityModulePathOfBinding(ctx, lexicalScopesOf(ctx, node).bindingOf(node))
-  }
-  if module, ok := requireExpressionModule(node); ok {
-    return &securityModulePath{module: module}
-  }
-  member, ok := referenceMemberParts(node)
-  if !ok || member.staticKey == nil || member.private {
-    return nil
-  }
-  return securityModulePathOf(ctx, member.object).member(*member.staticKey)
-}
-
-// member returns the path of a member of path. The default export of a CommonJS
-// module is the module.
-func (path *securityModulePath) member(names ...string) *securityModulePath {
-  if path == nil {
-    return nil
-  }
-  next := &securityModulePath{module: path.module, path: slices.Clone(path.path)}
-  for _, name := range names {
-    if name != "default" {
-      next.path = append(next.path, name)
-    }
-  }
-  return next
-}
-
-func securityModulePathOfBinding(ctx *Context, binding *shadowBinding) *securityModulePath {
-  if binding == nil {
-    return nil
-  }
-  facts := securityFactsOf(ctx)
-  if known, ok := facts.modules[binding]; ok {
-    return known
-  }
-  // A declaration that reads itself finds no module.
-  facts.modules[binding] = nil
-  var found *securityModulePath
-  switch declaration := binding.declaration; declaration.Kind {
-  case shimast.KindVariableDeclaration:
-    if names, ok := destructuredNames(binding.name, declaration); ok {
-      found = securityModulePathOf(ctx, declaration.AsVariableDeclaration().Initializer).member(names...)
-    }
-  case shimast.KindImportClause, shimast.KindNamespaceImport:
-    found = importedModulePath(declaration)
-  case shimast.KindImportSpecifier:
-    imported := declaration.AsImportSpecifier().PropertyName
-    if imported == nil {
-      imported = declaration.Name()
-    }
-    found = importedModulePath(declaration).member(shimast.NodeText(imported))
-  case shimast.KindImportEqualsDeclaration:
-    if reference := declaration.AsImportEqualsDeclaration().ModuleReference; reference != nil &&
-      reference.Kind == shimast.KindExternalModuleReference {
-      found = &securityModulePath{module: stringLiteralText(reference.AsExternalModuleReference().Expression)}
-    }
-  }
-  facts.modules[binding] = found
-  return found
-}
-
-// importedModulePath returns the module of the import declaration around node.
-func importedModulePath(node *shimast.Node) *securityModulePath {
-  for node != nil && node.Kind != shimast.KindImportDeclaration {
-    node = node.Parent
-  }
-  if node == nil {
-    return nil
-  }
-  return &securityModulePath{module: stringLiteralText(node.AsImportDeclaration().ModuleSpecifier)}
-}
-
-// destructuredNames returns the property names from the initializer of
-// declaration down to name, and false when a pattern hides one.
-func destructuredNames(name, declaration *shimast.Node) ([]string, bool) {
-  var names []string
-  for node := name.Parent; node != declaration; node = node.Parent {
-    if node == nil || node.Kind == shimast.KindArrayBindingPattern {
-      return nil, false
-    }
-    if node.Kind != shimast.KindBindingElement {
-      continue
-    }
-    element := node.AsBindingElement()
-    if element.DotDotDotToken != nil {
-      continue
-    }
-    key := element.PropertyName
-    if key == nil {
-      key = element.Name()
-    }
-    if key.Kind != shimast.KindIdentifier && key.Kind != shimast.KindStringLiteral {
-      return nil, false
-    }
-    names = append(names, shimast.NodeText(key))
-  }
-  slices.Reverse(names)
-  return names, true
-}
-
-func propertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
-  node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-    return nil, "", false
-  }
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return nil, "", false
-  }
-  prop := identifierText(access.Name())
-  return access.Expression, prop, prop != ""
-}
-
-func requireCallModule(call *shimast.CallExpression) (string, bool) {
-  if call == nil || !readsRequire(call.Expression) || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
-    return "", false
-  }
-  module := stringLiteralText(call.Arguments.Nodes[0])
-  return module, module != ""
-}
-
-func requireExpressionModule(node *shimast.Node) (string, bool) {
-  node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindCallExpression {
-    return "", false
-  }
-  return requireCallModule(node.AsCallExpression())
-}
-
 // isSecurityStaticExpression reports whether the source fixes the value of node:
 // a literal, a text or path built from static parts, a place of the module, or
 // a variable that keeps such a value.
 func isSecurityStaticExpression(ctx *Context, node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindStringLiteral,
     shimast.KindNumericLiteral,
@@ -653,27 +422,16 @@ func isSecurityStaticExpression(ctx *Context, node *shimast.Node) bool {
     }
     return isSecurityStaticBinding(ctx, lexicalScopesOf(ctx, node).bindingOf(node)) || isPathConstant(ctx, node)
   case shimast.KindTemplateExpression:
-    expr := node.AsTemplateExpression()
-    if expr == nil || expr.TemplateSpans == nil {
-      return false
-    }
-    for _, spanNode := range expr.TemplateSpans.Nodes {
-      span := spanNode.AsTemplateSpan()
-      if span == nil || !isSecurityStaticExpression(ctx, span.Expression) {
+    for _, span := range node.AsTemplateExpression().TemplateSpans.Nodes {
+      if !isSecurityStaticExpression(ctx, span.Expression()) {
         return false
       }
     }
     return true
   case shimast.KindBinaryExpression:
     expr := node.AsBinaryExpression()
-    if expr == nil || expr.OperatorToken == nil || isAssignmentOperator(expr.OperatorToken.Kind) {
-      return false
-    }
-    switch expr.OperatorToken.Kind {
-    case shimast.KindCommaToken, shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      return false
-    }
-    return isSecurityStaticExpression(ctx, expr.Left) && isSecurityStaticExpression(ctx, expr.Right)
+    return isCalculatingOperator(expr.OperatorToken.Kind) &&
+      isSecurityStaticExpression(ctx, expr.Left) && isSecurityStaticExpression(ctx, expr.Right)
   case shimast.KindCallExpression:
     return isSecurityStaticCall(ctx, node.AsCallExpression())
   case shimast.KindPropertyAccessExpression:
@@ -690,35 +448,32 @@ func isSecurityStaticExpression(ctx *Context, node *shimast.Node) bool {
 
 // isSecurityStaticBinding reports whether binding is a variable that keeps a
 // static initial value.
-func isSecurityStaticBinding(ctx *Context, binding *shadowBinding) bool {
+func isSecurityStaticBinding(ctx *Context, binding *lexicalBinding) bool {
   if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
     return false
   }
-  facts := securityFactsOf(ctx)
-  static, known := facts.static[binding]
+  judged := securityStaticBindings(ctx)
+  static, known := judged[binding]
   if known {
     return static
   }
   // A variable that reads itself has no static value.
-  facts.static[binding] = false
+  judged[binding] = false
   initializer := binding.declaration.AsVariableDeclaration().Initializer
-  static = initializer != nil && isSecurityStaticExpression(ctx, initializer) && !facts.writes(ctx, binding)
-  facts.static[binding] = static
+  static = initializer != nil && isSecurityStaticExpression(ctx, initializer) && !bindingFactsOf(ctx).writes(ctx, binding)
+  judged[binding] = static
   return static
 }
 
 // isSecurityStaticCall reports whether the call builds a path from static
 // parts, or asks for the working directory or the place of a module.
 func isSecurityStaticCall(ctx *Context, call *shimast.CallExpression) bool {
-  if call == nil || call.Arguments == nil {
-    return false
-  }
   callee := unwrapReferenceExpression(call.Expression)
-  if isMatchingPropertyAccess(callee, "process", "cwd") && namesGlobal(ctx, callee.Expression()) {
+  if isMatchingPropertyAccess(callee, "process", "cwd") && namesGlobal(ctx, stripParens(callee.Expression())) {
     return true
   }
-  if !(isMatchingPropertyAccess(callee, "require", "resolve") && namesGlobal(ctx, callee.Expression())) {
-    member := securityModulePathOf(ctx, callee)
+  if !(isMatchingPropertyAccess(callee, "require", "resolve") && namesGlobal(ctx, stripParens(callee.Expression()))) {
+    member := modulePathOf(ctx, callee)
     if member == nil {
       return false
     }
@@ -742,13 +497,13 @@ func isSecurityStaticCall(ctx *Context, call *shimast.CallExpression) bool {
 // isPathConstant reports whether node reads the separator or the delimiter of
 // the `path` module.
 func isPathConstant(ctx *Context, node *shimast.Node) bool {
-  name := pathMemberName(securityModulePathOf(ctx, node))
+  name := pathMemberName(modulePathOf(ctx, node))
   return name == "sep" || name == "delimiter"
 }
 
 // pathMemberName returns the member of the `path` module that member names,
 // also through `posix`, or "".
-func pathMemberName(member *securityModulePath) string {
+func pathMemberName(member *modulePath) string {
   if member == nil {
     return ""
   }

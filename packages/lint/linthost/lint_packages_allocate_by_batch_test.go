@@ -36,7 +36,7 @@ func TestLintPackagesAllocateByBatch(t *testing.T) {
         entry.astFindings = []*Finding{ast}
         entry.hasTypeRules, entry.typeFindingsValid = true, true
         entry.typeFindings = []*Finding{types}
-        entry.hasObservedRules, entry.observedTypesValid = true, true
+        entry.hasObservedRules = true
         entry.observedIndex = cycle.importTargets()
         entry.observedFindings = []*Finding{observed}
         want = append(want, ast, types, observed)
@@ -49,15 +49,17 @@ func TestLintPackagesAllocateByBatch(t *testing.T) {
       var got [][]*Finding
       allocations := testing.AllocsPerRun(10, func() { got = lintPackages(batch, 1) })
       if len(got) != 1 || !slices.Equal(got[0], want[:min(len(want), 3*count)]) || lint.linted.Load() != 0 {
-        t.Fatalf("%s: expected cached results for %d files", kind, count)
+        t.Errorf("%s: expected cached results for %d files", kind, count)
       }
-      clear(got[0])
+      for _, findings := range got {
+        clear(findings)
+      }
       return allocations
     }
     one, many := measure(1), measure(128)
     // The work array and result slice may leave the stack at larger sizes.
     if many > one+2 {
-      t.Fatalf("warm scheduler allocations grew with file count (%s): %.0f for one, %.0f for 128", kind, one, many)
+      t.Errorf("warm scheduler allocations grew with file count (%s): %.0f for one, %.0f for 128", kind, one, many)
     }
     if kind != "reporting" {
       continue
@@ -69,11 +71,11 @@ func TestLintPackagesAllocateByBatch(t *testing.T) {
       got[0][3].File != files[128] || got[0][3].Message != "fresh" ||
       !slices.Equal(got[0][4:], want[:3]) || got[1] != nil || !slices.Equal(got[2], want[6:9]) ||
       first.linted.Load() != 1 || last.linted.Load() != 0 {
-      t.Fatal("mixed batch lost package boundaries, file order or cached findings")
+      t.Error("mixed batch lost package boundaries, file order or cached findings")
     }
     first.only = uncacheableScope
-    if got := lintPackages([]*packageLint{first}, 1); len(got[0]) != 0 {
-      t.Fatal("a restricted walk returned cached findings from other scopes")
+    if got := lintPackages([]*packageLint{first}, 1); len(got) != 1 || len(got[0]) != 0 {
+      t.Error("a restricted walk returned cached findings from other scopes")
     }
   }
 }

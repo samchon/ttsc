@@ -1,0 +1,984 @@
+[
+  {
+    "rule": "format/whitespace",
+    "name": "operators-and-headers",
+    "source": "let n:number=0;\nfor(let i=0;i<10;i++) n+=i;\nif(n>0) run (n);\nwhile(n>0) n-=1;\nconst f=(v:number)=>v+2;\nconst result=n?1:2;\nconst item=new C (1,2);\nfor (const v of values) run(v);\nfor (const k in data) run(k);\nconst o={ x:1 };\nconst { a=1 } = o;\nfunction add(x:number):number {\n  return x+1;\n}\nconst identity=function (x:number):number {\n  return x;\n};\n",
+    "expected": "let n: number = 0;\nfor (let i = 0; i < 10; i++) n += i;\nif (n > 0) run(n);\nwhile (n > 0) n -= 1;\nconst f = (v: number) => v + 2;\nconst result = n ? 1 : 2;\nconst item = new C(1, 2);\nfor (const v of values) run(v);\nfor (const k in data) run(k);\nconst o = { x: 1 };\nconst { a = 1 } = o;\nfunction add(x: number): number {\n  return x + 1;\n}\nconst identity = function (x: number): number {\n  return x;\n};\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "member-types",
+    "source": "type T={ value:number };\nclass C {\n  x:number=0;\n  get value():number {\n    return this.x;\n  }\n  f(x:number):void {}\n}\ninterface I {\n  x:number;\n  f(x:number):void;\n  (x:number):number;\n  new (x:number):I;\n}\nenum E {\n  A=1,\n}\n",
+    "expected": "type T = { value: number };\nclass C {\n  x: number = 0;\n  get value(): number {\n    return this.x;\n  }\n  f(x: number): void {}\n}\ninterface I {\n  x: number;\n  f(x: number): void;\n  (x: number): number;\n  new (x: number): I;\n}\nenum E {\n  A = 1,\n}\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "crlf",
+    "format": {
+      "endOfLine": "crlf"
+    },
+    "source": "const value = 1;\n",
+    "expected": "const value = 1;\r\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "default",
+    "source": "const value = 1; ",
+    "expected": "const value = 1;\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "bodies-behind-keywords",
+    "source": "do  run();\nwhile(ready);\nwith(scope)  run();\nif (ready) run();\nelse  stop();\n",
+    "expected": "do run();\nwhile (ready);\nwith (scope) run();\nif (ready) run();\nelse stop();\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-statements",
+    "source": "switch(x){\n  case  1 :\n    run();\n    break ;\n  default :\n    stop();\n}\ntry{\n  run();\n} catch(e){\n  throw  e;\n} finally{\n  stop();\n}\nfor(;;) ;\n",
+    "expected": "switch (x) {\n  case 1:\n    run();\n    break;\n  default:\n    stop();\n}\ntry {\n  run();\n} catch (e) {\n  throw e;\n} finally {\n  stop();\n}\nfor (;;);\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-expressions",
+    "source": "const a = typeof(b + c);\nconst d = void  0;\nconst e = f  as  G;\nconst h = new(i())();\nfunction *j() {\n  yield  a;\n  yield *d;\n}\nconst k = async(l) => l;\nconst m = function(n){};\nconst o = function*(){};\nconst p = { async  *q(){}, get  r(){}, * s(){} };\n",
+    "expected": "const a = typeof (b + c);\nconst d = void 0;\nconst e = f as G;\nconst h = new (i())();\nfunction* j() {\n  yield a;\n  yield* d;\n}\nconst k = async (l) => l;\nconst m = function (n) {};\nconst o = function* () {};\nconst p = { async *q() {}, get r() {}, *s() {} };\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-declarations",
+    "source": "export  abstract  class A  extends  B{\n  private  readonly  c = 1;\n  static{\n    run();\n  }\n  constructor (){\n    super();\n  }\n  static async  *d(){}\n}\ninterface E{}\nconst  enum F{}\nnamespace G.H{}\nfunction f (a){}\n",
+    "expected": "export abstract class A extends B {\n  private readonly c = 1;\n  static {\n    run();\n  }\n  constructor() {\n    super();\n  }\n  static async *d() {}\n}\ninterface E {}\nconst enum F {}\nnamespace G.H {}\nfunction f(a) {}\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "type-parameters-behind-keywords",
+    "source": "const a = class  <T>{};\nconst b = function<T>(c: T){};\ntype D = new<T>(e: T) => F;\n",
+    "expected": "const a = class<T> {};\nconst b = function <T>(c: T) {};\ntype D = new <T>(e: T) => F;\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-modules",
+    "source": "import{ a }from\"a\";\nimport  type  { B  as  C } from  \"b\";\nimport *as d from \"d\";\nexport{ a };\nexport*from \"e\";\nexport *as f from \"f\";\nexport default{};\n",
+    "expected": "import { a } from \"a\";\nimport type { B as C } from \"b\";\nimport * as d from \"d\";\nexport { a };\nexport * from \"e\";\nexport * as f from \"f\";\nexport default {};\n"
+  },
+  {
+    "rule": "format/whitespace",
+    "name": "keywords-of-types",
+    "source": "type A = keyof(B | C);\ntype D<E> = E  extends  infer  F?F:never;\ntype K = new(l: 1) => M;\nfunction n(o: P): o  is  Q {}\n",
+    "expected": "type A = keyof (B | C);\ntype D<E> = E extends infer F ? F : never;\ntype K = new (l: 1) => M;\nfunction n(o: P): o is Q {}\n"
+  },
+  {
+    "rule": "format/arrow-parens",
+    "name": "default",
+    "source": "const identity = value => value;\n",
+    "expected": "const identity = (value) => value;\n"
+  },
+  {
+    "rule": "format/arrow-parens",
+    "name": "avoid",
+    "format": {
+      "arrowParens": "avoid"
+    },
+    "source": "const identity = (value) => value;\n",
+    "expected": "const identity = value => value;\n"
+  },
+  {
+    "rule": "format/bracket-spacing",
+    "name": "mapped-type",
+    "source": "type Picked = {[Key in keyof Source]: Source[Key]};\n",
+    "expected": "type Picked = { [Key in keyof Source]: Source[Key] };\n"
+  },
+  {
+    "rule": "format/bracket-spacing",
+    "name": "import-attributes",
+    "source": "import data from \"data\" with {type: \"json\"};\n",
+    "expected": "import data from \"data\" with { type: \"json\" };\n"
+  },
+  {
+    "rule": "format/bracket-spacing",
+    "name": "bindings-and-clauses",
+    "source": "import {read, write} from \"module\";\nexport {read, write};\nconst {value} = source;\ntype Shape = {value: string};\n",
+    "expected": "import { read, write } from \"module\";\nexport { read, write };\nconst { value } = source;\ntype Shape = { value: string };\n"
+  },
+  {
+    "rule": "format/bracket-spacing",
+    "name": "disabled",
+    "format": {
+      "bracketSpacing": false
+    },
+    "source": "const value = { item: 1 };\n",
+    "expected": "const value = {item: 1};\n"
+  },
+  {
+    "rule": "format/clause-join",
+    "name": "control-flow",
+    "source": "if (ready)\n  run();\nwhile (ready)\n  tick();\nfor (let i = 0; i < count; i++)\n  visit(i);\nfor (const item of items)\n  visit(item);\nfor (const key in record)\n  visit(key);\n",
+    "expected": "if (ready) run();\nwhile (ready) tick();\nfor (let i = 0; i < count; i++) visit(i);\nfor (const item of items) visit(item);\nfor (const key in record) visit(key);\n"
+  },
+  {
+    "rule": "format/clause-join",
+    "name": "keyword-and-label-anchored",
+    "source": "if (ready)\n  run();\nelse\n  stop();\ndo\n  tick();\nwhile (ready);\nwith (scope)\n  visit();\nouter:\nfor (const item of items) {\n  break outer;\n}\n",
+    "expected": "if (ready) run();\nelse stop();\ndo tick();\nwhile (ready);\nwith (scope) visit();\nouter: for (const item of items) {\n  break outer;\n}\n"
+  },
+  {
+    "rule": "format/clause-join",
+    "name": "blocks-of-a-switch",
+    "source": "switch (a) {\n  case 1:\n  {\n    b();\n  }\n  default:\n  {\n    c();\n  }\n}\n",
+    "expected": "switch (a) {\n  case 1: {\n    b();\n  }\n  default: {\n    c();\n  }\n}\n"
+  },
+  {
+    "rule": "format/brace-continuation",
+    "name": "pulled-up-and-pushed-down",
+    "source": "if (a) {\n  x();\n}\nelse {\n  y();\n}\ntry {\n  x();\n}\ncatch (error) {\n  y();\n}\nfinally {\n  z();\n}\ndo {\n  tick();\n}\nwhile (ready);\nif (b) run(); else stop();\n",
+    "expected": "if (a) {\n  x();\n} else {\n  y();\n}\ntry {\n  x();\n} catch (error) {\n  y();\n} finally {\n  z();\n}\ndo {\n  tick();\n} while (ready);\nif (b) run();\nelse stop();\n"
+  },
+  {
+    "rule": "format/declaration-header",
+    "name": "interface",
+    "source": "interface Result\nextends Base {}\n",
+    "expected": "interface Result extends Base {}\n"
+  },
+  {
+    "rule": "format/declaration-header",
+    "name": "class",
+    "source": "class Result\nextends Base {}\n",
+    "expected": "class Result extends Base {}\n"
+  },
+  {
+    "rule": "format/declaration-header",
+    "name": "multi-type-width",
+    "format": {
+      "printWidth": 50
+    },
+    "source": "interface Result extends First, Second, Third, Fourth, Fifth, Sixth {\n  value: number;\n}\n",
+    "expected": "interface Result\n  extends\n    First,\n    Second,\n    Third,\n    Fourth,\n    Fifth,\n    Sixth {\n  value: number;\n}\n"
+  },
+  {
+    "rule": "format/indent",
+    "name": "tab-width",
+    "format": {
+      "tabWidth": 4
+    },
+    "source": "function value() {\n        return 1;\n}\n",
+    "expected": "function value() {\n    return 1;\n}\n"
+  },
+  {
+    "rule": "format/indent",
+    "name": "tabs",
+    "format": {
+      "useTabs": true
+    },
+    "source": "function value() {\n    return 1;\n}\n",
+    "expected": "function value() {\n\treturn 1;\n}\n"
+  },
+  {
+    "rule": "format/jsdoc",
+    "name": "extension-canonical",
+    "format": {
+      "jsDoc": true
+    },
+    "source": "/**\n * @returns A value.\n */\nfunction value(): number {\n  return 1;\n}\n"
+  },
+  {
+    "rule": "format/orphan-semi",
+    "name": "asi-guard",
+    "format": {
+      "semi": false
+    },
+    "source": "// guard\n;\n(bar as Baz).qux()\n",
+    "expected": "// guard\n;(bar as Baz).qux()\n"
+  },
+  {
+    "rule": "format/parameter-properties",
+    "name": "multiple-properties",
+    "format": {
+      "trailingComma": "none"
+    },
+    "source": "class Value {\n  constructor(private first: First, public second: Second) {}\n}\n",
+    "expected": "class Value {\n  constructor(\n    private first: First,\n    public second: Second\n  ) {}\n}\n"
+  },
+  {
+    "rule": "format/parameter-properties",
+    "name": "override-only",
+    "format": {
+      "trailingComma": "none"
+    },
+    "source": "class Ctrl extends Base {\n  constructor(override rate: number, kind: string) {\n    super();\n  }\n}\n",
+    "expected": "class Ctrl extends Base {\n  constructor(\n    override rate: number,\n    kind: string\n  ) {\n    super();\n  }\n}\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "signatures",
+    "format": {
+      "printWidth": 40,
+      "trailingComma": "none"
+    },
+    "source": "function f(first: number, second: number): void {}\nconst g = function () {};\nconst h = () => {};\nclass C {\n  constructor() {}\n  f() {}\n}\ninterface I {\n  f(): void;\n  (): number;\n  new (): I;\n}\ntype Fn = () => void;\ntype Factory = new () => C;\n",
+    "expected": "function f(\n  first: number,\n  second: number\n): void {}\nconst g = function () {};\nconst h = () => {};\nclass C {\n  constructor() {}\n  f() {}\n}\ninterface I {\n  f(): void;\n  (): number;\n  new (): I;\n}\ntype Fn = () => void;\ntype Factory = new () => C;\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "control-flow",
+    "format": {
+      "printWidth": 36,
+      "trailingComma": "none"
+    },
+    "source": "if (firstCondition && secondCondition) run();\nwhile (ready) run();\nfor (;;) run();\nfor (const item of list) run();\nfor (const key in obj) run();\n",
+    "expected": "if (\n  firstCondition &&\n  secondCondition\n)\n  run();\nwhile (ready) run();\nfor (;;) run();\nfor (const item of list) run();\nfor (const key in obj) run();\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "bodies-behind-keywords",
+    "format": {
+      "printWidth": 30
+    },
+    "source": "do run(alphaValue, bravoValue);\nwhile (ready);\nwith (scope) run(alphaValue, bravoValue);\n",
+    "expected": "do\n  run(alphaValue, bravoValue);\nwhile (ready);\nwith (scope)\n  run(alphaValue, bravoValue);\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "object",
+    "format": {
+      "printWidth": 20
+    },
+    "source": "const value = { first: 1, second: 2, third: 3 };\n",
+    "expected": "const value = {\n  first: 1,\n  second: 2,\n  third: 3,\n};\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "array",
+    "format": {
+      "printWidth": 20
+    },
+    "source": "const values = [first, second, third];\n",
+    "expected": "const values = [\n  first,\n  second,\n  third,\n];\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "call",
+    "format": {
+      "printWidth": 24
+    },
+    "source": "process(aaaaaa, bbbbbb, cccccc);\n",
+    "expected": "process(\n  aaaaaa,\n  bbbbbb,\n  cccccc,\n);\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "new",
+    "format": {
+      "printWidth": 20
+    },
+    "source": "new Factory(aaaaaa, bbbbbb, cccccc);\n",
+    "expected": "new Factory(\n  aaaaaa,\n  bbbbbb,\n  cccccc,\n);\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "named-import",
+    "format": {
+      "printWidth": 30
+    },
+    "source": "import { alpha, bravo, charlie } from \"module\";\n",
+    "expected": "import {\n  alpha,\n  bravo,\n  charlie,\n} from \"module\";\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "named-export",
+    "format": {
+      "printWidth": 20
+    },
+    "source": "export { alpha, bravo, charlie };\n",
+    "expected": "export {\n  alpha,\n  bravo,\n  charlie,\n};\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "conditional",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const result = aaaaaaaaaa ? bbbbbbbbbb ? cccccccccc : dddddddddd : eeeeeeeeee;\n",
+    "expected": "const result = aaaaaaaaaa\n  ? bbbbbbbbbb\n    ? cccccccccc\n    : dddddddddd\n  : eeeeeeeeee;\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-for",
+    "source": "run(() => {\n  for (let i = 0; i < n; i++) { f(i); }\n});\n",
+    "expected": "run(() => {\n  for (let i = 0; i < n; i++) {\n    f(i);\n  }\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-for-of",
+    "source": "run(() => {\n  for (const value of values) { f(value); }\n});\n",
+    "expected": "run(() => {\n  for (const value of values) {\n    f(value);\n  }\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-for-in",
+    "source": "run(() => {\n  for (const key in record) { f(key); }\n});\n",
+    "expected": "run(() => {\n  for (const key in record) {\n    f(key);\n  }\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-while",
+    "source": "run(() => {\n  while (ready) { tick(); }\n});\n",
+    "expected": "run(() => {\n  while (ready) {\n    tick();\n  }\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-if",
+    "source": "run(() => {\n  if (ready) { start(); } else { stop(); }\n});\n",
+    "expected": "run(() => {\n  if (ready) {\n    start();\n  } else {\n    stop();\n  }\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-try",
+    "source": "run(() => {\n  try { work(); } catch (error) { recover(error); } finally { cleanup(); }\n});\n",
+    "expected": "run(() => {\n  try {\n    work();\n  } catch (error) {\n    recover(error);\n  } finally {\n    cleanup();\n  }\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-switch",
+    "source": "run(() => {\n  switch (value) { case 1: handle(); break; default: fallback(); }\n});\n",
+    "expected": "run(() => {\n  switch (value) {\n    case 1:\n      handle();\n      break;\n    default:\n      fallback();\n  }\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-variable",
+    "source": "run(() => {\n  const task = () => { work(); };\n});\n",
+    "expected": "run(() => {\n  const task = () => {\n    work();\n  };\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "statement-throw",
+    "source": "run(() => {\n  throw makeError(() => { explain(); });\n});\n",
+    "expected": "run(() => {\n  throw makeError(() => {\n    explain();\n  });\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "expression-block-object-member",
+    "source": "export const value = { method() { return 1; } };\n",
+    "expected": "export const value = {\n  method() {\n    return 1;\n  },\n};\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "expression-block-callback",
+    "source": "run(() => { first(); second(); });\n",
+    "expected": "run(() => {\n  first();\n  second();\n});\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "expression-block-array-element",
+    "source": "export const callbacks = [() => { run(); }];\n",
+    "expected": "export const callbacks = [\n  () => {\n    run();\n  },\n];\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "expression-block-conditional-arm",
+    "source": "export const callback = ready ? () => { start(); } : () => { stop(); };\n",
+    "expected": "export const callback = ready\n  ? () => {\n      start();\n    }\n  : () => {\n      stop();\n    };\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "expression-block-parenthesized-object-body",
+    "source": "run(() => ({ method() { return 1; } }));\n",
+    "expected": "run(() => ({\n  method() {\n    return 1;\n  },\n}));\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "expression-block-call-bodied-arrow",
+    "source": "run(() => nested(() => { work(); }));\n",
+    "expected": "run(() =>\n  nested(() => {\n    work();\n  }),\n);\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "expression-block-comment-only",
+    "source": "run(() => { /* keep */ });\n",
+    "expected": "run(() => {\n  /* keep */\n});\n"
+  },
+  {
+    "rule": "format/quote-props",
+    "name": "consistent-object",
+    "format": {
+      "quoteProps": "consistent"
+    },
+    "source": "const value = { first: 1, \"second-value\": 2 };\n",
+    "expected": "const value = { \"first\": 1, \"second-value\": 2 };\n"
+  },
+  {
+    "rule": "format/quote-props",
+    "name": "class-method",
+    "source": "class Value {\n  \"method\"(): void {}\n}\n",
+    "expected": "class Value {\n  method(): void {}\n}\n"
+  },
+  {
+    "rule": "format/quote-props",
+    "name": "class-expression-and-types",
+    "source": "const Value = class {\n  \"method\"(): void {}\n};\ninterface Shape {\n  \"value\": string;\n}\ntype Alias = {\n  \"name\": string;\n};\n",
+    "expected": "const Value = class {\n  method(): void {}\n};\ninterface Shape {\n  value: string;\n}\ntype Alias = {\n  name: string;\n};\n"
+  },
+  {
+    "rule": "format/quote-props",
+    "name": "preserve-canonical",
+    "format": {
+      "quoteProps": "preserve"
+    },
+    "source": "const value = { \"item\": 1 };\n"
+  },
+  {
+    "rule": "format/quotes",
+    "name": "single-quote",
+    "format": {
+      "singleQuote": true
+    },
+    "source": "const value = \"text\";\n",
+    "expected": "const value = 'text';\n"
+  },
+  {
+    "rule": "format/quotes",
+    "name": "double-quote",
+    "source": "const value = 'text';\n",
+    "expected": "const value = \"text\";\n"
+  },
+  {
+    "rule": "format/semi",
+    "name": "all-asi-terminators",
+    "source": "import value from \"value\"\nimport required = require(\"required\")\nexport * from \"all\"\nexport = value\nlet count = 1\ntype Count = number\nclass Value {\n  field = 1;\n  get value(): number {\n    return this.field;\n  }\n  set value(next: number) {\n    this.field = next;\n  }\n}\ninterface Shape {\n  value: string;\n  method(): void;\n  [key: string]: string;\n  (): void;\n  new (): Shape;\n}\nJSON.stringify(count)\nfunction loop() {\n  do {} while (false)\n  for (;;) {\n    break\n  }\n  for (;;) {\n    continue\n  }\n  return 1\n  throw 1\n}\ndebugger\n",
+    "expected": "import value from \"value\";\nimport required = require(\"required\");\nexport * from \"all\";\nexport = value;\nlet count = 1;\ntype Count = number;\nclass Value {\n  field = 1;\n  get value(): number {\n    return this.field;\n  }\n  set value(next: number) {\n    this.field = next;\n  }\n}\ninterface Shape {\n  value: string;\n  method(): void;\n  [key: string]: string;\n  (): void;\n  new (): Shape;\n}\nJSON.stringify(count);\nfunction loop() {\n  do {} while (false);\n  for (;;) {\n    break;\n  }\n  for (;;) {\n    continue;\n  }\n  return 1;\n  throw 1;\n}\ndebugger;\n"
+  },
+  {
+    "rule": "format/semi",
+    "name": "declarations-without-a-body",
+    "source": "export as namespace Library\ndeclare module \"shorthand\"\ndeclare function call(): void\ndeclare class Ambient {\n  constructor(value: string)\n  method(): void\n}\n",
+    "expected": "export as namespace Library;\ndeclare module \"shorthand\";\ndeclare function call(): void;\ndeclare class Ambient {\n  constructor(value: string);\n  method(): void;\n}\n"
+  },
+  {
+    "rule": "format/semi",
+    "name": "broken-member-terminators",
+    "source": "interface Shape {\n  value: string\n  method(): void\n  [key: string]: string\n  (): void\n  new (): Shape\n  get first(): string\n  set first(next: string)\n}\ntype Broken = {\n  name: string\n};\ntype Inline = { name: string };\ndeclare class Ambient {\n  get first(): string\n}\nclass Value {\n  [key: string]: string\n  get first(): string {\n    return \"first\";\n  }\n}\nconst holder = {\n  get first(): string {\n    return \"first\";\n  },\n};\n",
+    "expected": "interface Shape {\n  value: string;\n  method(): void;\n  [key: string]: string;\n  (): void;\n  new (): Shape;\n  get first(): string;\n  set first(next: string);\n}\ntype Broken = {\n  name: string;\n};\ntype Inline = { name: string };\ndeclare class Ambient {\n  get first(): string;\n}\nclass Value {\n  [key: string]: string;\n  get first(): string {\n    return \"first\";\n  }\n}\nconst holder = {\n  get first(): string {\n    return \"first\";\n  },\n};\n"
+  },
+  {
+    "rule": "format/semi",
+    "name": "broken-mapped-type",
+    "source": "type Mapped = {\n  [Key in string]: string\n};\n",
+    "expected": "type Mapped = {\n  [Key in string]: string;\n};\n"
+  },
+  {
+    "rule": "format/semi",
+    "name": "comma-member-separator",
+    "source": "type Shape = {\n  value: number,\n  name: string\n};\n",
+    "expected": "type Shape = {\n  value: number;\n  name: string;\n};\n"
+  },
+  {
+    "rule": "format/semi",
+    "name": "disabled",
+    "format": {
+      "semi": false
+    },
+    "source": "const value = 1;\n",
+    "expected": "const value = 1\n"
+  },
+  {
+    "rule": "format/semi",
+    "name": "disabled-members",
+    "format": {
+      "semi": false
+    },
+    "source": "interface Shape {\n  value: number;\n  name: string;\n}\ntype Flat = { first: number; second: string };\n",
+    "expected": "interface Shape {\n  value: number\n  name: string\n}\ntype Flat = { first: number; second: string }\n"
+  },
+  {
+    "rule": "format/sort-exports",
+    "name": "extension-canonical",
+    "format": {
+      "sortExports": true
+    },
+    "source": "export type Public = Local;\ntype Local = string;\nexport { alpha, beta } from \"module\";\nexport * from \"./local\";\n"
+  },
+  {
+    "rule": "format/sort-imports",
+    "name": "extension-canonical",
+    "format": {
+      "sortImports": true
+    },
+    "source": "import { alpha, beta } from \"module\";\n"
+  },
+  {
+    "rule": "format/statement-split",
+    "name": "same-line-statements",
+    "source": "const first = 1; const second = 2;\n",
+    "expected": "const first = 1;\nconst second = 2;\n"
+  },
+  {
+    "rule": "format/statement-split",
+    "name": "declarators-with-values",
+    "source": "const a = 1, b = 2;\nlet c, d = 3, e;\nlet f, g;\nfor (let i = 0, j = 1; i < j; i++) run(i);\n",
+    "expected": "const a = 1,\n  b = 2;\nlet c,\n  d = 3,\n  e;\nlet f, g;\nfor (let i = 0, j = 1; i < j; i++) run(i);\n"
+  },
+  {
+    "rule": "format/statement-split",
+    "name": "declarators-with-comments",
+    "source": "const a = 1, /* b */ b = 2;\nconst c = 1, // c\nd = 2;\nconst e = 1 /* e */, f = 2;\n",
+    "expected": "const a = 1,\n  /* b */ b = 2;\nconst c = 1, // c\n  d = 2;\nconst e = 1 /* e */,\n  f = 2;\n"
+  },
+  {
+    "name": "declarators-with-bodies",
+    "source": "const a = () => { run(); }, b = () => { stop(); };\nfunction f() {\n  const c = class { d() { run(); } }, e = 1;\n}\n",
+    "expected": "const a = () => {\n    run();\n  },\n  b = () => {\n    stop();\n  };\nfunction f() {\n  const c = class {\n      d() {\n        run();\n      }\n    },\n    e = 1;\n}\n"
+  },
+  {
+    "rule": "format/ternary-nullish-parens",
+    "name": "all-positions",
+    "source": "const value = first ?? second ? third ?? fourth : fifth ?? sixth;\n",
+    "expected": "const value = (first ?? second) ? (third ?? fourth) : (fifth ?? sixth);\n"
+  },
+  {
+    "rule": "format/trailing-comma",
+    "name": "es5-type-level",
+    "format": {
+      "printWidth": 40,
+      "trailingComma": "es5"
+    },
+    "source": "enum Values {\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n}\ntype Pair = [\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n];\nfunction pair<\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n>() {}\n",
+    "expected": "enum Values {\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n}\ntype Pair = [\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n];\nfunction pair<\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n>() {}\n"
+  },
+  {
+    "rule": "format/trailing-comma",
+    "name": "none-removes",
+    "format": {
+      "printWidth": 40,
+      "trailingComma": "none"
+    },
+    "source": "const values = [\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n];\ncallWithLongName(\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n);\n",
+    "expected": "const values = [\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n];\ncallWithLongName(\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n);\n"
+  },
+  {
+    "rule": "format/trailing-comma",
+    "name": "all-governed-list-kinds",
+    "format": {
+      "printWidth": 80,
+      "trailingComma": "all"
+    },
+    "source": "const object = {\n  firstProperty: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondProperty: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n};\nconst {\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n} = source;\nconst [\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n] = source;\nnew ConstructorWithLongName(\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n);\nimport {\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n} from \"module\";\nimport data from \"data\" with {\n  first: \"1\",\n  second: \"2\"\n};\nexport {\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n};\nconst expression = function (\n  firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n) {};\nconst arrow = (\n  firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n) => {};\nclass Value {\n  method(\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  ) {}\n  constructor(\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  ) {}\n  get value() {\n    return this.stored;\n  }\n  set value(nextParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) {}\n}\ninterface Shape {\n  method(\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  ): void;\n  (\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  ): void;\n  new (\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  ): Shape;\n}\ntype Callable = (\n  firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n) => void;\ntype Constructable = new (\n  firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n) => Shape;\n",
+    "expected": "const object = {\n  firstProperty: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondProperty: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n};\nconst {\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n} = source;\nconst [\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n] = source;\nnew ConstructorWithLongName(\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n);\nimport {\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n} from \"module\";\nimport data from \"data\" with {\n  first: \"1\",\n  second: \"2\",\n};\nexport {\n  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n};\nconst expression = function (\n  firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n) {};\nconst arrow = (\n  firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n) => {};\nclass Value {\n  method(\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n  ) {}\n  constructor(\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n  ) {}\n  get value() {\n    return this.stored;\n  }\n  set value(nextParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) {}\n}\ninterface Shape {\n  method(\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n  ): void;\n  (\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n  ): void;\n  new (\n    firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n    secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n  ): Shape;\n}\ntype Callable = (\n  firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n) => void;\ntype Constructable = new (\n  firstParameter: Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n  secondParameter: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n) => Shape;\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "patterns",
+    "format": {
+      "printWidth": 36,
+      "trailingComma": "none"
+    },
+    "source": "const { alpha, bravo, charlie, delta } = source;\nconst [echo, foxtrot, golfing, hotel] = source;\n",
+    "expected": "const {\n  alpha,\n  bravo,\n  charlie,\n  delta\n} = source;\nconst [\n  echo,\n  foxtrot,\n  golfing,\n  hotel\n] = source;\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "import-attributes",
+    "format": {
+      "printWidth": 36,
+      "trailingComma": "none"
+    },
+    "source": "import data from \"data\" with { first: \"1\", second: \"2\" };\n",
+    "expected": "import data from \"data\" with {\n  first: \"1\",\n  second: \"2\"\n};\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "operators-in-statements",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "class Shape {\n  size = firstAmount + secondAmount + third;\n  check() {\n    return firstCondition && secondCondition;\n  }\n  fail() {\n    throw firstCondition && secondCondition;\n  }\n}\nif (firstCondition && !secondCondition) {\n  run();\n}\ndo {\n  run();\n} while (firstCondition && secondCondition);\nswitch (firstAmount + secondAmount + third) {\n  default:\n    run();\n}\n",
+    "expected": "class Shape {\n  size =\n    firstAmount + secondAmount + third;\n  check() {\n    return (\n      firstCondition && secondCondition\n    );\n  }\n  fail() {\n    throw (\n      firstCondition && secondCondition\n    );\n  }\n}\nif (\n  firstCondition &&\n  !secondCondition\n) {\n  run();\n}\ndo {\n  run();\n} while (\n  firstCondition &&\n  secondCondition\n);\nswitch (\n  firstAmount +\n  secondAmount +\n  third\n) {\n  default:\n    run();\n}\n"
+  },
+  {
+    "name": "blocks and braces of a switch",
+    "source": "switch (a) {\n  case 1: {\n    b();\n  }\n    break;\n  case 2: { c(); } d();\n  case 3:\n  {\n    e();\n  }\n  default: {\n    f();\n  }\n}\nfunction g() {\n  switch (a) {}\n}\nrun(() => {\n  switch (a) { case 1: { b(); } break; case 2:\n { c(); } }\n  switch (d) {}\n});\n",
+    "expected": "switch (a) {\n  case 1:\n    {\n      b();\n    }\n    break;\n  case 2:\n    {\n      c();\n    }\n    d();\n  case 3: {\n    e();\n  }\n  default: {\n    f();\n  }\n}\nfunction g() {\n  switch (a) {\n  }\n}\nrun(() => {\n  switch (a) {\n    case 1:\n      {\n        b();\n      }\n      break;\n    case 2: {\n      c();\n    }\n  }\n  switch (d) {\n  }\n});\n"
+  },
+  {
+    "name": "hugged object pattern",
+    "source": "function StatelessFunctionalComponent({ isActive, onFiltersUpdated, onSelect, onSubmitAndDeselect, onCancel, searchFilters, title, items }) {\n  return null;\n}\n\nclass C {\n  StatelessFunctionalComponent({ isActive, onFiltersUpdated, onSelect, onSubmitAndDeselect, onCancel, searchFilters, title, items }) {\n    return null;\n  }\n}\n",
+    "expected": "function StatelessFunctionalComponent({\n  isActive,\n  onFiltersUpdated,\n  onSelect,\n  onSubmitAndDeselect,\n  onCancel,\n  searchFilters,\n  title,\n  items,\n}) {\n  return null;\n}\n\nclass C {\n  StatelessFunctionalComponent({\n    isActive,\n    onFiltersUpdated,\n    onSelect,\n    onSubmitAndDeselect,\n    onCancel,\n    searchFilters,\n    title,\n    items,\n  }) {\n    return null;\n  }\n}\n",
+    "origin": "tests/format/js/function-single-destructuring/object.js"
+  },
+  {
+    "name": "hugged pattern with an empty default",
+    "source": "function StatelessFunctionalComponent1({ isActive = true, onFiltersUpdated = () => null, onSelect = () => null, onSubmitAndDeselect = () => null, onCancel = () => null, searchFilters = null, title = \"\", items = [] } = {}) {}\n\nfunction StatelessFunctionalComponent3([isActive = true, onFiltersUpdated = () => null, onSelect = () => null, onSubmitAndDeselect = () => null, onCancel = () => null, searchFilters = null, title = \"\", items = []] = []) {}\n",
+    "expected": "function StatelessFunctionalComponent1({\n  isActive = true,\n  onFiltersUpdated = () => null,\n  onSelect = () => null,\n  onSubmitAndDeselect = () => null,\n  onCancel = () => null,\n  searchFilters = null,\n  title = \"\",\n  items = [],\n} = {}) {}\n\nfunction StatelessFunctionalComponent3([\n  isActive = true,\n  onFiltersUpdated = () => null,\n  onSelect = () => null,\n  onSubmitAndDeselect = () => null,\n  onCancel = () => null,\n  searchFilters = null,\n  title = \"\",\n  items = [],\n] = []) {}\n",
+    "origin": "tests/format/js/function-single-destructuring/array-and-object.js"
+  },
+  {
+    "name": "hugged array pattern",
+    "source": "const excludeFirstFiveResults5 = ([firstResult, secondResult, thirdResult, fourthResult, fifthResult, others, more]) => {\n  return more;\n};\n",
+    "expected": "const excludeFirstFiveResults5 = ([\n  firstResult,\n  secondResult,\n  thirdResult,\n  fourthResult,\n  fifthResult,\n  others,\n  more,\n]) => {\n  return more;\n};\n",
+    "origin": "tests/format/js/function-single-destructuring/array.js"
+  },
+  {
+    "name": "pattern with a filled default",
+    "source": "function excludeFirstFiveResults3([firstResult, secondResult, thirdResult, fourthResult, fifthResult, ...rest] = [1, 2, 3, 4, 5]) {\n  return rest;\n}\n",
+    "expected": "function excludeFirstFiveResults3(\n  [\n    firstResult,\n    secondResult,\n    thirdResult,\n    fourthResult,\n    fifthResult,\n    ...rest\n  ] = [1, 2, 3, 4, 5],\n) {\n  return rest;\n}\n",
+    "origin": "tests/format/js/function-single-destructuring/array.js"
+  },
+  {
+    "name": "pattern of a callback",
+    "source": "promise.then(([firstResult, secondResult, thirdResult, fourthResult, fifthResult, ...rest]) => {\n  return rest;\n});\n",
+    "expected": "promise.then(\n  ([\n    firstResult,\n    secondResult,\n    thirdResult,\n    fourthResult,\n    fifthResult,\n    ...rest\n  ]) => {\n    return rest;\n  },\n);\n",
+    "origin": "tests/format/js/function-single-destructuring/array.js"
+  },
+  {
+    "name": "hugged pattern before a returned type",
+    "source": "function onDidInsertSuggestion({ editor, triggerPosition, re }): Promise<void> {}\n\nclass X {\n  async onDidInsertSuggestion({ editor, triggerPosition, suggestion }): Promise<void> {}\n}\n",
+    "expected": "function onDidInsertSuggestion({\n  editor,\n  triggerPosition,\n  re,\n}): Promise<void> {}\n\nclass X {\n  async onDidInsertSuggestion({\n    editor,\n    triggerPosition,\n    suggestion,\n  }): Promise<void> {}\n}\n",
+    "origin": "tests/format/typescript/function/single_expand.ts"
+  },
+  {
+    "name": "nested patterns",
+    "source": "const { children, ...props } = this.props;\n\nconst { user: { firstName, lastName } } = this.props;\n\nconst {\n  name: { first, last },\n  organisation: { address: { street: orgStreetAddress, postcode: orgPostcode } }\n} = user;\n\nfunction f({ data: { name } }) {}\n\nconst UserComponent = function ({\n  name: { first, last },\n  organisation: { address: { street: orgStreetAddress, postcode: orgPostcode } },\n}) {\n  return;\n};\n\nconst { a, b, c, d: { e } } = someObject;\n\ntry {\n  // code\n} catch ({ data: { message } }) {\n  // code\n}\n\ntry {\n  // code\n} catch ({ data: { message: { errors } } }) {\n  // code\n}\n\nconst obj = {\n  func(id, { blog: { title } }) {\n    return id + title;\n  },\n};\n\nclass A {\n  func(id, { blog: { title } }) {\n    return id + title;\n  }\n}\n",
+    "expected": "const { children, ...props } = this.props;\n\nconst {\n  user: { firstName, lastName },\n} = this.props;\n\nconst {\n  name: { first, last },\n  organisation: {\n    address: { street: orgStreetAddress, postcode: orgPostcode },\n  },\n} = user;\n\nfunction f({ data: { name } }) {}\n\nconst UserComponent = function ({\n  name: { first, last },\n  organisation: {\n    address: { street: orgStreetAddress, postcode: orgPostcode },\n  },\n}) {\n  return;\n};\n\nconst {\n  a,\n  b,\n  c,\n  d: { e },\n} = someObject;\n\ntry {\n  // code\n} catch ({ data: { message } }) {\n  // code\n}\n\ntry {\n  // code\n} catch ({\n  data: {\n    message: { errors },\n  },\n}) {\n  // code\n}\n\nconst obj = {\n  func(id, { blog: { title } }) {\n    return id + title;\n  },\n};\n\nclass A {\n  func(id, { blog: { title } }) {\n    return id + title;\n  }\n}\n",
+    "origin": "tests/format/js/destructuring/destructuring.js"
+  },
+  {
+    "name": "renamed properties before a long call",
+    "source": "const { foo, bar: bazAndSomething, quxIsLong } = someBigFunctionName(\"foo\")(\"bar\");\n",
+    "expected": "const {\n  foo,\n  bar: bazAndSomething,\n  quxIsLong,\n} = someBigFunctionName(\"foo\")(\"bar\");\n",
+    "origin": "tests/format/js/destructuring/issue-5988.js"
+  },
+  {
+    "name": "renamed properties",
+    "source": "{\n  {\n    const { id, static: isStatic, method: isMethod, methodId, getId, setId } = privateNamesMap.get(name);\n\n    const { id1, method: isMethod1, methodId1 } = privateNamesMap.get(name);\n\n    const { id2, method: isMethod2, methodId2 } = privateNamesMap.get(bifornCringerMoshedPerplexSawder);\n\n    const { id3, method: isMethod3, methodId3 } = anodyneCondosMalateOverateRetinol.get(bifornCringerMoshedPerplexSawder);\n  }\n}\n",
+    "expected": "{\n  {\n    const {\n      id,\n      static: isStatic,\n      method: isMethod,\n      methodId,\n      getId,\n      setId,\n    } = privateNamesMap.get(name);\n\n    const { id1, method: isMethod1, methodId1 } = privateNamesMap.get(name);\n\n    const {\n      id2,\n      method: isMethod2,\n      methodId2,\n    } = privateNamesMap.get(bifornCringerMoshedPerplexSawder);\n\n    const {\n      id3,\n      method: isMethod3,\n      methodId3,\n    } = anodyneCondosMalateOverateRetinol.get(bifornCringerMoshedPerplexSawder);\n  }\n}\n",
+    "origin": "tests/format/js/assignment/destructuring-heuristic.js"
+  },
+  {
+    "name": "import attributes",
+    "source": "import syntaxImportAssertions from \"@babel/plugin-syntax-import-assertions\" with { BABEL_8_BREAKING: \"false\", USE_ESM: \"true\", IS_STANDALONE: \"false\" };\n\nimport a3 from \"foo\" with {\n  BABEL_8_BREAKING: \"false\"\n};\nimport a4 from \"foo\" with { BABEL_8_BREAKING: \"false\" };\n",
+    "expected": "import syntaxImportAssertions from \"@babel/plugin-syntax-import-assertions\" with {\n  BABEL_8_BREAKING: \"false\",\n  USE_ESM: \"true\",\n  IS_STANDALONE: \"false\",\n};\n\nimport a3 from \"foo\" with {\n  BABEL_8_BREAKING: \"false\",\n};\nimport a4 from \"foo\" with { BABEL_8_BREAKING: \"false\" };\n",
+    "origin": "tests/format/js/import-attributes/multiple.js"
+  },
+  {
+    "name": "lone type attribute",
+    "source": "import a16 from \"./aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json\" with { type: \"json\" };\n",
+    "origin": "tests/format/js/import-attributes/long-sources.js"
+  },
+  {
+    "name": "returned object type over lines",
+    "source": "type ReleaseToolConfig = {\n  get(key: \"changelog\"): {\n    get(key: \"repo\"): string;\n    get(key: \"labels\"): Map<string, string>;\n  };\n};\n",
+    "origin": "tests/format/typescript/method/method-signature-with-wrapped-return-type.ts"
+  },
+  {
+    "name": "object pattern at the width",
+    "format": {
+      "printWidth": 48
+    },
+    "source": "function view({ first, second }: Props): void {}\n"
+  },
+  {
+    "name": "object pattern past the width",
+    "format": {
+      "printWidth": 47
+    },
+    "source": "function view({ first, second }: Props): void {}\n",
+    "expected": "function view({\n  first,\n  second,\n}: Props): void {}\n"
+  },
+  {
+    "name": "array pattern at the width",
+    "format": {
+      "printWidth": 45
+    },
+    "source": "function view([first, second]: Pair): void {}\n"
+  },
+  {
+    "name": "array pattern past the width",
+    "format": {
+      "printWidth": 44
+    },
+    "source": "function view([first, second]: Pair): void {}\n",
+    "expected": "function view([\n  first,\n  second,\n]: Pair): void {}\n"
+  },
+  {
+    "name": "object type at the width",
+    "format": {
+      "printWidth": 66
+    },
+    "source": "function save(options: { first: string; second: number }): void {}\n"
+  },
+  {
+    "name": "object type past the width",
+    "format": {
+      "printWidth": 65
+    },
+    "source": "function save(options: { first: string; second: number }): void {}\n",
+    "expected": "function save(options: {\n  first: string;\n  second: number;\n}): void {}\n"
+  },
+  {
+    "name": "pattern in an arrow function at the width",
+    "format": {
+      "printWidth": 44
+    },
+    "source": "const view = ({ first, second }: Props) => {\n  first(second);\n};\n"
+  },
+  {
+    "name": "pattern in an arrow function past the width",
+    "format": {
+      "printWidth": 43
+    },
+    "source": "const view = ({ first, second }: Props) => {\n  first(second);\n};\n",
+    "expected": "const view = ({\n  first,\n  second,\n}: Props) => {\n  first(second);\n};\n"
+  },
+  {
+    "name": "declared pattern at the width",
+    "format": {
+      "printWidth": 32
+    },
+    "source": "const { alpha, bravo } = source;\n"
+  },
+  {
+    "name": "declared pattern past the width",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const { alphaValue, bravoValue, charlieValue } = source;\n",
+    "expected": "const {\n  alphaValue,\n  bravoValue,\n  charlieValue,\n} = source;\n"
+  },
+  {
+    "name": "declared pattern with a type",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const { alphaValue, bravoValue }: SomewhatLongType = source;\n",
+    "expected": "const {\n  alphaValue,\n  bravoValue,\n}: SomewhatLongType = source;\n"
+  },
+  {
+    "name": "pattern before require",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const { alphaValue, bravoValue } = require(\"somewhat-long\");\n",
+    "expected": "const {\n  alphaValue,\n  bravoValue,\n} = require(\"somewhat-long\");\n"
+  },
+  {
+    "name": "renamed properties before a callback",
+    "source": "const { a, b: c, d } = run(() => {\n  go();\n});\n",
+    "expected": "const {\n  a,\n  b: c,\n  d,\n} = run(() => {\n  go();\n});\n"
+  },
+  {
+    "name": "pattern and object type",
+    "format": {
+      "printWidth": 60
+    },
+    "source": "function View({ title, children }: { title: string; children: string }): string {\n  return title + children;\n}\n",
+    "expected": "function View({\n  title,\n  children,\n}: {\n  title: string;\n  children: string;\n}): string {\n  return title + children;\n}\n"
+  },
+  {
+    "name": "pattern beside an object type over lines",
+    "format": {
+      "printWidth": 60
+    },
+    "source": "function View({ title, children }: {\n  title: string;\n  children: string;\n}): string {\n  return title + children;\n}\n",
+    "expected": "function View({\n  title,\n  children,\n}: {\n  title: string;\n  children: string;\n}): string {\n  return title + children;\n}\n"
+  },
+  {
+    "name": "array pattern before a tuple type",
+    "format": {
+      "printWidth": 50
+    },
+    "source": "function swap([first, second]: [FirstTypeName, SecondTypeName]): void {}\n",
+    "expected": "function swap([first, second]: [\n  FirstTypeName,\n  SecondTypeName,\n]): void {}\n"
+  },
+  {
+    "name": "returned object type breaks alone",
+    "format": {
+      "printWidth": 50
+    },
+    "source": "function pick(key: string): { suit: string; card: number } {\n  return find(key);\n}\n",
+    "expected": "function pick(key: string): {\n  suit: string;\n  card: number;\n} {\n  return find(key);\n}\n"
+  },
+  {
+    "name": "returned object type over lines behind two parameters",
+    "source": "function pick(key: string, other: string): {\n  suit: string;\n} {\n  return find(key, other);\n}\n\nconst choose = (key: string): {\n  suit: string;\n} => find(key);\n",
+    "expected": "function pick(\n  key: string,\n  other: string,\n): {\n  suit: string;\n} {\n  return find(key, other);\n}\n\nconst choose = (\n  key: string,\n): {\n  suit: string;\n} => find(key);\n"
+  },
+  {
+    "name": "only parameters that stay in parentheses",
+    "format": {
+      "printWidth": 56
+    },
+    "source": "class A {\n  constructor(private options: { first: string; second: number }) {}\n}\n\nfunction all(...[firstValue, secondValue]: SomewhatLongPairOfValues) {}\n",
+    "expected": "class A {\n  constructor(\n    private options: { first: string; second: number },\n  ) {}\n}\n\nfunction all(\n  ...[firstValue, secondValue]: SomewhatLongPairOfValues\n) {}\n"
+  },
+  {
+    "name": "comment before the only parameter",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "function view(/* why */ { first, second }: Props) {}\n",
+    "expected": "function view(\n  /* why */ { first, second }: Props,\n) {}\n"
+  },
+  {
+    "name": "comments inside a pattern",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "function view({ first, /* why */ second }: Props) {}\nconst { alphaValue /* tail */, bravoValue } = source;\n",
+    "expected": "function view({\n  first,\n  /* why */ second,\n}: Props) {}\nconst {\n  alphaValue /* tail */,\n  bravoValue,\n} = source;\n"
+  },
+  {
+    "name": "signature below its decorator",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "class A {\n  @Get()\n  find(first: string, second: string): string {\n    return first + second;\n  }\n}\n",
+    "expected": "class A {\n  @Get()\n  find(\n    first: string,\n    second: string,\n  ): string {\n    return first + second;\n  }\n}\n"
+  },
+  {
+    "name": "loop heads stay on one line",
+    "format": {
+      "printWidth": 36
+    },
+    "source": "for (const somewhatLongItem of collectionOfItems) run();\nfor (const somewhatLongKey in collectionOfItems) run();\nfor (const somewhatLongItem of collectionOfItems) {\n  run();\n}\n",
+    "expected": "for (const somewhatLongItem of collectionOfItems)\n  run();\nfor (const somewhatLongKey in collectionOfItems)\n  run();\nfor (const somewhatLongItem of collectionOfItems) {\n  run();\n}\n"
+  },
+  {
+    "name": "pattern in a loop head",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "for (const { firstName, lastName, address } of people) {\n  greet(firstName);\n}\nfor (const [key, value] of collect(alphaValue, bravoValue)) {\n  run(key, value);\n}\n",
+    "expected": "for (const {\n  firstName,\n  lastName,\n  address,\n} of people) {\n  greet(firstName);\n}\nfor (const [key, value] of collect(\n  alphaValue,\n  bravoValue,\n)) {\n  run(key, value);\n}\n"
+  },
+  {
+    "name": "names before import attributes",
+    "format": {
+      "printWidth": 50
+    },
+    "source": "import { alpha, bravo, charlie } from \"module\" with { first: \"1\", second: \"2\" };\nexport { alpha, bravo, charlie } from \"module\" with { first: \"1\", second: \"2\" };\nimport D, { delta } from \"module\" with { type: \"json\" };\n",
+    "expected": "import {\n  alpha,\n  bravo,\n  charlie,\n} from \"module\" with { first: \"1\", second: \"2\" };\nexport {\n  alpha,\n  bravo,\n  charlie,\n} from \"module\" with { first: \"1\", second: \"2\" };\nimport D, {\n  delta,\n} from \"module\" with { type: \"json\" };\n"
+  },
+  {
+    "name": "import attributes without spaces",
+    "format": {
+      "printWidth": 36,
+      "bracketSpacing": false,
+      "trailingComma": "none"
+    },
+    "source": "import data from \"data\" with { first: \"1\", second: \"2\" };\n",
+    "expected": "import data from \"data\" with {\n  first: \"1\",\n  second: \"2\"\n};\n"
+  },
+  {
+    "name": "tabs",
+    "format": {
+      "printWidth": 40,
+      "useTabs": true
+    },
+    "source": "function view({ first, second }: Props): void {}\n",
+    "expected": "function view({\n\tfirst,\n\tsecond,\n}: Props): void {}\n"
+  },
+  {
+    "name": "carriage returns",
+    "format": {
+      "printWidth": 40,
+      "endOfLine": "crlf"
+    },
+    "source": "const { alphaValue, bravoValue, charlieValue } = source;\r\n",
+    "expected": "const {\r\n  alphaValue,\r\n  bravoValue,\r\n  charlieValue,\r\n} = source;\r\n"
+  },
+  {
+    "name": "values behind an operator",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const total = firstAmount + secondAmount + third;\nconst all = firstAmount + secondAmount - third * alphaValue;\nconst label = \"a string that is longer than the line\";\nconst found = registry.entries.current.value;\nconst first = lookup(registry)(key)[index];\nconst later = await registry.entries.current;\nconst pick = alpha && bravo ? charlieValue : deltaValue;\nconst none = (alpha ?? bravo) ? charlieValue : deltaValue;\nconst both = (firstCondition && secondCondition);\ntarget.member = firstAmount + secondAmount + third;\ntotal += firstAmount + secondAmount + third;\nfirst = second = firstAmount + secondAmount;\n",
+    "expected": "const total =\n  firstAmount + secondAmount + third;\nconst all =\n  firstAmount +\n  secondAmount -\n  third * alphaValue;\nconst label =\n  \"a string that is longer than the line\";\nconst found =\n  registry.entries.current.value;\nconst first =\n  lookup(registry)(key)[index];\nconst later =\n  await registry.entries.current;\nconst pick =\n  alpha && bravo\n    ? charlieValue\n    : deltaValue;\nconst none =\n  (alpha ?? bravo)\n    ? charlieValue\n    : deltaValue;\nconst both =\n  firstCondition && secondCondition;\ntarget.member =\n  firstAmount + secondAmount + third;\ntotal +=\n  firstAmount + secondAmount + third;\nfirst = second =\n  firstAmount + secondAmount;\n"
+  },
+  {
+    "name": "values that break beside their operator",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const kept = compute(firstArgument, secondArgument);\nconst made = new Registry(firstArgument, secondArgument);\nconst list = alphaValue || { bravo: charlieValue, delta };\nconst pick = alphaCondition ? charlieValue : deltaValue;\nconst off = !(firstCondition && secondCondition);\ntarget.value = compute(firstArgument, secondArgument);\ntarget.shape = { alphaValue, bravoValue, charlie };\n",
+    "expected": "const kept = compute(\n  firstArgument,\n  secondArgument,\n);\nconst made = new Registry(\n  firstArgument,\n  secondArgument,\n);\nconst list = alphaValue || {\n  bravo: charlieValue,\n  delta,\n};\nconst pick = alphaCondition\n  ? charlieValue\n  : deltaValue;\nconst off = !(\n  firstCondition && secondCondition\n);\ntarget.value = compute(\n  firstArgument,\n  secondArgument,\n);\ntarget.shape = {\n  alphaValue,\n  bravoValue,\n  charlie,\n};\n"
+  },
+  {
+    "name": "values that never leave their operator",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const helper = require(\"./a/longer/path/than/the/line\");\nconst text = `a template that is longer than the line`;\nconst edge = firstAmount + secondAmount;\nconst run = (alpha) => ({\n  alpha,\n});\n"
+  },
+  {
+    "name": "calls that name a module",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const lazy = import(\"./a/longer/path/than/the/line\");\nconst found = require.resolve(\"./a/longer/path/than/the/line\");\nimport.meta.resolve(\"./a/longer/path/than/the/line\");\nrequire(\"./a/longer/path/than/the/line/here\");\nrequire(\"./alpha/module/path\", onceItIsLoaded);\ndefine([\"alpha/module\", \"bravo/module\"], (one) => {\n  run(one);\n});\nconst made = define(firstArgument, secondArgument);\nrequire(`./a/longer/path/than/${theLine}`);\n",
+    "expected": "const lazy =\n  import(\"./a/longer/path/than/the/line\");\nconst found =\n  require.resolve(\"./a/longer/path/than/the/line\");\nimport.meta\n  .resolve(\"./a/longer/path/than/the/line\");\nrequire(\"./a/longer/path/than/the/line/here\");\nrequire(\"./alpha/module/path\", onceItIsLoaded);\ndefine([\n  \"alpha/module\",\n  \"bravo/module\",\n], (one) => {\n  run(one);\n});\nconst made = define(\n  firstArgument,\n  secondArgument,\n);\nrequire(\n  `./a/longer/path/than/${theLine}`,\n);\n"
+  },
+  {
+    "name": "members of a callee whose arguments get no lines",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const found = import.meta.resolve(\"./a/longer/path/than/the/line\");\nconst near = import.meta.resolve(\"./a\");\nconst paths = require.resolve.paths(\"./a/longer/path/than/line\");\ntest.describe.only(\"a description longer than the line\", () => {\n  run();\n});\ntest.only(\"a description longer than the line\", () => {\n  run();\n});\n",
+    "expected": "const found = import.meta\n  .resolve(\"./a/longer/path/than/the/line\");\nconst near = import.meta.resolve(\"./a\");\nconst paths = require.resolve\n  .paths(\"./a/longer/path/than/line\");\ntest.describe\n  .only(\"a description longer than the line\", () => {\n  run();\n});\ntest.only(\"a description longer than the line\", () => {\n  run();\n});\n"
+  },
+  {
+    "name": "chain around a JSX text that looks like a comment",
+    "ext": ".tsx",
+    "format": {
+      "printWidth": 60
+    },
+    "source": "const shown = firstFlag && secondFlag && render(<b>// text</b>);\n",
+    "expected": "const shown =\n  firstFlag && secondFlag && render(<b>// text</b>);\n"
+  },
+  {
+    "name": "members behind a colon",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const box = {\n  content: firstAmount + secondAmount + third,\n  caption: \"a string longer than the line\",\n  ab: \"a string that is longer than the line\",\n  nested: compute(firstArgument, secondArgument),\n};\n",
+    "expected": "const box = {\n  content:\n    firstAmount + secondAmount + third,\n  caption:\n    \"a string longer than the line\",\n  ab: \"a string that is longer than the line\",\n  nested: compute(\n    firstArgument,\n    secondArgument,\n  ),\n};\n"
+  },
+  {
+    "name": "operators in arguments and bodies",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "compute(firstAmount, secondAmount + thirdAmount);\ncompute(alpha, firstAmount * secondAmount + thirdAmount);\nconst run = (alpha) => firstAmount + secondAmount;\nconst ask = (alpha) => compute(alpha, secondAmount);\nconst ternary = (alpha) => (alpha ? second : third);\nfirstCondition && secondCondition(thirdValue);\nexport default firstCondition && secondCondition;\n",
+    "expected": "compute(\n  firstAmount,\n  secondAmount + thirdAmount,\n);\ncompute(\n  alpha,\n  firstAmount * secondAmount +\n    thirdAmount,\n);\nconst run = (alpha) =>\n  firstAmount + secondAmount;\nconst ask = (alpha) =>\n  compute(alpha, secondAmount);\nconst ternary = (alpha) =>\n  alpha ? second : third;\nfirstCondition &&\n  secondCondition(thirdValue);\nexport default firstCondition &&\n  secondCondition;\n"
+  },
+  {
+    "name": "comments, directives and parentheses around operators",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "\"use a directive that is longer than the line\";\nconst area = (firstAmount + secondAmount) * third;\nconst total = firstAmount + secondAmount + third; // sum\n// above\nconst off = !(firstCondition || secondValue) && third;\nfunction check() {\n  \"use a directive that is longer than the line\";\n  return (firstCondition || secondValue) && third; // all\n}\n",
+    "expected": "\"use a directive that is longer than the line\";\nconst area =\n  (firstAmount + secondAmount) * third;\nconst total =\n  firstAmount + secondAmount + third; // sum\n// above\nconst off =\n  !(firstCondition || secondValue) &&\n  third;\nfunction check() {\n  \"use a directive that is longer than the line\";\n  return (\n    (firstCondition || secondValue) &&\n    third\n  ); // all\n}\n"
+  },
+  {
+    "name": "operators without semicolons",
+    "format": {
+      "printWidth": 40,
+      "semi": false
+    },
+    "source": "const total = firstAmount + secondAmount + third\n;[alpha, bravo].forEach(run)\nfunction check() {\n  return firstCondition && secondCondition\n}\n",
+    "expected": "const total =\n  firstAmount + secondAmount + third\n;[alpha, bravo].forEach(run)\nfunction check() {\n  return (\n    firstCondition && secondCondition\n  )\n}\n"
+  },
+  {
+    "name": "lines an author gave a signature",
+    "source": "function view(\n  first: string,\n  second: string,\n) {}\n",
+    "difference": "A signature, a pattern or an operator chain that stands on several lines keeps them, because joining it would move its comments and its inner layout (#2125)."
+  },
+  {
+    "name": "chain of callbacks",
+    "source": "values.filter((value) => value.ready).map((value) => value.name).sort();\n",
+    "difference": "The printer has no layout for member chains, so a chain breaks only inside its arguments."
+  },
+  {
+    "name": "nested JSX",
+    "ext": ".tsx",
+    "source": "const view = <section><h1>{title}</h1><p>{text}</p></section>;\n",
+    "difference": "The printer has no layout for JSX, so its elements stay as written."
+  }
+]

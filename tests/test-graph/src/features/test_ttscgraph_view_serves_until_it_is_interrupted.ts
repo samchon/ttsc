@@ -32,12 +32,13 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const;
  *    each while it reads a request.
  * 3. Run the shared wait of a plugin build in a starting viewer and count its
  *    listeners around it, then interrupt it before it prepared anything.
- *    Interrupt a viewer whose graph was just built.
+ *    Interrupt a viewer whose graph was just built, and one whose port is not
+ *    open yet. Let a preparation throw.
  * 4. Ask for every address without a graph.
  *
  * @evidence contracts/testing.md#behavioral-verification The launcher builds the page from a supplied dump and serves it on a real loopback port; the responses, the opener request, the status and Node's own list of signal listeners are read.
  * @evidence contracts/testing.md#independent-expectations Each opener command is its platform's documented one, and every status is 128 plus its signal's number: 2, 15, 1 and Windows' 21.
- * @evidence contracts/testing.md#distinguishing-cases Three platforms and three ways a browser start ends all keep the page served, while a taken port and a missing page end the viewer; the listeners are counted before, during and after the wait and after the end. A stop comes before the preparation, right after it and while a visitor's request is half sent.
+ * @evidence contracts/testing.md#distinguishing-cases Three platforms and three ways a browser start ends all keep the page served, while a taken port and a missing page end the viewer; the listeners are counted before, during and after the wait and after the end. A stop comes before the port is open, before the preparation, right after it and while a visitor's request is half sent.
  * @evidence contracts/testing.md#execution-ownership In process, with supplied programs and no signal sent; the listeners the viewer installed are called directly. Every server is joined before the temporary directory is removed.
  */
 export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Promise<void> {
@@ -223,6 +224,25 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
       [[130], 1, []],
     );
     assert.doesNotMatch(late.written.stderr, /serving/u);
+
+    // The port opens in a later turn than the launch.
+    const early = view("linux", undefined, { argv: ["--no-open"] });
+    held("SIGINT")[0]!();
+    while (count().some((length) => length > 0)) await settle(1);
+    assert.deepEqual([early.statuses, early.ran], [[130], []]);
+
+    const failing = view("linux", undefined, {
+      argv: ["--no-open"],
+      building: () => {
+        throw new Error("no memory left");
+      },
+    });
+    while (count().some((length) => length > 0)) await settle(1);
+    assert.deepEqual(failing.statuses, [1]);
+    assert.match(
+      failing.written.stderr,
+      /could not prepare the 3D viewer \(Error: no memory left\)/u,
+    );
 
     // 4. Whoever asks a viewer that has no graph is told to come back.
     for (const address of ["/", "/graph.json", "/viewer.js", undefined])

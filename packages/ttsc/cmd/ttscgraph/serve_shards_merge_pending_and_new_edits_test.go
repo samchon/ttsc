@@ -92,8 +92,9 @@ func TestServeShardsMergePendingAndNewEdits(t *testing.T) {
   if snapshot, _, _, err := snapshotGraphShardState(session); err != nil || snapshot == nil {
     t.Fatalf("consumer snapshot = snapshot:%v error:%v", snapshot != nil, err)
   }
-  // The disk refuses the edited file from the moment the compiler holds it.
-  refuse := func(label, held string) {
+  // The disk refuses the edited file once the compiler holds it, so only the
+  // capture of its state fails.
+  refuse := func(label string, held func() bool) {
     t.Helper()
     committed := session.graphStore
     session.disk.metadata = func(path string) diskMetadata {
@@ -109,7 +110,7 @@ func TestServeShardsMergePendingAndNewEdits(t *testing.T) {
       return metadata
     }
     session.disk.read = func(path string) ([]byte, error) {
-      if filepath.Base(path) == "other.ts" && strings.Contains(session.compiler.Program().SourceFile(other).Text(), held) {
+      if filepath.Base(path) == "other.ts" && held() {
         return nil, os.ErrPermission
       }
       return os.ReadFile(path)
@@ -130,7 +131,9 @@ func TestServeShardsMergePendingAndNewEdits(t *testing.T) {
     }
   }
   writeGraphFile(t, other, pick("Two"))
-  refuse("capture", "new Two")
+  refuse("capture", func() bool {
+    return strings.Contains(session.compiler.Program().SourceFile(other).Text(), "new Two")
+  })
   reloads("capture")
 
   // Only other.ts leads to dropped.ts, so removing its import takes that file
@@ -149,7 +152,8 @@ func TestServeShardsMergePendingAndNewEdits(t *testing.T) {
   }
   writeGraphFile(t, dropped, "export const dropped = 2;\n")
   writeGraphFile(t, other, pick("One"))
-  refuse("reload", "new One")
+  former := session.compiler
+  refuse("reload", func() bool { return session.compiler != former })
   if row, text := witnessed(); !row || !text {
     t.Fatalf("the refused reload forgot the dropped file: row=%v text=%v", row, text)
   }

@@ -26,8 +26,8 @@ import (
 //  3. Create and delete each kind of manifest, move a package link, and send a
 //     request that does not name every change.
 //  4. Repeat the body edit and one ownership change through the linked route.
-//  5. Report an ownership change to a linked check whose rules do not load, and
-//     require it in the next one.
+//     Report another one to a linked check whose rules do not load, and require it
+//     in the next check.
 //
 // @evidence contracts/testing.md#behavioral-verification Real check cycles of both routes lint a package's source under its own configuration or the consumer's, depending on the files on disk.
 // @evidence contracts/testing.md#independent-expectations pnpm's package rules and the fixture decide the owner of the imported source; probe counts follow from the directories a request adds.

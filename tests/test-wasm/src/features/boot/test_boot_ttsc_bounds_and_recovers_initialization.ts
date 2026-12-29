@@ -1,4 +1,4 @@
-import { BootTtscWorkerTerminationError, bootTtsc } from "@ttsc/wasm";
+import { BootTtscWorkerTerminationError } from "@ttsc/wasm";
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 
@@ -67,9 +67,9 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
+      async ({ boot, globals }) => {
         const fetchController = new AbortController();
-        const first = bootTtsc({
+        const first = boot({
           apiName: fetchApiName,
           wasmUrl: fetchUrl,
           signal: fetchController.signal,
@@ -81,10 +81,10 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
           /aborted while fetching .*bounded-fetch\.wasm/,
         );
         await fetchAborted.promise;
-        assert.equal(Object.hasOwn(globalThis, fetchApiName + "Ready"), false);
-        assert.equal(Object.hasOwn(globalThis, fetchApiName + "Failed"), false);
+        assert.equal(Object.hasOwn(globals, fetchApiName + "Ready"), false);
+        assert.equal(Object.hasOwn(globals, fetchApiName + "Failed"), false);
 
-        const retried = await bootTtsc({
+        const retried = await boot({
           apiName: fetchApiName,
           wasmUrl: fetchUrl,
         });
@@ -107,9 +107,9 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
+      async ({ boot }) => {
         await assert.rejects(
-          bootTtsc({
+          boot({
             apiName: signaledApiName,
             wasmUrl: signaledUrl,
             signal: AbortSignal.abort(new Error("canceled before the call")),
@@ -119,7 +119,7 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
         assert.equal(signaledFetches, 0);
 
         const controller = new AbortController();
-        const booted = bootTtsc({
+        const booted = boot({
           apiName: signaledApiName,
           wasmUrl: signaledUrl,
           signal: controller.signal,
@@ -151,14 +151,14 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
-        const first = bootTtsc({
+      async ({ boot }) => {
+        const first = boot({
           apiName: sharedApiName,
           wasmUrl: sharedUrl,
         });
         await sharedFetchStarted.promise;
         const controller = new AbortController();
-        const second = bootTtsc({
+        const second = boot({
           apiName: sharedApiName,
           wasmUrl: sharedUrl,
           signal: controller.signal,
@@ -168,7 +168,7 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
         await assert.rejects(first, /aborted while fetching .*bounded-shared/);
         await assert.rejects(second);
 
-        const retried = await bootTtsc({
+        const retried = await boot({
           apiName: sharedApiName,
           wasmUrl: sharedUrl,
         });
@@ -191,16 +191,16 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
+      async ({ boot, globals }) => {
         const controller = new AbortController();
         const cause = new Error("source was superseded");
-        const first = bootTtsc({
+        const first = boot({
           apiName: readyApiName,
           wasmUrl: readyUrl,
           signal: controller.signal,
         });
         await runStarted.promise;
-        const queued = bootTtsc({
+        const queued = boot({
           apiName: readyApiName,
           wasmUrl: readyUrl + "?queued=1",
         });
@@ -226,11 +226,11 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
           return true;
         });
         await assert.rejects(queued, (error: unknown) => error === terminal);
-        assert.equal(Object.hasOwn(globalThis, readyApiName + "Ready"), false);
-        assert.equal(Object.hasOwn(globalThis, readyApiName + "Failed"), false);
+        assert.equal(Object.hasOwn(globals, readyApiName + "Ready"), false);
+        assert.equal(Object.hasOwn(globals, readyApiName + "Failed"), false);
 
         await assert.rejects(
-          bootTtsc({
+          boot({
             apiName: readyApiName,
             wasmUrl: readyUrl,
           }),
@@ -240,8 +240,8 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
         staleRuntime!.signalFailed(new Error("late stale failure"));
         await Promise.resolve();
         assert.equal(run, 1);
-        assert.equal(Object.hasOwn(globalThis, readyApiName + "Ready"), false);
-        assert.equal(Object.hasOwn(globalThis, readyApiName + "Failed"), false);
+        assert.equal(Object.hasOwn(globals, readyApiName + "Ready"), false);
+        assert.equal(Object.hasOwn(globals, readyApiName + "Failed"), false);
       },
     );
 
@@ -265,15 +265,15 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
-        const first = bootTtsc({
+      async ({ boot }) => {
+        const first = boot({
           apiName: queueApiName,
           wasmUrl: firstQueueUrl,
           signal: firstQueueController.signal,
         });
         await queueFetchStarted.promise;
         const queuedController = new AbortController();
-        const queued = bootTtsc({
+        const queued = boot({
           apiName: queueApiName,
           wasmUrl: secondQueueUrl,
           signal: queuedController.signal,
@@ -286,7 +286,7 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
 
         firstQueueController.abort(new Error("release queue predecessor"));
         await assert.rejects(first, /aborted while fetching .*queue-first/);
-        const retried = await bootTtsc({
+        const retried = await boot({
           apiName: queueApiName,
           wasmUrl: secondQueueUrl,
         });

@@ -1,2 +1,2 @@
 // @ttsc-corpus-clean: unicorn/prefer-json-parse-buffer
-declare const buf: Buffer; const data = JSON.parse(buf);
+import * as fs from "node:fs"; const data = JSON.parse(fs.readFileSync("package.json", "latin1")); void data;

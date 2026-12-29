@@ -22,7 +22,7 @@ import "testing"
 //
 // @evidence contracts/testing.md#behavioral-verification The snapshot helper runs the actual parser and Engine.Run for unterminated strings/templates and one-byte lone delimiters; its ordinary-finding guard and zero count reject both a recovered rule panic and extra diagnostics.
 // @evidence contracts/testing.md#independent-expectations Four authored zero-finding expectations express the editor-buffer safety contract for recovered malformed AST tokens independently of the Go delimiter and slice guards.
-// @evidence contracts/testing.md#distinguishing-cases The four authored malformed inputs require zero findings; valid complete backslash payload is the positive the corpus fixture unicorn-prefer-string-raw.ts.
+// @evidence contracts/testing.md#distinguishing-cases The four authored malformed inputs require zero findings; the corpus fixture unicorn-prefer-string-raw.ts owns the positive, a complete literal with escaped backslashes.
 // @evidence contracts/testing.md#execution-ownership TestUnicornPreferStringRawSurvivesUnterminatedLiterals is a discoverable Go unit entry; its source fixtures run owning AST/engine operations in the shared Go process without installed consumers, native builds or product hosts. The snapshot helper retains the authored source and reports unexpected findings.
 func TestUnicornPreferStringRawSurvivesUnterminatedLiterals(t *testing.T) {
   for _, source := range []string{

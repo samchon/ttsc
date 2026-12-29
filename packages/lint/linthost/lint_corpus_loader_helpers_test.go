@@ -676,6 +676,28 @@ func parseCorpusDiagnostics(rendered string) ([]corpusDiagnostic, error) {
   return diagnostics, nil
 }
 
+// renderedRuleFindings returns the rule findings that rendered shows for every
+// file called name, whatever folder holds it, in the order it prints them.
+func renderedRuleFindings(t *testing.T, rendered, name string) []ruleExpectation {
+  t.Helper()
+  diagnostics, err := parseCorpusDiagnostics(rendered)
+  if err != nil {
+    t.Fatal(err)
+  }
+  findings := []ruleExpectation{}
+  for _, diagnostic := range diagnostics {
+    if path.Base(diagnostic.File) != name {
+      continue
+    }
+    severity := SeverityError
+    if diagnostic.Severity == "warn" {
+      severity = SeverityWarn
+    }
+    findings = append(findings, ruleExpectation{Rule: diagnostic.Rule, Severity: severity, Line: diagnostic.Line})
+  }
+  return findings
+}
+
 // expectedCorpusDiagnostics lists the diagnostics an entry's annotations
 // demand, all attributed to its resolved main source file.
 func expectedCorpusDiagnostics(entry corpusEntry) []corpusDiagnostic {

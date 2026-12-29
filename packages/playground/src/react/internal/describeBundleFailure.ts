@@ -1,3 +1,4 @@
+import { describeError } from "../../compiler/internal/describeError";
 import type { ICompilerService } from "../../structures/ICompilerService";
 
 /**
@@ -10,17 +11,14 @@ import type { ICompilerService } from "../../structures/ICompilerService";
  *
  * @evidence contracts/common.md#principled-implementation The result variant and the presence of emitted text decide whether there is a program; error findings explain its absence and warnings are left out because they never cause it.
  * @evidence contracts/common.md#clear-and-simple-design One pure function keeps the decision testable outside React and gives the notice and the console the same text.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The reported text is the compiler's own; a payload without a message gets a fixed sentence rather than an empty run.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The reported text is the compiler's own, and an error without a message gets a fixed sentence rather than an empty run.
  * @evidence contracts/common.md#meaningful-documentation Native prose states which failures still execute and why.
  */
 export function describeBundleFailure(
   result: ICompilerService.IResult,
 ): string | null {
   if (result.type === "error")
-    return typeof result.value === "string"
-      ? result.value
-      : ((result.value as { message?: string } | null)?.message ??
-          "Bundle failed");
+    return describeError(result.value, "Bundle failed");
   if (result.type === "success" || result.value !== "") return null;
   return result.diagnostics
     .filter((diagnostic) => diagnostic.severity === "error")

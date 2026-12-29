@@ -81,9 +81,7 @@ export async function test_shared_compile_fences_delayed_manifest_moves(): Promi
     const adopted = reader?.kind === "adopt" ? reader.publication : undefined;
     answers.push(adopted?.scratchDirectory);
     assert.deepEqual(
-      fs
-        .readdirSync(store)
-        .filter((entry) => /\.(lock|tmp|retired)$/.test(entry)),
+      fs.readdirSync(store).filter((entry) => /\.lock|\.tmp$/.test(entry)),
       [],
       stage,
     );

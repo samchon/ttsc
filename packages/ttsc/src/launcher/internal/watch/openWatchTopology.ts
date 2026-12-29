@@ -89,7 +89,7 @@ export function openWatchTopology(
         error: serializeCompilerError(error),
         reload,
       }),
-    onInputChange: (change) => {
+    onInputChange: (change, changedAt, seenAt) => {
       if (
         grouping &&
         change.kind === "compiler" &&
@@ -104,7 +104,13 @@ export function openWatchTopology(
       }
       if (change.invalidate === true || change.kind === "config")
         moveMembershipRevision();
-      send({ event: "input", change, membershipRevision });
+      send({
+        event: "input",
+        change,
+        membershipRevision,
+        ...(changedAt === undefined ? {} : { changedAt }),
+        ...(seenAt === undefined ? {} : { seenAt }),
+      });
     },
     onMembershipCandidates: (paths) =>
       new Promise((resolve) => {
@@ -124,8 +130,13 @@ export function openWatchTopology(
       : undefined,
     onProjectInputWatchUnavailable: (roots) =>
       send({ event: "unavailable", roots }),
-    onRewrite: (change, changedAt) =>
-      send({ event: "rewrite", change, changedAt }),
+    onRewrite: (change, changedAt, seenAt) =>
+      send({
+        event: "rewrite",
+        change,
+        changedAt,
+        ...(seenAt === undefined ? {} : { seenAt }),
+      }),
     onTopologyChange: () =>
       send({ event: "topology", membershipRevision: moveMembershipRevision() }),
   });

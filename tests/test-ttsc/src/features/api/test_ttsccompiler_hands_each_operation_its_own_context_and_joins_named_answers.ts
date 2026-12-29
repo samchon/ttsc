@@ -22,7 +22,8 @@ type Lanes = NonNullable<ConstructorParameters<typeof TtscCompiler>[1]>;
  *
  * 1. Run the four operations under each way to name the project and its cache.
  * 2. Change the caller's object after construction, and an operation's context
- *    while it runs.
+ *    while it runs. Refuse a plugin entry that holds itself, since no copy of
+ *    it can be kept.
  * 3. End each operation with a success, a failure and an exception.
  * 4. Answer transformAsync whole, by a difference, and by a difference from an
  *    answer nobody holds.
@@ -233,11 +234,14 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
       plugin!.transform = "spoiled";
     }
   }
-  assert.throws(() => {
+  ledger.row("a plugin entry that holds itself", () => {
     const cycle: Record<string, unknown> = { transform: "probe" };
     cycle.self = cycle;
-    new TtscCompiler({ plugins: [cycle] }, lanes);
-  }, TypeError);
+    assert.throws(
+      () => new TtscCompiler({ plugins: [cycle] }, lanes),
+      TypeError,
+    );
+  });
 
   // 3. Each end of an operation.
   const failing = (ended: () => never): TtscCompiler =>

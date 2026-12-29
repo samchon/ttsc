@@ -16,10 +16,11 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 2. Name a recorded output through a directory link inside the emit directory.
  * 3. Leave an output without a source, and give two outputs one source.
  * 4. Ask for a bundle that the emit directory does not hold.
+ * 5. Hand over records of another shape.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained index is built over real directories and asked for a source; its answer or its refusal is the observation.
  * @evidence contracts/testing.md#independent-expectations The authored record says which output belongs to which source, so each answer follows from the row alone.
- * @evidence contracts/testing.md#distinguishing-cases A declaration and a linked spelling are accepted beside a missing source, a second output and an absent bundle, which are refused for different reasons.
+ * @evidence contracts/testing.md#distinguishing-cases A declaration and a linked spelling are accepted beside a missing source, a second output and an absent bundle, which are refused for different reasons. A malformed record is refused before a source is asked about.
  * @evidence contracts/testing.md#execution-ownership TestProject owns the temporary tree, and no compiler or process runs.
  */
 export function test_emit_ownership_index_names_every_gap_in_its_record(): void {
@@ -89,4 +90,41 @@ export function test_emit_ownership_index_names_every_gap_in_its_record(): void 
       }),
     /admitted runtime output bundle is missing/,
   );
+
+  // The record comes from a native program, so its shape is not certain.
+  for (const [name, record, reason] of [
+    ["a list", [], /invalid emitted-source provenance record/],
+    ["null", null, /invalid emitted-source provenance record/],
+    [
+      "a relative output",
+      { "lib/main.js": [source] },
+      /invalid emitted-source provenance record/,
+    ],
+    [
+      "a source without a list",
+      { [main]: source },
+      /invalid emitted-source provenance record/,
+    ],
+    [
+      "a relative source",
+      { [main]: ["main.ts"] },
+      /invalid physical source in emitted-source provenance/,
+    ],
+    [
+      "a source that is no path",
+      { [main]: [1] },
+      /invalid physical source in emitted-source provenance/,
+    ],
+  ] as [string, unknown, RegExp][])
+    assert.throws(
+      () =>
+        new EmitOwnershipIndex({
+          emitDir: emit,
+          rootDir: root,
+          outputs: ["lib/main.js"],
+          emittedSources: record as Record<string, string[]>,
+        }),
+      reason,
+      name,
+    );
 }

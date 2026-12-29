@@ -8,7 +8,7 @@ import (
  * Verifies a rooted population is still addressed from its own base when the
  * project-relative spelling would also be legal.
  *
- * The negative twin of the case above. A resolver that quietly kept
+ * The negative twin of TestAncestorRootedMarkdownPopulationResolves. A resolver that quietly kept
  * project-relative targets would pass that case only if the author happened to
  * write `../docs/...`, and would then bind every citation to the citing
  * package's distance from the documents — which is the coupling this design

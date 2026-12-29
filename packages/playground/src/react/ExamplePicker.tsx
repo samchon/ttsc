@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { IPlaygroundExample } from "../structures/IPlaygroundExample";
+import { groupExamples } from "./internal/groupExamples";
 
 interface ExamplePickerProps {
   examples: readonly IPlaygroundExample[];
@@ -16,8 +17,8 @@ interface ExamplePickerProps {
  * Group site examples and publish the selected id. Outside clicks and Escape
  * close the menu; DOM listeners exist only while it is open.
  *
- * @evidence contracts/common.md#principled-implementation Group keys index a prototype-free record and label overrides require own properties, so arbitrary site labels remain ordinary groups; picking preserves each example's stable id.
- * @evidence contracts/common.md#clear-and-simple-design Grouping is memoized from examples while local state owns only menu visibility; the parent owns source changes.
+ * @evidence contracts/common.md#principled-implementation groupExamples decides the groups, their order and headings; picking preserves each example's stable id.
+ * @evidence contracts/common.md#clear-and-simple-design Grouping is memoized from examples and labels while local state owns only menu visibility; the parent owns source changes.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Site-provided examples and group labels drive presentation without reserved consumer names or foreign DOM mutation.
  * @evidence contracts/common.md#meaningful-documentation Native prose states id ownership and listener lifetime with tag separation under the documentation skill.
  */
@@ -47,16 +48,10 @@ export function ExamplePicker({
     };
   }, [open]);
 
-  const grouped = useMemo(() => {
-    return examples.reduce<Record<string, IPlaygroundExample[]>>(
-      (acc, e) => {
-        const key = e.group ?? "Examples";
-        (acc[key] ??= []).push(e);
-        return acc;
-      },
-      Object.create(null) as Record<string, IPlaygroundExample[]>,
-    );
-  }, [examples]);
+  const groups = useMemo(
+    () => groupExamples(examples, groupLabels),
+    [examples, groupLabels],
+  );
 
   if (examples.length === 0) return null;
 
@@ -72,16 +67,13 @@ export function ExamplePicker({
       </button>
       {open && (
         <div className="absolute right-0 top-full z-10 mt-2 w-80 overflow-hidden rounded-xl border border-[#b9d5ee] bg-white shadow-[0_14px_42px_rgba(49,120,198,0.18)]">
-          {Object.entries(grouped).map(([group, items]) => (
+          {groups.map(({ key, label, items }) => (
             <div
-              key={group}
+              key={key}
               className="border-b border-[#d8e7f4] last:border-b-0"
             >
               <div className="bg-[#f7fbff] px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-slate-500">
-                {groupLabels &&
-                Object.prototype.hasOwnProperty.call(groupLabels, group)
-                  ? (groupLabels[group] ?? group)
-                  : group}
+                {label}
               </div>
               {items.map((item) => (
                 <button

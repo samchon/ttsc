@@ -29,16 +29,6 @@ import (
 // than the kind of line break where one falls strictly inside.
 type formatWhitespace struct{ optionsRule }
 
-// formatWhitespaceOptions carries only the EOL setting, which every line break
-// of the file takes. Indentation is irrelevant
-// here. JSON tag matches the `format` block key the config layer mirrors
-// in (see `expandFormatBlock`).
-type formatWhitespaceOptions struct {
-  EndOfLine *string `json:"endOfLine"`
-}
-
-var formatWhitespaceOptionsCache = newJSONOptionsCache[formatWhitespaceOptions](nil)
-
 func (formatWhitespace) Name() string   { return "format/whitespace" }
 func (formatWhitespace) IsFormat() bool { return true }
 func (formatWhitespace) Visits() []shimast.Kind {
@@ -50,8 +40,7 @@ func (formatWhitespace) Visits() []shimast.Kind {
     shimast.KindFunctionExpression, shimast.KindMethodDeclaration, shimast.KindMethodSignature,
     shimast.KindArrowFunction, shimast.KindGetAccessor, shimast.KindCallSignature,
     shimast.KindConstructSignature, shimast.KindConditionalExpression,
-    shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindForOfStatement,
-    shimast.KindForInStatement, shimast.KindCallExpression, shimast.KindNewExpression,
+    shimast.KindCallExpression, shimast.KindNewExpression,
   }
 }
 
@@ -63,16 +52,15 @@ func (formatWhitespace) Check(ctx *Context, node *shimast.Node) {
     normalizeSyntaxGaps(ctx, node)
     return
   }
-  opts, _ := formatWhitespaceOptionsCache.getForContext(ctx)
-  eol := "\n"
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    eol = "\r\n"
-  }
   src := ctx.File.Text()
   if len(src) == 0 {
     return
   }
-  edits := whitespaceEdits(src, eol, sourceLayoutOf(ctx))
+  source := sourceLayoutOf(ctx)
+  for _, gap := range source.gaps {
+    ctx.ReportRangeFix(gap.Pos, gap.End, tokenSpacingMessage, gap)
+  }
+  edits := whitespaceEdits(src, loadFormatLayout(ctx).eol, source)
   if len(edits) == 0 {
     return
   }
@@ -83,6 +71,9 @@ func (formatWhitespace) Check(ctx *Context, node *shimast.Node) {
     edits...,
   )
 }
+
+// tokenSpacingMessage reports a gap between two tokens of one line.
+const tokenSpacingMessage = "Normalize token spacing."
 
 // whitespaceEdits computes the disjoint edits that realize operations (a)-(d),
 // in source order, from one pass over the lines. What becomes of the space

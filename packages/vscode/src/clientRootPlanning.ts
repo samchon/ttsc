@@ -149,7 +149,8 @@ export function planRootsByPhysicalIdentity(
     }))
     .sort(
       (left, right) =>
-        right.depth - left.depth || left.key.localeCompare(right.key),
+        right.depth - left.depth ||
+        (left.key < right.key ? -1 : left.key > right.key ? 1 : 0),
     );
   for (const { root } of byDepth) {
     ordered.push(root);

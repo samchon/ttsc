@@ -140,7 +140,7 @@ export async function test_runtimebuildcache_records_each_output_path_once(): Pr
     const header = JSON.parse(stored.slice(0, headerEnd));
     const payload = stored.slice(headerEnd + 1);
     assert.deepEqual(header, {
-      format: "ttsx-runtime-build-v3",
+      format: "ttsx-runtime-build-v4",
       hash: crypto.createHash("sha256").update(payload).digest("hex"),
     });
     const spelled = JSON.stringify(first.output).slice(1, -1);

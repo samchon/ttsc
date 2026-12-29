@@ -12,8 +12,9 @@ import (
 )
 
 // noForInArray fires on `for (... in <expr>)` when the Checker reports that
-// `<expr>` is an array or tuple type. A union like `number[] | string[]` is
-// still array-like because every constituent is.
+// `<expr>` is an array, a tuple or another list with numeric keys and a
+// `length`, such as a typed array, `arguments` or a string. A union like
+// `number[] | string[]` is still a list because every constituent is.
 type noForInArray struct{}
 
 func (noForInArray) Name() string { return "typescript/no-for-in-array" }
@@ -24,18 +25,35 @@ func (noForInArray) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindForInStatement}
 }
 func (noForInArray) Check(ctx *Context, node *shimast.Node) {
-  if noForInArrayIsArrayLike(ctx.Checker, ctx.Checker.GetTypeAtLocation(node.Expression())) {
+  t := typeBehindParameter(ctx.Checker, ctx.Checker.GetTypeAtLocation(node.Expression()))
+  // `for...in` runs no pass over `null` and `undefined`.
+  if typeIsAlways(ctx.Checker, ctx.Checker.GetNonNullableType(t), func(part *shimchecker.Type) bool {
+    return noForInArrayIsList(ctx.Checker, part, node)
+  }) {
     ctx.Report(node, "Iterating an array with `for...in` yields enumerable property names (as strings), including inherited members. Use `for...of`, `forEach`, or an indexed `for` loop instead.")
   }
 }
 
+// noForInArrayIsList reports whether t is an array, a tuple or a type with
+// numeric keys and a numeric `length`.
+func noForInArrayIsList(checker *shimchecker.Checker, t *shimchecker.Type, loop *shimast.Node) bool {
+  if shimchecker.Checker_isArrayType(checker, t) || shimchecker.IsTupleType(t) {
+    return true
+  }
+  if checker.GetNumberIndexType(t) == nil {
+    return false
+  }
+  length := checker.GetPropertyOfType(t, "length")
+  return length != nil && typeIsAlwaysOf(checker, checker.GetTypeOfSymbolAtLocation(length, loop), shimchecker.TypeFlagsNumberLike)
+}
+
 // noForInArrayIsArrayLike reports whether t is provably an array or tuple.
 // A union is array-like when every constituent except `null` and `undefined`
-// is, because `for...in` runs no pass over those two. An intersection is
+// is, because a rule that asks for lists has nothing to say about those two. An intersection is
 // array-like when one part is, and a type parameter when its constraint is.
 // `any` / `unknown` / `never` are intentionally NOT treated as array-like —
 // they leak from generic helpers and would explode the false-positive volume
-// on otherwise legitimate `for...in` over a genuinely-keyed object.
+// on otherwise legitimate uses of a genuinely-keyed object.
 func noForInArrayIsArrayLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
   t = typeBehindParameter(checker, t)
   flags := t.Flags()

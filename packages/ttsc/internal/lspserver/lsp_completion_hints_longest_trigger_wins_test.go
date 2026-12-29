@@ -1,6 +1,9 @@
 package lspserver
 
-import "testing"
+import (
+  "slices"
+  "testing"
+)
 
 // TestLSPCompletionHintsLongestTriggerWins pins the rule that makes a hint
 // corpus layerable.
@@ -48,108 +51,11 @@ func TestLSPCompletionHintsLongestTriggerWins(t *testing.T) {
   for _, entry := range cases {
     items, filter := matchCompletionHints(hints, entry.line, true)
     got := inserts(items)
-    if !equalStrings(got, entry.want) {
+    if !slices.Equal(got, entry.want) {
       t.Errorf("line %q offered %v, want %v", entry.line, got, entry.want)
     }
     if filter != entry.filter {
       t.Errorf("line %q filtered on %q, want %q", entry.line, filter, entry.filter)
     }
   }
-}
-
-// TestLSPCompletionHintsRefuseOutsideScope pins the negative twin.
-//
-// A line prefix alone cannot tell `@evidence` in a doc comment from
-// `@Injectable` above a class — both end in `@`. Scope is what separates them,
-// and a corpus that ignored it would fire in every decorator position. An
-// unknown scope is refused for the same reason: a hint from a newer plugin than
-// this host must contribute nothing rather than fire everywhere.
-//
-//  1. Ask the same line outside a JSDoc block.
-//  2. Ask with a scope this host does not know.
-//  3. Assert silence in both.
-//
-// @evidence contracts/testing.md#behavioral-verification The same supplied @Inj line and hint yields evidence with inJSDoc=true but no items with false; an authored unknown scope and empty-trigger/nil-item corpus also yield no items. This observes admission booleans, not actual decorator/JSDoc lexical classification or completion publication.
-// @evidence contracts/testing.md#independent-expectations The correct-scope control requires the literal evidence Insert; wrong/unknown scope and degenerate hint inputs require empty item lists. Filters and other item fields are not asserted.
-// @evidence contracts/testing.md#distinguishing-cases The first positive/negative pair differs only in supplied inJSDoc; unknown-scope and degenerate corpora are separate inputs. The positive control rejects blanket empty output, without authenticating scope parsing.
-// @evidence contracts/testing.md#execution-ownership Directly supplies strings, hint records, and inJSDoc booleans to matchCompletionHints in this process. It substitutes no seam, creates no directory, resolves no sidecar, loads no Program, and starts no product process, consumer, or editor connection.
-func TestLSPCompletionHintsRefuseOutsideScope(t *testing.T) {
-  hints := []LSPCompletionHint{
-    {Scope: "jsdoc", After: "@", Items: []LSPCompletionItem{{Insert: "evidence"}}},
-  }
-  if items, _ := matchCompletionHints(hints, "@Inj", true); !equalStrings(inserts(items), []string{"evidence"}) {
-    t.Errorf("correct-scope control offered %v, want evidence", inserts(items))
-  }
-  if items, _ := matchCompletionHints(hints, "@Inj", false); len(items) != 0 {
-    t.Errorf("a decorator position was offered %v, want nothing", inserts(items))
-  }
-
-  future := []LSPCompletionHint{
-    {Scope: "markdown", After: "@", Items: []LSPCompletionItem{{Insert: "nope"}}},
-  }
-  if items, _ := matchCompletionHints(future, " * @", true); len(items) != 0 {
-    t.Errorf("an unknown scope was offered %v, want nothing", inserts(items))
-  }
-
-  empty := []LSPCompletionHint{
-    {Scope: "jsdoc", After: "", Items: []LSPCompletionItem{{Insert: "nope"}}},
-    {Scope: "jsdoc", After: "@", Items: nil},
-  }
-  if items, _ := matchCompletionHints(empty, " * @", true); len(items) != 0 {
-    t.Errorf("a degenerate hint was offered %v, want nothing", inserts(items))
-  }
-}
-
-// TestCursorInJSDocTracksTheBlock pins the scope test itself.
-//
-// Six authored end cursors distinguish open and closed JSDoc, a second open
-// block, a line comment, and code. The maintained helper scans forward; this
-// test observes booleans, not its algorithm, all comment forms, or a request.
-//
-//  1. A cursor inside an open block is in scope.
-//  2. A cursor after the block closed is not.
-//  3. The authored line-comment and ordinary-code cursors are not in JSDoc.
-//
-// @evidence contracts/testing.md#behavioral-verification cursorInJSDoc is true inside an open doc block, including a second block after a closed one, and false after the block closed, in a line comment and in ordinary code.
-// @evidence contracts/testing.md#independent-expectations Each source string carries its expected boolean written literally.
-// @evidence contracts/testing.md#distinguishing-cases Cases where a naive search for '/**' would be wrong, a closed block and a line comment, sit beside the open blocks.
-// @evidence contracts/testing.md#execution-ownership Directly calls cursorInJSDoc on six authored strings and literal booleans in this process. It substitutes no seam, creates no directory, resolves no sidecar, loads no Program, and starts no consumer, child process, or LSP connection.
-func TestCursorInJSDocTracksTheBlock(t *testing.T) {
-  cases := []struct {
-    text string
-    want bool
-  }{
-    {"/**\n * @evi", true},
-    {"/** @evi", true},
-    {"/**\n * ok\n */\nconst x = @", false},
-    {"// @evi", false},
-    {"const x = 1; @", false},
-    // A second block after a closed one: the open must win again.
-    {"/** a */\n/**\n * @evi", true},
-  }
-  for _, entry := range cases {
-    if got := cursorInJSDoc(entry.text, len(entry.text)); got != entry.want {
-      t.Errorf("cursorInJSDoc(%q) = %v, want %v", entry.text, got, entry.want)
-    }
-  }
-}
-
-func inserts(items []LSPCompletionItem) []string {
-  out := []string{}
-  for _, item := range items {
-    out = append(out, item.Insert)
-  }
-  return out
-}
-
-func equalStrings(a, b []string) bool {
-  if len(a) != len(b) {
-    return false
-  }
-  for i := range a {
-    if a[i] != b[i] {
-      return false
-    }
-  }
-  return true
 }

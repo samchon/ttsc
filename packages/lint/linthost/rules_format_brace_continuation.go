@@ -35,18 +35,6 @@ import (
 // holds the target text and the rule emits nothing.
 type formatBraceContinuation struct{ optionsRule }
 
-// formatBraceContinuationOptions carries only the EOL setting. The push-down
-// direction copies the owning statement's own indent verbatim rather than
-// synthesizing one, so tabWidth and useTabs would decide nothing here and the
-// rule takes the same trimmed option surface `format/whitespace` does. The JSON
-// tag matches the `format` block key the config layer mirrors in (see
-// expandFormatBlock).
-type formatBraceContinuationOptions struct {
-  EndOfLine *string `json:"endOfLine"`
-}
-
-var formatBraceContinuationOptionsCache = newJSONOptionsCache[formatBraceContinuationOptions](nil)
-
 func (formatBraceContinuation) Name() string   { return "format/brace-continuation" }
 func (formatBraceContinuation) IsFormat() bool { return true }
 
@@ -75,11 +63,9 @@ func (formatBraceContinuation) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  opts, _ := formatBraceContinuationOptionsCache.getForContext(ctx)
-  eol := "\n"
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    eol = "\r\n"
-  }
+  // The keyword takes the indent of its statement as the source writes it, so
+  // the line break is all the rule needs of the layout.
+  eol := loadFormatLayout(ctx).eol
   src := ctx.File.Text()
   for _, continuation := range braceContinuations(node) {
     placeBraceContinuation(ctx, src, node, continuation, eol)

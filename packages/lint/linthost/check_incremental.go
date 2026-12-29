@@ -18,12 +18,19 @@ import (
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
-// Format 4 pairs findings with private build information that proves the
-// binding of each ambiguous name. Earlier answers may already be stale (#3225).
-const lintIncrementalStateFormat = 4
+// Format 6 names the package of each declaration that a type finding rests on,
+// for the reason of format 5 (#3807).
+//
+// Format 5 names what the Program resolved each specifier to that an observed
+// rule asked for. A finding of an older state may rest on such an answer without
+// naming it, and would pass for one that stands (#3794). Since format 4 the
+// private build information of a state proves the binding of each ambiguous name
+// (#3225).
+const lintIncrementalStateFormat = 6
 
 // persistedLintState holds the findings of one check. The files a later check
 // must lint again are those that moved since its build information, so the
@@ -52,11 +59,13 @@ type persistedFileLint struct {
   AstFindings           []persistedFinding        `json:"astFindings,omitempty"`
   TypeFindings          []persistedFinding        `json:"typeFindings,omitempty"`
   TypeFindingsValid     bool                      `json:"typeFindingsValid,omitempty"`
+  TypePackages          []packageAnswer           `json:"typePackages,omitempty"`
   HasTypeRules          bool                      `json:"hasTypeRules,omitempty"`
   HasObservedRules      bool                      `json:"hasObservedRules,omitempty"`
   HasUncacheableRules   bool                      `json:"hasUncacheableRules,omitempty"`
   ObservedFindings      []persistedFinding        `json:"observedFindings,omitempty"`
   ObservedTargets       []persistedObservedTarget `json:"observedTargets,omitempty"`
+  ObservedModules       []moduleAnswer            `json:"observedModules,omitempty"`
   ObservedUnwatched     bool                      `json:"observedUnwatched,omitempty"`
   UnknownDirectiveRules []string                  `json:"unknownDirectiveRules,omitempty"`
 }
@@ -219,12 +228,15 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     entry := cachedFileLint{
       ignored:             saved.Ignored,
       astFindings:         hydrateFindings(sf, saved.AstFindings),
-      typeFindings:        hydrateFindings(sf, saved.TypeFindings),
-      typeFindingsValid:   saved.TypeFindingsValid,
       hasTypeRules:        saved.HasTypeRules,
       hasObservedRules:    saved.HasObservedRules,
       hasUncacheableRules: saved.HasUncacheableRules,
       observedUnwatched:   saved.ObservedUnwatched,
+    }
+    if saved.TypeFindingsValid && (programModules{prog.tsProgram}).packagesStand(saved.TypePackages) {
+      entry.typeFindings = hydrateFindings(sf, saved.TypeFindings)
+      entry.typeFindingsValid = true
+      entry.typePackages = saved.TypePackages
     }
     if len(saved.UnknownDirectiveRules) > 0 {
       entry.directives = &lintInlineDirectives{
@@ -235,7 +247,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
       entry.directives = &lintInlineDirectives{summaryOnly: true}
     }
     if saved.HasObservedRules && !saved.ObservedUnwatched {
-      allMatch := true
+      allMatch := programModules{prog.tsProgram}.stand(sf, saved.ObservedModules)
       targets := make([]*importTarget, 0, len(saved.ObservedTargets))
       for _, savedTarget := range saved.ObservedTargets {
         if savedTarget.Query == "" {
@@ -252,9 +264,9 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
       if allMatch {
         entry.observedFindings = hydrateFindings(sf, saved.ObservedFindings)
         entry.observedTargets = targets
+        entry.observedModules = saved.ObservedModules
         entry.observedIndex = prog.importTargets
         entry.observedVersion = prog.importTargets.version
-        entry.observedTypesValid = true
       } else {
         // The findings are gone. A check that leaves this file to another
         // workspace package must not save it as one without findings
@@ -320,7 +332,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
 // only the files that were edited. The declaration output of a declaration file
 // is its text, which hides nothing.
 func (s *incrementalCheckSession) digestDetails(files []*shimast.SourceFile) {
-  if !s.engine.hasTypeScopedRules && !s.engine.observedReadsTypes {
+  if !s.engine.hasTypeScopedRules {
     return
   }
   var unknown []*shimast.SourceFile
@@ -393,7 +405,7 @@ func (s *incrementalCheckSession) finish() {
   }
   // No data says that the stored build information still describes the Program.
   if len(data) > 0 && !bytes.Equal(data, s.storedBuildInfo) {
-    if atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data) != nil {
+    if atomicfile.Write(filepath.Join(s.dir, "check.tsbuildinfo"), data) != nil {
       return
     }
     s.buildInfo = digestIncrementalFile(data)
@@ -430,10 +442,6 @@ func (s *incrementalCheckSession) finish() {
     }
     key := sf.PathKey()
     refs := s.fileRefs[key]
-    // An observed rule that reads types too has findings of old types where this
-    // check left an affected file to another workspace package. No target tells
-    // the next check so (samchon/ttsc#2930).
-    unwatched := entry.observedUnwatched || s.engine.observedReadsTypes && !entry.observedTypesValid
     saved := persistedFileLint{
       FileVersion:           s.fileVersions[key],
       Details:               s.details[key],
@@ -443,13 +451,15 @@ func (s *incrementalCheckSession) finish() {
       AstFindings:           dehydrateFindings(entry.astFindings),
       TypeFindings:          dehydrateFindings(entry.typeFindings),
       TypeFindingsValid:     entry.typeFindingsValid,
+      TypePackages:          entry.typePackages,
       HasTypeRules:          entry.hasTypeRules,
       HasObservedRules:      entry.hasObservedRules,
       HasUncacheableRules:   entry.hasUncacheableRules,
-      ObservedUnwatched:     entry.hasObservedRules && unwatched,
+      ObservedUnwatched:     entry.hasObservedRules && entry.observedUnwatched,
       UnknownDirectiveRules: extractUnknownDirectiveRules(entry.directives),
     }
-    if entry.hasObservedRules && !unwatched {
+    if entry.hasObservedRules && !entry.observedUnwatched {
+      saved.ObservedModules = entry.observedModules
       saved.ObservedFindings = dehydrateFindings(entry.observedFindings)
       if len(entry.observedTargets) > 0 {
         targets := make([]persistedObservedTarget, 0, len(entry.observedTargets))
@@ -476,7 +486,7 @@ func (s *incrementalCheckSession) finish() {
     state.Files[string(sf.FileName())] = saved
   }
   if encoded, err := json.Marshal(state); err == nil && !bytes.Equal(encoded, s.storedState) {
-    _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "lint-state.json"), encoded)
+    _ = atomicfile.Write(filepath.Join(s.dir, "lint-state.json"), encoded)
   }
 }
 
@@ -502,13 +512,7 @@ func snapshotResolvedReferences(program *shimcompiler.Program, file *shimast.Sou
 }
 
 func lintIncrementalConfigHash(opts *subcommandOpts, prog *program, rules RuleResolver, engine *Engine) (string, bool) {
-  state := ruleConfigState(rules)
-  for _, tracked := range state.files {
-    if !tracked {
-      return "", false
-    }
-  }
-  deps := slices.Clone(state.dependencies)
+  deps := slices.Clone(ruleConfigState(rules).dependencies)
   for _, dep := range deps {
     if !dep.IdentityStable {
       return "", false
@@ -641,7 +645,7 @@ func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
   var out []string
   for _, rec := range directives.records {
     for _, raw := range rec.ruleList {
-      name := normalizeDirectiveRuleName(raw)
+      name := normalizeBuiltinRuleName(raw)
       if name == "" {
         continue
       }
@@ -661,35 +665,4 @@ func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
 func digestIncrementalFile(data []byte) string {
   sum := sha256.Sum256(data)
   return hex.EncodeToString(sum[:])
-}
-
-// incrementalStagingPrefix starts the name of a file whose writer has not
-// renamed it into place yet.
-const incrementalStagingPrefix = ".lint-inc-"
-
-func atomicWriteIncrementalFile(target string, data []byte) error {
-  dir := filepath.Dir(target)
-  temp, err := os.CreateTemp(dir, incrementalStagingPrefix+"*")
-  if err != nil {
-    return err
-  }
-  name := temp.Name()
-  cleanup := true
-  defer func() {
-    if cleanup {
-      _ = os.Remove(name)
-    }
-  }()
-  if _, err := temp.Write(data); err != nil {
-    _ = temp.Close()
-    return err
-  }
-  if err := temp.Close(); err != nil {
-    return err
-  }
-  if err := os.Rename(name, target); err != nil {
-    return err
-  }
-  cleanup = false
-  return nil
 }

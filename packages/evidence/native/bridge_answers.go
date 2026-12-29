@@ -13,6 +13,7 @@ import (
   "strings"
   "time"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
@@ -22,13 +23,13 @@ const (
   // bridgeAnswersDirectory holds the kept answers of an installation's projects
   // and nothing else. `ttsc clean` removes it by this name.
   bridgeAnswersDirectory = "ttsc-evidence-answers"
-  // bridgeAnswersLimit bounds the answers of one loader in one project.
+  // bridgeAnswersLimit bounds the answers that one loader keeps of documents one
+  // project no longer has.
   bridgeAnswersLimit = 64
   // bridgeAnswersAge is how long an answer stays after its last use.
   bridgeAnswersAge = 30 * 24 * time.Hour
-  // bridgeAnswersStaging starts the name of a file that is being written, and
-  // bridgeAnswersStagingAge is the age at which no running writer owns it.
-  bridgeAnswersStaging    = ".staging-"
+  // bridgeAnswersStagingAge is the age at which no running writer owns a staging
+  // file.
   bridgeAnswersStagingAge = time.Hour
 )
 
@@ -160,8 +161,9 @@ func (answers *bridgeAnswers) find(documents string, outcome any) bool {
 // from. A process that could not observe its modules, or that is not the
 // executable that was started, as behind a version manager's shim, proves
 // nothing for the next launch. A file that cannot be written only costs the next
-// launch its process.
-func (answers *bridgeAnswers) keep(observed bridgeObservation, outcomes map[string]any) {
+// launch its process. standing names every document the project has, answered
+// now or before.
+func (answers *bridgeAnswers) keep(observed bridgeObservation, outcomes map[string]any, standing ...string) {
   if answers == nil || len(outcomes) == 0 || !observed.evaluation().Proven() {
     return
   }
@@ -172,46 +174,42 @@ func (answers *bridgeAnswers) keep(observed bridgeObservation, outcomes map[stri
   if entry, err := os.Lstat(answers.directory); err != nil || !entry.IsDir() {
     return
   }
-  for documents, outcome := range outcomes {
-    body, err := json.Marshal(map[string]any{"observed": observed, "outcome": outcome})
-    if err != nil {
-      return
-    }
-    answers.write(answers.file(documents), body)
-  }
-  answers.prune()
-}
-
-// write replaces one file at once, so no reader meets a part of it.
-func (answers *bridgeAnswers) write(file string, body []byte) {
-  staging, err := os.CreateTemp(answers.directory, bridgeAnswersStaging+"*")
+  encodedObserved, err := json.Marshal(observed)
   if err != nil {
     return
   }
-  _, err = staging.Write(body)
-  if closed := staging.Close(); err == nil {
-    err = closed
+  type keptBridgeAnswer struct {
+    Observed json.RawMessage `json:"observed"`
+    Outcome  any             `json:"outcome"`
   }
-  now := answers.now()
-  if err == nil {
-    err = os.Chtimes(staging.Name(), now, now)
+  for documents, outcome := range outcomes {
+    body, err := json.Marshal(keptBridgeAnswer{Observed: encodedObserved, Outcome: outcome})
+    if err != nil {
+      return
+    }
+    if file := answers.file(documents); atomicfile.Write(file, body) == nil {
+      now := answers.now()
+      _ = os.Chtimes(file, now, now)
+    }
+    standing = append(standing, documents)
   }
-  if err == nil {
-    err = os.Rename(staging.Name(), file)
-  }
-  if err != nil {
-    _ = os.Remove(staging.Name())
-  }
+  answers.prune(standing)
 }
 
-// prune removes the answers no launch used for a month, the oldest beyond the
-// limit of this loader and project, and the staging files of killed writers.
-func (answers *bridgeAnswers) prune() {
+// prune removes the answers no launch used for a month, the oldest of this loader
+// and project beyond the limit, and the staging files of killed writers. An
+// answer for a standing document counts toward no limit: a project of more
+// documents than that would lose some of them at each launch.
+func (answers *bridgeAnswers) prune(standing []string) {
   entries, err := os.ReadDir(answers.directory)
   if err != nil {
     return
   }
   now := answers.now()
+  spared := map[string]bool{}
+  for _, documents := range standing {
+    spared[filepath.Base(answers.file(documents))] = true
+  }
   own := []os.FileInfo{}
   for _, entry := range entries {
     info, err := entry.Info()
@@ -219,12 +217,12 @@ func (answers *bridgeAnswers) prune() {
       continue
     }
     limit := bridgeAnswersAge
-    if strings.HasPrefix(info.Name(), bridgeAnswersStaging) {
+    if strings.HasPrefix(info.Name(), atomicfile.StagingPrefix) {
       limit = bridgeAnswersStagingAge
     }
     if now.Sub(info.ModTime()) >= limit {
       _ = os.Remove(filepath.Join(answers.directory, info.Name()))
-    } else if strings.HasPrefix(info.Name(), answers.project) {
+    } else if strings.HasPrefix(info.Name(), answers.project) && !spared[info.Name()] {
       own = append(own, info)
     }
   }
@@ -275,12 +273,21 @@ func nodeSettings(environment []string, goos string) (settings []string, inert b
       continue
     }
     for _, option := range strings.Fields(value) {
-      inert = inert && slices.ContainsFunc(inertNodeOptions, func(known string) bool {
-        return option == known && !strings.HasSuffix(known, "=") ||
-          strings.HasSuffix(known, "=") && strings.HasPrefix(option, known)
-      })
+      inert = inert && isInertNodeOption(option)
     }
   }
   slices.Sort(settings)
   return settings, inert
+}
+
+// isInertNodeOption matches Node.js's underscore/hyphen flag canonicalization
+// and requires a non-empty value after `=` for value-bearing options, matching
+// TrustedPreloadGraph.ts.
+func isInertNodeOption(option string) bool {
+  flag, value, hasValue := strings.Cut(option, "=")
+  canonicalFlag := strings.ReplaceAll(flag, "_", "-")
+  if hasValue {
+    return value != "" && slices.Contains(inertNodeOptions, canonicalFlag+"=")
+  }
+  return slices.Contains(inertNodeOptions, canonicalFlag)
 }

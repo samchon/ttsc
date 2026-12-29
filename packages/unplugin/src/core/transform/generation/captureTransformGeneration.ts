@@ -4,10 +4,10 @@ import {
   type ITtscCompilerTransformation,
   TtscCompiler,
 } from "ttsc";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 import { compilerUsesCaseSensitiveFileNames } from "ttsc/tsconfig";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
-import { traceInvocation } from "../../tracing/traceInvocation";
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import { mergeMembershipPolicyOverlay } from "../../tsconfig/mergeMembershipPolicyOverlay";
 import { readTsconfigSourceSnapshot } from "../../tsconfig/readTsconfigSourceSnapshot";
@@ -161,6 +161,9 @@ export async function captureTransformGeneration(props: {
   /** False for preparation, whose source read is not a host module delivery. */
   reportDivergence?: boolean;
 
+  /** Receives the report of a host rewrite; stderr when omitted. */
+  notice?: (text: string) => void;
+
   /** Optional delivery epoch to which this captured observation belongs. */
   deliveryEpoch?: number;
 
@@ -262,9 +265,9 @@ export async function captureTransformGeneration(props: {
   let sharedClaim:
     | Extract<TtscSharedCompileClaim, { kind: "compile" }>
     | undefined;
-  let captured: TtscCachedProjectTransform | undefined;
+  let captured!: TtscCachedProjectTransform;
   let captureFailed = false;
-  const compileTrace = traceInvocation();
+  const compileTrace = SharedE2ETrace.open();
   try {
     if (props.retainProjectMembership) {
       try {
@@ -405,10 +408,11 @@ export async function captureTransformGeneration(props: {
     // proven below like one compiled here, against this worker's own
     // filesystem and inside the window its tracker already watches. No state
     // names the files of a compiler the user builds (samchon/ttsc#2746).
+    const compilerSource = environmentOfCompiler.source(compilerEnvironment);
     const state =
       props.session !== undefined &&
       before.complete &&
-      !environmentOfCompiler.declaresCompiler(compilerEnvironment)
+      compilerSource === undefined
         ? sharedCompileState({
             directories: before.projectDirectories,
             hashes: before.hashes,
@@ -474,15 +478,7 @@ export async function captureTransformGeneration(props: {
           tsconfig: configured.path,
         },
       });
-      const name =
-        process.platform === "win32"
-          ? Object.keys(compilerEnvironment)
-              .filter((key) => key.toUpperCase() === "TTSC_TSGO_SOURCE")
-              .sort()[0]
-          : "TTSC_TSGO_SOURCE";
-      const compilerSource =
-        name === undefined ? undefined : compilerEnvironment[name];
-      if (compilerSource && path.isAbsolute(compilerSource)) {
+      if (compilerSource !== undefined && path.isAbsolute(compilerSource)) {
         const file = path.resolve(compilerSource);
         // A repair may land after the failed read and before the exception
         // reaches this worker. Watch from the state before invoking it.
@@ -1017,7 +1013,7 @@ export async function captureTransformGeneration(props: {
           capturedSource?.ok === true &&
           capturedSource.hash === diskHash))
     )
-      reportDivergentDelivery(cached, props.currentFile);
+      reportDivergentDelivery(cached, props.currentFile, props.notice);
     // An adopted envelope failed either because the publication does not hold
     // on this disk or because this worker's own window moved around it, and
     // only the first speaks against the publication (samchon/ttsc#1479). The
@@ -1166,6 +1162,15 @@ export async function captureTransformGeneration(props: {
         cached,
         declaredInputs,
         inputStates: captureFailedGenerationInputStates(cached, failures),
+        ...(result.type === "success" || cached.projectHeldStill !== false
+          ? {}
+          : {
+              overtaken: {
+                dependencies: dependencyWitness,
+                inputHashes: before.hashes,
+                projectDirectories: before.projectDirectories,
+              },
+            }),
         projectInputHashes,
         projectWalkComplete: walkSnapshotComplete(
           inputSnapshot,
@@ -1261,9 +1266,6 @@ export async function captureTransformGeneration(props: {
       });
       throw error;
     }
-  }
-  if (captured === undefined) {
-    throw new Error("ttsc: transform generation capture produced no result");
   }
   transferCaptureClockReference(captured, clockReferenceDirectory);
   return captured;

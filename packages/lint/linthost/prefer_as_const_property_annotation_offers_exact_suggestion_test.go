@@ -6,8 +6,16 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestPreferAsConstPropertyAnnotationOffersExactSuggestion verifies a manual
-// property rewrite preserves modifiers and source outside the annotation.
+// TestPreferAsConstPropertyAnnotationOffersExactSuggestion verifies that the
+// suggestion for a property keeps its modifiers and every comment.
+//
+// The edit removes a type annotation out of the middle of a declaration, so
+// whatever stands beside it is easily lost.
+//
+//  1. Lint a public readonly property whose literal type repeats its value.
+//  2. Require one finding with one suggestion and no fix.
+//  3. Apply the suggestion and compare the whole source with the authored
+//     one.
 //
 // @evidence contracts/testing.md#behavioral-verification prefer-as-const offers exactly two manual edits for a literal property annotation, preserving public/readonly and surrounding comments.
 // @evidence contracts/testing.md#independent-expectations The complete literal property result retains modifier and before/annotation/tail/after payloads; exact two applied edits and no autofix distinguish the channels.

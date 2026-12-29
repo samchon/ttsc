@@ -1,24 +1,29 @@
 package linthost
 
 import (
+  "cmp"
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
   "fmt"
-  "os"
   "path/filepath"
   "regexp"
+  "slices"
   "strconv"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
-type boundariesElementTypes struct{ optionsRule }
-type boundariesExternal struct{ optionsRule }
-type boundariesEntryPoint struct{ optionsRule }
-type boundariesNoPrivate struct{ optionsRule }
-type boundariesNoUnknown struct{ optionsRule }
+// boundariesRule is embedded by the rules that share boundariesOptions.
+type boundariesRule struct{ optionsRule }
+
+type boundariesElementTypes struct{ boundariesRule }
+type boundariesExternal struct{ boundariesRule }
+type boundariesEntryPoint struct{ boundariesRule }
+type boundariesNoPrivate struct{ boundariesRule }
+type boundariesNoUnknown struct{ boundariesRule }
 
 func (boundariesElementTypes) Name() string { return "boundaries/element-types" }
 func (boundariesExternal) Name() string     { return "boundaries/external" }
@@ -34,39 +39,19 @@ func (boundariesNoPrivate) Visits() []shimast.Kind    { return []shimast.Kind{sh
 func (boundariesNoUnknown) Visits() []shimast.Kind    { return []shimast.Kind{shimast.KindSourceFile} }
 func (boundariesDependencies) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 
-// These four rules resolve relative import specifiers on disk, so their findings
-// depend on external filesystem state beyond the SourceFile AST.
-func (boundariesElementTypes) ReadsExternalState() bool { return true }
-func (boundariesEntryPoint) ReadsExternalState() bool   { return true }
-func (boundariesNoPrivate) ReadsExternalState() bool    { return true }
-func (boundariesNoUnknown) ReadsExternalState() bool    { return true }
+// The rules follow a relative specifier on disk and any other one through the
+// Program, so their findings depend on more than the text of the file.
+func (boundariesRule) ReadsExternalState() bool { return true }
 
 func (boundariesElementTypes) Check(ctx *Context, node *shimast.Node) {
-  decoded := decodeBoundariesOptionsCached(ctx)
-  opts := decoded.options
-  if len(decoded.compiled.elements) == 0 {
-    return
-  }
-  fileName := string(ctx.File.FileName())
-  source := classifyBoundaryFileCached(ctx, decoded.compiled, fileName)
-  if source == nil {
-    return
-  }
-  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
-    if !dep.relative {
-      continue
-    }
-    targetPath, ok := resolveBoundaryImportCached(ctx, fileName, dep.specifier)
-    if !ok {
-      continue
-    }
-    target := classifyBoundaryFileCached(ctx, decoded.compiled, targetPath)
-    if target == nil || sameBoundaryElement(source, target) {
-      continue
+  opts := decodeBoundariesOptionsCached(ctx).options
+  visitBoundaryImports(ctx, node, func(dep boundaryDependency, _ string, source, target *boundaryFile) {
+    if source == nil || target == nil || sameBoundaryElement(source, target) {
+      return
     }
     policy, rule := evaluateBoundaryPolicy(opts, source.Type, target.Type)
     if policy != "disallow" {
-      continue
+      return
     }
     message := fmt.Sprintf("Import from boundary element %q is not allowed in %q.", target.Type, source.Type)
     if rule != nil && rule.Message != "" {
@@ -75,14 +60,17 @@ func (boundariesElementTypes) Check(ctx *Context, node *shimast.Node) {
     } else if rule != nil {
       message += describeBoundaryAllowed(rule.Allow)
     }
-    reportBoundaryDependency(ctx, dep, message)
-  }
+    ctx.Report(dep.node, message)
+  })
 }
 
 func (boundariesExternal) Check(ctx *Context, node *shimast.Node) {
   opts := decodeBoundariesOptionsCached(ctx).options
   for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
     if dep.relative {
+      continue
+    }
+    if _, local := resolveBoundaryModule(ctx, dep); local {
       continue
     }
     name := boundaryPackageName(dep.specifier)
@@ -92,121 +80,78 @@ func (boundariesExternal) Check(ctx *Context, node *shimast.Node) {
     if !disallowed && allowed {
       continue
     }
-    message := fmt.Sprintf("External dependency %q is not allowed.", dep.specifier)
-    if opts.Message != "" {
-      message = opts.Message
-    } else {
-      message += describeBoundaryAllowed(opts.Allow)
+    message := opts.Message
+    if message == "" {
+      message = fmt.Sprintf("External dependency %q is not allowed.", dep.specifier) + describeBoundaryAllowed(opts.Allow)
     }
-    reportBoundaryDependency(ctx, dep, message)
+    ctx.Report(dep.node, message)
   }
 }
 
 func (boundariesEntryPoint) Check(ctx *Context, node *shimast.Node) {
-  decoded := decodeBoundariesOptionsCached(ctx)
-  if len(decoded.compiled.elements) == 0 {
-    return
-  }
-  fileName := string(ctx.File.FileName())
-  source := classifyBoundaryFileCached(ctx, decoded.compiled, fileName)
-  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
-    if !dep.relative {
-      continue
+  visitBoundaryImports(ctx, node, func(dep boundaryDependency, _ string, source, target *boundaryFile) {
+    if target == nil || len(target.Entry) == 0 || source != nil && sameBoundaryElement(source, target) ||
+      matchBoundaryElementLocalPattern(target.Entry, target) {
+      return
     }
-    targetPath, ok := resolveBoundaryImportCached(ctx, fileName, dep.specifier)
-    if !ok {
-      continue
-    }
-    target := classifyBoundaryFileCached(ctx, decoded.compiled, targetPath)
-    if target == nil || len(target.Entry) == 0 {
-      continue
-    }
-    if source != nil && sameBoundaryElement(source, target) {
-      continue
-    }
-    if matchBoundaryElementLocalPattern(target.Entry, target) {
-      continue
-    }
-    reportBoundaryDependency(ctx, dep, fmt.Sprintf(
+    ctx.Report(dep.node, fmt.Sprintf(
       "Import %q through an allowed boundary entry point.%s",
       target.RelativePath,
       describeBoundaryAllowed(target.Entry),
     ))
-  }
+  })
 }
 
 func (boundariesNoPrivate) Check(ctx *Context, node *shimast.Node) {
-  decoded := decodeBoundariesOptionsCached(ctx)
-  if len(decoded.compiled.elements) == 0 {
-    return
-  }
-  fileName := string(ctx.File.FileName())
-  source := classifyBoundaryFileCached(ctx, decoded.compiled, fileName)
-  if source == nil {
-    return
-  }
-  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
-    if !dep.relative {
-      continue
+  visitBoundaryImports(ctx, node, func(dep boundaryDependency, _ string, source, target *boundaryFile) {
+    if source == nil || target == nil || sameBoundaryElement(source, target) ||
+      !matchBoundaryElementLocalPattern(target.Private, target) {
+      return
     }
-    targetPath, ok := resolveBoundaryImportCached(ctx, fileName, dep.specifier)
-    if !ok {
-      continue
-    }
-    target := classifyBoundaryFileCached(ctx, decoded.compiled, targetPath)
-    if target == nil || len(target.Private) == 0 {
-      continue
-    }
-    if sameBoundaryElement(source, target) || !matchBoundaryElementLocalPattern(target.Private, target) {
-      continue
-    }
-    reportBoundaryDependency(ctx, dep, fmt.Sprintf("Do not import private boundary file %q from another element.", target.RelativePath))
-  }
+    ctx.Report(dep.node, fmt.Sprintf("Do not import private boundary file %q from another element.", target.RelativePath))
+  })
 }
 
 func (boundariesNoUnknown) Check(ctx *Context, node *shimast.Node) {
-  decoded := decodeBoundariesOptionsCached(ctx)
-  opts := decoded.options
-  if len(decoded.compiled.elements) == 0 {
-    return
-  }
-  fileName := string(ctx.File.FileName())
-  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
-    if !dep.relative {
-      continue
+  opts := decodeBoundariesOptionsCached(ctx).options
+  visitBoundaryImports(ctx, node, func(dep boundaryDependency, path string, _, target *boundaryFile) {
+    if target != nil {
+      return
     }
-    targetPath, ok := resolveBoundaryImportCached(ctx, fileName, dep.specifier)
-    if !ok {
-      continue
-    }
-    if classifyBoundaryFileCached(ctx, decoded.compiled, targetPath) != nil {
-      continue
-    }
-    reportBoundaryDependency(ctx, dep, fmt.Sprintf(
+    ctx.Report(dep.node, fmt.Sprintf(
       "Imported file %q does not match any configured boundary element.%s",
-      boundaryDisplayPath(targetPath),
+      boundaryDisplayPath(ctx, path),
       describeBoundaryElements(opts.Elements),
     ))
+  })
+}
+
+// visitBoundaryImports hands visit every import of a file of the project with
+// that file's path, the element of the importing file and the one of the
+// imported file. An element is nil for a file that belongs to none.
+func visitBoundaryImports(
+  ctx *Context,
+  node *shimast.Node,
+  visit func(dep boundaryDependency, path string, source, target *boundaryFile),
+) {
+  compiled := decodeBoundariesOptionsCached(ctx).compiled
+  if len(compiled.elements) == 0 {
+    return
+  }
+  source := classifyBoundaryFileCached(ctx, compiled, string(ctx.File.FileName()))
+  for _, dep := range collectBoundaryDependenciesCached(ctx, node) {
+    if path, ok := resolveBoundaryModule(ctx, dep); ok {
+      visit(dep, path, source, classifyBoundaryFileCached(ctx, compiled, path))
+    }
   }
 }
 
 type boundaryStringList []string
 
 func (l *boundaryStringList) UnmarshalJSON(data []byte) error {
-  if string(data) == "null" {
-    *l = nil
-    return nil
+  if err := textOrListOption((*[]string)(l))(data); err != nil {
+    return fmt.Errorf("a list must be %w, not %s", err, data)
   }
-  var single string
-  if err := json.Unmarshal(data, &single); err == nil {
-    *l = boundaryStringList{single}
-    return nil
-  }
-  var many []string
-  if err := json.Unmarshal(data, &many); err != nil {
-    return err
-  }
-  *l = boundaryStringList(many)
   return nil
 }
 
@@ -288,9 +233,10 @@ type decodedBoundariesOptions struct {
 }
 
 type boundaryClassifyKey struct {
-  cwd         string
-  elementsKey string
-  fileName    string
+  cwd             string
+  isCaseSensitive bool
+  elementsKey     string
+  fileName        string
 }
 
 const boundaryClassifyCacheLimit = 65536
@@ -298,9 +244,8 @@ const boundaryClassifyCacheLimit = 65536
 var (
   boundariesOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedBoundariesOptions, error) {
     var opts boundariesOptions
-    if len(raw) > 0 {
-      _ = json.Unmarshal(raw, &opts)
-    }
+    // What the decoder read before a value of a wrong type stays in force.
+    _ = decodeRuleOptions(raw, &opts)
     return decodedBoundariesOptions{
       options:  opts,
       compiled: compileBoundaryElements(opts.Elements),
@@ -311,9 +256,6 @@ var (
 )
 
 func compileBoundaryElements(elements []boundaryElement) compiledBoundaryElements {
-  if len(elements) == 0 {
-    return compiledBoundaryElements{}
-  }
   h := sha256.New()
   writeField := func(s string) {
     var buf [24]byte
@@ -340,13 +282,6 @@ func compileBoundaryElements(elements []boundaryElement) compiledBoundaryElement
       continue
     }
     normPattern := strings.TrimPrefix(normalizeBoundaryPath(elem.Pattern), "./")
-    if normPattern == "" {
-      continue
-    }
-    re := boundaryPatternRegexp(normPattern)
-    if re == nil {
-      continue
-    }
     writeField(elem.Type)
     writeField(normPattern)
     writeList(elem.Entry)
@@ -354,22 +289,15 @@ func compileBoundaryElements(elements []boundaryElement) compiledBoundaryElement
     compiled = append(compiled, compiledBoundaryElement{
       element:     elem,
       normPattern: normPattern,
-      patternRe:   re,
+      patternRe:   boundaryPatternRegexp(normPattern),
       rootRe:      boundaryElementRootRegexp(normPattern),
       staticRoot:  boundaryElementStaticRoot(normPattern),
     })
-  }
-  if len(compiled) == 0 {
-    return compiledBoundaryElements{}
   }
   return compiledBoundaryElements{
     key:      hex.EncodeToString(h.Sum(nil)),
     elements: compiled,
   }
-}
-
-func decodeBoundariesOptions(ctx *Context) boundariesOptions {
-  return decodeBoundariesOptionsCached(ctx).options
 }
 
 func decodeBoundariesOptionsCached(ctx *Context) decodedBoundariesOptions {
@@ -395,29 +323,34 @@ func collectBoundaryPolicyDependenciesCached(ctx *Context, node *shimast.Node) [
   return deps
 }
 
-func resolveBoundaryImportCached(ctx *Context, sourceFileName, specifier string) (string, bool) {
-  if !isRelativeBoundarySpecifier(specifier) {
-    return "", false
+// resolveBoundaryModule returns the file of the project that an import names. The
+// Program follows an alias. A file below node_modules belongs to a package.
+func resolveBoundaryModule(ctx *Context, dependency boundaryDependency) (string, bool) {
+  if dependency.relative {
+    return resolveBoundaryImportCached(ctx, string(ctx.File.FileName()), dependency.specifier)
   }
+  path, ok := ctx.moduleFile(dependency.node)
+  return path, ok && !boundaryPathHasSegment(path, "node_modules")
+}
+
+func boundaryPathHasSegment(path, segment string) bool {
+  return strings.Contains("/"+strings.ToLower(normalizeBoundaryPath(path))+"/", "/"+segment+"/")
+}
+
+func resolveBoundaryImportCached(ctx *Context, sourceFileName, specifier string) (string, bool) {
   answer := ctx.importTarget(filepath.Join(filepath.Dir(sourceFileName), filepath.FromSlash(specifier)))
   return answer.path, answer.ok
 }
 
 func classifyBoundaryFileCached(ctx *Context, compiled compiledBoundaryElements, fileName string) *boundaryFile {
-  if compiled.key == "" || len(compiled.elements) == 0 {
-    return nil
-  }
-  cwd := ""
-  if ctx != nil && ctx.CurrentDirectory != "" {
-    cwd = ctx.CurrentDirectory
-  } else if wd, err := os.Getwd(); err == nil {
-    cwd = wd
-  }
   // The compiler uses slashes while import probes return native paths. Keep
   // one classification for both without folding case or POSIX backslashes.
-  key := boundaryClassifyKey{cwd: cwd, elementsKey: compiled.key, fileName: filepath.ToSlash(fileName)}
+  key := boundaryClassifyKey{
+    cwd: ctx.CurrentDirectory, isCaseSensitive: ctx.modules.isCaseSensitive(),
+    elementsKey: compiled.key, fileName: filepath.ToSlash(fileName),
+  }
   return boundaryClassifyCache.getOrCompute(key, func() *boundaryFile {
-    return classifyBoundaryFileCompiled(fileName, cwd, compiled.elements)
+    return classifyBoundaryFileCompiled(fileName, key.cwd, key.isCaseSensitive, compiled.elements)
   })
 }
 
@@ -432,7 +365,7 @@ func collectBoundaryPolicyDependencies(node *shimast.Node) []boundaryDependency 
 func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []boundaryDependency {
   out := []boundaryDependency{}
   appendDependency := func(sourceNode *shimast.Node, specifier, kind, nodeKind string, specifiers []string) {
-    if sourceNode == nil || specifier == "" {
+    if specifier == "" {
       return
     }
     out = append(out, boundaryDependency{
@@ -450,26 +383,21 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
     return false
   }
   walk = func(n *shimast.Node) {
-    if n == nil {
-      return
-    }
     switch n.Kind {
     case shimast.KindImportDeclaration:
-      if imp := n.AsImportDeclaration(); imp != nil && imp.ModuleSpecifier != nil {
-        specifier := stringLiteralText(imp.ModuleSpecifier)
-        names, typeOnly := noRestrictedImportsImportNames(imp)
-        appendDependency(
-          imp.ModuleSpecifier,
-          specifier,
-          boundaryDependencyKind(typeOnly, false),
-          "ImportDeclaration",
-          boundaryImportedNames(names),
-        )
-      }
+      imp := n.AsImportDeclaration()
+      names, typeOnly := importedNamesOf(imp)
+      appendDependency(
+        imp.ModuleSpecifier,
+        stringLiteralText(imp.ModuleSpecifier),
+        boundaryDependencyKind(typeOnly, false),
+        "ImportDeclaration",
+        boundaryImportedNames(names),
+      )
     case shimast.KindExportDeclaration:
-      if exp := n.AsExportDeclaration(); exp != nil && exp.ModuleSpecifier != nil {
+      if exp := n.AsExportDeclaration(); exp.ModuleSpecifier != nil {
         specifier := stringLiteralText(exp.ModuleSpecifier)
-        names, typeOnly := noRestrictedImportsExportNames(nil, n, exp)
+        names, typeOnly := reexportedNamesOf(nil, n, exp)
         appendDependency(
           exp.ModuleSpecifier,
           specifier,
@@ -483,32 +411,23 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
         break
       }
       declaration := n.AsImportEqualsDeclaration()
-      if declaration != nil && declaration.ModuleReference != nil &&
-        declaration.ModuleReference.Kind == shimast.KindExternalModuleReference {
-        module := declaration.ModuleReference.AsExternalModuleReference()
-        if module != nil && module.Expression != nil {
-          appendDependency(
-            module.Expression,
-            stringLiteralText(module.Expression),
-            boundaryDependencyKind(declaration.IsTypeOnly, false),
-            "ImportEqualsDeclaration",
-            nil,
-          )
-        }
+      if declaration.ModuleReference.Kind == shimast.KindExternalModuleReference {
+        module := declaration.ModuleReference.Expression()
+        appendDependency(
+          module,
+          stringLiteralText(module),
+          boundaryDependencyKind(declaration.IsTypeOnly, false),
+          "ImportEqualsDeclaration",
+          nil,
+        )
       }
     case shimast.KindCallExpression:
-      if !extended {
-        break
-      }
       call := n.AsCallExpression()
       // `import(module, { with })` names its attributes behind the module.
-      if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+      if len(call.Arguments.Nodes) == 0 {
         break
       }
       argument := call.Arguments.Nodes[0]
-      if argument == nil {
-        break
-      }
       switch {
       case call.Expression.Kind == shimast.KindImportKeyword:
         appendDependency(argument, stringLiteralText(argument), "value", "ImportCall", nil)
@@ -516,20 +435,14 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
         appendDependency(argument, stringLiteralText(argument), "value", "RequireCall", nil)
       }
     case shimast.KindImportType:
-      if !extended {
-        break
-      }
       imported := n.AsImportTypeNode()
-      if imported == nil || imported.Argument == nil || imported.Argument.Kind != shimast.KindLiteralType {
+      if imported.Argument.Kind != shimast.KindLiteralType {
         break
       }
-      literalType := imported.Argument.AsLiteralTypeNode()
-      if literalType == nil || literalType.Literal == nil {
-        break
-      }
+      literal := imported.Argument.AsLiteralTypeNode().Literal
       appendDependency(
-        literalType.Literal,
-        stringLiteralText(literalType.Literal),
+        literal,
+        stringLiteralText(literal),
         // An `import("m")` node in type position resolves types only, so it
         // is a `type` dependency; the `typeof import("m")` flavor queries the
         // module's value shape and keeps the dedicated `typeof` kind.
@@ -564,7 +477,7 @@ func boundaryDependencyKind(typeOnly, typeOf bool) string {
   return "value"
 }
 
-func boundaryImportedNames(names []noRestrictedImportsImportedName) []string {
+func boundaryImportedNames(names []importedName) []string {
   out := make([]string, 0, len(names))
   for _, name := range names {
     if name.name != "" {
@@ -574,21 +487,9 @@ func boundaryImportedNames(names []noRestrictedImportsImportedName) []string {
   return uniqueBoundaryStrings(out)
 }
 
-func classifyBoundaryFile(fileName string, elements []boundaryElement) *boundaryFile {
-  cwd, _ := os.Getwd()
-  return classifyBoundaryFileWithCwd(fileName, cwd, elements)
-}
-
-func classifyBoundaryFileWithCwd(fileName, cwd string, elements []boundaryElement) *boundaryFile {
-  return classifyBoundaryFileCompiled(fileName, cwd, compileBoundaryElements(elements).elements)
-}
-
-func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBoundaryElement) *boundaryFile {
-  if len(elements) == 0 {
-    return nil
-  }
+func classifyBoundaryFileCompiled(fileName, cwd string, isCaseSensitive bool, elements []compiledBoundaryElement) *boundaryFile {
   normalized := normalizeBoundaryPath(fileName)
-  candidates := boundaryPathCandidatesNormalized(fileName, normalized, cwd)
+  candidates := boundaryPathCandidatesBelow(cwd, fileName, isCaseSensitive)
   var best *boundaryFile
   bestRank := 0
   for i := range elements {
@@ -596,7 +497,7 @@ func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBound
     rel := ""
     matched := false
     for _, candidate := range candidates {
-      if candidate != "" && ce.patternRe.MatchString(candidate) {
+      if ce.patternRe.MatchString(candidate) {
         rel = candidate
         matched = true
         break
@@ -624,10 +525,7 @@ func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBound
 }
 
 func evaluateBoundaryPolicy(opts boundariesOptions, fromType, targetType string) (string, *boundaryPolicyRule) {
-  defaultPolicy := opts.Default
-  if defaultPolicy == "" {
-    defaultPolicy = "allow"
-  }
+  defaultPolicy := cmp.Or(opts.Default, "allow")
   for i := range opts.Rules {
     rule := &opts.Rules[i]
     if len(rule.From) > 0 && !matchAnyBoundaryPattern(rule.From, fromType) {
@@ -646,19 +544,6 @@ func evaluateBoundaryPolicy(opts boundariesOptions, fromType, targetType string)
   return defaultPolicy, nil
 }
 
-var boundaryImportExtensions = [...]string{
-  ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
-}
-
-// boundarySourceExtensions lists what an import with a JavaScript extension
-// names before the JavaScript file itself.
-var boundarySourceExtensions = map[string][]string{
-  ".js":  {".ts", ".tsx", ".d.ts"},
-  ".jsx": {".tsx", ".ts", ".d.ts"},
-  ".mjs": {".mts", ".d.mts"},
-  ".cjs": {".cts", ".d.cts"},
-}
-
 // describeBoundaryAllowed renders a set of allowed patterns as a clause a
 // message can append, or "" when there is nothing to name.
 //
@@ -670,28 +555,7 @@ var boundarySourceExtensions = map[string][]string{
 // policy has no allowed set to offer and "allowed here: " with nothing after it
 // is worse than silence.
 func describeBoundaryAllowed(patterns boundaryStringList) string {
-  if len(patterns) == 0 {
-    return ""
-  }
-  items := make([]string, 0, len(patterns))
-  for _, pattern := range patterns {
-    if pattern == "" {
-      continue
-    }
-    items = append(items, pattern)
-  }
-  if len(items) == 0 {
-    return ""
-  }
-  // Truncate rather than print a wall. A message that scrolls off the line is
-  // its own failure, and the first several patterns are enough to orient.
-  const limit = 6
-  suffix := ""
-  if len(items) > limit {
-    suffix = ", ..."
-    items = items[:limit]
-  }
-  return " Allowed here: " + strings.Join(items, ", ") + suffix + "."
+  return describeBoundaryNames("Allowed here", patterns)
 }
 
 // describeBoundaryElements names the configured element types, for a
@@ -701,42 +565,33 @@ func describeBoundaryAllowed(patterns boundaryStringList) string {
 // a policy permits.
 func describeBoundaryElements(elements []boundaryElement) string {
   types := make([]string, 0, len(elements))
-  seen := map[string]struct{}{}
   for _, element := range elements {
-    if element.Type == "" {
-      continue
-    }
-    if _, ok := seen[element.Type]; ok {
-      continue
-    }
-    seen[element.Type] = struct{}{}
     types = append(types, element.Type)
   }
-  if len(types) == 0 {
-    return ""
-  }
-  const limit = 6
-  suffix := ""
-  if len(types) > limit {
-    suffix = ", ..."
-    types = types[:limit]
-  }
-  return " Configured elements: " + strings.Join(types, ", ") + suffix + "."
+  return describeBoundaryNames("Configured elements", types)
 }
 
-func reportBoundaryDependency(ctx *Context, dep boundaryDependency, message string) {
-  if dep.node != nil {
-    ctx.Report(dep.node, message)
-    return
+func describeBoundaryNames(label string, names []string) string {
+  names = uniqueBoundaryStrings(names)
+  if len(names) == 0 {
+    return ""
   }
-  ctx.ReportRange(0, 1, message)
+  // Truncate rather than print a wall. A message that scrolls off the line is
+  // its own failure, and the first several names are enough to orient.
+  const limit = 6
+  suffix := ""
+  if len(names) > limit {
+    suffix = ", ..."
+    names = names[:limit]
+  }
+  return " " + label + ": " + strings.Join(names, ", ") + suffix + "."
 }
 
 // matchBoundaryElementLocalPattern reports whether an `entry` or `private`
 // pattern names the file, by its path in the element or in the project. The
 // pattern `index.ts` names the one at the root of the element and no other.
 func matchBoundaryElementLocalPattern(patterns boundaryStringList, file *boundaryFile) bool {
-  return file != nil && matchAnyBoundaryPattern(patterns, file.LocalPath, file.RelativePath)
+  return matchAnyBoundaryPattern(patterns, file.LocalPath, file.RelativePath)
 }
 
 func matchAnyBoundaryPattern(patterns boundaryStringList, candidates ...string) bool {
@@ -759,15 +614,13 @@ func boundaryPatternMatch(pattern, candidate string) bool {
   if !strings.ContainsAny(pattern, "*?") {
     return pattern == candidate
   }
-  re := boundaryPatternRegexp(pattern)
-  return re != nil && re.MatchString(candidate)
+  return boundaryPatternRegexp(pattern).MatchString(candidate)
 }
 
 // boundaryPatterns memoizes the compiled form of each normalized boundary glob.
 // A project reuses the same few patterns for every import of every file, so the
-// translation to a regular expression is done once per distinct pattern. A
-// pattern that does not compile is cached as nil and never matches. The bound
-// drops the patterns of configurations that a resident host has replaced.
+// translation to a regular expression is done once per distinct pattern. The
+// bound drops the patterns of configurations that a resident host has replaced.
 var boundaryPatterns = newBoundedMap[string, *regexp.Regexp](boundaryPatternLimit)
 
 const boundaryPatternLimit = 4096
@@ -797,47 +650,34 @@ func compileBoundaryPattern(pattern string) *regexp.Regexp {
       expr.WriteByte('/')
     }
   }
-  re, err := regexp.Compile("^" + expr.String() + "$")
-  if err != nil {
-    return nil
-  }
-  return re
+  return regexp.MustCompile("^" + expr.String() + "$")
 }
 
+// boundaryPathCandidates returns path and each of its suffixes. A path below
+// some directory is one of the suffixes, so no directory is asked for.
 func boundaryPathCandidates(path string) []string {
-  cwd, _ := os.Getwd()
-  return boundaryPathCandidatesNormalized(path, normalizeBoundaryPath(path), cwd)
+  return boundaryPathCandidatesBelow("", path, true)
 }
 
-func boundaryPathCandidatesNormalized(rawPath, normalized, cwd string) []string {
+// boundaryPathCandidatesBelow returns the candidates of path. The one from cwd
+// on comes before the other suffixes, when path lies there.
+func boundaryPathCandidatesBelow(cwd, path string, isCaseSensitive bool) []string {
+  normalized := normalizeBoundaryPath(path)
   trimmed := strings.TrimPrefix(strings.TrimPrefix(normalized, "/"), "./")
   slashes := strings.Count(trimmed, "/")
   candidates := make([]string, 0, slashes+2)
   appendUnique := func(value string) {
-    if value == "" {
-      return
+    if !slices.Contains(candidates, value) {
+      candidates = append(candidates, value)
     }
-    for _, existing := range candidates {
-      if existing == value {
-        return
-      }
-    }
-    candidates = append(candidates, value)
   }
   appendUnique(trimmed)
-  if cwd != "" {
-    if rel, err := filepath.Rel(cwd, rawPath); err == nil && !strings.HasPrefix(rel, "..") {
-      appendUnique(strings.TrimPrefix(normalizeBoundaryPath(rel), "./"))
-    }
+  if relative, inside := pathidentity.Relative(cwd, path, isCaseSensitive); inside {
+    appendUnique(normalizeBoundaryPath(relative))
   }
-  for offset := 0; ; {
-    idx := strings.IndexByte(trimmed[offset:], '/')
-    if idx < 0 {
-      break
-    }
-    offset += idx + 1
-    if offset < len(trimmed) {
-      appendUnique(trimmed[offset:])
+  for index := range len(trimmed) {
+    if trimmed[index] == '/' {
+      appendUnique(trimmed[index+1:])
     }
   }
   return candidates
@@ -915,12 +755,13 @@ func boundaryPackageName(specifier string) string {
   return specifier
 }
 
-func boundaryDisplayPath(path string) string {
-  candidates := boundaryPathCandidates(path)
-  if len(candidates) == 0 {
-    return normalizeBoundaryPath(path)
+// boundaryDisplayPath names a file by its path below the current directory, or by
+// its whole path when it lies elsewhere.
+func boundaryDisplayPath(ctx *Context, path string) string {
+  if relative, inside := pathidentity.Relative(ctx.CurrentDirectory, path, ctx.modules.isCaseSensitive()); inside {
+    path = relative
   }
-  return candidates[0]
+  return normalizeBoundaryPath(path)
 }
 
 func normalizeBoundaryPath(path string) string {

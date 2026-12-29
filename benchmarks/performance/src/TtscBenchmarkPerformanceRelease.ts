@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,9 +17,11 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
 /**
  * Compares the published ttsc with the checkout across the product.
  *
- * A paired run alternates versions on one machine. The two CI jobs each run one
- * version. Reading memory takes processor time, so timing and memory samples
- * always come from separate runs.
+ * Both versions run on one machine in alternating turns, so that neither the
+ * machine nor a change of its speed decides a verdict (samchon/ttsc#3598). A
+ * run can also measure one version, for a report to join with another one.
+ * Reading memory takes processor time, so timing and memory samples always come
+ * from separate runs.
  */
 export class TtscBenchmarkPerformanceRelease {
   /** Measured turns of each variant, unless `TTSC_BENCH_RUNS` says otherwise. */
@@ -62,10 +65,14 @@ export class TtscBenchmarkPerformanceRelease {
     );
   }
 
-  /** Run both versions, a single matrix entry, or join completed samples. */
+  /** Run both versions, a single one, or join completed samples of each. */
   public static async main(arguments_: readonly string[]): Promise<void> {
-    const { positional } = TtscBenchmarkPerformanceOption.parse(arguments_);
-    const [lane, variant] = positional;
+    const [lane, variant, extra] = arguments_.filter(
+      (argument) => argument !== "--",
+    );
+    if (extra !== undefined) throw new Error(`unexpected argument ${extra}`);
+    if (lane === "compare" && variant !== undefined)
+      throw new Error(`unexpected argument ${variant}`);
     if (lane === "compare")
       return TtscBenchmarkPerformanceReleaseReport.compare();
     if (lane === undefined || !this.isLane(lane))
@@ -95,28 +102,49 @@ export class TtscBenchmarkPerformanceRelease {
     return Object.hasOwn(this.TURNS, name);
   }
 
+  /**
+   * Commit that the checkout holds.
+   *
+   * @param read Runs git, by default a process of its own.
+   */
+  public static candidate(
+    read: () => Pick<
+      SpawnSyncReturns<string>,
+      "error" | "status" | "stderr" | "stdout"
+    > = () =>
+      spawnSync("git", ["rev-parse", "HEAD"], {
+        cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
+        encoding: "utf8",
+      }),
+  ): string {
+    const { error, status, stderr, stdout } = read();
+    if (status !== 0)
+      throw new Error(
+        `git names no commit of the checkout: ${error?.message ?? stderr}`,
+      );
+    return stdout.trim();
+  }
+
   private async execute(): Promise<void> {
     try {
+      // A report without it is refused, so ask before the long measurement.
+      const candidate: string = TtscBenchmarkPerformanceRelease.candidate();
       if (this.lane === "automovie") this.installation.installAutomovie();
       else this.installation.install();
       const release =
         this.variant === "candidate"
           ? process.env.TTSC_BENCH_RELEASE!
           : this.installation.version("release");
-      if (
-        this.variant === "release" &&
-        release !== process.env.TTSC_BENCH_RELEASE
-      )
+      // The default of a paired run is a tag, which names no version.
+      const pin = process.env.TTSC_BENCH_RELEASE ?? "";
+      if ((this.variant === "release" || /^\d/.test(pin)) && release !== pin)
         throw new Error(`Unexpected installed ttsc version ${release}`);
       await this.measure();
       const model = os.cpus()[0]?.model.trim() || "unknown";
       this.report.write({
         variant: this.variant,
         ...(this.editPeaks.length ? { editPeaks: this.editPeaks } : {}),
-        candidate: spawnSync("git", ["rev-parse", "HEAD"], {
-          cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
-          encoding: "utf8",
-        }).stdout.trim(),
+        candidate,
         lane: this.lane,
         platform: `${process.platform}-${process.arch}`,
         processors: os.availableParallelism(),
@@ -161,30 +189,42 @@ export class TtscBenchmarkPerformanceRelease {
     }
   }
 
-  /**
-   * Runs `task` in turns for both variants. The first turn is discarded: it
-   * fills what the variants share, such as the system's page cache.
-   */
-  private async alternate(
-    task: (
-      variant: ITtscBenchmarkPerformanceRelease.Variant,
-      record: TtscBenchmarkPerformanceRelease.Recorder,
-      observed: boolean,
-    ) => Promise<void>,
+  /** Runs `task` in the turns that the lane takes for time and memory. */
+  private alternate(
+    task: TtscBenchmarkPerformanceRelease.IAlternateProps["task"],
     memoryTurns: number = this.lane === "launch" || this.lane === "lint"
       ? this.turns
       : TtscBenchmarkPerformanceRelease.MEMORY_TURNS,
   ): Promise<void> {
+    return TtscBenchmarkPerformanceRelease.alternate({
+      log: (line) => process.stdout.write(line),
+      memoryTurns,
+      report: this.report,
+      task,
+      turns: this.turns,
+      variants: this.installation.variants,
+    });
+  }
+
+  /**
+   * Runs `task` for every variant in every turn. Two variants run in the order
+   * A B B A, so neither always runs first. The first turn of the times is
+   * discarded: it fills what the variants share, such as the system's page
+   * cache.
+   */
+  public static async alternate(
+    props: TtscBenchmarkPerformanceRelease.IAlternateProps,
+  ): Promise<void> {
     for (const observed of [false, true]) {
       const first: number = observed ? 0 : -1;
-      const count: number = observed ? memoryTurns : this.turns;
+      const count: number = observed ? props.memoryTurns : props.turns;
       for (let turn: number = first; turn < count; ++turn) {
-        const variants = this.installation.variants;
-        const order = turn % 2 === 0 ? variants : [...variants].reverse();
+        const order =
+          turn % 2 === 0 ? props.variants : [...props.variants].reverse();
         for (const variant of order) {
           const said: string[] = [];
           const details: string[] = [];
-          await task(
+          await props.task(
             variant,
             (name, unit, value, writeSpan, detail) => {
               if ((unit === "MiB") !== observed) return;
@@ -204,13 +244,13 @@ export class TtscBenchmarkPerformanceRelease {
               } else if (detail)
                 details.push(`memory: ${name} ${JSON.stringify(detail)}`);
               if (turn >= 0)
-                this.report.record(name, unit, variant, value, writeSpan);
+                props.report.record(name, unit, variant, value, writeSpan);
             },
             observed,
           );
-          process.stdout.write(`${turn} ${variant}: ${said.join(", ")}\n`);
+          props.log(`${turn} ${variant}: ${said.join(", ")}\n`);
           for (const detail of details)
-            process.stdout.write(`${turn} ${variant} ${detail}\n`);
+            props.log(`${turn} ${variant} ${detail}\n`);
         }
       }
     }
@@ -627,6 +667,31 @@ export namespace TtscBenchmarkPerformanceRelease {
     writeSpan?: number,
     detail?: string | ITtscBenchmarkPerformanceRelease.IReading,
   ) => void;
+
+  /** Turns of one comparison and the work that each of them does. */
+  export interface IAlternateProps {
+    /** Receives one line for each finished variant and each detail of it. */
+    log: (line: string) => void;
+
+    /** Turns that read the memory. */
+    memoryTurns: number;
+
+    /** Takes the samples of every turn that counts. */
+    report: Pick<TtscBenchmarkPerformanceReleaseReport, "record">;
+
+    /** Measures one variant once. `observed` tells a memory turn from a time. */
+    task: (
+      variant: ITtscBenchmarkPerformanceRelease.Variant,
+      record: Recorder,
+      observed: boolean,
+    ) => Promise<void>;
+
+    /** Turns that take the time, without the discarded one. */
+    turns: number;
+
+    /** Variants in the order of the first counted turn. */
+    variants: readonly ITtscBenchmarkPerformanceRelease.Variant[];
+  }
 
   /** One edit of a watch session. */
   export interface IEdit {

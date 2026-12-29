@@ -23,20 +23,13 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
-  "fmt"
-  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 type unicornConsistentFunctionScoping struct{ optionsRule }
-
-type unicornConsistentFunctionScopingOptions struct {
-  checkArrowFunctions bool
-}
 
 // unicornConsistentFunctionScopingAnalysis holds the references of one file.
 type unicornConsistentFunctionScopingAnalysis struct {
@@ -76,7 +69,11 @@ func (unicornConsistentFunctionScoping) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
-var unicornConsistentFunctionScopingOptionsCache = newRuleOptionsCache(decodeUnicornConsistentFunctionScopingOptions)
+var unicornConsistentFunctionScopingOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (checkArrowFunctions bool, err error) {
+  checkArrowFunctions = true
+  err = readRuleObject(raw, map[string]func(json.RawMessage) error{"checkArrowFunctions": booleanOption(&checkArrowFunctions)})
+  return checkArrowFunctions, err
+})
 
 func (unicornConsistentFunctionScoping) ValidateOptions(raw json.RawMessage) error {
   _, err := unicornConsistentFunctionScopingOptionsCache.get(raw)
@@ -87,7 +84,7 @@ func (unicornConsistentFunctionScoping) Check(ctx *Context, node *shimast.Node) 
   if ctx == nil || ctx.File == nil || ctx.Checker == nil || node == nil {
     return
   }
-  options, err := unicornConsistentFunctionScopingOptionsCache.getForContext(ctx)
+  checkArrowFunctions, err := unicornConsistentFunctionScopingOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }
@@ -97,7 +94,7 @@ func (unicornConsistentFunctionScoping) Check(ctx *Context, node *shimast.Node) 
   }
   analysis := newUnicornConsistentFunctionScopingAnalysis(ctx)
   forEachFileNodeOf(ctx, unicornConsistentFunctionScopingKinds, func(function *shimast.Node) {
-    if function.Kind == shimast.KindArrowFunction && !options.checkArrowFunctions {
+    if function.Kind == shimast.KindArrowFunction && !checkArrowFunctions {
       return
     }
     scopes, ok := unicornConsistentFunctionScopingParentScopes(function)
@@ -118,39 +115,6 @@ func (unicornConsistentFunctionScoping) Check(ctx *Context, node *shimast.Node) 
   })
 }
 
-func decodeUnicornConsistentFunctionScopingOptions(
-  raw json.RawMessage,
-) (unicornConsistentFunctionScopingOptions, error) {
-  options := unicornConsistentFunctionScopingOptions{checkArrowFunctions: true}
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, fmt.Errorf("options must be an object")
-  }
-
-  var fields map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &fields); err != nil || fields == nil {
-    if err == nil {
-      err = fmt.Errorf("null object")
-    }
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  for name := range fields {
-    if name != "checkArrowFunctions" {
-      return options, fmt.Errorf("unknown option %q", name)
-    }
-  }
-  if value, exists := fields["checkArrowFunctions"]; exists {
-    if bytes.Equal(bytes.TrimSpace(value), []byte("null")) ||
-      json.Unmarshal(value, &options.checkArrowFunctions) != nil {
-      return options, fmt.Errorf("option %q must be a boolean", "checkArrowFunctions")
-    }
-  }
-  return options, nil
-}
-
 func newUnicornConsistentFunctionScopingAnalysis(ctx *Context) *unicornConsistentFunctionScopingAnalysis {
   analysis := &unicornConsistentFunctionScopingAnalysis{
     ctx:    ctx,
@@ -162,7 +126,7 @@ func newUnicornConsistentFunctionScopingAnalysis(ctx *Context) *unicornConsisten
     shimast.KindPrivateIdentifier,
   }, unicornConsistentFunctionScopingKinds...)
   forEachFileNodeOf(ctx, kinds, func(node *shimast.Node) {
-    if unicornConsistentFunctionScopingIsCandidate(node) {
+    if isPlainFunction(node) {
       analysis.starts[node] = len(analysis.references)
       return
     }
@@ -195,7 +159,7 @@ func (analysis *unicornConsistentFunctionScopingAnalysis) inside(
 ) []unicornConsistentFunctionScopingReference {
   rest := analysis.references[analysis.starts[function]:]
   for i, reference := range rest {
-    if !noLoopFuncNodeContains(function, reference.node) {
+    if !treeHolds(function, reference.node) {
       return rest[:i]
     }
   }
@@ -216,60 +180,15 @@ func unicornConsistentFunctionScopingIsImplicitArguments(
     shimast.SymbolValueDeclarationOf(symbol) == nil && len(shimast.SymbolDeclarationsOf(symbol)) == 0
 }
 
+// isReference reports whether a name or a private name reads something declared
+// elsewhere. TypeScript's scope manager counts types too: moving a function past
+// a local type alias or namespace breaks the program even though the reference
+// erases at runtime.
 func (analysis *unicornConsistentFunctionScopingAnalysis) isReference(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindPrivateIdentifier:
+  if node.Kind == shimast.KindPrivateIdentifier {
     return !unicornConsistentFunctionScopingIsPrivateDeclaration(node)
-  case shimast.KindIdentifier:
-  default:
-    return false
   }
-  if !unicornConsistentFunctionScopingIsSemanticReferenceIdentifier(node) {
-    return false
-  }
-  if parent := node.Parent; parent != nil && parent.Kind == shimast.KindBindingElement {
-    binding := parent.AsBindingElement()
-    if binding != nil && binding.PropertyName == node {
-      return false
-    }
-  }
-  return true
-}
-
-// TypeScript's scope manager treats type-space dependencies as references too:
-// moving a function past a local type alias or namespace would still break the
-// program even though the reference erases at runtime. The shared value helper
-// already handles qualified-name property slots; only a simple TypeReference's
-// TypeName needs to be admitted explicitly.
-func unicornConsistentFunctionScopingIsSemanticReferenceIdentifier(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil {
-    return node != nil
-  }
-  parent := node.Parent
-  switch parent.Kind {
-  case shimast.KindJsxAttribute,
-    shimast.KindNamedTupleMember,
-    shimast.KindImportAttribute,
-    shimast.KindNamespaceExport,
-    shimast.KindNamespaceExportDeclaration,
-    shimast.KindMetaProperty:
-    if parent.Name() == node {
-      return false
-    }
-  case shimast.KindJsxNamespacedName:
-    return false
-  }
-  if isValueReferenceIdentifier(node) {
-    return true
-  }
-  if parent.Kind != shimast.KindTypeReference {
-    return false
-  }
-  reference := parent.AsTypeReferenceNode()
-  return reference != nil && reference.TypeName == node
+  return node.Kind == shimast.KindIdentifier && isBindingReference(node)
 }
 
 // Checker symbols are the complete declaration oracle. Comparing against
@@ -370,11 +289,11 @@ func unicornConsistentFunctionScopingSymbolDeclaredInside(
   if symbol == nil || function == nil {
     return false
   }
-  if shimast.SymbolValueDeclarationOf(symbol) != nil && noLoopFuncNodeContains(function, shimast.SymbolValueDeclarationOf(symbol)) {
+  if shimast.SymbolValueDeclarationOf(symbol) != nil && treeHolds(function, shimast.SymbolValueDeclarationOf(symbol)) {
     return true
   }
   for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if declaration != nil && noLoopFuncNodeContains(function, declaration) {
+    if declaration != nil && treeHolds(function, declaration) {
       return true
     }
   }
@@ -546,11 +465,9 @@ func (walker *unicornConsistentFunctionScopingLexicalWalker) visitClassOuterPosi
   class *shimast.Node,
 ) {
   walker.visitDecorators(class)
-  if data := class.ClassLikeData(); data != nil && data.HeritageClauses != nil {
-    for _, clause := range data.HeritageClauses.Nodes {
-      if walker.visit(clause) {
-        return
-      }
+  for _, clause := range heritageClauses(class) {
+    if walker.visit(clause) {
+      return
     }
   }
   for _, member := range class.Members() {
@@ -608,10 +525,6 @@ var unicornConsistentFunctionScopingKinds = []shimast.Kind{
   shimast.KindArrowFunction,
 }
 
-func unicornConsistentFunctionScopingIsCandidate(node *shimast.Node) bool {
-  return node != nil && slices.Contains(unicornConsistentFunctionScopingKinds, node.Kind)
-}
-
 func unicornConsistentFunctionScopingParentScopes(
   function *shimast.Node,
 ) (unicornConsistentFunctionScopingScopeSet, bool) {
@@ -645,8 +558,7 @@ func unicornConsistentFunctionScopingParentScopes(
 func unicornConsistentFunctionScopingDefinitionParent(
   function *shimast.Node,
 ) (*shimast.Node, *shimast.Node) {
-  expression := unicornConsistentFunctionScopingOuterExpression(function)
-  parent := expression.Parent
+  expression, parent := outsideWrappers(function)
   if parent == nil {
     return nil, nil
   }
@@ -655,8 +567,7 @@ func unicornConsistentFunctionScopingDefinitionParent(
     directParent := parent
     chain := parent
     for {
-      outer := unicornConsistentFunctionScopingOuterExpression(chain)
-      next := outer.Parent
+      _, next := outsideWrappers(chain)
       if next == nil || next.Kind != shimast.KindArrowFunction {
         parent = directParent
         if next != nil && next.Kind == shimast.KindReturnStatement {
@@ -692,27 +603,6 @@ func unicornConsistentFunctionScopingDefinitionParent(
     parent = parent.Parent
   }
   return parent, block
-}
-
-func unicornConsistentFunctionScopingOuterExpression(node *shimast.Node) *shimast.Node {
-  current := node
-  for current != nil && current.Parent != nil {
-    parent := current.Parent
-    switch parent.Kind {
-    case shimast.KindParenthesizedExpression,
-      shimast.KindAsExpression,
-      shimast.KindSatisfiesExpression,
-      shimast.KindNonNullExpression,
-      shimast.KindTypeAssertionExpression:
-      if parent.Expression() != current {
-        return current
-      }
-      current = parent
-    default:
-      return current
-    }
-  }
-  return current
 }
 
 // unicornConsistentFunctionScopingAcquiredScope mirrors eslint-scope's
@@ -936,14 +826,13 @@ func unicornConsistentFunctionScopingIsReactHookScope(scope *shimast.Node) bool 
 }
 
 func unicornConsistentFunctionScopingContainingCall(function *shimast.Node) *shimast.Node {
-  if !unicornConsistentFunctionScopingIsCandidate(function) {
+  if !isPlainFunction(function) {
     return nil
   }
-  expression := unicornConsistentFunctionScopingOuterExpression(function)
-  if expression == nil || expression.Parent == nil || expression.Parent.Kind != shimast.KindCallExpression {
-    return nil
+  if _, parent := outsideWrappers(function); parent != nil && parent.Kind == shimast.KindCallExpression {
+    return parent
   }
-  return expression.Parent
+  return nil
 }
 
 func unicornConsistentFunctionScopingIsIIFE(function *shimast.Node) bool {
@@ -957,7 +846,7 @@ func unicornConsistentFunctionScopingIsIIFE(function *shimast.Node) bool {
 
 func unicornConsistentFunctionScopingInsideJestMockFactory(function *shimast.Node) bool {
   for ancestor := function; ancestor != nil; ancestor = ancestor.Parent {
-    if !unicornConsistentFunctionScopingIsCandidate(ancestor) {
+    if !isPlainFunction(ancestor) {
       continue
     }
     call := unicornConsistentFunctionScopingContainingCall(ancestor)
@@ -992,19 +881,10 @@ func unicornConsistentFunctionScopingMatchesPath(
 
 func unicornConsistentFunctionScopingMessage(function *shimast.Node) string {
   kind := "function"
-  async := function.ModifierFlags()&shimast.ModifierFlagsAsync != 0
-  generator := false
-  switch function.Kind {
-  case shimast.KindArrowFunction:
+  if function.Kind == shimast.KindArrowFunction {
     kind = "arrow function"
-  case shimast.KindFunctionDeclaration:
-    declaration := function.AsFunctionDeclaration()
-    generator = declaration != nil && declaration.AsteriskToken != nil
-  case shimast.KindFunctionExpression:
-    expression := function.AsFunctionExpression()
-    generator = expression != nil && expression.AsteriskToken != nil
   }
-  switch {
+  switch async, generator := hasAsyncModifier(function), isGeneratorFunction(function); {
   case async && generator:
     kind = "async generator function"
   case generator:
@@ -1022,15 +902,11 @@ func unicornConsistentFunctionScopingFunctionName(function *shimast.Node) string
   if name := identifierText(function.Name()); name != "" {
     return name
   }
-  expression := unicornConsistentFunctionScopingOuterExpression(function)
-  if expression == nil || expression.Parent == nil || expression.Parent.Kind != shimast.KindVariableDeclaration {
+  expression, parent := outsideWrappers(function)
+  if parent == nil || parent.Kind != shimast.KindVariableDeclaration || parent.Initializer() != expression {
     return ""
   }
-  declaration := expression.Parent.AsVariableDeclaration()
-  if declaration == nil || declaration.Initializer != expression {
-    return ""
-  }
-  return identifierText(declaration.Name())
+  return identifierText(parent.Name())
 }
 
 func unicornConsistentFunctionScopingReportRange(

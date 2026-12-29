@@ -24,7 +24,10 @@ function createCodeCommand(
     const commandShim = createWindowsCommandShim([launcher, ...args]);
     return {
       command: env.ComSpec || "cmd.exe",
-      args: ["/d", "/s", "/c", commandShim.payload],
+      // This script runs without ttsc, so it writes the switches and the quotes
+      // of `ttsc/internal/process` by itself. `/v:off` keeps a name between two
+      // exclamation marks where Windows expands variables late by default.
+      args: ["/d", "/v:off", "/s", "/c", commandShim.payload],
       // The `/c` payload is already fully quoted. Node's Windows spawn escapes
       // each arg again unless told not to, turning `""code.cmd" ...` into
       // `"\"\"code.cmd\" ...\""`, which cmd.exe sees as one un-runnable token

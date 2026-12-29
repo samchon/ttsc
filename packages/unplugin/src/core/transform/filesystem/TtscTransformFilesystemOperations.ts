@@ -251,7 +251,7 @@ export interface TtscTransformFilesystemOperations {
   /**
    * Optional asynchronous store operations. Defaults to Node's filesystem.
    *
-   * Lock ownership checks still use the native filesystem.
+   * The locks of the store always use the native filesystem.
    */
   storeIO?: typeof fs.promises;
 

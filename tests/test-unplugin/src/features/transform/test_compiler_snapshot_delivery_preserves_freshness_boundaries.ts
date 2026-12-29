@@ -58,7 +58,7 @@ export function test_compiler_snapshot_delivery_preserves_freshness_boundaries()
     "incomplete",
     "omitted",
     "unknown",
-    "unknown-changed",
+    "changed-environment",
     "adopted",
   ] as const;
   const assertHistory = (scenario: (typeof scenarios)[number]): void => {
@@ -75,8 +75,8 @@ export function test_compiler_snapshot_delivery_preserves_freshness_boundaries()
           ? "config-state-changed"
           : scenario === "unknown"
             ? "proof-missing"
-            : scenario === "unknown-changed"
-              ? "authority-changed"
+            : scenario === "changed-environment"
+              ? "environment-changed"
               : "content-changed",
       path:
         scenario === "host-unknown" ? path.join(root, "plugin.json") : source,

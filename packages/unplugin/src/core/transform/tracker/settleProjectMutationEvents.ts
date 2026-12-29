@@ -1,7 +1,7 @@
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { TtscInputLocations } from "../validation/TtscInputLocations";
+import { GenerationTrackers } from "./GenerationTrackers";
 import type { TtscDeliveryFrontier } from "./TtscDeliveryFrontier";
-import { settleMutationTrackers } from "./settleMutationTrackers";
 
 const PENDING_FRONTIERS = new WeakMap<
   TtscCachedProjectTransform,
@@ -74,11 +74,7 @@ export async function settleProjectMutationEvents(
     PENDING_FRONTIERS.set(cached, frontier);
   }
   try {
-    await settleMutationTrackers([
-      cached.projectMutationTracker,
-      cached.hostInputMutationTracker,
-      cached.candidateMutationTracker,
-    ]);
+    await GenerationTrackers.settle(cached);
   } finally {
     if (PENDING_FRONTIERS.get(cached) === frontier)
       PENDING_FRONTIERS.delete(cached);

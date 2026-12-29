@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { threadId } from "node:worker_threads";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import { ClockProbe } from "./ClockProbe";
 import { filesystemClockReferences } from "./filesystemClockReferences";
 import { filesystemListingDevices } from "./filesystemListingDevices";
 import { projectClockDirectory } from "./projectClockDirectory";
@@ -64,16 +64,14 @@ export function refreshFilesystemClockReference(
   filesystemClockReferences(filesystem).clear();
   filesystemListingDevices(filesystem).clear();
   if (referenceDirectory !== undefined)
-    mint(referenceDirectory, "clock-reference", filesystem);
+    mint(referenceDirectory, ClockProbe.FILE, filesystem);
   if (projectRoot === undefined) return;
   const device = projectDevice(projectRoot, filesystem);
   if (device === undefined || filesystemClockReferences(filesystem).has(device))
     return;
   const directory = projectClockDirectory(projectRoot);
   if (directory !== undefined)
-    // Threads share the process's directory, and one removing the other's probe
-    // would withdraw its reference.
-    mint(directory, `clock-reference-${threadId}`, filesystem);
+    mint(directory, ClockProbe.ofThread(), filesystem);
 }
 
 /**
@@ -113,7 +111,6 @@ function mint(
 ): void {
   const references = filesystemClockReferences(filesystem);
   const listings = filesystemListingDevices(filesystem);
-  let minted: bigint | undefined;
   try {
     const probe = path.join(referenceDirectory, name);
     // The probe is recreated rather than rewritten, so the owned directory sees
@@ -138,7 +135,6 @@ function mint(
     fs.writeFileSync(probe, `${process.hrtime.bigint()}\n`);
     const stats = filesystem.lstat(probe);
     if (stats.isFile()) {
-      minted = stats.dev;
       references.set(stats.dev, stats.mtimeNs);
       const moved = parent === undefined ? undefined : directory();
       if (
@@ -152,8 +148,5 @@ function mint(
     }
   } catch {
     // A failed refresh leaves no reference, so content comparison continues.
-    if (minted === undefined) return;
-    references.delete(minted);
-    listings.delete(minted);
   }
 }

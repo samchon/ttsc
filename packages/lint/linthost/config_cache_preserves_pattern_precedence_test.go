@@ -21,7 +21,7 @@ import (
 // 4. Name a missing folder of the project as TEMP. Require the installation's
 // folder to serve two empty memories, and the missing folder to stay absent.
 //
-// @evidence contracts/testing.md#behavioral-verification loadCachedConfigFile evaluates an ordered JSON fixture once and serves memory and disk hits. Each value is folded into a ConfigStore and run through the real string-content engine and fix applier. A repository-local TEMP stays absent while subsequent loads share one safe fallback result.
+// @evidence contracts/testing.md#behavioral-verification loadCachedConfigEvaluation evaluates an ordered JSON fixture once and serves memory and disk hits. Each value is folded into a ConfigStore and run through the real string-content engine and fix applier. A repository-local TEMP stays absent while subsequent loads share one safe fallback result.
 // @evidence contracts/testing.md#independent-expectations The literal first output follows Unicorn's first matching non-integer pattern policy. Exactly one evaluator call across cold/memory/disk phases follows cache reuse.
 // @evidence contracts/testing.md#distinguishing-cases Cold evaluation contrasts with the unchanged memory hit and the hit of an empty memory. The latter must reuse disk without evaluating and preserve option order; each phase also requires an active error rule, exactly one finding/edit and an unchanged nonmatching literal.
 // @evidence contracts/testing.md#execution-ownership This selected Go entry owns its named phases. JSON loading, cache policy, ConfigStore folding, parsing, engine execution and file rewriting occur directly in one Go process; the callback does not execute a config script, install a consumer or start a product host. The config memory and its disk folder belong to the test.
@@ -38,16 +38,17 @@ func TestConfigCachePreservesPatternPrecedence(t *testing.T) {
   calls := 0
   evaluate := func(string) (any, error) {
     calls++
-    return loadJSONConfigFile(payload)
+    evaluated, err := loadJSONConfigEvaluation(payload)
+    return evaluated.value, err
   }
   for _, phase := range []string{"cold", "memory hit", "disk hit"} {
     if phase == "disk hit" {
       kept = configEvaluationsIn(temporary)
     }
     t.Run(phase, func(t *testing.T) {
-      value, err := loadCachedConfigFile(kept, location, evaluate)
+      value, err := loadCachedConfigValue(kept, location, evaluate)
       if err != nil {
-        t.Fatalf("loadCachedConfigFile: %v", err)
+        t.Fatalf("the load failed: %v", err)
       }
       if calls != 1 {
         t.Fatalf("want one evaluation across cache phases, got %d", calls)
@@ -60,7 +61,7 @@ func TestConfigCachePreservesPatternPrecedence(t *testing.T) {
       if err := engine.ConfigError(); err != nil {
         t.Fatalf("NewEngineWithResolver: %v", err)
       }
-      if engine.EnabledRules()["unicorn/string-content"] != SeverityError {
+      if engine.enabled["unicorn/string-content"] != SeverityError {
         t.Fatal("cached config did not enable string-content at error severity")
       }
       filePath := filepath.Join(root, phase+".ts")
@@ -73,7 +74,7 @@ func TestConfigCachePreservesPatternPrecedence(t *testing.T) {
       if len(findings) != 1 || findings[0].Rule != "unicorn/string-content" || findings[0].Severity != SeverityError {
         t.Fatalf("want one string-content/error finding, got %+v", findings)
       }
-      fixed, err := applyFindingFixes(root, findings)
+      fixed, _, err := applyFindingFixes(findings, nil)
       if err != nil || fixed != 1 {
         t.Fatalf("want one applied edit, got %d, error %v", fixed, err)
       }
@@ -92,7 +93,7 @@ func TestConfigCachePreservesPatternPrecedence(t *testing.T) {
       t.Fatal(err)
     }
     for range 2 {
-      if _, err := loadCachedConfigFile(configEvaluationsIn(forbidden), location, evaluate); err != nil {
+      if _, err := loadCachedConfigValue(configEvaluationsIn(forbidden), location, evaluate); err != nil {
         t.Fatal(err)
       }
     }

@@ -1,4 +1,4 @@
-import { ProcessTree } from "./runtime/ProcessTree";
+import { ProcessTree } from "../../system/process/ProcessTree";
 import { installRuntimeHooks } from "./runtime/installRuntimeHooks";
 
 /**

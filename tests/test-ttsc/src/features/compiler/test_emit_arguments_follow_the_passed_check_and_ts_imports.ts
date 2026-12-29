@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
-import { CompilerDiagnostics } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerDiagnostics";
 import { TsgoArguments } from "../../../../../packages/ttsc/src/compiler/internal/build/TsgoArguments";
 import { runtimeCompilerArgs } from "../../../../../packages/ttsc/src/launcher/internal/runtimeCompilerArgs";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
-import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -15,7 +13,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * A build with a lint host once checked its Program twice, because the emit
  * repeated the check the host had reported in full. A runtime emit of a `.ts`
- * importing project once failed, and without a word (#2121).
+ * importing project once failed (#2121).
  *
  * 1. Accept a passed check only with its acknowledgement and the declared
  *    capability.
@@ -23,11 +21,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    rewrite must precede the user's flags, so an explicit `false` wins, and be
  *    absent from a pass that emits nothing or only prints.
  * 3. Compose the runtime's arguments for a configured and a forwarded option.
- * 4. Render a failure that came back without text, and leave other text alone.
  *
- * @evidence contracts/testing.md#behavioral-verification The production predicate, argument composers and renderer decide on plain inputs and one parsed project.
- * @evidence contracts/testing.md#independent-expectations The compiler lets the last spelling of an option win, which fixes the argument order. Diagnostic text follows the compiler's own line format.
- * @evidence contracts/testing.md#distinguishing-cases Each condition of a passed check is withheld once. Emit, no-emit, a terminal request, a skipped check and a user's override differ in their arguments. A result with text stays the same object.
+ * @evidence contracts/testing.md#behavioral-verification The production predicate and argument composers decide on plain inputs and one parsed project.
+ * @evidence contracts/testing.md#independent-expectations The compiler lets the last spelling of an option win, which fixes the argument order.
+ * @evidence contracts/testing.md#distinguishing-cases Each condition of a passed check is withheld once. Emit, no-emit, a terminal request, a skipped check and a user's override differ in their arguments.
  * @evidence contracts/testing.md#execution-ownership An in-process unit over one temporary project. The Go unit `TestBuildPreservesEmitAndDiagnosticModes` proves what the compiler host does with the forwarded flags, and `test_snapshot_emit_never_mixes_two_generations` that they reach it.
  */
 export function test_emit_arguments_follow_the_passed_check_and_ts_imports(): void {
@@ -143,33 +140,4 @@ export function test_emit_arguments_follow_the_passed_check_and_ts_imports(): vo
     ).length,
     1,
   );
-
-  // 4. A failure that came back as structured entries only.
-  const silent = {
-    diagnostics: [
-      {
-        category: "error" as const,
-        code: 5096,
-        file: null,
-        messageText: "Option can only be used when noEmit is set.",
-      },
-    ],
-    status: 2,
-    stderr: "",
-    stdout: "",
-  };
-  assert.deepEqual(CompilerDiagnostics.renderSilentFailure(silent), {
-    ...silent,
-    stderr: "error TS5096: Option can only be used when noEmit is set.\n",
-  });
-  const ledger = new TestFailureLedger();
-  for (const [name, spoken] of Object.entries({
-    "error text": { ...silent, stderr: "reported" },
-    "output text": { ...silent, stdout: "reported" },
-    "no entry": { ...silent, diagnostics: [] },
-  }))
-    ledger.row(name, () =>
-      assert.equal(CompilerDiagnostics.renderSilentFailure(spoken), spoken),
-    );
-  ledger.throwIfFailed("results that need no text");
 }

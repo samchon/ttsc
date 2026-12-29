@@ -1,10 +1,10 @@
 import path from "node:path";
 
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { abortWatch } from "./abortWatch";
 import { directoryIdentity } from "./directoryIdentity";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Tells the owner of a Windows watch when its directory left its place.
@@ -15,6 +15,10 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * too, once for all the watches in it. Nothing above the parent can move
  * meanwhile: Windows refuses to rename a directory while a handle is open below
  * it.
+ *
+ * A directory renamed in letter case alone stays in its place. Its watch goes
+ * on and is told the new name, which no other watch may hear
+ * (samchon/ttsc#3689).
  *
  * A parent the system refuses to open is passed over, since the watch below it
  * still hears every edit. An opened parent that fails during subscription
@@ -43,6 +47,8 @@ export class ParentWatches {
    *   the directory that holds it.
    * @param leave Told when another directory, or none, stands in the place, and
    *   with the parent's failure when its watch fails.
+   * @param respelled Told the name when the parent names a watched directory,
+   *   which stands, in another letter case. A watched file has none to tell.
    * @returns Ends the subscription.
    * @evidence contracts/common.md#principled-implementation The identity is read before the parent opens, so a replacement in between is told at the next event instead of being missed.
    * @evidence contracts/common.md#clear-and-simple-design One call subscribes and its result ends it.
@@ -53,7 +59,11 @@ export class ParentWatches {
    * @evidence contracts/performance.md#reuse-equivalent-work A parent that is watched already gains one entry.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The result releases the entry, and the last one closes the parent.
    */
-  public follow(location: string, leave: Child["leave"]): () => void {
+  public follow(
+    location: string,
+    leave: Child["leave"],
+    respelled?: (name: string) => void,
+  ): () => void {
     let directory = location;
     let identity = directoryIdentity(directory);
     if (identity === undefined) {
@@ -65,7 +75,12 @@ export class ParentWatches {
     const parent = this.parents.get(place) ?? this.open(place);
     if (parent === undefined) return () => undefined;
     const name = path.win32.basename(directory).toLowerCase();
-    const child: Child = { directory, identity, leave };
+    const child: Child = {
+      directory,
+      identity,
+      leave,
+      respelled: directory === location ? respelled : undefined,
+    };
     const named = parent.children.get(name) ?? new Set<Child>();
     parent.children.set(name, named.add(child));
     return () => {
@@ -95,7 +110,7 @@ export class ParentWatches {
         return;
       }
       if (this.parents.get(place) !== active) return;
-      visitWatchGroup(
+      attemptEach(
         all(),
         (child) => child.leave(error),
         () => this.retire(place, active),
@@ -111,9 +126,14 @@ export class ParentWatches {
         if (name !== null && event === "change") return;
         const asked =
           name === null ? all() : [...(children.get(name.toLowerCase()) ?? [])];
-        visitWatchGroup(asked, (child) => {
+        attemptEach(asked, (child) => {
           if (directoryIdentity(child.directory) !== child.identity)
             child.leave();
+          else if (
+            name !== null &&
+            name !== path.win32.basename(child.directory)
+          )
+            child.respelled?.(name);
         });
       });
     } catch {
@@ -143,6 +163,7 @@ type Child = {
   directory: string;
   identity: string;
   leave: (error?: Error) => void;
+  respelled?: (name: string) => void;
 };
 
 /** A watched parent and the watches in it, by their directory's folded name. */

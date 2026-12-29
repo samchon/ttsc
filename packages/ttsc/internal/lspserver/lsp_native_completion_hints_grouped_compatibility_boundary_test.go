@@ -56,10 +56,14 @@ func TestNativeCompletionHintsKeepGroupedWireAndRejectInvalidEntries(t *testing.
     t.Errorf("grouped compatibility result:\n got %#v\nwant %#v", got, want)
   }
 
-  malformed := []byte(`[
-    {"insert":42,"trigger":{"scope":"jsdoc","after":"@broken "}}
-  ]`)
-  if _, err := decodeNativeCompletionHints(malformed); err == nil {
-    t.Error("wrongly typed flat hint was accepted")
+  for _, malformed := range []string{
+    `[{"insert":42,"trigger":{"scope":"jsdoc","after":"@broken "}}]`,
+    `[{"items":42}]`,
+    `[42]`,
+    `{}`,
+  } {
+    if _, err := decodeNativeCompletionHints([]byte(malformed)); err == nil {
+      t.Errorf("wrongly typed hints %s were accepted", malformed)
+    }
   }
 }

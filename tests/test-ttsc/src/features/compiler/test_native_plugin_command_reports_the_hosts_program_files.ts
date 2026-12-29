@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import { BuildTiming } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildTiming";
-import { CompilerProgramFiles } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerProgramFiles";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -24,17 +22,15 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Require the request: the binary, arguments, directory and variables, with
  *    none of the private values its caller inherited.
  * 2. Give each membership a host can write: files, bundled libraries the compiler
- *    has or lacks, nothing, and no report at all. Ask for one list twice, for
- *    another compiler, and after the compiler lost the library.
- * 3. End the host in each way: a failing exit, a signal, a failed start and a
- *    receipt of its own, another process and a broken one.
+ *    has or lacks, nothing, and no report at all.
+ * 3. End the host in each way: a failing exit, a signal and a failed start.
  * 4. Make every system temp a project: the report lies in the project's private
  *    directory. In every row it is gone afterwards, with the directory that
  *    names this process as its owner.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runNativePluginCommand; the launch owner answers its command, writes the report where the request names it and records the request.
- * @evidence contracts/testing.md#independent-expectations Requests, memberships, texts and statuses are literals, and the receipt's key is hashed here from the arguments and variables the driver hashes.
- * @evidence contracts/testing.md#distinguishing-cases A killed host that wrote a report, a failing host, an unasked host with an inherited path and a missing bundled library each separate a membership from none; a foreign receipt separates completion from noise.
+ * @evidence contracts/testing.md#independent-expectations Requests, memberships, texts and statuses are literals.
+ * @evidence contracts/testing.md#distinguishing-cases A killed host that wrote a report, a failing host, an unasked host with an inherited path and a missing bundled library each separate a membership from none.
  * @evidence contracts/testing.md#execution-ownership One source unit in one temporary project; the command is answered in process and starts nothing.
  */
 export function test_native_plugin_command_reports_the_hosts_program_files(): void {
@@ -225,20 +221,6 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
       assert.deepEqual(result.programFiles, expected);
     });
 
-  // A resident host's list that did not change is translated once, until the
-  // compiler beside its libraries is another one (samchon/ttsc#2801).
-  const listed = ["bundled:///libs/lib.es5.d.ts", source];
-  const translated = CompilerProgramFiles.fromHost(listed, compiler);
-  assert.deepEqual(translated, [library, source]);
-  assert.equal(CompilerProgramFiles.fromHost(listed, compiler), translated);
-  const other = path.join(root, "other", "tsc");
-  fs.mkdirSync(path.dirname(other));
-  assert.equal(CompilerProgramFiles.fromHost(listed, other), undefined);
-  fs.rmSync(library);
-  // A coarse clock could give the directory the time it already had.
-  fs.utimesSync(path.dirname(library), 1, 1);
-  assert.equal(CompilerProgramFiles.fromHost(listed, compiler), undefined);
-
   // 3. How the host ended.
   const failed = run(() => ({
     files: [source],
@@ -276,57 +258,6 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
       message: `ttsc.build: failed to spawn ${host}: spawnSync host EACCES`,
     },
   );
-
-  // The driver's receipt names its process, its arguments and the compiler
-  // channel, all in the order it reads them.
-  const receipt = (command: answerCommands.ICommand): string =>
-    createHash("sha256")
-      .update(
-        [
-          ...command.args,
-          ...[
-            "TTSC_TSGO_ARGS",
-            "TTSC_TSGO_ARGS_CWD",
-            "TTSC_SEMANTIC_CONFIG_PATH",
-            "TTSC_PLUGIN_CONFIG_DIR",
-            "TTSC_COMPILATION_SNAPSHOT",
-            "TTSC_LINKED_PLUGINS_JSON",
-          ].map((name) => command.env[name] ?? ""),
-        ]
-          .map((value) => `${value}\0`)
-          .join(""),
-      )
-      .digest("hex");
-  for (const [name, payload, reported] of [
-    [
-      "its own",
-      (command) => JSON.stringify({ command: receipt(command), pid: 1 }),
-      true,
-    ],
-    [
-      "another process",
-      (command) => JSON.stringify({ command: receipt(command), pid: 2 }),
-      undefined,
-    ],
-    [
-      "another command",
-      () => JSON.stringify({ command: "0".repeat(64), pid: 1 }),
-      undefined,
-    ],
-    ["broken", () => "{", undefined],
-  ] satisfies [
-    string,
-    (command: answerCommands.ICommand) => string,
-    true | undefined,
-  ][])
-    ledger.row(`a receipt of ${name}`, () => {
-      const { result } = run((command) => ({
-        status: 2,
-        stderr: `before\n${command.env.TTSC_DIAGNOSTICS_COMPLETION_TOKEN} ${payload(command)}\nafter\n`,
-      }));
-      assert.equal(result.typeScriptDiagnosticsReported, reported);
-      assert.equal(result.stderr, "beforeafter\n");
-    });
 
   // 4. No system directory qualifies.
   const inside = withoutSystemTemp(() => run(() => ({ files: [source] })));

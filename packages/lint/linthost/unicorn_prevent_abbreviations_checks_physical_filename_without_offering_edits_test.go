@@ -5,9 +5,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsChecksPhysicalFilenameWithoutOfferingEdits verifies that the engine checks exact idx.ts reporting and disabled filename silence, while actual filename helpers check dot/virtual-name boundaries.
+// TestUnicornPreventAbbreviationsChecksPhysicalFilenameWithoutOfferingEdits
+// verifies that an abbreviated file name is reported without an edit.
 //
-// The supported idx->index dictionary and diagnostic-only filename policy independently require the literal message without source edits.
+// A rule can edit the text of a file but cannot rename it, so an edit offered
+// here could not do what the message says.
+//
+//  1. Lint `idx.ts` and compare the message, without a fix or a suggestion.
+//  2. Turn `checkFilenames` off and require silence.
+//  3. Require `.err` to have no extension, and only a name like `<input>` to
+//     count as virtual.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine checks exact idx.ts reporting and disabled filename silence, while actual filename helpers check dot/virtual-name boundaries.
 // @evidence contracts/testing.md#independent-expectations The supported idx->index dictionary and diagnostic-only filename policy independently require the literal message without source edits.
@@ -24,7 +31,7 @@ func TestUnicornPreventAbbreviationsChecksPhysicalFilenameWithoutOfferingEdits(t
   assertUnicornRuleErrorFindingIdentities(t, unicornPreventAbbreviationsRuleName, findings)
   if len(findings) != 1 || findings[0].Message != "The filename `idx.ts` should be named `index.ts`. A more descriptive name will do too." ||
     len(findings[0].Fix) != 0 || len(findings[0].Suggestions) != 0 {
-    t.Fatalf("unexpected filename finding: %+v", findings)
+    t.Errorf("unexpected filename finding: %+v", findings)
   }
   _, _, findings = runRuleFindingsSnapshotFile(
     t,
@@ -34,19 +41,19 @@ func TestUnicornPreventAbbreviationsChecksPhysicalFilenameWithoutOfferingEdits(t
     json.RawMessage(`{"checkFilenames":false}`),
   )
   if len(findings) != 0 {
-    t.Fatalf("checkFilenames false should suppress filename findings: %+v", findings)
+    t.Errorf("checkFilenames false should suppress filename findings: %+v", findings)
   }
   if extension := unicornPreventAbbreviationsFilenameExtension(".err"); extension != "" {
-    t.Fatalf("leading-dot basename must not be treated as an extension: %q", extension)
+    t.Errorf("leading-dot basename must not be treated as an extension: %q", extension)
   }
 
   if unicornPreventAbbreviationsIsVirtualFilename("foo<err>.ts") {
-    t.Fatal("a physical filename containing angle brackets must not be treated as virtual")
+    t.Error("a physical filename containing angle brackets must not be treated as virtual")
   }
 
   for _, filename := range []string{"<input>", "<text>"} {
     if !unicornPreventAbbreviationsIsVirtualFilename(filename) {
-      t.Fatalf("virtual filename %q must be recognized", filename)
+      t.Errorf("virtual filename %q must be recognized", filename)
     }
   }
 }

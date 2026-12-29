@@ -20,7 +20,7 @@ import (
  * rule; together they are what the documents claim, so a change collapsing one
  * onto the other fails here with the relationship named.
  *
- * One scope, deliberately. `collectTypeScriptVariables` reads `prefix` to name
+ * One scope, deliberately. `typeScriptScan.variables` reads the container to name
  * a unit and never to classify one, so a namespace row asserts nothing this
  * case does not already assert, a mutation only reddens it by first
  * introducing the scope dependence the code does not have.

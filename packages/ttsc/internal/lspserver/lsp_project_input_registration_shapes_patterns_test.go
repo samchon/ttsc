@@ -101,6 +101,17 @@ func TestProjectInputRegistrationShapesRelativePatterns(t *testing.T) {
   if base, relative := projectInputGlobRelativePattern("/*.md"); base != filepath.FromSlash("/") || relative != "*.md" {
     t.Fatalf("a glob in the root directory became %q below %q", relative, base)
   }
+  // A drive keeps its slash, and a name without a wildcard is a literal.
+  if base, relative := projectInputGlobRelativePattern("C:/*.md"); base != filepath.FromSlash("C:/") || relative != "*.md" {
+    t.Fatalf("a glob in the root of a drive became %q below %q", relative, base)
+  }
+  if base, relative := projectInputGlobRelativePattern("/docs/a{1}.md"); base != filepath.FromSlash("/docs") || relative != "a[{]1[}].md" {
+    t.Fatalf("a pattern without a wildcard became %q below %q", relative, base)
+  }
+  // Nothing leads from a directory to a relative name.
+  if pattern := relativeProjectInputPattern(root, "docs/a.md"); pattern != "docs/a.md" {
+    t.Fatalf("a relative name below %q became %q", root, pattern)
+  }
 
   if got := projectInputFileURI("C:/Program Files/a#b%25"); got !=
     "file:///C:/Program%20Files/a%23b%2525" {

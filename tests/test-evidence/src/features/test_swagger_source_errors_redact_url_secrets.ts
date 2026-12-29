@@ -1,129 +1,194 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import fs from "node:fs/promises";
-import http from "node:http";
+import path from "node:path";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
  * Verifies source errors hide URL credentials without changing source identity.
  *
- * Node rejects credential-bearing requests before transport. A local HTTP
- * response independently reflects multiple URLs in its status reason, exposing
- * the same boundary for external HTTP errors without replacing fetch.
+ * Remote errors, reflected status reasons and remote `$ref` failures inside
+ * local OpenAPI documents must all scrub credentials, query tokens, fragments
+ * and malformed authorities while keeping exact source identities.
  *
- * 1. Load credential-bearing and malformed URLs alongside a missing local file.
- * 2. Read a real HTTP failure repeating the source and another secret URL.
- * 3. Require original source identities, useful causes and no secret values.
+ * 1. Load credential-bearing, malformed, reflected-status and missing-local
+ *    sources through an in-memory transport.
+ * 2. Load local OpenAPI documents whose path-item `$ref` targets a secret remote
+ *    URL and a malformed-authority remote URL.
+ * 3. Fail the transport of a URL whose scheme has no slashes.
+ * 4. Require original source identities, useful causes and no secret values.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the authored loader with real Node fetch rejection and a loopback HTTP response. Returned problem identities must remain byte-identical while displayed messages exclude passwords, query tokens and fragments and retain host/path plus the credential or HTTP failure cause.
+ * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations API with an injected in-memory transport over remote URLs and local files referencing secret remote URLs. Returned problem identities must remain byte-identical while displayed messages exclude passwords, query tokens, fragments and malformed authorities and retain host/path plus failure cause.
  * @evidence contracts/testing.md#independent-expectations Literal fake credentials and response status identify forbidden and required text independently of the sanitizer. The missing local pathname must remain visible; no expected message is produced by the implementation.
- * @evidence contracts/testing.md#distinguishing-cases Exercises userinfo/query/fragment together, malformed URL rejection, repeated URLs, another URL with different secrets and an adjacent local filesystem error. Existing transport/cache tests own successful URL source and retry semantics.
- * @evidence contracts/testing.md#execution-ownership This direct test-evidence export calls the maintained loader in the same Node process. The loopback HTTP server supplies a transport response, not a product host, and closes in finally alongside the owned temporary root; no install, build, compiler or sidecar is involved. Independent assertions and source outcomes are collected before the final AggregateError.
+ * @evidence contracts/testing.md#distinguishing-cases Exercises userinfo/query/fragment together, malformed URL rejection, a scheme without slashes, repeated URLs, another URL with different secrets, local documents referencing remote URLs with valid or malformed authorities, and an adjacent local filesystem error.
+ * @evidence contracts/testing.md#execution-ownership This direct test-evidence export calls the maintained loader in the same Node process with an in-memory transport and one temporary directory cleaned up in finally; no server, socket, install, build, compiler or sidecar is involved. Independent assertions and source outcomes are collected before the final AggregateError.
  */
 export async function test_swagger_source_errors_redact_url_secrets(): Promise<void> {
-  const { loadSwaggerOperations } = await import(
+  interface ITransport {
+    fetch(source: string, init: { signal: AbortSignal }): Promise<Response>;
+    deadline(milliseconds: number): AbortSignal;
+  }
+  const { loadSwaggerOperations } = (await import(
     new URL(
       "../../../../packages/evidence/src/internal/loadSwaggerOperations.ts",
       import.meta.url,
     ).href
-  );
+  )) as {
+    loadSwaggerOperations(
+      request: { root: string; sources: string[] },
+      transport: ITransport,
+    ): Promise<{
+      documents: Array<{ source: string }>;
+      problems: Array<{ source: string; message: string; digest: string }>;
+    }>;
+  };
   const credential =
     "https://fixture-user:fixture-password@example.invalid/schema?token=fixture-token#fixture-fragment";
   const malformed =
     "https://fixture-user:fixture-password@bad%host/schema?token=fixture-token#fixture-fragment";
   const root = TestProject.tmpdir("evidence-url-error-presentation-");
   const local = "absent-fixture-token.json";
+  const localRemoteRef = "local-remote-ref.json";
+  const localMalformedRef = "local-malformed-ref.json";
   const ambiguous = [
     "https://fixture-user:fixture-password?oops@bad%host/schema?token=fixture-token#fixture-fragment",
     "https://fixture-user:fixture-password#oops@bad%host/schema?token=fixture-token",
   ];
   const other =
     "https://other-user:other-password@other.invalid/api?key=other-token#other-fragment";
-  let reflected = "";
-  const server = http.createServer((_request, response) => {
-    response.writeHead(
-      503,
-      `Unavailable ${reflected} again ${reflected} other ${other}`,
-    );
-    response.end();
-  });
-  const failures: unknown[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
+  const reflected =
+    "http://reflected.invalid/schema?token=fixture-token#fixture-fragment";
+  const refSecretUrl =
+    "https://ref-user:ref-password@ref.invalid/paths.yaml?key=ref-token#ref-frag";
+  const refMalformedUrl =
+    "https://ref-secret:ref-pass%ZZ/paths.yaml?key=ref-token";
+  const transport: ITransport = {
+    deadline: () => new AbortController().signal,
+    fetch: async (source) => {
+      if (source === credential)
+        throw new TypeError(
+          `Request cannot be constructed from a URL that includes credentials: ${source}`,
+        );
+      if (source === reflected)
+        return new Response(null, {
+          status: 503,
+          statusText: `Unavailable ${reflected} again ${reflected} other ${other}`,
+        });
+      if (source === refSecretUrl.split("#")[0])
+        throw new Error(`refused ${refSecretUrl} and ${refMalformedUrl}`);
+      throw new Error(`cannot reach ${source}`);
+    },
   };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   try {
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    reflected = `http://127.0.0.1:${address.port}/schema?token=fixture-token#fixture-fragment`;
-    const sources = [credential, malformed, ...ambiguous, reflected, local];
-    const result = await loadSwaggerOperations({ root, sources });
+    await fs.writeFile(
+      path.join(root, localRemoteRef),
+      JSON.stringify({
+        openapi: "3.1.0",
+        paths: { "/orders": { $ref: refSecretUrl } },
+      }),
+    );
+    await fs.writeFile(
+      path.join(root, localMalformedRef),
+      JSON.stringify({
+        openapi: "3.1.0",
+        paths: { "/orders": { $ref: refMalformedUrl } },
+      }),
+    );
+    const sources = [
+      credential,
+      malformed,
+      ...ambiguous,
+      reflected,
+      local,
+      localRemoteRef,
+      localMalformedRef,
+    ];
+    const result = await loadSwaggerOperations({ root, sources }, transport);
     check("all problems keep source identity", () =>
       assert.deepEqual(
-        result.problems.map((p: { source: string }) => p.source),
+        result.problems.map((p) => p.source),
         sources,
       ),
     );
     check("no successful documents", () =>
       assert.deepEqual(result.documents, []),
     );
+    // `http:host` is the URL `http://host/`, so this source reaches the
+    // transport, and its text before the query has no authority to show.
+    const unslashed =
+      "http:fixture-user:fixture-password@example.invalid?next=://fixture-token";
+    const refused = await loadSwaggerOperations(
+      { root, sources: [unslashed] },
+      transport,
+    );
+    check("scheme without slashes", () =>
+      assert.deepEqual(refused.problems, [
+        {
+          source: unslashed,
+          message: "cannot reach <redacted URL>",
+          digest: "",
+        },
+      ]),
+    );
+    const secrets = [
+      "fixture-user",
+      "fixture-password",
+      "fixture-token",
+      "fixture-fragment",
+      "other-user",
+      "other-password",
+      "other-token",
+      "other-fragment",
+      "ref-user",
+      "ref-password",
+      "ref-token",
+      "ref-frag",
+      "ref-secret",
+      "ref-pass",
+    ];
     for (const source of sources) {
-      check(source === local ? "local error" : "remote error", () => {
-        const problem = result.problems.find(
-          (p: { source: string }) => p.source === source,
-        );
+      check(source === local ? "local error" : `redacted ${source}`, () => {
+        const problem = result.problems.find((p) => p.source === source);
         assert.ok(problem);
-        assert.equal(problem.digest, "");
         if (source === local) {
+          assert.equal(problem.digest, "");
           assert.ok(problem.message.includes(local));
           assert.match(problem.message, /ENOENT/u);
         } else {
-          for (const secret of [
-            "fixture-user",
-            "fixture-password",
-            "fixture-token",
-            "fixture-fragment",
-            "other-user",
-            "other-password",
-            "other-token",
-            "other-fragment",
-          ])
-            assert.equal(problem.message.includes(secret), false, secret);
+          for (const secret of secrets)
+            assert.equal(
+              problem.message.includes(secret),
+              false,
+              `${source} leaked ${secret}: ${problem.message}`,
+            );
           if (source === credential) {
+            assert.equal(problem.digest, "");
             assert.match(problem.message, /credentials/u);
             assert.ok(problem.message.includes("example.invalid/schema"));
           }
           if (source === reflected) {
+            assert.equal(problem.digest, "");
             assert.match(problem.message, /HTTP 503 Unavailable/u);
             assert.ok(problem.message.includes("/schema"));
             assert.ok(problem.message.includes("other.invalid/api"));
+          }
+          if (source === localRemoteRef) {
+            assert.ok(problem.message.includes("ref.invalid/paths.yaml"));
           }
         }
       });
     }
   } catch (cause) {
-    failures.push(cause);
+    failures.add(cause);
   } finally {
-    if (server.listening)
-      try {
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
-      } catch (cause) {
-        failures.push(new Error("HTTP fixture cleanup", { cause }));
-      }
     try {
       await fs.rm(root, { recursive: true, force: true });
     } catch (cause) {
-      failures.push(new Error("temporary input cleanup", { cause }));
+      failures.add(new Error("temporary input cleanup", { cause }));
     }
   }
-  if (failures.length)
-    throw new AggregateError(failures, "Swagger URL error redaction failed");
+  failures.throwIfFailed("Swagger URL error redaction failed");
 }

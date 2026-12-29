@@ -23,13 +23,11 @@ function isAbsolute(p: string): boolean {
 function directoryOf(file: string): string {
   const normalized = posix(file).replace(/\/+$/, "");
   const slash = normalized.lastIndexOf("/");
-  if (slash < 0) return "";
   return slash === 0 ? "/" : normalized.slice(0, slash);
 }
 
 /** Longest shared prefix of POSIX-normalized directories. */
 function commonRoot(directories: string[]): string {
-  if (directories.length === 0) return "";
   let parts = posix(directories[0]!).split("/");
   for (const directory of directories.slice(1)) {
     const other = posix(directory).split("/");
@@ -41,7 +39,6 @@ function commonRoot(directories: string[]): string {
     )
       i++;
     parts = parts.slice(0, i);
-    if (parts.length === 0) break;
   }
   return parts.join("/");
 }
@@ -82,10 +79,11 @@ function legacyPathIsWithin(candidate: string, root: string): boolean {
 }
 
 /**
- * Make an absolute path project-relative; a path outside the project keeps the
- * portion from its last node_modules/ segment, or its base name. A null root
- * means the dump's paths are already project-relative (the current `ttscgraph
- * dump` contract), so they pass through with their structure intact.
+ * Make an absolute path project-relative. A path outside the project keeps the
+ * part from its last node_modules/ segment, and without one it stays whole. A
+ * null root means the dump's paths are already project-relative (the current
+ * `ttscgraph dump` contract), so they pass through with their structure
+ * intact.
  */
 function relativize(abs: string, root: string | null): string {
   const a = posix(abs);
@@ -300,7 +298,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** A raw graphdump: `{ nodes: [...], edges: [{from,to,kind}] }`. */
+/** A `ttscgraph dump`: `{ nodes: [...], edges: [{from,to,kind}] }`. */
 function isRawDump(json: unknown): json is RawDump {
   return (
     isObject(json) && Array.isArray(json.nodes) && Array.isArray(json.edges)

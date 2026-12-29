@@ -17,7 +17,7 @@ import (
 // @evidence contracts/common.md#meaningful-documentation The summary states what each answer means when evidence is mixed.
 // @evidence contracts/portability.md#os-neutral-implementation Absolute names use the native path library and the Program's lookup policy.
 // @evidence contracts/performance.md#efficient-algorithms The session compares indexed members and checks the recorded misses.
-// @evidence contracts/performance.md#reuse-equivalent-work Each distinct spelling is indexed and read at most once. All members share the package probes.
+// @evidence contracts/performance.md#reuse-equivalent-work Each distinct spelling is indexed and read at most once. All members share the package probes and the folder listings.
 // @evidence contracts/performance.md#bound-retention-and-release-resources No answer or file text is retained beyond the question.
 func (s *Session) Membership(paths []string) (known, same bool) {
   if s.prog == nil || s.prog.TSProgram == nil || len(paths) == 0 {
@@ -33,6 +33,7 @@ func (s *Session) Membership(paths []string) (known, same bool) {
     seen = make(map[string]struct{}, len(paths))
   }
   known = true
+  respelled := s.respelledSources()
   for _, path := range paths {
     if !filepath.IsAbs(path) {
       known = false
@@ -44,7 +45,7 @@ func (s *Session) Membership(paths []string) (known, same bool) {
       }
       seen[path] = struct{}{}
     }
-    file, redirected := s.indexedSource(path)
+    file, redirected := s.indexedSource(path, respelled)
     if file == nil {
       known = false
       continue

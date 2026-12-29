@@ -1,13 +1,17 @@
 import { TtscGraphMemory, documentationTarget } from "../model/TtscGraphMemory";
+import { TtscGraphOrder } from "../model/TtscGraphOrder";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphLookup } from "../structures/ITtscGraphLookup";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
+import { SymbolNotation } from "./SymbolNotation";
+import { edgeRoles } from "./edgeRoles";
 import { exportFanIn } from "./exportSurface";
 import { identifierWords } from "./identifierWords";
 import { isExternalNode, isSupportPath, isTestPath } from "./pathPolicy";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docTagsOf, signatureOf } from "./runDetails";
+import { searchTerms } from "./searchTerms";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -50,18 +54,19 @@ export function runLookup(
   graph: TtscGraphMemory,
   props: ITtscGraphLookup.IRequest,
 ): IRunnerOutput<ITtscGraphLookup> {
-  const terms = identifierWords(props.query);
-  const codeTerms = exactCodeTerms(props.query);
+  // Words no name holds find nothing. They stay when there are no others, so
+  // that the answer is a query without a match, not one without a word.
+  const known = searchTerms(graph, props.query);
+  const terms = known.length !== 0 ? known : identifierWords(props.query);
+  const codeTerms = exactCodeTerms(graph, props.query);
   const requestedKinds = requestedSymbolKinds(props.query);
   const queryLc = props.query.trim().toLowerCase();
   const wantsInternal = wantsInternalSymbol(queryLc, codeTerms);
   const wantsSupport = wantsSupportSymbol(queryLc);
   const includeExternal = props.includeExternal === true;
   // The reverse citation question is answered before the name tokenizer gets a
-  // veto. `identifierWords` splits on ASCII alphanumerics, so a target written
-  // in another script, or one made only of punctuation, produces no term and
-  // used to return "no searchable terms" while the index held that exact
-  // address.
+  // veto. A target made only of punctuation produces no term and used to return
+  // "no searchable terms" while the index held that exact address.
   const target = documentationTarget(props.query);
   const cited =
     target === undefined ? [] : citationsOf(graph, target, includeExternal);
@@ -81,8 +86,8 @@ export function runLookup(
   const fileSubwords = new Map<string, string[]>();
   // With no term to match, nothing is a name match. The whole-query bonus below
   // is awarded when every term landed, and no terms trivially satisfies that —
-  // so a query the tokenizer cannot read (an address in another script) would
-  // otherwise return the citation hit followed by arbitrary central symbols,
+  // so a query without a word (an address made of punctuation) would otherwise
+  // return the citation hit followed by arbitrary central symbols,
   // presented as answers to a name it never matched.
   for (const node of terms.length === 0 ? [] : graph.nodes) {
     if (node.kind === "file") continue;
@@ -100,7 +105,9 @@ export function runLookup(
     );
     if (score > 0) scored.push({ node, score: Math.round(score) });
   }
-  scored.sort((a, b) => b.score - a.score);
+  scored.sort(
+    (a, b) => b.score - a.score || TtscGraphOrder.text(a.node.id, b.node.id),
+  );
 
   // A query naming a documentation target is the reverse citation question, and
   // it is the one an index has to answer: the declarations implementing one
@@ -335,25 +342,13 @@ function isInternalish(node: ITtscGraphNode): boolean {
   );
 }
 
-function exactCodeTerms(query: string): string[] {
-  const out = new Set<string>();
-  for (const match of query.matchAll(/`([^`]+)`/g)) {
-    const normalized = normalizeCodeTerm(match[1] ?? "");
-    if (normalized !== undefined) out.add(normalized);
-  }
-  for (const match of query.matchAll(
-    /\b([A-Za-z_$][\w$]*)\s+(method|function|class|interface|type|variable)\b/gi,
-  )) {
-    const normalized = normalizeCodeTerm(match[1] ?? "");
-    if (normalized !== undefined) out.add(normalized);
-  }
-  for (const match of query.matchAll(
-    /\b[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\b/g,
-  )) {
-    const normalized = normalizeCodeTerm(match[0]);
-    if (normalized !== undefined) out.add(normalized);
-  }
-  return [...out];
+function exactCodeTerms(graph: TtscGraphMemory, query: string): string[] {
+  const names = [
+    ...SymbolNotation.quoted(query),
+    ...SymbolNotation.introduced(graph, query),
+    ...SymbolNotation.dotted(graph, query),
+  ];
+  return [...new Set(names.map((name) => name.toLowerCase()))];
 }
 
 function requestedSymbolKinds(query: string): Set<string> {
@@ -372,21 +367,14 @@ function requestedSymbolKinds(query: string): Set<string> {
   return kinds;
 }
 
-function normalizeCodeTerm(raw: string): string | undefined {
-  const value = raw.trim().toLowerCase();
-  return /^[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*$/.test(value) ? value : undefined;
-}
-
 /** Non-structural in+out degree (code dependency, not nesting). */
 function degree(graph: TtscGraphMemory, id: string): number {
   let n = 0;
-  for (const edge of graph.outgoing(id)) if (!isStructural(edge.kind)) n++;
-  for (const edge of graph.incoming(id)) if (!isStructural(edge.kind)) n++;
+  for (const edge of graph.outgoing(id))
+    if (!edgeRoles[edge.kind].structure) n++;
+  for (const edge of graph.incoming(id))
+    if (!edgeRoles[edge.kind].structure) n++;
   return n;
-}
-
-function isStructural(kind: string): boolean {
-  return kind === "contains" || kind === "exports";
 }
 
 function bound(

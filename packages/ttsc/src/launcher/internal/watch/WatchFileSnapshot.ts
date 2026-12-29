@@ -10,6 +10,7 @@ import {
 } from "node:worker_threads";
 
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 
 /**
  * Capture compiler and project input fingerprints. Large compiler admissions
@@ -43,26 +44,6 @@ export namespace WatchFileSnapshot {
     fingerprint: string;
     owner: string;
   };
-
-  /**
-   * Missing files and missing parent directories have no baseline.
-   *
-   * @evidence contracts/common.md#principled-implementation Only ENOENT and ENOTDIR prove absence for these reads.
-   * @evidence contracts/common.md#clear-and-simple-design Both the directory walk and the descriptor fallback classify native failures here.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Other errors still require observation or propagation.
-   * @evidence contracts/common.md#meaningful-documentation The summary names both absence cases.
-   * @evidence contracts/portability.md#os-neutral-implementation Node supplies the system error codes across platforms.
-   * @evidence contracts/performance.md#efficient-algorithms Two code comparisons consume constant work.
-   * @evidence contracts/performance.md#reuse-equivalent-work The caller supplies the caught error.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources No error is retained.
-   */
-  export function vanished(error: unknown): boolean {
-    return (
-      error instanceof Error &&
-      "code" in error &&
-      (error.code === "ENOENT" || error.code === "ENOTDIR")
-    );
-  }
 
   /**
    * Return bigint metadata or undefined if the path cannot be read.
@@ -216,7 +197,9 @@ export namespace WatchFileSnapshot {
         if (!stats.isFile()) return { fingerprint: "", stats };
         let remaining = Number(stats.size) || Infinity;
         const buffer = Buffer.allocUnsafe(
-          Math.min(remaining, WATCH_FILE_READ_BUFFER.length),
+          stats.size === 0n
+            ? 4096
+            : Math.min(remaining, WATCH_FILE_READ_BUFFER.length),
         );
         let hash: crypto.Hash | undefined;
         for (;;) {
@@ -231,7 +214,13 @@ export namespace WatchFileSnapshot {
             hash === undefined &&
             (bytesRead === remaining || bytesRead === 0)
           )
-            return { fingerprint: crypto.hash("sha256", bytes, "hex"), stats };
+            return {
+              fingerprint:
+                bytesRead === 0
+                  ? EMPTY_SHA256
+                  : crypto.hash("sha256", bytes, "hex"),
+              stats,
+            };
           hash ??= crypto.createHash("sha256");
           if (bytesRead === 0) break;
           hash.update(bytes);
@@ -243,7 +232,8 @@ export namespace WatchFileSnapshot {
         await handle.close();
       }
     } catch (error) {
-      if (vanished(error)) return { fingerprint: "", stats: undefined };
+      if (isMissingPathError(error))
+        return { fingerprint: "", stats: undefined };
       return { fingerprint: "", stats: await statAsync(location) };
     }
   }
@@ -272,10 +262,37 @@ export namespace WatchFileSnapshot {
   }
 
   /**
+   * When the entry at `location` itself last changed, in the unit of
+   * `changedAt`. A link is not followed: its folder hears the link appear or
+   * move, never its target change.
+   *
+   * @returns Undefined for an absent entry and for one the system refuses.
+   * @evidence contracts/common.md#principled-implementation The entry's own metadata tells its time. A missing one has none.
+   * @evidence contracts/common.md#clear-and-simple-design One lookup joined with the rule that picks the later time.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A refusal yields no guessed time.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what differs from `changedAt` of a followed path.
+   * @evidence contracts/portability.md#os-neutral-implementation Node reads the metadata of a link on every system.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata lookup.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call asks for the present time.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only a number escapes.
+   */
+  export function entryChangedAt(location: string): number | undefined {
+    try {
+      return changedAt(
+        fs.lstatSync(location, { bigint: true, throwIfNoEntry: false }),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Reusable synchronous read buffer shared by `read` so snapshotting thousands
    * of Program files allocates no per-file Buffer (#2113).
    */
   const WATCH_FILE_READ_BUFFER = Buffer.allocUnsafe(64 * 1024);
+  const EMPTY_SHA256 =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
   /**
    * Read a file's bigint metadata and SHA-256 content digest through a single
@@ -319,6 +336,7 @@ export namespace WatchFileSnapshot {
         let bytes = next();
         // Nearly every source fits the buffer, and one call that hashes it
         // whole costs less than a hash object (samchon/ttsc#2894).
+        if (bytes.length === 0) return { fingerprint: EMPTY_SHA256, stats };
         if (bytes.length === remaining)
           return { fingerprint: crypto.hash("sha256", bytes, "hex"), stats };
         const hash = crypto.createHash("sha256");
@@ -333,7 +351,8 @@ export namespace WatchFileSnapshot {
         fs.closeSync(descriptor);
       }
     } catch (error) {
-      if (vanished(error)) return { fingerprint: "", stats: undefined };
+      if (isMissingPathError(error))
+        return { fingerprint: "", stats: undefined };
       return { fingerprint: "", stats: stat(location) };
     }
   }

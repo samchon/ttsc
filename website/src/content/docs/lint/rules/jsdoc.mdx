@@ -4,7 +4,7 @@ Documentation-comment validation rules.
 
 This family bundles `eslint-plugin-jsdoc` content checks (tag names, parameter coverage, descriptions) with the lone `eslint-plugin-tsdoc` syntax check (`jsdoc/tsdoc-syntax`).
 
-Both target `/** ... */` comments.
+Both target `/** ... */` comments, in TypeScript and in JavaScript files. Only [`jsdoc/no-types`](#rule-jsdoc-no-types) leaves JavaScript out.
 
 The TSDoc syntax check is too small to justify a dedicated family.
 
@@ -16,7 +16,7 @@ Source: [`eslint-plugin-jsdoc`](https://github.com/gajus/eslint-plugin-jsdoc) (B
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 - [`jsdoc/check-tag-names`](#rule-jsdoc-check-tag-names): Reject unknown JSDoc block-tag names.
 - [`jsdoc/check-values`](#rule-jsdoc-check-values): Validate `@access` values against the closed set `public`, `protected`, `private`, `package`.
@@ -74,7 +74,7 @@ export function handle(name: string): string {
 
 Validate `@access` values against the closed set `public`, `protected`, `private`, `package`.
 
-(Upstream extends to `@version`/`@since`/`@license`/`@kind`/`@import` value checks; those shapes are not yet implemented in the native engine.)
+The rule reads no other tag. Upstream also checks the values of `@version`, `@since`, `@license`, `@kind` and `@import`.
 
 Catches typos and stale enum members that slip past doc tooling.
 
@@ -111,6 +111,8 @@ export async function load(): Promise<void> {}
 ### `jsdoc/no-types`
 
 Reject JSDoc type braces in TypeScript sources, since the surrounding TypeScript already carries the type. `@throws` may keep its type, which no signature carries.
+
+The rule reads `.ts`, `.tsx`, `.mts` and `.cts` files only. In a JavaScript file the braces are the only place of a type, and the compiler reads them there.
 
 Example:
 
@@ -170,7 +172,7 @@ export function register(handler: () => void): void {
 
 ### `jsdoc/require-description`
 
-Require JSDoc blocks to include a leading block-level description, every documented identifier should explain itself. `@description` counts as one, and a block with `@inheritDoc` needs none.
+Require JSDoc blocks to include a leading block-level description, every documented identifier should explain itself. `@description` counts as one, and a block with `@inheritDoc` needs none. Neither does a block that only speaks to the compiler: one with `@type`, `@satisfies`, `@import` or a JSX pragma such as `@jsxImportSource`.
 
 Example:
 
@@ -308,7 +310,7 @@ export function compute(): number {
 
 Detect structural TSDoc problems in documentation comments: malformed top-level block tags (`@` followed by non-letter) and malformed or unclosed inline tags (`{@link ...}`). Code and escaped braces are skipped.
 
-The broader TSDoc grammar (closed-set tag names, checks of escape sequences and code fences, `{Type}`-annotation rejection) is not yet implemented.
+The rule checks no escape sequence and no code fence. Unknown tag names belong to [`jsdoc/check-tag-names`](#rule-jsdoc-check-tag-names), and `{Type}` annotations to [`jsdoc/no-types`](#rule-jsdoc-no-types).
 
 TSDoc is Microsoft's curated dialect that powers API Extractor and the rest of the Microsoft TypeScript documentation pipeline.
 

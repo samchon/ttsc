@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import {
-  fingerprintInputs,
-  readInputs,
-} from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactInputs } from "../../../../packages/graph/src/model/ArtifactInputs";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -38,8 +35,8 @@ export function test_artifact_inputs_count_the_entries_a_reload_directory_names(
   };
   linkTo("first");
   const state = (names?: string[]): string =>
-    fingerprintInputs(
-      readInputs(
+    ArtifactInputs.fingerprint(
+      ArtifactInputs.read(
         [
           JSON.stringify({
             files: [],
@@ -69,7 +66,7 @@ export function test_artifact_inputs_count_the_entries_a_reload_directory_names(
 
   const other = at("zone");
   assert.deepEqual(
-    readInputs(
+    ArtifactInputs.read(
       [
         null,
         "null",

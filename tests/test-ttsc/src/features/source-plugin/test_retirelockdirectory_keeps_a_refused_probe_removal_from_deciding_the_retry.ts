@@ -24,13 +24,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    with EBUSY.
  * 2. Require the retirement to return true after exactly one yield, with the held
  *    directory moved to its tombstone and the empty probe left behind.
- * 3. Contrast a code outside the contention set, a refused probe rename and a
- *    non-Windows platform, and require none of them to retry on the probe's
- *    word.
+ * 3. Contrast a code outside the contention set, a source that vanished, a probe
+ *    that cannot be made, a refused probe rename and a non-Windows platform,
+ *    and require none of them to retry on the probe's word.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls retireLockDirectory with operations that delegate to the real filesystem except for an EPERM refusal of the first retirement rename on a platform value of win32 and an EBUSY refusal of every probe removal: it returns true after one yield, the source directory is at its tombstone and one empty probe directory remains; an EINVAL refusal, a refused probe rename and a linux platform each rethrow without a retry.
+ * @evidence contracts/testing.md#behavioral-verification Calls retireLockDirectory with operations that delegate to the real filesystem except for an EPERM refusal of the first retirement rename on a platform value of win32 and an EBUSY refusal of every probe removal: it returns true after one yield, the source directory is at its tombstone and one empty probe directory remains; an EINVAL refusal, a vanished source, a refused probe creation, a refused probe rename and a linux platform each rethrow without a retry.
  * @evidence contracts/testing.md#independent-expectations Literal retry count, resulting directory bytes and sentinel error identities distinguish the supported control policy. A successful sibling rename permits retry under the caller-held generation premise; failed cleanup cannot revoke that observation. No synthetic refusal is claimed to prove actual peer contention or source permissions.
- * @evidence contracts/testing.md#distinguishing-cases The refused probe removal is the positive case that must still retry and succeed. The negatives differ by one property each: a refusal code the loop does not treat as contention, a probe that cannot itself be renamed (which must rethrow the original error and clean its probe), and a platform that never probes. The Windows-only path is reached through the injected platform value; real Windows refusal timing is not reproduced.
+ * @evidence contracts/testing.md#distinguishing-cases The refused probe removal is the positive case that must still retry and succeed. The negatives differ by one property each: a refusal code the loop does not treat as contention, a source that is gone after the refusal, a probe that cannot be created, a probe that cannot itself be renamed (which must rethrow the original error and clean its probe), and a platform that never probes. The Windows-only path is reached through the injected platform value; real Windows refusal timing is not reproduced.
  * @evidence contracts/testing.md#execution-ownership A unit test calling retireLockDirectory with injected operations over directories in a TestProject.tmpdir tree; the injected platform and refusals simulate Windows native results, and no lock protocol, process or native build is involved.
  */
 export function test_retirelockdirectory_keeps_a_refused_probe_removal_from_deciding_the_retry(): void {
@@ -120,6 +120,35 @@ export function test_retirelockdirectory_keeps_a_refused_probe_removal_from_deci
       (error) => error === failure,
     );
     assert.equal(probesCreated, 0);
+    assert.deepEqual(probes(), []);
+  }
+
+  // Nothing holds a source that is gone, and a parent that takes no probe
+  // answers nothing. Both keep the original error.
+  for (const gone of [true, false]) {
+    const { source, destination, probes } = fixture();
+    const failure = refusal("EPERM");
+    let probesCreated = 0;
+    assert.throws(
+      () =>
+        retireLockDirectory(
+          source,
+          destination,
+          () => assert.fail("must not yield"),
+          operationsFor({
+            renameSync: () => {
+              if (gone) fs.rmSync(source, { recursive: true });
+              throw failure;
+            },
+            mkdirSync: () => {
+              probesCreated++;
+              throw refusal("EACCES");
+            },
+          }),
+        ),
+      (error) => error === failure,
+    );
+    assert.equal(probesCreated, gone ? 0 : 1);
     assert.deepEqual(probes(), []);
   }
 

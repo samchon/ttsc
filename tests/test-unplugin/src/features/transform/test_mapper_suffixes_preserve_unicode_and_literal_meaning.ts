@@ -4,6 +4,7 @@ import path from "node:path";
 import { selectReportedMembershipPolicy } from "../../../../../packages/unplugin/src/core/transform/generation/selectReportedMembershipPolicy";
 import { isPossibleProgramFileName } from "../../../../../packages/unplugin/src/core/transform/project/isPossibleProgramFileName";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -27,43 +28,40 @@ export function test_mapper_suffixes_preserve_unicode_and_literal_meaning(): voi
       contentMappers: [{ package: "mapper", extensions: suffixes }],
     }),
   });
+  const ledger = new TestFailureLedger();
   const read = readProjectMembershipPolicy(path.join(root, "tsconfig.json"));
   for (const suffix of suffixes)
-    assert.ok(read.inputExtensions.includes(suffix), suffix);
-  const policy = { ...read, inputExtensions: suffixes };
-  for (const name of [
-    "one.İ",
-    "one.Σ",
-    "one.ς",
-    "one.ΟΣ",
-    "one.ος",
-    "one.ſ",
-    "one.𐐨",
-    "one.x+y",
-    "one.a[b]",
-  ])
-    assert.equal(isPossibleProgramFileName(name, policy), true, name);
-  for (const name of [
-    "one.i",
-    "one.i\u0307",
-    "one.xxy",
-    "one.ab",
-    "one.s\n",
-    "one.ts",
-    "",
-  ])
-    assert.equal(isPossibleProgramFileName(name, policy), false, name);
-  assert.equal(
-    isPossibleProgramFileName("one.s", { ...policy, inputExtensions: [] }),
-    false,
-  );
-  assert.equal(
-    isPossibleProgramFileName("one.ts", {
-      ...policy,
-      inputExtensions: [".ts"],
-    }),
-    true,
-  );
+    ledger.row(`the reader keeps ${suffix}`, () =>
+      assert.ok(read.inputExtensions.includes(suffix)),
+    );
+  for (const [name, inputExtensions, admitted] of [
+    ["one.İ", suffixes, true],
+    ["one.Σ", suffixes, true],
+    ["one.ς", suffixes, true],
+    ["one.ΟΣ", suffixes, true],
+    ["one.ος", suffixes, true],
+    ["one.ſ", suffixes, true],
+    ["one.𐐨", suffixes, true],
+    ["one.x+y", suffixes, true],
+    ["one.a[b]", suffixes, true],
+    ["one.i", suffixes, false],
+    ["one.i\u0307", suffixes, false],
+    ["one.xxy", suffixes, false],
+    ["one.ab", suffixes, false],
+    ["one.s\n", suffixes, false],
+    ["one.ts", suffixes, false],
+    ["", suffixes, false],
+    ["one.s", [], false],
+    ["one.ts", [".ts"], true],
+  ] as const)
+    ledger.row(
+      `${JSON.stringify(name)} among ${inputExtensions.length} suffixes`,
+      () =>
+        assert.equal(
+          isPossibleProgramFileName(name, { ...read, inputExtensions }),
+          admitted,
+        ),
+    );
 
   const select = (
     beforeSuffix: string,
@@ -100,27 +98,43 @@ export function test_mapper_suffixes_preserve_unicode_and_literal_meaning(): voi
       },
     ).membershipPolicyLearned;
   const out = path.join(root, "out");
-  assert.equal(select(".SQL", ".sql", root, out, out), false);
-  assert.equal(select(".İ", ".i\u0307", root, out, out), true);
-  assert.equal(
-    select(
-      ".ts",
-      ".ts",
-      root,
-      path.join(root, "outİ"),
-      path.join(root, "outi\u0307"),
-    ),
-    true,
-  );
   const unicodeRoot = path.join(root, "rootİ");
-  assert.equal(
-    select(
-      ".ts",
-      ".ts",
-      unicodeRoot,
-      path.join(unicodeRoot, "out"),
-      path.join(root, "rooti\u0307", "out"),
-    ),
-    true,
-  );
+  for (const [name, answer, learned] of [
+    [
+      "a suffix in another case",
+      () => select(".SQL", ".sql", root, out, out),
+      false,
+    ],
+    [
+      "a suffix that expands",
+      () => select(".İ", ".i\u0307", root, out, out),
+      true,
+    ],
+    [
+      "an output directory that expands",
+      () =>
+        select(
+          ".ts",
+          ".ts",
+          root,
+          path.join(root, "outİ"),
+          path.join(root, "outi\u0307"),
+        ),
+      true,
+    ],
+    [
+      "a root that expands",
+      () =>
+        select(
+          ".ts",
+          ".ts",
+          unicodeRoot,
+          path.join(unicodeRoot, "out"),
+          path.join(root, "rooti\u0307", "out"),
+        ),
+      true,
+    ],
+  ] as const)
+    ledger.row(name, () => assert.equal(answer(), learned));
+  ledger.throwIfFailed("a suffix or a path lost its literal meaning");
 }

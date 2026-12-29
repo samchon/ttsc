@@ -66,7 +66,7 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
     switch member.Kind {
     case shimast.KindConstructor:
       // A parameter property is an instance member.
-      return slices.ContainsFunc(member.Parameters(), isParameterProperty)
+      return hasParameterProperty(member)
     case shimast.KindClassStaticBlockDeclaration, shimast.KindSemicolonClassElement:
       return false
     }
@@ -82,13 +82,7 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
 // are intentionally polymorphic at runtime, so noExtraneousClass
 // should not fire on them.
 func classImplementsAnInterface(class *shimast.Node) bool {
-  var clauses *shimast.NodeList
-  if class.Kind == shimast.KindClassDeclaration {
-    clauses = class.AsClassDeclaration().HeritageClauses
-  } else {
-    clauses = class.AsClassExpression().HeritageClauses
-  }
-  return clauses != nil && slices.ContainsFunc(clauses.Nodes, func(clause *shimast.Node) bool {
+  return slices.ContainsFunc(heritageClauses(class), func(clause *shimast.Node) bool {
     return clause.AsHeritageClause().Token == shimast.KindImplementsKeyword
   })
 }
@@ -123,10 +117,7 @@ func (noInvalidVoidType) Check(ctx *Context, node *shimast.Node) {
 // isValidVoidPosition reports whether a `void` type node stands where the type
 // has a meaning.
 func isValidVoidPosition(node *shimast.Node) bool {
-  for node.Parent.Kind == shimast.KindParenthesizedType {
-    node = node.Parent
-  }
-  parent := node.Parent
+  parent := typeNodePlace(node)
   switch parent.Kind {
   case shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
@@ -141,7 +132,9 @@ func isValidVoidPosition(node *shimast.Node) bool {
     shimast.KindFunctionType,
     shimast.KindConstructorType,
     shimast.KindIndexSignature:
-    return parent.Type() == node
+    return withoutTypeParens(parent.Type()) == node
+  case shimast.KindTypePredicate:
+    return true
   case shimast.KindTypeReference,
     shimast.KindExpressionWithTypeArguments,
     shimast.KindImportType,
@@ -151,7 +144,7 @@ func isValidVoidPosition(node *shimast.Node) bool {
     // naming a type, so it is not in the list.
     return true
   case shimast.KindTypeParameter:
-    return parent.AsTypeParameterDeclaration().DefaultType == node
+    return withoutTypeParens(parent.AsTypeParameterDeclaration().DefaultType) == node
   case shimast.KindUnionType:
     return !slices.ContainsFunc(parent.AsUnionTypeNode().Types.Nodes, isNoVoidLikeConstituent) ||
       returnsForOverloads(parent)
@@ -248,52 +241,6 @@ func classMemberHasAccessibility(node *shimast.Node) bool {
   return node.ModifierFlags()&(shimast.ModifierFlagsPublic|shimast.ModifierFlagsPrivate|shimast.ModifierFlagsProtected) != 0
 }
 
-// consistentGenericConstructors reports the redundant pattern where a
-// variable is annotated with a generic type AND the same generic
-// arguments are repeated on the constructor call:
-//
-//  const m: Map<string, number> = new Map<string, number>();
-//
-// One of the two type-argument lists is enough. The upstream default
-// prefers the constructor form; the annotation form is also valid but
-// stating both is noise. An annotation with another name or other arguments
-// widens the value on purpose and repeats nothing.
-// https://typescript-eslint.io/rules/consistent-generic-constructors/
-type consistentGenericConstructors struct{}
-
-func (consistentGenericConstructors) Name() string {
-  return "typescript/consistent-generic-constructors"
-}
-func (consistentGenericConstructors) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindVariableDeclaration}
-}
-func (consistentGenericConstructors) Check(ctx *Context, node *shimast.Node) {
-  decl := node.AsVariableDeclaration()
-  if decl.Type == nil || decl.Initializer == nil {
-    return
-  }
-  if decl.Type.Kind != shimast.KindTypeReference {
-    return
-  }
-  typeRef := decl.Type.AsTypeReferenceNode()
-  if typeRef.TypeArguments == nil {
-    return
-  }
-  initializer := stripParens(decl.Initializer)
-  if initializer.Kind != shimast.KindNewExpression {
-    return
-  }
-  ne := initializer.AsNewExpression()
-  if ne.TypeArguments == nil ||
-    nodeText(ctx.File, typeRef.TypeName) != nodeText(ctx.File, ne.Expression) ||
-    !slices.EqualFunc(typeRef.TypeArguments.Nodes, ne.TypeArguments.Nodes, func(left, right *shimast.Node) bool {
-      return nodeText(ctx.File, left) == nodeText(ctx.File, right)
-    }) {
-    return
-  }
-  ctx.Report(initializer, "Redundant generic arguments — the annotation already pins the type parameters; drop them from the constructor or vice versa.")
-}
-
 // preferNumericLiterals reports `parseInt(literal, radix)` and
 // `Number.parseInt(literal, radix)` calls that could be written as an ES2015+
 // numeric literal (binary `0b…`, octal `0o…`, hex `0x…`). The literal form is
@@ -312,8 +259,7 @@ func (preferNumericLiterals) Check(ctx *Context, node *shimast.Node) {
     return
   }
   first, radix := stripParens(args[0]), stripParens(args[1])
-  if first.Kind != shimast.KindStringLiteral && first.Kind != shimast.KindNoSubstitutionTemplateLiteral ||
-    radix.Kind != shimast.KindNumericLiteral {
+  if !isStringLikeLiteral(first) || radix.Kind != shimast.KindNumericLiteral {
     return
   }
   switch numericLiteralText(radix) {
@@ -329,6 +275,5 @@ func init() {
   Register(noExtraneousClass{})
   Register(noInvalidVoidType{})
   Register(explicitMemberAccessibility{})
-  Register(consistentGenericConstructors{})
   Register(preferNumericLiterals{})
 }

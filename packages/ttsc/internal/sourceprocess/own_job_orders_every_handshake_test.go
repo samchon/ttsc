@@ -73,6 +73,7 @@ func TestOwnJobOrdersEveryHandshake(t *testing.T) {
     {"RUN is not delivered", authoredJob{authorize: map[byte]error{jobRun: refused}}, full, record(9, "null", "EPIPE: refused", false, true, true)},
     {"job is not terminated after success", authoredJob{terminate: refused, on: map[string]func(*authoredJob){"run": func(job *authoredJob) { complete(job); job.end(0) }}}, "", record(9, "0", "EJOB: refused", false, true, false)},
     {"job is not terminated while running", authoredJob{terminate: refused, on: map[string]func(*authoredJob){"run": cancel}}, "start retain run close-control terminate kill release", record(9, "null", "EJOB: ECANCELED: source command cancelled; refused", true, false, false)},
+    {"helper is not ended", authoredJob{terminate: refused, kill: refused, on: map[string]func(*authoredJob){"run": cancel}}, "start retain run close-control terminate kill release", record(9, "null", "EJOB: ECANCELED: source command cancelled; refused\\nrefused", true, false, false)},
     {"target is not joined", authoredJob{wait: refused, on: map[string]func(*authoredJob){"run": complete}}, full, record(9, "0", "EPROCESS: refused", false, false, true)},
     {"job is not counted", authoredJob{count: refused, on: map[string]func(*authoredJob){"run": complete}}, full, record(9, "0", "EJOB: refused", false, true, false)},
     {"handle is not released", authoredJob{release: refused, on: map[string]func(*authoredJob){"run": complete}}, full, record(9, "0", "EPROCESS: refused", false, true, true)},
@@ -122,8 +123,8 @@ type authoredJob struct {
   // alive counts the processes that termination leaves for one more poll each.
   alive uint32
 
-  authorize                               map[byte]error
-  enroll, terminate, wait, count, release error
+  authorize                                     map[byte]error
+  enroll, terminate, kill, wait, count, release error
 
   record   string
   steps    []string
@@ -193,7 +194,13 @@ func (job *authoredJob) own() result {
       *value = result{}
       return json.Unmarshal([]byte(job.record), value)
     },
-    kill: func() error { job.step("kill"); job.end(1); return nil },
+    kill: func() error {
+      job.step("kill")
+      if job.kill == nil {
+        job.end(1)
+      }
+      return job.kill
+    },
     terminate: func() error {
       job.step("terminate")
       if job.terminate == nil {

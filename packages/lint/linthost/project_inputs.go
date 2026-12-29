@@ -16,6 +16,7 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // ProjectInputSnapshot is the normalized filesystem dependency publication
@@ -136,7 +137,7 @@ func projectInputRoot(identity publicrule.ProjectIdentity) string {
     identity.InvocationCwd,
   } {
     if root != "" {
-      return realProjectPath(root)
+      return pathidentity.Location(root)
     }
   }
   return ""
@@ -322,7 +323,7 @@ func physicalProjectInput(pattern string, glob bool) string {
   if glob {
     return filepath.ToSlash(realProjectGlob(pattern))
   }
-  return filepath.ToSlash(realProjectPath(pattern))
+  return filepath.ToSlash(pathidentity.Location(pattern))
 }
 
 func appendProjectInputPaths(paths []string, pattern string, glob bool) []string {
@@ -350,7 +351,7 @@ func realProjectGlob(pattern string) string {
   if prefixCount > 0 {
     prefix = filepath.Join(prefix, filepath.Join(segments[:prefixCount]...))
   }
-  resolved := realProjectPath(prefix)
+  resolved := pathidentity.Location(prefix)
   if prefixCount == len(segments) {
     return resolved
   }

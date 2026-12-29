@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { loadTypiaSourcePack } from "../../../../packages/playground/src/compiler/loadTypiaSourcePack";
+import { loadTypiaRuntimePack } from "../../../../packages/playground/src/sandbox/loadTypiaRuntimePack";
 
 /**
  * Verifies source-pack fetch and JSON reads are caller-cancellable, retryable,
@@ -16,11 +17,13 @@ import { loadTypiaSourcePack } from "../../../../packages/playground/src/compile
  * 1. Abort a stalled JSON body, then retry that URL successfully.
  * 2. Abort two callers sharing a stalled fetch, then retry from a fresh fetch.
  * 3. Resolve two healthy callers through one fetch and one shared promise.
+ * 4. Load the same URL by another transport, by the fetch of the host and by the
+ *    runtime loader, and require no shared pack.
  *
  * @evidence contracts/testing.md#behavioral-verification loadTypiaSourcePack aborts stalled JSON/fetch, evicts failed attempts, shares a healthy load and preserves fulfilled promise/record identity only within the same URL and fetch transport.
  * @evidence contracts/testing.md#independent-expectations Independent source-text records, captured AbortSignals and fetch counters determine retries and reuse; a second transport returns distinct literal bytes for the same URL, excluding URL-only cache contamination.
- * @evidence contracts/testing.md#distinguishing-cases JSON cancellation, shared-fetch joiner cancellation, successful retry, concurrent healthy callers, fulfilled reuse and same-URL different-transport isolation each retain a concrete assertion.
- * @evidence contracts/testing.md#execution-ownership This source-unit entry owns its local injected fetch implementations, controlled response promises and every cache row; it calls loadTypiaSourcePack directly without network access, WASM boot or a Worker.
+ * @evidence contracts/testing.md#distinguishing-cases JSON cancellation, shared-fetch joiner cancellation, successful retry, concurrent healthy callers and fulfilled reuse each retain a concrete assertion; the same URL by another transport and by the runtime loader contrasts with that reuse.
+ * @evidence contracts/testing.md#execution-ownership This source-unit entry owns its local injected fetch implementations, controlled response promises and every cache row; it calls the loader directly without WASM boot or a Worker, and the fetch of the host reads one data URL.
  */
 export const test_load_typia_source_pack_bounds_and_recovers_cache =
   async (): Promise<void> => {
@@ -170,5 +173,13 @@ export const test_load_typia_source_pack_bounds_and_recovers_cache =
       independentCalls,
       1,
       "another transport must own its own same-URL load",
+    );
+    await loadTypiaRuntimePack(healthyUrl, { fetch: healthyFetch });
+    assert.equal(healthyCalls, 2, "the two loaders share no pack");
+    assert.deepEqual(
+      await loadTypiaSourcePack({
+        url: `data:application/json,${encodeURIComponent('{"typia/package.json":"HOST"}')}`,
+      }),
+      { "typia/package.json": "HOST" },
     );
   };

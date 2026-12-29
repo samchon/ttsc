@@ -11,7 +11,9 @@ import (
 // within a `printWidth`-column budget, mirroring Prettier's headline
 // formatting feature.
 //
-// Signatures, binary chains and control flow only break token gaps.
+// Signatures, patterns, import attributes and control flow only break token gaps.
+// Chains of operators, and what stands behind an operator, an arrow or a
+// `return`, are printed by lineLayouts.region.
 // The following rendering steps apply to complete printer-owned nodes.
 //
 // Per-node decision flow:
@@ -45,27 +47,6 @@ import (
 // is mature.
 type formatPrintWidth struct{ optionsRule }
 
-// formatPrintWidthOptions mirrors `TtscLintRuleOptions.PrintWidth`.
-//
-// TrailingComma reaches this rule because the printer's reflow decides
-// whether to emit a trailing comma on every multi-line list, and that
-// decision must match the user's `format.trailingComma` setting or the
-// reflow oscillates against `format/trailing-comma` on every cascade
-// pass. The config layer mirrors `format.trailingComma` into both
-// rules' option blobs (see `expandFormatBlock` in config_format.go).
-// BracketSpacing is mirrored for the same reason, against
-// `format/bracket-spacing`.
-type formatPrintWidthOptions struct {
-  PrintWidth     *int    `json:"printWidth"`
-  TabWidth       *int    `json:"tabWidth"`
-  UseTabs        *bool   `json:"useTabs"`
-  EndOfLine      *string `json:"endOfLine"`
-  TrailingComma  *string `json:"trailingComma"`
-  BracketSpacing *bool   `json:"bracketSpacing"`
-}
-
-var formatPrintWidthOptionsCache = newJSONOptionsCache[formatPrintWidthOptions](nil)
-
 func (formatPrintWidth) Name() string   { return "format/print-width" }
 func (formatPrintWidth) IsFormat() bool { return true }
 
@@ -85,35 +66,16 @@ func (formatPrintWidth) Visits() []shimast.Kind {
     shimast.KindConstructorType, shimast.KindBinaryExpression, shimast.KindIfStatement,
     shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement,
     shimast.KindWhileStatement,
+    shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern, shimast.KindImportAttributes,
+    shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindReturnStatement,
+    shimast.KindThrowStatement, shimast.KindDoStatement, shimast.KindSwitchStatement,
+    shimast.KindWithStatement,
   }
 }
 
-// Known residual divergence from Prettier 3 (investigated against the
-// nestjs / typeorm / vscode benchmark fixtures, not closed in this
-// pass):
-//
-//   - Multi-line `reduce(...)` (or other single-arg method) calls where
-//     Prettier 3 keeps the inline form because it fits print-width
-//     minus the trailing-suffix budget. The current shrunk-budget
-//     re-render still over-breaks some of these; the next slice should
-//     measure fitsFirstLine against `pw - col - trailingNonComment`
-//     before committing to the broken layout.
-//
-// (A single-specifier `import/export { X } from "long-path"` that overflows
-// only because of the `from "..."` tail is now kept inline by the
-// isSingleSpecifierNamedClause abstain, matching Prettier, which never
-// breaks a one-name clause. Multi-specifier clauses still break correctly:
-// the trailing-width charge measures the `from "..."` tail against the line
-// budget, so a brace that fits but whose declaration overflows is broken.)
-//
-// These cases are tracked benchmark divergences. They are listed here so a
-// future slice can pick them up without rediscovering the divergence.
 func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
-  }
-  if node.Kind == shimast.KindBinaryExpression && node.Parent != nil && node.Parent.Kind == shimast.KindBinaryExpression {
-    return // The outer chain measures the line once.
   }
   // Skip nested-print fires: if the visiting node has an ancestor
   // that also belongs to the rule's set, the outer reflow already
@@ -121,27 +83,15 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // that the applier rejects and would waste cascade passes. Asked first,
   // because every other question below reads the node's bytes or its subtree,
   // and nested nodes would have the same bytes read once per level.
-  if isReflowKind(node.Kind) && hasReflowAncestor(node) {
+  // The names of an import with attributes are laid out alone, because the
+  // attributes break by themselves.
+  if node.Kind == shimast.KindImportDeclaration && node.AsImportDeclaration().Attributes != nil {
     return
   }
-  opts, _ := formatPrintWidthOptionsCache.getForContext(ctx)
-  printOpts := DefaultPrintOptions()
-  if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
-    printOpts.PrintWidth = *opts.PrintWidth
+  if isReflowKind(node.Kind) && hasReflowAncestor(node) && !isNamedImportWithAttributes(node) {
+    return
   }
-  if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    printOpts.TabWidth = *opts.TabWidth
-  }
-  if opts.UseTabs != nil {
-    printOpts.UseTabs = *opts.UseTabs
-  }
-  if opts.EndOfLine != nil {
-    printOpts.EndOfLine = *opts.EndOfLine
-  }
-  if opts.TrailingComma != nil {
-    printOpts.TrailingComma = *opts.TrailingComma
-  }
-  printOpts.TightBraces = opts.BracketSpacing != nil && !*opts.BracketSpacing
+  printOpts := loadFormatLayout(ctx).PrintOptions
 
   src := ctx.File.Text()
   start := shimscanner.SkipTrivia(src, node.Pos())
@@ -154,7 +104,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
     breakSyntaxLines(ctx, node, start, printOpts)
     return
   }
-  columns := lineColumnsOf(ctx, printOpts.TabWidth)
+  columns, layouts := lineColumnsOf(ctx, printOpts.TabWidth), lineLayoutsOf(ctx, printOpts)
   printOpts.StartingColumn = columns.at(start)
 
   // trailingWidth is the column span of the tokens that stay on the
@@ -162,7 +112,11 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // replaces only [start, end) and cannot move them, so both the fast
   // path and the layout budget must reserve those columns; otherwise
   // the rule emits a line that overflows by exactly the suffix.
-  trailingWidth := columns.at(columns.textEnd(end)) - columns.at(end)
+  tail := layouts.textEnd(node, end)
+  if brace := layouts.attributesBrace(node); brace > 0 {
+    tail = brace
+  }
+  trailingWidth := columns.at(tail) - columns.at(end)
 
   // Fast path: if the node's existing single-line bytes already fit
   // the printWidth budget, prefix column, node width and trailing
@@ -202,14 +156,15 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   }
 
   // Abstain on any uncontrolled reflow target nested below a binary
-  // expression. The structured printer does not own BinaryExpression, so
+  // expression. The chain as a whole lays its operands out, so
   // independently flattening or breaking its child calls and value literals
   // can change whether the complete binary line fits. The next cascade pass
   // then reverses those child decisions and `ttsc format` oscillates to the
   // 10-pass cap. A destructuring assignment target may skip only its directly
   // owning `=` because the literal printer owns the complete left-hand list and
   // charges the `= value` suffix. Any binary ancestor above that assignment
-  // remains uncontrolled.
+  // remains uncontrolled. The value of an assignment statement is controlled
+  // like the one of a declaration.
   if hasUncontrolledBinaryExpressionAncestor(node) {
     return
   }
@@ -218,6 +173,10 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // its width decision on the next pass. A line break between the declarations
   // makes their widths independent because it lies outside both edit ranges.
   if hasSharedVariableDeclarationLine(node, src) {
+    return
+  }
+
+  if layouts.waits(node) || layouts.statementLineOf(node).moves {
     return
   }
 
@@ -255,22 +214,24 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // `, ` separator and have no path for trivia between siblings, so
   // reflowing such a node would silently delete the comment.
   // Conservative, false positives mean a missed reflow opportunity,
-  // not a regression. Coverage of inline comments inside lists is
-  // the next slice of work.
-  if hasNonChildComments(node, src, start, end) {
+  // not a regression. A list with a comment between its members therefore
+  // keeps its layout, as the format guide states.
+  if hasNonChildComments(node, ctx.File, start, end) {
     return
   }
 
   // A node reflowed on a ternary-arm continuation line (`? expr` or
   // `: expr`) hangs its broken continuation under the arm's expression,
   // two columns past the `?`/`:` marker, not under the marker itself.
-  printOpts.BaseIndent = lineLeadingIndent(ctx.File, start, printOpts.TabWidth) +
+  printOpts.BaseIndent = hangingIndent(ctx.File, node, start, printOpts.TabWidth) +
     ternaryArmIndentBonus(ctx.File, start)
 
   printCtx := NewPrintContext(ctx.File, printOpts)
   printCtx.coveredOnly = true
   printCtx.target = node
+  printCtx.angles = &layouts.angles
   doc, covered := PrintNode(printCtx, node)
+  layouts.steps += printCtx.printed
   if doc.IsNil() {
     return
   }
@@ -335,7 +296,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
 // of `text`. The first line is charged `startingColumn`, the prefix
 // already on that source line that the reflow does not re-emit, and
 // the last line is charged `trailingWidth` for the un-movable suffix
-// that follows the node. Tabs count as `tabWidth` columns.
+// that follows the node. A tab reaches to the next tab stop of its line.
 //
 // The rule compares the rendered output's widest line against the
 // source node's: a reflow that cannot fit an un-breakable token is
@@ -351,10 +312,11 @@ func maxLineWidth(text string, startingColumn, trailingWidth, tabWidth int) int 
     if offset := lineBreakIndex(text[start:]); offset >= 0 {
       end = start + offset
     }
-    width := displayWidthFromColumn(text[start:end], tabWidth, 0)
+    width := 0
     if start == 0 {
-      width += startingColumn
+      width = startingColumn
     }
+    width += displayWidthFromColumn(text[start:end], tabWidth, width)
     if end == len(text) {
       width += trailingWidth
     }
@@ -438,11 +400,7 @@ func sliceContainsNewline(src string, start, end int) bool {
 // two-byte prefix is a heuristic, and a rare false positive only shifts
 // a broken continuation by two columns, it never corrupts bytes.
 func ternaryArmIndentBonus(file *shimast.SourceFile, pos int) int {
-  src := file.Text()
-  i := lineStartOffset(file, pos)
-  for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
-    i++
-  }
+  src, i := file.Text(), lineFirstNonSpace(file, pos)
   if i+1 < len(src) && (src[i] == '?' || src[i] == ':') && src[i+1] == ' ' {
     return 2
   }
@@ -468,7 +426,8 @@ func hasReflowAncestor(node *shimast.Node) bool {
 // hasUncontrolledBinaryExpressionAncestor reports whether `node` is a fragment
 // of a binary expression whose layout it cannot own. A destructuring assignment
 // target may skip its owning `=` because the literal printer owns that complete
-// left-hand list, but an enclosing binary expression remains uncontrolled.
+// left-hand list, but an enclosing binary expression remains uncontrolled. So may
+// the value of an assignment whose layout is known.
 func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
   if node == nil {
     return false
@@ -481,7 +440,7 @@ func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
       if skipOwningAssignment && expression != nil && expression.OperatorToken != nil &&
         expression.OperatorToken.Kind == shimast.KindEqualsToken && expression.Left == child {
         skipOwningAssignment = false
-      } else {
+      } else if !ownsAssigned(parent, child) {
         return true
       }
     }
@@ -493,7 +452,8 @@ func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
 // hasSharedVariableDeclarationLine reports whether a declaration containing
 // node shares its opening or closing line with a sibling that holds its own
 // width decision. A braced body owns the layout of its statements
-// independently of an enclosing declaration.
+// independently of an enclosing declaration. Only the head of a `for` keeps
+// several values on one line; format/statement-split parts those of a statement.
 //
 // Compiler declaration order lets the check find adjacent gaps without
 // scanning the list. Delimiters and trivia in the gaps survive both edits. A
@@ -543,21 +503,13 @@ func hasUnbracedControlFlowAncestor(node *shimast.Node) bool {
     if parent.Kind == shimast.KindBlock {
       return false
     }
-    var body *shimast.Node
-    switch parent.Kind {
-    case shimast.KindIfStatement:
+    if parent.Kind == shimast.KindIfStatement {
       if _, supported := printableIfChildren(parent); !supported {
         return true
       }
-    case shimast.KindForStatement, shimast.KindForInStatement,
-      shimast.KindForOfStatement, shimast.KindWhileStatement:
-      body = singleControlFlowBody(parent)
-    case shimast.KindDoStatement:
-      body = parent.AsDoStatement().Statement
-    case shimast.KindWithStatement:
-      body = parent.AsWithStatement().Statement
+      continue
     }
-    if body != nil && body.Kind != shimast.KindBlock {
+    if body, _ := controlledBodies(parent); body != nil && body.Kind != shimast.KindBlock {
       return true
     }
   }
@@ -638,19 +590,19 @@ func isReflowKind(k shimast.Kind) bool {
 // it actively preserves inter-specifier comments by walking the
 // original byte ranges between elements. `format/print-width`
 // abstains because the printer's separator (`,` + Line) is freshly
-// minted and has no carrier slot for trivia. Extending preservation
-// is a future slice; abstaining is byte-safe.
-func hasNonChildComments(node *shimast.Node, src string, start, end int) bool {
+// minted and has no carrier slot for trivia. Abstaining keeps the comment
+// and the bytes.
+func hasNonChildComments(node *shimast.Node, file *shimast.SourceFile, start, end int) bool {
   if node == nil {
     return false
   }
-  gaps := commentGaps{src: src, cursor: start}
-  return node.ForEachChild(gaps.commentBefore) || gapHasComment(src, gaps.cursor, end)
+  gaps := commentGaps{file: file, cursor: start}
+  return node.ForEachChild(gaps.commentBefore) || gapHasComment(file.Text(), gaps.cursor, end)
 }
 
 // commentGaps looks for comments between nodes that arrive in source order.
 type commentGaps struct {
-  src string
+  file *shimast.SourceFile
   // cursor is where the gap in front of the next node begins.
   cursor int
 }
@@ -662,13 +614,14 @@ func (g *commentGaps) commentBefore(node *shimast.Node) bool {
   if node == nil || isJSDocGraft(node) {
     return false
   }
-  found := gapHasComment(g.src, g.cursor, shimscanner.SkipTrivia(g.src, node.Pos()))
+  found := gapHasComment(g.file.Text(), g.cursor, shimscanner.GetTokenPosOfNode(node, g.file, false))
   g.cursor = max(g.cursor, node.End())
   return found
 }
 
 // commentAround is commentBefore for every token of node, for a caller that
-// takes node apart. The text of a string or a template is no comment.
+// takes node apart. The text of a string, a template or a JSX element is no
+// comment.
 func (g *commentGaps) commentAround(node *shimast.Node) bool {
   if node == nil || isJSDocGraft(node) {
     return false
@@ -685,9 +638,14 @@ func (g *commentGaps) commentAround(node *shimast.Node) bool {
 // brace clause (or an import declaration whose binding is one) carrying exactly
 // one specifier. Prettier never breaks such a clause; the print-width rule
 // abstains so a one-name `{ X }` survives a `from "long-path"` overflow inline.
+// A clause of several specifiers breaks then.
 func isSingleSpecifierNamedClause(node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindNamedImports:
+    // With a default binding even a lone name breaks, as below.
+    if node.Parent.Name() != nil {
+      return false
+    }
     ni := node.AsNamedImports()
     return ni != nil && ni.Elements != nil && len(ni.Elements.Nodes) == 1
   case shimast.KindNamedExports:
@@ -713,6 +671,16 @@ func isSingleSpecifierNamedClause(node *shimast.Node) bool {
     return ni != nil && ni.Elements != nil && len(ni.Elements.Nodes) == 1
   }
   return false
+}
+
+// isNamedImportWithAttributes reports the names of an import that ends with
+// attributes.
+func isNamedImportWithAttributes(node *shimast.Node) bool {
+  if node.Kind != shimast.KindNamedImports {
+    return false
+  }
+  declaration := node.Parent.Parent
+  return declaration.Kind == shimast.KindImportDeclaration && declaration.AsImportDeclaration().Attributes != nil
 }
 
 func init() {

@@ -1,7 +1,11 @@
 import path from "node:path";
 
+import { PLUGIN_DESCRIPTOR_FAILURE_SOURCE } from "./PLUGIN_DESCRIPTOR_FAILURE_SOURCE";
 import { PLUGIN_INPUT_OBSERVATION_PATH } from "./PLUGIN_INPUT_OBSERVATION_PATH";
-import { TRUSTED_PRELOAD_GRAPH_PATH } from "./RESOLUTION_INPUT_RECORDER_PATH";
+import {
+  NATIVE_REALPATH_PATH,
+  TRUSTED_PRELOAD_GRAPH_PATH,
+} from "./RESOLUTION_INPUT_RECORDER_PATH";
 
 /**
  * CommonJS evaluator emitted into a clean Node process for every load.
@@ -25,6 +29,7 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `const { PluginDescriptorInputObservation } = require.cache[${JSON.stringify(PLUGIN_INPUT_OBSERVATION_PATH)}]?.exports ?? require(${JSON.stringify(PLUGIN_INPUT_OBSERVATION_PATH)});`,
   `const { PluginDescriptorInputReport } = require(${JSON.stringify(path.resolve(path.dirname(PLUGIN_INPUT_OBSERVATION_PATH), "PluginDescriptorInputReport.js"))});`,
   `const { PluginDescriptorInputRecorder } = require(${JSON.stringify(path.resolve(path.dirname(PLUGIN_INPUT_OBSERVATION_PATH), "PluginDescriptorInputRecorder.js"))});`,
+  `const nativeRealpath = typeof globalThis.Bun === "object" ? require(${JSON.stringify(NATIVE_REALPATH_PATH)}).nativeRealpath : undefined;`,
   `const rawNodeOptions = process.env.NODE_OPTIONS;`,
   `const trustedPreloadGraph = typeof rawNodeOptions === "string" && rawNodeOptions.trim() !== "" ? require(${JSON.stringify(TRUSTED_PRELOAD_GRAPH_PATH)}).TrustedPreloadGraph : undefined;`,
   `const trustedPreloadRoots = trustedPreloadGraph === undefined ? [] : trustedPreloadGraph.resolveTrustedRoots({ cwd: process.cwd(), rawOptions: rawNodeOptions, rawTrusted: process.env.TTSC_CACHE_TRUSTED_PRELOADS, nodePathDiffers: false });`,
@@ -61,7 +66,7 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `      file = asFile(file);`,
   `      if (file === undefined) return;`,
   `      let canonical;`,
-  `      try { canonical = fs.realpathSync.native(file); } catch { return; }`,
+  `      try { canonical = nativeRealpath(file); } catch { return; }`,
   `      if (scanned.has(canonical)) return;`,
   `      scanned.add(canonical);`,
   `      const extension = path.extname(canonical).toLowerCase();`,
@@ -199,13 +204,13 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `  if (serializedDescriptor !== undefined) payload.descriptor = JSON.parse(serializedDescriptor);`,
   `  fs.writeFileSync(out, JSON.stringify(payload));`,
   `} catch (error) {`,
-  `  const message = error instanceof Error ? error.message : String(error);`,
   `  const stack = error instanceof Error && error.stack ? error.stack : String(error);`,
   `  try {`,
-  `    fs.writeFileSync(out, JSON.stringify({ __ttscLoaderError: message, __ttscRetryWithTtsx: retryWithTtsx }));`,
+  `    fs.writeFileSync(out, JSON.stringify({ ...describeFailure(error), __ttscRetryWithTtsx: retryWithTtsx }));`,
   `  } catch {}`,
   `  try { process.stderr.write(stack + "\\n"); } catch {}`,
   `  process.exit(1);`,
   `}`,
+  PLUGIN_DESCRIPTOR_FAILURE_SOURCE,
   ``,
 ].join("\n");

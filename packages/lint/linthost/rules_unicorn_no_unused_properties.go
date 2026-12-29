@@ -322,26 +322,12 @@ func unusedPropertiesIsExportSpecifierAlias(
 func unusedPropertiesCollectPureWriteTargets(ctx *Context) map[*shimast.Node]struct{} {
   targets := make(map[*shimast.Node]struct{})
   forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
-    switch child.Kind {
-    case shimast.KindBinaryExpression:
-      expression := child.AsBinaryExpression()
-      if expression == nil || expression.OperatorToken == nil ||
-        expression.OperatorToken.Kind != shimast.KindEqualsToken ||
-        isDestructuringDefaultAssignment(child) {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(expression.Left) {
-        targets[target] = struct{}{}
-      }
-    case shimast.KindForInStatement, shimast.KindForOfStatement:
-      statement := child.AsForInOrOfStatement()
-      if statement == nil || statement.Initializer == nil ||
-        statement.Initializer.Kind == shimast.KindVariableDeclarationList {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(statement.Initializer) {
-        targets[target] = struct{}{}
-      }
+    if updateOperand(child) != nil ||
+      child.Kind == shimast.KindBinaryExpression && child.AsBinaryExpression().OperatorToken.Kind != shimast.KindEqualsToken {
+      return
+    }
+    for _, target := range writeTargetIdentifiers(child) {
+      targets[target] = struct{}{}
     }
   })
   return targets
@@ -527,7 +513,8 @@ func (uses *unusedPropertiesUses) add(node *shimast.Node, keys []unusedPropertie
 func unusedPropertiesUsesOf(references []unusedPropertiesReference) *unusedPropertiesUses {
   uses := &unusedPropertiesUses{byKey: map[unusedPropertiesKey][]unusedPropertiesReference{}}
   for _, reference := range references {
-    parent := unusedPropertiesReferenceParent(reference.node)
+    // `(foo as Foo).a` reads the property as `foo.a` does.
+    _, parent := outsideWrappers(reference.node)
     if parent == nil {
       uses.escapes = true
       continue
@@ -558,7 +545,7 @@ func unusedPropertiesUsesOf(references []unusedPropertiesReference) *unusedPrope
         isAssignmentOperator(expression.OperatorToken.Kind) &&
         expression.Left != nil &&
         expression.Left.Kind == shimast.KindObjectLiteralExpression &&
-        !isDestructuringDefaultAssignment(parent) {
+        !isDestructuringAssignmentTarget(parent) {
         keys, every := unusedPropertiesAssignmentPatternKeys(expression.Left)
         uses.add(parent, keys, every)
         continue
@@ -567,29 +554,6 @@ func unusedPropertiesUsesOf(references []unusedPropertiesReference) *unusedPrope
     uses.escapes = true
   }
   return uses
-}
-
-// unusedPropertiesReferenceParent returns the node that consumes a reference,
-// looking through parentheses and TypeScript assertion wrappers (`as`,
-// `satisfies`, `!`, angle-bracket assertions) whenever the reference is the
-// wrapped expression, so `(foo as Foo).a` behaves like `foo.a`.
-func unusedPropertiesReferenceParent(node *shimast.Node) *shimast.Node {
-  for node != nil && node.Parent != nil {
-    parent := node.Parent
-    switch parent.Kind {
-    case shimast.KindParenthesizedExpression,
-      shimast.KindAsExpression,
-      shimast.KindSatisfiesExpression,
-      shimast.KindNonNullExpression,
-      shimast.KindTypeAssertionExpression:
-      if parent.Expression() == node {
-        node = parent
-        continue
-      }
-    }
-    return parent
-  }
-  return nil
 }
 
 // unusedPropertiesDeclarationIsExported reports whether a variable
@@ -613,17 +577,13 @@ func unusedPropertiesDeclarationIsExported(declaration *shimast.Node) bool {
 // TypeScript wrappers stay opaque: upstream inspects the member's direct
 // parent, so `(foo.a as any)()` is not treated as a call.
 func unusedPropertiesMemberKey(member *shimast.Node) (key unusedPropertiesKey, every bool) {
-  wrapped := member
-  for wrapped.Parent != nil && wrapped.Parent.Kind == shimast.KindParenthesizedExpression &&
-    wrapped.Parent.Expression() == wrapped {
-    wrapped = wrapped.Parent
-  }
+  wrapped := skipParents(member)
   if grand := wrapped.Parent; grand != nil {
     if grand.Kind == shimast.KindBinaryExpression {
       expression := grand.AsBinaryExpression()
       if expression != nil && expression.OperatorToken != nil &&
         isAssignmentOperator(expression.OperatorToken.Kind) &&
-        !isDestructuringDefaultAssignment(grand) {
+        !isDestructuringAssignmentTarget(grand) {
         return key, true
       }
     }
@@ -662,8 +622,15 @@ func unusedPropertiesPredictableIndex(index *shimast.Node) bool {
   return false
 }
 
+// unusedPropertiesDynamicName reports whether a pattern takes the property that
+// an expression names at run time, as `const { [key]: value } = object` does.
+func unusedPropertiesDynamicName(name *shimast.Node) bool {
+  return name.Kind == shimast.KindComputedPropertyName && !unusedPropertiesPredictableIndex(stripParens(name.Expression()))
+}
+
 // unusedPropertiesBindingPatternKeys returns the keys an object binding pattern
-// (`const {a, ...rest} = value`) extracts, or that a rest element takes all.
+// (`const {a, ...rest} = value`) extracts, or that a rest element or a key known
+// only at run time can take all.
 func unusedPropertiesBindingPatternKeys(pattern *shimast.Node) (keys []unusedPropertiesKey, every bool) {
   binding := pattern.AsBindingPattern()
   if binding == nil || binding.Elements == nil {
@@ -680,6 +647,9 @@ func unusedPropertiesBindingPatternKeys(pattern *shimast.Node) (keys []unusedPro
     keyNode := element.PropertyName
     if keyNode == nil {
       keyNode = element.Name()
+    }
+    if unusedPropertiesDynamicName(keyNode) {
+      return nil, true
     }
     keys = append(keys, unusedPropertiesKeyOf(keyNode))
   }
@@ -702,6 +672,9 @@ func unusedPropertiesAssignmentPatternKeys(pattern *shimast.Node) (keys []unused
     case shimast.KindSpreadAssignment:
       return nil, true
     case shimast.KindPropertyAssignment, shimast.KindShorthandPropertyAssignment:
+      if unusedPropertiesDynamicName(property.Name()) {
+        return nil, true
+      }
       keys = append(keys, unusedPropertiesKeyOf(property.Name()))
     }
   }

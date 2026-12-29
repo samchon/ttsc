@@ -1,31 +1,30 @@
-// Node-side source-unit lifecycle harness for authored `bootTtsc`.
+// Node-side source-unit lifecycle harness for authored `createBootSession`.
 //
 // `bootTtsc` runs in a Web Worker and reaches for `importScripts`, `fetch`,
 // `WebAssembly.instantiateStreaming`, and the `Go` constructor that
-// `wasm_exec.js` installs. None of those wasm mechanics are the subject under
-// test. The lifecycle (readiness settlement, retry global restore) is. This
-// harness stubs exactly those globals with a fake Go runtime whose behavior a
-// test controls, drives the real imported `bootTtsc`, and restores every
-// touched global afterward so sequential cases stay isolated.
-//
-// A successful `bootTtsc` deliberately leaves `globalThis.fs` installed, so the
-// snapshot/restore below is load-bearing: without it, a boot that resolves in
-// one case would leave `globalThis.fs` set and defeat the "install only when
-// absent" path the retry cases depend on.
+// `wasm_exec.js` installs. Rather than mutating `globalThis` or `WebAssembly`
+// in tests, this harness constructs an isolated in-memory `IBootRuntime` and
+// runs `createBootSession(runtime)` against it.
+import type { IBootResult, IBootTtscOptions } from "@ttsc/wasm";
+
+import {
+  type IBootRuntime,
+  createBootSession,
+} from "../../../../packages/wasm/src/internal/createBootSession";
 
 /** Controls handed to a fake `go.run` body so a case can steer readiness. */
 export interface IFakeRuntime {
   /** The `apiName` this boot is waiting on. */
   readonly apiName: string;
-  /** The exact `globalThis.fs` object visible to the runtime when it started. */
+  /** The exact `globals.fs` object visible to the runtime when it started. */
   readonly capturedFs: unknown;
-  /** Bind `globalThis[apiName]` and fire the readiness resolver. */
+  /** Bind `globals[apiName]` and fire the readiness resolver. */
   signalReady(api?: unknown): void;
-  /** Fire the explicit `globalThis[apiName + "Failed"]` reject bridge. */
+  /** Fire the explicit `globals[apiName + "Failed"]` reject bridge. */
   signalFailed(error: unknown): void;
 }
 
-/** Behavior a case installs for one boot attempt sequence. */
+/** Behavior a case installs for one isolated boot runtime. */
 export interface IBootStubOptions {
   /**
    * `Response.ok` status returned by successive `fetch` calls. A `< 400` status
@@ -33,15 +32,22 @@ export interface IBootStubOptions {
    * a single `200`. The last entry repeats for any further calls.
    */
   fetchStatuses?: number[];
+  /** Optional `locationHref` exposed by the fake Worker environment. */
+  locationHref?: string;
   /**
    * Optional fetch implementation for stalled, rejected, and cancellation
-   * cases. Receives the exact signal passed by `bootTtsc`.
+   * cases. Receives the exact signal passed by `createBootSession`.
    */
   onFetch?: (
     url: string,
     signal: AbortSignal | undefined,
     call: number,
   ) => Promise<{ ok: boolean; status: number }>;
+  /**
+   * Optional streaming instantiation implementation for instantiation-failure
+   * and cancellation cases.
+   */
+  onInstantiate?: () => Promise<WebAssembly.WebAssemblyInstantiatedSource>;
   /**
    * Fake `go.run` body, invoked once per attempt that completes instantiation.
    * Return the promise that represents the Go runtime's lifetime: a normal host
@@ -51,102 +57,91 @@ export interface IBootStubOptions {
   onRun: (runtime: IFakeRuntime) => Promise<void>;
 }
 
-type GlobalRecord = Record<string, unknown>;
+/** Mutable controls exposed to one isolated test scope without touching globals. */
+export interface IBootHarness {
+  /** Boot function bound to this harness's isolated runtime. */
+  readonly boot: (options: IBootTtscOptions) => Promise<IBootResult>;
+  /** Isolated global-object map representing the Worker's `globalThis`. */
+  readonly globals: Record<string, unknown>;
+  /**
+   * Mutable runtime hooks so a test can simulate missing `Go` or custom
+   * instantiation.
+   */
+  readonly runtime: {
+    importScripts: (url: string) => void;
+    instantiateStreaming: IBootRuntime["instantiateStreaming"];
+  };
+}
 
 /** A default fake API object so `signalReady()` binds something inspectable. */
 export const FAKE_API = Object.freeze({ version: () => ({ version: "test" }) });
 
 /**
- * Install the boot stubs, run `body` (which calls the real `bootTtsc`), and
- * restore every touched global, even on throw. Each case gets a clean slate.
+ * Create an isolated boot runtime and run `body` against it without mutating
+ * any real Node global or `WebAssembly` property.
  */
 export async function withBootStubs<T>(
   apiName: string,
   options: IBootStubOptions,
-  body: () => Promise<T>,
+  body: (harness: IBootHarness) => Promise<T>,
 ): Promise<T> {
-  const g = globalThis as GlobalRecord;
-  const keys = [
-    "fs",
-    "process",
-    "Go",
-    "importScripts",
-    "fetch",
-    apiName,
-    apiName + "Ready",
-    apiName + "Failed",
-  ];
-  // Snapshot presence + value so restore can distinguish "was absent" (delete)
-  // from "was present" (reassign). `process` exists in Node and must
-  // survive untouched.
-  const snapshot = new Map<string, { had: boolean; value: unknown }>();
-  for (const key of keys) snapshot.set(key, { had: key in g, value: g[key] });
-  const wasmDescriptor = Object.getOwnPropertyDescriptor(
-    WebAssembly,
-    "instantiateStreaming",
-  );
-
+  const globals: Record<string, unknown> = {};
   let fetchCall = 0;
   const statuses = options.fetchStatuses ?? [200];
 
-  // `importScripts` is what installs the Go constructor in a Worker. Here it
-  // installs a fake Go whose `run` defers to the case's `onRun`.
-  g.importScripts = (): void => {
+  const defaultImportScripts = (): void => {
     class FakeGo {
       public importObject: WebAssembly.Imports = {} as WebAssembly.Imports;
       public run(): Promise<void> {
         const runtime: IFakeRuntime = {
           apiName,
-          capturedFs: g.fs,
+          capturedFs: globals.fs,
           signalReady(api: unknown = FAKE_API): void {
-            g[apiName] = api;
-            const cb = g[apiName + "Ready"];
+            globals[apiName] = api;
+            const cb = globals[apiName + "Ready"];
             if (typeof cb === "function") (cb as () => void)();
           },
           signalFailed(error: unknown): void {
-            const cb = g[apiName + "Failed"];
+            const cb = globals[apiName + "Failed"];
             if (typeof cb === "function") (cb as (e: unknown) => void)(error);
           },
         };
         return options.onRun(runtime);
       }
     }
-    g.Go = FakeGo;
+    globals.Go = FakeGo;
   };
 
-  g.fetch = ((
-    input: string | URL | Request,
-    init?: RequestInit,
-  ): Promise<{ ok: boolean; status: number }> => {
-    const call = fetchCall++;
-    if (options.onFetch)
-      return options.onFetch(String(input), init?.signal ?? undefined, call);
-    const status = statuses[Math.min(call, statuses.length - 1)]!;
-    return Promise.resolve({ ok: status < 400, status });
-  }) as unknown as typeof fetch;
-
-  Object.defineProperty(WebAssembly, "instantiateStreaming", {
-    configurable: true,
-    writable: true,
-    value: async () => ({
+  const defaultInstantiateStreaming: IBootRuntime["instantiateStreaming"] =
+    options.onInstantiate ??
+    (async () => ({
       instance: {} as WebAssembly.Instance,
       module: {} as WebAssembly.Module,
-    }),
+    }));
+
+  const runtimeHooks = {
+    importScripts: defaultImportScripts as (url: string) => void,
+    instantiateStreaming: defaultInstantiateStreaming,
+  };
+
+  const boot = createBootSession({
+    globals,
+    locationHref: options.locationHref,
+    importScripts: (url) => runtimeHooks.importScripts(url),
+    fetch: (input, init) => {
+      const call = fetchCall++;
+      if (options.onFetch)
+        return options.onFetch(
+          String(input),
+          init?.signal ?? undefined,
+          call,
+        ) as Promise<Response>;
+      const status = statuses[Math.min(call, statuses.length - 1)]!;
+      return Promise.resolve({ ok: status < 400, status } as Response);
+    },
+    instantiateStreaming: (response, importObject) =>
+      runtimeHooks.instantiateStreaming(response, importObject),
   });
 
-  try {
-    return await body();
-  } finally {
-    if (wasmDescriptor)
-      Object.defineProperty(
-        WebAssembly,
-        "instantiateStreaming",
-        wasmDescriptor,
-      );
-    else delete (WebAssembly as unknown as GlobalRecord).instantiateStreaming;
-    for (const [key, snap] of snapshot) {
-      if (snap.had) g[key] = snap.value;
-      else delete g[key];
-    }
-  }
+  return body({ boot, globals, runtime: runtimeHooks });
 }

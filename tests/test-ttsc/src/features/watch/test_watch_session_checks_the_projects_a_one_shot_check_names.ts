@@ -15,6 +15,8 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  *    status.
  * 2. Run one that never leaves a project to the watch: it is asked for no report,
  *    and nothing else is checked.
+ * 3. Emit: nothing is written while the named project fails, and the emit follows
+ *    once it passes.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs one whole cycle for each host; the host's command and the check of the other project are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations The checked project is the one the authored report names, and its failing status must reach the result.
@@ -22,7 +24,7 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no host, compiler or plugin build starts.
  */
 export async function test_watch_session_checks_the_projects_a_one_shot_check_names(): Promise<void> {
-  const { lint, log, open, sibling } = authorWatchHosts();
+  const { lint, log, open, reported, sibling, sources } = authorWatchHosts();
   for (const [residentCheck, workspaceProjectChecks] of [
     // 1.
     [false, true],
@@ -67,5 +69,29 @@ export async function test_watch_session_checks_the_projects_a_one_shot_check_na
     } finally {
       await watch.session.close();
     }
+  }
+
+  // 3.
+  const watch = open([lint]);
+  try {
+    const answer = { ...reported, workspaceConfigs: [sibling] };
+    watch.answer("lint", answer, answer);
+    const emit = (delegated: number, change: { changed?: string[] }) =>
+      watch.cycle(change, {
+        checkWorkspaceProjectsAsync: async () => ({
+          diagnostics: [],
+          status: delegated,
+          stderr: "",
+          stdout: "",
+        }),
+        emit: true,
+      });
+    assert.equal((await emit(4, {})).status, 4);
+    assert.deepEqual(log, ["load", "lint starts check-serve", "lint {}"]);
+    assert.equal((await emit(0, { changed: [sources[0]] })).status, 0);
+    assert.equal(log[0], 'lint {"changed":["a.ts"]}');
+    assert.notEqual(log.length, 1, "nothing was emitted");
+  } finally {
+    await watch.session.close();
   }
 }

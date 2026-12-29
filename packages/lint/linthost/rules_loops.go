@@ -18,9 +18,6 @@ func (forDirection) Check(ctx *Context, node *shimast.Node) {
     return
   }
   bin := cond.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil {
-    return
-  }
   // `i < limit` ends when its left side grows or its right side shrinks.
   leftDirection := 0
   switch bin.OperatorToken.Kind {
@@ -73,9 +70,6 @@ func updateDirection(node *shimast.Node, counter string) int {
     }
   case shimast.KindBinaryExpression:
     bin := node.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil {
-      return 0
-    }
     if identifierText(bin.Left) != counter {
       return 0
     }

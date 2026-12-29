@@ -12,7 +12,8 @@ import (
   "sync"
   "time"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 // ErrLSPUpstreamPanic wraps a panic recovered from inside an upstream
@@ -194,11 +195,24 @@ func validateDefaultUpstreamOptions(opts LSPServerOptions) error {
 // nativeUpstreamRunner serves the session with `tsgo --lsp --stdio`, a separate
 // program that run starts and waits for. Cancellation kills it, and the result is
 // then ctx.Err() rather than the process error, which would say "signal: killed".
+//
+// The session's input stays open until the editor writes or leaves. A copy that
+// os/exec made of it would hold the wait until then, also after a crash of tsgo
+// and also past Cmd.WaitDelay (samchon/ttsc#3834). The runner therefore copies
+// it itself and leaves the copy behind: it ends with the pipe that the wait
+// closes, or with in, which the caller closes after the runner.
 func nativeUpstreamRunner(run func(*exec.Cmd) error) LSPUpstreamRunner {
   return func(ctx context.Context, in io.Reader, out io.Writer, opts LSPServerOptions) error {
     cmd := exec.CommandContext(ctx, opts.TsgoBinary, "--lsp", "--stdio")
     cmd.Dir = opts.Cwd
-    cmd.Stdin = in
+    stdin, err := cmd.StdinPipe()
+    if err != nil {
+      return fmt.Errorf("tsgo --lsp --stdio: %w", err)
+    }
+    go func() {
+      _, _ = io.Copy(stdin, in)
+      _ = stdin.Close()
+    }()
     cmd.Stdout = out
     cmd.Stderr = opts.Err
     if err := run(cmd); err != nil {
@@ -213,7 +227,7 @@ func nativeUpstreamRunner(run func(*exec.Cmd) error) LSPUpstreamRunner {
 
 func runUpstreamProcess(cmd *exec.Cmd) error {
   observation := e2etrace.BeginCommand(cmd, "Run")
-  err := cmd.Run()
+  err := childprocess.Run(cmd)
   observation.Result(err)
   return err
 }
@@ -243,7 +257,7 @@ func runUpstreamProcess(cmd *exec.Cmd) error {
 // @evidence contracts/portability.md#os-neutral-implementation The default validator requires an absolute executable and the default runner uses exec.CommandContext with separate argv and cwd. A custom runner/validator owns its native prerequisites. Editor closability and interruption depend on the injected stream; proxy editor-exit handling can return without its remaining input pump completing.
 // @evidence contracts/performance.md#efficient-algorithms Fixed pipe/context/wait-group setup delegates source observer registration, runner execution and proxy frame/payload processing. Their native, JSON, text and retained-input costs still belong to this invocation; custom validators/runners and blocking streams have no time budget imposed here.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A live LSP invocation has distinct streams and effects and cannot share another invocation's pumps.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Pipe endpoint closure is attempted with ignored errors; the runner/proxy wrappers are joined. The watchdog, remaining editor pump, copied observers and local tasks are not independently joined. Cancellation requests source shutdown but is not a certificate of descendant termination. The default Cmd has no explicit WaitDelay and injected streams or runners can block the join indefinitely; retained session populations have no overall byte budget.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Pipe endpoint closure is attempted with ignored errors; the runner/proxy wrappers are joined. The watchdog, remaining editor pump, copied observers and local tasks are not independently joined. Cancellation requests source shutdown but is not a certificate of descendant termination. The default runner ends a second after tsgo at the latest, unless the editor stops reading; injected streams or runners can block the join indefinitely; retained session populations have no overall byte budget.
 func RunLSPServer(ctx context.Context, opts LSPServerOptions) error {
   if opts.Cwd == "" {
     return ErrLSPCwdRequired

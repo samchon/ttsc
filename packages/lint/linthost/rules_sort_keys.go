@@ -34,7 +34,7 @@ func (sortKeys) Check(ctx *Context, node *shimast.Node) {
     if !static {
       continue
     }
-    if hasPrevious && regexUTF16Less(key, previous) {
+    if hasPrevious && compareUTF16(key, previous) < 0 {
       ctx.Report(prop, "Expected object keys to be in ascending order. '"+key+"' should be before '"+previous+"'.")
     }
     previous, hasPrevious = key, true

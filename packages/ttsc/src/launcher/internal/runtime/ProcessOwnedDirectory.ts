@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockRecord } from "../../../internal/LockRecord";
-import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { RenewedClaim } from "../../../internal/RenewedClaim";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
@@ -230,7 +232,7 @@ export namespace ProcessOwnedDirectory {
     try {
       admit(directory, process.pid, canChange);
     } catch (error) {
-      if (RuntimeFilesystem.isMissingPathError(error)) return false;
+      if (isMissingPathError(error)) return false;
       throw error;
     }
     return owned();
@@ -301,8 +303,7 @@ export namespace ProcessOwnedDirectory {
       try {
         names = fs.readdirSync(directory);
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        return code === "ENOENT" || code === "ENOTDIR" ? "unowned" : "unknown";
+        return isMissingPathError(error) ? "unowned" : "unknown";
       }
       const records = names.filter(
         (name) =>
@@ -365,7 +366,7 @@ export namespace ProcessOwnedDirectory {
    * @evidence contracts/common.md#clear-and-simple-design The sweep separates one parent snapshot and shared ownership classification before best-effort removal.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed inspection or deletion does not trigger broader cleanup; no entry's name is taken as proof that its owner is dead.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain unowned preservation, link treatment and later retry, and the parameters what the parent holds and how an entry goes.
-   * @evidence contracts/portability.md#os-neutral-implementation realpathSync.native selects the observed parent spelling before listing/joins, not a namespace-locking handle. Node recursive rm treats links as links, while caller coordination and namespace preservation remain necessary.
+   * @evidence contracts/portability.md#os-neutral-implementation nativeRealpath selects the observed parent spelling before listing/joins, not a namespace-locking handle. Node recursive rm treats links as links, while caller coordination and namespace preservation remain necessary.
    * @evidence contracts/performance.md#efficient-algorithms One sibling listing and each entry's ownership scan pay name/path/record bytes and JSON/native probes. Recursive deletion adds reclaimed entry populations and native IO; callback cost/effects and concurrent namespace changes are not bounded by the single listing.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Abandonment and removal are current filesystem effects; a prior sweep cannot stand in for changed records or a newly dead process.
@@ -382,7 +383,7 @@ export namespace ProcessOwnedDirectory {
     try {
       // Pin a linked parent before reading any owner. A retarget between the
       // listing and rmSync must not select a different same-named entry.
-      physicalParent = fs.realpathSync.native(parent);
+      physicalParent = nativeRealpath(parent);
       entries = fs.readdirSync(physicalParent);
     } catch {
       return;

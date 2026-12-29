@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CapabilityPluginResolver } from "ttsc";
 
-import { publishArtifactsResident } from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactPublication } from "../../../../packages/graph/src/model/ArtifactPublication";
 import { TestProject } from "../../../utils/src/TestProject";
 import { abandonTempDirectory } from "../../../utils/src/abandonTempDirectory";
 import { suppliedGraphHost } from "./internal/suppliedGraphHost";
@@ -77,7 +77,7 @@ export async function test_graph_publications_isolate_compiler_context(): Promis
           evidence: { startLine: 1 },
         },
       ];
-      const published = await publishArtifactsResident(
+      const published = await ArtifactPublication.publishResident(
         {
           cwd,
           tsconfig: "tsconfig.json",

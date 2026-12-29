@@ -9,6 +9,7 @@ import { refreshProjectRecordFile } from "../../../../../packages/unplugin/src/c
 import { TtscProjectRecordUnwritableError } from "../../../../../packages/unplugin/src/core/transform/errors/TtscProjectRecordUnwritableError";
 import type { TtscProjectRegistration } from "../../../../../packages/unplugin/src/core/transform/watch/TtscProjectRegistration";
 import { notifyProjectRecord } from "../../../../../packages/unplugin/src/core/transform/watch/notifyProjectRecord";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 
 /**
@@ -35,14 +36,9 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
 export function test_project_record_recovers_an_accepted_missing_path(): void {
   const fixture = createCachedDeliveryUnitFixture();
   const root = path.dirname(fixture.good.tsconfig);
-  const failures: unknown[] = [];
-  const run = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
+  const run = (name: string, operation: () => void): void =>
+    ledger.row(name, operation);
   const scenario = (name: string) => {
     const cached = { ...fixture.good };
     const toolDirectory = path.join(root, ".ttsc", name);
@@ -285,6 +281,5 @@ export function test_project_record_recovers_an_accepted_missing_path(): void {
   } finally {
     fixture.dispose();
   }
-  if (failures.length)
-    throw new AggregateError(failures, "accepted project record recovery");
+  ledger.throwIfFailed("accepted project record recovery");
 }

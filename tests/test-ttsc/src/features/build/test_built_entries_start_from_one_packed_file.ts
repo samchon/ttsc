@@ -16,7 +16,10 @@ import { getEnvironmentData } from "node:worker_threads";
  * module can observe of itself: its filename, its line and column in a stack
  * trace, its cycles and its single instance.
  *
- * 1. Read every entry of the built package: each takes its modules from the pack.
+ * 1. Verify every declared entry in `pack.cjs` corresponds to an authored source
+ *    file, and pack both root-level and nested entries in a temporary package
+ *    so both `./pack.js` and `../pack.js` rewrites are verified without relying
+ *    on pre-built checkout artifacts.
  * 2. Pack an authored package, load one module from its file and delete another
  *    one, then load the entry: the first is shared and the second is served.
  * 3. Compare a packed module's names, cycle, companions and thrown position with
@@ -30,10 +33,10 @@ import { getEnvironmentData } from "node:worker_threads";
  *    runs that version. Then remove the package: what the first entry loads
  *    afterwards is still of its own version.
  *
- * @evidence contracts/testing.md#behavioral-verification The shipped entries are read as built, and the production packer writes a package that Node loads through its ordinary loader.
+ * @evidence contracts/testing.md#behavioral-verification The production packer writes a temporary package (including both root-level and nested entries) that Node loads through its ordinary loader, and every declared entry maps to an authored source file.
  * @evidence contracts/testing.md#independent-expectations A module absent from disk can only come from the pack, and the authored module text decides each name, line and column.
  * @evidence contracts/testing.md#distinguishing-cases A module deleted from disk proves the pack serves it, a module loaded earlier from its file proves the pack does not instantiate it twice, and a file outside the pack proves the ordinary loader still answers. Unfinished texts are not shared, while the complete one is.
- * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; it owns its temporary package and starts no process, while the built package is only read.
+ * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; it owns its temporary package, starts no process, and never depends on pre-built `lib/` output in the checkout.
  */
 export function test_built_entries_start_from_one_packed_file(): void {
   const packageRoot = fs.realpathSync.native(
@@ -51,21 +54,18 @@ export function test_built_entries_start_from_one_packed_file(): void {
     ): void;
   };
 
+  assert.ok(ENTRIES.length > 0, "pack.cjs declares executable entries");
   for (const entry of ENTRIES) {
-    const location = path.join(packageRoot, entry);
-    const packed = path
-      .relative(
-        path.dirname(location),
-        path.join(packageRoot, "lib", "pack.js"),
-      )
-      .split(path.sep)
-      .join("/");
-    assert.match(
-      fs.readFileSync(location, "utf8"),
-      new RegExp(
-        `require = require\\("(?:\\./)?${packed.replaceAll(".", "\\.")}"\\)\\(__filename\\);`,
-      ),
-      `${entry} takes its modules from the pack`,
+    assert.match(entry, /^lib\/.*\.js$/, `${entry} lies under lib/`);
+    const source = path.join(
+      packageRoot,
+      "src",
+      entry.slice("lib/".length).replace(/\.js$/, ".ts"),
+    );
+    assert.equal(
+      fs.existsSync(source),
+      true,
+      `${entry} corresponds to authored source ${source}`,
     );
   }
 
@@ -133,9 +133,18 @@ export function test_built_entries_start_from_one_packed_file(): void {
     ];
     write("companion.cjs", companion);
     write("outside.cjs", ['"use strict";', "exports.value = 'outside';"]);
+    const rootEntry = write("lib/register.js", [
+      '"use strict";',
+      "exports.outer = require('./outer');",
+    ]);
     const authored = fs.readFileSync(entry, "utf8").split("\n");
 
-    pack(root, ["lib/launcher/entry.js"], ["companion.cjs"]);
+    pack(root, ["lib/launcher/entry.js", "lib/register.js"], ["companion.cjs"]);
+    assert.equal(
+      fs.readFileSync(rootEntry, "utf8").split("\n")[0],
+      '"use strict"; require = require("./pack.js")(__filename);',
+      "a root-level lib entry takes its modules from ./pack.js",
+    );
     const written = fs.readFileSync(entry, "utf8").split("\n");
     assert.deepEqual(
       written.filter((line, index) => line !== authored[index]),

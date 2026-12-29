@@ -7,24 +7,22 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// collectObjectMembers records the direct, statically named members of the
-// object literal bound by declaration on the variable node Build already owns.
-// The AST is the structure oracle: no source text, brace counter, or regex is
-// involved in deciding which properties belong to the outer object.
-func (g *Graph) collectObjectMembers(path string, declaration *shimast.Node) {
-  if declaration == nil || declaration.Symbol() == nil {
+// putObjectMembers records the direct, statically named members of the object
+// literal that a variable holds, on the node of the variable. The AST is the
+// structure oracle: no source text, brace counter, or regex is involved in
+// deciding which properties belong to the outer object.
+//
+// A name can be declared twice with `var`. The first declaration alone names the
+// members of the variable, but the source walk reads the literal of each one, so
+// the properties of each one are nodes.
+func (g *Graph) putObjectMembers(variable sourceDeclaration) {
+  declaration := variable.node
+  object := objectLiteralInitializer(declaration.Initializer())
+  if object == nil {
     return
   }
-  variable := declaration.AsVariableDeclaration()
-  if variable == nil {
-    return
-  }
-  object := objectLiteralInitializer(variable.Initializer)
-  if object == nil || object.Properties == nil {
-    return
-  }
-  node := g.Nodes[nodeID(path, qualifiedName(declaration.Symbol()), NodeVariable)]
-  if node == nil || node.Pos != declaration.Pos() || node.End != declaration.End() {
+  node := g.Nodes[variable.id]
+  if node.Pos != declaration.Pos() || node.End != declaration.End() {
     return
   }
   members := make([]ObjectMember, 0, len(object.Properties.Nodes))
@@ -43,34 +41,9 @@ func (g *Graph) collectObjectMembers(path string, declaration *shimast.Node) {
       SignatureBoundary: signatureBoundary,
       SignatureTokenLen: signatureTokenLen,
     })
-    collectObjectDeclaration(g, path, property)
   }
   if len(members) > 0 {
     node.ObjectMembers = members
-  }
-}
-
-// collectObjectDeclaration indexes each statically named property under its
-// lexical binding. Nested literals use their property as the next owner; a
-// dynamic key or unbound literal supplies no stable declaration identity.
-func collectObjectDeclaration(g *Graph, path string, property *shimast.Node) {
-  name, ok := objectDeclarationName(property)
-  if !ok || property.Symbol() == nil {
-    return
-  }
-  _, kind, ok := objectMemberIdentity(property)
-  if !ok {
-    return
-  }
-  putDeclaredNode(g, path, name, kind, property)
-  collectClosures(g, path, property)
-  if property.Kind == shimast.KindPropertyAssignment {
-    assignment := property.AsPropertyAssignment()
-    if object := objectLiteralInitializer(assignment.Initializer); object != nil && object.Properties != nil {
-      for _, child := range object.Properties.Nodes {
-        collectObjectDeclaration(g, path, child)
-      }
-    }
   }
 }
 
@@ -78,30 +51,22 @@ func collectObjectDeclaration(g *Graph, path string, property *shimast.Node) {
 // using the binder's anonymous object-type symbol as a public name. Every
 // segment must be statically declared; aliases resolve to these same nodes.
 func objectDeclarationName(property *shimast.Node) (string, bool) {
-  if property == nil || property.Parent == nil || property.Parent.Kind != shimast.KindObjectLiteralExpression {
+  if property.Parent == nil || property.Parent.Kind != shimast.KindObjectLiteralExpression {
     return "", false
   }
   name, _, ok := objectMemberIdentity(property)
   if !ok {
     return "", false
   }
-  owner := property.Parent.Parent
-  for owner != nil {
-    switch owner.Kind {
-    case shimast.KindAsExpression, shimast.KindSatisfiesExpression, shimast.KindParenthesizedExpression,
-      shimast.KindTypeAssertionExpression, shimast.KindNonNullExpression:
-      owner = owner.Parent
-      continue
-    case shimast.KindVariableDeclaration:
-      if owner.Symbol() != nil {
-        return appendObjectMemberName(qualifiedName(owner.Symbol()), name), true
-      }
-    case shimast.KindPropertyAssignment:
-      if prefix, ok := objectDeclarationName(owner); ok {
-        return appendObjectMemberName(prefix, name), true
-      }
+  switch owner := wrappedParent(property.Parent); owner.Kind {
+  case shimast.KindVariableDeclaration:
+    if owner.Symbol() != nil {
+      return appendObjectMemberName(qualifiedName(owner.Symbol()), name), true
     }
-    break
+  case shimast.KindPropertyAssignment:
+    if prefix, ok := objectDeclarationName(owner); ok {
+      return appendObjectMemberName(prefix, name), true
+    }
   }
   return "", false
 }
@@ -122,40 +87,14 @@ func appendObjectMemberName(owner, name string) string {
   return owner + "." + name
 }
 
-// forEachObjectDeclaration attributes relationships to the same static members
-// indexed by collectObjectDeclaration. The variable's existing aggregate walk
-// remains available alongside precise member queries.
-func forEachObjectDeclaration(path string, initializer *shimast.Node, fn func(string, *shimast.Node)) {
-  object := objectLiteralInitializer(initializer)
-  if object == nil || object.Properties == nil {
-    return
-  }
-  for _, property := range object.Properties.Nodes {
-    name, ok := objectDeclarationName(property)
-    if !ok || property.Symbol() == nil {
-      continue
-    }
-    _, kind, ok := objectMemberIdentity(property)
-    if !ok {
-      continue
-    }
-    fn(nodeID(path, name, kind), property)
-    forEachClosureIn(path, property, fn)
-    if property.Kind == shimast.KindPropertyAssignment {
-      assignment := property.AsPropertyAssignment()
-      forEachObjectDeclaration(path, assignment.Initializer, fn)
-    }
-  }
-}
-
-// objectMemberSignatureSpan finds the earliest AST boundary after which source
-// belongs to a value body rather than the member outline. It keeps compact
-// scalar initializers such as `real: 1`, but stops before function bodies,
-// arrow expressions, nested object members, and array contents can be copied
-// onto the wire.
+// objectMemberSignatureSpan finds the AST boundary after which source belongs to
+// a value body rather than the member outline. It keeps compact scalar
+// initializers such as `real: 1`, but stops before function bodies, arrow
+// expressions, nested object members, and array contents can be copied onto the
+// wire.
 func objectMemberSignatureSpan(property *shimast.Node) (end int, boundary bool, tokenLen int) {
   end = property.End()
-  candidate, found := sourceBodyBoundary(property)
+  candidate, found := declarationBodyBoundary(property)
   if !found || candidate.end <= property.Pos() || candidate.end > end {
     return end, false, 0
   }
@@ -167,79 +106,75 @@ type signatureBoundary struct {
   tokenLen int
 }
 
-func sourceBodyBoundary(node *shimast.Node) (signatureBoundary, bool) {
-  if node == nil {
-    return signatureBoundary{}, false
-  }
-  switch node.Kind {
-  case shimast.KindArrowFunction:
-    arrow := node.AsArrowFunction()
-    if arrow != nil && arrow.EqualsGreaterThanToken != nil {
-      return signatureBoundary{end: arrow.EqualsGreaterThanToken.End()}, true
+// declarationBodyBoundary finds where a declaration's own body opens: the block
+// of a function, the brace of a class, or the first body inside the value that a
+// variable, property or parameter starts with. What stands before the body
+// belongs to the head, also an object in a decorator, a default parameter or a
+// class expression in a heritage clause (samchon/ttsc#3839).
+//
+// Interfaces, enums and type aliases have no implementation to leave out, and
+// report no boundary like a function without a body.
+func declarationBodyBoundary(declaration *shimast.Node) (signatureBoundary, bool) {
+  switch declaration.Kind {
+  case shimast.KindFunctionDeclaration, shimast.KindMethodDeclaration, shimast.KindConstructor,
+    shimast.KindGetAccessor, shimast.KindSetAccessor:
+    return blockBoundary(declaration.Body())
+  case shimast.KindClassDeclaration:
+    // The member list starts behind the brace. The parser gives a class without
+    // one a missing list, which starts elsewhere.
+    brace := declaration.AsClassDeclaration().Members.Pos() - 1
+    text := shimast.GetSourceFileOfNode(declaration).Text()
+    if brace < 0 || text[brace] != '{' {
+      return signatureBoundary{}, false
     }
-  case shimast.KindBlock, shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression:
-    return signatureBoundary{end: node.Pos(), tokenLen: 1}, true
-  case shimast.KindClassExpression:
-    return signatureBoundary{end: node.Pos(), tokenLen: len("class")}, true
+    return signatureBoundary{end: brace, tokenLen: 1}, true
+  case shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindParameter,
+    shimast.KindPropertyAssignment:
+    if value := declaration.Initializer(); value != nil {
+      return valueBodyBoundary(value)
+    }
   }
+  return signatureBoundary{}, false
+}
 
-  var boundary signatureBoundary
-  found := false
-  node.ForEachChild(func(child *shimast.Node) bool {
-    candidate, ok := sourceBodyBoundary(child)
-    if ok {
-      boundary = candidate
-      found = true
-      // ForEachChild visits source order, so the first body boundary is the
-      // earliest and later children cannot improve the outline cut.
-      return true
-    }
-    return false
+// valueBodyBoundary finds the first body inside an expression. A block appears
+// there only as the body of a function or below a class or an object, so each of
+// those answers for its blocks.
+func valueBodyBoundary(value *shimast.Node) (boundary signatureBoundary, found bool) {
+  switch value.Kind {
+  case shimast.KindArrowFunction:
+    return signatureBoundary{end: value.AsArrowFunction().EqualsGreaterThanToken.End()}, true
+  case shimast.KindFunctionExpression:
+    return blockBoundary(value.Body())
+  case shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression:
+    return signatureBoundary{end: value.Pos(), tokenLen: 1}, true
+  case shimast.KindClassExpression:
+    return signatureBoundary{end: value.Pos(), tokenLen: len("class")}, true
+  }
+  // ForEachChild visits source order, so the first body boundary is the earliest
+  // and later children cannot improve the outline cut.
+  value.ForEachChild(func(child *shimast.Node) bool {
+    boundary, found = valueBodyBoundary(child)
+    return found
   })
   return boundary, found
+}
+
+// blockBoundary is the boundary of a function's body, which an overload, an
+// ambient or an abstract declaration does not have.
+func blockBoundary(body *shimast.Node) (signatureBoundary, bool) {
+  if body == nil {
+    return signatureBoundary{}, false
+  }
+  return signatureBoundary{end: body.Pos(), tokenLen: 1}, true
 }
 
 // objectLiteralInitializer unwraps the transparent expression wrappers a
 // declaration commonly places around an object literal. None changes which
 // direct properties the literal declares.
 func objectLiteralInitializer(initializer *shimast.Node) *shimast.ObjectLiteralExpression {
-  for initializer != nil {
-    switch initializer.Kind {
-    case shimast.KindObjectLiteralExpression:
-      return initializer.AsObjectLiteralExpression()
-    case shimast.KindAsExpression:
-      expression := initializer.AsAsExpression()
-      if expression == nil {
-        return nil
-      }
-      initializer = expression.Expression
-    case shimast.KindSatisfiesExpression:
-      expression := initializer.AsSatisfiesExpression()
-      if expression == nil {
-        return nil
-      }
-      initializer = expression.Expression
-    case shimast.KindParenthesizedExpression:
-      expression := initializer.AsParenthesizedExpression()
-      if expression == nil {
-        return nil
-      }
-      initializer = expression.Expression
-    case shimast.KindTypeAssertionExpression:
-      expression := initializer.AsTypeAssertion()
-      if expression == nil {
-        return nil
-      }
-      initializer = expression.Expression
-    case shimast.KindNonNullExpression:
-      expression := initializer.AsNonNullExpression()
-      if expression == nil {
-        return nil
-      }
-      initializer = expression.Expression
-    default:
-      return nil
-    }
+  if object := unwrapExpression(initializer); object != nil && object.Kind == shimast.KindObjectLiteralExpression {
+    return object.AsObjectLiteralExpression()
   }
   return nil
 }
@@ -248,9 +183,6 @@ func objectLiteralInitializer(initializer *shimast.Node) *shimast.ObjectLiteralE
 // direct object-literal property. The boolean distinguishes an unsupported
 // spread or dynamic computed key from the valid static property name `""`.
 func objectMemberIdentity(property *shimast.Node) (string, NodeKind, bool) {
-  if property == nil {
-    return "", "", false
-  }
   kind := NodeVariable
   switch property.Kind {
   case shimast.KindPropertyAssignment, shimast.KindShorthandPropertyAssignment:
@@ -269,65 +201,18 @@ func staticObjectMemberName(name *shimast.Node) (string, bool) {
   if name == nil {
     return "", false
   }
+  if name.Kind == shimast.KindComputedPropertyName {
+    name = name.Expression()
+    for name.Kind == shimast.KindParenthesizedExpression {
+      name = name.Expression()
+    }
+  } else if name.Kind == shimast.KindIdentifier {
+    return name.Text(), true
+  }
   switch name.Kind {
-  case shimast.KindIdentifier:
-    if identifier := name.AsIdentifier(); identifier != nil {
-      return identifier.Text, true
-    }
-  case shimast.KindStringLiteral:
-    if literal := name.AsStringLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindNoSubstitutionTemplateLiteral:
-    if literal := name.AsNoSubstitutionTemplateLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindNumericLiteral:
-    if literal := name.AsNumericLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindBigIntLiteral:
-    if literal := name.AsBigIntLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindComputedPropertyName:
-    computed := name.AsComputedPropertyName()
-    if computed == nil {
-      return "", false
-    }
-    return staticComputedObjectMemberName(computed.Expression)
-  }
-  return "", false
-}
-
-func staticComputedObjectMemberName(expression *shimast.Node) (string, bool) {
-  for expression != nil && expression.Kind == shimast.KindParenthesizedExpression {
-    parenthesized := expression.AsParenthesizedExpression()
-    if parenthesized == nil {
-      return "", false
-    }
-    expression = parenthesized.Expression
-  }
-  if expression == nil {
-    return "", false
-  }
-  switch expression.Kind {
-  case shimast.KindStringLiteral:
-    if literal := expression.AsStringLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindNoSubstitutionTemplateLiteral:
-    if literal := expression.AsNoSubstitutionTemplateLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindNumericLiteral:
-    if literal := expression.AsNumericLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindBigIntLiteral:
-    if literal := expression.AsBigIntLiteral(); literal != nil {
-      return literal.Text, true
-    }
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral,
+    shimast.KindNumericLiteral, shimast.KindBigIntLiteral:
+    return name.Text(), true
   }
   return "", false
 }

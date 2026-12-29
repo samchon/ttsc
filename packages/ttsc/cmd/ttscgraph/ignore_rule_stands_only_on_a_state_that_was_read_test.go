@@ -18,10 +18,10 @@ import "testing"
 func TestIgnoreRuleStandsOnlyOnAStateThatWasRead(t *testing.T) {
   unknown, missing := diskMetadata{}, diskMetadata{status: diskMissing}
   membership := ignoredMembership{rules: map[string]ignoreRule{"unknown": {metadata: unknown}, "missing": {metadata: missing}}}
-  if membership.stands("unknown", unknown, nil) {
+  if membership.stands("unknown", unknown, &diskWitness{}) {
     t.Error("an unreadable rule file stands")
   }
-  if !membership.stands("missing", missing, nil) {
+  if !membership.stands("missing", missing, &diskWitness{}) {
     t.Error("an absent rule file does not stand")
   }
 }

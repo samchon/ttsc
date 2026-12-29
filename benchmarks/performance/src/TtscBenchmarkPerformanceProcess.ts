@@ -18,9 +18,17 @@ export class TtscBenchmarkPerformanceProcess {
   /** Minimal workspace manifest used for standalone pnpm fixture installs. */
   private static readonly GENERATED_PNPM_WORKSPACE = 'packages:\n  - "."\n';
 
-  private readonly tsconfigFileArgumentsCache: Map<string, string> = new Map<
+  /**
+   * Bytes of output that a child may write.
+   *
+   * Node.js ends a child that exceeds the limit, 1 MiB by default, which a
+   * failing linter reaches on a large fixture (#3696).
+   */
+  private static readonly MAX_BUFFER: number = 512 * 1024 * 1024;
+
+  private readonly tsconfigFilesCache: Map<string, readonly string[]> = new Map<
     string,
-    string
+    readonly string[]
   >();
 
   /**
@@ -33,6 +41,51 @@ export class TtscBenchmarkPerformanceProcess {
     private readonly options: TtscBenchmarkPerformanceProcess.IOptions,
   ) {}
 
+  /**
+   * Builds the program and arguments that start one prepared step.
+   *
+   * Linux accepts at most 128 KiB in one argument, which the file list of
+   * `vscode` exceeds. On POSIX, each file is therefore an argument of its own
+   * instead of a part of the command text (#3695).
+   *
+   * @param step Prepared command and its files.
+   * @param platform Platform whose shell runs the step.
+   */
+  public static invocation(
+    step: Pick<ITtscBenchmarkPerformanceCommand.IPrepared, "cmd" | "files">,
+    platform: NodeJS.Platform = process.platform,
+  ): TtscBenchmarkPerformanceProcess.IInvocation {
+    if (step.files.length === 0)
+      return { file: step.cmd, arguments: [], shell: true };
+    return platform === "win32"
+      ? {
+          file: [
+            step.cmd,
+            ...step.files.map((file: string): string => JSON.stringify(file)),
+          ].join(" "),
+          arguments: [],
+          shell: true,
+        }
+      : {
+          file: "/bin/sh",
+          arguments: ["-c", `${step.cmd} "$@"`, "sh", ...step.files],
+          shell: false,
+        };
+  }
+
+  /**
+   * Names how a child ended.
+   *
+   * A child that never started, exceeded a limit or received a signal has no
+   * exit status, so the status alone would hide the reason (#3696).
+   */
+  public static outcome(
+    result: Pick<SpawnSyncReturns<string>, "error" | "signal" | "status">,
+  ): string {
+    if (result.error !== undefined) return result.error.message;
+    return result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
+  }
+
   /** Resolves a project command for pnpm workspace and Windows Yarn rules. */
   public commandForProject(cmd: string, root: string): string {
     let resolved: string = cmd;
@@ -44,27 +97,18 @@ export class TtscBenchmarkPerformanceProcess {
   }
 
   /**
-   * Renders one step for execution or list output.
+   * Renders one step for list output.
    *
-   * List mode preserves the helper command substitution without running it.
+   * The file helper appears as a command substitution and does not run.
    */
   public commandForStep(
     step: ITtscBenchmarkPerformanceCommand,
     root: string,
-    mode: "execute" | "list",
   ): string {
     const cmd: string = this.commandForProject(step.cmd, root);
-    if (step.tsconfigProjects === undefined) return cmd;
-    const cwd: string = path.resolve(root, step.cwd ?? ".");
-    const fileArguments: string =
-      mode === "list"
-        ? `$(${this.tsconfigFilesCommand(step.tsconfigProjects, "--shell")})`
-        : this.resolveTsconfigFileArguments(
-            cwd,
-            step.tsconfigProjects,
-            step.env,
-          );
-    return `${cmd} ${fileArguments}`;
+    return step.tsconfigProjects === undefined
+      ? cmd
+      : `${cmd} $(${this.tsconfigFilesCommand(step.tsconfigProjects, "--shell")})`;
   }
 
   /** Creates a pnpm command that respects a fixture's workspace boundary. */
@@ -119,19 +163,21 @@ export class TtscBenchmarkPerformanceProcess {
       shell: true,
       encoding: "utf8",
       env: options.env ?? process.env,
+      maxBuffer: TtscBenchmarkPerformanceProcess.MAX_BUFFER,
       stdio: inherit ? "inherit" : "pipe",
     });
+    const outcome: string = TtscBenchmarkPerformanceProcess.outcome(result);
     if (this.options.verbose && options.timing !== false)
       process.stdout.write(
         `[cmd] done ${label} in ${this.formatDuration(this.elapsed(start))} ` +
-          `(exit ${result.status})\n`,
+          `(${outcome})\n`,
       );
     if (options.check !== false && result.status !== 0) {
       if (!inherit) {
         if (result.stdout) process.stderr.write(result.stdout);
         if (result.stderr) process.stderr.write(result.stderr);
       }
-      throw new Error(`command failed (${result.status}) in ${cwd}: ${cmd}`);
+      throw new Error(`command failed (${outcome}) in ${cwd}: ${cmd}`);
     }
     return result;
   }
@@ -157,38 +203,57 @@ export class TtscBenchmarkPerformanceProcess {
     let log: string = "";
     for (const step of preparedSteps) {
       const stepStart: bigint = process.hrtime.bigint();
+      const text: string =
+        step.files.length === 0
+          ? step.cmd
+          : `${step.cmd} (${step.files.length} files)`;
       if (this.options.verbose)
         process.stdout.write(
-          `    [step] start ${path.relative(root, step.cwd) || "."}: ${step.cmd}\n`,
+          `    [step] start ${path.relative(root, step.cwd) || "."}: ${text}\n`,
         );
-      const result: SpawnSyncReturns<string> = spawnSync(step.cmd, {
-        cwd: step.cwd,
-        shell: true,
-        encoding: "utf8",
-        env: step.env ? { ...process.env, ...step.env } : process.env,
-      });
+      const invocation: TtscBenchmarkPerformanceProcess.IInvocation =
+        TtscBenchmarkPerformanceProcess.invocation(step);
+      const result: SpawnSyncReturns<string> = spawnSync(
+        invocation.file,
+        invocation.arguments,
+        {
+          cwd: step.cwd,
+          shell: invocation.shell,
+          encoding: "utf8",
+          env: step.env ? { ...process.env, ...step.env } : process.env,
+          maxBuffer: TtscBenchmarkPerformanceProcess.MAX_BUFFER,
+        },
+      );
+      const outcome: string = TtscBenchmarkPerformanceProcess.outcome(result);
       if (this.options.verbose) {
         if (result.stdout) process.stdout.write(result.stdout);
         if (result.stderr) process.stderr.write(result.stderr);
         process.stdout.write(
           `    [step] done ${path.relative(root, step.cwd) || "."}: ` +
             `${this.formatDuration(this.elapsed(stepStart))} ` +
-            `(exit ${result.status})\n`,
+            `(${outcome})\n`,
         );
       }
-      log += `$ ${step.cmd}\n${result.stdout ?? ""}${result.stderr ?? ""}`;
+      log += `$ ${text}\n${result.stdout ?? ""}${result.stderr ?? ""}`;
       if (result.status !== 0) {
         const t1: bigint = process.hrtime.bigint();
         return {
           ok: false,
           status: result.status,
+          outcome,
           ms: Number(t1 - t0) / 1e6,
           log,
         };
       }
     }
     const t1: bigint = process.hrtime.bigint();
-    return { ok: true, status: 0, ms: Number(t1 - t0) / 1e6, log };
+    return {
+      ok: true,
+      status: 0,
+      outcome: "exit 0",
+      ms: Number(t1 - t0) / 1e6,
+      log,
+    };
   }
 
   /** Times an untimed benchmark phase for progress reporting. */
@@ -216,9 +281,19 @@ export class TtscBenchmarkPerformanceProcess {
       : `${milliseconds.toFixed(0)} ms`;
   }
 
-  /** Quotes one shell argument with JSON-compatible escaping. */
-  public quote(value: string): string {
-    return JSON.stringify(value);
+  /**
+   * Quotes one argument for the shell of a platform.
+   *
+   * A POSIX shell expands `$` and backticks between double quotes, so a path
+   * needs single ones (#3695).
+   */
+  public quote(
+    value: string,
+    platform: NodeJS.Platform = process.platform,
+  ): string {
+    return platform === "win32"
+      ? JSON.stringify(value)
+      : `'${value.replaceAll("'", `'\\''`)}'`;
   }
 
   /** Returns milliseconds elapsed since a monotonic high-resolution timestamp. */
@@ -230,21 +305,26 @@ export class TtscBenchmarkPerformanceProcess {
     step: ITtscBenchmarkPerformanceCommand,
     root: string,
   ): ITtscBenchmarkPerformanceCommand.IPrepared {
+    const cwd: string = path.resolve(root, step.cwd ?? ".");
     return {
-      cmd: this.commandForStep(step, root, "execute"),
-      cwd: path.resolve(root, step.cwd ?? "."),
+      cmd: this.commandForProject(step.cmd, root),
+      files:
+        step.tsconfigProjects === undefined
+          ? []
+          : this.resolveTsconfigFiles(cwd, step.tsconfigProjects, step.env),
+      cwd,
       env: step.env,
     };
   }
 
-  private resolveTsconfigFileArguments(
+  private resolveTsconfigFiles(
     cwd: string,
     projects: readonly string[],
     env: NodeJS.ProcessEnv | undefined,
-  ): string {
+  ): readonly string[] {
     const cacheKey: string = JSON.stringify([cwd, ...projects]);
-    const cached: string | undefined =
-      this.tsconfigFileArgumentsCache.get(cacheKey);
+    const cached: readonly string[] | undefined =
+      this.tsconfigFilesCache.get(cacheKey);
     if (cached !== undefined) return cached;
 
     const command: string = this.tsconfigFilesCommand(projects, "--json");
@@ -258,7 +338,8 @@ export class TtscBenchmarkPerformanceProcess {
       if (result.stdout) process.stderr.write(result.stdout);
       if (result.stderr) process.stderr.write(result.stderr);
       throw new Error(
-        `tsconfig file selection failed (${result.status}) in ${cwd}: ${command}`,
+        `tsconfig file selection failed ` +
+          `(${TtscBenchmarkPerformanceProcess.outcome(result)}) in ${cwd}: ${command}`,
       );
     }
 
@@ -279,11 +360,8 @@ export class TtscBenchmarkPerformanceProcess {
         `tsconfig file selection must return a JSON string array in ${cwd}`,
       );
 
-    const fileArguments: string = value
-      .map((file: string): string => this.quote(file))
-      .join(" ");
-    this.tsconfigFileArgumentsCache.set(cacheKey, fileArguments);
-    return fileArguments;
+    this.tsconfigFilesCache.set(cacheKey, value);
+    return value;
   }
 
   private tsconfigFilesCommand(
@@ -321,5 +399,17 @@ export namespace TtscBenchmarkPerformanceProcess {
 
     /** Whether child commands and granular timing traces are shown. */
     verbose: boolean;
+  }
+
+  /** Program, arguments and shell use of one child process. */
+  export interface IInvocation {
+    /** Program, or the whole command text if a shell reads it. */
+    file: string;
+
+    /** Arguments that reach the program unchanged. */
+    arguments: string[];
+
+    /** Whether the system's shell parses `file`. */
+    shell: boolean;
   }
 }

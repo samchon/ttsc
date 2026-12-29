@@ -28,9 +28,8 @@ const two = prepareHumanArmSweepEnds(shape)(
   ? 0
   : 1];
 ` + fit,
-    want: `const one = prepareHumanArmSweepEnds(shape)(swept)[swept.from === m
-  ? 0
-  : 1];
+    want: `const one =
+  prepareHumanArmSweepEnds(shape)(swept)[swept.from === m ? 0 : 1];
 const two = prepareHumanArmSweepEnds(shape)(swept)[swept.from === m
   ? 0
   : 1];
@@ -44,8 +43,9 @@ const two = prepareHumanArmSweepEnds(shape)(swept)[swept.from === m
   formatter := newMemoryFormatter(t, rules, "/project")
   chain := "const x = test(firstArgument)" + strings.Repeat("[test(secondArgument)]", 40) + ";\n"
   text := formatInMemory(t, formatter, "/project/chain.ts", chain).text
-  flat := strings.ReplaceAll(text, "(\n  secondArgument,\n)", "(secondArgument)")
-  flat = strings.ReplaceAll(flat, "(\n  firstArgument,\n)", "(firstArgument)")
+  flat := strings.ReplaceAll(text, "(\n    secondArgument,\n  )", "(secondArgument)")
+  flat = strings.ReplaceAll(flat, "(\n    firstArgument,\n  )", "(firstArgument)")
+  flat = strings.Replace(flat, "=\n  test", "= test", 1)
   if flat != chain || flat == text {
     t.Fatalf("unexpected chain layout: %s", text)
   }

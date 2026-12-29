@@ -1,3 +1,5 @@
+import { OpenWork } from "../OpenWork";
+
 /**
  * Observe a condition while its actual owner remains available.
  *
@@ -16,6 +18,8 @@
  * `turns`. Each inspection follows a turn of this process, so a stalled runner
  * uses none of them up, as it would a time limit. 300 turns wait half a
  * minute.
+ *
+ * An observation is open work until it settles, so the log of a hang names it.
  *
  * `delay` replaces the timer of the later inspections and returns how to cancel
  * one, so the unit of this operation decides when time passes.
@@ -40,6 +44,7 @@ export function waitFor(
   } = {},
 ): Promise<void> {
   const delay = owner.delay ?? timeout;
+  const ended = OpenWork.begin(`a wait that fails as "${what}"`);
   return new Promise<void>((resolve, reject) => {
     let settled = false;
     let cancel: (() => void) | undefined;
@@ -48,6 +53,7 @@ export function waitFor(
     const settle = (failed: boolean, cause?: unknown): void => {
       if (settled) return;
       settled = true;
+      ended();
       cancel?.();
       owner.signal?.removeEventListener("abort", abort);
       if (failed) reject(new Error(what, { cause }));

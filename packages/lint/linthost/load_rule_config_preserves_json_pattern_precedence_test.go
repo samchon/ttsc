@@ -52,7 +52,7 @@ func TestLoadRuleConfigPreservesJSONPatternPrecedence(t *testing.T) {
       if err := engine.ConfigError(); err != nil {
         t.Fatalf("NewEngineWithResolver: %v", err)
       }
-      if engine.EnabledRules()["unicorn/string-content"] != SeverityError {
+      if engine.enabled["unicorn/string-content"] != SeverityError {
         t.Fatal("JSON config did not enable string-content at error severity")
       }
       engine.SetCurrentDirectory(root)
@@ -61,7 +61,7 @@ func TestLoadRuleConfigPreservesJSONPatternPrecedence(t *testing.T) {
       if len(findings) != 1 || findings[0].Rule != "unicorn/string-content" || findings[0].Severity != SeverityError {
         t.Fatalf("want one string-content/error finding, got %+v", findings)
       }
-      fixed, err := applyFindingFixes(root, findings)
+      fixed, _, err := applyFindingFixes(findings, nil)
       if err != nil {
         t.Fatalf("applyFindingFixes: %v", err)
       }

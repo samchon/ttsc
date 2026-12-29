@@ -29,11 +29,12 @@ func TestPrismaHardLinkedSourcesShareDecodedInventories(t *testing.T) {
     t.Fatal(err)
   }
   config := twoRootedPrismaGraph(t, root)
-  addresses, problems := configuredPrismaAddresses(config)
+  capture := newPrismaCapture(evidenceSession{})
+  addresses, _, problems := configuredPrismaAddresses(config, capture)
   if len(problems) != 0 || len(addresses) != 2 {
     t.Fatalf("expected two healthy rooted addresses, got %d: %v", len(addresses), problems)
   }
-  set := distinctPrismaSources(root, addresses)
+  set := distinctPrismaSources(root, addresses, capture.inputs)
   if !reflect.DeepEqual(set.Sources, []string{"mirror/main.prisma"}) ||
     !reflect.DeepEqual(set.Spellings, map[string][]string{"mirror/main.prisma": {"mirror/main.prisma", "store/main.prisma"}}) {
     t.Fatalf("one physical source must keep both sorted spellings: %#v", set)
@@ -47,7 +48,7 @@ func TestPrismaHardLinkedSourcesShareDecodedInventories(t *testing.T) {
       Name: "sale", Documentation: "@evidence https://example.com/sale", Digest: "model-content",
       Fields: []prismaField{{Name: "id", Symbol: "column", Digest: "id-content"}},
     }},
-  }, config)
+  }, config, capture)
   if len(problems) != 0 || len(inventories) != 2 {
     t.Fatalf("decoded fan-out must be clean and retain two inventories: %v", problems)
   }

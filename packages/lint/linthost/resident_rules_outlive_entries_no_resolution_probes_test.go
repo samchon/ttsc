@@ -94,7 +94,6 @@ func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
     }
     evaluated.value = map[string]any{"rules": map[string]any{"no-var": strings.TrimSpace(string(severity))}}
     evaluated.dependencies, evaluated.dependencyDirectories, evaluated.dependencyEntries = configWatchInputs(evaluated.dependencyDigests)
-    evaluated.dependenciesTracked = true
     return evaluated, nil
   }
 

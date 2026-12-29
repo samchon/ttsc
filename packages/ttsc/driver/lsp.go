@@ -5,11 +5,7 @@
 // the originals at the call site.
 package driver
 
-import (
-  "encoding/json"
-
-  "github.com/samchon/ttsc/packages/ttsc/internal/lspserver"
-)
+import "github.com/samchon/ttsc/packages/ttsc/internal/lspserver"
 
 // LSPPosition locates text using zero-based lines and UTF-16 character offsets.
 //
@@ -255,10 +251,10 @@ type CompletionHintSource interface {
 
 // CompletionHintRefresher is the optional extension a CompletionHintSource
 // implements when its corpus can change during a session. The proxy calls it
-// after a saved document, a configuration change, or a watched-file change, and
-// expects the call to return immediately: the source owns the scheduling and the
-// staleness rules, and completion keeps reading the previous corpus until the
-// new one is stored.
+// after a saved document, the close of an unsaved one, a configuration change
+// or a watched-file change, and expects the call to return immediately: the
+// source owns the scheduling and the staleness rules, and completion keeps
+// reading the previous corpus until the new one is stored.
 //
 // @evidence contracts/common.md#principled-implementation The no-result notification models scheduling; corpus publication remains a separate source responsibility.
 // @evidence contracts/common.md#clear-and-simple-design Refresh notification is isolated from retrieving the current completion corpus.
@@ -509,10 +505,3 @@ var ParseEnvelope = lspserver.ParseEnvelope
 var RecoverPanicAs = lspserver.RecoverPanicAs
 var RunLSPServer = lspserver.RunLSPServer
 var DenyNpmInstall = lspserver.DenyNpmInstall
-
-// idKeyFromRaw normalizes a raw JSON-RPC id to a string map key. It is
-// exposed here (unexported) so tests can access it via go:linkname without
-// importing the internal package.
-func idKeyFromRaw(raw json.RawMessage) string {
-  return lspserver.IDKeyFromRaw(raw)
-}

@@ -1,5 +1,9 @@
-// @ttsc-corpus-skip(options): rule diagnostics depend on a resolved target environment (the `targets` option, a Browserslist config, or a package.json `engines` field); the flat corpus supplies no per-rule options. Positive Go coverage lives at packages/lint/linthost/unicorn_no_unnecessary_polyfills_options_test.go.
-// @ttsc-corpus-rule: unicorn/no-unnecessary-polyfills
+// @ttsc-corpus-options: unicorn/no-unnecessary-polyfills {"targets":"node 8"}
+// Node 8 has Object.assign.
+// expect: unicorn/no-unnecessary-polyfills error
 import assign from "object-assign";
+
+// It has no Array#toSorted.
+import "core-js/features/array/to-sorted";
 
 void assign;

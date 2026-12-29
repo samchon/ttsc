@@ -2,6 +2,8 @@ package evidence
 
 import (
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 /**
@@ -17,9 +19,9 @@ import (
  *  2. Edit one file in the first project and run a second cycle for all five.
  *  3. Assert untouched projects and unchanged files reuse cached inventories
  *     and paths, the edited file rescans, per-project retirement still drops
- *     stale entries, and the project cap evicts the oldest project.
+ *     stale entries, and the project limit releases a project that two rounds did not check.
  *
- * @evidence contracts/testing.md#behavioral-verification newTypeScriptInventoryCacheWithLimit drives beginProjectCycle and scanForProject across five interleaved project roots; unchanged files across all five projects must return identical *artifactInventory pointers on cycle two, the edited file in project one must return a new inventory with its updated unit, retiring project one twice must drop only project one's entry, and inserting a third project into a limit-two cache must evict the least-recently-used project.
+ * @evidence contracts/testing.md#behavioral-verification newTypeScriptInventoryCacheWithLimit drives beginProjectCycle and scanForProject across five interleaved project roots; unchanged files across all five projects must return identical *artifactInventory pointers on cycle two, the edited file in project one must return a new inventory with its updated unit, retiring project one twice must drop only project one's entry, and inserting a third project into a limit-two cache must release the project that the last two rounds did not check.
  * @evidence contracts/testing.md#independent-expectations Per-project isolation and two-generation retention are derived from the single-Program multi-project workspace contract: sibling projects must not evict each other during round-robin cycles while edited files and stale entries within a project must still invalidate and retire.
  * @evidence contracts/testing.md#distinguishing-cases Five interleaved projects (exceeding two global generations) separate per-project buckets from a global two-generation cache; an edited file distinguishes pointer-bound invalidation from stale reuse; two idle retirements on one project plus a limit-two LRU check verify bounded retention.
  * @evidence contracts/testing.md#execution-ownership TestInventoryCachePreservesInterleavedProjects is a Go unit entry in packages/evidence/native; it parses in-memory TypeScript sources through the shim parser and exercises typeScriptInventoryCache directly with no filesystem or product host.
@@ -31,13 +33,13 @@ func TestInventoryCachePreservesInterleavedProjects(t *testing.T) {
   editAddr := populationBase{}.addressOf("src/edit.ts")
   mainAddr := populationBase{}.addressOf("src/main.ts")
 
-  humanKeep := parseTestSource(t, "/ws/human/src/keep.ts", "export interface IKeep {}\n")
-  humanEditBefore := parseTestSource(t, "/ws/human/src/edit.ts", "export interface IBefore {}\n")
-  humanEditAfter := parseTestSource(t, "/ws/human/src/edit.ts", "export interface IAfter {}\n")
-  renderFile := parseTestSource(t, "/ws/render/src/main.ts", "export interface IRender {}\n")
-  ingestFile := parseTestSource(t, "/ws/ingest/src/main.ts", "export interface IIngest {}\n")
-  engineFile := parseTestSource(t, "/ws/engine/src/main.ts", "export interface IEngine {}\n")
-  ifaceFile := parseTestSource(t, "/ws/interface/src/main.ts", "export interface IIface {}\n")
+  humanKeep := parseTestSource("/ws/human/src/keep.ts", "export interface IKeep {}\n")
+  humanEditBefore := parseTestSource("/ws/human/src/edit.ts", "export interface IBefore {}\n")
+  humanEditAfter := parseTestSource("/ws/human/src/edit.ts", "export interface IAfter {}\n")
+  renderFile := parseTestSource("/ws/render/src/main.ts", "export interface IRender {}\n")
+  ingestFile := parseTestSource("/ws/ingest/src/main.ts", "export interface IIngest {}\n")
+  engineFile := parseTestSource("/ws/engine/src/main.ts", "export interface IEngine {}\n")
+  ifaceFile := parseTestSource("/ws/interface/src/main.ts", "export interface IIface {}\n")
 
   // Cycle 1 across all five projects.
   cache.beginProjectCycle(projects[0])
@@ -99,14 +101,19 @@ func TestInventoryCachePreservesInterleavedProjects(t *testing.T) {
     t.Fatal("retiring human evicted render's live entry")
   }
 
-  // Bounded project LRU evicts the oldest project when exceeding limit.
+  // Beyond the limit, a project that missed two rounds leaves.
   bounded := newTypeScriptInventoryCacheWithLimit(2)
-  bounded.beginProjectCycle("/p1")
-  p1First := bounded.scanForProject("/p1", mainAddr, renderFile)
-  bounded.beginProjectCycle("/p2")
-  p2First := bounded.scanForProject("/p2", mainAddr, ingestFile)
-  bounded.beginProjectCycle("/p3")
-  _ = bounded.scanForProject("/p3", mainAddr, engineFile)
+  bounded.rounds = &checkRounds{}
+  check := func(project string, file *shimast.SourceFile) *artifactInventory {
+    bounded.rounds.begin(project)
+    bounded.beginProjectCycle(project)
+    return bounded.scanForProject(project, mainAddr, file)
+  }
+  p1First := check("/p1", renderFile)
+  p2First := check("/p2", ingestFile)
+  check("/p2", ingestFile)
+  check("/p2", ingestFile)
+  check("/p3", engineFile)
   if got := bounded.scanForProject("/p2", mainAddr, ingestFile); got != p2First {
     t.Fatal("more recently used project was evicted before oldest project")
   }

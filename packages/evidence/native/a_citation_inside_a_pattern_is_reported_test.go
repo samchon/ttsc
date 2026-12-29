@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestACitationInsideAPatternIsReported is the Go unit entry discovered beside the native package. runUnreadableRule parses the authored TypeScript fixture and checks its graph in that process; the helper owns the shared satisfied pricing section, while this entry owns its comment positions and assertions.
  */
 func TestACitationInsideAPatternIsReported(t *testing.T) {
-  assertReportedAmong(t, runUnreadableRule(t, `declare const source: { gamma: number; delta: number };
+  assertProblemContains(t, runUnreadableRule(t, `declare const source: { gamma: number; delta: number };
 /** @evidence docs/spec.md#pricing The statement cites this. */
 export const {
   /** @evidence docs/spec.md#pricing A tag between the braces. */

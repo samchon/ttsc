@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isMissingPathError } from "../system/path/isMissingPathError";
 import type { SafeCacheCleanupTarget } from "./SafeCacheCleanupTarget";
 import { type FilesystemPathIdentityOperations } from "./pathIdentity/FilesystemPathIdentityOperations";
 import { createFilesystemPathIdentityContext } from "./pathIdentity/createFilesystemPathIdentityContext";
@@ -39,7 +40,12 @@ export function resolveSafeCacheCleanupTargets(
   operations: Partial<FilesystemPathIdentityOperations> = {},
   protectedDirectories: readonly string[] = [],
 ): SafeCacheCleanupTarget[] {
-  const identities = createFilesystemPathIdentityContext(operations);
+  // The name of the share tells that two drives lead to one place, which a
+  // refusal has to see (samchon/ttsc#3717).
+  const identities = createFilesystemPathIdentityContext({
+    ...operations,
+    realpath: operations.realpath ?? fs.realpathSync.native,
+  });
   const lstat = operations.lstat ?? fs.lstatSync;
   const project = identities.resolve(projectRoot);
   const protectedIdentities = protectedDirectories.map((directory) =>
@@ -99,13 +105,7 @@ function lstatIfPresent(
   try {
     return lstat(location);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      (error.code === "ENOENT" || error.code === "ENOTDIR")
-    ) {
-      return undefined;
-    }
+    if (isMissingPathError(error)) return undefined;
     throw error;
   }
 }

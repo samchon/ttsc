@@ -12,12 +12,12 @@ import { assert, fs, path } from "../../internal/script-unit";
  * 1. Prepare a project with an ordinary cache identities directory and capture
  *    bytes under an invocation-selected descriptor environment.
  * 2. Confirm the project root remains stable and disposal removes the capture.
- * 3. Contrast an absent marker, missing root and linked identities directory with
- *    ordinary system TEMP capture.
+ * 3. Contrast an absent marker, missing root, linked identities directory and one
+ *    that takes no entry with ordinary system TEMP capture.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual capture opens two writable descriptors, returns their written bytes and removes its directory; its selected path stays below identities without changing project-root metadata, while unselected or unsafe inputs use system TEMP.
  * @evidence contracts/testing.md#independent-expectations Authored stream bytes, the existing project and identities paths, and native root timestamps determine the expected capture behavior without deriving it from the selector under test.
- * @evidence contracts/testing.md#distinguishing-cases A current selected root nested below project/node_modules/.cache contrasts with absent marker, absent identities and a linked identities entry; selected cleanup and generic TEMP cleanup both preserve their independently owned parent directories.
+ * @evidence contracts/testing.md#distinguishing-cases A current selected root nested below project/node_modules/.cache contrasts with absent marker, absent identities, a linked identities entry and, where permissions bind the account, a read-only identities directory; selected cleanup and generic TEMP cleanup both preserve their independently owned parent directories.
  * @evidence contracts/testing.md#execution-ownership The named unit calls the maintained capture owner directly with private filesystem fixtures and supplied environment objects; it starts no native compiler or plugin host and removes its exact scratch root in finally.
  */
 export function test_captureprocessoutput_uses_selected_descriptor_identities(): void {
@@ -67,6 +67,24 @@ export function test_captureprocessoutput_uses_selected_descriptor_identities():
         );
       } finally {
         fallback.dispose();
+      }
+    }
+
+    if (process.getuid !== undefined && process.getuid() !== 0) {
+      fs.chmodSync(identities, 0o555);
+      try {
+        const refused = captureProcessOutput(selectedEnv);
+        try {
+          assert.equal(
+            path.dirname(path.dirname(refused.stdoutPath)),
+            systemParent,
+          );
+        } finally {
+          refused.dispose();
+        }
+        assert.deepEqual(fs.readdirSync(identities), []);
+      } finally {
+        fs.chmodSync(identities, 0o755);
       }
     }
 

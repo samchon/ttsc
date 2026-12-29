@@ -25,6 +25,26 @@ export function createNpmFixtureTarball(
   ]);
 }
 
+/** A registry of packages by version and manifest; anything else is a 404. */
+export function createRegistry(
+  packages: Record<string, Record<string, Record<string, unknown>>>,
+): (url: string) => Response {
+  const responses = new Map<string, () => Response>();
+  for (const [name, manifests] of Object.entries(packages)) {
+    const versions: Record<string, unknown> = {};
+    for (const [version, manifest] of Object.entries(manifests)) {
+      const tarball = `https://tar.invalid/${name}-${version}.tgz`;
+      const bytes = createNpmFixtureTarball({ name, version, ...manifest });
+      versions[version] = { name, version, dist: { tarball } };
+      responses.set(tarball, () => new Response(bytes));
+    }
+    responses.set(`https://registry.npmjs.org/${name}`, () =>
+      Response.json({ name, versions }),
+    );
+  }
+  return (url) => responses.get(url)?.() ?? new Response(null, { status: 404 });
+}
+
 /** Install one package through controlled registry metadata and tarball bytes. */
 export function installNpmFixture(input: {
   dist?: {

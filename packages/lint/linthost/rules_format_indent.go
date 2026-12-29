@@ -76,28 +76,8 @@ func (formatIndent) Check(ctx *Context, node *shimast.Node) {
 // indentStatements aligns the first line of every statement of a list, unless
 // another owner places the list.
 func indentStatements(file *shimast.SourceFile, list statementList, layout formatLayout, edits *[]TextEdit) {
-  // A statement whose indentation is owned by format/print-width's
-  // expression reflow (it sits inside a call/new/array/object that the
-  // printer lays out) must not be re-indented here: the printer hangs a
-  // callback body under its call-argument column, which is deeper than
-  // this rule's block-nesting depth, and reindenting it would oscillate
-  // against the printer pass forever (the cascade never converges).
-  //
-  // Everything inside a chained-arrow body (`a => b => { … }`) is ceded too.
-  // Prettier indents such a body one extra level for the chain
-  // continuation, so the body block AND every statement nested below it
-  // sit one level deeper than the column-0 depth model computes;
-  // reindenting any of them to depth*tabWidth de-indents correct source.
-  // This is detected structurally (an ancestor block whose owning arrow is
-  // itself another arrow's body), so a mangled input cannot fool it,
-  // unlike a class method body, a switch case body, a single-head arrow,
-  // or a multi-line-condition `if` body, all of which the depth model
-  // places correctly.
-  //
-  // Each of these reads only the ancestors, which the statements share.
-  first := list.statements[0]
-  if indentCededToReflow(first) || cededUnderBracelessBody(first) ||
-    cededUnderWrappedFunctionExpression(file, first) || cededByChainedArrowAncestor(first) {
+  // The answer reads only the ancestors, which the statements share.
+  if statementIndentCeded(file, list.statements[0]) {
     return
   }
   src := file.Text()
@@ -116,6 +96,31 @@ func indentStatements(file *shimast.SourceFile, list statementList, layout forma
       indentDeclarationLines(file, stmt, start, want, edits)
     }
   }
+}
+
+// statementIndentCeded reports whether another owner places the lines of a
+// statement.
+//
+// A statement whose indentation is owned by format/print-width's
+// expression reflow (it sits inside a call/new/array/object that the
+// printer lays out) must not be re-indented here: the printer hangs a
+// callback body under its call-argument column, which is deeper than
+// this rule's block-nesting depth, and reindenting it would oscillate
+// against the printer pass forever (the cascade never converges).
+//
+// Everything inside a chained-arrow body (`a => b => { … }`) is ceded too.
+// Prettier indents such a body one extra level for the chain
+// continuation, so the body block AND every statement nested below it
+// sit one level deeper than the column-0 depth model computes;
+// reindenting any of them to depth*tabWidth de-indents correct source.
+// This is detected structurally (an ancestor block whose owning arrow is
+// itself another arrow's body), so a mangled input cannot fool it,
+// unlike a class method body, a switch case body, a single-head arrow,
+// or a multi-line-condition `if` body, all of which the depth model
+// places correctly.
+func statementIndentCeded(file *shimast.SourceFile, stmt *shimast.Node) bool {
+  return indentCededToReflow(stmt) || cededUnderBracelessBody(stmt) ||
+    cededUnderWrappedFunctionExpression(file, stmt) || cededByChainedArrowAncestor(stmt)
 }
 
 // indentClosingBrace aligns the `}` of a block-like node with the line its owner
@@ -139,8 +144,10 @@ func indentClosingBrace(file *shimast.SourceFile, block *shimast.Node, ownerDept
   // because nothing else claimed that brace. This rule takes it, so the two
   // stay edit-disjoint within a pass instead of both abstaining.
   stranded := !isIndentation(src[lineStart:closeBrace])
-  if stranded {
-    // An empty body is `{}` in Prettier however its header wrapped, so a
+  if stranded && block.Kind == shimast.KindCaseBlock && bodyIsEmptyAtBrace(src, lineStart, closeBrace) {
+    // Prettier parts the braces of a `switch` also without a clause.
+  } else if stranded {
+    // Any other empty body is `{}` in Prettier however its header wrapped, so a
     // `}` whose only preceding content on the line is its own `{` is never
     // this rule's to move. Checked first, and independently of the frame
     // span below: `format/declaration-header` deliberately GLUES `{}` to
@@ -364,7 +371,8 @@ func typeLiteralIndentCeded(file *shimast.SourceFile, owner *shimast.Node, owner
 }
 
 // cededUnderBracelessBody reports whether `node` sits inside the braceless
-// body of a control-flow statement (`for (...) stmt;`, `if (c) stmt;`).
+// body of a control-flow statement (`for (...) stmt;`, `if (c) stmt;`). The
+// `if` of an `else if` chain is no such body.
 // Prettier indents a braceless body one level past the header line, layout
 // the block-depth model has no frame for, so it would de-indent the body and
 // any block nested inside it (a `for (...) try { … }` loses a level on the
@@ -388,47 +396,11 @@ func cededUnderBracelessBody(node *shimast.Node) bool {
       shimast.KindGetAccessor,
       shimast.KindSetAccessor:
       return false
-    case shimast.KindIfStatement,
-      shimast.KindForStatement,
-      shimast.KindForInStatement,
-      shimast.KindForOfStatement,
-      shimast.KindWhileStatement:
-      if bracelessControlBody(p, n) {
-        return true
-      }
     }
-  }
-  return false
-}
-
-// bracelessControlBody reports whether `child` is the controlled body of
-// control-flow `parent` and is not itself a Block, the `then`/`else` branch
-// of an `if` (an `else if` chain's nested `if` is excluded) or the loop body
-// of an iteration statement.
-func bracelessControlBody(parent, child *shimast.Node) bool {
-  switch parent.Kind {
-  case shimast.KindIfStatement:
-    ifs := parent.AsIfStatement()
-    if ifs.ThenStatement == child && child.Kind != shimast.KindBlock {
-      return true
+    if n.Kind == shimast.KindBlock {
+      continue
     }
-    if ifs.ElseStatement == child && child.Kind != shimast.KindBlock &&
-      child.Kind != shimast.KindIfStatement {
-      return true
-    }
-  case shimast.KindWhileStatement:
-    if parent.AsWhileStatement().Statement == child &&
-      child.Kind != shimast.KindBlock {
-      return true
-    }
-  case shimast.KindForStatement:
-    if parent.AsForStatement().Statement == child &&
-      child.Kind != shimast.KindBlock {
-      return true
-    }
-  case shimast.KindForInStatement, shimast.KindForOfStatement:
-    if parent.AsForInOrOfStatement().Statement == child &&
-      child.Kind != shimast.KindBlock {
+    if body, other := controlledBodies(p); n == body || n == other && n.Kind != shimast.KindIfStatement {
       return true
     }
   }
@@ -513,6 +485,9 @@ func frameLineIsWhereDepthSays(
   open := shimscanner.SkipTrivia(src, frame.Pos())
   if open < 0 || open > len(src) {
     return false
+  }
+  if besideFirstDeclarator(file, frame, open) {
+    frameDepth-- // It opens on the line of the statement.
   }
   return statementIndent(file, open) == layout.indent(frameDepth)
 }

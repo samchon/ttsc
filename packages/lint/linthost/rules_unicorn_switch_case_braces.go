@@ -7,7 +7,8 @@
 // AST-only: visit each `CaseClause` and `DefaultClause` and report when
 // the clause has statements and they are anything other than exactly one
 // `Block`. Empty fall-through clauses (`case "a":` with no statements)
-// have no body to wrap and do not fire.
+// have no body to wrap and do not fire. A block without statements is such a
+// clause with braces it does not need, and the rule reports the block.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/switch-case-braces.md
 package linthost
 
@@ -30,7 +31,10 @@ func (unicornSwitchCaseBraces) Check(ctx *Context, node *shimast.Node) {
     // clause) is not the "missing braces" shape the rule targets.
     return
   }
-  if len(stmts) == 1 && stmts[0] != nil && stmts[0].Kind == shimast.KindBlock {
+  if len(stmts) == 1 && stmts[0].Kind == shimast.KindBlock {
+    if len(stmts[0].Statements()) == 0 {
+      ctx.Report(stmts[0], "Remove the braces of an empty `case` clause.")
+    }
     return
   }
   ctx.Report(node, "Wrap `case` clause body in a block (`case x: { ... }`).")

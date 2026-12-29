@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
@@ -19,6 +21,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * @evidence contracts/testing.md#execution-ownership A temporary project owns both stores. AuthoredGoTool answers in process. The inspector disconnects in finally.
  */
 export async function test_native_source_selection_parses_only_native_streams(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-list-"));
   const source = path.join(root, "plugin");
   TestProject.writeFiles(source, {

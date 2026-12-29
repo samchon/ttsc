@@ -29,7 +29,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "errors"
   "fmt"
@@ -40,6 +39,8 @@ import (
   "unicode/utf8"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 type unicornFilenameCase struct{ optionsRule }
@@ -99,132 +100,81 @@ func decodeUnicornFilenameCaseOptions(raw json.RawMessage) (unicornFilenameCaseO
     multipleFileExtensions: true,
     checkDirectories:       true,
   }
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, errors.New("options must be an object")
-  }
-  var fields map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &fields); err != nil {
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  for name := range fields {
-    switch name {
-    case "case", "cases", "ignore", "multipleFileExtensions", "checkDirectories":
-    default:
-      return options, fmt.Errorf("unknown option %q", name)
-    }
-  }
   // The upstream schema is an anyOf over two shapes: one with `case`, one
   // with `cases`, each rejecting the other key. Both together is invalid.
-  if _, hasCase := fields["case"]; hasCase {
-    if _, hasCases := fields["cases"]; hasCases {
-      return options, errors.New(`options "case" and "cases" are mutually exclusive`)
-    }
-    var chosen string
-    if err := json.Unmarshal(fields["case"], &chosen); err != nil {
-      return options, fmt.Errorf(`option "case" must be a string: %w`, err)
-    }
-    if _, known := unicornFilenameCaseNames[chosen]; !known {
-      return options, fmt.Errorf(`option "case" must be one of %s`, strings.Join(unicornFilenameCaseOrder, ", "))
-    }
-    options.chosenCases = []string{chosen}
-  } else if value, hasCases := fields["cases"]; hasCases {
-    chosen, err := decodeUnicornFilenameCaseCases(value)
-    if err != nil {
-      return options, err
-    }
-    if len(chosen) > 0 {
-      options.chosenCases = chosen
-    }
-  }
-  if value, has := fields["multipleFileExtensions"]; has {
-    enabled, err := decodeUnicornFilenameCaseBool("multipleFileExtensions", value)
-    if err != nil {
-      return options, err
-    }
-    options.multipleFileExtensions = enabled
-  }
-  if value, has := fields["checkDirectories"]; has {
-    enabled, err := decodeUnicornFilenameCaseBool("checkDirectories", value)
-    if err != nil {
-      return options, err
-    }
-    options.checkDirectories = enabled
-  }
-  if value, has := fields["ignore"]; has {
-    patterns := []string{}
-    if err := json.Unmarshal(value, &patterns); err != nil {
-      return options, fmt.Errorf(`option "ignore" must be an array of pattern strings: %w`, err)
-    }
-    seen := map[string]bool{}
-    for _, pattern := range patterns {
-      if seen[pattern] {
-        return options, fmt.Errorf(`option "ignore" has a duplicate pattern %q`, pattern)
+  hasCase, hasCases := false, false
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "case": nullIsAbsent(func(raw json.RawMessage) error {
+      hasCase = true
+      options.chosenCases = make([]string, 1)
+      return textOption(&options.chosenCases[0])(raw)
+    }),
+    "cases": nullIsAbsent(func(raw json.RawMessage) error {
+      hasCases = true
+      chosen, err := decodeUnicornFilenameCaseCases(raw)
+      if len(chosen) > 0 {
+        options.chosenCases = chosen
       }
-      seen[pattern] = true
-      expression, err := regexp.Compile(pattern)
-      if err != nil {
-        return options, fmt.Errorf(`option "ignore" pattern %q: %w`, pattern, err)
-      }
-      options.ignore = append(options.ignore, expression)
-    }
+      return err
+    }),
+    "ignore":                 nullIsAbsent(withoutNullEntries(uniquePatternListOption(&options.ignore))),
+    "multipleFileExtensions": nullIsAbsent(booleanOption(&options.multipleFileExtensions)),
+    "checkDirectories":       nullIsAbsent(booleanOption(&options.checkDirectories)),
+  }); err != nil {
+    return options, describeUnicornFilenameCaseError(err)
+  }
+  if hasCase && hasCases {
+    return options, errors.New(`options "case" and "cases" are mutually exclusive`)
+  }
+  if unicornFilenameCaseNames[options.chosenCases[0]] == "" {
+    return options, fmt.Errorf(`option "case" must be one of %s`, strings.Join(unicornFilenameCaseOrder, ", "))
   }
   return options, nil
 }
 
-// decodeUnicornFilenameCaseCases reads the `cases` object with a token
-// decoder so the enabled case keys keep their configured order — the
-// order decides both the message's case-name list and the rename samples.
+func describeUnicornFilenameCaseError(err error) error {
+  refused := err.(*ruleOptionError)
+  switch refused.name {
+  case "case", "multipleFileExtensions", "checkDirectories":
+    return withDecoderCause(refused.Error(), refused.cause)
+  case "cases":
+    return fmt.Errorf(`option "cases" %w`, refused.cause)
+  case "ignore":
+    if entry, isEntry := refused.cause.(*listEntryError); isEntry {
+      switch entry.problem {
+      case listEntryIsDuplicate:
+        return fmt.Errorf(`option "ignore" has a duplicate pattern %q`, entry.value)
+      case listEntryIsInvalid:
+        return fmt.Errorf(`option "ignore" pattern %q: %w`, entry.value, entry.cause)
+      }
+    }
+    return withDecoderCause(`option "ignore" must be an array of pattern strings`, refused.cause)
+  }
+  return refused
+}
+
+// decodeUnicornFilenameCaseCases reads the enabled keys of the `cases` object in
+// their configured order, which decides both the message's case-name list and the
+// rename samples. Its errors go on behind the name of the option.
 func decodeUnicornFilenameCaseCases(raw json.RawMessage) ([]string, error) {
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  open, err := decoder.Token()
-  if err != nil || open != json.Delim('{') {
-    return nil, errors.New(`option "cases" must be an object of case-name booleans`)
-  }
-  order := []string{}
-  enabled := map[string]bool{}
-  for decoder.More() {
-    token, err := decoder.Token()
-    if err != nil {
-      return nil, fmt.Errorf(`option "cases" must be an object of case-name booleans: %w`, err)
-    }
-    key, ok := token.(string)
-    if !ok {
-      return nil, errors.New(`option "cases" must be an object of case-name booleans`)
-    }
-    if _, known := unicornFilenameCaseNames[key]; !known {
-      return nil, fmt.Errorf(`option "cases" has an unknown case %q`, key)
-    }
-    var value bool
-    if err := decoder.Decode(&value); err != nil {
-      return nil, fmt.Errorf(`option "cases" value for %q must be a boolean`, key)
-    }
-    if _, seen := enabled[key]; !seen {
-      order = append(order, key)
-    }
-    enabled[key] = value
-  }
-  if _, err := decoder.Token(); err != nil {
-    return nil, fmt.Errorf(`option "cases" must be an object of case-name booleans: %w`, err)
+  var cases []ruleOptionMember
+  if memberListOption(&cases)(raw) != nil {
+    return nil, errors.New("must be an object of case-name booleans")
   }
   chosen := []string{}
-  for _, key := range order {
-    if enabled[key] {
-      chosen = append(chosen, key)
+  for _, member := range cases {
+    if unicornFilenameCaseNames[member.name] == "" {
+      return nil, fmt.Errorf("has an unknown case %q", member.name)
+    }
+    enabled := false
+    if nullIsAbsent(booleanOption(&enabled))(member.value) != nil {
+      return nil, fmt.Errorf("value for %q must be a boolean", member.name)
+    }
+    if enabled {
+      chosen = append(chosen, member.name)
     }
   }
   return chosen, nil
-}
-
-func decodeUnicornFilenameCaseBool(name string, raw json.RawMessage) (bool, error) {
-  var value bool
-  if err := json.Unmarshal(raw, &value); err != nil {
-    return false, fmt.Errorf("option %q must be a boolean: %w", name, err)
-  }
-  return value, nil
 }
 
 func (unicornFilenameCase) Check(ctx *Context, _ *shimast.Node) {
@@ -267,7 +217,7 @@ func (unicornFilenameCase) Check(ctx *Context, _ *shimast.Node) {
         "Directory name `%s` is not in %s. Rename it to %s.",
         directory,
         unicornFilenameCaseCaseNames(options.chosenCases),
-        unicornFilenameCaseJoinBackticked(renamed),
+        backtickedDisjunctionOf(renamed),
       ))
       return
     }
@@ -296,7 +246,7 @@ func (unicornFilenameCase) Check(ctx *Context, _ *shimast.Node) {
   unicornFilenameCaseReport(ctx, fmt.Sprintf(
     "Filename is not in %s. Rename it to %s.",
     unicornFilenameCaseCaseNames(options.chosenCases),
-    unicornFilenameCaseJoinBackticked(renamed),
+    backtickedDisjunctionOf(renamed),
   ))
 }
 
@@ -324,25 +274,11 @@ func unicornFilenameCasePathSegments(currentDirectory, fileName string) []string
   if !filepath.IsAbs(resolved) && !strings.HasPrefix(filepath.ToSlash(resolved), "/") {
     resolved = filepath.Join(currentDirectory, resolved)
   }
-  relative, err := filepath.Rel(currentDirectory, resolved)
-  if err != nil {
+  relative, inside := pathidentity.SystemRelative(currentDirectory, resolved)
+  if !inside || relative == "." {
     return []string{unicornFilenameCaseBasename(fileName)}
   }
-  relative = filepath.ToSlash(relative)
-  if relative == "" || relative == "." || relative == ".." || strings.HasPrefix(relative, "../") {
-    return []string{unicornFilenameCaseBasename(fileName)}
-  }
-  parts := strings.Split(relative, "/")
-  segments := make([]string, 0, len(parts))
-  for _, segment := range parts {
-    if segment != "." && segment != "" {
-      segments = append(segments, segment)
-    }
-  }
-  if len(segments) == 0 {
-    return []string{unicornFilenameCaseBasename(fileName)}
-  }
-  return segments
+  return strings.Split(filepath.ToSlash(relative), "/")
 }
 
 func unicornFilenameCaseBasename(fileName string) string {
@@ -528,30 +464,7 @@ func unicornFilenameCaseCaseNames(chosenCases []string) string {
   for _, chosen := range chosenCases {
     names = append(names, unicornFilenameCaseNames[chosen])
   }
-  return unicornFilenameCaseJoinDisjunction(names)
-}
-
-func unicornFilenameCaseJoinBackticked(names []string) string {
-  wrapped := make([]string, 0, len(names))
-  for _, name := range names {
-    wrapped = append(wrapped, "`"+name+"`")
-  }
-  return unicornFilenameCaseJoinDisjunction(wrapped)
-}
-
-// unicornFilenameCaseJoinDisjunction reproduces `Intl.ListFormat("en-US",
-// {type: "disjunction"})`: "a", "a or b", "a, b, or c".
-func unicornFilenameCaseJoinDisjunction(items []string) string {
-  switch len(items) {
-  case 0:
-    return ""
-  case 1:
-    return items[0]
-  case 2:
-    return items[0] + " or " + items[1]
-  default:
-    return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
-  }
+  return disjunctionOf(names)
 }
 
 func unicornFilenameCaseFunction(name string) func(string) string {

@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * The FSEventStreams serving this process's macOS directory watches.
@@ -218,7 +218,7 @@ export class FseventsStreams {
     stream.active = false;
     this.unregisterStream(stream);
     stopStream(stream);
-    visitWatchGroup(snapshotWatches(stream), (watch) => {
+    attemptEach(snapshotWatches(stream), (watch) => {
       if (watch.active) watch.emitter.emit("error", error);
     });
   }
@@ -414,7 +414,7 @@ function deliver(stream: Stream, file: string, flags: number): void {
       if (isPathWithin(lost, target))
         for (const watch of watches)
           deliveries.push({ name: path.basename(lost), watch });
-  visitWatchGroup(deliveries, ({ name, watch }) => {
+  attemptEach(deliveries, ({ name, watch }) => {
     if (watch.active && watch.stream === stream) watch.listener(event, name);
   });
 }
@@ -431,7 +431,7 @@ function deliverGap(
   stream: Stream,
   watches: Iterable<Watch> = snapshotWatches(stream),
 ): void {
-  visitWatchGroup(watches, (watch) => {
+  attemptEach(watches, (watch) => {
     if (watch.active && watch.stream === stream) {
       watch.listener("rename", null, true);
     }

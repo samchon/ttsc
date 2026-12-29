@@ -1,7 +1,7 @@
 import path from "node:path";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
-import { traceInvocation } from "../../tracing/traceInvocation";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { disposeCachedTransform } from "../cache/disposeCachedTransform";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
@@ -113,6 +113,9 @@ export async function transformProject(props: {
   /** False for preparation, whose source read is not a host module delivery. */
   reportDivergence?: boolean;
 
+  /** Receives the report of a host rewrite; stderr when omitted. */
+  notice?: (text: string) => void;
+
   /**
    * Delivery pass this compile was started for; see
    * {@link TtscCachedProjectTransform.deliveryEpoch}.
@@ -182,7 +185,7 @@ export async function transformProject(props: {
   /** The owner that leases the resident host, for a session that goes on. */
   lease?: object;
 }): Promise<TtscCachedProjectTransform> {
-  const attemptTrace = traceInvocation();
+  const attemptTrace = SharedE2ETrace.open();
   const attempts: TtscGenerationProofFailures[] = [];
   let rejected: string | undefined;
   let moved = 0;
@@ -272,24 +275,21 @@ export async function transformProject(props: {
     rejected = disposition.rejected;
     moved = disposition.moved;
     // A failed compile the project moved under twice still names its own
-    // diagnostics, which say more than an unstable-generation error.
+    // diagnostics, which say more than an unstable-generation error. They are
+    // about a state that is gone, so the host watches from that one.
     if (disposition.kind === "diagnostic") {
+      cached.overtaken = TRANSFORM_FAILED_GENERATION_VALIDATIONS.get(
+        cached.result,
+      )?.overtaken;
       return cached;
     }
     if (disposition.kind === "terminal") {
-      const validation = TRANSFORM_FAILED_GENERATION_VALIDATIONS.get(
-        cached.result,
-      );
-      if (validation === undefined) {
-        disposeCachedTransform(cached);
-        throw new Error(
-          "ttsc: failed transform generation has no retry validation baseline",
-        );
-      }
+      // No complete snapshot ends here, and every other capture records its
+      // validation.
       throw createUnstableGenerationError(
         props.projectRoot ?? path.dirname(props.tsconfig),
         attempts,
-        validation,
+        TRANSFORM_FAILED_GENERATION_VALIDATIONS.get(cached.result)!,
       );
     }
     disposeCachedTransform(cached);

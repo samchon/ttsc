@@ -25,8 +25,8 @@ export interface ITtscLintFormatSortImports {
    *   `""` entry produces no blank lines between groups.
    *
    * Named specifiers inside each eligible declaration are sorted; comments
-   * between specifiers preserve their order. Omit for the default grouping.
-   * Example:
+   * between specifiers preserve their order. Omit for the default grouping. An
+   * entry that is no valid Go regular expression (RE2) is left out. Example:
    *
    * ```ts
    * order: [

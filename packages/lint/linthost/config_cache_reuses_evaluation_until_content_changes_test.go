@@ -6,7 +6,7 @@ import (
   "testing"
 )
 
-// TestConfigCacheReusesEvaluationUntilContentChanges verifies loadCachedConfigFile
+// TestConfigCacheReusesEvaluationUntilContentChanges verifies loadCachedConfigEvaluation
 // reuses an unchanged config evaluation and retries after an authored content edit.
 //
 // The counting evaluator runs in the Go process, independently returning a new
@@ -22,10 +22,10 @@ import (
 //     answers for each and holds nothing of the text before the edit
 //     (samchon/ttsc#2933).
 //
-// @evidence contracts/testing.md#behavioral-verification loadCachedConfigFile reuses the first evaluated generation for unchanged bytes and returns generation two only after an authored content edit. The memory then holds one evaluation for each of two configs.
+// @evidence contracts/testing.md#behavioral-verification loadCachedConfigEvaluation reuses the first evaluated generation for unchanged bytes and returns generation two only after an authored content edit. The memory then holds one evaluation for each of two configs.
 // @evidence contracts/testing.md#independent-expectations The call-counting evaluator creates distinct generation markers; literal counts one and two reflect the promised reuse/invalidation contract, not hash implementation.
 // @evidence contracts/testing.md#distinguishing-cases First miss, unchanged hit and changed-content miss distinguish all three transitions, and a second config must neither evict the first nor share its value; failed-result retry belongs to ConfigCacheDoesNotMemoizeFailedEvaluation.
-// @evidence contracts/testing.md#execution-ownership This discoverable Go entry owns the case described above. Direct loadCachedConfigFile calls use one temporary config, a counting evaluator and an authored content edit in the shared Go process; generation markers observe reuse and invalidation without evaluating a real config script.
+// @evidence contracts/testing.md#execution-ownership This discoverable Go entry owns the case described above. Direct loadCachedConfigEvaluation calls use one temporary config, a counting evaluator and an authored content edit in the shared Go process; generation markers observe reuse and invalidation without evaluating a real config script.
 func TestConfigCacheReusesEvaluationUntilContentChanges(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   cfg := filepath.Join(t.TempDir(), "lint.config.ts")
@@ -39,7 +39,7 @@ func TestConfigCacheReusesEvaluationUntilContentChanges(t *testing.T) {
   }
 
   kept := configEvaluationsIn(t.TempDir())
-  first, err := loadCachedConfigFile(kept, cfg, eval)
+  first, err := loadCachedConfigValue(kept, cfg, eval)
   if err != nil {
     t.Fatalf("first load: %v", err)
   }
@@ -47,7 +47,7 @@ func TestConfigCacheReusesEvaluationUntilContentChanges(t *testing.T) {
     t.Fatalf("first load: generation = %v, want 1", got)
   }
 
-  second, err := loadCachedConfigFile(kept, cfg, eval)
+  second, err := loadCachedConfigValue(kept, cfg, eval)
   if err != nil {
     t.Fatalf("second load: %v", err)
   }
@@ -61,7 +61,7 @@ func TestConfigCacheReusesEvaluationUntilContentChanges(t *testing.T) {
   if err := os.WriteFile(cfg, []byte("// v2 — changed\n"), 0o644); err != nil {
     t.Fatal(err)
   }
-  third, err := loadCachedConfigFile(kept, cfg, eval)
+  third, err := loadCachedConfigValue(kept, cfg, eval)
   if err != nil {
     t.Fatalf("third load: %v", err)
   }
@@ -78,12 +78,12 @@ func TestConfigCacheReusesEvaluationUntilContentChanges(t *testing.T) {
   if err := os.WriteFile(other, []byte("// v1\n"), 0o644); err != nil {
     t.Fatal(err)
   }
-  if value, err := loadCachedConfigFile(kept, other, eval); err != nil || configCacheGeneration(value) != 3 {
+  if value, err := loadCachedConfigValue(kept, other, eval); err != nil || configCacheGeneration(value) != 3 {
     t.Fatalf("another config: %v, %v, want generation 3", value, err)
   }
   kept.temporaries = func() []string { return nil }
   for location, want := range map[string]float64{cfg: 2, other: 3} {
-    if value, err := loadCachedConfigFile(kept, location, eval); err != nil || configCacheGeneration(value) != want {
+    if value, err := loadCachedConfigValue(kept, location, eval); err != nil || configCacheGeneration(value) != want {
       t.Errorf("%s: %v, %v, want the kept generation %v", filepath.Base(location), value, err, want)
     }
   }

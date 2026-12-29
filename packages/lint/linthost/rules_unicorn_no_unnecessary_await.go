@@ -58,14 +58,10 @@ func unicornIsNoPromise(node *shimast.Node) bool {
     return true
   case shimast.KindBinaryExpression:
     binary := node.AsBinaryExpression()
-    switch operator := binary.OperatorToken.Kind; operator {
-    case shimast.KindCommaToken:
+    if binary.OperatorToken.Kind == shimast.KindCommaToken {
       return unicornIsNoPromise(binary.Right)
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      return false
-    default:
-      return !isAssignmentOperator(operator)
     }
+    return isCalculatingOperator(binary.OperatorToken.Kind)
   case shimast.KindObjectLiteralExpression:
     return unicornAwaitObjectHasKnownPlainProperties(node)
   }

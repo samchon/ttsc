@@ -21,14 +21,29 @@ import (
 // that symbol is precisely the one an obligation needs to name — an evidence
 // graph exists to report the operation the frontend never called.
 type typeScriptLoader struct {
+  *typeScriptFiles
+  // boundary is the root that a loader stays inside; nil lets it go anywhere.
+  boundary *populationBase
+  // The answers below depend on the boundary. What several references of one
+  // evaluation ask alike is answered once.
+  resolved   map[string]string
+  failures   map[string]string
+  traversals map[string]traversedPopulation
+}
+
+// typeScriptFiles is what the loaders of one evaluation share: the Program, the
+// files parsed from disk and where each of them is.
+type typeScriptFiles struct {
   // physical answers a Program source's link-free path; nil asks the disk.
   physical func(fileName string) (string, bool)
   // target answers what the Program resolved a specifier to; nil knows nothing.
   target func(importer string, specifier string) (string, bool)
-  // modules records what the loader took from the Program.
+  // modules records what the loaders took from the Program.
   modules           *loadedModules
   inputs            evidenceInputReader
-  boundary          *populationBase
+  typescriptCache   *typeScriptInventoryCache
+  diskCache         *diskTypeScriptInventoryCache
+  projectKey        string
   root              string
   identityRoot      string
   identityRootReady bool
@@ -40,39 +55,29 @@ type typeScriptLoader struct {
   programSources    map[string]*shimast.SourceFile
   programSourceIDs  map[string]*shimast.SourceFile
   parsed            map[string]*artifactInventory
-  resolved          map[string]string
-  failures          map[string]string
   parseFailures     map[string]string
   identities        map[string]typeScriptModuleIdentity
   physicalDirs      map[string]typeScriptModuleIdentity
-  // hosted remembers PhysicalSource answers under every spelling this loader
+  // hosted remembers PhysicalSource answers under every spelling a loader
   // reconstructs, so a program file is not resolved from disk again.
   hosted   map[string]string
   installs map[string]installedPackageLocation
-  // What several references of one evaluation ask alike is answered once.
-  traversals map[string]traversedPopulation
-  walks      map[string]walkedPackage
-  rooted     map[string]*rootedPopulation
-}
-
-func newTypeScriptLoader(
-  root string,
-  program map[string]*artifactInventory,
-  readers ...evidenceInputReader,
-) *typeScriptLoader {
-  return newTypeScriptLoaderWithSources(root, program, nil, readers...)
+  walks    map[string]walkedPackage
+  rooted   map[string]*rootedPopulation
 }
 
 func newTypeScriptLoaderWithSources(
   root string,
   program map[string]*artifactInventory,
   sources []*shimast.SourceFile,
-  readers ...evidenceInputReader,
+  inputs evidenceInputReader,
 ) *typeScriptLoader {
-  return &typeScriptLoader{
+  normalizedRoot := strings.ReplaceAll(root, "\\", "/")
+  files := &typeScriptFiles{
     modules:          &loadedModules{},
-    inputs:           inputReader(readers),
-    root:             strings.ReplaceAll(root, "\\", "/"),
+    inputs:           inputs,
+    projectKey:       normalizedRoot,
+    root:             normalizedRoot,
     rawProgram:       program,
     rawSources:       sources,
     program:          map[string]*artifactInventory{},
@@ -80,22 +85,28 @@ func newTypeScriptLoaderWithSources(
     programSources:   map[string]*shimast.SourceFile{},
     programSourceIDs: map[string]*shimast.SourceFile{},
     parsed:           map[string]*artifactInventory{},
-    resolved:         map[string]string{},
-    failures:         map[string]string{},
     parseFailures:    map[string]string{},
     identities:       map[string]typeScriptModuleIdentity{},
     physicalDirs:     map[string]typeScriptModuleIdentity{},
     installs:         map[string]installedPackageLocation{},
-    traversals:       map[string]traversedPopulation{},
     walks:            map[string]walkedPackage{},
     rooted:           map[string]*rootedPopulation{},
+  }
+  return files.loader(nil)
+}
+
+// loader makes the loader of one boundary.
+func (files *typeScriptFiles) loader(boundary *populationBase) *typeScriptLoader {
+  return &typeScriptLoader{
+    typeScriptFiles: files,
+    boundary:        boundary,
+    resolved:        map[string]string{},
+    failures:        map[string]string{},
+    traversals:      map[string]traversedPopulation{},
   }
 }
 
 func (loader *typeScriptLoader) ensureIdentityRoot() string {
-  if loader == nil {
-    return ""
-  }
   if !loader.identityRootReady {
     root := filepath.Clean(filepath.FromSlash(loader.root))
     // A host that supplies physical paths has already resolved the project
@@ -111,7 +122,7 @@ func (loader *typeScriptLoader) ensureIdentityRoot() string {
 }
 
 func (loader *typeScriptLoader) ensureProgramIndexed() {
-  if loader == nil || loader.programIndexed {
+  if loader.programIndexed {
     return
   }
   loader.programIndexed = true
@@ -124,13 +135,14 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
   sort.Strings(keys)
   for _, key := range keys {
     inventory := loader.rawProgram[key]
-    if inventory == nil || inventory.Path == "" {
+    if inventory.Path == "" {
+      // The mark of a population that failed to load names no module.
       continue
     }
     location := loader.projectPath(inventory.Path)
     identity, _ := loader.moduleIdentity(location)
     if inventory.Address != identity && inventory.Source != nil {
-      inventory = typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(location, identity), inventory.Source)
+      inventory = loader.typescriptCache.scanForProject(loader.projectKey, typeScriptModuleAddress(location, identity), inventory.Source)
     }
     current := loader.program[location]
     if current == nil ||
@@ -142,7 +154,7 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
     }
   }
   for _, file := range loader.rawSources {
-    if file == nil || !isTypeScriptPath(string(file.FileName())) {
+    if !isTypeScriptPath(string(file.FileName())) {
       continue
     }
     name := string(file.FileName())
@@ -184,12 +196,9 @@ func (loader *typeScriptLoader) programModules() []string {
 // The Program's copy wins when it exists so that a file under edit is read as
 // the editor has it, not as the disk last saw it.
 func (loader *typeScriptLoader) inventory(relative string) (result *artifactInventory) {
-  if relative == "" {
-    return nil
-  }
   relative = loader.projectPath(relative)
-  if !loader.withinBoundary(relative) {
-    loader.failures[relative] = "the re-export leaves the explicitly configured root"
+  if problem := loader.boundaryProblem(relative); problem != "" {
+    loader.failures[relative] = problem
     return nil
   }
   defer func() {
@@ -240,18 +249,11 @@ func (loader *typeScriptLoader) parse(relative string) *artifactInventory {
     kind = shimcore.ScriptKindTSX
   }
   identity, _ := loader.moduleIdentity(relative)
-  inventory := diskTypeScriptInventories.parseAndScan(fileName, kind, relative, identity, content)
-  if inventory == nil {
-    loader.failures[relative] = "the TypeScript parser returned no source file"
-    return nil
-  }
+  inventory := loader.diskCache.parseAndScan(fileName, kind, relative, identity, content)
   return inventory
 }
 
 func (loader *typeScriptLoader) failure(relative string) string {
-  if loader == nil {
-    return ""
-  }
   return loader.failures[relative]
 }
 
@@ -283,7 +285,7 @@ func (loader *typeScriptLoader) findProgramInventory(module string) *artifactInv
   }
   if file := loader.programSources[module]; file != nil {
     identity, _ := loader.moduleIdentity(module)
-    inventory := typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(module, identity), file)
+    inventory := loader.typescriptCache.scanForProject(loader.projectKey, typeScriptModuleAddress(module, identity), file)
     loader.program[module] = inventory
     if loader.programIDs[identity] == nil || module == identity {
       loader.programIDs[identity] = inventory
@@ -296,7 +298,7 @@ func (loader *typeScriptLoader) findProgramInventory(module string) *artifactInv
         return inventory
       }
       if file := loader.programSourceIDs[identity]; file != nil {
-        inventory := typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(module, identity), file)
+        inventory := loader.typescriptCache.scanForProject(loader.projectKey, typeScriptModuleAddress(module, identity), file)
         loader.programIDs[identity] = inventory
         return inventory
       }
@@ -353,8 +355,8 @@ func (loader *typeScriptLoader) resolveUncached(
     }
     return ""
   }
-  if !loader.withinBoundary(resolved) {
-    loader.failures[failure] = "the re-export leaves the explicitly configured root"
+  if problem := loader.boundaryProblem(resolved); problem != "" {
+    loader.failures[failure] = problem
     return ""
   }
   return resolved
@@ -367,10 +369,18 @@ func (loader *typeScriptLoader) resolveRelative(from string, specifier string) s
     }
   }
   base := path.Join(path.Dir(from), specifier)
-  candidates := directoryCandidates(base)
-  if !namesDirectory(specifier) {
-    candidates = moduleCandidates(base)
+  if namesDirectory(specifier) {
+    return loader.firstModule(directoryCandidates(base))
   }
+  named, appended := moduleCandidates(base)
+  if module := loader.firstModule(named); module != "" {
+    return module
+  }
+  return loader.firstModule(appended)
+}
+
+// firstModule returns the first of candidates that is a module, or nothing.
+func (loader *typeScriptLoader) firstModule(candidates []string) string {
   for index, candidate := range candidates {
     candidates[index] = loader.projectPath(candidate)
   }
@@ -442,7 +452,7 @@ func (loader *typeScriptLoader) moduleIdentity(module string) (string, bool) {
 // noteHosted records the host's physical path under the spellings a later
 // lookup reconstructs from the file name.
 func (loader *typeScriptLoader) noteHosted(fileName string) {
-  if loader == nil || loader.physical == nil || fileName == "" {
+  if loader.physical == nil {
     return
   }
   resolved, ok := loader.physical(fileName)
@@ -496,51 +506,6 @@ func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
   return physicalTypeScriptPath(candidate, loader.inputs)
 }
 
-func physicalTypeScriptPath(absolute string, readers ...evidenceInputReader) (string, bool) {
-  inputs := inputReader(readers)
-  current := filepath.Clean(absolute)
-  // A directory link can introduce another link in an already-walked parent.
-  // Settle the complete path, with the same finite bound as directory chains.
-  for range 32 {
-    resolved, ok := resolveLinkedPath(current, inputs)
-    if !ok {
-      return resolved, false
-    }
-    resolved = expandTypeScriptPath(resolved, inputs)
-    if resolved == current {
-      return resolved, true
-    }
-    current = resolved
-  }
-  return current, false
-}
-
-// An unsaved or deleted file still has an identity. Expand the deepest existing
-// prefix so Windows short names do not reappear when EvalSymlinks cannot read
-// the complete path, then restore the missing suffix without changing its case.
-func expandTypeScriptPath(absolute string, readers ...evidenceInputReader) string {
-  inputs := inputReader(readers)
-  probe := absolute
-  suffix := []string{}
-  for {
-    if final, err := inputs.EvalSymlinks(probe); err == nil {
-      if !strings.EqualFold(final, probe) {
-        probe = final
-      }
-      for index := len(suffix) - 1; index >= 0; index-- {
-        probe = filepath.Join(probe, suffix[index])
-      }
-      return probe
-    }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      return absolute
-    }
-    suffix = append(suffix, filepath.Base(probe))
-    probe = parent
-  }
-}
-
 func typeScriptModuleAddress(display string, identity string) artifactAddress {
   return artifactAddress{Base: populationBase{Default: true}, Relative: identity, Display: display, Key: identity}
 }
@@ -551,7 +516,7 @@ func typeScriptModuleAddress(display string, identity string) artifactAddress {
 // sequence of sibling segments; resolving both through the project root keeps
 // Windows and POSIX separators from creating distinct module identities.
 func (loader *typeScriptLoader) projectPath(relative string) string {
-  if loader == nil || relative == "" {
+  if relative == "" {
     return relative
   }
   // A path that is already a clean, forward-slashed, project-relative name is
@@ -597,7 +562,7 @@ func isCleanProjectRelativePath(value string) bool {
 // resolvePackage finds the declaration entry of an installed package.
 //
 // The entry comes from the `types` condition of an `exports` map, then from
-// `types` or `typings` as `typesVersions` redirects it for the running compiler.
+// `typings` or `types` as `typesVersions` redirects it for the running compiler.
 // A package that emits JavaScript stops there, because its runtime entry names
 // the emit rather than the declarations a citation addresses.
 //
@@ -613,7 +578,8 @@ func (loader *typeScriptLoader) resolvePackage(specifier string) string {
   }
   directory, manifest := loader.installedPackage(name)
   for _, entry := range packageTypeEntries(manifest, subpath) {
-    for _, candidate := range moduleCandidates(path.Join(directory, entry)) {
+    named, appended := moduleCandidates(path.Join(directory, entry))
+    for _, candidate := range append(named, appended...) {
       if loader.exists(candidate) {
         return candidate
       }
@@ -690,53 +656,6 @@ func (loader *typeScriptLoader) locateInstalledPackage(
   return path.Join("node_modules", name), nil
 }
 
-// resolveLinkedDirectory returns the directory a path ultimately names, and
-// reports whether the chain ended inside the hops this rule follows.
-//
-// `filepath.EvalSymlinks` answers this for a POSIX symlink but not for a
-// Windows junction, which is exactly what pnpm creates for a workspace
-// dependency there: it returns the junction unchanged, so a caller that trusts
-// it walks the link and finds nothing. `os.Readlink` does report a junction's
-// target, and `os.Stat` sees through both, so ask those instead.
-//
-// The second answer is what separates an exhausted chain from a resolved
-// directory, which are one string without it: a caller comparing paths against
-// a link that still names another link cannot tell that it holds one, and that
-// is how a leaf link stays silent unless the caller is told.
-//
-// The bound counts links followed, not answers given. A chain that ends exactly
-// on the last hop this rule follows has landed on its directory with no
-// iteration left to look, and it is a chain the filesystem resolves: Linux and
-// Windows follow further, and Darwin stops at this same number, so the boundary
-// sits where the strictest platform's does rather than inside it. So the answer
-// costs one `os.Lstat` in that case and nothing at all in every other, since
-// every earlier ending is a return from inside the loop. Refusing it instead
-// would turn a root that works into an error at the boundary, which is what
-// this rule exists to keep from happening in the other direction.
-func resolveLinkedDirectory(directory string, readers ...evidenceInputReader) (string, bool) {
-  inputs := inputReader(readers)
-  current := directory
-  for range 32 {
-    info, err := inputs.Lstat(current)
-    if err != nil || info.IsDir() {
-      return current, true
-    }
-    if target, err := inputs.Stat(current); err != nil || !target.IsDir() {
-      return current, true
-    }
-    linked, err := inputs.Readlink(current)
-    if err != nil {
-      return current, true
-    }
-    if !filepath.IsAbs(linked) {
-      linked = filepath.Join(filepath.Dir(current), linked)
-    }
-    current = filepath.ToSlash(linked)
-  }
-  info, err := inputs.Lstat(current)
-  return current, err == nil && info.IsDir()
-}
-
 // walkedPackage keeps one listing for every reference that narrows the package.
 type walkedPackage struct {
   files   []string
@@ -777,7 +696,8 @@ func (loader *typeScriptLoader) walkUncached(base string) ([]string, string) {
   walkedPrefix := strings.TrimRight(walked, "/")
   found := []string{}
   problem := ""
-  err := loader.inputs.WalkDir(walked, func(current string, entry fs.DirEntry, err error) error {
+  // The visitor ends no walk with an error of its own.
+  _ = loader.inputs.WalkDir(walked, func(current string, entry fs.DirEntry, err error) error {
     display := filepath.ToSlash(current)
     if walked != root {
       if inside, ok := containedProjectPath(walkedPrefix, display); ok {
@@ -816,9 +736,6 @@ func (loader *typeScriptLoader) walkUncached(base string) ([]string, string) {
     found = append(found, relative)
     return nil
   })
-  if err != nil && problem == "" {
-    problem = err.Error()
-  }
   sort.Strings(found)
   return found, problem
 }
@@ -831,12 +748,6 @@ func (loader *typeScriptLoader) walkUncached(base string) ([]string, string) {
 // that looked only beside its own root would enumerate nothing while the entry
 // resolved fine.
 func referenceBase(loader *typeScriptLoader, reference referenceSpec) string {
-  if reference.Package == "" {
-    return ""
-  }
-  if loader == nil {
-    return path.Join("node_modules", reference.Package)
-  }
   directory, _ := loader.installedPackage(reference.Package)
   return directory
 }

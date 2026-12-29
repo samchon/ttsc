@@ -4,7 +4,8 @@ import (
   "io"
   "os/exec"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 // pluginProcesses is where a NativePluginSource meets the operating system. The
@@ -38,10 +39,10 @@ func (s *NativePluginSource) operations() pluginProcesses {
 
 func runPluginProcess(command *exec.Cmd) error {
   observation := e2etrace.BeginCommand(command, "Run")
-  err := command.Run()
+  err := childprocess.Run(command)
   observation.Result(err)
-  stdout, stderr := command.Stdout.(*limitedBuffer), command.Stderr.(*limitedBuffer)
-  observation.Output(stdout.Bytes(), stderr.Bytes(), stdout.truncated, stderr.truncated)
+  stdout, stderr := command.Stdout.(*childprocess.Buffer), command.Stderr.(*childprocess.Buffer)
+  observation.Output(stdout.Bytes(), stderr.Bytes(), stdout.Exceeded, stderr.Exceeded)
   return err
 }
 

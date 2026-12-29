@@ -16,11 +16,6 @@ type apiDiagnostic struct {
   MessageText string `json:"messageText"`
 }
 
-type apiCompileResult struct {
-  Diagnostics []apiDiagnostic   `json:"diagnostics,omitempty"`
-  Output      map[string]string `json:"output"`
-}
-
 type apiTransformResult struct {
   Diagnostics []apiDiagnostic   `json:"diagnostics,omitempty"`
   TypeScript  map[string]string `json:"typescript"`

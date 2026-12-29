@@ -1,8 +1,8 @@
 # `@ttsc/lint`: Diagnostics Engine (Deep Dive)
 
-`@ttsc/lint` is the advanced tier of the tour. The first three plugins (`banner`, `strip`, `paths`) each keep transform logic in package-owned `driver/` files; `@ttsc/lint` ships ~13,000 lines of Go across 50 files, plus a TypeScript-side factory that evaluates `lint.config.ts` through `ttsx`, plus a public Go module for third-party rule contributors. This walkthrough is long because the engine is multi-file, but every section corresponds to one concrete file you can open in [`packages/lint/`](https://github.com/samchon/ttsc/tree/master/packages/lint).
+`@ttsc/lint` is the advanced tier of the tour. The first three plugins (`banner`, `strip`, `paths`) each keep transform logic in package-owned `driver/` files; `@ttsc/lint` ships an engine of many Go files, a TypeScript-side factory that evaluates `lint.config.ts` through `ttsx`, and a public Go package for third-party rule contributors. This walkthrough is long because the engine is multi-file, but every section names the files you can open in [`packages/lint/`](https://github.com/samchon/ttsc/tree/master/packages/lint).
 
-**Prerequisites.** From the tour: [banner](/docs/development/walkthroughs/banner) (the `main` → `run` → `switch` dispatcher, exit-code conventions), [strip](/docs/development/walkthroughs/strip) (NodeList filtering, the `dottedName` recursion), and [paths](/docs/development/walkthroughs/paths) (the constructor-caches-Program shape that `linthost/host.go` mirrors). The synthesize-flag invariant from paths does **not** apply here, lint never mutates leaf-text. The `recover()` panic barrier is introduced for the first time on this page. Optional: skim [AST & Checker → Checker Basics](/docs/development/concepts/tsgo#checker-basics) before reading "A type-aware rule" below.
+**Prerequisites.** From the tour: [banner](/docs/development/walkthroughs/banner) (the `main` → `run` → `switch` dispatcher, exit-code conventions), [strip](/docs/development/walkthroughs/strip) (NodeList filtering, matching the callee of a call), and [paths](/docs/development/walkthroughs/paths) (reading the facts of a Program once). The synthesize-flag invariant from paths does **not** apply here, lint never mutates leaf-text. The `recover()` panic barrier is introduced for the first time on this page. Optional: skim [AST & Checker → Checker Basics](/docs/development/concepts/tsgo#checker-basics) before reading "A type-aware rule" below.
 
 ## What it does for the consumer
 
@@ -16,7 +16,13 @@
 | `build` | `ttsc build` | Same as `check`, plus tsgo's emit pipeline if `--noEmit` is not set. |
 | `transform` | `@ttsc/unplugin` and programmatic API | Single-file emit. Lint still runs over every user source file in the Program. No user-facing `ttsc transform` command, the host spawns this verb when a bundler adapter or `TtscCompiler.transform()` API call needs single-file output. |
 
-The VS Code path also uses the LSP sidecar verbs because `@ttsc/lint` sets `capabilities.lsp`: `lsp-command-ids`, `lsp-code-action-kinds`, `lsp-diagnostics`, `lsp-code-actions`, `lsp-execute-command`, and `lsp-hints`.
+The descriptor's `capabilities` make other hosts use further verbs:
+
+- **Editor**: `lsp-command-ids`, `lsp-code-action-kinds`, `lsp-diagnostics`, `lsp-project-diagnostics`, `lsp-code-actions`, `lsp-execute-command` and `lsp-hints`. `lsp-serve` answers them from one process that keeps the Program.
+- **Watch**: `check-serve` answers one check after another from one process.
+- **Project inputs and graph**: `project-inputs` lists the files that project rules read, and `graph-nodes` returns what they publish to `@ttsc/graph`.
+
+[Plugin Protocol](/docs/development/concepts/protocol#lsp-sidecar-verbs) describes the messages.
 
 The minimum consumer wiring:
 
@@ -62,195 +68,208 @@ With either configuration, `npx ttsc check` typechecks the project, runs every a
 packages/lint/
 ├── package.json
 ├── src/                      ← TypeScript-side: factory + public config types
-│   ├── index.ts              ← createTtscPlugin factory (~800 LOC)
+│   ├── index.ts              ← re-exports
+│   ├── createTtscPlugin.ts   ← plugin factory: finds and evaluates the config
 │   └── structures/           ← public option interfaces
 ├── go.mod
 ├── plugin/
-│   └── main.go               ← one-line wrapper: os.Exit(linthost.Main(os.Args[1:]))
-├── linthost/                 ← the real engine — 50 files, ~13k LOC
+│   └── main.go               ← thin wrapper around linthost.Main
+├── _linked/
+│   └── check.go              ← runs the engine inside a transform host
+├── linthost/                 ← the real engine
 │   ├── dispatch.go           ← subcommand router
 │   ├── compile.go            ← project orchestration (check, build, transform)
 │   ├── fix.go                ← fix-cascade orchestration
 │   ├── format.go             ← format-only orchestration
-│   ├── host.go               ← Program/Checker bootstrap (third-party-shaped)
-│   ├── engine.go             ← rule registry + AST walker
+│   ├── check_serve.go        ← resident checks of a watch
+│   ├── lsp.go, serve.go      ← editor verbs and their resident process
+│   ├── host.go               ← Program/Checker bootstrap
+│   ├── engine.go             ← rule registry, engine and AST walker
+│   ├── rule_binding.go       ← binds the active rules to one file
+│   ├── file_lint.go          ← schedules the walks and merges their findings
 │   ├── config.go             ← rule-config resolution
-│   ├── config_format.go      ← format-only config knobs
+│   ├── config_format.go      ← the `format` block
 │   ├── directives.go         ← inline-disable comments
 │   ├── contrib_adapter.go    ← wraps public rule.Rule into the engine
+│   ├── project_*.go          ← project rules, their inputs and their reuse
 │   ├── ast_helpers.go        ← shared AST helpers (nodeText, identifierText, ...)
-│   ├── print_*.go            ← diagnostic + pretty-print formatters
-│   └── rules_*.go            ← 30 rule files, one rule family per file
+│   ├── print_*.go            ← the formatter's pretty-printer
+│   └── rules_*.go            ← the built-in rules
 └── rule/                     ← public Go API for third-party rule contributors
     ├── rule.go               ← Rule, Context, Severity, Register, TextEdit
+    ├── project.go            ← ProjectRule and its context
+    ├── hint.go, graph.go     ← editor hints and graph nodes
     └── astutil/astutil.go    ← byte-oriented AST helpers contributors can reuse
 ```
 
 Two things are different from the earlier transform plugins:
 
-1. **The sidecar is a one-liner.** `plugin/main.go` is just `linthost.Main(os.Args[1:])`. The dispatcher lives in the library package `linthost`, which is also linked by the WASM playground at `packages/wasm/`. Keeping the dispatch logic in a library lets two different binaries (native + WASM) share one entrypoint.
-2. **The "real logic" is reusable.** Every symbol in `linthost/` is callable by anyone who imports the package. Third-party plugins that want the same "check + fix + format" surface can copy this pattern verbatim.
+1. **The sidecar is a thin wrapper.** The dispatcher lives in the library package `linthost`, which the playground's WASM binary links too. Keeping the dispatch logic in a library lets two different binaries (native + WASM) share it.
+2. **The "real logic" is reusable.** Every exported symbol in `linthost/` is callable by anyone who imports the package. Third-party plugins that want the same "check + fix + format" surface can copy this pattern.
 
 If you are building a complex plugin yourself, **this is the shape to copy**, not banner/strip/paths.
 
 ## The sidecar (`plugin/main.go`)
 
 ```go
-package main
-
-import (
-  "os"
-
-  "github.com/samchon/ttsc/packages/lint/linthost"
-)
-
 func main() {
-  os.Exit(linthost.Main(os.Args[1:]))
+  // ...starts a CPU profile when TTSC_LINT_CPUPROFILE is set
+  stopWatchHeapProfiles := heapprofile.Watch(os.Args[1:])
+  code := linthost.Main(os.Args[1:])
+  if stopWatchHeapProfiles != nil {
+    stopWatchHeapProfiles()
+  }
+  // ...writes the profiles
+  os.Exit(code)
 }
 ```
 
-That's the entire file. Every subcommand router, every flag parser, every recovery barrier lives in the library at `linthost/`.
+Apart from the opt-in profiles, the file only passes the arguments on. Every subcommand router, every flag parser, every recovery barrier lives in the library at `linthost/`.
 
 ## Subcommand dispatch (`linthost/dispatch.go`)
 
 ```go
-func Main(args []string) int { return run(args) }
+func Main(args []string) int {
+  return run(args)
+}
 
 func run(args []string) int {
-  if len(args) == 0 {
-    fmt.Fprintln(os.Stderr, "@ttsc/lint: command required (expected check|fix|format|build|transform|lsp-*|version)")
-    return 2
-  }
+  return theProcess.runWithIO(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func (p *lintProcess) runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+  // ...replaces a nil stream and rejects an empty argument list
   switch args[0] {
   case "-v", "--version", "version":
-    fmt.Fprintf(os.Stdout, "@ttsc/lint %s\n", Version)
+    // Don't pay contributor-registration cost for the version banner.
+    fmt.Fprintf(stdout, "@ttsc/lint %s\n", Version)
     return 0
-  case "check", "fix", "format", "build", "transform",
-       "lsp-command-ids", "lsp-code-action-kinds",
-       "lsp-diagnostics", "lsp-code-actions", "lsp-execute-command",
-       "lsp-hints":
+  case "check", "check-serve", "fix", "format", "build", "transform", /* ...the other verbs */:
   default:
-    fmt.Fprintf(os.Stderr, "@ttsc/lint: unknown command %q\n", args[0])
+    fmt.Fprintf(stderr, "@ttsc/lint: unknown command %q\n", args[0])
     return 2
   }
+  // Wire init-time contributor rules into the engine's dispatch table once,
+  // after every package init has settled. See contrib_adapter.go.
   registerContributorsOnce()
   switch args[0] {
-  case "check":     return RunCheck(args[1:])
-  case "fix":       return RunFix(args[1:])
-  case "format":    return RunFormat(args[1:])
-  case "build":     return RunBuild(args[1:])
-  case "transform": return RunTransform(args[1:])
-  case "lsp-command-ids":       return RunLSPCommandIDs(args[1:])
-  case "lsp-code-action-kinds": return RunLSPCodeActionKinds(args[1:])
-  case "lsp-diagnostics":       return RunLSPDiagnostics(args[1:])
-  case "lsp-code-actions":      return RunLSPCodeActions(args[1:])
-  case "lsp-execute-command":   return RunLSPExecuteCommand(args[1:])
-  case "lsp-hints":             return RunLSPHints(args[1:])
+  case "check":
+    return p.checkProject(args[1:], stdout, stderr, nil, nil)
+  case "check-serve":
+    return p.runCheckServeWithIO(stdin, stdout, stderr, args[1:])
+  case "fix":
+    return p.runFixWithIO(args[1:], stdout, stderr)
+  // ...one case for each verb
   }
   return 2
 }
 ```
 
+`lintProcess` holds what the commands of one process share, and the streams are parameters, so a test can run a command without replacing the streams of the process.
+
 The two-switch shape is intentional:
 
 - The **first switch** validates the subcommand. Unknown commands and `version` exit before any side-effect (the `version` banner does not need to register rules, parse configs, or load a Program).
-- `registerContributorsOnce()` uses `sync.Once` to inspect the public contributor registries and adapt every contributor rule onto the engine's internal maps during the first valid command. Concurrent callers wait for that bootstrap to finish, and later calls reuse the published maps. See [Contributor adapter](#contributor-adapter) below.
-- The **second switch** dispatches to the actual implementation in `compile.go` / `fix.go` / `format.go`.
+- `registerContributorsOnce()` uses `sync.Once` to inspect the public contributor registries and adapt every contributor rule onto the engine's registry during the first valid command. Concurrent callers wait for that bootstrap to finish, and later calls reuse it. See [Contributor adapter](#contributor-adapter) below.
+- The **second switch** dispatches to the actual implementation in `compile.go`, `fix.go`, `format.go` and the files of the resident verbs.
+
+The playground calls `MainWithFiles` instead. It takes the output streams and the parsed files that its commands share, and accepts only `check`, `build`, `transform` and `version`.
 
 `Version` is a package-level `var Version = "dev"` overridden at link time by `-ldflags "-X github.com/samchon/ttsc/packages/lint/linthost.Version=…"`. The release pipeline sets it; local `go build` calls leave it as `"dev"`.
 
 ## Program + Checker bootstrap (`linthost/host.go`)
 
-Banner, strip, and paths run as linked transform packages inside a generic host. `@ttsc/lint` is a check-stage executable sidecar, so it owns its own Program bootstrap. It inlines a `loadProgram` function that mirrors the [canonical third-party bootstrap](/docs/development/concepts/tsgo#bootstrap-with-the-driver):
+Banner, strip, and paths run as linked transform packages inside a generic host. `@ttsc/lint` is a check-stage executable sidecar, so it owns its own Program bootstrap. (When a transform host already holds the Program, `_linked/check.go` lints that one instead.) `loadProgram` follows the [canonical bootstrap](/docs/development/concepts/tsgo#bootstrap-with-the-driver):
 
 ```go
-type program struct {
-  cwd       string
-  tsProgram *shimcompiler.Program
-  parsed    *tsoptions.ParsedCommandLine
-  checker   *shimchecker.Checker
-}
-
-func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error) {
-  // 1. Normalize cwd and tsconfigPath to absolute, forward-slash paths.
-  // 2. Build a VFS: bundled.WrapFS(cachedvfs.From(osvfs.FS())).
-  // 3. Build a CompilerHost from the VFS.
-  // 4. Parse the tsconfig: tsoptions.GetParsedCommandLineOfConfigFile.
-  // 5. Apply ForceEmit / ForceNoEmit / OutDir overrides.
-  // 6. Build the Program: shimcompiler.NewProgram(ProgramOptions{...}).
-  // 7. For type-aware rules, create a standalone Checker over the Program.
-  // 8. Return *program with that Checker owned by the lint lifecycle.
-}
+func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error)
 ```
 
-(Each step expanded in [`packages/lint/linthost/host.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/host.go).)
+1. Makes `cwd` and the tsconfig path absolute.
+2. Builds the filesystem: the bundled `lib.*.d.ts` files over a cached view of the disk, or of the editor's unsaved buffers. A host that keeps the result between checks also records what is read.
+3. Parses the compiler options the launcher forwarded, and the tsconfig under them.
+4. Applies the `forceEmit`, `forceNoEmit` and `outDir` overrides and the threading flags.
+5. Builds the compiler host and the Program with `shimcompiler.NewProgram`.
+6. Creates a standalone Checker when `needsRuleChecker` is set.
+7. Returns a `*program` that owns the Program, that Checker and the observations until `close`.
+
+(See [`packages/lint/linthost/host.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/host.go).)
 
 Syntax rules run without a checker, beside the type-aware lanes. A built-in type-aware rule borrows the checker assigned to its file only for that pass, and files of different checkers run together. A contributor rule that shares one checker walks its files one at a time. `--singleThreaded` keeps every file in one walk.
 
 Two design decisions worth highlighting:
 
-**Why not `driver.LoadProgram`?** The doc-comment in `host.go` explains:
+**Why not `driver.LoadProgram`?** The file comment of `host.go` explains:
 
-> We don't import `github.com/samchon/ttsc/packages/ttsc/driver` from a source plugin because that would force every consumer of @ttsc/lint to have the in-tree samchon/ttsc/packages/ttsc module on their go.work. A dependency the public proxy cannot satisfy and that conflicts with ttsc's runtime-generated go.work overlay.
+> The lint host loads its Program itself instead of through driver.LoadProgram, because it observes every file the compiler reads and creates its rule checker only when a rule needs one.
 
-In practice: `driver.LoadProgram` is the right choice for _third-party_ plugins, but `@ttsc/lint` itself lives inside the monorepo and ships Go sidecar source that `ttsc` builds on demand; the same engine package is also linked into the WASM playground. The library copy of the bootstrap keeps the dependency graph clean for both consumers.
+What both hosts do in the same way is imported from `packages/ttsc/driver` and its packages.
 
-**For your own plugin, ignore this complication.** Call `driver.LoadProgram` directly; the doc-comment caveat does not apply to plugins built and consumed outside this repo.
+**For your own plugin, call `driver.LoadProgram`.** Write a bootstrap of your own only when you need such control.
 
-**`userSourceFiles` follows tsconfig roots.** Every lint pass walks the TS/JS source roots from `parsedConfig.fileNames`, including user-authored `*.d.ts` files. Imported implementation files, library declarations, generated output, and JSON modules may still appear in `Program.SourceFiles()`, so `host.go` filters them before lint and format run.
+**`userSourceFiles` decides what is linted.** It returns the files the tsconfig selects, plus every TypeScript source that the Program pulled in through an import. Among the imported files, `userSourceFiles` leaves out declaration files, JavaScript and JSON modules, so `lib.*.d.ts` and the typings of published packages are linted only when the tsconfig selects them. `fix` and `format` write only the project's own files. See [Which files are linted](/docs/lint#which-files-are-linted).
 
 ## Subcommand orchestration (`linthost/compile.go`)
 
 `compile.go` owns every side effect for the `check`, `build`, and `transform` subcommands. The shape:
 
 ```go
-func RunCheck(args []string) int {
-  opts, err := parseSubcommandFlags("check", args)
-  if err != nil { ... }
-  opts.noEmit = true
-  return runProject(opts)
+func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
+  return theProcess.checkProject(args, stdout, stderr, nil, nil)
 }
 
-func RunBuild(args []string) int { ... }    // emit, same diagnostic flow
-func RunTransform(args []string) int { ... } // single-file emit
+func (p *lintProcess) checkProject(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery, files ParsedFiles) int {
+  opts, err := parseSubcommandFlagsWithIO("check", args, stdout, stderr)
+  if err != nil {
+    fmt.Fprintln(stderr, err)
+    return 2
+  }
+  opts.process = p
+  opts.noEmit = true
+  // ...what only a one-shot check sets
+  return runProject(opts)
+}
 ```
+
+`buildProject` parses its flags the same way and leaves `noEmit` to them. `transformFile` has a body of its own, because it emits a single file.
 
 `runProject(opts)`:
 
-1. Resolves cwd.
-2. Calls `loadProgram` to get the Program + Checker.
-3. Calls `loadRules(pluginsJSON, cwd, tsconfig)` to resolve the rule severity map. This is where `lint.config.ts` evaluation lands; see [Config resolution](#config-resolution).
-4. Constructs an `Engine` via `NewEngineWithResolver(rules)`.
-5. Calls `collectDiagnostics(prog, engine)` which runs both tsgo's `Bind` + `Semantic` passes **and** the lint engine. Returns separate slices: `astDiags` (compiler) and `lintDiags` (lint).
-6. Renders both diagnostic streams through `shimdw.FormatMixedDiagnostics` so the user sees one unified output.
-7. If `opts.noEmit` is false, calls `prog.tsProgram.Emit(EmitOptions{})` to write JavaScript and declarations.
-8. Returns exit code based on `CountErrors(astDiags) + CountErrors(lintDiags)`.
+1. Calls `loadRules(pluginsJSON, cwd, tsconfig)` to resolve the rule configuration. This is where `lint.config.ts` evaluation lands; see [Config resolution](#config-resolution).
+2. Constructs an `Engine` via `NewEngineWithResolver(rules)` and stops at its `ConfigError`, before any Program is built.
+3. Loads the Program, with a standalone Checker only when the engine needs one.
+4. Collects TypeScript's own diagnostics (`astDiags`) **and** the findings of the lint engine (`lintDiags`).
+5. Warns about unknown rule names, then renders both streams through `shimdw.FormatMixedDiagnostics`, so the user sees one unified output.
+6. Returns 2 when that output holds an error.
+7. Otherwise writes JavaScript and declarations with `prog.tsProgram.Emit`, unless `noEmit` is set by the command or the tsconfig.
 
-The `Run*` functions are intentionally thin wrappers; the shared work is in `runProject` and `collectDiagnostics`. This is the same separation you saw between `main`/`run` in banner, testable functions with explicit inputs, exit codes returned not called.
+The command functions are intentionally thin wrappers; the shared work is in `runProject`. This is the same separation you saw between `main`/`run` in banner, testable functions with explicit inputs, exit codes returned not called.
 
 ## Config resolution
 
-The config layer lives in `linthost/config.go`. The longest file in `linthost/` (~1,470 LOC) because it owns every way a user can declare rules:
+The config layer lives in `linthost/config.go`. It owns every way a user can declare rules:
 
 - **`configFile` path** in tsconfig: `"plugins": [{ "transform": "@ttsc/lint", "configFile": "./lint.config.ts" }]`
-- **Discovery walk** when `configFile` is absent: walk upward looking for `lint.config.{ts,mts,cts,mjs,cjs,js,json}`, or the `ttsc-lint.config.*` equivalent, for projects that prefer the tool name in the filename. The walk anchors at the launcher-provided `TTSC_PLUGIN_CONFIG_DIR` project root when set (the tsconfig may be a generated wrapper in a temp directory), otherwise at the tsconfig directory with the working directory as a fallback origin.
+- **Discovery walk** when `configFile` is absent: walk upward looking for `lint.config.{ts,mts,cts,mjs,cjs,js,json}`, or the `ttsc-lint.config.*` equivalent, for projects that prefer the tool name in the filename. The walk anchors at the launcher-provided `TTSC_PLUGIN_CONFIG_DIR` project root when set (the tsconfig may be a generated wrapper in a temp directory), otherwise at the tsconfig directory with the working directory as a fallback origin. Two config files in one directory are an error that asks for `configFile`.
 - **`extends` in a config file**: a `lint.config.*` file may set `extends` to a base config file's path. The base is loaded first, then this file's `plugins`, `rules`, and `format` fields override it. Cyclic and over-deep `extends` chains are rejected with a typed error rather than recursed into.
-- **Inline disable comments** in source files: `// ttsc-lint-disable-next-line no-var`.
+
+Inline comments in the source files switch rules off afterwards. `linthost/directives.go` reads `eslint-disable`, `eslint-enable`, `eslint-disable-line` and `eslint-disable-next-line`, and the same forms with the prefix `lint-`, as in `// lint-disable-next-line no-var`.
 
 The config loader returns a `RuleResolver` interface:
 
 ```go
 type RuleResolver interface {
-  ActiveRuleNames() []string
-  RuleOptions(name string) json.RawMessage
-  EnabledRuleConfig() RuleConfig
   ResolveRules(fileName string) ResolvedRuleConfig
+  ActiveRuleNames() []string
+  EnabledRuleConfig() RuleConfig
+  RuleOptions(name string) json.RawMessage
+  ResolveProjectRules(names []string) (map[string]ProjectRuleSetting, error)
 }
 ```
 
 The engine queries this resolver per file, so two files with different scopes can get different rule sets. The resolver also handles the `.gitignore`-like `ignores` field, returning a `ResolvedRuleConfig` with `Ignored: true` for excluded paths so the engine can short-circuit without walking the AST.
 
-For the TypeScript-side discovery (`lint.config.ts` evaluation through `ttsx`), see [`packages/lint/src/index.ts`](https://github.com/samchon/ttsc/tree/master/packages/lint/src/index.ts). The JS factory spawns `ttsx` against a synthesized loader that extracts the user's `plugins` map and writes the result to a private temporary file. The loader records the evaluated module graph plus package-manifest and directory topology that can change module resolution; final graph reachability separates local watch inputs from package-only cache inputs without depending on load order. Config and contributor logs are redirected to stderr so they cannot corrupt CLI JSON or LSP framing. The factory parses the private result and feeds the resulting `contributors` into the plugin descriptor.
+For the TypeScript-side discovery (`lint.config.ts` evaluation through `ttsx`), see [`packages/lint/src/createTtscPlugin.ts`](https://github.com/samchon/ttsc/tree/master/packages/lint/src/createTtscPlugin.ts). A JSON config without `plugins` and `extends` needs no evaluation. For any other, the JS factory spawns `ttsx` against a synthesized loader that extracts the user's `plugins` map and writes the result to a private temporary file. The loader records the evaluated module graph plus package-manifest and directory topology that can change module resolution; final graph reachability separates local watch inputs from package-only cache inputs without depending on load order. Config and contributor logs are redirected to stderr so they cannot corrupt CLI JSON or LSP framing. The factory parses the private result and feeds the resulting `contributors` into the plugin descriptor.
 
 ## The engine (`linthost/engine.go`)
 
@@ -266,23 +285,31 @@ type Rule interface {
 }
 ```
 
-Three methods. `Name()` is the user-facing rule name (`"no-debugger"`, `"demo/no-demo"`); `Visits()` returns the AST kinds the rule cares about; `Check` is invoked once per relevant node. The optional `FormatRule` extension adds an `IsFormat() bool` method that tags the rule as belonging to the format-class.
+Three methods. `Name()` is the user-facing rule name (`"no-debugger"`, `"demo/no-todo-comment"`); `Visits()` returns the AST kinds the rule cares about; `Check` is invoked once per relevant node. The optional `FormatRule` extension adds an `IsFormat() bool` method that tags the rule as belonging to the format-class.
 
 Declaration files (`.d.ts`, `.d.mts`, `.d.cts`) are dispatched selectively. Executable grammar cannot appear in a declaration file, so the engine skips built-in value-level rules there instead of paying the dispatch on declaration-heavy projects. Three doors stay open: format rules always run (so `ttsc format` / `ttsc fix` keep covering hand-written `.d.ts`), built-in type/comment/naming rules participate through the curated allowlist in `linthost/declaration_rules.go`, and contributor rules run by default. A contributor whose rule only inspects executable code can implement the optional `rule.DeclarationFileRule` marker (`VisitsDeclarationFiles() bool { return false }`) to opt out of declaration files and skip the wasted dispatch.
 
-A rule can classify its findings with the optional `rule.TaggedRule` marker: `DiagnosticTags() []rule.DiagnosticTag`. The tags reach the editor as LSP `DiagnosticTag` values, so a rule flagging unused code declares `DiagnosticTagUnnecessary` and the editor fades the finding; `DiagnosticTagDeprecated` strikes it through. Every finding a tagged rule produces carries its tags, read once at dispatch and stamped onto each finding. The grain fits the rules that want it. A rule that flags unused code flags only unused code, so there is no per-finding tag. Tag by what the code is, not how severe the finding is: `Unnecessary` says "safe to delete", so a rule whose findings mean "not done yet" must return none rather than tell the author to delete unfinished work. A rule that implements no marker, or returns nil, produces untagged findings, which is what most findings are. Among the built-ins, `solid/no-react-deps`, `storybook/no-redundant-story-name`, and `storybook/no-title-property-in-meta` declare `Unnecessary`; `storybook/no-stories-of` and `storybook/hierarchy-separator` declare `Deprecated`. The name-based security rules stay untagged because a user-defined `Buffer` constructor or `crypto` object can match the same syntax as the deprecated Node APIs.
+A rule can classify its findings with the optional `rule.TaggedRule` marker: `DiagnosticTags() []rule.DiagnosticTag`. The tags reach the editor as LSP `DiagnosticTag` values, so a rule flagging unused code declares `DiagnosticTagUnnecessary` and the editor fades the finding; `DiagnosticTagDeprecated` strikes it through. Every finding a tagged rule produces carries its tags, read once at dispatch and stamped onto each finding. The grain fits the rules that want it. A rule that flags unused code flags only unused code, so there is no per-finding tag. Tag by what the code is, not how severe the finding is: `Unnecessary` says "safe to delete", so a rule whose findings mean "not done yet" must return none rather than tell the author to delete unfinished work. A rule that implements no marker, or returns nil, produces untagged findings, which is what most findings are. No built-in rule declares a tag at present, because none of them proves the promise for every finding.
 
 ### Registry
 
 ```go
-var registered = &registry{rules: map[string]Rule{}}
+// registered is the registry of this process, which the exported functions and
+// every command use.
+var registered = newRuleRegistry()
 
-func Register(rule Rule) {
-  if rule == nil { panic("...") }
-  if _, exists := registered.rules[rule.Name()]; exists {
-    panic("@ttsc/lint: rule " + rule.Name() + " registered twice")
+func Register(rule Rule) { registered.add(rule) }
+
+func (r *ruleRegistry) add(rule Rule) {
+  if rule == nil {
+    panic("@ttsc/lint: Register called with nil rule")
   }
-  registered.rules[rule.Name()] = rule
+  name := rule.Name()
+  if _, exists := r.rules[name]; exists {
+    panic("@ttsc/lint: rule " + name + " registered twice")
+  }
+  r.rules[name] = rule
+  // ...
 }
 ```
 
@@ -290,14 +317,18 @@ Every built-in rule registers from its file's `init()`. Contributors register th
 
 ### Dispatch table
 
-`NewEngineWithResolver` builds a `map[shimast.Kind][]Rule`. The key is the AST kind; the value is the list of active rules that registered for that kind. Per-node dispatch is then linear in _active_ rules of that kind, not total rules:
+`NewEngineWithResolver` builds a slice indexed by `shimast.Kind`. Each entry lists the active rules that registered for that kind. Per-node dispatch is then linear in _active_ rules of that kind, not total rules:
 
 ```go
 type Engine struct {
-  config  RuleResolver
-  rules   map[shimast.Kind][]Rule
+  registry *ruleRegistry
+  config   RuleResolver
+  rules    [][]Rule
+  allRules []engineRule
+  // ...
   enabled map[string]Severity
   unknown []string
+  // ...
 }
 ```
 
@@ -309,66 +340,85 @@ Before it builds that table, the constructor validates every options payload dec
 
 ### AST walk
 
-```go
-func (e *Engine) runFile(file *shimast.SourceFile, checker *shimchecker.Checker) []*Finding {
-  var collected []*Finding
-  collect := func(f *Finding) { collected = append(collected, f) }
-  resolved := e.config.ResolveRules(file.FileName())
-  if resolved.Ignored {
-    return collected
-  }
-  fileRules := resolved.Rules
+Before a walk, `bindFileRules` in `rule_binding.go` selects the rules whose severity is not `off` for the file. The selection becomes a `ruleTable`, which every file with the same rules shares. The walk then only looks up the kind of each node:
 
-  var walk func(node *shimast.Node)
-  walk = func(node *shimast.Node) {
-    if node == nil { return }
-    if rules, ok := e.rules[node.Kind]; ok {
-      for _, rule := range rules {
-        severity := fileRules.Severity(rule.Name())
-        if severity == SeverityOff { continue }
-        ctx := &Context{ File: file, Checker: checker, Severity: severity, Options: ..., rule: rule, ... }
-        runRuleCheck(rule, ctx, node, collect)
+```go
+func (w *lintFileWalker) walk(node *shimast.Node) {
+  if node == nil {
+    return
+  }
+  // ...
+  if k := int(node.Kind); k >= 0 && k < len(w.byKind) {
+    if bound := w.byKind[k]; len(bound) != 0 {
+      // ...
+      for i := range bound {
+        w.pass.check(&bound[i], node)
       }
     }
-    node.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
   }
+  // ...
+  node.ForEachChild(w.childCB)
+  // ...
+}
 
-  // SourceFile-kind rules dispatch on file.AsNode() BEFORE the statement walk —
-  // the walk closure only ever receives statements, not the SourceFile node itself.
-  if rules, ok := e.rules[shimast.KindSourceFile]; ok {
-    for _, rule := range rules { /* ...build ctx, runRuleCheck against file.AsNode()... */ }
+func walkBoundFileRules(file *shimast.SourceFile, pass *filePass, table *ruleTable) {
+  // ...
+  for i := range table.sourceRules {
+    pass.check(&table.sourceRules[i], file.AsNode())
   }
-  for _, stmt := range file.Statements.Nodes { walk(stmt) }
-  return filterInlineDisabledFindings(file, collected)
+  if table.byKind == nil {
+    return
+  }
+  // ...
+  w := &lintFileWalker{pass: pass, byKind: table.byKind}
+  w.childCB = w.visitChild
+  for _, stmt := range statements.Nodes {
+    w.walk(stmt)
+  }
 }
 ```
 
-Four things to take away:
+Five things to take away:
 
-**Per-node fan-out by kind.** The map lookup is O(1); the inner loop is O(active rules for this kind). For 100 rules and 100,000 nodes, the work is roughly 100,000 × (lookup) + sum over rules × matching nodes.
+**Per-node fan-out by kind.** The lookup is one slice index; the inner loop is O(active rules for this kind). For 100 rules and 100,000 nodes, the work is roughly 100,000 lookups plus the sum over rules of their matching nodes.
 
-**`KindSourceFile` rules are dispatched separately.** A rule whose `Visits()` returns `[]shimast.Kind{shimast.KindSourceFile}`. The canonical shape for rules that scan comments or run once per file (e.g. `ban-ts-comment`, the contributor demo's `no-todo-comment`). Fires from the pre-walk block, not from inside the closure. The closure only ever receives statement nodes. If you ever need _both_ per-file-and-per-node dispatch in one rule, register multiple kinds in `Visits()` and branch on `node.Kind` inside `Check`.
+**`KindSourceFile` rules are dispatched separately.** A rule that scans comments or runs once per file returns `[]shimast.Kind{shimast.KindSourceFile}` from `Visits()`, as `typescript/ban-ts-comment` and the contributor demo's `demo/no-todo-comment` do. It runs before the statement walk, and a file with only such rules is not walked at all. If you ever need _both_ per-file and per-node dispatch in one rule, register multiple kinds in `Visits()` and branch on `node.Kind` inside `Check`.
 
-**Severity is per-file.** `fileRules.Severity(name)` is queried at dispatch time, not engine bootstrap, because `files: ["src/**.test.ts"]` scopes can shift the severity per file.
+**Severity is per-file.** The binding asks the resolved configuration of the file, not the engine's bootstrap, because an entry with `files` can change the severity of a file.
 
-**`runRuleCheck` has a `recover()` barrier.** A panicking rule does not abort the whole `ttsc check` run; the panic is converted into a `SeverityError` finding tagged with the rule's name. This is the only place in the repo where `recover()` is part of the design, the engine treats third-party rule code as adversarial input.
+**A file can be walked twice.** `file_lint.go` runs the rules that need a checker and those that do not as separate walks, so the syntax walks need not wait for a checker. The findings are merged by node and rule order, so the output does not depend on the schedule. Inline-disable comments filter the merged findings.
+
+**`runRuleCheck` has a `recover()` barrier.** A panicking rule does not abort the whole `ttsc check` run. The panic becomes a `SeverityError` finding tagged with the rule's name, and the engine skips that rule for the rest of the file. The engine puts the same kind of barrier around the other methods of a contributor, because it treats third-party rule code as untrusted input.
 
 ```go
-func runRuleCheck(rule Rule, ctx *Context, node *shimast.Node, collect func(*Finding)) {
+func runRuleCheck(rule Rule, ctx *Context, node *shimast.Node, collect func(*Finding)) (panicked bool) {
   defer func() {
     r := recover()
-    if r == nil { return }
+    if r == nil {
+      return
+    }
+    panicked = true
     if ctx == nil || ctx.File == nil {
+      // ...
       fmt.Fprintf(os.Stderr, "@ttsc/lint: rule %q panicked: %v\n", rule.Name(), r)
       return
     }
-    // Synthesize a SeverityError finding at the offending node's position.
-    collect(&Finding{ Rule: rule.Name(), Severity: SeverityError, File: ctx.File, ..., Message: fmt.Sprintf("rule panicked: %v", r) })
+    // ...bounds the node's range to the file
+    collect(&Finding{
+      Rule:     rule.Name(),
+      Severity: SeverityError,
+      Pos:      pos,
+      End:      end,
+      Message: fmt.Sprintf(
+        "Rule %q panicked while checking this node: %v. Report this to the rule's author; ttsc skipped the rule on this file.",
+        rule.Name(), r,
+      ),
+      File:          ctx.File,
+      engineFailure: true,
+    })
   }()
   rule.Check(ctx, node)
+  return false
 }
 ```
 
@@ -376,29 +426,41 @@ func runRuleCheck(rule Rule, ctx *Context, node *shimast.Node, collect func(*Fin
 
 ```go
 func (c *Context) ReportFix(node *shimast.Node, message string, edits ...TextEdit) {
-  if c.Severity == SeverityOff || node == nil { return }
-  pos := node.Pos()
-  if c.File != nil {
-    pos = shimscanner.SkipTrivia(c.File.Text(), pos)
+  if c.Severity == SeverityOff || node == nil {
+    return
   }
-  c.collect(&Finding{ Rule: c.rule.Name(), Severity: c.Severity, File: c.File,
-    Pos: pos, End: node.End(), Message: message, Fix: cloneTextEdits(edits), IsFormat: c.isFormat })
+  pos, end := c.nodeFindingRange(node)
+  c.collect(&Finding{
+    Rule:     c.rule.Name(),
+    Severity: c.Severity,
+    File:     c.File,
+    Pos:      pos,
+    End:      end,
+    Message:  message,
+    Fix:      cloneTextEdits(edits),
+    IsFormat: c.isFormat,
+    Tags:     c.tags,
+  })
 }
 ```
 
-The pos is trimmed past leading trivia. This is the canonical token-start trick: `Node.Pos()` is the position _before_ leading whitespace and comments, which would make every diagnostic banner point at the start of the line. `SkipTrivia` walks past trivia and returns the first significant token's offset.
+`Report` is `ReportFix` without edits. `nodeFindingRange` takes the start from `shimscanner.GetTokenPosOfNode` and bounds the range to the file.
+
+The pos is trimmed past leading trivia. This is the canonical token-start trick: `Node.Pos()` is the position _before_ leading whitespace and comments, which would make every diagnostic banner point at the start of the line. `GetTokenPosOfNode` walks past trivia and returns the first significant token's offset. A JSX text that begins with `//` keeps it, because it holds no comments.
 
 This is the same trick built-in rules use. Contributors who use `ctx.Report(node, msg)` get the trivia-skipped pos for free; contributors who use `ctx.ReportRange(pos, end, msg)` are responsible for passing the right `pos` themselves.
 
 ## A worked rule: `no-debugger` (`rules_debugger.go`)
 
-The simplest built-in rule. The whole rule body is seven lines (the file is slightly longer because it also registers `no-with` from the same `init()`):
+The simplest built-in rule. The file also holds `no-with`, which the same `init()` registers:
 
 ```go
 package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"
 
+// noDebugger: forbid `debugger` statements.
+// https://eslint.org/docs/latest/rules/no-debugger
 type noDebugger struct{}
 
 func (noDebugger) Name() string           { return "no-debugger" }
@@ -406,6 +468,8 @@ func (noDebugger) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindDe
 func (noDebugger) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "Unexpected `debugger` statement.")
 }
+
+// ...noWith
 
 func init() {
   Register(noDebugger{})
@@ -417,9 +481,9 @@ Three observations:
 
 - **The rule is a value receiver.** `noDebugger{}` is an empty struct; the engine constructs `Context` and passes it by pointer, so the rule itself does not need fields. Most built-in rules are empty structs because rule state would leak across files.
 - **`Visits()` returns one kind.** The engine only invokes `Check` on `DebuggerStatement` nodes. Every other node kind walks past this rule.
-- **`init()` registers the rule.** Every `rules_*.go` file ends with one or more `Register` calls in `init()`. Two rules with the same `Name()` panic at startup, `Register` checks for the duplicate before storing, which is exactly the failure you want for a typo. (Within one file, `init` functions run in source order; across files in a package, the Go toolchain runs them in filename order. Either way the panic is reachable: only the file that reports it changes.)
+- **`init()` registers the rule.** A built-in rule is registered by a `Register` call in an `init()`. Two rules with the same `Name()` panic at startup, `Register` checks for the duplicate before storing, which is exactly the failure you want for a typo. (Within one file, `init` functions run in source order; across files in a package, the Go toolchain runs them in filename order. Either way the panic is reachable: only the file that reports it changes.)
 
-`no-console` (in `rules_console.go`) is the next-simplest case, adding a dotted-name check on the callee. The pattern is the same `dottedName` recursion you read in the [strip walkthrough](/docs/development/walkthroughs/strip#6-match-call-patterns).
+`no-console` (in `rules_console.go`) is the next-simplest case. It visits property and element accesses, and reports one whose object is the global `console`, not a `console` that the file declares or imports.
 
 ## A type-aware rule: `await-thenable`
 
@@ -492,32 +556,36 @@ A host without `SuggestionReporter` still receives the diagnostic. Keep its mess
 `ttsc fix` is more than "apply edits and exit." The host runs a _cascading_ pass loop:
 
 ```text
-1. Run the engine over every user source file.
-2. Group findings by file.
-3. For each file with at least one edit, apply the edits in byte-reverse order.
-4. Re-parse the file. Walk the file with the engine again.
-5. If new findings emerged (e.g., a fix that fixes A causes B to fire), apply them.
-6. Repeat up to a bounded iteration count, then stop.
-7. Re-lint without applying anything and render any remaining findings.
+1. Run the engine over every linted source file.
+2. Keep the findings with edits in the project's own files. Skip a file with
+   a syntax error, because its tree is a guess.
+3. For each file, choose its lint fixes. Choose its format edits only when no
+   lint fix is left, and refuse them if they would change the code.
+4. Apply the chosen edits and write the files.
+5. If nothing was written, stop.
+6. Update the Program with the written files and go to 1, up to a bounded
+   number of passes.
+7. Render the type errors and the remaining findings.
 ```
 
-The cascade is bounded, 10 iterations by default, because rule pairs can in principle oscillate (rule A's fix triggers rule B's fix, which re-triggers rule A's fix). Bounding the iteration count prevents fix-mode from hanging on adversarial inputs.
+The cascade is bounded to 10 passes (`maxFixPasses`), because rule pairs can in principle oscillate (rule A's fix triggers rule B's fix, which re-triggers rule A's fix). When the last pass still writes, `fix` says that the cascade did not converge and exits with 2.
 
-After every iteration, the Program is **reloaded** so subsequent passes see the typechecker against the _fixed_ source, not the original. This costs a tsgo re-parse per iteration; for projects with thousands of files the cost matters, which is why the cascade exists in `fix.go` (separate, optimisable) and not inline in `engine.go`.
+After every pass that wrote a file, the next pass sees the _fixed_ source, types included. `refreshCascadeProgram` updates the Program in place, so only the written files are parsed again. It loads the Program again when an update cannot express the change, such as a written file that decides module resolution. When the last pass wrote nothing, its findings are the final report, and no further lint run is needed.
 
 ## Format-only cascade (`linthost/format.go`)
 
-`ttsc format` is a strict subset of `ttsc fix`:
+`ttsc format` applies format rules alone:
 
-- Same engine, same cascade.
-- Filters every finding through `Finding.IsFormat`. Lint-class findings are dropped; only format-class findings are applied.
-- **Write-only.** No diagnostics are printed; the user's invariant is "format the file, do not tell me about lint problems."
+- **Format rules only.** `ttsc fix` runs the format rules that the config's `format` block configured. `ttsc format` also runs the default ones when there is no such block.
+- **No Program when none is needed.** The built-in format rules read only the text and its tree. The command then parses each selected file by itself, brings it to its final text in memory in at most 10 passes, and writes it once.
+- **The cascade of `fix` for a contributor.** A contributor's format rule can read types and project results, so its presence brings back the Program and the cascade. Every finding passes through `Finding.IsFormat`, and lint findings are dropped. As in `fix`, edits that break the syntax of a file are refused.
+- **Write-only.** Lint findings and type errors are not printed; the user's invariant is "format the file, do not tell me about lint problems." The command still reports a file it could not format, such as one with a syntax error.
 
 The split is intentional: a developer can wire `ttsc format` into a pre-commit hook (zero noise; only reshape) and `ttsc check` into CI (strict, with errors).
 
 ## Contributor adapter
 
-The adapter layer lives in `linthost/contrib_adapter.go`. Third-party rule contributors use a **separate** Go package, [`github.com/samchon/ttsc/packages/lint/rule`](https://github.com/samchon/ttsc/tree/master/packages/lint/rule), that defines a _public_ `rule.Rule` interface, structurally identical to the internal one. The adapter wraps each contributor rule onto the engine's internal interface:
+The adapter layer lives in `linthost/contrib_adapter.go`. Third-party rule contributors use a **separate** Go package, [`github.com/samchon/ttsc/packages/lint/rule`](https://github.com/samchon/ttsc/tree/master/packages/lint/rule), that defines a _public_ `rule.Rule` interface with the same three methods. Its `Check` receives the public `rule.Context`. The adapter wraps each contributor rule onto the engine's internal interface:
 
 ```go
 type contributorAdapter struct {
@@ -526,25 +594,35 @@ type contributorAdapter struct {
   name                   string
   visits                 []shimast.Kind
   visitsDeclarationFiles bool
+  needsTypeChecker       bool
+  cacheScope             rule.FileCacheScope
+  optionsValidator       rule.OptionsValidator
+  diagnosticTags         []rule.DiagnosticTag
 }
 
-func (a contributorAdapter) AcceptsTtscLintOptions() bool { return a.acceptsOptions }
 func (a contributorAdapter) Name() string           { return a.name }
 func (a contributorAdapter) Visits() []shimast.Kind { return a.visits }
 func (a contributorAdapter) Check(ctx *Context, node *shimast.Node) {
-  pubCtx := rule.NewContext(
-    ctx.File, ctx.Checker, rule.Severity(ctx.Severity), ctx.Options,
+  if ctx == nil {
+    return
+  }
+  pubCtx := rule.NewContextWithProjectResults(
+    ctx.File,
+    ctx.Checker,
+    rule.Severity(ctx.Severity),
+    ctx.Options,
     contextReporter{ctx: ctx},
+    ctx.projectResults,
   )
   a.inner.Check(pubCtx, node)
 }
 ```
 
-Two adapters, not one, `contributorAdapter` for lint-class rules, `formatContributorAdapter` for format-class. The format variant adds a single `IsFormat() bool { return true }` method by **struct embedding** (`type formatContributorAdapter struct { contributorAdapter }`), Go's substitute for inheritance, where the inner struct's fields and methods are promoted onto the outer struct, and any new method on the outer struct (here `IsFormat`) is added on top.
+Two adapters, not one: `contributorAdapter` for lint-class rules, `formatContributorAdapter` for format-class. The format variant adds a single `IsFormat() bool { return true }` method by **struct embedding** (`type formatContributorAdapter struct { contributorAdapter }`), Go's substitute for inheritance, where the inner struct's fields and methods are promoted onto the outer struct, and any new method on the outer struct (here `IsFormat`) is added on top.
 
 **Why two parallel interfaces?** The engine's internal `Rule` is allowed to evolve freely; the public `rule.Rule` is the stability boundary contributors compile against. By separating the two and bridging through an adapter, we can refactor the internal engine without breaking every published contributor.
 
-`registerContributors` evaluates `Name`, `Visits`, `IsFormat`, `VisitsDeclarationFiles`, and the optional `OptionsRule` capability once behind a recover barrier and stores the results in the adapter. Existing contributors default to accepting options because the public `Context.Options` field predates this capability. An optionless contributor returns `false` from `AcceptsTtscLintOptions`; the host then rejects a payload before linting. The domain-specific method name does not capture an unrelated `AcceptsOptions` method from an older contributor API. A panic in those startup methods drops only that contributor entry with a stderr warning. A panic in `Check` becomes an error finding for that rule, and the engine continues running the remaining contributor and built-in rules.
+`inspectContributor` evaluates `Name`, `Visits` and the optional markers (`IsFormat`, `VisitsDeclarationFiles`, `NeedsTypeChecker`, `DiagnosticTags`, `AcceptsTtscLintOptions`, `FileCacheScope`) once behind a recover barrier, and the adapter keeps the results. Existing contributors default to accepting options because the public `Context.Options` field predates this capability. An optionless contributor returns `false` from `AcceptsTtscLintOptions`; the host then rejects a payload before linting. The domain-specific method name does not capture an unrelated `AcceptsOptions` method from an older contributor API. A panic in those startup methods drops only that contributor entry with a stderr warning. A panic in `Check` becomes an error finding for that rule, and the engine continues running the remaining contributor and built-in rules.
 
 The collision policy is "later wins is dangerous; prefer determinism." A contributor whose cached name collides with an existing rule is dropped with a stderr warning, not panicked-on. This is the same trade-off `@ttsc/lint` makes for the panic barrier: keep the build going whenever possible, surface the problem clearly.
 
@@ -906,24 +984,26 @@ export default {
 
 **Do not copy without understanding:**
 
-- The inlined `loadProgram` in `host.go`. As noted above, that exists to avoid a circular dependency between `@ttsc/lint` (which lives inside the ttsc monorepo) and the public `driver` package. **For your own plugin, call `driver.LoadProgram`.**
+- The `loadProgram` of `host.go`. As noted above, the lint host needs control over what the compiler reads and when a checker is created. **For your own plugin, call `driver.LoadProgram`.**
 - The format-class marker interface (`FormatRule`) unless your plugin has a clear "lint vs format" distinction. For most plugins, one severity ladder is enough.
 
 ## Test coverage
 
 Lint is the most-tested package in the repo:
 
-- **Go unit tests** in [`packages/lint/test/`](https://github.com/samchon/ttsc/tree/master/packages/lint/test/): direct calls into `linthost` helpers, AST helper coverage.
-- **End-to-end TypeScript tests** in [`tests/test-lint/src/features/`](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/features/): over 200 cases, every rule pinned by at least one assertion. Subdirectories: `rules/`, `fix/`, `format/`, `config/`, `plugin/`, `contributor/`.
-- **Contributor demo plugin** at [`tests/lint-contributor-demo/`](https://github.com/samchon/ttsc/tree/master/tests/lint-contributor-demo/): the canonical "build a contributor from scratch" reference, used by every contributor-related e2e test.
+- **Go unit tests** in [`packages/lint/linthost/`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/), beside the rule sources: they call the engine directly.
+- **Fixture corpus** in [`packages/lint/test/testdata/corpus/`](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus/): TypeScript files with `// expect:` comments. `TestLintFixtureCorpus` compares each file with the findings of the engine.
+- **TypeScript unit tests** in [`tests/test-lint/src/features/`](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/features/): the descriptor and the config loaders.
+- **End-to-end tests** in [`tests/test-e2e/src/features/lint/`](https://github.com/samchon/ttsc/tree/master/tests/test-e2e/src/features/lint/): the real launcher against fixture projects.
+- **Contributor demo plugin** at [`packages/lint/test/lint-contributor-demo/`](https://github.com/samchon/ttsc/tree/master/packages/lint/test/lint-contributor-demo/): the reference for building a contributor from scratch.
 
-When you write your own rule, start by copying the test shape from [`tests/test-lint/src/features/rules/no-debugger/`](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/features/rules/). One assertion per file, materialize a fixture, run the real `ttsc check`, assert exit code and stderr substring.
+When you write your own rule, start from a corpus fixture such as [`no-debugger.ts`](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus/no-debugger.ts). [Lint Rule Tests](https://github.com/samchon/ttsc/tree/master/packages/lint/test/rules/README.md) explains when a rule also needs a Go test of its own.
 
 ## Where to read next
 
 Operational follow-ups:
 
 - [Architecture](/docs/development/reference/architecture): the cache, the Go toolchain resolver, the `TTSC_*_BINARY` env vars `@ttsc/lint` itself relies on.
-- [Driver API](/docs/development/reference/driver-api): the curated façade your own plugins should call (the same surface `@ttsc/lint` would call if it lived outside this monorepo).
+- [Driver API](/docs/development/reference/driver-api): the curated façade your own plugins should call.
 - [Pitfalls](/docs/development/reference/pitfalls): every failure mode this tour referenced, with exact host error strings.
 - [Authoring → Recipes](/docs/development/authoring/recipes): copy-paste patterns for the techniques the tour explained at depth.

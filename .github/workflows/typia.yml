@@ -26,31 +26,12 @@ jobs:
         with:
           repository: samchon/typia
           path: experimental/typia
-      - name: Locate Go caches
-        id: go-cache
-        shell: bash
-        run: |
-          printf 'modules=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'objects=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'GOCACHE=%s\n' "$(go env GOCACHE)" >> "$GITHUB_ENV"
-          printf 'image=%s\n' "${ImageOS:-default}" >> "$GITHUB_OUTPUT"
-          printf 'node-arch=%s\n' "$(node -p process.arch)" >> "$GITHUB_OUTPUT"
-          printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
-      # A host-only build restores the shared snapshot; only a full build saves it.
+      # website.yml saves this snapshot on master.
       - name: Restore Go modules and objects
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/prepare-test-caches
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modules }}
-            ${{ steps.go-cache.outputs.objects }}
-          # Go validates each object's source, compiler and flags; share only object/module caches.
-          # A weekly snapshot admits new objects without creating a copy for every source edit/workflow.
-          key: ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.go-cache.outputs.epoch }}
-          restore-keys: |
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
+          go-version: ${{ steps.go.outputs.go-version }}
+          snapshot: ttsc-go-shared-v2
       - run: pnpm install --frozen-lockfile
       # typia lints and documents itself with @ttsc/lint and @ttsc/evidence, whose
       # native hosts build against this checkout's shims, so the candidate packs them too.

@@ -4,9 +4,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsDoesNotReportDestructuringAssignmentKeysAsProperties verifies that actual rule execution requires zero findings for the retained assignment-pattern key.
+// TestUnicornPreventAbbreviationsDoesNotReportDestructuringAssignmentKeysAsProperties
+// verifies that the key of a destructuring assignment is not reported as a
+// property.
 //
-// A destructuring assignment property key is not a property declaration/use target under this rule, independently requiring silence.
+// `({ err: local } = source)` reads a property the object already has. The
+// name is declared elsewhere, and reporting it here asks for a change that is
+// not possible here.
+//
+//  1. Lint such an assignment with `checkProperties` on and `checkVariables`
+//     off.
+//  2. Require no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual rule execution requires zero findings for the retained assignment-pattern key.
 // @evidence contracts/testing.md#independent-expectations A destructuring assignment property key is not a property declaration/use target under this rule, independently requiring silence.

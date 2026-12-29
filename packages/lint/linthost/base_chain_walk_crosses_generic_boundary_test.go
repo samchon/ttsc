@@ -8,8 +8,8 @@ import (
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
-// TestBaseChainWalkCrossesGenericBoundary exercises the exposed checker
-// traversal over an authored Base <- Mid<T> <- Sub inheritance graph.
+// TestBaseChainWalkCrossesGenericBoundary verifies the exposed checker
+// operations reach Base from Sub in the graph Base <- Mid<T> <- Sub.
 //
 // The pinned compiler's base-type query expects an interface-type payload.
 // A generic reference needs its symbol resolved to the declared instance type

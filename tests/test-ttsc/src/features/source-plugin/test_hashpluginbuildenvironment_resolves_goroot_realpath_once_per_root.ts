@@ -135,38 +135,13 @@ export function test_hashpluginbuildenvironment_resolves_goroot_realpath_once_pe
       "derived physical paths must produce the exact same digest as per-directory realpath",
     );
 
-    // Expect: 1 call for resolveRealPath(goRoot) in resolveGoRootCacheIdentity,
-    // plus at most 1 call per actual symlink (dirLink, fileLink, cycleLink).
-    // Ordinary subdirectories (bin, lib, lib/time, pkg, pkg/tool, pkg/tool/host,
-    // src, src/fmt, src/fmt/internal, src/fmt/internal/deep, src/runtime,
-    // src/runtime/sys) must NOT be passed to realpath.
-    const ordinarySubdir = path.join(sdk, "src", "fmt", "internal", "deep");
-    assert.equal(
-      calls.includes(ordinarySubdir),
-      false,
-      `ordinary subdirectory must not call realpath, got ${calls.length} calls: ${JSON.stringify(calls)}`,
+    // Ordinary subdirectories inherit the physical path of their parent. The
+    // cycle leads back to directories the walk has visited, so it adds no call.
+    assert.deepEqual(
+      calls.sort(),
+      [sdk, ...links].sort(),
+      "realpath must run once for the root and once for each link",
     );
-    assert.equal(
-      calls.filter((entry) => entry === dirLink).length,
-      1,
-      "symlinked directory must call realpath once, not twice",
-    );
-    if (links.includes(fileLink))
-      assert.equal(
-        calls.filter((entry) => entry === fileLink).length,
-        1,
-        "symlinked file must call realpath once",
-      );
-    assert.equal(
-      calls.filter((entry) => entry === cycleLink).length,
-      1,
-      "cycle directory link must call realpath once",
-    );
-    assert.ok(
-      calls.length <= 5,
-      `expected at most 5 realpath calls (root + 3 links), got ${calls.length}: ${JSON.stringify(calls)}`,
-    );
-
     // Retargeting the directory link must be observed on the next call and change the digest.
     fs.unlinkSync(dirLink);
     fs.symlinkSync(

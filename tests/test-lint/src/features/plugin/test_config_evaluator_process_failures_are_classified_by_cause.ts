@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { configEvaluatorProcessFailure } from "../../../../../packages/lint/src/internal/configEvaluatorFailure";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies isolated lint-config process failures preserve their real cause.
@@ -28,81 +29,38 @@ import { configEvaluatorProcessFailure } from "../../../../../packages/lint/src/
  * @evidence contracts/testing.md#execution-ownership This named source unit invokes only the classifier with process-result values, without starting an evaluator or building a host. test_lint_config_evaluator_request_and_every_answer owns the connection of these results to the request.
  */
 export function test_config_evaluator_process_failures_are_classified_by_cause(): void {
-  const configPath = "/project/lint.config.ts";
-
-  const spawn = configEvaluatorProcessFailure(
-    processResult({ error: processError("ENOENT") }),
-    configPath,
-  );
-  assert.match(spawn?.message ?? "", /failed to spawn ttsx/);
-  assert.match(spawn?.message ?? "", /ENOENT/);
-
-  const signal = configEvaluatorProcessFailure(
-    processResult({ signal: "SIGKILL" }),
-    configPath,
-  );
-  assert.match(signal?.message ?? "", /killed by signal SIGKILL/);
-
-  const exit = configEvaluatorProcessFailure(
-    processResult({ status: 2 }),
-    configPath,
-  );
-  assert.match(exit?.message ?? "", /failed with exit code 2/);
-
-  assert.match(
-    configEvaluatorProcessFailure(processResult({}), configPath)?.message ?? "",
-    /failed with exit code null/,
-  );
-  assert.match(
-    configEvaluatorProcessFailure(
-      processResult({
-        error: processError("ENOENT"),
-        signal: "SIGKILL",
-        status: 2,
-      }),
-      configPath,
-    )?.message ?? "",
-    /failed to spawn ttsx/,
-  );
-  assert.match(
-    configEvaluatorProcessFailure(
-      processResult({ signal: "SIGKILL", status: 2 }),
-      configPath,
-    )?.message ?? "",
-    /killed by signal SIGKILL/,
-  );
-
-  // A kill this process did not order is reported as what it is. Neither a
-  // deadline nor an output ceiling exists to be blamed for it.
-  for (const failure of [spawn, signal, exit]) {
-    assert.doesNotMatch(failure?.message ?? "", /timed out|timeout/i);
-    assert.doesNotMatch(failure?.message ?? "", /output limit|MiB/i);
-  }
-
-  assert.equal(
-    configEvaluatorProcessFailure(processResult({ status: 0 }), configPath),
-    undefined,
-  );
-}
-
-function processError(code: string): Error {
-  return Object.assign(new Error(`spawnSync node ${code}`), { code });
-}
-
-function processResult(
-  input: Partial<{
-    error: Error;
-    signal: NodeJS.Signals;
-    status: number;
-  }>,
-): {
-  error?: Error;
-  signal: NodeJS.Signals | null;
-  status: number | null;
-} {
-  return {
-    signal: null,
-    status: null,
-    ...input,
-  };
+  const error = Object.assign(new Error("spawnSync node ENOENT"), {
+    code: "ENOENT",
+  });
+  const failures = new TestFailureLedger();
+  for (const [name, ending, reason] of [
+    ["a failed start", { error }, /failed to spawn ttsx.*ENOENT/],
+    ["a signal", { signal: "SIGKILL" }, /killed by signal SIGKILL/],
+    ["a status", { status: 2 }, /failed with exit code 2/],
+    ["no status", {}, /failed with exit code null/],
+    [
+      "a failed start before the rest",
+      { error, signal: "SIGKILL", status: 2 },
+      /failed to spawn ttsx/,
+    ],
+    [
+      "a signal before a status",
+      { signal: "SIGKILL", status: 2 },
+      /killed by signal SIGKILL/,
+    ],
+    ["a clean exit", { status: 0 }, undefined],
+  ] as const)
+    failures.row(name, () => {
+      const failure = configEvaluatorProcessFailure(
+        { signal: null, status: null, ...ending },
+        "/project/lint.config.ts",
+      );
+      if (reason === undefined) return assert.equal(failure, undefined);
+      const message = failure?.message ?? "";
+      assert.match(message, reason);
+      // A kill this process did not order is reported as what it is. Neither a
+      // deadline nor an output ceiling exists to be blamed for it.
+      assert.doesNotMatch(message, /timed out|timeout|output limit|MiB/i);
+    });
+  failures.throwIfFailed("Process endings were classified wrongly.");
 }

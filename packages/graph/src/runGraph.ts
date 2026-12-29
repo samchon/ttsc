@@ -1,7 +1,9 @@
+import { HeldTerminationSignals } from "ttsc/internal/process";
+
 import { TtscGraphLauncherArguments } from "./TtscGraphLauncherArguments";
 import { GraphHost } from "./internal/GraphHost";
 import type { IGraphHost } from "./internal/IGraphHost";
-import { publishArtifacts } from "./model/publishedArtifacts";
+import { ArtifactPublication } from "./model/ArtifactPublication";
 import { ensureExecutable } from "./nativeExecutable";
 import { resolveGraphBinary } from "./resolveGraphBinary";
 import type { reflectGraph } from "./server/createServer";
@@ -87,14 +89,18 @@ function runDump(argv: readonly string[], host: IGraphHost): number {
   // named `--artifacts` itself owns the answer and is not overridden.
   const published = artifactsSpecified
     ? null
-    : publishArtifacts({ cwd, tsconfig, runExternalCode }, host);
-  const result = host.spawnSync(
-    binary,
-    TtscGraphLauncherArguments.dumpVector(argv, published?.file ?? null),
-    {
-      stdio: "inherit",
-      windowsHide: true,
-    },
+    : ArtifactPublication.publish({ cwd, tsconfig, runExternalCode }, host);
+  // The publication may have waited for a plugin build and set the held
+  // termination listeners aside; the dump runs with them back.
+  const result = HeldTerminationSignals.whileChildRuns(() =>
+    host.spawnSync(
+      binary,
+      TtscGraphLauncherArguments.dumpVector(argv, published?.file ?? null),
+      {
+        stdio: "inherit",
+        windowsHide: true,
+      },
+    ),
   );
   const completion = TtscGraphLauncherArguments.dumpCompletion(result);
   if (completion.diagnostic !== undefined)

@@ -3,7 +3,6 @@ package evidence
 import (
   "crypto/sha256"
   "slices"
-  "sync/atomic"
 )
 
 // prismaCapture owns the walks, the schema files and the parse of one Check.
@@ -13,9 +12,7 @@ import (
 // the same bytes here, and one that needs no file beyond a schema already
 // parsed takes its models from that parse.
 type prismaCapture struct {
-  inputs evidenceInputReader
-  // scans remembers the scans of earlier Checks; nil remembers none.
-  scans *prismaScanCache
+  evidenceSession
   files map[string]prismaCapturedFile
   // parsed holds the files of the accepted schema, which outcome describes.
   parsed  []string
@@ -45,7 +42,7 @@ func (capture *prismaCapture) list(base populationBase, globs populationGlobs) p
   }) {
     return known.prismaListing
   }
-  listing := prismaCapturedListing{prismaListing: listPrismaBase(base, globs), globs: map[string]bool{}}
+  listing := prismaCapturedListing{prismaListing: listPrismaBase(base, globs, capture.inputs), globs: map[string]bool{}}
   for _, files := range globs {
     listing.globs[files.key()] = true
   }
@@ -73,7 +70,7 @@ func (capture *prismaCapture) provesClaims(claims graphConfig, inventories map[s
     if !claim.Symbols.contains("model") || !slices.ContainsFunc(matchingInventoryPaths(inventories, claim.Base, claim.Files), func(key string) bool {
       source := inventories[key].Path
       file, captured := capture.files[source]
-      return captured && file.err == nil && capture.scans.scan(source, file).publishesModel()
+      return captured && file.err == nil && capture.memory.scans.scan(source, file).publishesModel()
     }) {
       return false
     }
@@ -95,16 +92,8 @@ type prismaCapturedFile struct {
   err     error
 }
 
-func newPrismaCapture(inputs evidenceInputReader) *prismaCapture {
-  return &prismaCapture{inputs: inputs}
-}
-
-// prismaCaptureOf returns the capture a caller shares, or one of its own.
-func prismaCaptureOf(captures []*prismaCapture, inputs evidenceInputReader) *prismaCapture {
-  if len(captures) != 0 && captures[0] != nil {
-    return captures[0]
-  }
-  return newPrismaCapture(inputs)
+func newPrismaCapture(session evidenceSession) *prismaCapture {
+  return &prismaCapture{evidenceSession: session}
 }
 
 // read returns one schema file, and its first failure as well.
@@ -150,7 +139,7 @@ func (capture *prismaCapture) covers(sources []string) bool {
   return true
 }
 
-// prismaScanCacheLimit bounds the schema files whose scan a resident host keeps.
+// prismaScanCacheLimit bounds the scans of schema files that no recent round used.
 const prismaScanCacheLimit = 512
 
 type prismaScanKey struct {
@@ -158,22 +147,13 @@ type prismaScanKey struct {
   digest [32]byte
 }
 
-type prismaScanEntry struct {
-  key  prismaScanKey
-  scan prismaFileScan
-}
-
 type prismaScanCache struct {
-  lruCache[prismaScanKey, *prismaScanEntry]
-  // scans counts the files that were scanned.
-  scans atomic.Int64
+  lruCache[prismaScanKey, prismaFileScan]
 }
 
-func newPrismaScanCache(limit int) *prismaScanCache {
+func newPrismaScanCache(limit int, rounds ...*checkRounds) *prismaScanCache {
   return &prismaScanCache{
-    lruCache: newLRUCache(limit, prismaScanCacheLimit, func(entry *prismaScanEntry) prismaScanKey {
-      return entry.key
-    }),
+    lruCache: newLRUCache[prismaScanKey, prismaFileScan](limit, rounds...),
   }
 }
 
@@ -183,12 +163,8 @@ func (cache *prismaScanCache) scan(source string, file prismaCapturedFile) prism
     return scanPrismaFile(source, string(file.content), map[string]prismaLocation{})
   }
   key := prismaScanKey{source: source, digest: file.digest}
-  if entry, hit := cache.get(key); hit {
-    return entry.scan
+  if scan, hit := cache.get(key); hit {
+    return scan
   }
-  cache.scans.Add(1)
-  return cache.putIfAbsent(key, &prismaScanEntry{
-    key:  key,
-    scan: scanPrismaFile(source, string(file.content), map[string]prismaLocation{}),
-  }).scan
+  return cache.putIfAbsent(key, scanPrismaFile(source, string(file.content), map[string]prismaLocation{}))
 }

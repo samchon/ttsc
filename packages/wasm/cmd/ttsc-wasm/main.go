@@ -12,6 +12,7 @@ import (
   "fmt"
   "io"
   "os"
+  "path/filepath"
   "runtime"
 
   "github.com/samchon/ttsc/packages/wasm/host"
@@ -25,79 +26,47 @@ var (
 )
 
 func main() {
-  os.Exit(run(os.Args[1:]))
+  os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run is the testable core of main. It dispatches the first argument as a
-// subcommand and returns the OS exit code.
-func run(args []string) int {
+// run dispatches the first argument as a subcommand and returns the status of
+// the process.
+func run(args []string, stdout, stderr io.Writer) int {
   if len(args) == 0 {
-    printHelp(os.Stdout)
+    printHelp(stdout)
     return 0
   }
   switch args[0] {
   case "-h", "--help", "help":
-    printHelp(os.Stdout)
+    printHelp(stdout)
     return 0
   case "-v", "--version", "version":
-    printVersion(os.Stdout)
+    printVersion(stdout)
     return 0
   case "build":
-    return runBuild(args[1:])
+    return runProject(host.Build, args, stdout, stderr)
   case "check":
-    return runCheck(args[1:])
+    return runProject(host.Check, args, stdout, stderr)
   case "transform":
-    return runTransform(args[1:])
+    return runProject(host.Transform, args, stdout, stderr)
   default:
-    fmt.Fprintf(os.Stderr, "ttsc-wasm: unknown command %q\n", args[0])
-    printHelp(os.Stderr)
+    fmt.Fprintf(stderr, "ttsc-wasm: unknown command %q\n", args[0])
+    printHelp(stderr)
     return 2
   }
 }
 
-// runBuild invokes host.Build and writes the JSON result to stdout. A write
-// failure returns code 3 even when compilation itself succeeded.
-func runBuild(args []string) int {
-  cwd, tsconfig := parseProject(args)
-  data, code, err := host.Build(cwd, tsconfig)
+// runProject answers the command args[0] and writes its JSON result to stdout.
+// Code 3 reports a result that could not be written, whatever the compiler
+// found.
+func runProject(answer func(cwd, tsconfig string) ([]byte, int, error), args []string, stdout, stderr io.Writer) int {
+  data, code, err := answer(parseProject(args[1:]))
   if err != nil {
-    fmt.Fprintf(os.Stderr, "ttsc-wasm build: %v\n", err)
+    fmt.Fprintf(stderr, "ttsc-wasm %s: %v\n", args[0], err)
     return code
   }
-  if _, err := os.Stdout.Write(append(data, '\n')); err != nil {
-    fmt.Fprintf(os.Stderr, "ttsc-wasm build: write result: %v\n", err)
-    return 3
-  }
-  return code
-}
-
-// runCheck invokes host.Check and writes the JSON result to stdout. Code 3
-// reports an output failure independently of the compiler diagnostic status.
-func runCheck(args []string) int {
-  cwd, tsconfig := parseProject(args)
-  data, code, err := host.Check(cwd, tsconfig)
-  if err != nil {
-    fmt.Fprintf(os.Stderr, "ttsc-wasm check: %v\n", err)
-    return code
-  }
-  if _, err := os.Stdout.Write(append(data, '\n')); err != nil {
-    fmt.Fprintf(os.Stderr, "ttsc-wasm check: write result: %v\n", err)
-    return 3
-  }
-  return code
-}
-
-// runTransform invokes host.Transform and writes the JSON result to stdout.
-// Code 3 reports that the source envelope could not be written.
-func runTransform(args []string) int {
-  cwd, tsconfig := parseProject(args)
-  data, code, err := host.Transform(cwd, tsconfig)
-  if err != nil {
-    fmt.Fprintf(os.Stderr, "ttsc-wasm transform: %v\n", err)
-    return code
-  }
-  if _, err := os.Stdout.Write(append(data, '\n')); err != nil {
-    fmt.Fprintf(os.Stderr, "ttsc-wasm transform: write result: %v\n", err)
+  if _, err := stdout.Write(append(data, '\n')); err != nil {
+    fmt.Fprintf(stderr, "ttsc-wasm %s: write result: %v\n", args[0], err)
     return 3
   }
   return code
@@ -105,7 +74,8 @@ func runTransform(args []string) int {
 
 // parseProject extracts --cwd and --tsconfig from args, defaulting to the
 // process working directory and "tsconfig.json" respectively. Both the
-// `--flag value` and `--flag=value` forms are accepted.
+// `--flag value` and `--flag=value` forms are accepted. The host takes absolute
+// directories only, so a relative one is resolved here.
 func parseProject(args []string) (string, string) {
   cwd, _ := os.Getwd()
   tsconfig := "tsconfig.json"
@@ -125,6 +95,9 @@ func parseProject(args []string) (string, string) {
     case len(arg) > len(tsconfigPrefix) && arg[:len(tsconfigPrefix)] == tsconfigPrefix:
       tsconfig = arg[len(tsconfigPrefix):]
     }
+  }
+  if absolute, err := filepath.Abs(cwd); err == nil {
+    cwd = absolute
   }
   return cwd, tsconfig
 }

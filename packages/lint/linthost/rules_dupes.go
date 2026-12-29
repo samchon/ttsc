@@ -15,24 +15,13 @@ type noDuplicateCase struct{}
 func (noDuplicateCase) Name() string           { return "no-duplicate-case" }
 func (noDuplicateCase) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSwitchStatement} }
 func (noDuplicateCase) Check(ctx *Context, node *shimast.Node) {
-  sw := node.AsSwitchStatement()
-  if sw == nil || sw.CaseBlock == nil {
-    return
-  }
-  block := sw.CaseBlock.AsCaseBlock()
-  if block == nil || block.Clauses == nil {
-    return
-  }
-  seen := make(map[string]bool, len(block.Clauses.Nodes))
-  for _, clause := range block.Clauses.Nodes {
-    if clause == nil || clause.Kind != shimast.KindCaseClause {
+  clauses := node.AsSwitchStatement().CaseBlock.AsCaseBlock().Clauses.Nodes
+  seen := make(map[string]bool, len(clauses))
+  for _, clause := range clauses {
+    if clause.Kind != shimast.KindCaseClause {
       continue
     }
-    caseClause := clause.AsCaseClause()
-    if caseClause == nil || caseClause.Expression == nil {
-      continue
-    }
-    key := tokenKey(ctx.File, stripParens(caseClause.Expression))
+    key := tokenKey(ctx.File, stripParens(clause.Expression()))
     if key == "" {
       continue
     }
@@ -127,11 +116,7 @@ func (noDupeArgs) Check(ctx *Context, node *shimast.Node) {
   params := node.Parameters()
   seen := make(map[string]bool, len(params))
   for _, param := range params {
-    paramDecl := param.AsParameterDeclaration()
-    if paramDecl == nil {
-      continue
-    }
-    name := identifierText(paramDecl.Name())
+    name := identifierText(param.Name())
     if name == "" {
       continue
     }

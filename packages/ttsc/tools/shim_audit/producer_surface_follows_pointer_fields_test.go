@@ -1,14 +1,10 @@
 package main
 
 import (
-  "go/ast"
   "go/parser"
   "go/token"
-  "go/types"
   "slices"
   "testing"
-
-  "golang.org/x/tools/go/packages"
 )
 
 // Verifies that callers can supply compiler objects through public pointer
@@ -37,16 +33,8 @@ type Table = *Data
 type Handle = Table
 type Other *Data
 `
-  fset := token.NewFileSet()
-  file, err := parser.ParseFile(fset, "ast.go", upstream, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  pkg, err := (&types.Config{}).Check(internalPrefix+"ast", fset, []*ast.File{file}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
-  inner := map[string]*packages.Package{"ast": {Types: pkg}}
+  inner := upstreamPackages{}
+  inner.check(t, "ast", upstream)
   const bridge = `package ast
 import inner "github.com/microsoft/TypeScript/tsc/internal/ast"
 func Consume(*inner.Label, *inner.List, *inner.Hidden) {}
@@ -67,9 +55,11 @@ func Unrelated() *inner.Other { return nil }
   } {
     t.Run(test.name, func(t *testing.T) {
       surface := newProducerSurface()
-      if err := scanProducerFile([]byte(bridge+test.producers), "bridge.go", "ast", nil, inner, &surface); err != nil {
+      file, err := parser.ParseFile(token.NewFileSet(), "bridge.go", bridge+test.producers, 0)
+      if err != nil {
         t.Fatal(err)
       }
+      scanProducerFile(file, "ast", nil, inner, &surface)
       exposed := reachable{"ast": {"Root": true, "Node": test.exposeNode, "List": true}}
       addExposedMethodFlow(exposed, inner, &surface)
       gaps := evaluateProducerSurface(canonicalizeProducerSurface(surface, inner), nil).gaps

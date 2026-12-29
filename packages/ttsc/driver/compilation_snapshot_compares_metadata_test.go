@@ -7,6 +7,8 @@ import (
 
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 type listedDisk struct {
@@ -64,7 +66,7 @@ func TestCompilationSnapshotComparesMetadata(t *testing.T) {
   original := compilationSnapshotInfo{Filename: "a.ts", Length: 1, Bits: 0o644, Modified: time.Unix(100, 5).UTC()}
   disk.times[string(path)] = &original
   held.Stat(path)
-  inputs := newInputObservationFS(held)
+  inputs := inputledger.New(held)
   inputs.Stat(path)
   if !held.agrees(emptySnapshot(disk, "silent"), nil) {
     t.Error("unasked stat rejected")
@@ -74,7 +76,7 @@ func TestCompilationSnapshotComparesMetadata(t *testing.T) {
     disk.times[string(path)] = value
     next := emptySnapshot(disk, "stat")
     next.Stat(path)
-    if held.agrees(next, nil) != same || next.agrees(held, nil) != same || inputs.matchesSnapshot(next) != same {
+    if held.agrees(next, nil) != same || next.agrees(held, nil) != same || inputsMatchSnapshot(inputs, next) != same {
       t.Errorf("%s: stat agreement should be %v", label, same)
     }
   }
@@ -96,7 +98,7 @@ func TestCompilationSnapshotComparesMetadata(t *testing.T) {
   }
   disk.times[string(path)] = &original
   clear(held.data.Stats)
-  if inputs.matchesSnapshot(emptySnapshot(disk, "fresh")) || len(held.data.Stats) != 0 {
+  if inputsMatchSnapshot(inputs, emptySnapshot(disk, "fresh")) || len(held.data.Stats) != 0 {
     t.Error("a forgotten stat was reconstructed from the current disk")
   }
 }

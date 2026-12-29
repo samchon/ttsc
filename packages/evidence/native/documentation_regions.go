@@ -64,35 +64,28 @@ func documentationHeading(text string) (int, string) {
 }
 
 // documentationBlock returns the text of a documentation block and the offset it
-// begins at, or an empty text for a block outside the content.
+// begins at.
 //
 // The parser reports a block from the end of the previous token, so its range
 // also holds each comment above it. Those are not documentation.
-func documentationBlock(content string, block *shimast.Node) (string, int) {
-  if block == nil || block.Pos() < 0 || block.End() > len(content) {
-    return "", 0
-  }
+func documentationBlock(content string, block *shimast.Node) (text string, offset int) {
   end := block.End()
-  for at := block.Pos(); at < end; {
+  for at := block.Pos(); at < end && text == ""; {
     rest := content[at:end]
     switch {
     case strings.HasPrefix(rest, "//"), at == 0 && strings.HasPrefix(rest, "#!"):
-      line := strings.IndexAny(rest, "\n\r\u2028\u2029")
-      if line < 0 {
-        return "", 0
-      }
-      at += line + 1
+      at += max(strings.IndexAny(rest, "\n\r\u2028\u2029"), 0) + 1
     case strings.HasPrefix(rest, "/*"):
       closing := strings.Index(rest[2:], "*/")
       if closing < 0 || closing+4 == len(rest) {
-        return rest, at
+        text, offset = rest, at
       }
       at += closing + 4
     default:
       at++
     }
   }
-  return "", 0
+  return text, offset
 }
 
 // documentationCommentBody removes only a real native wrapper. Mapped Prisma
@@ -114,6 +107,18 @@ func documentationCommentBody(comment string) (string, int, bool) {
   body := strings.TrimPrefix(trimmed, prefix)
   body = strings.TrimSuffix(strings.TrimRightFunc(body, unicode.IsSpace), "*/")
   return body, leading, jsdoc
+}
+
+// documentationLines returns the lines of a block without its delimiters, the
+// star in front of each line and the blanks around it. A reader that needs the
+// columns of a line takes documentationRegions.
+func documentationLines(comment string) []string {
+  body, _, _ := documentationCommentBody(comment)
+  lines := strings.Split(body, "\n")
+  for index, line := range lines {
+    lines[index] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "*"))
+  }
+  return lines
 }
 
 // documentationRegions reads examples after removing comment decoration and
@@ -145,7 +150,7 @@ func documentationRegions(body string, slashDecoration bool) []documentationRegi
   mates := documentationCodeMates(content)
   result := make([]documentationRegionLine, len(lines))
   fence := commentFence{}
-  html := false
+  htmlEnd := 0
   codeEnd := 0
   tagEnd := 0
   offset := 0
@@ -156,7 +161,7 @@ func documentationRegions(body string, slashDecoration bool) []documentationRegi
     if relative >= 0 && relative <= 3 {
       delimiter = strings.Repeat(" ", relative) + line[cursor:]
     }
-    if !html && fence.consume(delimiter) {
+    if htmlEnd <= offset && fence.consume(delimiter) {
       result[index].fence = true
       codeEnd, tagEnd = 0, 0
       offset += len(line) + 1
@@ -164,12 +169,8 @@ func documentationRegions(body string, slashDecoration bool) []documentationRegi
     }
     masked := []byte(line)
     for at := 0; at < len(line); {
-      if html {
-        end := len(line)
-        if closing := strings.Index(line[at:], "-->"); closing >= 0 {
-          end = at + closing + 3
-          html = false
-        }
+      if htmlEnd > offset+at {
+        end := min(len(line), htmlEnd-offset)
         for position := at; position < end; position++ {
           masked[position] = ' '
         }
@@ -191,21 +192,7 @@ func documentationRegions(body string, slashDecoration bool) []documentationRegi
           continue
         }
         if strings.HasPrefix(line[at:], "<!--") {
-          html = true
-          // Empty HTML comments may close with an overlapping final dash.
-          if strings.HasPrefix(line[at:], "<!-->") {
-            for position := at; position < at+5; position++ {
-              masked[position] = ' '
-            }
-            at += 5
-            html = false
-          } else if strings.HasPrefix(line[at:], "<!--->") {
-            for position := at; position < at+6; position++ {
-              masked[position] = ' '
-            }
-            at += 6
-            html = false
-          }
+          htmlEnd, _ = markdownCommentEnd(content, offset+at)
           continue
         }
         if line[at] == '<' {
@@ -257,6 +244,7 @@ func documentationCodeMates(content string) map[int]int {
 
 // documentationTagEnd keeps quoted attribute delimiters literal without adding
 // an element-specific policy such as treating every pre element as an example.
+// It returns start for text that closes no tag before another one opens.
 func documentationTagEnd(line string, start int) int {
   cursor := start + 1
   if cursor < len(line) && line[cursor] == '/' {
@@ -265,20 +253,10 @@ func documentationTagEnd(line string, start int) int {
   if cursor >= len(line) || !((line[cursor] >= 'a' && line[cursor] <= 'z') || (line[cursor] >= 'A' && line[cursor] <= 'Z')) {
     return start
   }
-  quote := byte(0)
-  for cursor++; cursor < len(line); cursor++ {
-    char := line[cursor]
-    if quote != 0 {
-      if char == quote {
-        quote = 0
-      }
-    } else if char == '\'' || char == '"' {
-      quote = char
-    } else if char == '>' {
-      return cursor + 1
-    }
+  if end, closed := markdownTagEnd(line, cursor+1); closed {
+    return end
   }
-  return len(line)
+  return start
 }
 
 // documentationColumns measures four-column tab stops while retaining the byte

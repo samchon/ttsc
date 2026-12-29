@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { spawnSyncResilient } from "../../../../../packages/ttsc/src/internal/spawnSyncResilient";
+import { runSynchronously } from "../../../../../packages/ttsc/src/system/process/runSynchronously";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";
@@ -78,8 +78,8 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
   };
   const launch = (
     answer: (command: answerCommands.ICommand) => answerCommands.IReply,
-    options: Parameters<typeof spawnSyncResilient>[2] = {},
-    output: Parameters<typeof spawnSyncResilient>[3] = { stderr, stdout },
+    options: Partial<runSynchronously.Options> = {},
+    output = { stderr, stdout },
     platform: NodeJS.Platform = "darwin",
     first: Error = exhausted,
   ) => {
@@ -88,12 +88,24 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
     const result = answerCommands(
       () => (++attempts, { error: first }),
       () =>
-        spawnSyncResilient(
+        runSynchronously(
           "/tool",
           ["build", literal],
-          { cwd: root, env: { TTSC_UNIT_VALUE: "kept" }, ...options },
-          output,
-          platform,
+          {
+            cwd: root,
+            deadlineMs: "none",
+            env: { TTSC_UNIT_VALUE: "kept" },
+            origin: "unit",
+            // The refused start writes nothing, and the broker opens the paths.
+            output: {
+              stderrFd: -1,
+              stderrPath: output.stderr,
+              stdoutFd: -1,
+              stdoutPath: output.stdout,
+            },
+            ...options,
+          },
+          { platform },
         ),
       (command) => {
         brokers.push(command);
@@ -119,8 +131,7 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
   // 1. The request, and what reaches the target.
   const first = launch(through(succeeded), {
     argv0: "go",
-    killSignal: "SIGKILL",
-    timeout: 1_000,
+    deadlineMs: 1_000,
   });
   const [request] = first.brokers as [answerCommands.ICommand];
   assert.equal(request.binary, process.execPath);

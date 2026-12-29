@@ -6,8 +6,9 @@
 //   - Bare specifier `typia/lib/X`:
 //       honor the package's `exports` boundary when declared; otherwise try
 //       `typia/lib/X.js`, then `typia/lib/X/index.js`.
-//   - Relative `./Y` / `../Y` (encountered when one pack module requires a
-//       sibling): resolved against the caller's pack key.
+//   - Relative `./Y` / `../Y` / `.` / `..` (encountered when one pack module
+//       requires a sibling): resolved against the caller's pack key.
+//   - A request that ends in `/`, `.` or `..` names a directory, never a file.
 //   - Bare `name` (no subpath): honors package `exports`, then (only when
 //       exports is absent) `main`, falling back to `name/index.js`.
 //
@@ -47,8 +48,9 @@ class InvalidPackageConfigError extends Error {}
 
 /**
  * Build a CommonJS resolver and evaluator over a caller-owned runtime pack.
- * Missing modules throw; package exports use require/default conditions and
- * legacy packages retain file-and-directory resolution.
+ * Missing modules throw with the code MODULE_NOT_FOUND, as Node.js does;
+ * package exports use require/default conditions and legacy packages retain
+ * file-and-directory resolution.
  *
  * The pack must remain unchanged while this resolver is used. Evaluation uses
  * new Function in the current realm; this is not a security isolation
@@ -65,7 +67,8 @@ export function createSandboxRequire(
 ): (specifier: string) => unknown {
   type ModuleObj = { exports: unknown };
   const cache = new Map<string, ModuleObj>();
-  const manifests = new Map<string, IPackJson>();
+  const manifests = new Map<string, IPackJson | null>();
+  const resolvedSpecifiers = new Map<string, string | null>();
 
   const has = (key: string): boolean =>
     Object.prototype.hasOwnProperty.call(pack, key);
@@ -78,7 +81,10 @@ export function createSandboxRequire(
   const readPackageJson = (mount: string): IPackJson | null => {
     if (manifests.has(mount)) return manifests.get(mount)!;
     const key = `${mount}/package.json`;
-    if (!has(key)) return null;
+    if (!has(key)) {
+      manifests.set(mount, null);
+      return null;
+    }
     try {
       const parsed = parseNodeJson(pack[key]!);
       if (
@@ -97,31 +103,29 @@ export function createSandboxRequire(
     }
   };
 
-  const packageDeclaresExports = (mount: string): boolean => {
-    const manifest = readPackageJson(mount);
-    return manifest?.exports !== null && manifest?.exports !== undefined;
-  };
-
   const resolveLegacyFile = (candidate: string): string | null =>
     tryPaths(
       candidate,
       `${candidate}.js`,
+      `${candidate}.json`,
       `${candidate}.cjs`,
       `${candidate}.mjs`,
-      `${candidate}.json`,
     );
 
   const resolveLegacyIndex = (candidate: string): string | null =>
     tryPaths(
       `${candidate}/index.js`,
-      `${candidate}/index.cjs`,
       `${candidate}/index.json`,
+      `${candidate}/index.cjs`,
     );
 
-  /** Resolve one legacy CommonJS file-or-directory candidate. */
-  const resolveLegacyPath = (candidate: string): string | null => {
-    const file = resolveLegacyFile(candidate);
-    if (file !== null) return file;
+  /** Resolve one legacy CommonJS file-or-directory request below `base`. */
+  const resolveLegacyPath = (base: string, request: string): string | null => {
+    const candidate = posixJoin(base, request);
+    if (!/(?:^|\/)\.{0,2}$/.test(request)) {
+      const file = resolveLegacyFile(candidate);
+      if (file !== null) return file;
+    }
 
     const manifest = readPackageJson(candidate);
     if (typeof manifest?.main === "string" && manifest.main.length !== 0) {
@@ -148,10 +152,9 @@ export function createSandboxRequire(
       const resolution = resolvePackageExports(mount, pj.exports, subpath);
       return resolution.type === "resolved" ? resolution.key : null;
     }
-    if (subpath === null) {
-      return resolveLegacyPath(mount);
-    }
-    return null;
+    return subpath === null
+      ? resolveLegacyPath("", mount)
+      : resolveLegacyPath(mount, subpath);
   };
 
   /**
@@ -180,34 +183,37 @@ export function createSandboxRequire(
   };
 
   // Resolve a specifier (with optional `fromKey` for relative imports) to a
-  // pack key, or null if unknown.
+  // pack key, or null if unknown. Because `pack` is immutable for the
+  // resolver's lifetime, results are cached per `(scope, specifier)` so
+  // repeated requires do not re-scan exports maps or construct URLs.
   const resolveSpecifier = (
     specifier: string,
     fromKey: string | null,
   ): string | null => {
-    if (specifier.startsWith("./") || specifier.startsWith("../")) {
-      if (!fromKey) return null;
-      const baseDir = dirname(fromKey);
-      const joined = posixJoin(baseDir, specifier);
-      return resolveLegacyPath(joined);
+    const scope = fromKey === null ? "\0root" : dirname(fromKey);
+    const cacheKey = `${scope}\0${specifier}`;
+    if (resolvedSpecifiers.has(cacheKey)) {
+      return resolvedSpecifiers.get(cacheKey)!;
     }
-    // Bare specifier. Split into package name + subpath.
-    const { pkg, subpath } = splitBareSpecifier(specifier);
-    const selfMount = selfReferenceMount(fromKey, pkg);
-    if (selfMount !== null) {
-      return resolvePackageEntry(selfMount, subpath);
+    let resolved: string | null;
+    if (/^\.\.?(?:\/|$)/.test(specifier)) {
+      resolved =
+        fromKey === null
+          ? null
+          : resolveLegacyPath(dirname(fromKey), specifier);
+    } else {
+      // Bare specifier. Split into package name + subpath.
+      const { pkg, subpath } = splitBareSpecifier(specifier);
+      const selfMount = selfReferenceMount(fromKey, pkg);
+      resolved =
+        selfMount !== null
+          ? resolvePackageEntry(selfMount, subpath)
+          : // A declared exports map is the public boundary. Only packages without
+            // one retain the historical packed-file fallback.
+            resolvePackageEntry(pkg, subpath);
     }
-    if (subpath === null) {
-      return resolvePackageEntry(pkg, null);
-    }
-    // A declared exports map is the public boundary. Only packages without one
-    // retain the historical packed-file fallback.
-    if (packageDeclaresExports(pkg)) return resolvePackageEntry(pkg, subpath);
-    // First try direct paths (covers packages that do not declare exports).
-    const direct = resolveLegacyPath(`${pkg}/${subpath}`);
-    if (direct) return direct;
-    // Fall back to package.json exports map.
-    return resolvePackageEntry(pkg, subpath);
+    resolvedSpecifiers.set(cacheKey, resolved);
+    return resolved;
   };
 
   const evaluate = (key: string): ModuleObj => {
@@ -225,9 +231,7 @@ export function createSandboxRequire(
       const localRequire = (specifier: string): unknown => {
         const resolved = resolveSpecifier(specifier, key);
         if (!resolved || !has(resolved)) {
-          throw new Error(
-            `require("${specifier}") is not available in the playground sandbox (from ${key})`,
-          );
+          throw moduleNotFound(specifier, ` (from ${key})`);
         }
         return evaluate(resolved).exports;
       };
@@ -249,7 +253,9 @@ export function createSandboxRequire(
         f: string,
         c: unknown,
       ) => void;
-      factory(
+      // The top-level `this` of a CommonJS module is its exports object.
+      factory.call(
+        mod.exports,
         localRequire,
         mod,
         mod.exports as Record<string, unknown>,
@@ -267,19 +273,32 @@ export function createSandboxRequire(
       // Surface eval-time errors with context so debugging the sandbox is
       // easier when typia ships a module that depends on something missing.
       const message = err instanceof Error ? err.message : String(err);
-      throw new Error(`evaluating ${key}: ${message}`);
+      const wrapped = new Error(`evaluating ${key}: ${message}`, {
+        cause: err,
+      });
+      // A package tells an absent optional dependency by the code.
+      throw err instanceof Error && "code" in err
+        ? Object.assign(wrapped, { code: err.code })
+        : wrapped;
     }
   };
 
   return (specifier: string): unknown => {
     const resolved = resolveSpecifier(specifier, null);
     if (!resolved || !has(resolved)) {
-      throw new Error(
-        `require("${specifier}") is not available in the playground sandbox`,
-      );
+      throw moduleNotFound(specifier, "");
     }
     return evaluate(resolved).exports;
   };
+}
+
+function moduleNotFound(specifier: string, origin: string): Error {
+  return Object.assign(
+    new Error(
+      `require("${specifier}") is not available in the playground sandbox${origin}`,
+    ),
+    { code: "MODULE_NOT_FOUND" },
+  );
 }
 
 /** Capture the middle of one valid single-star exports key. */
@@ -390,14 +409,7 @@ function classifyExportsObject(
       `invalid package configuration for ${mount}: exports cannot mix subpath and condition keys`,
     );
   }
-  if (subpathKeys.length !== 0) {
-    if (subpathKeys.some((key) => key !== "." && !key.startsWith("./"))) {
-      throw new InvalidPackageConfigError(
-        `invalid package configuration for ${mount}: invalid exports subpath key`,
-      );
-    }
-    return "subpaths";
-  }
+  if (subpathKeys.length !== 0) return "subpaths";
   validateConditionKeys(mount, keys);
   return "conditions";
 }

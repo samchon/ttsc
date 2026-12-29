@@ -87,8 +87,7 @@ model Second {
       document, _ := scanProjectMarkdown("docs/spec.md", scenario.document)
       loader := newTypeScriptLoader("", map[string]*artifactInventory{})
       states, problems := materializeClaimStates(anchoredGraph("", config),
-        map[string]*artifactInventory{"docs/spec.md": document}, inventories,
-        map[string]*artifactInventory{}, map[string]*artifactInventory{}, loader)
+        graphInventories{Markdown: map[string]*artifactInventory{"docs/spec.md": document}, Prisma: inventories}, loader)
       messages := append(problems, evaluateEvidenceGraph(states, loader)...)
       switch scenario.name {
       case "silent-and-positive":

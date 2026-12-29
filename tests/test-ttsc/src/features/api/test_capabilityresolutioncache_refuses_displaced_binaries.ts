@@ -6,8 +6,10 @@ import path from "node:path";
 import { CapabilityResolutionFormat } from "../../../../../packages/ttsc/src/plugin/internal/CapabilityResolutionFormat";
 import { readCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/readCapabilityResolution";
 import { PluginBinaryUse } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBinaryUse";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a capability answer cannot reserve another request's binary when the
@@ -17,10 +19,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Exchange the complete records and request reservations for both.
  * 3. Repair one selection and check only its binary is reserved.
  * 4. Change one capability flag without changing the request.
+ * 5. Reserve a binary whose key is locked, one outside every key, and one below a
+ *    linked cache.
  *
  * @evidence contracts/testing.md#behavioral-verification The production writer and reader use real cache keys and binaries. The reservation owner reports which binaries are held.
  * @evidence contracts/testing.md#independent-expectations Each environment selects its own authored binary and the input digest comes from the literal config.
- * @evidence contracts/testing.md#distinguishing-cases Intact but displaced records, a repaired request, and same-key damage have different expected hits.
+ * @evidence contracts/testing.md#distinguishing-cases Intact but displaced records, a repaired request, and same-key damage have different expected hits. A held lock, a foreign name and a linked cache refuse a reservation, while the same record answers a reader that reserves nothing.
  * @evidence contracts/testing.md#execution-ownership One private project supplies both binaries and a runtime file. Nothing is launched.
  */
 export function test_capabilityresolutioncache_refuses_displaced_binaries(): void {
@@ -89,4 +93,26 @@ export function test_capabilityresolutioncache_refuses_displaced_binaries(): voi
   damaged.plugins[0].capabilities.graphNodes = false;
   fs.writeFileSync(a.file, JSON.stringify(damaged));
   assert.equal(a.read(true), null, "changed capability flag");
+
+  assert.ok(b.write());
+  const lock = pluginBuildLock(b.directory);
+  const lease = AuthoredLock.acquire(lock);
+  assert.equal(b.read(true), null, "a locked key");
+  assert.equal(lock.release(lease), true);
+  const unkeyed = request("z");
+  assert.equal(unkeyed.read(true), null, "a name that is no key");
+  const plugins = path.join(cache, "plugins");
+  const moved = path.join(cache, "moved");
+  fs.renameSync(plugins, moved);
+  fs.symlinkSync(
+    moved,
+    plugins,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  assert.equal(b.read(true), null, "a linked cache");
+  assert.equal(b.read(false)?.plugins[0]?.binary, b.binary);
+  assert.deepEqual(
+    [b, unkeyed].map(({ directory }) => PluginBinaryUse.holds(directory)),
+    [false, false],
+  );
 }

@@ -16,10 +16,10 @@ import (
  *
  *  1. Put the documents behind a link and root a reference at the link.
  *  2. Cite one of its sections.
- *  3. Assert the graph closes.
+ *  3. Assert the graph closes, and owes the section without the citation.
  *
- * @evidence contracts/testing.md#behavioral-verification runRootedGraphIn accepts the authored ISale citation to a heading behind a linked Markdown root.
- * @evidence contracts/testing.md#independent-expectations No diagnostics is the authored valid citation outcome; this case alone does not count materialized targets.
+ * @evidence contracts/testing.md#behavioral-verification runRootedGraphIn accepts the authored ISale citation to a heading behind a linked Markdown root, and reports that heading as owed once the citation is taken away.
+ * @evidence contracts/testing.md#independent-expectations The document holds one H2, so one unit is owed without a citation and none with it. A walk that descended into nothing would be silent in both runs.
  * @evidence contracts/testing.md#distinguishing-cases A linked declared root differs from an internal link the walker must not descend, owned by TestALinkInsideThePopulationIsNotFollowed.
  * @evidence contracts/testing.md#execution-ownership This named Go unit calls authored rule/resolver operations in one Go test process with native filesystem fixtures, without installing a consumer, compiling a native artifact or launching a product host. Symbolic-link creation uses os.Symlink; unsupported local privileges fail instead of skipping.
  */
@@ -28,7 +28,11 @@ func TestALinkedMarkdownRootMaterializesItsDocuments(t *testing.T) {
   writeLinkedDocuments(t, workspace, map[string]string{
     "requirements/pricing.md": "## Discounts {#discounts}\n",
   })
-  messages := runRootedGraphIn(t, workspace, map[string]string{
+  linked := func(t *testing.T, files map[string]string, config string) []string {
+    t.Helper()
+    return runRootedGraphIn(t, workspace, files, config)
+  }
+  assertSatisfied(t, linked, map[string]string{
     "project/src/sale.ts": "/** @evidence requirements/pricing.md#discounts Discount rules follow this section. */\n" +
       "export interface ISale {}\n",
   }, `{"claims":[{
@@ -41,6 +45,5 @@ func TestALinkedMarkdownRootMaterializesItsDocuments(t *testing.T) {
       "files":["requirements/**/*.md"],
       "symbol":"h2"
     }
-  }]}`)
-  assertNoProblems(t, messages)
+  }]}`, owedUnit{"Markdown H2", "requirements/pricing.md#discounts"})
 }

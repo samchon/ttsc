@@ -157,9 +157,24 @@ export namespace RuntimeModuleFormat {
     declaredType: "module" | "commonjs" | null;
   }
 
+  const MAX_PACKAGE_TYPE_CACHE = 256;
   const packageTypeCache = new Map<string, PackageScope>();
 
-  function nearestPackageType(filename: string): "module" | "commonjs" {
+  /**
+   * Nearest `package.json` `"type"` at or above `filename`, mirroring Node's
+   * package-scope lookup: stops at the first regular manifest and defaults to
+   * `"commonjs"` when absent, omitted, or malformed.
+   *
+   * @evidence contracts/common.md#principled-implementation Walks upward to the first regular `package.json`, defaulting missing/invalid `"type"` to `"commonjs"` as Node does.
+   * @evidence contracts/common.md#clear-and-simple-design Shares `packageScope` with runtime format classification so `ttsc` and `@ttsc/lint` agree on one rule.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Never skips past a malformed manifest to a farther ancestor.
+   * @evidence contracts/common.md#meaningful-documentation States stopping rule and CommonJS default.
+   * @evidence contracts/portability.md#os-neutral-implementation Uses `path.dirname`, `path.join` and `RuntimeFilesystem.isFile` across platforms.
+   * @evidence contracts/performance.md#efficient-algorithms Memoizes visited directories in a bounded cache so repeated files in the same package tree avoid redundant upward stats.
+   * @evidence contracts/performance.md#reuse-equivalent-work Shares package-scope lookup across files in the same directory chain.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Evicts oldest entries past 256 directories so long-lived hosts never grow unbounded.
+   */
+  export function nearestPackageType(filename: string): "module" | "commonjs" {
     return packageScope(filename).nodeType;
   }
 
@@ -192,7 +207,11 @@ export namespace RuntimeModuleFormat {
     scope: PackageScope,
   ): PackageScope {
     for (const directory of directories) {
+      packageTypeCache.delete(directory);
       packageTypeCache.set(directory, scope);
+      if (packageTypeCache.size > MAX_PACKAGE_TYPE_CACHE) {
+        packageTypeCache.delete(packageTypeCache.keys().next().value!);
+      }
     }
     return scope;
   }

@@ -4,6 +4,8 @@ import (
   "fmt"
   "io"
   "maps"
+  "os"
+  "path/filepath"
   "slices"
   "strings"
   "sync/atomic"
@@ -30,6 +32,8 @@ type formatOutcome struct {
   corrupted []corruptedFormat
   // failures holds the reports of the format rules that panicked.
   failures []*Finding
+  // unreadable lists the selected files that exist and gave no text, by path.
+  unreadable []error
   // failed is the write that ended the command, whose other counts are partial.
   failed error
 }
@@ -92,6 +96,10 @@ func (o formatOutcome) report(opts *subcommandOpts, stdout, stderr io.Writer) in
     code = 2
     fmt.Fprint(stderr, ruleFailureReport(o.failures))
   }
+  for _, err := range o.unreadable {
+    code = 2
+    fmt.Fprintln(stderr, err)
+  }
   if len(o.unparsed) > 0 {
     code = 2
     shimdw.FormatASTDiagnosticsWithColorAndContext(stderr, o.unparsed, opts.cwd)
@@ -118,9 +126,14 @@ func formatRuleFailures(findings []*Finding) []*Finding {
 func ruleFailureReport(failures []*Finding) string {
   var report strings.Builder
   for _, failure := range failures {
-    fmt.Fprintf(&report, "@ttsc/lint: %s: %s\n", failure.File.FileName(), failure.Message)
+    report.WriteString(ruleFailureLine(string(failure.File.FileName()), failure))
   }
   return report.String()
+}
+
+// ruleFailureLine says that a rule failed on the file that the user calls name.
+func ruleFailureLine(name string, failure *Finding) string {
+  return fmt.Sprintf("@ttsc/lint: %s: %s\n", name, failure.Message)
 }
 
 // formatsAlone reports whether every rule of a format engine decides a file
@@ -179,22 +192,46 @@ func formatProject(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
   }
   formatter := fileFormatter{engine: engine, currentDirectory: project.cwd, cycle: &cycleMemo{}, settled: opts.settledFormats}
   results := make([]formattedSource, len(names))
+  unreadable := make([]error, len(names))
   var loaded atomic.Int32
   runWorkers(workers, len(names), func(i int) {
-    // The compiler passes over a listed file that does not exist, too.
-    if text, ok := osvfs.FS().ReadFile(names[i]); ok {
-      results[i] = formatter.formatText(names[i], text)
-      if !results[i].known {
-        loaded.Add(1)
-      }
+    text, ok, err := readSelectedSource(names[i])
+    if !ok {
+      unreadable[i] = err
+      return
+    }
+    results[i] = formatter.formatText(names[i], text)
+    if !results[i].known {
+      loaded.Add(1)
     }
   })
 
   outcome, work := formatter.publish(diskSources, results)
+  outcome.unreadable = slices.DeleteFunc(unreadable, func(err error) bool { return err == nil })
   formatter.settled.save(time.Now())
   work.Loaded, work.Program = int(loaded.Load()), project.tsProgram != nil
   opts.process.reportFormat(work)
   return outcome, 0
+}
+
+// readSelectedSource reads a selected file as the compiler does. It reports
+// false for a file without a text, with an error unless the file does not
+// exist: the compiler passes over such a name, too.
+func readSelectedSource(name shimtspath.RootedFilePath) (string, bool, error) {
+  if text, ok := osvfs.FS().ReadFile(name); ok {
+    return text, true, nil
+  }
+  // The compiler's file system does not say why.
+  path := filepath.FromSlash(string(name))
+  _, err := os.ReadFile(path)
+  switch {
+  case err == nil:
+    return "", false, fmt.Errorf("@ttsc/lint: cannot read %s", path)
+  case absentInput(err):
+    return "", false, nil
+  default:
+    return "", false, fmt.Errorf("@ttsc/lint: read %s: %w", path, err)
+  }
 }
 
 // formattableFileNames returns the selected files a format command may edit,

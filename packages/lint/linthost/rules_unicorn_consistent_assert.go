@@ -1,18 +1,21 @@
-// unicorn/consistent-assert: `assert.equal` and `assert.notEqual` perform
-// loose equality (`==` / `!=`) at the runtime layer. The Node `assert`
-// module ships strict counterparts — `assert.strictEqual` and
-// `assert.notStrictEqual` — that read identically at the call site but
-// hold the stronger invariant. The rule pins the strict variants so
-// equality assertions don't silently accept type coercions.
+// unicorn/consistent-assert: the function that `node:assert` exports checks a
+// value for truth, and so does its member `ok`. Beside `assert.strictEqual` and
+// the other named checks, `assert.ok(value)` says what the bare `assert(value)`
+// leaves to the reader, so the rule asks for the named form.
 //
-// Visit each `CallExpression` and match a callee whose object is the module
-// `node:assert` and whose method is one of the loose-equality pair. The
-// `equal` of its `strict` export, and of an `assert` from another library, is
-// left alone. The diagnostic anchors on the call.
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/consistent-assert.md
+// Each call whose callee is an import of that function is reported on the name.
+// The function is the default export of `node:assert` and `node:assert/strict`,
+// and the `strict` export of the former. A namespace import and a type-only
+// import are not the function, and the string name in
+// `import { "strict" as a }` is left out as upstream does.
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/consistent-assert.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornConsistentAssert struct{}
 
@@ -21,21 +24,35 @@ func (unicornConsistentAssert) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornConsistentAssert) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil ||
-    call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  callee := stripParens(node.AsCallExpression().Expression)
+  if callee.Kind != shimast.KindIdentifier || !isAssertFunctionImport(lexicalScopesOf(ctx, callee).bindingOf(callee)) {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || access.Expression == nil {
-    return
+  name := identifierText(callee)
+  ctx.Report(callee, "Prefer `"+name+".ok(…)` over `"+name+"(…)`.")
+}
+
+// isAssertFunctionImport reports whether binding is an import of the function
+// that `node:assert` exports.
+func isAssertFunctionImport(binding *lexicalBinding) bool {
+  if binding == nil {
+    return false
   }
-  switch identifierText(access.Name()) {
-  case "equal", "notEqual":
-    if readsNodeGlobal(ctx, access.Expression, "assert", "assert") {
-      ctx.Report(node, "Use the strict variant — `assert.strictEqual` / `assert.notStrictEqual`.")
-    }
+  exported := "default"
+  switch binding.declaration.Kind {
+  case shimast.KindImportClause:
+  case shimast.KindImportSpecifier:
+    exported = unquotedTakenName(binding.declaration)
+  default:
+    return false
   }
+  switch strings.TrimPrefix(importedModulePath(binding.declaration).module, "node:") {
+  case "assert":
+    return exported == "default" || exported == "strict"
+  case "assert/strict":
+    return exported == "default"
+  }
+  return false
 }
 
 func init() {

@@ -74,14 +74,14 @@ func TestGraphNodesOmitAWithdrawnUnit(t *testing.T) {
     Identity: project.identity(),
     State: &graphCycleState{Corpus: graphCorpus{
       Config: config,
-      Prisma: map[string]*artifactInventory{
+      graphInventories: graphInventories{Prisma: map[string]*artifactInventory{
         "prisma/schema.prisma": {
           Address: "prisma/schema.prisma",
           Path:    "prisma/schema.prisma",
           Type:    artifactPrisma,
           Units:   append(append([]*evidenceUnit{}, withdrawn...), surviving...),
         },
-      },
+      }},
     }},
     Severity: rule.SeverityError,
   })
@@ -93,24 +93,16 @@ func TestGraphNodesOmitAWithdrawnUnit(t *testing.T) {
 
   for _, target := range []string{"prisma:Sale", "prisma:Sale.price"} {
     if !published[target] {
-      t.Fatalf(
+      t.Errorf(
         "the surviving unit %s was not published; got %v",
         target,
         sortedAddresses(nodes),
       )
     }
   }
-  for _, unit := range withdrawn {
-    if published[unit.Target] {
-      t.Fatalf(
-        "the withdrawn unit %s was published; the rule says it is not part of the surface",
-        unit.Target,
-      )
-    }
-  }
   for _, target := range []string{"prisma:Ledger", "prisma:Ledger.amount", "prisma:Ledger.sale"} {
     if published[target] {
-      t.Fatalf("the literal withdrawn address %s was published", target)
+      t.Errorf("the literal withdrawn address %s was published", target)
     }
   }
 }

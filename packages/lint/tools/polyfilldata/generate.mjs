@@ -36,7 +36,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import zlib from "node:zlib";
 
 const PINNED_VERSIONS = {
@@ -58,9 +58,7 @@ const PINNED_VERSIONS = {
 // tests evaluate the same instant.
 const FROZEN_NOW_MS = Date.UTC(2026, 0, 7);
 
-const scriptDir = path.dirname(
-  new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
-);
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const lintRoot = path.resolve(scriptDir, "..", "..");
 const artifactPath = path.join(lintRoot, "linthost", "polyfill_data_gen.json");
 const fixtureDir = path.join(lintRoot, "test", "testdata", "polyfills");

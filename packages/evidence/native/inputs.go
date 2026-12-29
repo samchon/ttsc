@@ -20,15 +20,12 @@ import (
 // configured topology rather than the files a successful load happened to
 // reach. Only a local Swagger document is read, because it names the files that
 // hold its path items and no option does.
-func (graphRule) ProjectInputs(ctx *rule.ProjectInputContext) []rule.ProjectInput {
-  if ctx == nil {
-    return nil
-  }
+func (graph graphRule) ProjectInputs(ctx *rule.ProjectInputContext) []rule.ProjectInput {
   // Configuration problems belong to Check, which has a reporter and a source
   // position to name. Declaring the inputs of whichever claims did decode is
   // strictly better than declaring none: a graph the author is midway through
   // repairing is exactly when the editor must keep watching the sources.
-  config, _ := decodeGraphConfig(ctx.Options)
+  config, _ := graph.memory.configs.decode(ctx.Options)
   return append(
     graphProjectInputs(config),
     referredSwaggerInputs(evidenceProjectRoot(ctx.Identity), config)...,

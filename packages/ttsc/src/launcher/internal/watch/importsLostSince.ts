@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import { isNetworkFolder } from "../../../internal/pathIdentity/keepDrive";
+import { LocalEntryTimes } from "./LocalEntryTimes";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { WatchPaths } from "./WatchPaths";
 import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
@@ -20,6 +22,10 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @param lines The English `--traceResolution` output, trimmed.
  * @param report What the build could not resolve (`unresolvedImportsOf`).
  * @param startedAt When that build began.
+ * @param times Gives the time of a directory by the clock of this computer. The
+ *   default asks no server for its clock. It takes a directory of a network
+ *   drive that changed within a day for changed, which costs at most the one
+ *   question more.
  * @returns The missing files and directories, in the compiler's order. A
  *   missing `node_modules` is none, since the compiler looks for one
  *   everywhere.
@@ -36,6 +42,7 @@ export function importsLostSince(
   lines: readonly string[],
   report: string,
   startedAt: number,
+  times: LocalEntryTimes = new LocalEntryTimes(isNetworkFolder),
 ): string[] {
   const reported = new Map<string, string[]>();
   for (const [, file, message] of report.matchAll(/^(.*)\0\d+\0(.*)$/gm)) {
@@ -99,7 +106,10 @@ export function importsLostSince(
       changed.set(
         directory,
         (answer = !changedBeforeRead(
-          WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(directory)),
+          times.changedAt(
+            directory,
+            WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(directory)),
+          ),
           startedAt,
         )),
       );

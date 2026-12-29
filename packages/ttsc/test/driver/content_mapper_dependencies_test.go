@@ -24,9 +24,9 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real LoadProgram and NewTransformGraph expose manifest/schema inputs for both the source and mapped member; fresh loads read changed or absent schema and invalid declarations produce errors. Every acquired Program is closed through cleanup and explicit closure.
 // @evidence contracts/testing.md#independent-expectations Literal upstream manifest and schema paths are the expected dependency set; authored string/number text and TS2322 diagnostics distinguish mapper answers independently of reported hashes.
 // @evidence contracts/testing.md#distinguishing-cases Configured dynamic versus existing static and permission-disabled fixtures, changed versus absent schema, per-file completeness and malformed relative watched paths cover declaration and failure boundaries.
-// @evidence contracts/testing.md#execution-ownership The Go driver runner discovers this 7.1-only entry, which loads the native compiler in-process and answers the mapper protocol in the same process over a temporary project; the end-to-end suite owns a mapper's real process.
+// @evidence contracts/testing.md#execution-ownership This Go driver unit loads the native compiler in-process and answers the mapper protocol in the same process over a temporary project; the end-to-end suite owns a mapper's real process.
 func TestContentMapperDependenciesFollowTheUpstreamProject(t *testing.T) {
-  root := writeContentMapperProject(t)
+  root := contentmapper.WriteProject(t)
   schema := filepath.Join(root, "node_modules", "sql-mapper", "schema.txt")
   writeProjectFile(t, root, "node_modules/sql-mapper/schema.txt", "string")
   writeProjectFile(t, root, "node_modules/sql-mapper/package.json", `{"name":"sql-mapper","version":"1.0.0","typescript":{"contentMapper":{"exec":["mapper"],"dynamicConfig":true}}}`)

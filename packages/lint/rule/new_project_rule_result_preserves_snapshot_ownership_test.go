@@ -37,7 +37,7 @@ func TestNewProjectRuleResultPreservesSnapshotOwnership(t *testing.T) {
   input[0] = rule.ProjectFinding{Message: "input mutation", Severity: rule.SeverityOff}
   input[1].Message = "other input mutation"
   if first.Status != rule.ProjectRuleFailed || second.Status != rule.ProjectRulePassed || first.State != state || second.State != state {
-    t.Fatalf("snapshot changed supplied status or state identity: first=%#v second=%#v", first, second)
+    t.Errorf("snapshot changed supplied status or state identity: first=%#v second=%#v", first, second)
   }
   if !reflect.DeepEqual(first.Findings, want) || !reflect.DeepEqual(second.Findings, want) {
     t.Fatalf("input mutation overwrote copied findings: first=%#v second=%#v", first.Findings, second.Findings)
@@ -45,19 +45,19 @@ func TestNewProjectRuleResultPreservesSnapshotOwnership(t *testing.T) {
   first.Findings[0].Message = "first snapshot mutation"
   first.Findings[1].Severity = rule.SeverityOff
   if !reflect.DeepEqual(second.Findings, want) {
-    t.Fatalf("snapshots share mutable finding records: %#v", second.Findings)
+    t.Errorf("snapshots share mutable finding records: %#v", second.Findings)
   }
   if input[0].Message != "input mutation" || input[1].Message != "other input mutation" || input[1].Severity != rule.SeverityWarn {
-    t.Fatalf("snapshot mutation overwrote input storage: %#v", input)
+    t.Errorf("snapshot mutation overwrote input storage: %#v", input)
   }
   state.value = 9
   if first.State != state || second.State != state || first.State.(*struct{ value int }).value != 9 || second.State.(*struct{ value int }).value != 9 {
-    t.Fatalf("snapshot deep-copied contributor-owned state: first=%#v second=%#v", first.State, second.State)
+    t.Errorf("snapshot deep-copied contributor-owned state: first=%#v second=%#v", first.State, second.State)
   }
   for _, absent := range [][]rule.ProjectFinding{nil, {}} {
     result := rule.NewProjectRuleResult(rule.ProjectRuleNotEvaluated, nil, absent, nil)
     if result.Status != rule.ProjectRuleNotEvaluated || result.State != nil || len(result.Findings) != 0 {
-      t.Fatalf("empty snapshot fabricated state or findings: %#v", result)
+      t.Errorf("empty snapshot fabricated state or findings: %#v", result)
     }
   }
 }

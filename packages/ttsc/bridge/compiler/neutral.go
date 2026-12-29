@@ -25,20 +25,18 @@ import (
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
 )
 
-// Version-neutral compiler operations.
+// Compiler operations for plugins.
 //
-// The TypeScript 7.0 and 7.1 compilers construct hosts, update Programs and
-// report path identity through different signatures. Code that must compile on
-// both compiler targets calls these functions, which the 7.0 shim declares
-// with identical signatures. Here each makes the 7.1 call.
+// Compiler lines construct hosts, update Programs and report path identity
+// through different signatures. Plugin code that calls these functions compiles
+// across such a change. Each makes the call of the pinned compiler.
 
 // NewHost returns a compiler host over fs that finds the bundled library files
-// at defaultLibraryPath. TypeScript 7.0 hosts carry currentDirectory as the
-// Program's working directory; TypeScript 7.1 takes it from the parsed config,
-// so here it is unused.
+// at defaultLibraryPath. A Program takes its working directory from the parsed
+// config, so currentDirectory is unused.
 //
 // @evidence contracts/common.md#principled-implementation Calls NewCompilerHost with the filesystem and library path and no config cache, trace or content-mapper project; 7.1 hosts carry no working directory.
-// @evidence contracts/common.md#clear-and-simple-design One constructor call keeps the target difference inside the shim.
+// @evidence contracts/common.md#clear-and-simple-design One constructor call keeps the compiler's own API inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No host behavior is reimplemented here.
 // @evidence contracts/common.md#meaningful-documentation Native prose states each target's use of currentDirectory.
 // @evidence contracts/portability.md#os-neutral-implementation The supplied FS owns every native operation the host later makes; construction performs none.
@@ -50,16 +48,16 @@ func NewHost(currentDirectory innertspath.RootedDirectoryPath, fs innervfs.FS, d
 }
 
 // ProjectHosts builds the compiler hosts of the Programs one parsed project
-// produces and owns what those hosts share. On TypeScript 7.1 that is the
-// project's content mappers: when the config declares `contentMappers` and the
+// produces and owns what those hosts share. That is the project's content
+// mappers: when the config declares `contentMappers` and the
 // command line passed `--runExternalCode`, every host transforms content-mapped
 // files through one mapper project, and Close stops the mapper processes. A nil
-// ProjectHosts builds plain hosts. TypeScript 7.0 has no content mappers.
+// ProjectHosts builds plain hosts.
 //
 // @evidence contracts/common.md#principled-implementation Mirrors tsc's own setup: a content-mapper host and its ProjectSpec project exist only under runExternalCode with configured mappers, and the project is handed to every compiler host.
 // @evidence contracts/common.md#clear-and-simple-design One value pairs host construction with the release of the mapper state the hosts share, so incremental hosts keep the project the first host used.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's own runExternalCode gate and mapper resolution decide whether mappers run; no ttsc authorization or mapping policy is added.
-// @evidence contracts/common.md#meaningful-documentation Native prose states when mappers run, the nil meaning and the 7.0 difference.
+// @evidence contracts/common.md#meaningful-documentation Native prose states when mappers run, and the nil meaning.
 // @evidence contracts/portability.md#os-neutral-implementation Mapper processes start through spawnContentMapper's os/exec boundary in each mapper package's directory, unless StartMappersWith hands over another connection; the supplied FS owns every file read.
 // @evidenceExclude contracts/performance.md#efficient-algorithms This declaration chooses no algorithm; its fields retain shared mapper state and resolved manifest names.
 // @evidence contracts/performance.md#reuse-equivalent-work Every host built from one ProjectHosts shares one mapper project, so an incremental generation reuses the processes the first generation started.
@@ -176,7 +174,7 @@ func (h *ProjectHosts) Close() error {
 // data was reused. A nil Program means the update could not be made.
 //
 // @evidence contracts/common.md#principled-implementation Calls Program.UpdateProgram with the Program's own checker pool and module resolver.
-// @evidence contracts/common.md#clear-and-simple-design One method call keeps the target difference inside the shim.
+// @evidence contracts/common.md#clear-and-simple-design One method call keeps the compiler's own API inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Reuse decisions remain the compiler's.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the three results and the nil meaning.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The host owns any filesystem read; this call adds none.
@@ -552,7 +550,7 @@ func (v parsedFileVersions) compact() (parsedFileVersions, bool) {
 // names with.
 //
 // @evidence contracts/common.md#principled-implementation Returns Program.CaseSensitivity.
-// @evidence contracts/common.md#clear-and-simple-design One method call keeps the target difference inside the shim.
+// @evidence contracts/common.md#clear-and-simple-design One method call keeps the compiler's own API inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The policy is the Program's own, not probed again.
 // @evidence contracts/common.md#meaningful-documentation Native prose names what the policy governs.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The Program answers from its stored policy without a native call.
@@ -567,7 +565,7 @@ func ProgramCaseSensitivity(program *innercompiler.Program) innertspath.CaseSens
 // the canonical form of its absolute path.
 //
 // @evidence contracts/common.md#principled-implementation Returns Program.PathKeyForFileName, the key the Program indexes its files by.
-// @evidence contracts/common.md#clear-and-simple-design One method call keeps the target difference inside the shim.
+// @evidence contracts/common.md#clear-and-simple-design One method call keeps the compiler's own API inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No path canonicalization is reimplemented here.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the canonical-key meaning.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Key derivation manipulates path text only.
@@ -664,13 +662,13 @@ func NewProgramOptions(config *innertsoptions.ParsedCommandLine, host innercompi
 // Program's cached resolutions hold only the specifiers its files wrote, so a
 // plugin that needs the target of one no file wrote (a package its transform
 // introduces, a specifier the checker printed) resolves it here. The result is
-// never nil; an unresolved name answers false from IsResolved. TypeScript 7.1
+// never nil; an unresolved name answers false from IsResolved. The compiler
 // keeps no resolver on the Program and exports none, so this makes the one the
 // Program's own lookups make (newResolver, over its resolution data and its
 // project-reference view of the host).
 //
-// @evidence contracts/common.md#principled-implementation Links Program.newResolver to construct the Program's own DefaultResolver over its resolution data and project-reference host view, then calls ResolveModuleName with no redirectedReference, matching 7.0's Program.ResolveModuleName.
-// @evidence contracts/common.md#clear-and-simple-design One wrapper and one private linkname keep the 7.1 unexported resolver constructor inside the bridge while matching 7.0's signature.
+// @evidence contracts/common.md#principled-implementation Links Program.newResolver to construct the Program's own DefaultResolver over its resolution data and project-reference host view, then calls ResolveModuleName with no redirectedReference.
+// @evidence contracts/common.md#clear-and-simple-design One wrapper and one private linkname keep the unexported resolver constructor inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Uses unmodified upstream newResolver via linkname rather than reimplementing resolution or bypassing project-reference mapping; shim_audit checks the linked signature against upstream.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains why cached Program resolutions are insufficient, the non-nil result and IsResolved convention, and why 7.1 invokes newResolver.
 // @evidence contracts/portability.md#os-neutral-implementation The Program's host, case sensitivity and filesystem own every path lookup and symlink check; this call adds no native operation.
@@ -689,11 +687,11 @@ func programNewResolver(program *innercompiler.Program) *innermodule.DefaultReso
 
 // SourceFileForResolvedModule returns the Program's source file for resolved,
 // following a package redirect, or nil when the Program holds none. resolved
-// is a resolution IsResolved answers true for. TypeScript 7.1 looks the file up
+// is a resolution IsResolved answers true for. The compiler looks the file up
 // by its resolved path key.
 //
 // @evidence contracts/common.md#principled-implementation Calls 7.1's Program.GetSourceFileForResolvedModule with resolved, which looks up by ResolvedPath and falls back to the Program's parse-file redirect for ResolvedFileName.
-// @evidence contracts/common.md#clear-and-simple-design One method call keeps the 7.0 filename versus 7.1 ResolvedModule parameter difference inside the bridge.
+// @evidence contracts/common.md#clear-and-simple-design One method call keeps the compiler's own API inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Source-file lookup and redirect resolution stay the compiler's.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the redirect lookup, the nil result when unloaded, the IsResolved precondition and the 7.1 lookup key.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Lookup queries the Program's in-memory file and redirect maps without performing native filesystem operations.

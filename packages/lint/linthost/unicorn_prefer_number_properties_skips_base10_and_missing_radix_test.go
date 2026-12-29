@@ -4,12 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesSkipsBase10AndMissingRadix keeps the
-// no-radix and base-10 parseInt calls valid while pinning the radix-2 twin so an
-// over-eager relaxation of the filter is caught.
+// TestUnicornPreferNumberPropertiesSkipsBase10AndMissingRadix verifies that
+// `parseInt` without a radix or with radix 10 is accepted.
 //
-// 1. Execute the authored missing-radix, base-10 and radix-2 sources with default options through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// The documentation of the rule leaves these calls alone. The call with radix
+// 2 shows that the exemption does not reach further.
+//
+//  1. Lint a call without a radix and one with radix 10, and require silence.
+//  2. Lint the same call with radix 2.
+//  3. Require one finding.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual checker-backed rule accepts relaxed parseInt calls while its radix-2 counterpart must still report.
 // @evidence contracts/testing.md#independent-expectations The supported no-radix/base-10 policy independently exempts those call forms without exempting other radix values.
@@ -23,7 +26,7 @@ func TestUnicornPreferNumberPropertiesSkipsBase10AndMissingRadix(t *testing.T) {
     _, _, findings := runRuleFindingsSnapshot(t, unicornPreferNumberPropertiesRuleName, source, nil)
     assertUnicornRuleErrorFindingIdentities(t, unicornPreferNumberPropertiesRuleName, findings)
     if len(findings) != 0 {
-      t.Fatalf("base-10 / no-radix parseInt must be valid, got %+v for %q", findings, source)
+      t.Errorf("base-10 / no-radix parseInt must be valid, got %+v for %q", findings, source)
     }
   }
   source := "export {};\nconst raw = \"10\";\nvoid parseInt(raw, 2);\n"

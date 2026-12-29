@@ -7,10 +7,10 @@ Use two layers:
 
 ## Doc comment + one case per file
 
-Every test in this project, Go unit or TypeScript e2e, is **one assertion per file**, named after what it asserts, opened with a three-part doc comment: a `Verifies …` headline, a short paragraph stating the non-obvious _why_, and a 2–4-step numbered scenario. This is the same shape AGENTS.md §2.2 mandates for the in-repo tests; third-party plugins that adopt it stay copy-pasteable into the project's own test suite.
+Every test in this project, Go unit or TypeScript e2e, is **one assertion per file**, named after what it asserts, opened with a three-part doc comment: a `Verifies …` headline, a short paragraph stating the non-obvious _why_, and a 2–4-step numbered scenario. The rules of the in-repo tests are in [`tests/AGENTS.md`](https://github.com/samchon/ttsc/tree/master/tests/AGENTS.md); third-party plugins that adopt this shape stay copy-pasteable into the project's own test suite.
 
-- **Go unit tests** live in `packages/*/test/` (or `<your-package>/test/`). One `Test*` per file. File name: `<scope>_<assertion>_test.go`.
-- **TypeScript e2e tests** live in `tests/test-*/src/features/` (or the equivalent in your package). Each file exports one `test_<snake_case>` function with a matching filename; `DynamicExecutor` from `@nestia/e2e` discovers them by prefix.
+- **Go unit tests** live beside the code they test or in `packages/*/test/` (or `<your-package>/test/`). One `Test*` per file. File name: `<scope>_<assertion>_test.go`.
+- **TypeScript e2e tests** live in `tests/test-e2e/src/features/` (or the equivalent in your package). Each file exports one `test_<snake_case>` function with a matching filename; the test runner discovers them by that prefix.
 
 ```ts
 /**
@@ -43,7 +43,7 @@ The Go shape mirrors it:
 // loaded; otherwise consumers cannot override the project default.
 //
 // 1. Materialize a fixture with both an explicit configFile path and a default banner.config.ts.
-// 2. Call parseBanner(map{"configFile": "./explicit.json"}, cwd, tsconfigPath).
+// 2. Call parseBanner(map{"configFile": "./explicit.json"}, cwd, tsconfigPath, reporter).
 // 3. Assert the returned banner matches the explicit file, not the default.
 func TestParseBannerReturnsConfiguredTextFromExplicitConfigPath(t *testing.T) { /* ... */ }
 ```
@@ -54,10 +54,10 @@ Keep the core logic callable without CLI flags. Use the real shipped signature s
 
 ```go
 // Source: packages/banner/driver/banner.go::parseBanner
-banner, err := parseBanner(config, cwd, tsconfigPath)
+banner, err := parseBanner(config, cwd, tsconfigPath, reporter)
 ```
 
-The real signature is `parseBanner(config map[string]any, cwd, tsconfigPath string) (string, error)`. There is no `applyBanner` in the repo, the function name matters because readers grep for it.
+The real signature is `parseBanner(config map[string]any, cwd, tsconfigPath string, reporter configloader.Reporter) (string, error)`. The reporter receives every file the config resolution read. There is no `applyBanner` in the repo, the function name matters because readers grep for it.
 
 Unit tests should cover:
 
@@ -83,7 +83,7 @@ An end-to-end test should:
 3. run the real `ttsc` launcher;
 4. assert on emitted files, diagnostics, and exit code.
 
-Minimal Node test skeleton, AGENTS.md §2.2 shape:
+Minimal Node test skeleton:
 
 ```ts
 // File: tests/features/test_my_plugin_strips_debugger_statements_from_emit.ts
@@ -140,13 +140,13 @@ export const test_my_plugin_strips_debugger_statements_from_emit = () => {
 
 ## Project-shaped fixtures
 
-When a regression depends on a real directory layout, entry discovery, package boundaries, `compilerOptions.plugins[]` resolution. Check the fixture into `tests/projects/<name>/` and copy it into a temp dir at test time. The canonical "third-party shape" for project fixtures is what this repo's own `tests/projects/` ships: nine fixtures, every one uses **explicit `compilerOptions.plugins[]`** (no `package.json` auto-discovery), so the wiring is unambiguous.
+When a regression depends on a real directory layout, such as entry discovery, package boundaries or `compilerOptions.plugins[]` resolution, check the fixture into your repository. Copy it into a temporary directory at test time. Prefer **explicit `compilerOptions.plugins[]`** entries over `package.json` auto-discovery, so the wiring is unambiguous.
 
 Worked exemplars in this repo:
 
-- [`tests/projects/go-source-plugin/`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin/): minimal Go source plugin.
-- [`tests/projects/go-source-plugin-checker/`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-checker/): Checker-using plugin.
-- [`tests/projects/go-source-plugin-properties/`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-properties/): properties round-trip.
+- [`packages/ttsc/test/go-source-plugin/`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-source-plugin/): a minimal Go source plugin with its descriptor, `tsconfig.json` and source.
+- [`packages/ttsc/test/go-source-runtime-plugin/`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-source-runtime-plugin/): a plugin that loads a Program with `driver.LoadProgram` and emits it.
+- [`packages/ttsc/test/go-linked-driver-host/`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-linked-driver-host/): a host that reads types from the Checker.
 
 The materialize-into-tempdir pattern is one helper a third-party author can paste without depending on `@ttsc/testing` (which is private to this repo):
 
@@ -156,8 +156,7 @@ import os from "node:os";
 import path from "node:path";
 
 /**
- * Copy a project-shaped fixture into a writable temp directory. Mirrors
- * `tests/utils/src/TestProject.ts::copyProject`.
+ * Copy a project-shaped fixture into a writable temp directory.
  */
 export function copyProjectTo(fixtureRoot: string): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-fixture-"));
@@ -253,24 +252,9 @@ Avoid whole-file snapshots unless the exact output is the contract. Compiler boi
 
 If your plugin imports a shim symbol, add an end-to-end case that exercises that exact code path. When `ttsc` bumps TypeScript-Go, a moved symbol should fail in CI, not in a user's install.
 
-## Go Coverage Audit
+## Go tests of this repository
 
-Go logic coverage can be audited with:
-
-```bash
-pnpm run coverage:go
-```
-
-This command is a manual Go coverage gate, separate from `pnpm test` and CI's `Run Tests` step. It enforces exact 100% block coverage for the runtime Go logic it measures and fails on profile-generation errors, uncovered blocks, or invalid coverage-profile merges.
-
-The audit covers behavioral Go packages and fixture backends:
-
-- `packages/ttsc/cmd/platform`, `packages/ttsc/cmd/ttsc`, `packages/ttsc/driver`, `packages/ttsc/internal/cwd`, and `packages/ttsc/utility`
-- `packages/banner/plugin`, `packages/banner/driver`, `packages/paths/plugin`, `packages/paths/driver`, `packages/strip/plugin`, and `packages/strip/driver`
-- `packages/lint/linthost` (engine internals; `packages/lint/plugin/main.go` is the thin wrapper)
-- `tests/go-transformer`
-
-Generated shim re-export files and the shim generator under `packages/ttsc/shim` and `packages/ttsc/tools/gen_shims` are drift-managed code, not part of this runtime coverage gate.
+`pnpm test:go` runs the Go tests of every first-party package, and `pnpm test:go:race` runs Go tests under the race detector. No command enforces a coverage percentage, so give each branch a test that fails without it.
 
 ## Next
 

@@ -1,7 +1,8 @@
+import { EnvironmentInputDigests } from "ttsc/internal/compiler-input";
+
 import { captureCompilerArguments } from "../transform/tsconfig/captureCompilerArguments";
 import { compilerEnvironment } from "../transform/tsconfig/compilerEnvironment";
 import { resolveCompilerEnvironment } from "../transform/tsconfig/resolveCompilerEnvironment";
-import { environmentInputMismatch } from "../transform/validation/environmentInputMismatch";
 import type { TtscProjectRecord } from "./TtscProjectRecord";
 
 /**
@@ -12,7 +13,8 @@ import type { TtscProjectRecord } from "./TtscProjectRecord";
  * inheritance. Older records lack that authority and require a new delivery.
  * Every environment variable the generation's plugins read must also still have
  * its recorded value, or stay unset, in the current compiler environment: the
- * record stands for output those reads produced.
+ * record stands for output those reads produced. The record holds a digest of
+ * each value.
  *
  * @evidence contracts/common.md#principled-implementation Recorded effective arguments must match the active context or a current derivation using the recorded override, and recorded environment reads must hold in the current compiler environment; absent witnesses never certify unknown prior arguments.
  * @evidence contracts/common.md#clear-and-simple-design One predicate serves detached proof and watching bridge admission before filesystem evidence can authorize host cache restoration.
@@ -42,8 +44,9 @@ export function projectRecordArgumentsMatch(
     return (
       (currentIdentity !== undefined ||
         witness.identity === captureCompilerArguments(current).identity) &&
-      environmentInputMismatch(record.environmentInputs, current) ===
-        undefined &&
+      (record.environmentInputs === undefined ||
+        EnvironmentInputDigests.restore(record.environmentInputs, current) !==
+          undefined) &&
       (witness.wholeEnvironment === undefined ||
         witness.wholeEnvironment === compilerEnvironment.whole(current))
     );

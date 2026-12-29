@@ -26,10 +26,13 @@ package main
 
 import (
   "bytes"
+  "errors"
   "flag"
   "fmt"
   "go/format"
   "go/types"
+  "io"
+  "io/fs"
   "log"
   "maps"
   "os"
@@ -118,33 +121,64 @@ type generatedFile struct {
 }
 
 func main() {
-  shimRoot := flag.String("shim", "./bridge", "shim root of the compiler target")
-  internal := flag.String("internal", defaultInternalPrefix, "internal import prefix of the compiler target")
-  check := flag.Bool("check", false, "report stale generated files without writing them")
-  flag.Parse()
+  if err := run(os.Args[1:], os.Stdout, generate); err != nil {
+    log.Fatalf("gen_shims: %v", err)
+  }
+}
+
+func run(args []string, stdout io.Writer, gen func(shimRoot string) ([]generatedFile, error)) error {
+  fs := flag.NewFlagSet("gen_shims", flag.ContinueOnError)
+  fs.SetOutput(io.Discard)
+  shimRoot := fs.String("shim", "./bridge", "shim root of the compiler target")
+  internal := fs.String("internal", defaultInternalPrefix, "internal import prefix of the compiler target")
+  check := fs.Bool("check", false, "report stale generated files without writing them")
+  if err := fs.Parse(args); err != nil {
+    return err
+  }
   tsgoInternalPrefix = *internal
 
+  outputs, err := gen(*shimRoot)
+  if err != nil {
+    return err
+  }
+  if *check {
+    if stale := staleFiles(outputs); len(stale) > 0 {
+      return fmt.Errorf("stale generated files (run without -check):\n  %s", strings.Join(stale, "\n  "))
+    }
+    return nil
+  }
+  return writeFilesTo(outputs, stdout)
+}
+
+// staleFiles returns the path of each output whose file is missing or differs.
+func staleFiles(outputs []generatedFile) []string {
   var stale []string
-  for _, output := range generate(*shimRoot) {
-    if *check {
-      if current, err := os.ReadFile(output.path); err != nil || !bytes.Equal(current, output.source) {
-        stale = append(stale, output.path)
-      }
-      continue
+  for _, output := range outputs {
+    if current, err := os.ReadFile(output.path); err != nil || !bytes.Equal(current, output.source) {
+      stale = append(stale, output.path)
     }
+  }
+  return stale
+}
+
+// writeFiles writes each output and names it on the standard output.
+func writeFiles(outputs []generatedFile) error {
+  return writeFilesTo(outputs, os.Stdout)
+}
+
+func writeFilesTo(outputs []generatedFile, stdout io.Writer) error {
+  for _, output := range outputs {
     if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
-      log.Fatalf("gen_shims: writing %v: %v", output.path, err)
+      return err
     }
-    fmt.Fprintf(os.Stdout, "gen_shims: wrote %s (%d bytes)\n", output.path, len(output.source))
+    fmt.Fprintf(stdout, "gen_shims: wrote %s (%d bytes)\n", output.path, len(output.source))
   }
-  if len(stale) > 0 {
-    log.Fatalf("gen_shims: stale generated files (run without -check):\n  %s", strings.Join(stale, "\n  "))
-  }
+  return nil
 }
 
 // generate renders every shim of the target rooted at shimRoot without writing
 // it, so -check and a regeneration share one output.
-func generate(shimRoot string) []generatedFile {
+func generate(shimRoot string) ([]generatedFile, error) {
   fullNames := make([]string, len(packagesToShim))
   for i, pkg := range packagesToShim {
     fullNames[i] = tsgoInternalPrefix + pkg
@@ -155,347 +189,358 @@ func generate(shimRoot string) []generatedFile {
     Mode: packages.LoadSyntax,
   }, fullNames...)
   if err != nil {
-    log.Fatalf("gen_shims: packages.Load: %v", err)
+    return nil, fmt.Errorf("packages.Load: %w", err)
   }
   if err := validateShimPackages(loaded, fullNames); err != nil {
-    log.Fatalf("gen_shims: packages.Load: %v", err)
+    return nil, fmt.Errorf("packages.Load: %w", err)
   }
+  var outputs []generatedFile
+  for _, pkg := range loaded {
+    files, err := renderShim(pkg.Types, path.Join(shimRoot, strings.TrimPrefix(pkg.PkgPath, tsgoInternalPrefix)))
+    if err != nil {
+      return nil, err
+    }
+    outputs = append(outputs, files...)
+  }
+  return outputs, nil
+}
 
+// readExtraShim reads the `extra-shim.json` of a shim directory. An absent file
+// means no extras.
+func readExtraShim(shimDirPath string) (ExtraShim, error) {
+  var extraShim ExtraShim
+  extraShimFilePath := path.Join(shimDirPath, "extra-shim.json")
+  data, err := os.ReadFile(extraShimFilePath)
+  if errors.Is(err, fs.ErrNotExist) {
+    return extraShim, nil
+  }
+  if err != nil {
+    return extraShim, err
+  }
+  if err := json.Unmarshal(data, &extraShim); err != nil {
+    return extraShim, fmt.Errorf("error parsing %v: %w", extraShimFilePath, err)
+  }
+  return extraShim, nil
+}
+
+// renderShim renders the shim of one compiler package: `shim.go`, unless the
+// committed one is hand-maintained, and each private field support file that
+// the directory's `extra-shim.json` asks for.
+func renderShim(pkg *types.Package, shimDirPath string) ([]generatedFile, error) {
+  extraShim, err := readExtraShim(shimDirPath)
+  if err != nil {
+    return nil, err
+  }
   var outputs []generatedFile
   var shimHeaderBuilder strings.Builder
   var shimBuilder strings.Builder
   var tempBuffer bytes.Buffer
 
-  for _, pkg := range loaded {
-    shimDirPath := path.Join(shimRoot, strings.TrimPrefix(pkg.PkgPath, tsgoInternalPrefix))
+  // importedPackages tracks every package import the generated file needs.
+  // true  = referenced by name (needs a named import).
+  // false = only needed for its side-effects (blank import "_").
+  importedPackages := map[string]bool{}
+  // mirrored records the extra_ mirror structs this file already declares.
+  mirrored := map[string]bool{}
+  importPackage := func(path string, directly bool) {
+    if directly {
+      importedPackages[path] = true
+    } else if _, ok := importedPackages[path]; !ok {
+      importedPackages[path] = false
+    }
+  }
 
-    var extraShim ExtraShim
-    extraShimFilePath := path.Join(shimDirPath, "extra-shim.json")
-    if data, err := os.ReadFile(extraShimFilePath); err == nil {
-      if err := json.Unmarshal(data, &extraShim); err != nil {
-        fmt.Fprintf(os.Stderr, "gen_shims: error parsing %v: %v\n", extraShimFilePath, err)
-        os.Exit(1)
-      }
-    }
-    if extraShim.ExtraMethods == nil {
-      extraShim.ExtraMethods = map[string][]string{}
-    }
-    if extraShim.ExtraFunctions == nil {
-      extraShim.ExtraFunctions = []string{}
-    }
-    if extraShim.ExtraFields == nil {
-      extraShim.ExtraFields = map[string][]string{}
-    }
-    if extraShim.IgnoreFunctions == nil {
-      extraShim.IgnoreFunctions = []string{}
-    }
+  // qualifierOnlyPackageName records a direct import for every package the
+  // type-string references and returns just the package short name, producing
+  // output like `ast.Node` instead of a full path.
+  var qualifierOnlyPackageName types.Qualifier = func(p *types.Package) string {
+    importPackage(p.Path(), true)
+    return p.Name()
+  }
+  // qualifierEmptyPackageName omits the package qualifier entirely; used when
+  // writing the receiver type inside a go:linkname directive where the package
+  // prefix must not appear.
+  var qualifierEmptyPackageName types.Qualifier = func(p *types.Package) string { return "" }
 
-    // importedPackages tracks every package import the generated file needs.
-    // true  = referenced by name (needs a named import).
-    // false = only needed for its side-effects (blank import "_").
-    importedPackages := map[string]bool{}
-    // mirrored records the extra_ mirror structs this file already declares.
-    mirrored := map[string]bool{}
-    importPackage := func(path string, directly bool) {
-      if directly {
-        importedPackages[path] = true
-      } else if _, ok := importedPackages[path]; !ok {
-        importedPackages[path] = false
-      }
-    }
-
-    // qualifierOnlyPackageName records a direct import for every package the
-    // type-string references and returns just the package short name, producing
-    // output like `ast.Node` instead of a full path.
-    var qualifierOnlyPackageName types.Qualifier = func(p *types.Package) string {
-      importPackage(p.Path(), true)
-      return p.Name()
-    }
-    // qualifierEmptyPackageName omits the package qualifier entirely; used when
-    // writing the receiver type inside a go:linkname directive where the package
-    // prefix must not appear.
-    var qualifierEmptyPackageName types.Qualifier = func(p *types.Package) string { return "" }
-
-    // emitGoLinknameDirective appends a `//go:linkname localName pkg.Func`
-    // pragma line to shimBuilder, registering unsafe and the source package as
-    // blank imports so the linker can resolve the symbol.
-    emitGoLinknameDirective := func(localName string, fn *types.Func) {
-      importPackage("unsafe", false)
-      importPackage(pkg.Types.Path(), false)
-      shimBuilder.WriteString("//go:linkname ")
-      shimBuilder.WriteString(localName)
-      shimBuilder.WriteByte(' ')
-      shimBuilder.WriteString(fn.Pkg().Path())
+  // emitGoLinknameDirective appends a `//go:linkname localName pkg.Func`
+  // pragma line to shimBuilder, registering unsafe and the source package as
+  // blank imports so the linker can resolve the symbol.
+  emitGoLinknameDirective := func(localName string, fn *types.Func) {
+    importPackage("unsafe", false)
+    importPackage(pkg.Path(), false)
+    shimBuilder.WriteString("//go:linkname ")
+    shimBuilder.WriteString(localName)
+    shimBuilder.WriteByte(' ')
+    shimBuilder.WriteString(fn.Pkg().Path())
+    shimBuilder.WriteByte('.')
+    if recv := fn.Signature().Recv(); recv != nil {
+      shimBuilder.WriteByte('(')
+      shimBuilder.WriteString(types.TypeString(recv.Type(), qualifierEmptyPackageName))
+      shimBuilder.WriteByte(')')
       shimBuilder.WriteByte('.')
-      if recv := fn.Signature().Recv(); recv != nil {
-        shimBuilder.WriteByte('(')
-        shimBuilder.WriteString(types.TypeString(recv.Type(), qualifierEmptyPackageName))
-        shimBuilder.WriteByte(')')
-        shimBuilder.WriteByte('.')
-      }
-      shimBuilder.WriteString(fn.Name())
-      shimBuilder.WriteByte('\n')
     }
+    shimBuilder.WriteString(fn.Name())
+    shimBuilder.WriteByte('\n')
+  }
 
-    // emitLinkedFunction emits a go:linkname directive and a matching func
-    // declaration for fn. Generic functions (TypeParams != nil) and functions
-    // with unexported parameter types are skipped (returns false).
-    emitLinkedFunction := func(fn *types.Func) bool {
-      if fn.Signature().TypeParams() != nil {
-        return false
-      }
-      if signatureHasUnexportedType(*fn.Signature()) {
-        fmt.Fprintf(os.Stderr, "gen_shims: skipping %s.%s (unexported types)\n", fn.Pkg().Name(), fn.Name())
-        return false
-      }
-      name := cases.Title(language.English, cases.NoLower).String(fn.Name())
-      emitGoLinknameDirective(name, fn)
-      shimBuilder.WriteString("func ")
-      shimBuilder.WriteString(name)
-      types.WriteSignature(&tempBuffer, fn.Signature(), qualifierOnlyPackageName)
-      shimBuilder.Write(tempBuffer.Bytes())
-      tempBuffer.Reset()
-      shimBuilder.WriteString("\n")
-      return true
+  // emitLinkedFunction emits a go:linkname directive and a matching func
+  // declaration for fn. Generic functions (TypeParams != nil) and functions
+  // with unexported parameter types are skipped (returns false).
+  emitLinkedFunction := func(fn *types.Func) bool {
+    if fn.Signature().TypeParams() != nil {
+      return false
     }
+    if signatureHasUnexportedType(*fn.Signature()) {
+      fmt.Fprintf(os.Stderr, "gen_shims: skipping %s.%s (unexported types)\n", fn.Pkg().Name(), fn.Name())
+      return false
+    }
+    name := cases.Title(language.English, cases.NoLower).String(fn.Name())
+    emitGoLinknameDirective(name, fn)
+    shimBuilder.WriteString("func ")
+    shimBuilder.WriteString(name)
+    types.WriteSignature(&tempBuffer, fn.Signature(), qualifierOnlyPackageName)
+    shimBuilder.Write(tempBuffer.Bytes())
+    tempBuffer.Reset()
+    shimBuilder.WriteString("\n")
+    return true
+  }
 
-    matchedExtraFunctions := make(map[string]bool, len(extraShim.ExtraFunctions))
-    for _, name := range extraShim.ExtraFunctions {
-      matchedExtraFunctions[name] = false
+  matchedExtraFunctions := make(map[string]bool, len(extraShim.ExtraFunctions))
+  for _, name := range extraShim.ExtraFunctions {
+    matchedExtraFunctions[name] = false
+  }
+  matchedExtraMethods := make(map[string]map[string]bool, len(extraShim.ExtraMethods))
+  for name, methods := range extraShim.ExtraMethods {
+    matchedExtraMethods[name] = make(map[string]bool, len(methods))
+    for _, method := range methods {
+      matchedExtraMethods[name][method] = false
     }
-    matchedExtraMethods := make(map[string]map[string]bool, len(extraShim.ExtraMethods))
-    for name, methods := range extraShim.ExtraMethods {
-      matchedExtraMethods[name] = make(map[string]bool, len(methods))
-      for _, method := range methods {
-        matchedExtraMethods[name][method] = false
-      }
-    }
-    matchedExtraFields := make(map[string]bool, len(extraShim.ExtraFields))
-    for name := range extraShim.ExtraFields {
-      matchedExtraFields[name] = false
-    }
+  }
+  matchedExtraFields := make(map[string]bool, len(extraShim.ExtraFields))
+  for name := range extraShim.ExtraFields {
+    matchedExtraFields[name] = false
+  }
 
-    scope := pkg.Types.Scope()
-    for _, name := range scope.Names() {
-      object := scope.Lookup(name)
-      if !object.Exported() {
-        fn, isFunc := object.(*types.Func)
-        if _, exists := matchedExtraFunctions[name]; isFunc && exists {
-          if emitLinkedFunction(fn) {
-            matchedExtraFunctions[name] = true
-          }
+  scope := pkg.Scope()
+  for _, name := range scope.Names() {
+    object := scope.Lookup(name)
+    if !object.Exported() {
+      fn, isFunc := object.(*types.Func)
+      if _, exists := matchedExtraFunctions[name]; isFunc && exists {
+        if emitLinkedFunction(fn) {
+          matchedExtraFunctions[name] = true
         }
-        continue
       }
+      continue
+    }
 
-      printReexport := func(kind string) {
-        importPackage(pkg.Types.Path(), true)
-        shimBuilder.WriteString(kind)
-        shimBuilder.WriteString(" ")
-        shimBuilder.WriteString(name)
+    printReexport := func(kind string) {
+      importPackage(pkg.Path(), true)
+      shimBuilder.WriteString(kind)
+      shimBuilder.WriteString(" ")
+      shimBuilder.WriteString(name)
+      shimBuilder.WriteString(" = ")
+      shimBuilder.WriteString(pkg.Name())
+      shimBuilder.WriteString(".")
+      shimBuilder.WriteString(name)
+      shimBuilder.WriteString("\n")
+    }
+
+    switch typedObj := object.(type) {
+    case *types.TypeName:
+      t := typedObj.Type()
+      named, isNamed := t.(*types.Named)
+      if isNamed {
+        _, nameWithTypeParams, _ := strings.Cut(types.TypeString(named, qualifierOnlyPackageName), ".")
+        importPackage(pkg.Path(), true)
+        shimBuilder.WriteString("type ")
+        shimBuilder.WriteString(nameWithTypeParams)
         shimBuilder.WriteString(" = ")
-        shimBuilder.WriteString(pkg.Name)
+        shimBuilder.WriteString(pkg.Name())
         shimBuilder.WriteString(".")
         shimBuilder.WriteString(name)
+
+        typeParams := slices.Collect(named.TypeParams().TypeParams())
+        if len(typeParams) > 0 {
+          shimBuilder.WriteByte('[')
+          for i, ty := range typeParams {
+            if i > 0 {
+              shimBuilder.WriteByte(',')
+            }
+            shimBuilder.WriteString(ty.String())
+          }
+          shimBuilder.WriteByte(']')
+        }
         shimBuilder.WriteString("\n")
+      } else {
+        printReexport("type")
       }
 
-      switch typedObj := object.(type) {
-      case *types.TypeName:
-        t := typedObj.Type()
-        named, isNamed := t.(*types.Named)
-        if isNamed {
-          _, nameWithTypeParams, _ := strings.Cut(types.TypeString(named, qualifierOnlyPackageName), ".")
-          importPackage(pkg.Types.Path(), true)
-          shimBuilder.WriteString("type ")
-          shimBuilder.WriteString(nameWithTypeParams)
-          shimBuilder.WriteString(" = ")
-          shimBuilder.WriteString(pkg.Name)
-          shimBuilder.WriteString(".")
-          shimBuilder.WriteString(name)
-
-          typeParams := slices.Collect(named.TypeParams().TypeParams())
-          if len(typeParams) > 0 {
-            shimBuilder.WriteByte('[')
-            for i, ty := range typeParams {
-              if i > 0 {
-                shimBuilder.WriteByte(',')
-              }
-              shimBuilder.WriteString(ty.String())
-            }
-            shimBuilder.WriteByte(']')
-          }
-          shimBuilder.WriteString("\n")
-        } else {
-          printReexport("type")
-        }
-
-        if extraMethods, ok := matchedExtraMethods[name]; isNamed && ok {
-          for method := range named.Methods() {
-            methodName := method.Name()
-            if _, exists := extraMethods[methodName]; !exists {
-              continue
-            }
-            extraMethods[methodName] = true
-            prefix := name + "_"
-            emitGoLinknameDirective(prefix+methodName, method)
-            funcDeclStr := types.ObjectString(method, qualifierOnlyPackageName)
-            recvStart := 0
-            recvEnd := 0
-            paramsStart := 0
-            for i, s := range funcDeclStr {
-              if s == '(' {
-                if recvStart == 0 {
-                  recvStart = i + 1
-                }
-                if recvEnd != 0 {
-                  paramsStart = i + 1
-                  break
-                }
-              }
-              if s == ')' && recvEnd == 0 {
-                recvEnd = i
-              }
-            }
-            shimBuilder.WriteString("func ")
-            shimBuilder.WriteString(prefix)
-            shimBuilder.WriteString(funcDeclStr[recvEnd+2 : paramsStart])
-            shimBuilder.WriteString("recv ")
-            shimBuilder.WriteString(funcDeclStr[recvStart:recvEnd])
-            if method.Signature().Params() != nil {
-              shimBuilder.WriteString(", ")
-            }
-            shimBuilder.WriteString(funcDeclStr[paramsStart:])
-            shimBuilder.WriteString("\n")
-          }
-        }
-
-        if _, ok := matchedExtraFields[name]; isNamed && ok {
-          if filename, separate := extraShim.ExtraFieldFiles[name]; separate {
-            output, err := generatePrivateFieldSupport(named, extraShim.ExtraFields[name], pkg.Name)
-            if err != nil {
-              log.Fatalf("gen_shims: field support %s: %v", name, err)
-            }
-            if path.Base(filename) != filename || !strings.HasSuffix(filename, "_gen.go") {
-              log.Fatalf("gen_shims: invalid generated field support filename %q", filename)
-            }
-            formatted, err := formatShim(output)
-            if err != nil {
-              log.Fatalf("gen_shims: field support %s: %v", name, err)
-            }
-            outputs = append(outputs, generatedFile{path: path.Join(shimDirPath, filename), source: formatted})
-            matchedExtraFields[name] = true
+      if extraMethods, ok := matchedExtraMethods[name]; isNamed && ok {
+        for method := range named.Methods() {
+          methodName := method.Name()
+          if _, exists := extraMethods[methodName]; !exists {
             continue
           }
-          importPackage("unsafe", true)
-          matchedExtraFields[name] = true
-          mirrorStructName := "extra_" + name
-
-          strct, ok := named.Underlying().(*types.Struct)
-          if !ok {
-            log.Fatalf("gen_shims: expected %v to be struct", name)
-          }
-          writeMirrorStructs(&shimBuilder, name, strct, mirrored, func(t types.Type) string {
-            return strings.ReplaceAll(types.TypeString(t, qualifierOnlyPackageName), "checker.thisAssignmentDeclarationKind", "int32")
-          })
-
-          mappedFieldTypes := make(map[string]*types.Var, strct.NumFields())
-          for field := range strct.Fields() {
-            mappedFieldTypes[field.Name()] = field
-          }
-
-          for _, field := range extraShim.ExtraFields[name] {
-            shimBuilder.WriteString("func ")
-            shimBuilder.WriteString(name)
-            shimBuilder.WriteByte('_')
-            shimBuilder.WriteString(field)
-            shimBuilder.WriteString("(v *")
-            shimBuilder.WriteString(pkg.Name)
-            shimBuilder.WriteByte('.')
-            shimBuilder.WriteString(name)
-            shimBuilder.WriteString(") ")
-
-            fieldVar, ok := mappedFieldTypes[field]
-            if !ok {
-              log.Fatalf("gen_shims: expected struct %q to contain field %q", name, field)
+          extraMethods[methodName] = true
+          prefix := name + "_"
+          emitGoLinknameDirective(prefix+methodName, method)
+          funcDeclStr := types.ObjectString(method, qualifierOnlyPackageName)
+          recvStart := 0
+          recvEnd := 0
+          paramsStart := 0
+          for i, s := range funcDeclStr {
+            if s == '(' {
+              if recvStart == 0 {
+                recvStart = i + 1
+              }
+              if recvEnd != 0 {
+                paramsStart = i + 1
+                break
+              }
             }
-            shimBuilder.WriteString(types.TypeString(fieldVar.Type(), qualifierOnlyPackageName))
-            shimBuilder.WriteString(" {\n")
-            shimBuilder.WriteString("  return ((*")
-            shimBuilder.WriteString(mirrorStructName)
-            shimBuilder.WriteString(")(unsafe.Pointer(v))).")
-            shimBuilder.WriteString(field)
-            shimBuilder.WriteString("\n")
-            shimBuilder.WriteString("}\n")
+            if s == ')' && recvEnd == 0 {
+              recvEnd = i
+            }
           }
-        }
-      case *types.Const:
-        printReexport("const")
-      case *types.Var:
-        printReexport("var")
-      case *types.Func:
-        if !slices.Contains(extraShim.IgnoreFunctions, name) {
-          emitLinkedFunction(typedObj)
+          shimBuilder.WriteString("func ")
+          shimBuilder.WriteString(prefix)
+          shimBuilder.WriteString(funcDeclStr[recvEnd+2 : paramsStart])
+          shimBuilder.WriteString("recv ")
+          shimBuilder.WriteString(funcDeclStr[recvStart:recvEnd])
+          if method.Signature().Params() != nil {
+            shimBuilder.WriteString(", ")
+          }
+          shimBuilder.WriteString(funcDeclStr[paramsStart:])
+          shimBuilder.WriteString("\n")
         }
       }
-    }
 
-    // Verify that every extra function/method requested in extra-shim.json was
-    // actually found in the package. A missing symbol means the json file is
-    // stale relative to the upstream typescript-go API.
-    exit := false
-    for fnName, found := range matchedExtraFunctions {
-      if found {
-        continue
-      }
-      fmt.Fprintf(os.Stderr, "gen_shims: ERROR couldn't find %v function\n", fnName)
-      exit = true
-    }
-    for name, methods := range matchedExtraMethods {
-      for methodName, found := range methods {
-        if found {
+      if _, ok := matchedExtraFields[name]; isNamed && ok {
+        if filename, separate := extraShim.ExtraFieldFiles[name]; separate {
+          output, err := generatePrivateFieldSupport(named, extraShim.ExtraFields[name], pkg.Name())
+          if err != nil {
+            return nil, fmt.Errorf("field support %s: %w", name, err)
+          }
+          if path.Base(filename) != filename || !strings.HasSuffix(filename, "_gen.go") {
+            return nil, fmt.Errorf("invalid generated field support filename %q", filename)
+          }
+          formatted, err := formatShim(output)
+          if err != nil {
+            return nil, fmt.Errorf("field support %s: %w", name, err)
+          }
+          outputs = append(outputs, generatedFile{path: path.Join(shimDirPath, filename), source: formatted})
+          matchedExtraFields[name] = true
           continue
         }
-        fmt.Fprintf(os.Stderr, "gen_shims: ERROR couldn't find %v.%v method\n", name, methodName)
-        exit = true
+        importPackage("unsafe", true)
+        matchedExtraFields[name] = true
+        mirrorStructName := "extra_" + name
+
+        strct, ok := named.Underlying().(*types.Struct)
+        if !ok {
+          return nil, fmt.Errorf("expected %v to be struct", name)
+        }
+        writeMirrorStructs(&shimBuilder, name, strct, mirrored, func(t types.Type) string {
+          return strings.ReplaceAll(types.TypeString(t, qualifierOnlyPackageName), "checker.thisAssignmentDeclarationKind", "int32")
+        })
+
+        mappedFieldTypes := make(map[string]*types.Var, strct.NumFields())
+        for field := range strct.Fields() {
+          mappedFieldTypes[field.Name()] = field
+        }
+
+        for _, field := range extraShim.ExtraFields[name] {
+          shimBuilder.WriteString("func ")
+          shimBuilder.WriteString(name)
+          shimBuilder.WriteByte('_')
+          shimBuilder.WriteString(field)
+          shimBuilder.WriteString("(v *")
+          shimBuilder.WriteString(pkg.Name())
+          shimBuilder.WriteByte('.')
+          shimBuilder.WriteString(name)
+          shimBuilder.WriteString(") ")
+
+          fieldVar, ok := mappedFieldTypes[field]
+          if !ok {
+            return nil, fmt.Errorf("expected struct %q to contain field %q", name, field)
+          }
+          shimBuilder.WriteString(types.TypeString(fieldVar.Type(), qualifierOnlyPackageName))
+          shimBuilder.WriteString(" {\n")
+          shimBuilder.WriteString("  return ((*")
+          shimBuilder.WriteString(mirrorStructName)
+          shimBuilder.WriteString(")(unsafe.Pointer(v))).")
+          shimBuilder.WriteString(field)
+          shimBuilder.WriteString("\n")
+          shimBuilder.WriteString("}\n")
+        }
+      }
+    case *types.Const:
+      printReexport("const")
+    case *types.Var:
+      printReexport("var")
+    case *types.Func:
+      if !slices.Contains(extraShim.IgnoreFunctions, name) {
+        emitLinkedFunction(typedObj)
       }
     }
-    if exit {
-      os.Exit(1)
-    }
-
-    shimHeaderBuilder.WriteString("\n// Code generated by packages/ttsc/tools/gen_shims. DO NOT EDIT.\n\n")
-    shimHeaderBuilder.WriteString("package ")
-    shimHeaderBuilder.WriteString(pkg.Name)
-    shimHeaderBuilder.WriteString("\n\n")
-    importsList := slices.Collect(maps.Keys(importedPackages))
-    slices.Sort(importsList)
-    for _, imported := range importsList {
-      shimHeaderBuilder.WriteString("import ")
-      if !importedPackages[imported] {
-        shimHeaderBuilder.WriteString("_ ")
-      }
-      shimHeaderBuilder.WriteString("\"")
-      shimHeaderBuilder.WriteString(imported)
-      shimHeaderBuilder.WriteString("\"\n")
-    }
-    shimHeaderBuilder.WriteString("\n")
-
-    shimGoPath := path.Join(shimDirPath, "shim.go")
-    if isHandMaintained(shimGoPath) {
-      fmt.Fprintf(os.Stderr, "gen_shims: skipping %s (hand-maintained marker present; remove '// gen_shims:hand-maintained' to regenerate)\n", shimGoPath)
-    } else {
-      formatted, err := formatShim([]byte(shimHeaderBuilder.String() + shimBuilder.String()))
-      if err != nil {
-        log.Fatalf("gen_shims: %v: %v", shimGoPath, err)
-      }
-      outputs = append(outputs, generatedFile{path: shimGoPath, source: formatted})
-    }
-
-    shimHeaderBuilder.Reset()
-    shimBuilder.Reset()
   }
-  return outputs
+
+  // Verify that every extra symbol requested in extra-shim.json was actually
+  // found in the package. A missing symbol means the json file is stale
+  // relative to the upstream typescript-go API.
+  var missing []string
+  for fnName, found := range matchedExtraFunctions {
+    if !found {
+      missing = append(missing, fnName+" function")
+    }
+  }
+  for name, methods := range matchedExtraMethods {
+    for methodName, found := range methods {
+      if !found {
+        missing = append(missing, name+"."+methodName+" method")
+      }
+    }
+  }
+  for name, found := range matchedExtraFields {
+    if !found {
+      missing = append(missing, name+" struct")
+    }
+  }
+  if len(missing) != 0 {
+    slices.Sort(missing)
+    return nil, fmt.Errorf("%s has no\n  %s", pkg.Path(), strings.Join(missing, "\n  "))
+  }
+
+  shimHeaderBuilder.WriteString("\n// Code generated by packages/ttsc/tools/gen_shims. DO NOT EDIT.\n\n")
+  shimHeaderBuilder.WriteString("package ")
+  shimHeaderBuilder.WriteString(pkg.Name())
+  shimHeaderBuilder.WriteString("\n\n")
+  importsList := slices.Collect(maps.Keys(importedPackages))
+  slices.Sort(importsList)
+  for _, imported := range importsList {
+    shimHeaderBuilder.WriteString("import ")
+    if !importedPackages[imported] {
+      shimHeaderBuilder.WriteString("_ ")
+    }
+    shimHeaderBuilder.WriteString("\"")
+    shimHeaderBuilder.WriteString(imported)
+    shimHeaderBuilder.WriteString("\"\n")
+  }
+  shimHeaderBuilder.WriteString("\n")
+
+  shimGoPath := path.Join(shimDirPath, "shim.go")
+  if isHandMaintained(shimGoPath) {
+    fmt.Fprintf(os.Stderr, "gen_shims: skipping %s (hand-maintained marker present; remove '// gen_shims:hand-maintained' to regenerate)\n", shimGoPath)
+  } else {
+    formatted, err := formatShim([]byte(shimHeaderBuilder.String() + shimBuilder.String()))
+    if err != nil {
+      return nil, fmt.Errorf("%v: %w", shimGoPath, err)
+    }
+    outputs = append(outputs, generatedFile{path: shimGoPath, source: formatted})
+  }
+
+  return outputs, nil
 }
 
 // writeMirrorStructs writes a mirror struct `extra_<name>` whose field layout

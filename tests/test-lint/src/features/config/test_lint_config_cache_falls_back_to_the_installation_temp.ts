@@ -51,6 +51,7 @@ export function test_lint_config_cache_falls_back_to_the_installation_temp(): vo
           return {
             dependencies: [LintConfigCase.fileRecord(config)],
             entries: [{ namespace: "demo", source }],
+            environment: { reads: [] },
           };
         },
       }),

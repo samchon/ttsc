@@ -12,8 +12,8 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
-// publishedAction is one action of a publisher build. key and command are one
-// hexadecimal digit each.
+// publishedAction is one action of a publisher build. key and command are
+// hexadecimal digits, repeated to a full identity.
 type publishedAction struct{ key, body, command string }
 
 // writePublisher writes the manifest and the pack of one publisher build, and
@@ -46,7 +46,7 @@ func writePublisher(t *testing.T, name string, actions []publishedAction, change
     }
     decoded += int64(len(action.body))
     manifest.Actions = append(manifest.Actions, packageartifacts.Action{
-      ActionID: strings.Repeat(action.key, 64), OutputID: output, BodySHA256: output,
+      ActionID: strings.Repeat(action.key, 64)[:64], OutputID: output, BodySHA256: output,
       BodyLength: int64(len(action.body)), Pack: name, Kind: "archive",
       PackagePath: "example.org/" + action.key, ModulePath: "example.org/fixture", ModuleRole: "main",
       SelectedSourceSHA: strings.Repeat("d", 64), CommandSHA256: strings.Repeat(action.command, 64),

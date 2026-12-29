@@ -4,7 +4,6 @@ import (
   "bytes"
   "errors"
   "io"
-  "path/filepath"
   "strings"
   "sync/atomic"
   "testing"
@@ -38,7 +37,8 @@ func (m *refusingMapper) Close() error {
 //  1. Compile an import through an in-process mapper that can refuse shutdown.
 //  2. Refuse the second generation of each transform and inspect the retained
 //     answer, then retry with a working mapper.
-//  3. Fail retirement on an ordinary watch cycle and a mutating plugin check.
+//  3. Fail retirement on an ordinary watch cycle and a mutating plugin check,
+//     which also panics once.
 //  4. Count the released connections after the hosts have closed.
 //
 // @evidence contracts/testing.md#behavioral-verification Real resident handlers load a mapped SQL import and encounter a write error on the compiler's closeProject call. The unit reads their answers and retained state.
@@ -46,20 +46,10 @@ func (m *refusingMapper) Close() error {
 // @evidence contracts/testing.md#distinguishing-cases A watch keeps its mapper until invalidation. A mutating check closes immediately. Both transform protocols must preserve their prior generation and admit a retry.
 // @evidence contracts/testing.md#execution-ownership This Go unit owns a temporary project, local plugin values and in-process connections. Each subtest closes its host before the final connection count.
 func TestResidentHostsReportMapperShutdownFailure(t *testing.T) {
-  root := t.TempDir()
-  writeCheckServeFile(t, filepath.Join(root, "tsconfig.json"), `{
-    "compilerOptions":{"lib":["es5"],"types":[],"skipDefaultLibCheck":true,"module":"esnext","moduleResolution":"bundler","target":"es2020","outDir":"dist"},
-    "files":["index.ts"],"contentMappers":[{"package":"sql-mapper","extensions":[".sql"]}]
-  }`)
-  writeCheckServeFile(t, filepath.Join(root, "node_modules", "sql-mapper", "package.json"),
-    `{"name":"sql-mapper","version":"1.0.0","typescript":{"contentMapper":{"exec":["mapper"]}}}`)
-  writeCheckServeFile(t, filepath.Join(root, "query.sql"), "name\n")
+  root := contentmapper.WriteProject(t)
   const source = "import { query } from './query.sql';\nexport const value: string = query.name;\n"
-  writeCheckServeFile(t, filepath.Join(root, "index.ts"), source)
   args := []string{"--cwd", root, "--tsgo-args", `["--runExternalCode"]`}
-  log := contentmapper.Serve(contentmapper.Mapper{Transform: func(_, content string) string {
-    return contentmapper.Query(content, "string")
-  }})
+  log := contentmapper.ServeColumn()
   refuse := func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error) {
     conn, err := log.Start(command, directory, stderr)
     if err != nil {
@@ -140,6 +130,15 @@ func TestResidentHostsReportMapperShutdownFailure(t *testing.T) {
       state.committed[""] != previous || state.sessions[""].id != first.Generation {
       t.Fatalf("transform-serve replaced its lender on failed mapper shutdown: %+v %q", failed, stderr)
     }
+    // A Program whose trees a hook may change is closed at once.
+    state.linked = []any{&serveObservationProbe{}}
+    unlent, stderr := askTransformServe(t, state, transformServeRequest{
+      Nonce: "unlent", Args: append(args[:len(args):len(args)], "--plugins-json", `[{"name":"probe","stage":"transform"}]`),
+    })
+    if unlent.Status != 3 || unlent.Generation != "" || !strings.Contains(stderr, "mapper refused closeProject") || state.committed[""] != previous {
+      t.Fatalf("transform-serve ignored a failed mapper shutdown of a Program it cannot keep: %+v %q", unlent, stderr)
+    }
+    state.linked = nil
     state.startContentMapper = log.Start
     if retry, stderr := ask("retry"); retry.Status != 0 || retry.Generation == "" || retry.Generation == first.Generation {
       t.Fatalf("retry: %+v %q", retry, stderr)
@@ -182,9 +181,15 @@ func TestResidentHostsReportMapperShutdownFailure(t *testing.T) {
     if both.Status != 2 || !strings.Contains(both.Stderr, "mutating probe failed") || !strings.Contains(both.Stderr, "mapper refused closeProject") {
       t.Fatalf("lost the plugin or mapper failure: %+v", both)
     }
-    probe.failure = nil
+    probe.failure, probe.panics = nil, true
+    broken := serveCheckLine(t, state, checkServeRequest{})
+    if broken.Status != 2 || !strings.HasPrefix(broken.Stderr, "ttsc utility check-serve: request panicked: probe\n") ||
+      !strings.Contains(broken.Stderr, "mapper refused closeProject") || broken.TypeScriptDiagnosticsReported {
+      t.Fatalf("lost the panic or the mapper failure: %+v", broken)
+    }
+    probe.panics = false
     state.base.startContentMapper = log.Start
-    if retry := serveCheckLine(t, state, checkServeRequest{}); retry.Status != 0 || retry.Telemetry.ProgramLoads != 3 {
+    if retry := serveCheckLine(t, state, checkServeRequest{}); retry.Status != 0 || retry.Telemetry.ProgramLoads != 4 {
       t.Fatalf("retry: %+v", retry)
     }
   })

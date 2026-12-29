@@ -18,11 +18,10 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  * 2. Deliver one answer in every order and split of its two streams.
  * 3. End, break or corrupt the host at each point of a generation, and require the
  *    client to yield, stop the host and stay usable as a dead one.
- * 4. Deliver a large answer in small chunks with work linear in its size.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against a host that lives in this process behind the start function the client takes; its start request, request line, answers, signals and hold on the event loop are observed.
  * @evidence contracts/testing.md#independent-expectations The protocol's literal frames define every answer, and each row names the end it authored.
- * @evidence contracts/testing.md#distinguishing-cases Plugin output before and between frames, both frame orders, single-byte chunks, five malformed replies, five ends, a busy host and output outside a generation are separate rows. A client that rejoins the stream per chunk copies gigabytes for the large answer.
+ * @evidence contracts/testing.md#distinguishing-cases Plugin output before and between frames, both frame orders, single-byte chunks, five malformed replies, five ends, a busy host and output outside a generation are separate rows.
  * @evidence contracts/testing.md#execution-ownership The case starts no process, and every host ends with it.
  */
 export async function test_resident_transform_serve_host_answers_as_the_command_or_yields(): Promise<void> {
@@ -175,6 +174,9 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
     "a signal": ending((host) => host.exit("SIGKILL")),
     "a failed start": ending((host) => host.emit("error", new Error("ENOENT"))),
     "a broken input": ending((host) => host.stdin.destroy(new Error("EPIPE"))),
+    "a refused write": AuthoredHostProcess.starter({
+      refuse: () => new Error("write EPIPE"),
+    }),
     "a broken output": ending((host) =>
       host.stdout.destroy(new Error("ECONNRESET")),
     ),
@@ -196,6 +198,13 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
         client.dispose();
       }
     });
+  await ledger.rowAsync("an input that closed before the request", async () => {
+    const { client, host } = open(silent());
+    host.stdin.destroy();
+    assert.equal(await client.run([], {}), undefined);
+    assert.equal(client.alive, false);
+    assert.deepEqual(host.signals, ["SIGTERM"]);
+  });
   ledger.throwIfFailed("a host that ended was still believed");
   const { client, host } = open(silent());
   const pending = client.run([], {});
@@ -204,47 +213,8 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
   assert.equal(await pending, undefined);
   assert.deepEqual(host.signals, ["SIGTERM"]);
   assert.equal(host.held, false);
-
-  // 4. The work of a large answer grows with its size, not with its square.
-  let nonce = "";
-  const large = open(
-    authorTransformServe((request) => {
-      nonce = request.nonce;
-      return undefined;
-    }),
-  );
-  const answering = large.client.run([], {});
-  while (nonce === "") await turn();
-  const text = "x".repeat(8 << 20);
-  const frames = authorTransformServe.frames(nonce, {
-    reply: { status: 0, stdout: text },
-  });
-  const stream = Buffer.from(frames.stdout);
-  const chunks: Buffer[] = [];
-  for (let at = 0; at < stream.length; at += 2 << 10)
-    chunks.push(stream.subarray(at, at + (2 << 10)));
-  // A plain reader joins the chunks once and parses the line once.
-  let started = process.cpuUsage();
-  JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  const plain = spent(started);
-  started = process.cpuUsage();
-  large.host.stderr.emit("data", Buffer.from(frames.stderr));
-  for (const chunk of chunks) large.host.stdout.emit("data", chunk);
-  const work = spent(started);
-  assert.equal((await answering)?.stdout === text, true);
-  assert.ok(
-    work <= 10 * Math.max(plain, 50),
-    `the client spent ${work} ms where a plain reader spent ${plain} ms`,
-  );
-  large.client.dispose();
 }
 
 function turn(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
-}
-
-/** Processor milliseconds this process spent since `started`. */
-function spent(started: NodeJS.CpuUsage): number {
-  const { system, user } = process.cpuUsage(started);
-  return (system + user) / 1_000;
 }

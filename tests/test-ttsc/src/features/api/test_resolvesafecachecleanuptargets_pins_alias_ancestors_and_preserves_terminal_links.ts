@@ -18,6 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Retarget the same alias while resolving a terminal cache link.
  * 3. Assert both deletion paths stay under the original physical parent and
  *    terminal-link destinations survive.
+ * 4. Resolve a cache nobody created, and require a target that does not exist.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveSafeCacheCleanupTargets pins ancestor identity while preserving terminal links, so bounded deletion removes the original cache/link and preserves unrelated targets.
  * @evidence contracts/testing.md#independent-expectations The independent victim and target sentinels, physical original cache and lexical terminal-link path establish the supported cleanup contract.
@@ -125,4 +126,10 @@ export function test_resolvesafecachecleanuptargets_pins_alias_ancestors_and_pre
     fs.readFileSync(path.join(victimTerminalTarget, "keep.txt"), "utf8"),
     "target",
   );
+
+  // 4.
+  const absent = path.join(fs.realpathSync.native(original), "absent");
+  assert.deepEqual(resolveSafeCacheCleanupTargets(project, [absent]), [
+    { exists: false, path: absent, requestedPath: absent },
+  ]);
 }

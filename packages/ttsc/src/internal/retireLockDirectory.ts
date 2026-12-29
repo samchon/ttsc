@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 
+import { isMissingPathError } from "../system/path/isMissingPathError";
 import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
 import type { RetireLockDirectoryOperations } from "./RetireLockDirectoryOperations";
 
@@ -60,7 +61,10 @@ export function retireLockDirectory(
         operations.renameSync(source, destination);
         return true;
       } catch (error) {
-        if (isMissingPath(error) || isOccupied(error, destination, operations))
+        if (
+          isMissingPathError(error) ||
+          isOccupied(error, destination, operations)
+        )
           return false;
         if (!isHeldByPeer(error, source, destination, operations)) throw error;
         if (OwnedSynchronousProcess.cancelled()) {
@@ -84,11 +88,6 @@ export function retireLockDirectory(
 }
 
 const CANCELLED_CLEANUP_GRACE_MS = 1_000;
-
-function isMissingPath(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
 
 /**
  * Whether a failed rename means the destination already exists. Windows reports

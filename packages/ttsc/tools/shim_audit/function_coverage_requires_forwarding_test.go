@@ -1,16 +1,8 @@
 package main
 
 import (
-  "go/ast"
-  "go/parser"
-  "go/token"
-  "go/types"
-  "os"
-  "path/filepath"
   "slices"
   "testing"
-
-  "golang.org/x/tools/go/packages"
 )
 
 // Verifies that a bridge preserves the complete callable signature and
@@ -42,21 +34,10 @@ func Pair(int, int) (int, int)
 func Print(...int)
 func Save()
 `
-  fset := token.NewFileSet()
-  file, err := parser.ParseFile(fset, "core.go", upstream, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  pkg, err := (&types.Config{}).Check(internalPrefix+"core", fset, []*ast.File{file}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
+  checked := upstreamPackages{}
+  checked.check(t, "core", upstream)
   root := t.TempDir()
-  dir := filepath.Join(root, "core")
-  if err := os.Mkdir(dir, 0o755); err != nil {
-    t.Fatal(err)
-  }
-  const bridge = `package core
+  writeSource(t, root, "core/bridge.go", `package core
 import original "github.com/microsoft/TypeScript/tsc/internal/core"
 import other "github.com/microsoft/TypeScript/tsc/internal/compiler"
 func private() { original.New().Read(); original.Private(); original.Foreign(); original.Shadow(1); original.Result() }
@@ -78,15 +59,12 @@ type Number = int
 func Pair(x, y Number) (Number, int) { return (original.Pair)(x, y) }
 func Print(xs ...int) { original.Print(xs...) }
 func Save() { original.Save() }
-`
-  if err := os.WriteFile(filepath.Join(dir, "bridge.go"), []byte(bridge), 0o644); err != nil {
-    t.Fatal(err)
-  }
+`)
   surface, err := scanShimReachable(root)
   if err != nil {
     t.Fatal(err)
   }
-  findings, _ := analyze(surface, map[string]*packages.Package{"core": {Types: pkg}}, nil, nil)
+  findings, _ := analyze(surface, checked, nil, nil)
   var got []string
   for _, item := range findings {
     got = append(got, findingKey(item))

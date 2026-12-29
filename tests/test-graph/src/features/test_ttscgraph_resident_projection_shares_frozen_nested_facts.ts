@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { Session } from "node:inspector/promises";
+import { isMainThread } from "node:worker_threads";
 
 import { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscGraphMemory";
 import { copyGraphSnapshot } from "../../../../packages/graph/src/model/copyGraphSnapshot";
 import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/ITtscGraphDump";
+import { runCoverageCase } from "../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies a resident projection copies no fact the store already froze, and a
@@ -25,11 +27,12 @@ import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/I
  * @evidence contracts/testing.md#execution-ownership The matching source-unit export calls actual model construction in-process through the normal source loader. Node Inspector observes synchronous operations in this sequential suite; finally stops profiling and disconnects the session. No worker, native compiler, installation or build runs.
  */
 export async function test_ttscgraph_resident_projection_shares_frozen_nested_facts(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const input: ITtscGraphDump = {
     project: "/authored",
     tsconfig: "tsconfig.json",
     provenance: {
-      schemaVersion: 8,
+      schemaVersion: 9,
       capabilities: ["docTags"],
       producer: { tool: "authored", version: "1", typescript: "none" },
       universe: { configs: [], roots: [] },

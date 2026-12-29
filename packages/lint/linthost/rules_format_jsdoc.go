@@ -6,13 +6,9 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// formatJsdoc rewrites JSDoc blocks toward the prettier-plugin-jsdoc
-// canonical shape. The MVP implementation handles tag-synonym
-// normalization; future passes will fold in tag sorting, @param column
-// alignment, and description wrapping under the same rule name so
-// projects pick up new behaviors by upgrading rather than by enabling
-// additional rules. The synonym table covers the same names
-// prettier-plugin-jsdoc documents:
+// formatJSDoc gives the tags of a JSDoc block the names of
+// prettier-plugin-jsdoc. It leaves their order, types, descriptions and columns
+// as they are. These synonyms are built in:
 //
 //   - @return        →  @returns
 //   - @arg, @argument →  @param
@@ -31,7 +27,8 @@ type formatJSDoc struct{ optionsRule }
 
 // formatJSDocOptions mirrors `TtscLintRuleOptions.JSDoc`. The
 // `tagSynonyms` map layers on top of the built-in synonym table so
-// projects can add custom aliases without losing the defaults.
+// projects can add custom aliases without losing the defaults. `sortTags` is
+// accepted and has no effect.
 type formatJSDocOptions struct {
   TagSynonyms map[string]string `json:"tagSynonyms"`
   SortTags    bool              `json:"sortTags"`
@@ -89,11 +86,6 @@ func (formatJSDoc) Check(ctx *Context, node *shimast.Node) {
   for _, block := range jsdocBlocksOf(ctx) {
     rewriteJSDocTags(ctx, src, block, synonyms)
   }
-  // `sortTags` is reserved for a follow-up that pulls in the
-  // prettier-plugin-jsdoc canonical order. The flag is parsed today so
-  // the type surface freezes, but the implementation lands in a future
-  // pass, projects that opt in get a no-op until then.
-  _ = opts.SortTags
 }
 
 // jsdocBlock captures one `/** ... */` block's byte span. `bodyStart`

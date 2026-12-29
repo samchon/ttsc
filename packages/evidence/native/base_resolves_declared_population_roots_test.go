@@ -2,16 +2,15 @@ package evidence
 
 import (
   "encoding/json"
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimparser "github.com/microsoft/typescript-go/shim/parser"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
-  "github.com/samchon/ttsc/packages/lint/rule"
   "os"
   "path/filepath"
   "sort"
   "strings"
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 // runRootedGraph drives the graph rule inside a workspace whose project sits one
@@ -77,15 +76,7 @@ func runRootedGraphIn(
       !isTypeScriptTestPath(relative) {
       continue
     }
-    kind := shimcore.ScriptKindTS
-    if strings.HasSuffix(strings.ToLower(relative), ".tsx") {
-      kind = shimcore.ScriptKindTSX
-    }
-    sources = append(sources, shimparser.ParseSourceFile(
-      shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(absolute)},
-      content,
-      kind,
-    ))
+    sources = append(sources, parseTestSource(absolute, content))
   }
   reporter := &capturedProjectReporter{}
   graphRule{}.Check(rule.NewProjectContext(

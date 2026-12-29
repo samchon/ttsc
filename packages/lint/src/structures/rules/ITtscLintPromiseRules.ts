@@ -18,13 +18,13 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  */
 export interface ITtscLintPromiseRules {
   /**
-   * Require recognized block-bodied `then()` callbacks to satisfy the native
-   * return-or-throw statement analysis. A bare return counts; expression-bodied
-   * callbacks are skipped rather than checked for a non-undefined value. A
-   * callback that ends the process passes, and so does the last one of a chain
-   * when it assigns to `globalThis`.
+   * Require every block-bodied `then()` callback to end each path with `return`
+   * or `throw`. A bare `return` counts, since the rule reads the statements and
+   * not the type of the value. A callback written as an expression returns it
+   * anyway.
    *
-   * The policy checks termination syntax, not the resolved value's type.
+   * A callback that ends the process passes, and so does the last one of a
+   * chain when it assigns to `globalThis`.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-promise/blob/main/docs/rules/always-return.md
    */
@@ -48,8 +48,8 @@ export interface ITtscLintPromiseRules {
   "promise/catch-or-return"?: TtscLintRuleSetting;
 
   /**
-   * Reject direct invocation of an error-first callback inside a `then()` or
-   * `catch()` handler.
+   * Reject a call of `callback`, `cb`, `next` or `done` inside a `then()` or
+   * `catch()` handler. The rule knows a callback by these names.
    *
    * Synchronously calling the callback from a promise handler can re-enter it
    * on both the fulfilled and rejected paths. A call inside `setImmediate`,
@@ -57,8 +57,7 @@ export interface ITtscLintPromiseRules {
    * does one inside `finally()`.
    *
    * Also flags `.then(callback)` / `.catch(callback)` calls whose handler
-   * argument is a bare callback-shaped identifier (`callback`, `cb`, `next`,
-   * `done`).
+   * argument is one of these names.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-promise/blob/main/docs/rules/no-callback-in-promise.md
    */
@@ -108,7 +107,9 @@ export interface ITtscLintPromiseRules {
   "promise/no-new-statics"?: TtscLintRuleSetting;
 
   /**
-   * Reject building a promise chain inside the body of an error-first callback.
+   * Reject building a promise chain inside the body of an error-first callback,
+   * which is a function whose first parameter is `err` or `error`. A promise
+   * that the callback returns directly passes.
    *
    * The callback already owns an error channel, so layering
    * `.then()`/`.catch()` on top creates two incompatible failure pipelines.
@@ -187,8 +188,8 @@ export interface ITtscLintPromiseRules {
   "promise/prefer-catch"?: TtscLintRuleSetting;
 
   /**
-   * Reject non-standard `Promise` statics such as `Promise.done`,
-   * `Promise.spread`, or library-specific extensions shimmed onto the global.
+   * Reject members of `Promise` and `Promise.prototype` that the spec does not
+   * define, such as `Promise.done` or `Promise.prototype.spread`.
    *
    * Sticking to spec methods keeps code portable across Promise
    * implementations.
@@ -198,12 +199,13 @@ export interface ITtscLintPromiseRules {
   "promise/spec-only"?: TtscLintRuleSetting;
 
   /**
-   * Enforce the native argument-count policy for recognized method names:
-   * `Promise.all`/`Promise.race` take exactly one argument,
-   * `Promise.resolve`/`Promise.reject` take zero or one, `.then` takes one or
-   * two, `.catch`/`.finally` take exactly one.
+   * Enforce the argument count of each Promise method. `Promise.all`,
+   * `allSettled`, `any` and `race` take exactly one argument, `Promise.resolve`
+   * and `Promise.reject` zero or one, `.then` one or two, `.catch` and
+   * `.finally` exactly one.
    *
-   * Extra or missing arguments usually indicate a misread of the API.
+   * Extra or missing arguments usually indicate a misread of the API. A call
+   * with a spread argument is not counted.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-promise/blob/main/docs/rules/valid-params.md
    */

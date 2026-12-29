@@ -12,6 +12,7 @@ import (
   "strings"
   "time"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
 )
 
@@ -20,6 +21,9 @@ import (
 //
 //go:embed bridge.cjs
 var evidenceBridgeProgram string
+
+// errOutputLimit ends the copy of a stream that outgrew what a bridge keeps.
+var errOutputLimit = errors.New("process output exceeded its limit")
 
 // evidenceBridge is one JavaScript loader of @ttsc/evidence that the graph asks
 // through a Node.js process, because the parser it wraps exists only there.
@@ -47,18 +51,20 @@ type evidenceBridgeEdge struct {
   run func(command *exec.Cmd) error
   // now dates the answers kept for the next launch. nil keeps none.
   now func() time.Time
+  // trace records what each bridge does. nil records nothing.
+  trace *evidenceTraceSink
 }
 
 func nativeEvidenceBridgeEdge() evidenceBridgeEdge {
-  return evidenceBridgeEdge{lookPath: exec.LookPath, run: (*exec.Cmd).Run, now: time.Now}
+  return evidenceBridgeEdge{lookPath: exec.LookPath, run: childprocess.Run, now: time.Now, trace: &evidenceTraceSink{}}
 }
 
 // node names the Node.js executable a bridge starts.
 func (edge evidenceBridgeEdge) node() (string, error) {
-  if node := os.Getenv("TTSC_NODE_BINARY"); node != "" {
+  if node := childprocess.NodeBinary(); node != childprocess.NodeName {
     return node, nil
   }
-  return edge.lookPath("node")
+  return edge.lookPath(childprocess.NodeName)
 }
 
 // ask sends one request to the bridge and decodes the answer into result.
@@ -82,7 +88,7 @@ func (bridge evidenceBridge) ask(
     return err
   }
   if trace != nil {
-    observed["bridge"], observed["root"], observed["nativeLookup"] = bridge.kind, root, trace.nativeLookup
+    observed["bridge"], observed["root"], observed["nativeLookup"] = bridge.kind, root, true
     trace.record("bridge-request", os.Getpid(), observed)
   }
   node, err := edge.node()
@@ -101,8 +107,8 @@ func (bridge evidenceBridge) ask(
   command.Dir = root
   // JSON has no line break outside its strings, and escapes those inside.
   command.Stdin = bytes.NewReader(append(append(input, '\n'), resolutioninputs.Recorder...))
-  stdout := &limitedBuffer{Limit: bridge.outputLimit}
-  stderr := &limitedBuffer{Limit: bridge.errorLimit}
+  stdout := &childprocess.Buffer{Limit: bridge.outputLimit, Refusal: errOutputLimit}
+  stderr := &childprocess.Buffer{Limit: bridge.errorLimit, Refusal: errOutputLimit}
   command.Stdout = stdout
   command.Stderr = stderr
   start := trace.attempt(command)

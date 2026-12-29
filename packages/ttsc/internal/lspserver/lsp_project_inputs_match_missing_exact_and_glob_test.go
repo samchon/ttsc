@@ -5,6 +5,8 @@ import (
   "path/filepath"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // TestProjectInputsMatchMissingExactAndGlob verifies URI matching consumes the
@@ -59,6 +61,7 @@ func TestProjectInputsMatchMissingExactAndGlob(t *testing.T) {
     {"docs/**/a.md", "docs/nested/deep/a.md", true},
     {"docs/**/a.md", "docs/nested/b.md", false},
     {"**/a.md", "a.md", true},
+    {"**/a/**/b.md", "a/a/a/c.md", false},
     {"docs/A.md", "docs/a.md", false},
   } {
     if got := matchProjectInputGlob(strings.Split(row.pattern, "/"), strings.Split(row.path, "/"), nil); got != row.want {
@@ -72,7 +75,7 @@ func TestProjectInputsMatchMissingExactAndGlob(t *testing.T) {
 
   root := t.TempDir()
   publishedPath := func(location string) string {
-    return filepath.ToSlash(realProjectInputPath(location))
+    return filepath.ToSlash(pathidentity.Real(location))
   }
   snapshot, err := normalizeLSPProjectInputSnapshot(
     LSPProjectInputSnapshot{

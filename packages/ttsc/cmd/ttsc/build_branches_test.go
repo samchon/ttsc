@@ -2,6 +2,7 @@ package main
 
 import (
   "errors"
+  "os"
   "path/filepath"
   "strings"
   "testing"
@@ -53,13 +54,13 @@ func (buildApplyErrorPlugin) ApplyProgram(*driver.Program, driver.PluginContext)
 // @evidence contracts/testing.md#distinguishing-cases Bad flags/cwd/config, semantic mismatch, invalid module, file-shaped outDir, linked apply failure and three post-emit artifact failures preserve the existing branch matrix; positive manifest publication belongs to the aggregate family.
 // @evidence contracts/testing.md#execution-ownership The owning build operation and real filesystem/compiler execute in the Go process, without a product child or build. Each call has a command of its own, and the failing hook comes with its entry. runBuild closes actual Programs and TempDir owns artifacts.
 func TestBuildBranches(t *testing.T) {
-  code, _, _ := captureCommand(t, func(c command) int {
+  code, _, errText := captureCommand(t, func(c command) int {
     return c.runBuild([]string{"--cwd"})
   })
-  if code != 2 {
-    t.Fatalf("bad flag status mismatch: %d", code)
+  if code != 2 || !strings.Contains(errText, "flag needs an argument") {
+    t.Fatalf("bad flag mismatch: code=%d stderr=%q", code, errText)
   }
-  code, _, errText := captureCommand(t, func(c command) int {
+  code, _, errText = captureCommand(t, func(c command) int {
     c.getwd = failGetwd
     return c.runBuild(nil)
   })
@@ -127,6 +128,16 @@ export { value };
   if code != 3 || !strings.Contains(errText, "build apply boom") {
     t.Fatalf("linked apply failure mismatch: code=%d stderr=%q", code, errText)
   }
+  // Provenance needs the hook before the emit, so its failure ends the build
+  // without a record that the launcher could take for a result.
+  provenance := filepath.Join(root, "provenance.json")
+  code, _, errText = captureCommand(t, func(c command) int {
+    c.plugins = &[]driver.PluginEntry{{Name: "error", Stage: "transform", Plugin: buildApplyErrorPlugin{}}}
+    return c.runBuild([]string{"--cwd", root, "--emit", "--outDir", "dist", "--emit-provenance-json", provenance})
+  })
+  if _, err := os.Stat(provenance); code != 3 || !strings.Contains(errText, "provenance failed: build apply boom") || !os.IsNotExist(err) {
+    t.Fatalf("provenance hook mismatch: code=%d stderr=%q record=%v", code, errText, err)
+  }
 
   code, _, errText = captureCommand(t, func(c command) int {
     return c.runBuild([]string{
@@ -155,10 +166,12 @@ export { value };
 
   // The launcher reuses emitted files only with their provenance, so a build
   // that could not record it does not pass for a successful one.
-  code, _, errText = captureCommand(t, func(c command) int {
-    return c.runBuild([]string{"--cwd", root, "--emit", "--outDir", "dist", "--emit-provenance-json", root})
-  })
-  if code != 3 || !strings.Contains(errText, "provenance write failed") {
-    t.Fatalf("provenance write mismatch: code=%d stderr=%q", code, errText)
+  for _, mode := range []string{"--emit", "--noEmit"} {
+    code, _, errText = captureCommand(t, func(c command) int {
+      return c.runBuild([]string{"--cwd", root, mode, "--outDir", "dist", "--emit-provenance-json", root})
+    })
+    if code != 3 || !strings.Contains(errText, "provenance write failed") {
+      t.Fatalf("%s: provenance write mismatch: code=%d stderr=%q", mode, code, errText)
+    }
   }
 }

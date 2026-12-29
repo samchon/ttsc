@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { inlineServedSourceMap } from "../../../../../packages/ttsc/src/launcher/internal/inlineServedSourceMap";
 import { CommonJsRuntimeSource } from "../../../../../packages/ttsc/src/launcher/internal/runtime/CommonJsRuntimeSource";
 import { skipComments } from "../../../../../packages/ttsc/src/launcher/internal/skipComments";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies the readers of served JavaScript pass comments in one step each,
@@ -25,6 +27,7 @@ import { skipComments } from "../../../../../packages/ttsc/src/launcher/internal
  * @evidence contracts/testing.md#execution-ownership An in-process unit; the inspector session ends in finally and no file is written.
  */
 export async function test_comments_are_skipped_in_one_step_each(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   // 1. What is skipped.
   for (const [text, from, end] of [
     ["", 0, 0],

@@ -50,7 +50,7 @@ func TestBoundariesDependenciesValidatesCompleteOptionShape(t *testing.T) {
   for _, test := range invalid {
     err := validator.ValidateOptions(json.RawMessage(test.options))
     if err == nil || !strings.Contains(err.Error(), test.want) {
-      t.Fatalf("ValidateOptions(%s) = %v, want error containing %q", test.options, err, test.want)
+      t.Errorf("ValidateOptions(%s) = %v, want error containing %q", test.options, err, test.want)
     }
   }
 
@@ -60,7 +60,7 @@ func TestBoundariesDependenciesValidatesCompleteOptionShape(t *testing.T) {
   }
   for _, options := range valid {
     if err := validator.ValidateOptions(json.RawMessage(options)); err != nil {
-      t.Fatalf("ValidateOptions(%s) = %v", options, err)
+      t.Errorf("ValidateOptions(%s) = %v", options, err)
     }
   }
 }

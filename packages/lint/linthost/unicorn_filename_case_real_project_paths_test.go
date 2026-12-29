@@ -9,7 +9,7 @@ import (
 //
 // Virtual `/project` paths cannot prove Windows drive-letter and backslash
 // handling; this scenario materializes a temp project the same way command
-// tests do, so `filepath.Rel` sees genuine OS-specific spellings on
+// tests do, so `pathidentity` sees genuine OS-specific spellings on
 // the single unit-runner host, without an OS test matrix.
 //
 // 1. Materialize `Foo_Bar.ts` under a temp root and lint it.

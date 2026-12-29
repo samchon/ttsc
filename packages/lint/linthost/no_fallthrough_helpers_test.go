@@ -18,15 +18,11 @@ import (
 func lintNoFallthrough(t *testing.T, source string, options string) (*shimast.SourceFile, []*Finding) {
   t.Helper()
   file := parseTSFile(t, "/virtual/no-fallthrough-case.ts", source)
-  rules := RuleConfig{"no-fallthrough": SeverityError}
-  var resolver RuleResolver = rules
-  if options != "" {
-    resolver = InlineRuleResolver{
-      Rules:   rules,
-      Options: RuleOptionsMap{"no-fallthrough": json.RawMessage(options)},
-    }
+  engine, err := newRuleSnapshotEngine("no-fallthrough", json.RawMessage(options))
+  if err != nil {
+    t.Fatal(err)
   }
-  return file, NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  return file, engine.Run([]*shimast.SourceFile{file}, nil)
 }
 
 // assertNoFallthroughClean asserts that the scenario produced zero findings.

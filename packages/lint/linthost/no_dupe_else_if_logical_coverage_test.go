@@ -8,10 +8,17 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-// TestNoDupeElseIfLogicalCoverage protects both sides of the rule's boolean
-// coverage test. Covered branches exercise exact, subset, accumulated, nested,
-// and commuted conditions; clean controls include executable near-misses and
-// conservative token distinctions; partially shared alternatives remain clean.
+// TestNoDupeElseIfLogicalCoverage verifies that a branch is reported exactly
+// when the branches before it cover its condition.
+//
+// A covered branch never runs. The rule has to see the cover through `||`,
+// `&&`, order and parentheses, and must not claim it where the conditions
+// only share a part.
+//
+//  1. Lint conditions that are covered: equal, narrower, summed over
+//     branches, nested or in another order.
+//  2. Lint near misses that can still run.
+//  3. Compare the reported lines of each row, or require none.
 //
 // @evidence contracts/testing.md#behavioral-verification Twenty named Engine cases compare every finding line and the exact diagnostic message, exposing missed covered branches and broad false reports.
 // @evidence contracts/testing.md#independent-expectations Literal per-case line lists follow earlier-condition coverage and the supported token-structural policy; they are independent of the rule output. Inner expression parentheses remain a conservative token distinction rather than a proof of runtime reachability.

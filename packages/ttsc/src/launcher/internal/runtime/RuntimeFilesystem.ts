@@ -1,15 +1,15 @@
 import fs from "node:fs";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 
 /**
- * Native filesystem observations shared by descriptor checks, runtime hooks and
- * dependency locks.
+ * Native filesystem observations shared by descriptor checks and runtime hooks.
  *
  * Missing-component errno classification and followed regular-file stat share
- * one meaning across lock recovery and the serve lanes. A code-shaped caller
- * value is not authenticated native evidence, and file kind is not proof of
- * readable contents or a pinned path identity.
+ * one meaning across the serve lanes. A code-shaped caller value is not
+ * authenticated native evidence, and file kind is not proof of readable
+ * contents or a pinned path identity.
  *
  * @evidence contracts/common.md#principled-implementation Missing-component code classification and followed regular-file stat are distinct predicates; they do not authenticate arbitrary error-shaped inputs or certify readable contents.
  * @evidence contracts/common.md#clear-and-simple-design Shared code owns native file-kind classification, guarded reads and physical identity encoding without retaining an alternate filesystem model.
@@ -34,12 +34,36 @@ export namespace RuntimeFilesystem {
    * @evidence contracts/common.md#clear-and-simple-design The descriptor subprocess and host share the witness producer.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Native failures propagate and lossy strings never become witnesses.
    * @evidence contracts/common.md#meaningful-documentation States the representation and native failure boundary.
-   * @evidence contracts/portability.md#os-neutral-implementation Windows uses native string realpath while POSIX uses native buffer output.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows names a file on a mapped network drive by its drive, while POSIX uses native buffer output.
    * @evidence contracts/performance.md#efficient-algorithms One native realpath followed by linear byte conversion and framing.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current filesystem state.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The helper retains no resources beyond its returned witness.
    */
   export function realpathWitness(file: string | Buffer): string {
+    return process.platform === "win32"
+      ? nativeRealpath(file.toString())
+      : hostInputRealpath(file);
+  }
+
+  /**
+   * Observe the place of a host input as its record states it.
+   *
+   * `ITtscPlugin.hostInputRealpaths` holds what `fs.realpathSync.native`
+   * answers, and a plugin outside this repository reports it that way. A file
+   * on a mapped network drive is therefore recorded under its share, unlike in
+   * {@link realpathWitness}. Compare the answer with such a record only, and
+   * name a file by it only through `keepDrive` (samchon/ttsc#3717).
+   *
+   * @evidence contracts/common.md#principled-implementation The answer is the one the public contract names, so a record of any plugin compares equal.
+   * @evidence contracts/common.md#clear-and-simple-design Every observer of host inputs shares this producer.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Native failures propagate and lossy strings never become witnesses.
+   * @evidence contracts/common.md#meaningful-documentation States whose contract fixes the answer and where it may be used.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows uses native string realpath while POSIX uses native buffer output.
+   * @evidence contracts/performance.md#efficient-algorithms One native realpath followed by linear byte conversion and framing.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current filesystem state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The helper retains no resources beyond its returned witness.
+   */
+  export function hostInputRealpath(file: string | Buffer): string {
     if (process.platform === "win32") return fs.realpathSync.native(file);
     return nativePathWitness(
       fs.realpathSync.native(file, { encoding: "buffer" }),
@@ -133,32 +157,11 @@ export namespace RuntimeFilesystem {
   }
 
   /**
-   * Whether an ordinarily readable code is ENOENT or ENOTDIR, the native
-   * missing-component classifications. Nullish values or unrelated readable
-   * codes return false. Accessor/proxy exceptions propagate; an arbitrary
-   * caller-supplied code is not authenticated filesystem evidence.
-   *
-   * @evidence contracts/common.md#principled-implementation Only the two missing-component codes classify true; permission or other readable codes classify false. Native callers supply the provenance of their caught errors rather than this predicate authenticating unknown values.
-   * @evidence contracts/common.md#clear-and-simple-design One code projection and two literal comparisons keep classification identical across callers without claiming total access to arbitrary objects.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No broad exception-to-absence fallback or expected path name replaces the documented errno distinction.
-   * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes code classification from authenticated absence and documents nullish/unrelated values and exceptional property access.
-   * @evidence contracts/portability.md#os-neutral-implementation Node's documented errno codes represent native absence across hosts without inspecting platform-specific error message text.
-   * @evidence contracts/performance.md#efficient-algorithms For native errors with ordinary code data, one property projection and two fixed literal comparisons allocate no traversal or history. Arbitrary caller accessors/proxies can perform work or throw; fixed predicate steps do not bound their behavior.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Error values are immediate caller inputs and establish no shared computation or invalidation boundary.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate retains no state or native resource.
-   */
-  export function isMissingPathError(error: unknown): boolean {
-    const code = (error as NodeJS.ErrnoException | null)?.code;
-    return code === "ENOENT" || code === "ENOTDIR";
-  }
-
-  /**
    * Whether `candidate` exists and is a regular file, following links. Failed
    * stat calls return false, including missing and unreadable paths.
    *
    * @evidence contracts/common.md#principled-implementation Native stat follows links and classifies regular files rather than directories or special files; failure returns false, while success certifies only observed kind, not readable contents or stable identity.
-   * @evidence contracts/common.md#clear-and-simple-design A single fs query and boolean failure boundary make the serve predicate independent of lock-error classification.
+   * @evidence contracts/common.md#clear-and-simple-design A single fs query and boolean failure boundary answer for the serve lanes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer comes from the actual filesystem type rather than filename extension or fixture path.
    * @evidence contracts/common.md#meaningful-documentation The native comment explains link following and failed-stat behavior so callers know false does not distinguish missing from denied access.
    * @evidence contracts/portability.md#os-neutral-implementation fs.statSync exposes the native file type and link behavior; native spelling is preserved without separator or case rewriting.

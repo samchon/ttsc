@@ -5,9 +5,9 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-// printNamedImports renders `{ a, b, c }` inside an import declaration.
-// Each specifier flows through PrintNode, so `a as b` shapes that the
-// dispatcher does not understand yet still print verbatim.
+// printSpecifiers renders the `{ a, b, c }` of an import or an export
+// declaration. Each specifier flows through PrintNode, so `a as b` shapes that
+// the dispatcher does not understand yet still print verbatim.
 //
 // Flat:    `{ a, b, c }`
 //
@@ -19,62 +19,12 @@ import (
 //
 // The open/close braces carry a single space inside in flat mode, matching
 // Prettier's `bracketSpacing: true` default, and none when
-// PrintOptions.TightBraces is set. Empty named imports `{}` collapse cleanly.
+// PrintOptions.TightBraces is set. Empty braces `{}` collapse cleanly.
 //
 // The second return value is the `covered` flag: see PrintNode.
-func printNamedImports(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  ni := node.AsNamedImports()
-  if ni == nil || ni.Elements == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
-  items := make([]Doc, 0, len(ni.Elements.Nodes))
-  covered := true
-  for _, spec := range ni.Elements.Nodes {
-    if spec == nil {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
-    doc, childCovered := PrintNode(ctx, spec)
-    covered = covered && childCovered
-    items = append(items, doc)
-  }
-  // AddComma honors `format.trailingComma`: named imports are an
-  // ES5-permitted comma position, so "all" and "es5" both keep the
-  // trailing comma; only "none" drops it.
-  return printList(ctx, listShape{
-    OpenTok:  "{",
-    CloseTok: "}",
-    Items:    items,
-    Space:    true,
-    AddComma: ctx.allowsEs5TrailingComma(),
-  }), covered
-}
-
-// printNamedExports renders `export { a, b }`. The shape is identical
-// to NamedImports; only the surrounding declaration differs.
-//
-// The second return value is the `covered` flag: see PrintNode.
-func printNamedExports(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  ne := node.AsNamedExports()
-  if ne == nil || ne.Elements == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
-  items := make([]Doc, 0, len(ne.Elements.Nodes))
-  covered := true
-  for _, spec := range ne.Elements.Nodes {
-    if spec == nil {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
-    doc, childCovered := PrintNode(ctx, spec)
-    covered = covered && childCovered
-    items = append(items, doc)
-  }
-  // AddComma honors `format.trailingComma`: named exports are an
+func printSpecifiers(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
+  items, covered := printNodes(ctx, node.Elements())
+  // AddComma honors `format.trailingComma`: named imports and exports are an
   // ES5-permitted comma position, so "all" and "es5" both keep the
   // trailing comma; only "none" drops it.
   return printList(ctx, listShape{
@@ -90,47 +40,37 @@ func printNamedExports(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
 // list group, dispatching each named specifier and copying the module
 // specifier verbatim. The default binding, when present, joins the prefix.
 // Default-only, namespace, side-effect and attributed imports fall back
-// to the original declaration; this printer does not call printNamedImports.
+// to the original declaration; this printer does not call printSpecifiers.
 //
 // The second return value is the `covered` flag: see PrintNode.
 func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
   imp := node.AsImportDeclaration()
-  if imp == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   // Reflow a named-import clause, with or without a preceding default binding.
   // Declarations without named bindings have no supported brace-list surface
   // here; namespace bindings and attributes are handled by the guards below.
   clause := imp.ImportClause
   if clause == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    return verbatimNode(ctx, node)
   }
   clauseData := clause.AsImportClause()
-  if clauseData == nil || clauseData.NamedBindings == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   nb := clauseData.NamedBindings
-  if nb.Kind != shimast.KindNamedImports {
+  if nb == nil || nb.Kind != shimast.KindNamedImports {
     // Namespace imports (`import * as ns from "x"`) have no
     // reflow surface; leave them alone.
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    return verbatimNode(ctx, node)
   }
   // The minted text has no slot for attributes behind the module specifier or
   // for a modifier, which the checker, not the parser, rejects.
   if imp.Attributes != nil || node.Modifiers() != nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    return verbatimNode(ctx, node)
   }
   // A comment between specifiers would be dropped by the fresh separators.
   if listHasInterItemComments(ctx, nb) {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    return verbatimNode(ctx, node)
   }
-  ni := nb.AsNamedImports()
   // An empty clause (`import {} from "x"`) has nothing to break.
-  if ni == nil || ni.Elements == nil || len(ni.Elements.Nodes) == 0 {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+  if len(nb.Elements()) == 0 {
+    return verbatimNode(ctx, node)
   }
 
   // The minted prefix has no slot for a comment between the clause's first
@@ -138,7 +78,7 @@ func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   // Neither the scan of the declaration's children, which the clause masks, nor
   // the one that starts at the `{` sees it.
   if gapHasComment(ctx.Source, shimscanner.SkipTrivia(ctx.Source, clause.Pos()), shimscanner.SkipTrivia(ctx.Source, nb.Pos())) {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    return verbatimNode(ctx, node)
   }
   // The checker, not the parser, rejects a keyword beside a default binding or
   // `defer` beside names, so each part is kept wherever it stands.
@@ -150,19 +90,9 @@ func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     prefix += identifierText(name) + ", "
   }
 
-  items := make([]Doc, 0, len(ni.Elements.Nodes))
-  covered := true
-  for _, spec := range ni.Elements.Nodes {
-    if spec == nil {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
-    doc, childCovered := PrintNode(ctx, spec)
-    covered = covered && childCovered
-    items = append(items, doc)
-  }
-
-  moduleSpec := verbatim(ctx, imp.ModuleSpecifier)
-  covered = covered && !nodeSpansMultipleLines(ctx, imp.ModuleSpecifier)
+  items, covered := printNodes(ctx, nb.Elements())
+  moduleSpec, moduleCovered := verbatimNode(ctx, imp.ModuleSpecifier)
+  covered = covered && moduleCovered
   suffixParts := []Doc{Text(" from "), moduleSpec}
   if sourceHasStatementTerminator(ctx.Source, node.End()) {
     // Preserve the user's terminator decision. Emitting `;` unconditionally

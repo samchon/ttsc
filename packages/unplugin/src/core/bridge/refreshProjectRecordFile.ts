@@ -6,10 +6,12 @@ import type { HostWatchBridge } from "./HostWatchBridge";
 import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
 import { projectRecordArgumentsMatch } from "./projectRecordArgumentsMatch";
 import { projectRecordMoved } from "./projectRecordMoved";
+import { projectRecordRefusal } from "./projectRecordRefusal";
 import { projectRecordWatchInputs } from "./projectRecordWatchInputs";
 import { projectSignals } from "./projectSignals";
 import { readProjectRecordFile } from "./readProjectRecordFile";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
+import { warnUnwritableProjectRecord } from "./warnUnwritableProjectRecord";
 
 /**
  * Prove one project record against the disk before a host serves a module of
@@ -37,7 +39,9 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  * takes them, moves a record it finds stale and again until a delivery answers,
  * and observes them from then on. A project the host restored whole from its
  * cache has no delivery in this process to register it, and an input of it
- * edited while the host runs would otherwise be heard by nothing.
+ * edited while the host runs would otherwise be heard by nothing. If the files
+ * of such a record refuse a write, no later edit can move them, so the user is
+ * warned as the bridge takes it.
  *
  * The detached path replays the recorded input codecs and optional membership
  * walk, rather than proving every module independently. The observing bridge
@@ -136,6 +140,9 @@ export function refreshProjectRecordFile(
       signalProjectRecordFile(file, privateStorage, required);
       return;
     }
+    const refusal = projectRecordRefusal(file);
+    if (refusal !== undefined)
+      warnUnwritableProjectRecord(file, refusal, bridge);
     bridge.register(
       file,
       projectRecordWatchInputs(record),

@@ -18,15 +18,11 @@ import (
 func lintDefaultCase(t *testing.T, source string, options string) (*shimast.SourceFile, []*Finding) {
   t.Helper()
   file := parseTSFile(t, "/virtual/default-case.ts", source)
-  rules := RuleConfig{"default-case": SeverityError}
-  var resolver RuleResolver = rules
-  if options != "" {
-    resolver = InlineRuleResolver{
-      Rules:   rules,
-      Options: RuleOptionsMap{"default-case": json.RawMessage(options)},
-    }
+  engine, err := newRuleSnapshotEngine("default-case", json.RawMessage(options))
+  if err != nil {
+    t.Fatal(err)
   }
-  return file, NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  return file, engine.Run([]*shimast.SourceFile{file}, nil)
 }
 
 // assertDefaultCaseClean asserts that the scenario produced zero findings.

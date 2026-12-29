@@ -151,6 +151,16 @@ export interface ITtscGraphNode {
    */
   signature?: string;
 
+  /**
+   * What the documentation comment of the declaration says before its first tag,
+   * in one line and whole. The producer takes the comment that the compiler
+   * attached, so its place and layout in the source do not matter.
+   *
+   * Absent when the declaration has no such prose, and on an artifact. A saved
+   * dump of schema 8 has it nowhere, because its producer never looked.
+   */
+  doc?: string;
+
   /** The declaration span, for display and signatures. */
   evidence?: ITtscGraphEvidence;
 

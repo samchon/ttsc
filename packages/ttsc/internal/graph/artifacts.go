@@ -88,8 +88,9 @@ func IsArtifactKind(kind NodeKind) bool {
   }
 }
 
-// LoadArtifacts reads a supplied artifact publication, or nil for an omitted or
-// whitespace-only path and for os.IsNotExist acquisition failures.
+// LoadArtifacts reads a supplied artifact publication. The set is nil only for
+// an omitted or whitespace-only path: nobody named a publisher. A named file
+// that is missing or empty of artifacts is a set without artifacts.
 //
 // A missing file is not an error: the caller names a path a plugin may or may
 // not have produced, and a project that publishes nothing is the common case. A
@@ -99,7 +100,7 @@ func IsArtifactKind(kind NodeKind) bool {
 // checks JSON/field types; accepted artifact kinds and addresses are separate
 // ApplyArtifacts admission decisions.
 //
-// @evidence contracts/common.md#principled-implementation A nonblank path is read verbatim and decoded; omitted/blank paths and os.IsNotExist mean no publication, while other acquisition and JSON decode errors propagate without certifying producer origin or artifact admission.
+// @evidence contracts/common.md#principled-implementation A nonblank path is read verbatim and decoded; an omitted or blank path means no publication and os.IsNotExist one without artifacts, while other acquisition and JSON decode errors propagate without certifying producer origin or artifact admission.
 // @evidence contracts/common.md#clear-and-simple-design Native acquisition delegates decoding to ParseArtifacts so callers needing byte identity can use the same parser.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Only the supported absent-publication case is optional; decoding failures are not hidden to satisfy an expected empty graph.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish omitted path, missing file and malformed publication, following the documentation skill.
@@ -114,14 +115,15 @@ func LoadArtifacts(path string) ([]Artifact, error) {
   data, err := os.ReadFile(path)
   if err != nil {
     if os.IsNotExist(err) {
-      return nil, nil
+      return []Artifact{}, nil
     }
     return nil, err
   }
   return ParseArtifacts(data)
 }
 
-// ParseArtifacts decodes a published set from the bytes it was read as.
+// ParseArtifacts decodes a published set from the bytes it was read as. A set
+// without artifacts is empty, not nil, because nil says that none was named.
 //
 // Split from LoadArtifacts for a caller that has to hash the same bytes it
 // parses. Reading the file twice — once to state what it holds and once to
@@ -143,6 +145,9 @@ func ParseArtifacts(data []byte) ([]Artifact, error) {
   var artifacts []Artifact
   if err := json.Unmarshal(data, &artifacts); err != nil {
     return nil, err
+  }
+  if artifacts == nil {
+    return []Artifact{}, nil
   }
   return artifacts, nil
 }
@@ -261,9 +266,6 @@ func ApplyArtifacts(g *Graph, artifacts []Artifact) {
     seen[edgeKey{from: edge.From, to: edge.To, kind: wireEdgeKind(edge.Kind, edge.Origin)}] = struct{}{}
   }
   for _, tag := range g.DocTags {
-    if tag == nil {
-      continue
-    }
     target := leadingToken(tag.Text)
     if target == "" {
       continue

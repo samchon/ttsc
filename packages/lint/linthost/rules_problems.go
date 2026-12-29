@@ -7,9 +7,9 @@ package linthost
 import (
   "maps"
   "slices"
-  "strconv"
   "strings"
   "unicode"
+  "unicode/utf8"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -147,16 +147,12 @@ func isSortedSubset(subset, set []int) bool {
 
 func noDupeElseIfLogicalOperator(node *shimast.Node) shimast.Kind {
   node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindBinaryExpression {
+  if node.Kind != shimast.KindBinaryExpression {
     return shimast.KindUnknown
   }
-  expression := node.AsBinaryExpression()
-  if expression == nil || expression.OperatorToken == nil {
-    return shimast.KindUnknown
-  }
-  switch expression.OperatorToken.Kind {
+  switch operator := node.AsBinaryExpression().OperatorToken.Kind; operator {
   case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
-    return expression.OperatorToken.Kind
+    return operator
   default:
     return shimast.KindUnknown
   }
@@ -176,7 +172,7 @@ func noDupeElseIfOperands(node *shimast.Node, operator shimast.Kind, visit func(
 }
 
 // equalTokens reports whether two nodes are written with the same tokens, with
-// any trivia between them.
+// any trivia between them. An expression that is missing equals no other.
 func equalTokens(file *shimast.SourceFile, left, right *shimast.Node) bool {
   leftText := nodeText(file, left)
   rightText := nodeText(file, right)
@@ -235,18 +231,10 @@ func (noExAssign) Check(ctx *Context, node *shimast.Node) {
     return
   }
   binding := clause.VariableDeclaration.AsVariableDeclaration()
-  if binding == nil {
-    return
-  }
   names := map[string]bool{}
   noExAssignPatternNames(binding.Name(), names)
-  // A default inside a pattern is met through the pattern and by itself.
-  reported := map[*shimast.Node]bool{}
   noExAssignWrites(clause.Block, names, func(target *shimast.Node) {
-    if !reported[target] {
-      reported[target] = true
-      ctx.Report(target, "Do not assign to the exception parameter.")
-    }
+    ctx.Report(target, "Do not assign to the exception parameter.")
   })
 }
 
@@ -287,9 +275,6 @@ func noExAssignDeclaredNames(node *shimast.Node, names map[string]bool) {
     }
   }
   addStatements := func(statements *shimast.NodeList) {
-    if statements == nil {
-      return
-    }
     for _, statement := range statements.Nodes {
       switch statement.Kind {
       case shimast.KindVariableStatement:
@@ -332,7 +317,8 @@ func noExAssignDeclaredNames(node *shimast.Node, names map[string]bool) {
   }
 }
 
-// noExAssignPatternNames adds every name a binding name or pattern declares.
+// noExAssignPatternNames adds every name a binding name or pattern declares. A
+// hole of an array pattern has none.
 func noExAssignPatternNames(name *shimast.Node, names map[string]bool) {
   if name == nil {
     return
@@ -396,10 +382,7 @@ func (noMisleadingCharacterClass) Check(ctx *Context, node *shimast.Node) {
       text = stringLiteralText(pattern)
     case pattern.Kind == shimast.KindRegularExpressionLiteral && len(arguments) > 1:
       // The flags of the call replace those of the literal.
-      parts, ok := parseRegexpLiteralParts(ctx, pattern)
-      if !ok {
-        return
-      }
+      parts, _ := parseRegexpLiteralParts(ctx, pattern)
       text = parts.pattern
     }
     if !mayMisleadInClass(text) {
@@ -518,36 +501,6 @@ func misleadingSequence(sequence []int, unicodeMode bool, found *[len(misleading
   }
 }
 
-// regexHasSurrogatePair reports whether the regex source text src contains
-// a non-BMP character (code point >= U+10000) inside a character class
-// without the `u` or `v` flag. Such characters are stored as surrogate pairs in
-// the source and the class will only match one half of the pair.
-func regexHasSurrogatePair(src string) bool {
-  end := strings.LastIndex(src, "/")
-  if end < 0 || strings.ContainsAny(src[end+1:], "uv") {
-    return false
-  }
-  inClass, escaped := false, false
-  for _, r := range src[:end] {
-    if inClass && r >= 0x10000 {
-      return true
-    }
-    if escaped {
-      escaped = false
-      continue
-    }
-    switch r {
-    case '\\':
-      escaped = true
-    case '[':
-      inClass = true
-    case ']':
-      inClass = false
-    }
-  }
-  return false
-}
-
 // noLossOfPrecision: a Number literal whose requested significant digits
 // change during IEEE-754 conversion. We read the source form instead of the
 // parser's normalized .Text, which has already lost spelling and precision.
@@ -556,11 +509,7 @@ type noLossOfPrecision struct{}
 func (noLossOfPrecision) Name() string           { return "no-loss-of-precision" }
 func (noLossOfPrecision) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindNumericLiteral} }
 func (noLossOfPrecision) Check(ctx *Context, node *shimast.Node) {
-  source := strings.TrimSpace(nodeText(ctx.File, node))
-  if source == "" {
-    return
-  }
-  if numericLiteralLosesPrecision(source) {
+  if numericLiteralLosesPrecision(nodeText(ctx.File, node)) {
     ctx.Report(node, "This number literal will lose precision at runtime.")
   }
 }
@@ -572,15 +521,7 @@ type noPrototypeBuiltins struct{}
 func (noPrototypeBuiltins) Name() string           { return "no-prototype-builtins" }
 func (noPrototypeBuiltins) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindCallExpression} }
 func (noPrototypeBuiltins) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
-  }
-  callee := stripParens(call.Expression)
-  if callee == nil {
-    return
-  }
-  member, ok := referenceMemberParts(callee)
+  member, ok := referenceMemberParts(stripParens(node.Expression()))
   if !ok || member.private || member.staticKey == nil {
     return
   }
@@ -603,9 +544,6 @@ func (noAsyncPromiseExecutor) Check(ctx *Context, node *shimast.Node) {
     return
   }
   executor := stripParens(ne.Arguments.Nodes[0])
-  if executor == nil {
-    return
-  }
   if !isFunctionLikeKind(executor) {
     return
   }
@@ -652,57 +590,6 @@ func (noControlRegex) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// regexContainsControl reports whether pattern contains a literal control
-// character (U+0000–U+001F) or a \xNN, \uNNNN or, in Unicode mode, \u{N} escape
-// of one. A tab written as \t is wanted; a raw one is not. An escape without its
-// digits spells the letter, and a backslash before a raw character hides it.
-func regexContainsControl(pattern, flags string) bool {
-  unicodeMode := strings.ContainsAny(flags, "uv")
-  isControl := func(digits string) bool {
-    value, err := strconv.ParseUint(digits, 16, 32)
-    return err == nil && value < 0x20
-  }
-  for i := 0; i < len(pattern); i++ {
-    c := pattern[i]
-    if c == '\\' && i+1 < len(pattern) {
-      rest := pattern[i+2:]
-      switch pattern[i+1] {
-      case 'x':
-        if len(rest) >= 2 && isControl(rest[:2]) {
-          return true
-        }
-      case 'u':
-        if len(rest) >= 4 && isControl(rest[:4]) {
-          return true
-        }
-        if digits, _, closed := strings.Cut(rest, "}"); unicodeMode && closed && digits != "" && digits[0] == '{' && isControl(digits[1:]) {
-          return true
-        }
-      }
-      i++
-      continue
-    }
-    if c < 0x20 {
-      return true
-    }
-  }
-  return false
-}
-
-// hexDigit converts an ASCII hex byte ('0'-'9', 'a'-'f', 'A'-'F') to its
-// integer value. Returns -1 for non-hex bytes.
-func hexDigit(b byte) int {
-  switch {
-  case b >= '0' && b <= '9':
-    return int(b - '0')
-  case b >= 'a' && b <= 'f':
-    return int(b-'a') + 10
-  case b >= 'A' && b <= 'F':
-    return int(b-'A') + 10
-  }
-  return -1
-}
-
 // noIrregularWhitespace: zero-width spaces, NBSP, etc. The TS parser
 // accepts them but copy-paste into source is almost always a mistake.
 type noIrregularWhitespace struct{}
@@ -710,9 +597,6 @@ type noIrregularWhitespace struct{}
 func (noIrregularWhitespace) Name() string           { return "no-irregular-whitespace" }
 func (noIrregularWhitespace) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noIrregularWhitespace) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   text := ctx.File.Text()
   // Irregular whitespace inside a string literal is allowed, as in ESLint's
   // default `skipStrings`. The string spans are collected lazily, only once an
@@ -737,7 +621,7 @@ func (noIrregularWhitespace) Check(ctx *Context, node *shimast.Node) {
   }
   for i, r := range text {
     if isIrregularWhitespace(r) && !inString(i) {
-      ctx.ReportRange(i, i+len(string(r)), "Irregular whitespace not allowed.")
+      ctx.ReportRange(i, i+utf8.RuneLen(r), "Irregular whitespace not allowed.")
     }
   }
 }
@@ -773,32 +657,6 @@ func (noObjCalls) Check(ctx *Context, node *shimast.Node) {
   if name := readsGlobal(ctx, node.Expression(), "Math", "JSON", "Reflect", "Atomics", "Intl"); name != "" {
     ctx.Report(node, "'"+name+"' is not a function.")
   }
-}
-
-// hasAsyncModifier returns whether a function-like node carries the
-// `async` keyword. Used by no-async-promise-executor.
-func hasAsyncModifier(node *shimast.Node) bool {
-  return hasModifier(node, shimast.KindAsyncKeyword)
-}
-
-// hasModifier returns whether a node's modifier list contains a token of
-// the given kind. Generic over modifier kinds (async, static, abstract,
-// override, public/private/protected, readonly) so individual rules don't
-// have to re-implement the loop.
-func hasModifier(node *shimast.Node, kind shimast.Kind) bool {
-  if node == nil {
-    return false
-  }
-  mods := node.Modifiers()
-  if mods == nil {
-    return false
-  }
-  for _, m := range mods.Nodes {
-    if m != nil && m.Kind == kind {
-      return true
-    }
-  }
-  return false
 }
 
 func init() {

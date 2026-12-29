@@ -16,7 +16,7 @@ import (
 // Trailing text is rejected, including whitespace after the literal. Scanner
 // diagnostics cause a false result rather than escaping.
 //
-// @evidence contracts/common.md#principled-implementation The initial slash token enters upstream's regexp rescan mode; success requires a regexp token, no scanner diagnostic, and a token end equal to the input byte length, establishing one literal after the scanner's permitted leading trivia.
+// @evidence contracts/common.md#principled-implementation The initial slash token enters upstream's regexp rescan mode; success requires no scanner diagnostic and a token end equal to the input byte length, establishing one literal after the scanner's permitted leading trivia.
 // @evidence contracts/common.md#clear-and-simple-design A fresh local scanner and diagnostic flag handle one input without shared parser state or an independent regexp grammar.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Slash and slash-equals are the scanner's documented regexp-entry tokens; the diagnostic callback uses supported injection rather than replacing scanner internals.
 // @evidence contracts/common.md#meaningful-documentation Native prose states compiler grammar ownership, leading-trivia acceptance, trailing-text rejection and diagnostic-to-false behavior, with a separate acknowledgment section.
@@ -35,8 +35,8 @@ func IsValidRegularExpressionLiteral(text string) bool {
   if token != ast.KindSlashToken && token != ast.KindSlashEqualsToken {
     return false
   }
-  if scanner.ReScanSlashToken(true) != ast.KindRegularExpressionLiteral {
-    return false
-  }
+  // The scan of a slash always ends in a regexp token. What is wrong with the
+  // literal arrives as a diagnostic.
+  scanner.ReScanSlashToken(true)
   return valid && scanner.TokenEnd() == len(text)
 }

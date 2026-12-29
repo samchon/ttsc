@@ -56,7 +56,7 @@ func TestDocumentationBlockLeavesOutTheCommentsAboveIt(t *testing.T) {
       "/* @todo Plain. */\n// @todo Plain.\n",
     } {
       source := above + row.block + "\nexport const value = () => 1;\n"
-      file := parseTestSource(t, "/repo/src/value.ts", source)
+      file := parseTestSource("/repo/src/value.ts", source)
       inventory := scanTypeScriptInventory("src/value.ts", file)
       if len(inventory.Units) != 1 {
         t.Fatalf("%q has %d units", source, len(inventory.Units))

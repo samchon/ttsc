@@ -1,10 +1,10 @@
 // complexity: a function whose cyclomatic complexity exceeds the
 // configured limit is almost always doing more than one job — every
-// branching point doubles the number of paths a reader (and a test
-// suite) has to keep in mind. ESLint's default is `{ max: 20 }`, which
-// @ttsc/lint mirrors as the only built-in threshold (option-decoding is
-// deferred). The metric starts at 1 for the function entry path and
-// then adds 1 for each branching construct of its parameters and body:
+// branching point doubles the number of paths a reader (and a test suite)
+// has to keep in mind. ESLint's default is `{ max: 20 }`. The limit is
+// fixed there: the rule takes no options. The metric starts at 1 for the
+// function entry path and then adds 1 for each branching construct of its
+// parameters and body:
 //   - `if` (each `else if` parses as a nested IfStatement, so it is
 //     counted by the same arm),
 //   - `case` clauses inside `switch`,
@@ -50,9 +50,6 @@ func (complexity) Visits() []shimast.Kind {
   }
 }
 func (complexity) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   score := 1
   var walk func(*shimast.Node) bool
   walk = func(child *shimast.Node) bool {
@@ -130,17 +127,9 @@ func addsPath(node *shimast.Node) bool {
   case shimast.KindCallExpression:
     return node.AsCallExpression().QuestionDotToken != nil
   case shimast.KindBinaryExpression:
-    switch node.AsBinaryExpression().OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken,
-      shimast.KindQuestionQuestionToken,
-      shimast.KindAmpersandAmpersandEqualsToken,
-      shimast.KindBarBarEqualsToken,
-      shimast.KindQuestionQuestionEqualsToken:
-      return true
-    case shimast.KindEqualsToken:
-      return isDestructuringDefaultAssignment(node)
-    }
+    operator := node.AsBinaryExpression().OperatorToken.Kind
+    return isShortCircuitOperator(operator) ||
+      operator == shimast.KindEqualsToken && isDestructuringAssignmentTarget(node)
   }
   return false
 }

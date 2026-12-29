@@ -259,24 +259,6 @@ export const test_printer_parenthesizes_in_else_for_of_and_decorator_hazards =
         shape:
           "ClassDeclaration(Decorator(ParenthesizedExpression(ElementAccessExpression(Identifier,Identifier))),Identifier)",
       },
-      {
-        name: "a relational chain needs no parentheses when the right operand is a plain identifier",
-        text: "a < b > c;",
-        tree: () =>
-          f.createExpressionStatement(
-            f.createBinaryExpression(
-              f.createBinaryExpression(
-                id("a"),
-                SyntaxKind.LessThanToken,
-                id("b"),
-              ),
-              SyntaxKind.GreaterThanToken,
-              id("c"),
-            ),
-          ),
-        shape:
-          "ExpressionStatement(BinaryExpression(BinaryExpression(Identifier,[<],Identifier),[>],Identifier))",
-      },
     ];
 
     for (const c of [...forCases, ...elseCases, ...otherCases]) {

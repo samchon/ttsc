@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "sort"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -50,18 +51,12 @@ func reportUnreadableTypeScriptTags(
   attached attachedCommentEnds,
   inventory *artifactInventory,
 ) {
-  if file == nil || inventory == nil {
-    return
-  }
   content := file.Text()
   if !mayContainEvidenceTag(content) {
     return
   }
   lines := newLineIndex(content)
   forEachComment(file, func(_ shimast.Kind, start int, end int) {
-    if start < 0 || end > len(content) || start >= end {
-      return
-    }
     if attached.holds(start, end) {
       return
     }
@@ -157,7 +152,13 @@ func unreadableTypeScriptTags(
   config graphConfig,
 ) graphDiagnostics {
   reported := graphDiagnostics{}
-  for address, inventory := range inventories {
+  addresses := make([]string, 0, len(inventories))
+  for address := range inventories {
+    addresses = append(addresses, address)
+  }
+  sort.Strings(addresses)
+  for _, address := range addresses {
+    inventory := inventories[address]
     if inventory == nil || len(inventory.Unreadable) == 0 || !governed[address] {
       continue
     }

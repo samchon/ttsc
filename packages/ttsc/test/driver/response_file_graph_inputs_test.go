@@ -10,7 +10,7 @@ import (
 )
 
 // TestResponseFileReadsRemainCompilerGraphInputs verifies argument expansion
-// keeps its observed files in universal graph proof on both compiler targets.
+// keeps its observed files in universal graph proof.
 //
 // Literal argv can stay unchanged while an argument file changes the Program.
 //

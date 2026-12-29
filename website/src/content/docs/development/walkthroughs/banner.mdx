@@ -53,7 +53,8 @@ If nothing is configured, the build fails, `@ttsc/banner` deliberately refuses t
 packages/banner/
 ├── package.json              ← npm manifest with the ttsc auto-discovery marker
 ├── src/
-│   ├── index.ts              ← JS descriptor — compiled to lib/index.js
+│   ├── createTtscBanner.ts   ← JS descriptor factory
+│   ├── index.ts              ← Package entry, compiled to lib/index.js
 │   └── structures/
 │       ├── ITtscBannerConfig.ts
 │       ├── ITtscBannerPluginConfig.ts
@@ -61,9 +62,9 @@ packages/banner/
 ├── go.mod                    ← Go module declaration for the native source
 ├── driver/
 │   ├── banner.go             ← Linked transform logic
-│   └── config_evaluation.cjs ← Program that evaluates a config file in Node.js
+│   └── config_reader.cjs     ← Reads the banner text out of a config's exports
 └── plugin/
-    ├── main.go               ← Standalone sidecar entrypoint — 36 lines
+    ├── main.go               ← Standalone sidecar entrypoint
     └── banner.go             ← Blank-imports the linked driver package
 ```
 
@@ -72,21 +73,22 @@ The Go source ships in the npm tarball thanks to the `files` array in `package.j
 ```jsonc
 "files": [
   "README.md",
+  "driver/banner.go",
+  "driver/config_reader.cjs",
   "lib",
   "src",
   "go.mod",
-  "driver/banner.go",
-  "driver/config_evaluation.cjs",
   "plugin/banner.go",
-  "plugin/main.go"
+  "plugin/main.go",
+  "!**/*_test.go"
 ]
 ```
 
 The descriptor points at `driver/`, a linked Go package. `ttsc` builds a generic native host plus this package on the consumer machine the first time the plugin is loaded, then caches the binary. See [Architecture](/docs/development/reference/architecture) for the full cache key.
 
-## The JS descriptor (`src/index.ts`)
+## The JS descriptor (`src/createTtscBanner.ts`)
 
-This is the shipped `packages/banner/src/index.ts` with its doc comments elided:
+`src/index.ts` re-exports the factory and the config types. This is the shipped `packages/banner/src/createTtscBanner.ts` with its doc comments elided:
 
 ```ts
 import crypto from "node:crypto";
@@ -95,25 +97,37 @@ import path from "node:path";
 
 import type { ITtscBannerPluginConfig } from "./structures";
 
-export * from "./structures/index";
-
 type TtscPluginDescriptor = {
+  capabilities: { emitProvenance: true; environmentInputs: true };
+
   hostInputs?: string[];
+
   hostInputHashes?: Record<string, string | null>;
+
   hostInputRealpaths?: Record<string, string | null>;
+
   name: string;
+
   source: string;
+
   stage?: "check" | "transform";
 };
 
 type TtscPluginFactoryContext<TConfig> = {
   binary: string;
+
   cwd: string;
+
   dirname: string;
+
   filename: string;
+
   pluginConfigDir?: string;
+
   plugin: TConfig;
+
   projectRoot: string;
+
   tsconfig: string;
 };
 
@@ -140,6 +154,13 @@ export default function createTtscBanner(
 
   const configInputs = bannerConfigInputs(context);
   return {
+    // The host reads only ttsc's own variables (`TTSC_NODE_BINARY` and its
+    // kin) and `NODE_PATH`, which key a runtime build already, so a project
+    // using it keeps its runtime emit across unrelated environment changes
+    // (samchon/ttsc#1856). An executable banner config is evaluated under the
+    // whole environment; a variable it reads is outside every proof, as for
+    // every plugin configuration, and `ttsx --no-cache` is the opt-out.
+    capabilities: { emitProvenance: true, environmentInputs: true },
     hostInputHashes: configInputs.hashes,
     hostInputRealpaths: configInputs.realpaths,
     hostInputs: configInputs.inputs,
@@ -168,11 +189,6 @@ const DIRECTORY_INPUT_HASH = crypto
   .update("ttsc:host-input:directory\0")
   .digest("hex");
 
-/**
- * Mirror native config resolution for a nonblank string `configFile` or for
- * upward discovery, retaining the absent candidates that could supersede or
- * make ambiguous the match. Native evaluation rejects any other `configFile`.
- */
 function bannerConfigInputs(
   context: TtscPluginFactoryContext<ITtscBannerPluginConfig>,
 ): {
@@ -234,18 +250,14 @@ function hostInputRealpath(file: string): string | null {
   }
 }
 
-/**
- * Observe one candidate's existence, content digest and physical target with a
- * single stat for absent paths. A directory is never a config file.
- */
 function observeConfigCandidate(file: string): {
   existsAsFile: boolean;
   hash?: string | null;
   realpath: string | null;
 } {
-  let stat: fs.Stats;
+  let stat: fs.BigIntStats;
   try {
-    stat = fs.statSync(file);
+    stat = fs.statSync(file, { bigint: true });
   } catch {
     return { existsAsFile: false, hash: null, realpath: null };
   }
@@ -253,19 +265,39 @@ function observeConfigCandidate(file: string): {
   if (stat.isDirectory()) {
     return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
   }
+  if (!stat.isFile()) return { existsAsFile: true, realpath };
   try {
-    const hash = crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(file))
-      .digest("hex");
-    // Only a directory may publish the host's directory marker (#3343).
-    if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
-    return { existsAsFile: true, hash, realpath };
+    // A pipe may replace the file after stat. Never wait for a writer (#3572).
+    const descriptor = fs.openSync(
+      file,
+      fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0),
+    );
+    try {
+      const opened = fs.fstatSync(descriptor, { bigint: true });
+      if (
+        !opened.isFile() ||
+        opened.dev !== stat.dev ||
+        opened.ino !== stat.ino
+      )
+        return { existsAsFile: true, realpath };
+      const hash = crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(descriptor))
+        .digest("hex");
+      // Only a directory may publish the host's directory marker (#3343).
+      if (hash === DIRECTORY_INPUT_HASH)
+        return { existsAsFile: true, realpath };
+      return { existsAsFile: true, hash, realpath };
+    } finally {
+      fs.closeSync(descriptor);
+    }
   } catch {
     return { existsAsFile: true, hash: null, realpath };
   }
 }
 ```
+
+`observeConfigCandidate` reads only regular files. It opens a candidate without waiting and compares the opened file with the earlier `stat`, so a pipe that replaces the file cannot block the host.
 
 The returned descriptor has three routing fields:
 
@@ -273,7 +305,9 @@ The returned descriptor has three routing fields:
 - `source: path.resolve(context.dirname, "..", "driver")`: absolute path to the linked Go package. `context.dirname` is the directory holding the compiled `lib/index.js` (the load-mode-independent replacement for `__dirname`, which is undefined when a descriptor loads as `.ts` source or ESM); `..` steps up to the package root; `driver` is the Go source folder that calls `driver.RegisterPlugin`.
 - `stage: "transform"`: declares this plugin participates in the AST transform path. Because this descriptor points at linked `driver/`, the selected native host receives `check`, `transform`, and `build` while banner participates through `driver.RegisterPlugin`. Omit `stage` and you get the same default.
 
-The other three fields declare the files the native transform reads to find its config. `ttsc` cannot see those reads, because they happen in Go after the descriptor returns:
+`capabilities` states what the host may rely on. The linked driver records which source each output came from, and it reads no environment variable that the build key lacks. See [Plugin protocol](/docs/development/concepts/protocol#shape).
+
+The three `hostInput` fields declare the files the native transform reads to find its config. `ttsc` cannot see those reads, because they happen in Go after the descriptor returns:
 
 - `hostInputs`: every candidate the native discovery probes, from the tsconfig directory (or the host's `pluginConfigDir`) up to the first directory that holds one, or the single file `configFile` names. `ttsc` watches each of them, so adding, editing, or removing a `banner.config.*` file rebuilds.
 - `hostInputHashes` holds file digests, the directory marker or `null` for absence.
@@ -315,7 +349,6 @@ This is the standalone utility entrypoint for the package. The published `@ttsc/
 package main
 
 import (
-  "fmt"
   "os"
 
   "github.com/samchon/ttsc/packages/ttsc/utility"
@@ -328,24 +361,7 @@ func main() {
 }
 
 func run(args []string) int {
-  if len(args) == 0 {
-    fmt.Fprintln(os.Stderr, "@ttsc/banner: command required (expected build|transform|check|version)")
-    return 2
-  }
-  switch args[0] {
-  case "-v", "--version", "version":
-    fmt.Fprintf(os.Stdout, "@ttsc/banner %s\n", version)
-    return 0
-  case "build":
-    return utility.RunBuild(args[1:])
-  case "transform":
-    return utility.RunTransform(args[1:])
-  case "check":
-    return utility.RunCheck(args[1:])
-  default:
-    fmt.Fprintf(os.Stderr, "@ttsc/banner: unknown command %q\n", args[0])
-    return 2
-  }
+  return utility.RunCommandWithIO("@ttsc/banner", version, args, os.Stdout, os.Stderr)
 }
 ```
 
@@ -363,14 +379,13 @@ In Go, every file belongs to a package. A package named `main` is special: it pr
 
 ```go
 import (
-  "fmt"
   "os"
 
   "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 ```
 
-The `import` block lists every package this file uses. `fmt` and `os` are part of Go's standard library; `utility` is the generic host used by the standalone sidecar entrypoint.
+The `import` block lists every package this file uses. `os` is part of Go's standard library; `utility` is the generic host used by the standalone sidecar entrypoint.
 
 Go convention puts standard-library imports first, then a blank line, then third-party imports. `gofmt` enforces it.
 
@@ -398,23 +413,28 @@ Every shipped plugin's `main.go` uses this idiom. Copy it.
 
 ### Dispatch on the first argument
 
+`run` passes the package name, the version, the arguments and both streams to [`utility.RunCommandWithIO`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/utility/command.go). The three utility plugins share this dispatcher:
+
 ```go
-if len(args) == 0 {
-  fmt.Fprintln(os.Stderr, "@ttsc/banner: command required (expected build|transform|check|version)")
-  return 2
-}
-switch args[0] {
-case "-v", "--version", "version":
-  ...
-case "build":
-  return utility.RunBuild(args[1:])
-case "transform":
-  return utility.RunTransform(args[1:])
-case "check":
-  return utility.RunCheck(args[1:])
-default:
-  fmt.Fprintf(os.Stderr, "@ttsc/banner: unknown command %q\n", args[0])
-  return 2
+func RunCommandWithIO(packageName, version string, args []string, stdout, stderr io.Writer) int {
+  if len(args) == 0 {
+    fmt.Fprintf(stderr, "%s: command required (expected build|transform|check|version)\n", packageName)
+    return 2
+  }
+  switch args[0] {
+  case "-v", "--version", "version":
+    fmt.Fprintf(stdout, "%s %s\n", packageName, version)
+    return 0
+  case "build":
+    return RunBuildWithIO(args[1:], stdout, stderr)
+  case "transform":
+    return RunTransformWithIO(args[1:], stdout, stderr)
+  case "check":
+    return RunCheckWithIO(args[1:], stdout, stderr)
+  default:
+    fmt.Fprintf(stderr, "%s: unknown command %q\n", packageName, args[0])
+    return 2
+  }
 }
 ```
 
@@ -424,31 +444,34 @@ The `switch` is Go's `case` statement. Notable details:
 
 - **No fall-through by default.** Unlike C/JavaScript, Go's `switch` does not fall through to the next case unless you write `fallthrough`. Each `case` is implicitly broken.
 - **Comma-separated case labels.** `case "-v", "--version", "version":` matches any of the three strings: a concise way to handle aliases.
-- **`%q` quotes the value.** `fmt.Fprintf(... %q ...)` prints the string with surrounding quotes and escaped characters. Useful for error messages so an empty string or a tab character is visible.
+- **`%q` quotes the value.** `fmt.Fprintf(stderr, "... %q ...", args[0])` prints the string with surrounding quotes and escaped characters. Useful for error messages so an empty string or a tab character is visible.
 
 ### Error printing
 
 ```go
-fmt.Fprintln(os.Stderr, "@ttsc/banner: command required ...")
+fmt.Fprintf(stderr, "%s: unknown command %q\n", packageName, args[0])
 ```
 
-`fmt.Fprintln(w io.Writer, ...)` writes to any writer. Errors go to `os.Stderr`; the host prints stderr verbatim to the user. Successful protocol output goes to `os.Stdout` (mainly `transform`'s JSON envelope).
+`fmt.Fprintf(w io.Writer, ...)` writes to any writer, so a test can pass a buffer. `run` passes `os.Stdout` and `os.Stderr`. Errors go to `stderr`; the host prints stderr verbatim to the user. Successful protocol output goes to `stdout` (mainly `transform`'s JSON envelope).
 
 **Convention.** Prefix every plugin error with the plugin name (`@ttsc/banner: ...`) so users grepping `ttsc`'s output can find the source.
 
 ### Where the actual banner logic is
 
-The case branches all call into `utility.Run*`:
+The case branches call the three operations of the host:
 
 ```go
-case "build":     return utility.RunBuild(args[1:])
-case "transform": return utility.RunTransform(args[1:])
-case "check":     return utility.RunCheck(args[1:])
+case "build":
+  return RunBuildWithIO(args[1:], stdout, stderr)
+case "transform":
+  return RunTransformWithIO(args[1:], stdout, stderr)
+case "check":
+  return RunCheckWithIO(args[1:], stdout, stderr)
 ```
 
-These three functions live in `packages/ttsc/utility/host.go`. The generic host used when a linked transform package needs an executable wrapper. The banner-specific code is not in this file; it is registered by `packages/banner/driver/banner.go`.
+These functions live in `packages/ttsc/utility/host.go`, the generic host used when a linked transform package needs an executable wrapper. The banner-specific code is not in this file; it is registered by `packages/banner/driver/banner.go`.
 
-`args[1:]` drops the subcommand (`args[0]`) and passes the remaining flags. The flag set parsed by `utility.Run*` includes `--cwd`, `--tsconfig`, `--plugins-json`, `--emit`, `--noEmit`, `--outDir`, `--quiet`, `--verbose`. The same flags every plugin in this repo accepts.
+`args[1:]` drops the subcommand (`args[0]`) and passes the remaining flags. The flag set they parse includes `--cwd`, `--tsconfig`, `--plugins-json`, `--emit`, `--noEmit`, `--outDir`, `--quiet`, `--verbose`. The same flags every plugin in this repo accepts.
 
 ### `plugin/banner.go`
 
@@ -465,7 +488,7 @@ The standalone `plugin/` command blank-imports `driver/` so the driver's `init()
 The full transform code lives in [`packages/banner/driver/banner.go`](https://github.com/samchon/ttsc/tree/master/packages/banner/driver/banner.go). For banner, the relevant slice is:
 
 1. **`init`** calls `driver.RegisterPlugin(plugin{})`, making this package visible to whichever native host links it.
-2. **`SourcePreamble(ctx driver.PluginContext)`** receives the paired project plugin entry and calls `parseBanner(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig)`.
+2. **`SourcePreamble(ctx driver.PluginContext)`** receives the paired project plugin entry and calls `parseBanner(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)`. The last argument receives a report of every file the config resolution read.
 3. **`parseBanner`** delegates to **`resolveBannerText`** for config resolution, then formats the resulting text into a JSDoc `/** ... @packageDocumentation */` block. `resolveBannerText` tries, in order:
    - `config["configFile"]` path to a `banner.config.*` file (explicit override);
    - upward filesystem walk looking for any `banner.config.{ts,cts,mts,js,cjs,mjs,json}`, anchored at the launcher-provided `TTSC_PLUGIN_CONFIG_DIR` project root when set (the tsconfig may be a generated wrapper in a temp directory), otherwise at the tsconfig directory.
@@ -474,36 +497,37 @@ The full transform code lives in [`packages/banner/driver/banner.go`](https://gi
 
 Prefer source-level transformations over post-emit edits. The host overlays the preamble before parsing so the compiler carries it into `.js` and `.d.ts` output. The host also corrects source-map offsets through `AdjustEmittedSourceMap` in `makeSourcePreambleWriteFile` (see [Recipes: Source Maps](/docs/development/authoring/recipes#source-maps)) and re-anchors diagnostics onto the authored file. Plugin authors do not need to implement these corrections.
 
-For TypeScript configs such as `banner.config.ts`, banner evaluates the module through `ttsx` and reads its JSON result from the last line of stdout. An injected `TTSC_TTSX_BINARY` takes precedence; otherwise the launcher and compiler resolve from the project being compiled. See `loadBannerTypeScriptConfigFile` and [Architecture: Injected into the plugin process](/docs/development/reference/architecture#injected-into-the-plugin-process).
+The shared `configloader.Loader` in `packages/ttsc/driver/configloader` evaluates the config, for banner as for strip. It runs a TypeScript config such as `banner.config.ts` through `ttsx` and a JavaScript one through Node.js, and reads the JSON result from the last line of stdout. An injected `TTSC_TTSX_BINARY` takes precedence; otherwise the launcher and compiler resolve from the project being compiled. Banner gives the loader its name and `driver/config_reader.cjs`, which reads the text out of what the module exports. See [Architecture: Injected into the plugin process](/docs/development/reference/architecture#injected-into-the-plugin-process).
 
 ### Sidebar: `defer prog.Close()` is a hard rule
 
-`utility.RunBuild` hides the Program lifecycle behind a helper, but the moment you copy this shape with `driver.LoadProgram`, you own the leased Checker. Every `driver.LoadProgram` call must be paired with `defer prog.Close()` on the very next line:
+`utility.RunBuildWithIO` hides the Program lifecycle behind a helper, but the moment you copy this shape with `driver.LoadProgram`, you own the leased Checker. Every `driver.LoadProgram` call must be paired with `defer prog.Close()` as soon as the error and the config diagnostics are checked:
 
 ```go
-prog, _, err := driver.LoadProgram(cwd, tsconfig, driver.LoadProgramOptions{})
+prog, parseDiags, err := driver.LoadProgram(cwd, tsconfig, driver.LoadProgramOptions{})
 if err != nil { return 2 }
+if len(parseDiags) > 0 { return 2 } // prog is nil; print the diagnostics first
 defer prog.Close()
 ```
 
-Forget it and the lease leaks back to the pool. After a handful of invocations subsequent loads stall silently. The symptom is `ttsc --watch` hanging without printing a diagnostic. Banner gets away without writing the line because the close lives inside `utility.RunBuild`; your third-party plugin will not.
+Without it, the Program keeps its leased checker, and the processes of its content mappers run until the plugin exits. Banner gets away without writing the line because the close lives inside `utility.RunBuildWithIO`; your third-party plugin will not.
 
 ### Sidebar: why exit 2 on `fix` / `format`
 
-The `default` branch in `run` rejects `fix` and `format` with exit 2 because the host only spawns those subcommands against executable `stage: "check"` plugins. If a transform-stage sidecar dispatcher ever receives one, something is wrong upstream and the safe move is "fail loud." Conversely, a **check-stage plugin** that does not implement `fix` should also exit non-zero with a human-readable stderr message. The host treats every non-zero exit as failure and prints stderr verbatim, with no special-cased phrase ([Plugin protocol → Unsupported `fix`/`format`](/docs/development/concepts/protocol#unsupported-fix-format)). Returning `0` from an unknown subcommand is a bug: `ttsc fix` would silently no-op and the user would never know.
+The `default` branch in `RunCommandWithIO` rejects `fix` and `format` with exit 2 because the host only spawns those subcommands against executable `stage: "check"` plugins. If a transform-stage sidecar dispatcher ever receives one, something is wrong upstream and the safe move is "fail loud." Conversely, a **check-stage plugin** that does not implement `fix` should also exit non-zero with a human-readable stderr message. The host treats every non-zero exit as failure and prints stderr verbatim, with no special-cased phrase ([Plugin protocol → Unsupported `fix`/`format`](/docs/development/concepts/protocol#unsupported-fix--format)). Returning `0` from an unknown subcommand is a bug: `ttsc fix` would silently no-op and the user would never know.
 
 ## What to copy, what to ignore for your own plugin
 
 **Copy:**
 
-- The `main` → `run` → `switch` shape. Every shipped plugin uses it; so do the canonical fixtures.
+- The `main` → `run` → `switch` shape, with the streams as parameters. Every shipped plugin uses it; so do the canonical fixtures.
 - The "exit 2 on unknown subcommand" convention. The host treats every non-zero exit as failure; 2 is the universally-understood "argument or config problem" code.
 - The "prefix every stderr line with the plugin name" convention.
 - The `--cwd` / `--tsconfig` / `--plugins-json` flag set: these are the host-provided flags every plugin receives (see [Plugin protocol → CLI Commands](/docs/development/concepts/protocol#cli-commands)).
 
 **Do not copy:**
 
-- The package-specific banner config loader unless your plugin really needs TypeScript config-file execution.
+- The config file itself, unless your plugin really needs one that executes TypeScript.
 - The `plugin/banner.go` wrapper when your descriptor points directly at an executable command package.
 - Position-based linked registration unless your descriptor source is a non-`main` package. Executable plugins usually read their own `--plugins-json` payload and call `driver.LoadProgram` directly.
 

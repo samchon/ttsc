@@ -8,6 +8,13 @@ import (
 // TestLSPAwaitThenableSuggestionExecutesExactToken verifies quickfix.ttsc
 // exposes and applies only the await keyword deletion while preserving trivia.
 //
+// The keyword is removed from the user's text by its place, so a range that
+// reaches the operand would take the comment between them.
+//
+//  1. Ask for the quick fixes of an await with a comment before its operand.
+//  2. Require the one suggestion with its title, kind and command.
+//  3. Execute it, and require the text without the keyword alone.
+//
 // @evidence contracts/testing.md#behavioral-verification Quickfix discovery offers the literal await-removal title and execution deletes only await, preserving the intervening comment and spacing.
 // @evidence contracts/testing.md#independent-expectations The independently authored full async-function text, exact title and quickfix command specify the token deletion without observing another implementation.
 // @evidence contracts/testing.md#distinguishing-cases A comment immediately after await distinguishes token-only deletion from trivia deletion; the fix-all companion rejects applying this opt-in rewrite automatically.

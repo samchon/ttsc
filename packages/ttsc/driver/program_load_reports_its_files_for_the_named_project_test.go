@@ -17,6 +17,10 @@ type casePolicyFS struct {
   policy tspath.CaseSensitivity
 }
 
+func (fs casePolicyFS) CaseSensitivity() tspath.CaseSensitivity {
+  return fs.policy
+}
+
 // TestProgramLoadReportsItsFilesForTheNamedProject verifies a load writes its
 // Program's files where a watch coordinator asked, and only for the project it
 // named under the Program's case policy, because a watch build that ran a

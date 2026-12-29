@@ -22,7 +22,8 @@ import { signDiagnosticsReceipt } from "../../internal/signDiagnosticsReceipt";
  * 1. Run each population of plugins with and without emit; every program passes.
  * 2. End each program in failure, with and without the receipt that says it
  *    reported the whole Program, by a signal, and by a refused start. Ask for
- *    the files the rules read, and run a flag that needs no project.
+ *    the files the rules read, and run a flag that needs no project. Fail a
+ *    project that the check hands on.
  * 3. Read the compiler's report: diagnostics, and the emitted files a verbose
  *    build lists but a quiet one hides.
  *
@@ -59,9 +60,16 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
   const lint = plugin("lint", "check", true);
   const audit = plugin("audit", "check");
   const compile = plugin("compile", "transform");
+  const inside: ITtscLoadedNativePlugin = { ...lint, linkedCheck: true };
+  const banner: ITtscLoadedNativePlugin = {
+    ...plugin("banner", "transform"),
+    kind: "linked",
+  };
 
   type Answer = {
     error?: Error;
+    /** What a check that reports its inputs writes beside its answer. */
+    observations?: object;
     /** The receipt of a whole report, or one signed for another process. */
     receipt?: "own" | "foreign";
     signal?: NodeJS.Signals;
@@ -70,6 +78,8 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     stdout?: string;
   };
   let log: string[] = [];
+  /** What the load hears about building the check's own host. */
+  let spared: boolean | undefined;
   const build = (
     plugins: ITtscLoadedNativePlugin[],
     options: RunBuildOptions,
@@ -77,6 +87,7 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     unloadable?: Error,
   ) => {
     log = [];
+    spared = undefined;
     const edges: BuildEdges = {
       node: () => process.execPath,
       plugins: function* (request) {
@@ -86,6 +97,8 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
           "only a format needs no transform host",
         );
         if (unloadable !== undefined) throw unloadable;
+        const spares = request.skipStandaloneCheck;
+        if (typeof spares === "function") spared = spares(plugins);
         return { nativePlugins: plugins } as unknown as ReturnType<
           typeof loadProjectPlugins
         >;
@@ -111,6 +124,13 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
           assert.deepEqual(args.slice(0, 2), ["-p", at("tsconfig.json")]);
         const answer = answers[request] ?? {};
         const env = spawned!.env!;
+        const record = "--check-observations-json=";
+        const file = args.find((arg) => arg.startsWith(record));
+        if (file !== undefined)
+          fs.writeFileSync(
+            file.slice(record.length),
+            JSON.stringify(answer.observations),
+          );
         const receipt =
           answer.receipt === undefined
             ? ""
@@ -159,6 +179,7 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     "a killed check, whatever it reported",
     "the second check fails",
     "a failed format",
+    "a failed check inside the transform's host",
   ];
   for (const [name, plugins, options, answers, programs, status] of [
     // 1. Every program passes.
@@ -214,6 +235,14 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       emit,
       {},
       ["lint check", "audit check", "compile build"],
+      0,
+    ],
+    [
+      "a check inside the transform's host",
+      [inside, banner],
+      analyze,
+      {},
+      ["banner check"],
       0,
     ],
     ["format writes and ends", [lint, compile], format, {}, ["lint format"], 0],
@@ -315,6 +344,14 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       2,
     ],
     [
+      "a failed check inside the transform's host",
+      [inside, banner],
+      analyze,
+      { "banner check": { ...whole, status: 3 } },
+      ["banner check"],
+      3,
+    ],
+    [
       "a failed transform with a receipt",
       [compile],
       emit,
@@ -351,6 +388,9 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       assert.deepEqual(log, programs);
       assert.equal(result.status, status);
       assert.equal(result.checkFailed === true, rejected.includes(name));
+      // Only a check inside another host needs no host of its own built.
+      if (plugins.length !== 0)
+        assert.equal(spared, programs.includes("banner check"));
     });
 
   // Plugins that do not load end the build. The compiler still checks.
@@ -364,19 +404,64 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
   });
   // Nobody knows which project an unread response file selects, so a compiler
   // that found nothing wrong with it proves nothing about this one.
-  for (const [status, words, message] of [
-    [0, "", /^ttsc: compiler project selection unavailable: .*ENOENT/],
-    [1, "error TS6050: Unable to open file.\n", /^error TS6050/],
+  for (const [file, status, words, message] of [
+    [
+      "@absent.rsp",
+      0,
+      "",
+      /^ttsc: compiler project selection unavailable: .*ENOENT/,
+    ],
+    ["@src", 0, "", /selection unavailable: .*is not a regular file/],
+    ["@absent.rsp", 1, "error TS6050: Unable to open file.\n", /^error TS6050/],
   ] as const)
-    ledger.row(`an unread response file and compiler status ${status}`, () => {
+    ledger.row(`${file} unread and compiler status ${status}`, () => {
       const result = build(
         [lint],
-        { ...emit, passthrough: ["@absent.rsp"] },
+        { ...emit, passthrough: [file] },
         { "tsc emit": { status, stderr: words } },
       );
       assert.deepEqual(log, ["tsc emit"], "no plugin is loaded for it");
       assert.equal(result.status, status === 0 ? 2 : status);
       assert.match(result.stderr, message);
+    });
+
+  // The check hands a project of the workspace on, and nothing is emitted
+  // before that one passed too.
+  const delegating: ITtscLoadedNativePlugin = {
+    ...lint,
+    capabilities: { checkObservations: true, workspaceProjectChecks: true },
+  };
+  const peer = at("peer", "tsconfig.json");
+  for (const [status, programs] of [
+    [0, ["lint check", "tsc emit guarded"]],
+    [4, ["lint check"]],
+  ] as const)
+    ledger.row(`a project handed on ends in ${status}`, () => {
+      const asked: (readonly string[])[] = [];
+      const result = build(
+        [delegating],
+        {
+          ...emit,
+          checkWorkspaceProjects: (_config, configs) => {
+            asked.push(configs);
+            return { diagnostics: [], status, stderr: "", stdout: "" };
+          },
+        },
+        {
+          "lint check": {
+            observations: {
+              hostInputHashes: {},
+              hostInputRealpaths: {},
+              hostInputs: [],
+              workspaceConfigs: [peer],
+            },
+          },
+        },
+      );
+      assert.deepEqual(asked, [[peer]]);
+      assert.deepEqual(log, programs);
+      assert.equal(result.status, status);
+      assert.equal(result.checkFailed === true, status !== 0);
     });
 
   // Of a failure without a receipt, both the plugin's words and the compiler's
@@ -513,6 +598,13 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       "",
     ].join("\n"),
   );
+  // The compiler's statistics end without a line break.
+  const measured = build(
+    [],
+    { ...emit, quiet: false },
+    { "tsc emit guarded": { stdout: `${written.stdout}Files:  1` } },
+  );
+  assert.equal(measured.stdout, `Files:  1\n${verbose.stdout}`);
   const failed = build([], emit, { "tsc emit guarded": broken });
   assert.deepEqual(
     failed.diagnostics.map(({ category, code, line }) => [

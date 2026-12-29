@@ -27,7 +27,8 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestTypeScriptInventoryIncludesTSXProgramFiles runs as a Go unit entry in the native package. loadTypeScriptInventories executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestTypeScriptInventoryIncludesTSXProgramFiles(t *testing.T) {
-  root := newMemoryProject("", nil).root
+  project := newMemoryProject("", nil)
+  root := project.root
   file := shimparser.ParseSourceFile(
     shimast.SourceFileParseOptions{
       FileName: shimtspath.RootedFilePathFromAbsolute(filepath.Join(root, "view.tsx")),
@@ -39,8 +40,9 @@ func TestTypeScriptInventoryIncludesTSXProgramFiles(t *testing.T) {
     root,
     []*shimast.SourceFile{file},
     anchoredGraph(root, graphConfig{Claims: []claimSpec{{
-      Type: artifactTypeScript,
+      Type: artifactTypeScript, Files: mustGlobSet(t, []string{"**/*"}),
     }}}),
+    project.inputReader(),
   )["view.tsx"]
   if inventory == nil {
     t.Fatal("TSX Program file was not indexed")

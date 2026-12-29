@@ -21,7 +21,9 @@ import { type IGraphScene, createSceneGraph } from "../internal/resolverGraph";
  */
 export function test_ttscgraph_details_projects_every_fact_and_relation(): void {
   const file = "src/shop.ts";
-  const decorators = [{ name: "Injectable", arguments: [] }];
+  const decorators = [
+    { name: "Injectable", arguments: [{ literal: "root" }, {}] },
+  ];
   const docTags = [{ name: "evidence", text: "docs/shop.md#sell Why." }];
   const shop: IGraphScene = {
     nodes: [

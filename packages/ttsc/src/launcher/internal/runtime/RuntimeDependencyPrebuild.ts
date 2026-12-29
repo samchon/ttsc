@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
-import { ProcessTree } from "./ProcessTree";
+import { ProcessTree } from "../../../system/process/ProcessTree";
 import { readDependencyHints } from "./readDependencyHints";
 import { workspaceReferenceDependencies } from "./workspaceReferenceDependencies";
 import { writeRuntimeManifest } from "./writeRuntimeManifest";

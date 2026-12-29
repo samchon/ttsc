@@ -4,10 +4,10 @@ import path from "node:path";
 
 import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
-import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies the system store admits a producer and checks for a late hit.
@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The real store guard controls admission, registration, retirement and two cache requests ordered by the miss notification.
  * @evidence contracts/testing.md#independent-expectations Only the first publication should compile. Its authored bytes, a new waiter file and the removal of current witness the effects.
- * @evidence contracts/testing.md#distinguishing-cases A digest, invalid names, links, a busy producer and one that finished before admission exercise separate decisions.
+ * @evidence contracts/testing.md#distinguishing-cases A digest, invalid names, links below a live and below an ended producer, a busy producer and one that finished before admission exercise separate decisions.
  * @evidence contracts/testing.md#execution-ownership This unit uses a temporary store and a synchronous pause callback without sleeping or launching a process.
  */
 export function test_runtime_build_admission_guards_the_system_store(): void {
@@ -59,10 +59,16 @@ export function test_runtime_build_admission_guards_the_system_store(): void {
     if (process.platform === "win32") fs.rmdirSync(current);
     else fs.unlinkSync(current);
   }
-  const peer = acquireDependencyBuildLock(lock);
-  assert.ok(peer);
+  const taken = ttsxLock(lock);
+  const peer = AuthoredLock.acquire(taken);
   const waiters = path.join(current, "waiters");
-  for (const link of [waiters, path.join(current, "observers")]) {
+  // A run writes into `waiters` of a live producer and into `observers` of one
+  // that ended.
+  for (const [link, pid] of [
+    [waiters, process.pid],
+    [path.join(current, "observers"), AuthoredLock.ABSENT_PID],
+  ] as const) {
+    AuthoredLock.rewriteOwner(taken, { pid });
     fs.symlinkSync(target, link, "junction");
     try {
       assert.equal(
@@ -75,11 +81,13 @@ export function test_runtime_build_admission_guards_the_system_store(): void {
       else fs.unlinkSync(link);
     }
     assert.equal(fs.existsSync(waiters), false);
+    assert.equal(peer.owns(), true, "the producer keeps its lock");
   }
+  AuthoredLock.rewriteOwner(taken, { pid: process.pid });
   const retry = RuntimeBuildAdmission.enter(lock, canChange, {
     pause: () => {
       assert.equal(fs.readdirSync(waiters).length, 1);
-      assert.ok(releaseDependencyBuildLock(lock, peer));
+      assert.ok(taken.release(peer));
     },
   });
   assert.equal(retry, "retry");

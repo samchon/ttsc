@@ -101,9 +101,9 @@ func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
     t.Helper()
     config := project.config(t, strings.Replace(claimed, "REFERENCE", reference, 1))
     inputs := newRefusingInputs(refused, project.inputs)
-    config.inputs = evidenceInputReader{host: rule.NewProjectInputTrace(inputs)}
-    resolveGraphBases(project.root, &config)
-    addresses, failed, reported := configuredPrismaAddressesWithHealth(config)
+    addresses, failed, reported := configuredPrismaAddresses(config, newPrismaCapture(evidenceSession{
+      inputs: evidenceInputReader{host: rule.NewProjectInputTrace(inputs)},
+    }))
     return inputs, len(addresses), len(failed), problemMessages(reported)
   }
   for _, scenario := range []struct{ refused, reference, want string }{

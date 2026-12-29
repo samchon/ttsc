@@ -46,7 +46,7 @@ func (noUnsafeArgument) Check(ctx *Context, node *shimast.Node) {
     return
   }
   compare := func(argument *shimast.Node, t *shimchecker.Type) *noUnsafeAssignmentTypePair {
-    parameter := floatingPromiseSignatureParameterType(ctx.Checker, signature, position, callee)
+    parameter := parameterTypeAt(ctx.Checker, signature, position, callee)
     position++
     return noUnsafeAssignmentCompareTypes(ctx, t, parameter, argument, map[*shimchecker.Type]map[*shimchecker.Type]struct{}{})
   }

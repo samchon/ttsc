@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
+import { LocalEntryTimes } from "./LocalEntryTimes";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { WatchPaths } from "./WatchPaths";
@@ -46,6 +47,8 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @param files The resolved paths of the Program the traced run loaded.
  * @param cwd The directory the run started in, from which its errors name
  *   files.
+ * @param times Gives the time of an entry by the clock of this computer. By
+ *   default one for this project alone.
  * @evidence contracts/common.md#principled-implementation Every place comes from the compiler's own lookup of an import or a reference it did not find; a manifest changed since the run began is stamped as moved, because the run may have read either state.
  * @evidence contracts/common.md#clear-and-simple-design One pass collects each unresolved import's section and turns its lines into places; running the compiler belongs to the caller.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The one resolution rule applied is where a package's directory lies, and only for a search the trace names; the two error sentences read are pinned against the compiler by a Go unit, as the trace is.
@@ -61,6 +64,7 @@ export function unresolvedImportPlaces(
   since: number,
   files: readonly string[] = [],
   cwd: string = root,
+  times: LocalEntryTimes = LocalEntryTimes.ofProject(root),
 ): UnresolvedImportPlace[] {
   const members = new Set(files);
   const missingFiles = new Set<string>();
@@ -176,7 +180,10 @@ export function unresolvedImportPlaces(
   }
   const readAsItIs = (location: string): boolean =>
     changedBeforeRead(
-      WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(location)),
+      times.changedAt(
+        location,
+        WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(location)),
+      ),
       since,
       CLOCK_LAG_MS,
     );

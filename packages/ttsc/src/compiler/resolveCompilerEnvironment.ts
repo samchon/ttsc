@@ -1,3 +1,5 @@
+import { SidecarEnvironment } from "./internal/sharedHost/SidecarEnvironment";
+
 /**
  * Capture one invocation's environment and explicit content-mapper permission.
  *
@@ -17,23 +19,14 @@
 export function resolveCompilerEnvironment(
   runExternalCode?: boolean,
   inherited: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
   const env = { ...inherited };
-  if (process.platform === "win32") {
-    const selected = new Map<
-      string,
-      { key: string; value: string | undefined }
-    >();
-    for (const key of Object.keys(env)) {
-      const name = key.toUpperCase();
-      if (name === "TTSC_TSGO_ARGS" || name === "TTSC_TSGO_ARGS_CWD") {
-        const prior = selected.get(name);
-        if (prior === undefined || key < prior.key)
-          selected.set(name, { key, value: env[key] });
-        delete env[key];
-      }
+  if (platform === "win32") {
+    for (const name of ["TTSC_TSGO_ARGS", "TTSC_TSGO_ARGS_CWD"] as const) {
+      const value = SidecarEnvironment.read(env, name, platform);
+      SidecarEnvironment.write(env, name, value, platform);
     }
-    for (const [name, value] of selected) env[name] = value.value;
   }
   // Own absent channels too: a later process.env edit must not become a new
   // inherited argument between this cache lookup and the compiler spawn.

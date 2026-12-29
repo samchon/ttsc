@@ -2,8 +2,10 @@ package utility
 
 import (
   "bytes"
+  "encoding/json"
   "errors"
   "io"
+  "path/filepath"
   "strings"
   "testing"
   "testing/iotest"
@@ -23,8 +25,8 @@ func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("broken pi
 //
 //  1. Give every host a request without a final newline, blank lines, a broken
 //     input, a broken output and a request it cannot decode.
-//  2. Give the hosts the arguments they refuse, and serve a project it cannot
-//     start with.
+//  2. Give the hosts the arguments they refuse, serve a project it cannot
+//     start with, and name a working directory that is gone.
 //  3. Compare the status, the number of answer lines and the reported reason.
 //
 // @evidence contracts/testing.md#behavioral-verification Each host runs its own request loop over authored streams, its error stream included.
@@ -43,6 +45,15 @@ func TestResidentHostsEndWithTheirStreams(t *testing.T) {
   }
   build := func(in io.Reader, out, errOut io.Writer, args []string) int {
     return serveChecks("build-serve", in, out, errOut, append([]string{"--cwd", root}, args...), nil, newAnswerMemory())
+  }
+  // The exported host writes its errors to the process, which has none to write.
+  exported := func(in io.Reader, out, _ io.Writer, args []string) int {
+    return RunBuildServe(in, out, append([]string{"--cwd", root}, args...))
+  }
+  // away is a request of a client whose folder is gone.
+  away, err := json.Marshal(transformServeRequest{Nonce: "n", Args: []string{}, Cwd: filepath.Join(root, "missing")})
+  if err != nil {
+    t.Fatal(err)
   }
   lost := func(text string) io.Reader {
     return io.MultiReader(strings.NewReader(text), iotest.ErrReader(errors.New("lost client")))
@@ -67,11 +78,15 @@ func TestResidentHostsEndWithTheirStreams(t *testing.T) {
     {name: "check-serve: broken output", run: check, in: strings.NewReader("{\n"), noOutput: true, status: 2, reason: "check-serve: write error: broken pipe"},
     {name: "check-serve: refused arguments", run: check, in: strings.NewReader("{\n"), args: []string{"--tsgo-args", "{"}, status: 2, reason: "invalid --tsgo-args"},
     {name: "check-serve: --noEmit", run: check, in: strings.NewReader("{"), args: []string{"--noEmit"}, answers: 1},
+    {name: "build-serve: no request", run: exported, in: strings.NewReader("\n")},
     {name: "build-serve: malformed requests", run: build, in: strings.NewReader("{\n{"), answers: 2},
     {name: "build-serve: broken input", run: build, in: lost(""), status: 2, reason: "build-serve: read error: lost client"},
     {name: "build-serve: broken output", run: build, in: strings.NewReader("{\n"), noOutput: true, status: 2, reason: "build-serve: write error: broken pipe"},
     {name: "build-serve: --noEmit", run: build, in: strings.NewReader("{"), args: []string{"--noEmit"}, status: 2, reason: "needs check-serve"},
     {name: "transform-serve: request", run: RunTransformServe, in: strings.NewReader("\n{\"nonce\":\"n\"}"), answers: 1, reason: transformServeStderrFrame("n")},
+    {name: "transform-serve: refused arguments", run: RunTransformServe, in: strings.NewReader(`{"nonce":"n","args":["--tsgo-args","{"]}`), answers: 1, reason: "invalid --tsgo-args"},
+    {name: "transform-serve: missing folder", run: RunTransformServe, in: bytes.NewReader(away), answers: 1, reason: "ttsc utility transform-serve: cwd: "},
+    {name: "transform-serve: missing folder without an error output", run: RunTransformServe, in: bytes.NewReader(away), noErrors: true, status: 2},
     {name: "transform-serve: start arguments", run: RunTransformServe, in: strings.NewReader(`{"nonce":"n"}`), args: []string{"--cwd"}, status: 2, reason: "unexpected arguments"},
     {name: "transform-serve: malformed request", run: RunTransformServe, in: strings.NewReader("{\n{\"nonce\":\"n\"}\n"), status: 2, reason: "invalid request"},
     {name: "transform-serve: empty nonce", run: RunTransformServe, in: strings.NewReader("{\"nonce\":\"\"}\n{\"nonce\":\"n\"}\n"), status: 2, reason: "invalid request"},

@@ -1,24 +1,58 @@
 import { Buffer } from "node:buffer";
-import { type SpawnSyncOptions, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { resolveTsgo } from "ttsc/binary";
-import { systemTempOutsideProject } from "ttsc/internal/system-temp";
+import {
+  DIRECTORY_INPUT_HASH,
+  observeConfigCandidate,
+} from "ttsc/internal/config-input";
 import { ConfigJsonText } from "ttsc/tsconfig";
 
 import {
-  configEvaluatorFailureReason,
+  type ConfigDependencyFingerprint,
+  type ConfigPluginEntry,
+  type ConfigPluginEvaluation,
+  MISSING_DIGEST,
+  type SelectedConfig,
+  configCacheKey,
+  configDependenciesAreCurrent,
+  configEntryDigest,
+  dependencyObservations,
+  normalizeConfigDependencyFingerprints,
+  readConfigPluginCache,
+  watchedPaths,
+  writeConfigCache,
+  writeNativeConfigCache,
+} from "./internal/configCache";
+import {
+  type ConfigEnvironment,
+  mergeConfigEnvironments,
+  normalizeConfigEnvironment,
+} from "./internal/configEnvironment";
+import {
   configEvaluatorProcessFailure,
+  readConfigEvaluatorFailure,
+  withHostInputs,
 } from "./internal/configEvaluatorFailure";
+import {
+  type LintConfigHost,
+  configModuleOption,
+  configToolAnchors,
+  defaultLintConfigHost,
+  linkNearestNodeModules,
+  listProjectSources,
+  nodeConfigLoaderEnv,
+  removeEvaluationTempDir,
+  resolveConfigTsgo,
+  resolveTtsxLauncher,
+  runTraced,
+  ttsxThroughNodeIfNeeded,
+} from "./internal/configToolchain";
 import { createConfigLoaderTempDirectory } from "./internal/createConfigLoaderTempDirectory";
 import { findNearestNodeModules } from "./internal/findNearestNodeModules";
-import { beginLintTrace } from "./internal/lintTrace";
 import { normalizeContributors } from "./internal/normalizeContributors";
-import { pruneConfigCache } from "./internal/pruneConfigCache";
 import type { ITtscLintPluginConfig } from "./structures";
 
 /** A resolved contributor: Go sub-package name + absolute source directory. */
@@ -136,7 +170,8 @@ const FRAMEWORK_KEYS = new Set<string>(["enabled", "transform"]);
  * `contributors` field. Its dependency envelope owns config observations; the
  * child's bootstrap does not inherit the parent descriptor's observation
  * channel. A file whose digest is the directory marker stays watched without a
- * host hash.
+ * host hash. An error carries the files whose repair can end it in its own
+ * `hostInputs`, so that a watch does not wait for the config alone.
  *
  * @evidence contracts/common.md#principled-implementation Entry validation and config-origin discovery resolve registered contributor sources and observed inputs before constructing the check-stage descriptor with supported capabilities.
  * @evidence contracts/common.md#clear-and-simple-design The exported factory composes validation, discovery and descriptor construction; helpers own module loading and dependency fingerprints separately.
@@ -146,10 +181,11 @@ const FRAMEWORK_KEYS = new Set<string>(["enabled", "transform"]);
 export default function createTtscPlugin(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
 ): TtscPluginDescriptor {
+  const host = defaultLintConfigHost();
   return describeLintPlugin(context, {
     cached: !process.env.TTSC_LINT_DISABLE_CONFIG_CACHE,
     evaluate: (configPath, chain) =>
-      evaluateConfigWithTtsx(context, configPath, chain),
+      evaluateConfigWithTtsx(context, configPath, chain, host),
   });
 }
 
@@ -183,9 +219,10 @@ export function describeLintPlugin(
       // Rules read the environment only through the host's recorded reads
       // (the browserslist variables), which every check observation lists,
       // and ttsc's own variables and `NODE_PATH`, which key a runtime build
-      // already (samchon/ttsc#1855, samchon/ttsc#1856). An executable lint
-      // config is evaluated under the whole environment; a variable it reads
-      // is outside every proof, and `ttsx --no-cache` is the opt-out.
+      // already (samchon/ttsc#1855, samchon/ttsc#1856). The variables that an
+      // executable lint config asks for by name are listed too. A config that
+      // copies the environment and one that reads it in native code depend on
+      // more than the list holds, and `ttsx --no-cache` is their opt-out.
       environmentInputs: true,
       graphNodes: true,
       lsp: true,
@@ -220,30 +257,6 @@ export function describeLintPlugin(
 // lint.config.* discovery + evaluation
 // ────────────────────────────────────────────────────────────────────────────
 
-/** Plugin entries observed in a lint config file, normalized per file. */
-type ConfigPluginEntry = { namespace: string; source: string };
-
-/** One recorded input, in the shape the native host stores and validates. */
-type ConfigDependencyFingerprint = {
-  digest: string;
-  /**
-   * The names a resolver probes in a directory, with the digest of each. They
-   * alone decide whether such a directory still holds; without them its whole
-   * listing does.
-   */
-  entries?: Record<string, string>;
-  identityStable: boolean;
-  kind: "directory" | "entry" | "file" | "optional-file";
-  path: string;
-  realpath: string | null;
-  scope: "cache" | "watch";
-};
-
-type ConfigPluginEvaluation = {
-  dependencies: ConfigDependencyFingerprint[];
-  entries: ConfigPluginEntry[];
-};
-
 /**
  * What one evaluation of a config returns before validation. A typed base has a
  * project of its own, so its entry asks for another evaluation.
@@ -251,10 +264,14 @@ type ConfigPluginEvaluation = {
 type LintConfigEvaluatorResult = {
   dependencies?: ConfigDependencyFingerprint[];
   entries?: (ConfigPluginEntry | { configFile: string; chain: string[] })[];
+  environment?: ConfigEnvironment;
   value?: Record<string, unknown>;
 };
 
-/** Where the answers for a descriptor come from. */
+/**
+ * Where the answers for a descriptor come from. The declarations of this
+ * package show it, so its types need no Node types in consumer projects.
+ */
 type LintConfigEvaluator = {
   /**
    * Whether an answer may come from the config cache and be kept there. The Go
@@ -262,7 +279,13 @@ type LintConfigEvaluator = {
    */
   cached: boolean;
 
-  /** Read the entry config without requiring Node types in consumer projects. */
+  /**
+   * The environment that decides whether a kept answer still holds. Without it,
+   * that is the one of this process.
+   */
+  env?: Readonly<Record<string, string | undefined>>;
+
+  /** Reads the entry config, by default from the disk. */
   readConfig?: (file: string) => Uint8Array;
 
   /** Evaluates a config whose `extends` chain so far is `chain`, itself last. */
@@ -270,24 +293,6 @@ type LintConfigEvaluator = {
     configPath: string,
     chain: readonly string[],
   ) => LintConfigEvaluatorResult;
-};
-
-/** What an evaluation takes from the process that asks for it. */
-type LintConfigHost = {
-  env: NodeJS.ProcessEnv;
-  execPath: string;
-  platform: NodeJS.Platform;
-  run: (
-    command: string,
-    args: readonly string[],
-    options: SpawnSyncOptions,
-  ) => {
-    error?: Error;
-    pid: number;
-    signal: NodeJS.Signals | null;
-    status: number | null;
-    stdout: string | Buffer | null;
-  };
 };
 
 /**
@@ -325,9 +330,18 @@ function resolveConfigFileContributors(
   }
 
   const { file: configPath } = selected;
-  const evaluation = readConfigPluginEntries(selected, context, evaluator);
-  const entries = evaluation.entries;
-  const out = normalizeContributors(entries, configPath);
+  let evaluation = emptyEvaluation();
+  let out: TtscPluginContributor[];
+  try {
+    evaluation = readConfigPluginEntries(selected, context, evaluator);
+    out = normalizeContributors(evaluation.entries, configPath);
+  } catch (error) {
+    // A nearer config that appears repairs a failure too.
+    throw withHostInputs(error, [
+      ...discovery.hostInputs,
+      ...watchedPaths(evaluation.dependencies),
+    ]);
+  }
   const dependencyInputs: string[] = [];
   const hostInputHashes = { ...discovery.hostInputHashes };
   const hostInputRealpaths = { ...discovery.hostInputRealpaths };
@@ -411,98 +425,17 @@ function resolveConfigFileContributors(
   };
 }
 
-/**
- * The exact paths one watched dependency makes inputs of the descriptor. A
- * directory contributes the names probed in it. One that counts whole has no
- * exact path, and the native host publishes it as a reload directory.
- */
-function dependencyObservations(
-  dependency: ConfigDependencyFingerprint,
-): ConfigDependencyFingerprint[] {
-  if (dependency.scope !== "watch") return [];
-  if (dependency.kind !== "directory") return [dependency];
-  return Object.entries(dependency.entries ?? {}).map(([name, digest]) => ({
-    digest,
-    identityStable: dependency.identityStable,
-    kind: "entry",
-    path: path.join(dependency.path, name),
-    realpath: null,
-    scope: "watch",
-  }));
-}
-
-const DIRECTORY_INPUT_HASH = createHash("sha256")
-  .update("ttsc:host-input:directory\0")
-  .digest("hex");
-
-/** The digest of an entry or an optional file that is not there. */
-const MISSING_DIGEST = createHash("sha256").update("missing\0").digest("hex");
-
-const ABSENT_CANDIDATE = {
+const ABSENT_CANDIDATE: observeConfigCandidate.Result = {
   kind: "absent",
   hash: null,
   realpath: null,
-} as const;
-
-/** An unreadable file still needs evaluation but supplies no cache key. */
-type ConfigCandidate =
-  | typeof ABSENT_CANDIDATE
-  | { kind: "directory"; hash: string; realpath: string | null }
-  | {
-      kind: "file";
-      content?: Uint8Array;
-      hash?: string;
-      realpath: string | null;
-    };
-
-/** Explicit directories reach the evaluator so it can report the error. */
-type SelectedConfig = {
-  file: string;
-  observed: Exclude<ConfigCandidate, typeof ABSENT_CANDIDATE>;
 };
 
-function hostInputRealpath(file: string): string | null {
-  try {
-    return fs.realpathSync.native(file);
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Observe one candidate's existence, content digest and physical target with a
- * single stat for absent paths. Go's os.Stat follows symlinks and junctions, so
- * a directory or dangling link never stops discovery before a valid ancestor.
+ * Mirror native discovery and fingerprint every candidate before selecting. A
+ * candidate that cannot be read ends the search, because the walk would take a
+ * farther config in its place.
  */
-function observeConfigCandidate(
-  file: string,
-  read: (file: string) => Uint8Array = fs.readFileSync,
-): ConfigCandidate {
-  let stat: fs.Stats | undefined;
-  try {
-    // Most candidates do not exist, and an exception costs more than the read.
-    stat = fs.statSync(file, { throwIfNoEntry: false });
-  } catch {
-    // An unreadable candidate counts as absent.
-  }
-  if (stat === undefined) return ABSENT_CANDIDATE;
-  const realpath = hostInputRealpath(file);
-  if (stat.isDirectory()) {
-    return { kind: "directory", hash: DIRECTORY_INPUT_HASH, realpath };
-  }
-  try {
-    const content = read(file);
-    const hash = createHash("sha256").update(content).digest("hex");
-    // Only a directory may publish the host's directory marker (#3343).
-    if (hash === DIRECTORY_INPUT_HASH)
-      return { kind: "file", content, realpath };
-    return { kind: "file", content, hash, realpath };
-  } catch {
-    return { kind: "file", realpath };
-  }
-}
-
-/** Mirror native discovery and fingerprint every candidate before selecting. */
 function discoverLintConfigFile(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
   read: LintConfigEvaluator["readConfig"],
@@ -516,9 +449,18 @@ function discoverLintConfigFile(
   const hostInputRealpaths: Record<string, string | null> = {};
   const hostInputs: string[] = [];
   const inputs = { hostInputHashes, hostInputRealpaths, hostInputs };
-  const observe = (file: string): ConfigCandidate => {
+  const observe = (file: string) => {
     const observed = observeConfigCandidate(file, read);
     hostInputs.push(file);
+    if (observed.kind === "unreadable") {
+      throw withHostInputs(
+        new Error(
+          `@ttsc/lint: cannot read lint config file ${file}: ${(observed.error as Error).message}`,
+          { cause: observed.error },
+        ),
+        hostInputs,
+      );
+    }
     if (observed.hash !== undefined) hostInputHashes[file] = observed.hash;
     hostInputRealpaths[file] = observed.realpath;
     return observed;
@@ -547,8 +489,11 @@ function discoverLintConfigFile(
         matches.push(name);
       }
       if (matches.length > 1) {
-        throw new Error(
-          `@ttsc/lint: multiple lint config files found in ${directory} (${matches.join(", ")}); set "configFile" explicitly`,
+        throw withHostInputs(
+          new Error(
+            `@ttsc/lint: multiple lint config files found in ${directory} (${matches.join(", ")}); set "configFile" explicitly`,
+          ),
+          hostInputs,
         );
       }
       if (selected !== undefined) return { ...inputs, selected };
@@ -649,13 +594,18 @@ function readConfigPluginEntries(
   // were contributors would otherwise depend on a launcher being resolvable and
   // on a compiler accepting one more invocation.
   if (jsonConfigDeclaresNoContributor(selected)) {
-    return { dependencies: [], entries: [] };
+    return emptyEvaluation();
   }
   // Every other config uses the same isolated evaluator. Executable config can
   // name contributor packages whose top-level code writes to stdout, so loading
   // it in this host process would corrupt CLI JSON or preface the first LSP
   // frame.
   return readEvaluatedConfigPlugins(selected, context, evaluator);
+}
+
+/** The evaluation of a config that nothing had to run. */
+function emptyEvaluation(): ConfigPluginEvaluation {
+  return { dependencies: [], entries: [], environment: { reads: [] } };
 }
 
 function jsonConfigDeclaresNoContributor({
@@ -715,10 +665,12 @@ function configMayDeclareContributor(value: unknown): boolean {
  * evaluation of the same unchanged config; simultaneous cold processes may
  * still evaluate it independently. The cache key covers the entry's path and
  * exact contents; the payload also fingerprints every local module reached from
- * that entry. An entry or helper edit therefore re-evaluates cleanly without
- * treating installed packages as project watch inputs. The package that asks is
- * no part of the key: the evaluator starts in its own scratch directory, and
- * its resolution root only bounds which directories it records.
+ * that entry, and holds a digest of the environment variables that the
+ * evaluation asked for. An entry or helper edit therefore re-evaluates cleanly
+ * without treating installed packages as project watch inputs, and a changed
+ * variable re-evaluates a config that reads it. The package that asks is no
+ * part of the key: the evaluator starts in its own scratch directory, and its
+ * resolution root only bounds which directories it records.
  */
 function readEvaluatedConfigPlugins(
   selected: SelectedConfig,
@@ -726,6 +678,7 @@ function readEvaluatedConfigPlugins(
   evaluator: LintConfigEvaluator,
 ): ConfigPluginEvaluation {
   const { file: configPath, observed } = selected;
+  const { env = process.env } = evaluator;
   const resolutionRoot = path.resolve(pluginConfigBaseDir(context));
   const cacheKey =
     evaluator.cached &&
@@ -734,7 +687,12 @@ function readEvaluatedConfigPlugins(
       ? configCacheKey("plugins", configPath, observed.content)
       : undefined;
   if (cacheKey) {
-    const cached = readConfigPluginCache(cacheKey, configPath, resolutionRoot);
+    const cached = readConfigPluginCache(
+      cacheKey,
+      configPath,
+      resolutionRoot,
+      env,
+    );
     // Re-validate cached entries before trusting them: a contributor's
     // resolved `source` directory may have moved since the entry was
     // written. A stale entry falls through to a fresh evaluation rather
@@ -767,7 +725,7 @@ function readEvaluatedConfigPlugins(
             input.realpath === observed.realpath,
         )
       )
-        writeConfigCache(cacheKey, evaluation, configPath, resolutionRoot);
+        writeConfigCache(cacheKey, evaluation, configPath, resolutionRoot, env);
       return evaluation;
     }
   }
@@ -815,15 +773,90 @@ function evaluateConfigPlugins(
 ): ConfigPluginEvaluation {
   const existing = evaluated.get(configPath);
   if (existing !== undefined) return existing;
-  const resolutionRoot = path.resolve(pluginConfigBaseDir(context));
   const payload = evaluator.evaluate(configPath, chain);
+  const dependencies = normalizeConfigDependencyFingerprints(
+    payload.dependencies,
+  );
+  const nestedDependencies: ConfigDependencyFingerprint[] = [];
+  const nestedEnvironments: ConfigEnvironment[] = [];
+  try {
+    const entries = readPluginEntries(configPath, payload, chain, (base) => {
+      const { dependencies, entries, environment } = evaluateConfigPlugins(
+        base.configFile,
+        context,
+        evaluator,
+        base.chain,
+        evaluated,
+      );
+      nestedDependencies.push(...dependencies);
+      nestedEnvironments.push(environment);
+      return entries;
+    });
+    if (dependencies === undefined) {
+      throw new Error(
+        `@ttsc/lint: lint config ${configPath} evaluator returned malformed dependency fingerprints`,
+      );
+    }
+    const environment = normalizeConfigEnvironment(payload.environment);
+    if (environment === undefined) {
+      throw new Error(
+        `@ttsc/lint: lint config ${configPath} evaluator returned a malformed environment record`,
+      );
+    }
+    // The native host evaluates a typed config the same way, and a JavaScript
+    // one in plain Node, so only the first result can stand for both.
+    if (
+      evaluator.cached &&
+      payload.value !== undefined &&
+      [".ts", ".cts", ".mts"].includes(path.extname(configPath).toLowerCase())
+    ) {
+      writeNativeConfigCache(
+        configPath,
+        path.resolve(pluginConfigBaseDir(context)),
+        { dependencies, environment, value: payload.value },
+        evaluator.env ?? process.env,
+      );
+    }
+    const evaluation = {
+      dependencies: mergeConfigDependencies([
+        ...dependencies,
+        ...nestedDependencies,
+      ]),
+      entries,
+      environment: mergeConfigEnvironments([
+        environment,
+        ...nestedEnvironments,
+      ]),
+    };
+    evaluated.set(configPath, evaluation);
+    return evaluation;
+  } catch (error) {
+    throw withHostInputs(
+      error,
+      watchedPaths([...(dependencies ?? []), ...nestedDependencies]),
+    );
+  }
+}
+
+/**
+ * Validates the entries of one evaluation. `evaluateBase` answers a request for
+ * a typed base with the entries of that base, which stand in its place.
+ */
+function readPluginEntries(
+  configPath: string,
+  payload: LintConfigEvaluatorResult,
+  chain: readonly string[],
+  evaluateBase: (base: {
+    chain: string[];
+    configFile: string;
+  }) => ConfigPluginEntry[],
+): ConfigPluginEntry[] {
   if (!Array.isArray(payload.entries)) {
     throw new Error(
       `@ttsc/lint: lint config ${configPath} evaluator omitted its plugin-entry array`,
     );
   }
-  const nestedDependencies: ConfigDependencyFingerprint[] = [];
-  const entries = payload.entries.flatMap((entry): ConfigPluginEntry[] => {
+  return payload.entries.flatMap((entry): ConfigPluginEntry[] => {
     if (entry !== null && typeof entry === "object" && "configFile" in entry) {
       if (
         typeof entry.configFile !== "string" ||
@@ -842,15 +875,7 @@ function evaluateConfigPlugins(
         throw new Error(
           `@ttsc/lint: lint config ${configPath} evaluator returned a malformed base-config request`,
         );
-      const base = evaluateConfigPlugins(
-        entry.configFile,
-        context,
-        evaluator,
-        entry.chain,
-        evaluated,
-      );
-      nestedDependencies.push(...base.dependencies);
-      return base.entries;
+      return evaluateBase(entry);
     }
     // Contributor objects supply absolute source directories. Validate that
     // boundary without re-routing directories through module resolution.
@@ -878,40 +903,28 @@ function evaluateConfigPlugins(
         `@ttsc/lint: lint config ${configPath} plugin ${JSON.stringify(entry.namespace)} "source" must be absolute; got ${JSON.stringify(entry.source)}`,
       );
     }
-    if (
-      !fs.existsSync(entry.source) ||
-      !fs.statSync(entry.source).isDirectory()
-    ) {
-      throw new Error(
-        `@ttsc/lint: lint config ${configPath} plugin ${JSON.stringify(entry.namespace)} "source" must be an existing directory: ${entry.source}`,
+    if (!findNearestNodeModules.leadsToDirectory(entry.source)) {
+      // The config can be right and the directory still to come.
+      throw withHostInputs(
+        new Error(
+          `@ttsc/lint: lint config ${configPath} plugin ${JSON.stringify(entry.namespace)} "source" must be an existing directory: ${entry.source}`,
+        ),
+        [entry.source],
       );
     }
     return [{ namespace: entry.namespace, source: entry.source }];
   });
-  const dependencies = normalizeConfigDependencyFingerprints(
-    payload.dependencies,
-  );
-  if (dependencies === undefined) {
-    throw new Error(
-      `@ttsc/lint: lint config ${configPath} evaluator returned malformed dependency fingerprints`,
-    );
-  }
-  // The native host evaluates a typed config the same way, and a JavaScript
-  // one in plain Node, so only the first result can stand for both.
-  if (
-    evaluator.cached &&
-    payload.value !== undefined &&
-    [".ts", ".cts", ".mts"].includes(path.extname(configPath).toLowerCase())
-  ) {
-    writeNativeConfigCache(
-      configPath,
-      resolutionRoot,
-      payload.value,
-      dependencies,
-    );
-  }
+}
+
+/**
+ * Unites the records of a config and its bases, and refuses two that disagree
+ * about one input, since no single state of the disk gave both.
+ */
+function mergeConfigDependencies(
+  dependencies: readonly ConfigDependencyFingerprint[],
+): ConfigDependencyFingerprint[] {
   const merged = new Map<string, ConfigDependencyFingerprint>();
-  for (const dependency of [...dependencies, ...nestedDependencies]) {
+  for (const dependency of dependencies) {
     const key = dependency.kind + "\0" + dependency.path;
     const previous = merged.get(key);
     if (
@@ -946,9 +959,7 @@ function evaluateConfigPlugins(
           : "cache",
     });
   }
-  const evaluation = { dependencies: [...merged.values()], entries };
-  evaluated.set(configPath, evaluation);
-  return evaluation;
+  return [...merged.values()];
 }
 
 /**
@@ -966,12 +977,7 @@ export function evaluateConfigWithTtsx(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
   configPath: string,
   chain: readonly string[],
-  host: LintConfigHost = {
-    env: process.env,
-    execPath: process.execPath,
-    platform: process.platform,
-    run: (command, args, options) => spawnSync(command, args, options),
-  },
+  host: LintConfigHost = defaultLintConfigHost(),
 ): LintConfigEvaluatorResult {
   const tempDir = createConfigLoaderTempDirectory(
     configPath,
@@ -981,7 +987,8 @@ export function evaluateConfigWithTtsx(
     host.env,
   );
   try {
-    linkNearestNodeModules(tempDir, path.dirname(configPath));
+    const nearestNodeModules = findNearestNodeModules(path.dirname(configPath));
+    linkNearestNodeModules(tempDir, nearestNodeModules);
     const loaderPath = path.join(tempDir, "loader.mts");
     const outputPath = path.join(tempDir, "result.json");
     const tsconfigPath = path.join(tempDir, "tsconfig.json");
@@ -1014,10 +1021,10 @@ export function evaluateConfigWithTtsx(
         {
           compilerOptions: {
             // `.mjs` and `.js` configs reach this loader because Node
-            // cannot `require()` ESM synchronously; ttsx's TypeScript
-            // project compiler refuses to admit them without `allowJs`,
-            // so set it alongside the strict bypass to make the loader
-            // tolerant of any of `lint.config.{ts,cts,mts,js,mjs,cjs}`.
+            // cannot `require()` ESM synchronously, and the compiler admits
+            // them only with `allowJs`. The checks are those of the native
+            // host (configloader.LenientChecks): a type error stops the run,
+            // while an untyped parameter passes.
             allowImportingTsExtensions: true,
             allowJs: true,
             checkJs: false,
@@ -1057,20 +1064,12 @@ export function evaluateConfigWithTtsx(
       "utf8",
     );
 
-    // The config comes first, so a project that pins its own ttsc gets it. This
-    // descriptor's own location comes second, because a fixture or a workspace
-    // that installs only the lint package cannot resolve ttsc from the config
-    // at all, and the descriptor always sits beside the host that loaded it.
-    const ttsxBinary = resolveTtsxLauncher(
-      [configPath, context.dirname],
-      host.env,
-    );
-    // `--no-plugins` keeps this build hermetic: the loader only needs to
-    // type-check and run the user's lint config to extract its plugin
-    // entries. Loading the host project's transform/check plugins
-    // (`@nestia/core`, `typia`, …) would run their project checks
-    // against this deliberately lenient loader tsconfig and fail the
-    // build — e.g. `@nestia/core` rejects the loader's `strict: false`.
+    const anchors = configToolAnchors(configPath, context);
+    const ttsxBinary = resolveTtsxLauncher(anchors, host.env);
+    // The loader only checks and runs the user's lint config to extract its
+    // plugin entries. The transform and check plugins of the host project
+    // (`@nestia/core`, `typia`, …) have no part in it, and one that demands
+    // `strict` in the project it sees would refuse this lenient tsconfig.
     // The bootstrap is unique to this evaluation and is removed afterward.
     // It has no reusable project generation or persistent-cache lifetime, so
     // its runtime storage stays inside the scratch too. ttsx would otherwise
@@ -1088,833 +1087,75 @@ export function evaluateConfigWithTtsx(
       "--no-cache",
       loaderPath,
     ];
-    const tsgoBinary = resolveConfigTsgo(configPath, context, host.env);
+    const tsgoBinary = resolveConfigTsgo(anchors, host.env);
     if (tsgoBinary) {
       args.unshift("--binary", tsgoBinary);
     }
     const env = {
-      ...nodeConfigLoaderEnv(configPath, host.env),
+      ...nodeConfigLoaderEnv(nearestNodeModules, host.env),
     };
     const command = ttsxThroughNodeIfNeeded(ttsxBinary, env, tempDir, host);
-    const observation = beginLintTrace();
-    const lower = observation ? new Date().toISOString() : undefined;
-    observation?.record("process-attempt", {
-      pid: 0,
-      argv: [command.binary, ...command.prefix, ...args],
-      cwd: tempDir,
-      cwdInherited: false,
-      startLowerBound: lower,
-      owner: "lint-typescript-config-plugin-extractor",
-    });
-    const result = (() => {
-      try {
-        const actual = host.run(command.binary, [...command.prefix, ...args], {
-          cwd: tempDir,
-          env,
-          // Both child streams are human output, and they go straight to this
-          // process's stderr as they are written. Nothing is collected here: the
-          // parent's stdout is reserved for compiler JSON and LSP frames, and
-          // buffering the child only to replay it afterwards is what forced an
-          // invented output ceiling and made a long evaluation print nothing at all.
-          stdio: ["ignore", 2, 2],
-          windowsHide: true,
-        });
-        observation?.record("process-result", {
-          pid: actual.pid > 0 ? actual.pid : 0,
-          started: actual.pid > 0,
-          exitObserved: actual.status !== null || actual.signal !== null,
-          status: actual.status,
-          signal: actual.signal,
-          error: actual.error?.message,
-          argv: [command.binary, ...command.prefix, ...args],
-          cwd: tempDir,
-          cwdInherited: false,
-          startLowerBound: lower,
-          startUpperBound: new Date().toISOString(),
-          owner: "lint-typescript-config-plugin-extractor",
-          method: "spawnSync",
-        });
-        return actual;
-      } catch (error) {
-        observation?.record("process-result", {
-          pid: 0,
-          started: false,
-          exitObserved: false,
-          error: error instanceof Error ? error.message : String(error),
-          argv: [command.binary, ...command.prefix, ...args],
-          cwd: tempDir,
-          cwdInherited: false,
-          startLowerBound: lower,
-          startUpperBound: new Date().toISOString(),
-          owner: "lint-typescript-config-plugin-extractor",
-          method: "spawnSync",
-        });
-        throw error;
-      }
-    })();
+    const result = runTraced(
+      host,
+      "lint-typescript-config-plugin-extractor",
+      command.binary,
+      [...command.prefix, ...args],
+      {
+        cwd: tempDir,
+        env,
+        // Both child streams are human output, and they go straight to this
+        // process's stderr as they are written. Nothing is collected here: the
+        // parent's stdout is reserved for compiler JSON and LSP frames, and
+        // buffering the child only to replay it afterwards is what forced an
+        // invented output ceiling and made a long evaluation print nothing at all.
+        stdio: ["ignore", 2, 2],
+        windowsHide: true,
+      },
+    );
+    // What a repair may touch is what the evaluation read until it failed. No
+    // record says that when ttsx refused the project before it started the
+    // loader, as it does for a syntax error, so the project itself is asked.
+    const failed = (error: Error, record?: unknown): unknown => {
+      const read = normalizeConfigDependencyFingerprints(record);
+      return withHostInputs(
+        error,
+        read !== undefined
+          ? watchedPaths(read)
+          : listProjectSources(host, tsgoBinary, {
+              cwd: tempDir,
+              env,
+              loaderPath,
+              tsconfigPath,
+            }),
+      );
+    };
     const processFailure = configEvaluatorProcessFailure(result, configPath);
     if (processFailure) {
       // The evaluator's stack already reached the user's stderr as it ran. What
       // it could not put there is a reason a caller can act on, so that arrives
       // through the result file instead.
-      const reason = configEvaluatorFailureReason(outputPath);
-      throw reason === ""
-        ? processFailure
-        : new Error(`${processFailure.message}\n${reason}`);
+      const { dependencies, reason } = readConfigEvaluatorFailure(outputPath);
+      throw failed(
+        reason === ""
+          ? processFailure
+          : new Error(`${processFailure.message}\n${reason}`),
+        dependencies,
+      );
     }
     try {
       return JSON.parse(
         fs.readFileSync(outputPath, "utf8"),
       ) as LintConfigEvaluatorResult;
     } catch (error) {
-      throw new Error(
-        `@ttsc/lint: lint config ${configPath} evaluator returned invalid JSON: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+      throw failed(
+        new Error(
+          `@ttsc/lint: lint config ${configPath} evaluator returned invalid JSON: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        ),
       );
     }
   } finally {
     removeEvaluationTempDir(tempDir);
-  }
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// Config cache (shared with the Go sidecar — packages/lint/linthost/config.go)
-// ────────────────────────────────────────────────────────────────────────────
-
-/**
- * Namespaces the on-disk config cache. It must equal the Go sidecar's
- * `configCacheVersion`, which reads the records `writeNativeConfigCache`
- * stores; bump both when the shape or evaluator semantics change.
- */
-const CONFIG_CACHE_VERSION = "v14";
-
-/**
- * Directory shared by this factory and the Go sidecar for cached lint configs.
- * The `kind` segment of the cache key separates the contributors stored here
- * from the evaluated config, which either side can store for the Go sidecar.
- */
-function configCacheDir(
-  configPath: string,
-  resolutionRoot: string,
-): string | undefined {
-  try {
-    const temporary = systemTempOutsideProject(path.dirname(configPath), [
-      resolutionRoot,
-    ]);
-    const dir = path.join(temporary, "ttsc-lint-config-cache");
-    const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
-    return entry === undefined || entry.isDirectory() ? dir : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Content-addressed cache key for a lint config file. Mirrors the Go sidecar's
- * `configCacheKey`: a version tag, a namespace `kind`, the config's absolute
- * path, and its exact bytes.
- */
-function configCacheKey(
-  kind: string,
-  configPath: string,
-  content: Uint8Array,
-): string {
-  return createHash("sha256")
-    .update(CONFIG_CACHE_VERSION)
-    .update("\0")
-    .update(kind)
-    .update("\0")
-    .update(path.resolve(configPath))
-    .update("\0")
-    .update(content)
-    .digest("hex");
-}
-
-/**
- * Returns the cached plugin-entry list for `cacheKey`, or undefined on any miss
- * — a missing file, an unreadable file, or a malformed evaluation envelope.
- * Every failure is a soft miss: the caller re-evaluates.
- */
-function readConfigPluginCache(
-  cacheKey: string,
-  configPath: string,
-  resolutionRoot: string,
-): ConfigPluginEvaluation | undefined {
-  const dir = configCacheDir(configPath, resolutionRoot);
-  if (dir === undefined) return undefined;
-  let body: string;
-  try {
-    body = fs.readFileSync(path.join(dir, `${cacheKey}.json`), "utf8");
-  } catch {
-    return undefined;
-  }
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (
-      parsed === null ||
-      typeof parsed !== "object" ||
-      !Array.isArray((parsed as ConfigPluginEvaluation).entries) ||
-      !Array.isArray((parsed as ConfigPluginEvaluation).dependencies)
-    ) {
-      return undefined;
-    }
-    const dependencies = normalizeConfigDependencyFingerprints(
-      (parsed as ConfigPluginEvaluation).dependencies,
-    );
-    if (dependencies === undefined) return undefined;
-    return {
-      dependencies,
-      entries: (parsed as ConfigPluginEvaluation).entries,
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Stores an evaluated typed config under the key and in the shape the native
- * host reads (`cachedConfigEvaluation` in linthost/config.go), so that host
- * does not evaluate the same config again. A config that moved while it was
- * evaluated is left to the host.
- */
-function writeNativeConfigCache(
-  configPath: string,
-  resolutionRoot: string,
-  value: Record<string, unknown>,
-  dependencies: readonly ConfigDependencyFingerprint[],
-): void {
-  // A typed base may have been read only by the isolated evaluator. Observe
-  // it now so validation and the native key refer to the same bytes.
-  const observed = observeConfigCandidate(configPath);
-  if (
-    observed.kind !== "file" ||
-    observed.content === undefined ||
-    !configDependenciesAreCurrent(dependencies, { file: configPath, observed })
-  )
-    return;
-  writeConfigCache(
-    configCacheKey("config-graph", configPath, observed.content),
-    { value, dependencies, dependenciesTracked: true },
-    configPath,
-    resolutionRoot,
-  );
-}
-
-/**
- * Writes `evaluation` to the config cache under `cacheKey`. Best-effort: any
- * failure leaves the cache cold rather than aborting plugin discovery. The
- * temp-file + rename keeps a concurrent reader in a sibling `ttsc` process from
- * observing a half-written file.
- */
-function writeConfigCache(
-  cacheKey: string,
-  evaluation: object,
-  configPath: string,
-  resolutionRoot: string,
-): void {
-  try {
-    const dir = configCacheDir(configPath, resolutionRoot);
-    if (dir === undefined) return;
-    try {
-      fs.mkdirSync(dir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    if (configCacheDir(configPath, resolutionRoot) !== dir) return;
-    const tmp = path.join(
-      dir,
-      `${cacheKey}.${process.pid}.${randomUUID()}.tmp`,
-    );
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(evaluation), "utf8");
-      fs.renameSync(tmp, path.join(dir, `${cacheKey}.json`));
-    } finally {
-      try {
-        fs.unlinkSync(tmp);
-      } catch {
-        // A successful rename already consumed the temporary path.
-      }
-    }
-    pruneConfigCache(dir);
-  } catch {
-    // Cold cache on failure — the next invocation re-evaluates.
-  }
-}
-
-function normalizeConfigDependencyFingerprints(
-  value: unknown,
-): ConfigDependencyFingerprint[] | undefined {
-  if (!Array.isArray(value) || value.length === 0) return undefined;
-  const dependencies = new Map<string, ConfigDependencyFingerprint>();
-  for (const candidate of value) {
-    if (
-      candidate === null ||
-      typeof candidate !== "object" ||
-      typeof (candidate as ConfigDependencyFingerprint).path !== "string" ||
-      typeof (candidate as ConfigDependencyFingerprint).digest !== "string" ||
-      typeof (candidate as ConfigDependencyFingerprint).identityStable !==
-        "boolean" ||
-      ((candidate as ConfigDependencyFingerprint).realpath !== null &&
-        (typeof (candidate as ConfigDependencyFingerprint).realpath !==
-          "string" ||
-          !path.isAbsolute(
-            (candidate as ConfigDependencyFingerprint).realpath as string,
-          ))) ||
-      !["directory", "entry", "file", "optional-file"].includes(
-        (candidate as ConfigDependencyFingerprint).kind,
-      ) ||
-      !isValidDependencyEntries(candidate as ConfigDependencyFingerprint) ||
-      !["cache", "watch"].includes(
-        (candidate as ConfigDependencyFingerprint).scope,
-      )
-    ) {
-      return undefined;
-    }
-    const candidatePath = (candidate as ConfigDependencyFingerprint).path;
-    const digest = (candidate as ConfigDependencyFingerprint).digest;
-    const kind = (candidate as ConfigDependencyFingerprint).kind;
-    const identityStable = (candidate as ConfigDependencyFingerprint)
-      .identityStable;
-    const realpath = (candidate as ConfigDependencyFingerprint).realpath;
-    const scope = (candidate as ConfigDependencyFingerprint).scope;
-    if (
-      !path.isAbsolute(candidatePath) ||
-      (digest !== "" && !/^[0-9a-f]{64}$/.test(digest))
-    ) {
-      return undefined;
-    }
-    const location = path.resolve(candidatePath);
-    // The same lexical path can be both a traversed directory and an exact
-    // file candidate. Those observations have different freshness contracts:
-    // one fingerprints the listing, while the other fingerprints its entry
-    // type. Preserve both, but still reject contradictory duplicates of one
-    // kind.
-    const key = kind + "\0" + location;
-    const previous = dependencies.get(key);
-    if (
-      previous !== undefined &&
-      (previous.digest !== digest ||
-        previous.identityStable !== identityStable ||
-        previous.kind !== kind ||
-        previous.realpath !== realpath ||
-        previous.scope !== scope)
-    ) {
-      return undefined;
-    }
-    dependencies.set(key, {
-      digest,
-      entries: (candidate as ConfigDependencyFingerprint).entries,
-      identityStable,
-      kind,
-      path: location,
-      realpath,
-      scope,
-    });
-  }
-  return [...dependencies.values()].sort((left, right) =>
-    left.path.localeCompare(right.path),
-  );
-}
-
-/** Admits single names of one directory, each with a complete digest. */
-function isValidDependencyEntries(
-  dependency: ConfigDependencyFingerprint,
-): boolean {
-  const { entries, kind } = dependency;
-  if (entries === undefined) return true;
-  return (
-    kind === "directory" &&
-    entries !== null &&
-    typeof entries === "object" &&
-    Object.entries(entries).every(
-      ([name, digest]) =>
-        name !== "" &&
-        name !== "." &&
-        name !== ".." &&
-        name === path.basename(name) &&
-        typeof digest === "string" &&
-        /^[0-9a-f]{64}$/.test(digest),
-    )
-  );
-}
-
-/**
- * A cache key already supplies a fresh observation of the entry. Require its
- * fingerprint in the graph and check every other dependency on disk. After an
- * evaluation the earlier discovery is stale, so check the entry afresh too.
- */
-function configDependenciesAreCurrent(
-  dependencies: readonly ConfigDependencyFingerprint[],
-  selected?: SelectedConfig,
-): boolean {
-  if (dependencies.length === 0) return false;
-  let found = selected === undefined;
-  const current = dependencies.every((dependency) => {
-    if (!dependency.identityStable) return false;
-    if (!/^[0-9a-f]{64}$/.test(dependency.digest)) return false;
-    if (
-      selected !== undefined &&
-      dependency.kind === "file" &&
-      dependency.path === selected.file
-    ) {
-      found = true;
-      return (
-        dependency.realpath === selected.observed.realpath &&
-        dependency.digest === selected.observed.hash
-      );
-    }
-    if (dependency.realpath !== hostInputRealpath(dependency.path))
-      return false;
-    if (dependency.entries !== undefined) {
-      return Object.entries(dependency.entries).every(
-        ([name, digest]) =>
-          configEntryDigest(path.join(dependency.path, name)) === digest,
-      );
-    }
-    try {
-      const digest =
-        dependency.kind === "directory"
-          ? configDirectoryDigest(dependency.path)
-          : dependency.kind === "entry"
-            ? configEntryDigest(dependency.path)
-            : dependency.kind === "optional-file"
-              ? configOptionalFileDigest(dependency.path)
-              : createHash("sha256")
-                  .update(fs.readFileSync(dependency.path))
-                  .digest("hex");
-      return digest === dependency.digest;
-    } catch {
-      return false;
-    }
-  });
-  return current && found;
-}
-
-function configDirectoryDigest(location: string): string {
-  const entries: Buffer[] = [];
-  if (process.platform === "win32") {
-    for (const entry of fs.readdirSync(location, { withFileTypes: true })) {
-      let target = Buffer.alloc(0);
-      if (entry.isSymbolicLink()) {
-        try {
-          target = Buffer.from(
-            fs.readlinkSync(path.join(location, entry.name)),
-            "utf8",
-          );
-        } catch {
-          target = Buffer.from("<unreadable>");
-        }
-      }
-      entries.push(
-        configDirectoryDigestRecord(Buffer.from(entry.name), entry, target),
-      );
-    }
-  } else {
-    for (const entry of fs.readdirSync(location, {
-      encoding: "buffer",
-      withFileTypes: true,
-    })) {
-      let target = Buffer.alloc(0);
-      if (entry.isSymbolicLink()) {
-        try {
-          target = fs.readlinkSync(
-            Buffer.concat([
-              Buffer.from(location),
-              Buffer.from(path.sep),
-              entry.name,
-            ]),
-            { encoding: "buffer" },
-          );
-        } catch {
-          target = Buffer.from("<unreadable>");
-        }
-      }
-      entries.push(configDirectoryDigestRecord(entry.name, entry, target));
-    }
-  }
-  entries.sort(Buffer.compare);
-  const serialized = Buffer.concat(
-    entries.flatMap((entry, index) =>
-      index === 0 ? [entry] : [Buffer.from([0]), entry],
-    ),
-  );
-  return createHash("sha256").update(serialized).digest("hex");
-}
-
-function configDirectoryDigestRecord(
-  name: Buffer,
-  entry: {
-    isDirectory(): boolean;
-    isFile(): boolean;
-    isSymbolicLink(): boolean;
-  },
-  target: Buffer,
-): Buffer {
-  const kind = entry.isDirectory()
-    ? "directory"
-    : entry.isFile()
-      ? "file"
-      : entry.isSymbolicLink()
-        ? "symlink"
-        : "other";
-  return Buffer.concat([name, Buffer.from("\0" + kind + "\0"), target]);
-}
-
-/** The digests below reproduce the ones the loader script writes. */
-function configOptionalFileDigest(location: string): string {
-  try {
-    if (fs.statSync(location, { throwIfNoEntry: false })?.isFile()) {
-      return createHash("sha256")
-        .update(
-          Buffer.concat([Buffer.from("file\0"), fs.readFileSync(location)]),
-        )
-        .digest("hex");
-    }
-  } catch {
-    // Missing and unreadable candidates share the absent state.
-  }
-  return MISSING_DIGEST;
-}
-
-/** One path's own existence, kind and link target. */
-function configEntryDigest(location: string): string {
-  let entry: fs.Stats | undefined;
-  try {
-    entry = fs.lstatSync(location, { throwIfNoEntry: false });
-  } catch {
-    // An unreadable entry counts as missing.
-  }
-  if (entry === undefined) return MISSING_DIGEST;
-  if (entry.isSymbolicLink()) {
-    let target: Buffer;
-    try {
-      target = fs.readlinkSync(location, { encoding: "buffer" });
-    } catch {
-      target = Buffer.from("<unreadable>");
-    }
-    return createHash("sha256")
-      .update(Buffer.concat([Buffer.from("symlink\0"), target]))
-      .digest("hex");
-  }
-  const kind = entry.isDirectory()
-    ? "directory"
-    : entry.isFile()
-      ? "file"
-      : "other";
-  return createHash("sha256")
-    .update(kind + "\0")
-    .digest("hex");
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// Shared helpers
-// ────────────────────────────────────────────────────────────────────────────
-
-/**
- * The loader tsconfig's `module` for a given config file: the module kind Node
- * would give the file itself.
- *
- * An explicit `.cts`/`.cjs` or `.mts`/`.mjs` extension already decides the emit
- * format on its own, so those keep the ES-module setting and let the extension
- * win — the same precedence tsgo applies. Everything ambiguous walks up for the
- * nearest `package.json` `type`, exactly as Node does when it loads the file.
- */
-function configModuleOption(configPath: string): string {
-  const extension = path.extname(configPath).toLowerCase();
-  if (extension !== ".ts" && extension !== ".tsx" && extension !== ".js") {
-    return "ESNext";
-  }
-  return nearestPackageType(configPath) === "commonjs" ? "CommonJS" : "ESNext";
-}
-
-/**
- * Nearest `package.json` `"type"` at or above `configPath`, mirroring Node's
- * package-scope lookup: the walk stops at the **first** manifest it finds, and
- * a manifest that declares no `"type"` means CommonJS rather than a reason to
- * keep climbing. Reaching the filesystem root without any manifest also means
- * CommonJS.
- */
-function nearestPackageType(configPath: string): "commonjs" | "module" {
-  let dir = path.dirname(path.resolve(configPath));
-  for (;;) {
-    // One read rather than a stat-then-read: an unreadable entry and a missing
-    // one are the same answer here — keep walking — and the Go loaders resolve
-    // it the same way, so the four implementations of this rule cannot drift.
-    let raw: string | undefined;
-    try {
-      raw = fs.readFileSync(path.join(dir, "package.json"), "utf8");
-    } catch {
-      raw = undefined;
-    }
-    if (raw !== undefined) {
-      try {
-        const manifest = ConfigJsonText.parse(raw);
-        const type =
-          typeof manifest === "object" && manifest !== null
-            ? (manifest as { type?: unknown }).type
-            : undefined;
-        return type === "module" ? "module" : "commonjs";
-      } catch {
-        // A manifest that does not parse still bounds the package scope; Node
-        // refuses to look past it, and CommonJS is the format it defaults to.
-        return "commonjs";
-      }
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      return "commonjs";
-    }
-    dir = parent;
-  }
-}
-
-function linkNearestNodeModules(tempDir: string, sourceDir: string): void {
-  const nodeModules = findNearestNodeModules(sourceDir);
-  if (!nodeModules) return;
-  const link = path.join(tempDir, "node_modules");
-  try {
-    fs.symlinkSync(nodeModules, link, "junction");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "EEXIST") {
-      throw new Error(
-        `@ttsc/lint: failed to link node_modules from ${nodeModules}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
-  }
-}
-
-function nodeConfigLoaderEnv(
-  configPath: string,
-  inherited: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...inherited };
-  // This child reports the config's actual dependency graph through its own
-  // result envelope. An inherited descriptor channel would also record this
-  // evaluator's disposable bootstrap and its ambient package-scope probes.
-  env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE = "0";
-  const parts: string[] = [];
-  const nodeModules = findNearestNodeModules(path.dirname(configPath));
-  if (nodeModules) parts.push(nodeModules);
-  if (env.NODE_PATH) parts.push(env.NODE_PATH);
-  if (parts.length > 0) {
-    env.NODE_PATH = parts.join(path.delimiter);
-  }
-  return env;
-}
-
-/**
- * The native TypeScript compiler the config evaluator must run.
- *
- * The evaluator builds the loader in an ephemeral directory, so the child it
- * spawns cannot discover `typescript` the way an ordinary invocation does: the
- * directory is not in the project, and `linkNearestNodeModules` is the only
- * thing that puts the project's modules within reach of it. Leaving the child
- * to re-derive the compiler from there made this work by inheritance —
- * `TTSC_TSGO_BINARY` is exported by `ttsx` to its own descendants, so a build
- * launched under `ttsx` passed a binary down and a build launched any other way
- * did not. A published consumer exports no such variable, and neither does a
- * process that deliberately sheds the launcher's runtime state, and for those
- * the evaluator failed with `ttsc: typescript is required` before it read a
- * line of the config.
- *
- * The host has already resolved a compiler for the project it is linting, so
- * the answer is asked of the project rather than of the environment. The config
- * comes first and the descriptor's own location second, the same order and for
- * the same reason as {@link resolveTtsxLauncher}. An explicit `TTSC_TSGO_BINARY`
- * still wins, so an embedder that pins a compiler keeps pinning it.
- *
- * Returning `undefined` leaves the child to resolve for itself, which is what
- * it did before: a project that cannot answer here could not answer there
- * either, and the child's own diagnostic is the one that names the missing
- * package.
- */
-function resolveConfigTsgo(
-  configPath: string,
-  context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
-  env: NodeJS.ProcessEnv,
-): string | undefined {
-  const explicit = env.TTSC_TSGO_BINARY?.trim();
-  if (explicit) return explicit;
-  const anchors = [
-    configPath,
-    path.join(context.projectRoot, "package.json"),
-    context.dirname,
-  ];
-  for (const anchor of anchors) {
-    const binary = tsgoBinaryFrom(anchor);
-    if (binary !== undefined) return binary;
-  }
-  return undefined;
-}
-
-/**
- * The native compiler visible to a filename anchor, including the native alias.
- * ttsc owns selection; an unresolved anchor leaves the caller to try the next.
- */
-function tsgoBinaryFrom(anchor: string): string | undefined {
-  try {
-    return resolveTsgo({ cwd: path.dirname(anchor), env: {} }).binary;
-  } catch {
-    // This anchor cannot see the compiler; the caller tries the next one.
-    return undefined;
-  }
-}
-
-/**
- * Resolves the isolated config evaluator launcher from the supplied anchors.
- *
- * An explicit override wins. Otherwise package-manifest resolution locates a
- * ttsc installation the anchors can see. The bare `ttsx` command is the final
- * fallback and requires a launcher available on PATH.
- */
-function resolveTtsxLauncher(
-  anchors: readonly string[],
-  env: NodeJS.ProcessEnv,
-): string {
-  const explicit = env.TTSC_TTSX_BINARY?.trim();
-  if (explicit) return explicit;
-  for (const anchor of anchors) {
-    const launcher = ttsxLauncherFrom(anchor);
-    if (launcher !== undefined) return launcher;
-  }
-  return "ttsx";
-}
-
-function ttsxLauncherFrom(anchor: string): string | undefined {
-  // Node reads the package scope of the asking module first, and refuses to
-  // answer below a manifest that does not parse. A module directly inside
-  // `node_modules` has no scope and sees the same installations.
-  const unscoped = path.join(path.dirname(anchor), "node_modules", "ttsx.js");
-  for (const issuer of [anchor, unscoped])
-    try {
-      // Only the manifest is exported, so the launcher is derived from where the
-      // manifest resolved rather than requested as a subpath. Resolution is
-      // anchored on the config being evaluated, which is how every other
-      // resolution in this descriptor is anchored and picks the ttsc the project
-      // actually installed.
-      const manifest = createRequire(issuer).resolve("ttsc/package.json");
-      const launcher = path.join(
-        path.dirname(manifest),
-        "lib",
-        "launcher",
-        "ttsx.js",
-      );
-      if (fs.existsSync(launcher)) return launcher;
-    } catch {
-      // This anchor cannot see ttsc; the caller tries the next one.
-    }
-  return undefined;
-}
-
-/**
- * Select the Node interpreter required by the isolated checked evaluator.
- *
- * A descriptor can run under Bun, while a JavaScript ttsx launcher requires
- * Node's synchronous module hooks. Probe candidates in the evaluator's actual
- * environment and directory; a host executable or a command name alone does not
- * prove that capability. Native launcher overrides retain their own entry.
- * Candidate observations are invocation-local, without stale runtime caching.
- */
-function ttsxThroughNodeIfNeeded(
-  binary: string,
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-  host: LintConfigHost,
-): {
-  binary: string;
-  prefix: string[];
-} {
-  const ext = path.extname(binary).toLowerCase();
-  if (![".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"].includes(ext)) {
-    return { binary, prefix: [] };
-  }
-  const explicit =
-    host.platform === "win32"
-      ? Object.entries(env).find(
-          ([key]) => key.toUpperCase() === "TTSC_NODE_BINARY",
-        )?.[1]
-      : env.TTSC_NODE_BINARY;
-  const seen = new Set<string>();
-  const args = [
-    "-e",
-    'process.stdout.write(JSON.stringify({bun:typeof globalThis.Bun === "object",registerHooks:typeof require("node:module").registerHooks === "function",executable:process.execPath}))',
-  ];
-  for (const candidate of [explicit, host.execPath, "node"]) {
-    if (!candidate?.trim() || seen.has(candidate)) continue;
-    seen.add(candidate);
-    const observation = beginLintTrace();
-    const lower = observation ? new Date().toISOString() : undefined;
-    observation?.record("process-attempt", {
-      pid: 0,
-      argv: [candidate, ...args],
-      cwd,
-      cwdInherited: false,
-      startLowerBound: lower,
-      owner: "lint-config-node-runtime-probe",
-    });
-    const result = host.run(candidate, args, {
-      cwd,
-      env,
-      encoding: "utf8",
-      timeout: 30_000,
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-    });
-    observation?.record("process-result", {
-      pid: result.pid > 0 ? result.pid : 0,
-      started: result.pid > 0,
-      exitObserved: result.status !== null || result.signal !== null,
-      status: result.status,
-      signal: result.signal,
-      error: result.error?.message,
-      argv: [candidate, ...args],
-      cwd,
-      cwdInherited: false,
-      startLowerBound: lower,
-      startUpperBound: new Date().toISOString(),
-      owner: "lint-config-node-runtime-probe",
-      method: "spawnSync",
-    });
-    if (result.status !== 0) continue;
-    try {
-      const actual = JSON.parse(String(result.stdout)) as {
-        bun?: unknown;
-        registerHooks?: unknown;
-        executable?: unknown;
-      };
-      if (
-        actual.bun === false &&
-        actual.registerHooks === true &&
-        typeof actual.executable === "string" &&
-        path.isAbsolute(actual.executable)
-      ) {
-        return { binary: actual.executable, prefix: [binary] };
-      }
-    } catch {
-      // An incompatible candidate did not report the required Node capability.
-    }
-  }
-  throw new Error(
-    "@ttsc/lint: isolated config evaluation requires Node.js with module.registerHooks; no compatible interpreter was found",
-  );
-}
-
-/**
- * Remove an evaluation temp directory without letting cleanup replace a result.
- *
- * This runs from a `finally`, so a throw here would surface instead of the
- * evaluation's own outcome — and on Windows a grandchild that inherited a
- * handle, or a scanner holding the file, can make removal fail. Leaving bytes
- * in the system temp directory is by far the lesser outcome.
- */
-function removeEvaluationTempDir(directory: string): void {
-  try {
-    fs.rmSync(directory, { force: true, recursive: true });
-  } catch {
-    // Best effort.
   }
 }

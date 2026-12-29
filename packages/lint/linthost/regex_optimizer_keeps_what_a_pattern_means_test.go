@@ -43,7 +43,7 @@ func TestRegexOptimizerKeepsWhatAPatternMeans(t *testing.T) {
     {`/[\c]/`, `/[\c]/`},
     {`/ϴ/i`, `/ϴ/i`},
   } {
-    for _, blacklist := range []map[string]bool{nil, unicornBetterRegexNoSortBlacklist} {
+    for _, blacklist := range []map[string]bool{nil, {"charClassClassrangesMerge": true}} {
       got, err := regexOptimizeLiteral(row.literal, blacklist)
       if err != nil {
         t.Errorf("%s: %v", row.literal, err)

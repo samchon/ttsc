@@ -6,6 +6,8 @@ import (
   "testing"
 
   "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestInputObservationIndexesChangedAliases verifies that an edit does not
@@ -26,41 +28,41 @@ func TestInputObservationIndexesChangedAliases(t *testing.T) {
   file := func(name string) tspath.RootedFilePath { return tspath.RootedFilePath(root + "/" + name) }
   moved := []tspath.RootedFilePath{file("a.ts")}
   work := func(count int) float64 {
-    fs := newInputObservationFS(disk)
+    fs := inputledger.New(disk)
     fs.ReadFile(moved[0])
     for i := range count {
       name := fmt.Sprintf("Other%d.ts", i)
       disk.files[root+"/"+name] = "unrelated"
       fs.ReadFile(file(name))
     }
-    return testing.AllocsPerRun(10, func() { fs.reread(moved) })
+    return testing.AllocsPerRun(10, func() { fs.Reread(moved) })
   }
   if small, large := work(0), work(512); large > small+4 {
     t.Errorf("reread normalized unrelated proofs: %.0f vs %.0f allocations", small, large)
   }
 
-  fs := newInputObservationFS(disk)
+  fs := inputledger.New(disk)
   fs.ReadFile(moved[0])
-  fs.reread(moved)
+  fs.Reread(moved)
   link := file("link.ts")
-  replay := newInputObservationFS(disk)
+  replay := inputledger.New(disk)
   replay.ReadFile(link)
-  fs.mergeFrom(replay)
+  fs.Merge(replay)
   check := func(text string) {
     t.Helper()
     disk.files[string(link)], disk.files[string(moved[0])] = text, text
-    fs.reread(moved)
+    fs.Reread(moved)
     want := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
     for _, path := range []string{string(link), string(moved[0])} {
-      got, failure := fs.predicateProof(path)
+      got, failure := fs.Prove(path)
       if failure != "" || got.ReadFile == nil || got.ReadFile.Hash != want {
         t.Errorf("%s did not prove %q: %+v %s", path, text, got.ReadFile, failure)
       }
     }
   }
   check("joined")
-  prior := fs.renew(nil)
-  fs.reread(moved)
-  fs.adopt([]string{string(link)}, prior)
+  prior := fs.Renew(nil)
+  fs.Reread(moved)
+  fs.Adopt([]string{string(link)}, prior)
   check("adopted")
 }

@@ -191,10 +191,7 @@ func (noExtraNonNullAssertion) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNonNullExpression}
 }
 func (noExtraNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
-  outer := node
-  for outer.Parent.Kind == shimast.KindParenthesizedExpression {
-    outer = outer.Parent
-  }
+  outer := skipParents(node)
   parent := outer.Parent
   message := "Forbidden extra non-null assertion."
   if continuesChain(outer) && hasQuestionDot(parent) {
@@ -252,40 +249,6 @@ func continuesChain(node *shimast.Node) bool {
     return parent.Expression() == node
   }
   return false
-}
-
-// hasQuestionDot reports whether node is an access or a call written with `?.`.
-func hasQuestionDot(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    return node.AsPropertyAccessExpression().QuestionDotToken != nil
-  case shimast.KindElementAccessExpression:
-    return node.AsElementAccessExpression().QuestionDotToken != nil
-  case shimast.KindCallExpression:
-    return node.AsCallExpression().QuestionDotToken != nil
-  }
-  return false
-}
-
-// containsOptionalChain reports whether node or any of its left-hand
-// sub-expressions uses the optional-chaining operator (?.). It descends
-// through accesses, calls and non-null assertions and stops at any other
-// node kind.
-func containsOptionalChain(node *shimast.Node) bool {
-  for {
-    switch node.Kind {
-    case shimast.KindPropertyAccessExpression,
-      shimast.KindElementAccessExpression,
-      shimast.KindCallExpression:
-      if hasQuestionDot(node) {
-        return true
-      }
-    case shimast.KindNonNullExpression:
-    default:
-      return false
-    }
-    node = node.Expression()
-  }
 }
 
 // noMisusedNew: a `constructor` method on a type, a construct signature by
@@ -409,24 +372,6 @@ func thisMember(node *shimast.Node) (string, bool) {
   return *parts.staticKey, true
 }
 
-func parameterPropertyName(param *shimast.Node) (string, bool) {
-  if !isParameterProperty(param) {
-    return "", false
-  }
-  name := identifierText(param.Name())
-  return name, name != ""
-}
-
-// isParameterProperty is the package's shared parameter-property predicate.
-// The compiler's own mask is the source: a restated keyword list is what left
-// `override` out of format/parameter-properties (#1131), and this predicate
-// feeds six rules, so a restatement here would be five more chances at the same
-// drift.
-func isParameterProperty(param *shimast.Node) bool {
-  return param != nil &&
-    param.ModifierFlags()&shimast.ModifierFlagsParameterPropertyModifier != 0
-}
-
 // thisPropertyAssignment returns the member of `this` that a statement assigns
 // and the value it assigns. A logical assignment stores the same value, or none.
 func thisPropertyAssignment(stmt *shimast.Node) (property string, value *shimast.Node, ok bool) {
@@ -547,40 +492,6 @@ func onlyIndexes(ctx *Context, loop *shimast.ForStatement, counter, array *shima
   return true
 }
 
-// isCounterIncrement reports whether node adds one to the identifier named
-// counter: `i++`, `++i`, `i += 1` or `i = i + 1`.
-func isCounterIncrement(node *shimast.Node, counter string) bool {
-  isCounter := func(operand *shimast.Node) bool { return identifierText(stripParens(operand)) == counter }
-  isOne := func(operand *shimast.Node) bool { return numericLiteralText(stripParens(operand)) == "1" }
-  node = stripParens(node)
-  switch node.Kind {
-  case shimast.KindBinaryExpression:
-    binary := node.AsBinaryExpression()
-    if !isCounter(binary.Left) {
-      return false
-    }
-    switch binary.OperatorToken.Kind {
-    case shimast.KindPlusEqualsToken:
-      return isOne(binary.Right)
-    case shimast.KindEqualsToken:
-      value := stripParens(binary.Right)
-      if value.Kind != shimast.KindBinaryExpression {
-        return false
-      }
-      sum := value.AsBinaryExpression()
-      return sum.OperatorToken.Kind == shimast.KindPlusToken &&
-        (isCounter(sum.Left) && isOne(sum.Right) || isOne(sum.Left) && isCounter(sum.Right))
-    }
-  case shimast.KindPostfixUnaryExpression:
-    post := node.AsPostfixUnaryExpression()
-    return post.Operator == shimast.KindPlusPlusToken && isCounter(post.Operand)
-  case shimast.KindPrefixUnaryExpression:
-    pre := node.AsPrefixUnaryExpression()
-    return pre.Operator == shimast.KindPlusPlusToken && isCounter(pre.Operand)
-  }
-  return false
-}
-
 // preferFunctionType: an interface or an object type literal whose only member
 // is a call or construct signature is more readably written as a function type.
 // A signature without a return type has no such form and passes.
@@ -613,8 +524,8 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // Every function type extends `Function` anyway.
-  if bases := interfaceBases(node); len(bases) > 1 ||
-    len(bases) == 1 && readsGlobalType(bases[0], "Function") == "" {
+  if bases := heritageTypes(node); len(bases) > 1 ||
+    len(bases) == 1 && readsGlobalType(ctx, bases[0], "Function") == "" {
     return
   }
   if mergesWithType(ctx, node) {
@@ -880,29 +791,15 @@ func importedNameUses(ctx *Context) map[string]importedNameUse {
 // nearer to it. Such a declaration hides only the names of its own meaning: the
 // parameter in `(Foo: Foo) => Foo` is no type.
 func readsImport(ctx *Context, node *shimast.Node) bool {
-  name := identifierText(node)
-  switch parent := node.Parent; parent.Kind {
-  case shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments:
-    if namesType(node) {
-      return !typeBoundWithin(parent, ctx.File.AsNode(), name)
-    }
-  }
-  binding := lexicalScopesOf(ctx, node).bindingNamed(node, name)
+  binding := lexicalScopesOf(ctx, node).bindingMeaning(node, identifierText(node), meaningAskedBy(node), shimast.KindUnknown)
   if binding == nil {
     return true
   }
   switch binding.declaration.Kind {
   case shimast.KindImportClause, shimast.KindNamespaceImport, shimast.KindImportSpecifier:
     return true
-  case shimast.KindModuleDeclaration, shimast.KindEnumDeclaration, shimast.KindImportEqualsDeclaration:
-    return false
   }
-  // `Foo.Bar` in a type starts at a namespace, which no variable hides.
-  outer := node.Parent
-  for outer.Kind == shimast.KindQualifiedName {
-    outer = outer.Parent
-  }
-  return outer != node.Parent && outer.Kind != shimast.KindTypeQuery
+  return false
 }
 
 // namesType reports whether an identifier stands where only types are read:
@@ -915,15 +812,11 @@ func namesType(node *shimast.Node) bool {
     if parent.AsQualifiedName().Left != node {
       return false
     }
-    for parent.Kind == shimast.KindQualifiedName {
-      parent = parent.Parent
-    }
-    return parent.Kind != shimast.KindImportEqualsDeclaration
+    // The path of an `import()` type starts at the module, not at a name here.
+    holder := holderOfPath(node).Kind
+    return holder != shimast.KindImportEqualsDeclaration && holder != shimast.KindImportType
   case shimast.KindExpressionWithTypeArguments:
-    clause := parent.Parent
-    return clause.Kind == shimast.KindHeritageClause &&
-      (clause.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
-        clause.Parent.Kind == shimast.KindInterfaceDeclaration)
+    return isTypeOnlyHeritage(parent)
   }
   if !isValueReference(node) {
     return false
@@ -953,17 +846,18 @@ func passesValueOn(node *shimast.Node) bool {
   case shimast.KindImportEqualsDeclaration:
     return parent.AsImportEqualsDeclaration().ModuleReference == node
   case shimast.KindQualifiedName:
-    return parent.AsQualifiedName().Left == node
+    return parent.AsQualifiedName().Left == node && holderOfPath(node).Kind == shimast.KindImportEqualsDeclaration
   }
   return false
 }
 
 // emitsTypeMetadata reports whether node belongs to the signature of a
-// decorated class member or of the constructor of a decorated class.
+// decorated class member or of the constructor of a decorated class. The code of
+// a decorator or a computed name is no part of a signature.
 func emitsTypeMetadata(node *shimast.Node) bool {
   for ; node != nil; node = node.Parent {
     switch node.Kind {
-    case shimast.KindBlock:
+    case shimast.KindBlock, shimast.KindDecorator, shimast.KindComputedPropertyName:
       return false
     case shimast.KindPropertyDeclaration, shimast.KindMethodDeclaration, shimast.KindGetAccessor,
       shimast.KindSetAccessor, shimast.KindConstructor:
@@ -1008,13 +902,13 @@ func (arrayType) Check(ctx *Context, node *shimast.Node) {
   if isHeritageType(node) || len(node.TypeArguments()) != 1 {
     return
   }
-  switch readsGlobalType(node, "Array", "ReadonlyArray", "Readonly") {
+  switch readsGlobalType(ctx, node, "Array", "ReadonlyArray", "Readonly") {
   case "Array":
     ctx.Report(node, "Use 'T[]' instead of 'Array<T>'.")
   case "ReadonlyArray":
     ctx.Report(node, "Use 'readonly T[]' instead of 'ReadonlyArray<T>'.")
   case "Readonly":
-    if preferAsConstUnwrapType(node.TypeArguments()[0]).Kind == shimast.KindArrayType {
+    if withoutTypeParens(node.TypeArguments()[0]).Kind == shimast.KindArrayType {
       ctx.Report(node, "Use 'readonly T[]' instead of 'Readonly<T[]>'.")
     }
   }
@@ -1034,7 +928,7 @@ func (consistentIndexedObjectStyle) Visits() []shimast.Kind {
 }
 func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
   if node.Kind == shimast.KindMappedType {
-    if mapsEveryKeyAlike(node.AsMappedTypeNode()) && !refersToOwnAlias(ctx, node) {
+    if mapsEveryKeyAlike(ctx, node.AsMappedTypeNode()) && !refersToOwnAlias(ctx, node) {
       ctx.Report(node, "A mapped type that does not read its key is preferred to be a Record type.")
     }
     return
@@ -1044,7 +938,7 @@ func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // An alias can neither extend a type nor merge with another declaration.
-  if node.Kind == shimast.KindInterfaceDeclaration && (len(interfaceBases(node)) != 0 || mergesWithType(ctx, node)) {
+  if node.Kind == shimast.KindInterfaceDeclaration && (len(heritageTypes(node)) != 0 || mergesWithType(ctx, node)) {
     return
   }
   if !refersToOwnAlias(ctx, node) {
@@ -1054,21 +948,25 @@ func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
 
 // mapsEveryKeyAlike reports whether a mapped type gives every key one type, as
 // `Record` does. One over `keyof T` also keeps the modifiers of T.
-func mapsEveryKeyAlike(mapped *shimast.MappedTypeNode) bool {
+func mapsEveryKeyAlike(ctx *Context, mapped *shimast.MappedTypeNode) bool {
   parameter := mapped.TypeParameter.AsTypeParameterDeclaration()
   if mapped.Type == nil || mapped.NameType != nil || parameter.Constraint == nil {
     return false
   }
-  keys := preferAsConstUnwrapType(parameter.Constraint)
+  keys := withoutTypeParens(parameter.Constraint)
   if keys.Kind == shimast.KindTypeOperator && keys.AsTypeOperatorNode().Operator == shimast.KindKeyOfKeyword {
     return false
   }
   key, read := identifierText(parameter.Name()), false
   walkDescendants(mapped.Type, func(child *shimast.Node) {
+    if read || child.Kind != shimast.KindTypeReference {
+      return
+    }
     // A type of the same name inside the mapped type is not the key.
-    read = read || child.Kind == shimast.KindTypeReference &&
-      identifierText(child.AsTypeReferenceNode().TypeName) == key &&
-      !typeBoundWithin(child, mapped.AsNode(), key)
+    if name := child.AsTypeReferenceNode().TypeName; identifierText(name) == key {
+      binding := lexicalScopesOf(ctx, name).typeOf(name)
+      read = binding != nil && binding.declaration == mapped.TypeParameter
+    }
   })
   return !read
 }
@@ -1179,29 +1077,6 @@ func (adjacentOverloadSignatures) Check(ctx *Context, node *shimast.Node) {
     }
     previous = current
   }
-}
-
-// containerMembers returns the direct child member/statement list of a
-// container node (interface, type literal, class, module block, block, or
-// source file). Returns nil for node kinds that don't have member lists.
-func containerMembers(node *shimast.Node) []*shimast.Node {
-  switch node.Kind {
-  case shimast.KindInterfaceDeclaration:
-    return node.AsInterfaceDeclaration().Members.Nodes
-  case shimast.KindTypeLiteral:
-    return node.AsTypeLiteralNode().Members.Nodes
-  case shimast.KindClassDeclaration:
-    return node.AsClassDeclaration().Members.Nodes
-  case shimast.KindClassExpression:
-    return node.AsClassExpression().Members.Nodes
-  case shimast.KindModuleBlock:
-    return node.AsModuleBlock().Statements.Nodes
-  case shimast.KindBlock:
-    return node.AsBlock().Statements.Nodes
-  case shimast.KindSourceFile:
-    return node.AsSourceFile().Statements.Nodes
-  }
-  return nil
 }
 
 // overload is what the signatures of one overloaded member share.

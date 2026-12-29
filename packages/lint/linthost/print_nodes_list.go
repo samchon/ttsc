@@ -14,15 +14,7 @@ import (
 // so each list printer must check itself and bail to verbatim — reporting the
 // span uncovered so the enclosing reflow abstains and the source round-trips.
 func listHasInterItemComments(ctx *PrintContext, node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  start := shimscanner.SkipTrivia(ctx.Source, node.Pos())
-  end := node.End()
-  if start < 0 || end < start || end > len(ctx.Source) {
-    return false
-  }
-  return hasNonChildComments(node, ctx.Source, start, end)
+  return hasNonChildComments(node, ctx.File, shimscanner.SkipTrivia(ctx.Source, node.Pos()), node.End())
 }
 
 // Shared helpers for comma-separated list printers.
@@ -69,22 +61,6 @@ type listShape struct {
   // `callback, simpleArg` shape Prettier hugs (`foo(() => { … }, x)`).
   // HugLast and HugFirst are mutually exclusive.
   HugFirst bool
-  // HugFirstTrailingBreaks tells printListHuggingFirst NOT to flatten the
-  // trailing item, letting it render through its own breakable group. The
-  // call-argument printer sets it for the React-hook deps shape
-  // (`useEffect(() => { … }, [deps])`), whose deps array Prettier breaks
-  // one-element-per-line when it overflows rather than pinning it flat on the
-  // close line. The short leaf/call trailing args of every other first-arg-hug
-  // case still flatten (they ride the close line flat, per Prettier).
-  HugFirstTrailingBreaks bool
-  // HugFirstForce drops the exploded fallback from a HugFirst list, the mirror
-  // of HugLastForce. The call-argument printer sets it for a genuine React-hook
-  // deps call (`useEffect(() => { … }, [deps])`: a zero-parameter block-bodied
-  // arrow plus an array literal), which Prettier's isReactHookCallWithDepsArray
-  // path never explodes — it keeps the callback hugged and lets the open line
-  // overflow. Distinct from HugFirstTrailingBreaks, which also fires for a
-  // parameterized callback whose empty-array second arg DOES keep the fallback.
-  HugFirstForce bool
   // HugLastForce drops the exploded fallback from a HugLast list: the hugged
   // shape is chosen even when its opening line overflows printWidth. The
   // call-argument printer sets it for a test-framework call
@@ -130,7 +106,7 @@ func blankBeforeItems(src string, elems []*shimast.Node) []bool {
   for i := 1; i < len(elems); i++ {
     // A hole ends before its own comma, so the line break in front of that comma
     // would count for a blank line behind it. Prettier keeps none there.
-    if elems[i-1] == nil || elems[i] == nil || elems[i-1].Kind == shimast.KindOmittedExpression {
+    if elems[i-1].Kind == shimast.KindOmittedExpression {
       continue
     }
     out[i] = blankLineBetweenStatements(src, elems[i-1].End(), elems[i].Pos())
@@ -174,12 +150,11 @@ func printList(ctx *PrintContext, shape listShape) Doc {
   if shape.HugFirst {
     hugged = printListHuggingFirst(ctx, shape)
   }
-  // A test-framework call (HugLastForce) and a genuine React-hook deps call
-  // (HugFirstForce, `useEffect(() => { … }, [deps])`) hug their callback
-  // unconditionally — Prettier never explodes their arguments, it lets the open
-  // line overflow — so drop the exploded fallback. The all-flat option still
-  // wins when the whole call fits (an empty-body callback).
-  if shape.HugLastForce || shape.HugFirstForce {
+  // A test-framework call (HugLastForce) hugs its callback unconditionally —
+  // Prettier never explodes its arguments, it lets the open line overflow — so
+  // drop the exploded fallback. The all-flat option still wins when the whole
+  // call fits (an empty-body callback).
+  if shape.HugLastForce {
     if allFlat, ok := flatten(plain); ok {
       return ConditionalGroup(allFlat, hugged)
     }
@@ -349,14 +324,9 @@ func printListHuggingFirst(ctx *PrintContext, shape listShape) Doc {
     // The trailing simple arguments ride the close line flat — Prettier keeps
     // them on one line even when that line overflows (a long zero/one-argument
     // trailing call `}, makeAccumulator(single))` is not broken). Force each
-    // flat so its own Group does not break against the close-line width. The
-    // React-hook deps array is the exception (HugFirstTrailingBreaks): Prettier
-    // renders it through a breakable group, so leave it unflattened to break
-    // one-element-per-line when the close line overflows.
-    if !shape.HugFirstTrailingBreaks {
-      if flat, ok := flatten(item); ok {
-        item = flat
-      }
+    // flat so its own Group does not break against the close-line width.
+    if flat, ok := flatten(item); ok {
+      item = flat
     }
     parts = append(parts, Text(", "), item)
   }

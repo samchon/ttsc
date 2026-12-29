@@ -157,9 +157,6 @@ export class TtscGraphApplication implements ITtscGraphApplication {
           result: r.result,
         };
       }
-      default:
-        props.request satisfies never;
-        throw new Error("Unknown graph request type");
     }
   }
 

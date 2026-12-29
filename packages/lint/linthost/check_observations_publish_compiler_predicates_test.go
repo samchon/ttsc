@@ -8,6 +8,8 @@ import (
   "os"
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestCheckObservationsPublishCompilerPredicates Verifies a failed lint check
@@ -44,8 +46,8 @@ func TestCheckObservationsPublishCompilerPredicates(t *testing.T) {
     t.Fatalf("failed standalone check: status=%d stderr=%s", status, &stderr)
   }
   var envelope struct {
-    CompilerObservations         map[string]transformInputObservation `json:"compilerObservations"`
-    CompilerObservationsComplete bool                                 `json:"compilerObservationsComplete"`
+    CompilerObservations         map[string]inputledger.Observation `json:"compilerObservations"`
+    CompilerObservationsComplete bool                               `json:"compilerObservationsComplete"`
   }
   read := func(name string) {
     t.Helper()
@@ -61,18 +63,18 @@ func TestCheckObservationsPublishCompilerPredicates(t *testing.T) {
   }
   read(output)
   if !envelope.CompilerObservationsComplete {
-    t.Fatalf("failed check withheld its compiler population: %#v", envelope.CompilerObservations)
+    t.Errorf("failed check withheld its compiler population: %#v", envelope.CompilerObservations)
   }
   for name, body := range map[string][]byte{"index.ts": index, "dependency.ts": dependency} {
     sum := sha256.Sum256(body)
     observation, found := envelope.CompilerObservations[filepath.Join(root, name)]
     if !found || observation.ReadFile == nil || !observation.ReadFile.OK || observation.ReadFile.Hash != hex.EncodeToString(sum[:]) {
-      t.Fatalf("compiler read of %s: %#v", name, observation)
+      t.Errorf("compiler read of %s: %#v", name, observation)
     }
   }
   for name := range envelope.CompilerObservations {
     if !filepath.IsAbs(name) {
-      t.Fatalf("compiler predicate outside native absolute coordinates: %q", name)
+      t.Errorf("compiler predicate outside native absolute coordinates: %q", name)
     }
   }
 

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { UnresolvedImportPlace } from "../../../../../packages/ttsc/src/launcher/internal/watch/UnresolvedImportPlace";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import type { locateUnresolvedImports } from "../../../../../packages/ttsc/src/launcher/internal/watch/locateUnresolvedImports";
@@ -25,10 +24,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * the file was created: no Program member stands there, so no watcher did
  * either (samchon/ttsc#2231). `tsc --watch` watches its failed lookups.
  *
- * 1. Read the places from the compiler's trace of the unresolved imports: a
- *    manifest counts with the metadata it had, a resolved import's lookups do
- *    not count, and no missing manifest or package directory above the project
- *    does.
+ * 1. Answer with the places of the compiler's trace of the unresolved imports. It
+ *    also names the lookups of a resolved import, and a missing manifest and
+ *    package directory above the project, which are not watched.
  * 2. Report a build that left three imports unresolved: a file missing in a
  *    directory beside the project, one whose directories are missing too, and a
  *    package. One question to the compiler yields one watcher for each, none
@@ -103,27 +101,6 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
           }),
         ),
       );
-    assert.equal(unresolved(0), unresolved(40), "an edit above moves nothing");
-    for (const [code, name] of [
-      [2664, "an augmentation of a missing module"],
-      [2665, "an augmentation of an untyped module"],
-      [7016, "a module without declarations"],
-      [6053, "a missing referenced file"],
-      [6231, "a missing reference without an extension"],
-    ] as const)
-      assert.notEqual(
-        unresolvedImportsOf([
-          { category: "error", code, file: main, messageText: name },
-        ]),
-        "",
-        `${name} is waited for`,
-      );
-    assert.equal(
-      unresolvedImportsOf([
-        { category: "error", code: 2322, file: main, messageText: "type" },
-      ]),
-      "",
-    );
 
     // What the compiler says of each import while its file is missing.
     const traces: [specifier: string, target: string, lines: string[]][] = [
@@ -185,26 +162,6 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
         );
       return { files, places: unresolvedImportPlaces(lines, root, Date.now()) };
     };
-
-    // A manifest the compiler read counts with the metadata it had.
-    const manifest = write(at("shared", "broken", "package.json"), "{}\n");
-    const broken = [
-      `======== Resolving module '../../shared/broken' from '${main}'. ========`,
-      `Found 'package.json' at '${manifest}'.`,
-      "======== Module name '../../shared/broken' was not resolved. ========",
-    ];
-    const [read] = unresolvedImportPlaces(broken, root, Date.now() + 5_000);
-    assert.ok(read !== undefined && read.kind === "manifest");
-    assert.equal(read.path, manifest);
-    assert.equal(UnresolvedImportPlace.moved(read), false);
-    write(manifest, '{ "main": "index.ts" }\n');
-    assert.equal(UnresolvedImportPlace.moved(read), true, "an edit moves it");
-    assert.ok(
-      unresolvedImportPlaces(broken, root, 0).every(
-        UnresolvedImportPlace.moved,
-      ),
-      "one written after the run began may have been read before",
-    );
 
     const { openDirectoryWatch, openFileWatch, watchers } = recordWatchers(
       watchDirectoryThroughFsWatch,

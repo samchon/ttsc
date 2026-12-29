@@ -6,6 +6,8 @@ import (
   "testing"
 
   "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestSourceInputReplayRequiresAgreement verifies that overlapping compiler
@@ -26,7 +28,7 @@ func TestSourceInputReplayRequiresAgreement(t *testing.T) {
   link, target, missing := file("link.ts"), file("a.ts"), file("missing.ts")
   for _, sameObserver := range []bool{false, true} {
     disk := newLinkedDisk(root)
-    program := &Program{inputObserver: newInputObservationFS(disk), sourceInputs: newInputObservationFS(disk)}
+    program := &Program{inputObserver: inputledger.New(disk), sourceInputs: inputledger.New(disk)}
     program.inputObserver.FileExists(link)
     program.inputObserver.FileExists(target)
     program.sourceInputs.ReadFile(target)

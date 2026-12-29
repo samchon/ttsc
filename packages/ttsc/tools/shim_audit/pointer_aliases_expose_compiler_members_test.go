@@ -1,14 +1,8 @@
 package main
 
 import (
-  "go/ast"
-  "go/parser"
-  "go/token"
-  "go/types"
   "slices"
   "testing"
-
-  "golang.org/x/tools/go/packages"
 )
 
 // Verifies that a public pointer alias exposes its target's members while
@@ -36,16 +30,8 @@ func (*Data) Get() *Symbol
 func (*Data) Set(*Input)
 func (*Data) Clone() Table
 `
-  fset := token.NewFileSet()
-  file, err := parser.ParseFile(fset, "ast.go", upstream, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  pkg, err := (&types.Config{}).Check(internalPrefix+"ast", fset, []*ast.File{file}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
-  inner := map[string]*packages.Package{"ast": {Types: pkg}}
+  inner := upstreamPackages{}
+  inner.check(t, "ast", upstream)
   exposed := reachable{"ast": {"Table": true, "Ref": true, "Other": true, "Symbol": true, "Value": true}}
   findings, _ := analyze(shimSurface{reachable: exposed}, inner, nil, nil)
   if len(findings) != 1 || findingKey(findings[0]) != "ESCAPE|ast|Input" {

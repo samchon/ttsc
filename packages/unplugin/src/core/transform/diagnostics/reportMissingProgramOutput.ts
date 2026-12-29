@@ -1,5 +1,6 @@
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscMissingProgramOutputError } from "../errors/TtscMissingProgramOutputError";
+import { admitReport } from "./admitReport";
 
 /**
  * Attempt one warning per supplied file spelling and generation/epoch when a
@@ -45,14 +46,6 @@ export function reportMissingProgramOutput(
   /** Receives the message; stderr when omitted. */
   notice: (text: string) => void = (text) => void process.stderr.write(text),
 ): void {
-  const reported = (cached.missingOutputReported ??= new Set<string>());
-  if (cached.missingOutputEpoch !== epoch) {
-    cached.missingOutputEpoch = epoch;
-    reported.clear();
-  }
-  if (reported.has(error.file)) {
-    return;
-  }
-  reported.add(error.file);
+  if (!admitReport(cached, "missingOutput", epoch, error.file)) return;
   notice(`${error.message}\n`);
 }

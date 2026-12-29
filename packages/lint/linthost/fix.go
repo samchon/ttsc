@@ -19,7 +19,6 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
@@ -46,12 +45,6 @@ func RunFix(args []string) int {
 }
 
 func (p *lintProcess) runFixWithIO(args []string, stdout, stderr io.Writer) int {
-  if stdout == nil {
-    stdout = io.Discard
-  }
-  if stderr == nil {
-    stderr = io.Discard
-  }
   opts, err := parseSubcommandFlagsWithIO("fix", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -79,65 +72,40 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     return 2
   }
   engine.SetSerial(opts.singleThreaded)
-  load := loadProgramOptions{
-    needsRuleChecker: engine.needsStandalone,
-    parsedFiles:      shimcompiler.NewParsedFileCache(),
-  }
-  prog, code := loadFixProgram(opts, load, stderr)
-  if code != 0 {
-    return code
-  }
-  defer func() {
-    if prog != nil {
-      prog.close()
-    }
-  }()
-
-  totalFixes := 0
-  state := &LoadedProgramCheckState{}
-
   // `ttsc fix` applies edits from BOTH lint-class rules and
   // format-class rules. The dual `ttsc format` subcommand exists for
   // the format-only path; fix is the "run everything" entry point so
   // users don't have to chain two invocations. The engine emits both
   // kinds of findings in one pass, and fixesOfPass orders them.
-  workers := lintWorkers()
-  if opts.singleThreaded {
-    workers = 1
+  //
+  // Fix reads the whole lint scope because it prints diagnostics once the
+  // cascade settles, and writes only the project's own files: an imported
+  // source reaches the report below, never the disk.
+  cascade, code := openProjectCascade(opts, engine, (*program).runLintCycle, (*program).projectWritableFindings, stderr)
+  if code != 0 {
+    return code
   }
+  defer cascade.close()
+
+  totalFixes := 0
   cascadeConverged := false
   var refused []corruptedFormat
   var finalFindings []*Finding
   for pass := 0; pass < maxFixPasses; pass++ {
-    engine.resetUnknownDirectives()
-    state.prepareLintCycle(prog, engine, nil)
-    // Fix reads the whole lint scope because it prints diagnostics once the
-    // cascade settles, and writes only the project's own files: an imported
-    // source reaches the report below, never the disk.
-    findings := prog.runLintCycle(engine)
-    state.finishLintCycle(prog)
-    // A file with a syntax error keeps its text: its tree is a guess, and the
-    // error is reported below beside its findings.
-    var fixes []*Finding
-    fixes, refused = fixesOfPass(parsedFormatFindings(prog.projectWritableFindings(findings)), workers)
-    fixed, moved, err := applyFindingFixesTracked(opts.cwd, fixes)
+    result, err := cascade.pass(nil)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return 3
     }
-    if len(moved) == 0 {
+    refused = result.refused
+    if len(result.moved) == 0 {
       cascadeConverged = true
-      finalFindings = findings
+      finalFindings = result.found
       break
     }
-    totalFixes += fixed
-    state.followChanges(true, moved)
-    if !refreshCascadeProgram(prog, moved) {
-      prog, code = reloadFixProgram(prog, opts, load, stderr)
-      if code != 0 {
-        return code
-      }
-      state.clearResidentLintState()
+    totalFixes += result.edits
+    if code := cascade.follow(result.moved); code != 0 {
+      return code
     }
   }
   if !cascadeConverged {
@@ -159,18 +127,13 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   var astDiags []*shimast.Diagnostic
   var lintDiags []*shimdw.LintDiagnostic
   if cascadeConverged {
-    // The final pass wrote zero edits, so prog and engine state are unchanged
-    // and finalFindings already hold the complete lint diagnostics.
-    astDiags = prog.programDiagnostics()
+    // The final pass wrote zero edits, so the Program and engine state are
+    // unchanged and finalFindings already hold the complete lint diagnostics.
+    astDiags = cascade.prog.programDiagnostics()
     lintDiags = findingsToLintDiagnostics(finalFindings)
   } else {
     engine.resetUnknownDirectives()
-    var err error
-    astDiags, lintDiags, err = collectDiagnostics(prog, engine)
-    if err != nil {
-      fmt.Fprintln(stderr, err)
-      return 2
-    }
+    astDiags, lintDiags = collectDiagnostics(cascade.prog, engine)
   }
   warnUnknownRules(stderr, engine.UnknownRules())
   // The report covers the whole Program at the text now on disk, so the
@@ -238,24 +201,11 @@ func loadFixProgram(opts *subcommandOpts, options loadProgramOptions, stderr io.
   return prog, 0
 }
 
-// reloadFixProgram closes `current` and loads a fresh program from disk.
-// Used between cascade passes so the engine sees edits applied in the
-// previous pass rather than stale in-memory AST nodes.
-func reloadFixProgram(current *program, opts *subcommandOpts, options loadProgramOptions, stderr io.Writer) (*program, int) {
-  if current != nil {
-    current.close()
-  }
-  return loadFixProgram(opts, options, stderr)
-}
-
 // refreshCascadeProgram moves prog to the files this pass found moved. Every
 // write has already reached disk, so one reconstruction reads the whole batch
 // at its new text, which is the batch order Session.ApplyAll uses for an
 // overlay. False means a path is not a source file and the caller reloads.
 func refreshCascadeProgram(prog *program, written []string) bool {
-  if prog == nil || len(written) == 0 {
-    return true
-  }
   before := prog.tsProgram
   updates, loads, ok := prog.applyChangedSources(written, nil)
   if prog.process.observesCascades() {
@@ -276,23 +226,6 @@ type fileFixes struct {
   groups []*Finding
 }
 
-// applyFindingFixes groups all fixable findings by file, resolves each
-// file path to an absolute form, then applies the edit batches in
-// deterministic order (sorted by path). Returns the total number of edits
-// written to disk.
-func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
-  fixed, _, err := applyFindingFixesTracked(cwd, findings)
-  return fixed, err
-}
-
-// applyFindingFixesTracked applies edits and returns the paths whose text no
-// longer is what the findings were made from: the files this pass wrote, and
-// the files with pending edits that something else saved first. A pass settles
-// a cascade only when it names no path.
-func applyFindingFixesTracked(cwd string, findings []*Finding) (int, []string, error) {
-  return applyFindingFixesWithTrace(cwd, findings, nil)
-}
-
 // A trace records only successful writes near the format pass limit (#2124).
 // Digests describe individual files, never project or checker equivalence.
 type formatWrite struct {
@@ -300,22 +233,22 @@ type formatWrite struct {
   rules         []string
 }
 
-func applyFindingFixesWithTrace(cwd string, findings []*Finding, trace map[string]formatWrite) (int, []string, error) {
+// applyFindingFixes groups all fixable findings by file, then writes the edit
+// batches in deterministic order (sorted by path), and records them in trace
+// unless it is nil.
+//
+// It returns the number of edits written to disk and the paths whose text no
+// longer is what the findings were made from: the files this pass wrote, and
+// the files with pending edits that something else saved first. A pass settles
+// a cascade only when it names no path.
+func applyFindingFixes(findings []*Finding, trace map[string]formatWrite) (int, []string, error) {
   byFile := map[string]*fileFixes{}
   for _, finding := range findings {
-    if finding == nil || finding.File == nil || len(finding.Fix) == 0 {
+    if len(finding.Fix) == 0 {
       continue
     }
-    path := string(finding.File.FileName())
-    if path == "" {
-      continue
-    }
-    if !filepath.IsAbs(path) {
-      path = filepath.Join(cwd, path)
-    }
-    if abs, err := filepath.Abs(path); err == nil {
-      path = abs
-    }
+    // The compiler's name is absolute. Clean gives it the native separators.
+    path := filepath.Clean(string(finding.File.FileName()))
     bucket := byFile[path]
     if bucket == nil {
       bucket = &fileFixes{path: path, text: finding.File.Text()}
@@ -386,9 +319,6 @@ func applyTextEditsToFile(path, source string, groups []*Finding, trace map[stri
 // and replacement is copied once rather than copying the whole file per edit.
 // Selection owns range validation, duplicate removal and overlap decisions.
 func applySelectedTextEdits(source string, selected []TextEdit) string {
-  if len(selected) == 0 {
-    return source
-  }
   var out strings.Builder
   cursor := 0
   for _, edit := range selected {

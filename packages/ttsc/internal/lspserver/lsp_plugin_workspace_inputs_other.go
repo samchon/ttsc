@@ -5,7 +5,8 @@ package lspserver
 import (
   "fmt"
   "os"
-  "path/filepath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 func initialWorkspaceFileIdentity(input pluginWorkspaceFile) os.FileInfo {
@@ -56,7 +57,7 @@ func (input pluginWorkspaceFile) metadataCurrent() bool {
     }
   }
   if input.physical != "" {
-    physical, err := filepath.EvalSymlinks(input.location)
+    physical, err := pathidentity.Physical(input.location)
     if err != nil || physical != input.physical {
       return false
     }

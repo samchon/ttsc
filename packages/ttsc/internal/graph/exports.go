@@ -114,15 +114,9 @@ func (g *Graph) markExportedSymbol(symbol *shimast.Symbol, kind NodeKind) (strin
     return "", false
   }
   file := shimast.GetSourceFileOfNode(declaration)
-  if file == nil {
-    return "", false
-  }
   name := qualifiedName(symbol)
   if kind == NodeMethod {
     name = methodName(symbol)
-  }
-  if name == "" {
-    return "", false
   }
   node, ok := g.lookupNode(nodeID(string(file.FileName()), name, kind))
   if !ok {

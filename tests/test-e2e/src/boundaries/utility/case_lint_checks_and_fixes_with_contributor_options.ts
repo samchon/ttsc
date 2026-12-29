@@ -2,6 +2,7 @@ import { TestLint, TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
+import Module from "node:module";
 import path from "node:path";
 
 import { runtimeTraceDirectory } from "../../batch/runtimeTraceDirectory";
@@ -160,10 +161,29 @@ export default {
       standaloneChecks,
     };
   };
+  const hasInProcessRegisterHooks =
+    typeof (globalThis as { Bun?: unknown }).Bun !== "object" &&
+    typeof (Module as { registerHooks?: unknown }).registerHooks ===
+      "function" &&
+    !process.env.TTSC_NODE_BINARY;
   const assertEvaluated = (result: ReturnType<typeof observed>) => {
-    for (const owner of evaluators.slice(0, 2)) {
-      assert.ok(result.attempts.includes(owner), owner);
-      assert.ok(result.starts.includes(owner), owner);
+    const extractor = "lint-typescript-config-plugin-extractor";
+    assert.ok(result.attempts.includes(extractor), extractor);
+    assert.ok(result.starts.includes(extractor), extractor);
+    if (hasInProcessRegisterHooks) {
+      assert.ok(
+        !result.attempts.includes("lint-config-node-runtime-probe"),
+        "lint-config-node-runtime-probe",
+      );
+    } else {
+      assert.ok(
+        result.attempts.includes("lint-config-node-runtime-probe"),
+        "lint-config-node-runtime-probe",
+      );
+      assert.ok(
+        result.starts.includes("lint-config-node-runtime-probe"),
+        "lint-config-node-runtime-probe",
+      );
     }
     // The native host reads the descriptor's result, not the config again.
     assert.ok(!result.attempts.includes("lint-config-loader"));

@@ -8,8 +8,8 @@ import fs from "node:fs";
 import { Worker, type WorkerOptions } from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 
 /**
  * Refresh the record of one synchronous task independently of the blocked
@@ -109,7 +109,9 @@ export function startGoBuildCacheHeartbeat(
       stdio: [0, 1, 2],
       windowsHide: true,
     });
-    stop = () => retire(() => child.kill());
+    const release = () => retire(() => child.kill());
+    // A child that did not start has no process id of its own to signal.
+    if (child.pid !== undefined) stop = release;
     const owned = OwnedSynchronousProcess.track(
       new Promise<void>((resolve) => child.once("close", () => resolve())),
     );
@@ -130,12 +132,12 @@ export function startGoBuildCacheHeartbeat(
     const deadline = performance.now() + interval;
     while (!fs.existsSync(ready)) {
       if (performance.now() >= deadline) {
-        stop();
+        release();
         return undefined;
       }
       HeldTerminationSignals.wait(state, 0, Atomics.load(state, 0), 10);
     }
-    return { stop };
+    return { stop: release };
   } catch {
     stop?.();
     return undefined;

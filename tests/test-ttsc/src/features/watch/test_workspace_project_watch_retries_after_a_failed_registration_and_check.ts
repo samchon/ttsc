@@ -89,6 +89,7 @@ export async function test_workspace_project_watch_retries_after_a_failed_regist
                 if (!notify && refusal === "listing") throw refused;
                 if (notify) reports.push(mode ?? "report");
               },
+              setDescriptorInputs: async () => {},
               setExtraInputs: async () => {},
               setProjectInputs: async () => {},
               whenIdle: async () => {},

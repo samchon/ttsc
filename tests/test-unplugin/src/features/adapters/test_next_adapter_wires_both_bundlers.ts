@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
+import { unpluginState } from "../../../../../packages/ttsc/src/internal/unpluginState";
+import { PROJECT_RECORD_DIRECTORY } from "../../../../../packages/unplugin/src/core/bridge/PROJECT_RECORD_DIRECTORY";
+import { prepareProjectRecordDirectory } from "../../../../../packages/unplugin/src/core/bridge/prepareProjectRecordDirectory";
+import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
+import { TestProject } from "../../../../utils/src/TestProject";
 import { AUTOMATIC_RULE_GLOBS } from "../internal/adapter-next/AUTOMATIC_RULE_GLOBS";
 import { LOADER } from "../internal/adapter-next/LOADER";
 import { isTtscLoader } from "../internal/adapter-next/isTtscLoader";
@@ -24,6 +31,8 @@ import { loadersOf } from "../internal/adapter-next/loadersOf";
  * 2. Assert every automatic Turbopack glob routes through the ttsc loader with
  *    those exact options.
  * 3. Assert the webpack hook still injects one plugin.
+ * 4. Name a fallback directory whose signal lost its record, and assert the
+ *    wrapper moves it before either compiler reads its cache.
  *
  * @evidence contracts/testing.md#behavioral-verification
  *   Calls authored next with project and precompile options, asserting each automatic source glob uses the ttsc loader with unchanged options and the webpack hook injects exactly one plugin.
@@ -75,5 +84,27 @@ export async function test_next_adapter_wires_both_bundlers(): Promise<void> {
     webpackConfig.plugins.length,
     1,
     "the webpack plugin must still be injected",
+  );
+
+  const fallback = path.join(
+    TestProject.physicalPath(TestProject.tmpdir("ttsc-next-fallback-")),
+    unpluginState.userDirectoryName(),
+    "hosts",
+    "a".repeat(32),
+  );
+  const orphan = path.join(
+    prepareProjectRecordDirectory(
+      path.join(fallback, PROJECT_RECORD_DIRECTORY),
+      true,
+    ),
+    "orphan.signal",
+  );
+  projectSignals.ensure(orphan, "", true);
+  const before = fs.readFileSync(orphan, "utf8");
+  (await loadNext({ fallbackDirectory: () => fallback }))({}, options);
+  assert.notEqual(
+    fs.readFileSync(orphan, "utf8"),
+    before,
+    "the fallback records are proven too",
   );
 }

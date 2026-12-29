@@ -2,50 +2,55 @@
 
 ## Rule ownership
 
-Give each section one purpose and each rule one owner. Resolve overlap and conflicts at the owner.
+- Give each rule one owner, the page governing that work. Resolve overlaps and conflicts there.
+- Repeat a rule outside its owner only in an [entry file](#entry-files) or on a page whose readers or checks cannot open the owner.
+- If a rule already covers a failure, fix the work that violated it.
+- Correct missing or conflicting rules at their owner and in inbound links.
+- Incorporate lessons at the owner of the affected rule, never in a separate list.
 
-Fix the application when an existing rule covers the failure. Fix the owner and its inbound links when a rule is missing or conflicts.
+## Sections
 
-Record a lesson from a campaign or incident at the owner of the rule it adds or changes. Keep no separate list of lessons.
-
-When shortening instructions, keep every rule. Delete a sentence only after its rule lives at its owner or in an executable check.
-
-Content the reader already has from the code, a linked page or general knowledge is not a rule. Neither is a repeat of a rule outside its owner or an entry file. Delete such content without moving it first.
+Give each section one purpose and a short, distinct sentence-case heading. Group related topics under H2s and subsections under H3s.
 
 ## Entry files
 
-Use `AGENTS.md` as the sole entry file for agent instructions; `CLAUDE.md` only imports it. Keep the root file under 200 lines. Include there only the rules a reader needs across sessions or to start, and give each top-level skill a verb-led trigger.
+<!-- @reference [Claude Code memory](https://code.claude.com/docs/en/memory) advises a target under 200 lines for an instruction file, because longer files consume more context and reduce adherence. -->
 
-Put a rule that holds only inside one folder, such as a package, in that folder's `AGENTS.md`. Keep skills for practice that holds across folders.
+- Use only `AGENTS.md` as the entry to agent instructions; `CLAUDE.md` only imports it. Keep agent rules out of READMEs, which introduce projects to people.
+- Put the most consequential points first, one per line, and open each group with a lead sentence.
+- Repeat only rules consequential in that folder, one line each with a link to the owner and no change in scope.
 
-Open a folder's `AGENTS.md` with a brief definition of its module: what it is, what it owns and what belongs elsewhere. Follow it with the points to note when working there, the rules and pitfalls the code cannot show.
+### Root file
 
-An `AGENTS.md` may briefly restate an essential rule its readers need before following a link. Link to the rule owner for the full guidance.
+Keep the root `AGENTS.md` under 200 lines. Include rules needed across sessions or at startup and a verb-led trigger for each top-level skill.
 
-Keep rules for agents out of READMEs, which introduce the project to people. Cite a README only for the commands it documents.
+### Folder files
+
+- Open each folder's `AGENTS.md` by defining its module, responsibilities and exclusions.
+- Follow with rules and pitfalls the code cannot show. Move longer guidance into the folder's `.agents/skills/` and link it here.
 
 ## Skill files
 
-Give each distinct skill a top-level `.agents/skills/<name>/SKILL.md`. Match `name` to its directory using at most 64 lowercase letters, digits and hyphens. Give the skill a short, specific third-person description.
+### Root and folder skills
 
-## Headings
+Root `.agents/skills/` pages state cross-workspace principles of architecture, boundaries, optimization and verification.
 
-Use short, distinct sentence-case headings. Group related topics under an H2 and use H3s for its subsections.
+Write each folder's `AGENTS.md` and `.agents/skills/` from the module's enduring purpose, boundaries, rules and contracts. Even on shared topics, never copy root rules, list temporary tasks or describe one-off fixtures.
 
-Use heading slugs as link targets. Add an explicit anchor only when a link must survive a rename and the renderer supports it.
+### Files and portals
 
-## Portals and resources
+- Give each distinct skill a top-level `.agents/skills/<name>/SKILL.md`, with the directory's name as `name` and a short, specific third-person description.
+- Use `SKILL.md` as a portal for multiple substantial, independently readable topics. Include only scope and links by task.
+- Name a nested portal's skill `<parent>-<folder>`.
+- Give each file in a skill one task and a name that describes it.
 
-Start at the root `AGENTS.md` and follow the `SKILL.md` and task links that match the task. Open only the resources the current task needs.
+## Links
 
-When a skill covers several substantial topics that can be read independently, make `SKILL.md` a portal. Keep the scope, shared rules and task-specific links there, and put each topic in its own document in the skill folder. Nest folders and portals when they help a reader reach the right topic.
+- Link from a portal to its children, from a consumer to the rule it uses and from a folder's `AGENTS.md` to the skills it applies.
+- Never link from a child to an ancestor, from a rule to its consumers or from a skill to a folder's `AGENTS.md`.
+- Keep links between pages acyclic.
+- Keep every skill page reachable from its entry `AGENTS.md`.
 
-Give each resource one task and a name that describes it. Name a child router for its parent and folder.
+## Reading skills
 
-## Link direction
-
-Link from a portal to its children and from a consumer to the rule it uses. A child never links to an ancestor, and a rule never links to its consumers.
-
-Keep the link graph acyclic: no page links, directly or through other pages, back to a page that leads to it.
-
-A folder's `AGENTS.md` links to the skills it applies. A skill never links to a folder's `AGENTS.md`.
+Start at the root `AGENTS.md` and follow only the links that match the task.

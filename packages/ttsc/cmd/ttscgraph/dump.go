@@ -1,14 +1,15 @@
 package main
 
 import (
+  "errors"
   "flag"
   "fmt"
-  "path/filepath"
   "strings"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
@@ -22,6 +23,15 @@ type preparedDumpCommand struct {
   texts    map[string]string
   origin   graph.DumpOrigin
   pretty   bool
+}
+
+// flagStatus is the exit code of a subcommand whose flags did not parse. A
+// request for help got the usage it asked for (samchon/ttsc#3582).
+func flagStatus(err error) int {
+  if errors.Is(err, flag.ErrHelp) {
+    return 0
+  }
+  return 2
 }
 
 // runDump emits the complete raw graph as a JSON document, without MCP caps.
@@ -52,7 +62,7 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
     "path to the artifacts a plugin published (JSON); absent or missing means none",
   )
   if err := fs.Parse(args); err != nil {
-    return nil, 2
+    return nil, flagStatus(err)
   }
   options, err := graphCompilerOptions(fs, *permissionFlag)
   if err != nil {
@@ -60,24 +70,23 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
     return nil, 2
   }
 
-  cwd := strings.TrimSpace(*cwdFlag)
-  if cwd == "" {
-    resolved, err := c.getwd()
-    if err != nil {
-      fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
-      return nil, 2
-    }
-    cwd = resolved
+  cwd, err := hostcommand.WorkingDirectory(strings.TrimSpace(*cwdFlag), c.getwd)
+  if err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
+    return nil, 2
   }
-  // Resolve the project root the same way LoadProgram does (absolute, then
-  // tsgo-normalized) so the dump path mapper receives the same canonical root
-  // grammar and drive-letter case as the compiler's source paths.
-  if abs, err := filepath.Abs(cwd); err == nil {
-    cwd = abs
-  }
+  // LoadProgram normalizes the project root too, so the dump path mapper
+  // receives the root grammar and drive-letter case of the compiler's paths.
   cwd = shimtspath.ResolvePath(cwd)
   tsconfig := strings.TrimSpace(*tsconfigFlag)
 
+  disk := newDiskWitness(cwd)
+  if c.read != nil {
+    disk.read = c.read
+  }
+  options.ReadFile = disk.load
+  disk.beginLoad()
+  defer disk.endLoad()
   prog, diags, err := driver.LoadProgram(cwd, tsconfig, options)
   if err != nil {
     fmt.Fprintf(c.stderr, "ttscgraph: could not load %s/%s: %v\n", cwd, tsconfig, err)
@@ -88,27 +97,37 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
     return nil, 1
   }
 
+  prepared, err := prepareDump(prog, disk, cwd, tsconfig, strings.TrimSpace(*artifactsFlag))
+  if err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
+    _ = prog.Close()
+    return nil, 1
+  }
+  prepared.pretty = *prettyFlag
+  return prepared, 0
+}
+
+// prepareDump builds the graph of a loaded Program with the artifacts of the
+// file at artifactsPath and the evidence of where both came from. disk is what the
+// Program was loaded through.
+func prepareDump(prog *driver.Program, disk *diskWitness, cwd, tsconfig, artifactsPath string) (*preparedDumpCommand, error) {
   settleDiagnostics(prog)
   g := graph.Build(prog)
   // The artifacts arrive from a plugin that parsed documents this Program never
   // read, so they are a second producer's facts and the origin says so. Applying
   // them before the dump is what turns a citation of a document section from a
   // token into a relation.
-  artifacts, err := graph.LoadArtifacts(strings.TrimSpace(*artifactsFlag))
+  artifacts, err := graph.LoadArtifacts(artifactsPath)
   if err != nil {
-    fmt.Fprintf(c.stderr, "ttscgraph: could not read the published artifacts: %v\n", err)
-    _ = prog.Close()
-    return nil, 1
+    return nil, fmt.Errorf("could not read the published artifacts: %w", err)
   }
   graph.ApplyArtifacts(g, artifacts)
   texts := graph.SourceTexts(prog)
-  origin, err := dumpOrigin(prog, texts, strings.TrimSpace(*artifactsFlag) != "")
+  origin, err := dumpOrigin(prog, disk, texts, artifacts != nil)
   if err != nil {
-    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
-    _ = prog.Close()
-    return nil, 1
+    return nil, err
   }
-  return &preparedDumpCommand{program: prog, built: g, cwd: cwd, tsconfig: tsconfig, texts: texts, origin: origin, pretty: *prettyFlag}, 0
+  return &preparedDumpCommand{program: prog, built: g, cwd: cwd, tsconfig: tsconfig, texts: texts, origin: origin}, nil
 }
 
 // encodeDump projects an actual prepared command with evaluated ignore
@@ -135,6 +154,7 @@ func (c command) encodeDump(prepared *preparedDumpCommand, ignored map[string]bo
 // never requested.
 func dumpOrigin(
   prog *driver.Program,
+  disk *diskWitness,
   texts map[string]string,
   askedForArtifacts bool,
 ) (graph.DumpOrigin, error) {
@@ -142,11 +162,11 @@ func dumpOrigin(
   if err != nil {
     return graph.DumpOrigin{}, err
   }
-  configHashes, err := hashFiles(nil, configFiles(configs))
+  configHashes, err := hashFiles(disk, configFiles(configs))
   if err != nil {
     return graph.DumpOrigin{}, err
   }
-  _, diskDigests, err := hashProgramSources(nil, prog)
+  _, diskDigests, err := hashProgramSources(disk, prog)
   if err != nil {
     return graph.DumpOrigin{}, err
   }

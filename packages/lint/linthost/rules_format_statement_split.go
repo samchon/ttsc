@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "strings"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -18,6 +16,10 @@ import (
 // and `default` clauses. The rule registers for KindSourceFile, reads
 // the lists from the file's sourceLayout and emits one finding that may
 // carry many TextEdits.
+//
+// The declarators of a variable statement part in the same way once one of them
+// has a value (`const a = 1,` and `b = 2;` below it). declaratorBreaks owns them,
+// and each statement is a finding of its own.
 //
 // Per-statement decision:
 //
@@ -38,16 +40,6 @@ import (
 // for all of them and the rule emits nothing.
 type formatStatementSplit struct{ optionsRule }
 
-// formatStatementSplitOptions carries the indentation + EOL settings the
-// rule needs to synthesize the inserted line break. The JSON tags match
-// the `format` block keys the config layer mirrors in (see
-// `expandFormatBlock` in config_format.go).
-type formatStatementSplitOptions struct {
-  TabWidth  *int    `json:"tabWidth"`
-  UseTabs   *bool   `json:"useTabs"`
-  EndOfLine *string `json:"endOfLine"`
-}
-
 func (formatStatementSplit) Name() string   { return "format/statement-split" }
 func (formatStatementSplit) IsFormat() bool { return true }
 func (formatStatementSplit) Visits() []shimast.Kind {
@@ -59,8 +51,31 @@ func (formatStatementSplit) Check(ctx *Context, node *shimast.Node) {
     return
   }
   layout := loadFormatLayout(ctx)
-  src := ctx.File.Text()
   var edits []TextEdit
+  eachStatementSplit(ctx, func(list statementList, _, pos, end int) {
+    edits = append(edits, TextEdit{Pos: pos, End: end, Text: layout.eol + layout.indent(list.depth)})
+  })
+  if len(edits) > 0 {
+    ctx.ReportRangeFix(
+      edits[0].Pos,
+      edits[0].End,
+      "Each statement must begin on its own line.",
+      edits...,
+    )
+  }
+  for _, list := range sourceLayoutOf(ctx).lists {
+    for _, statement := range list.statements {
+      if breaks := declaratorBreaks(ctx, list, statement, layout); len(breaks) > 0 {
+        ctx.ReportRangeFix(breaks[0].Pos, breaks[0].End, "Each declarator must begin on its own line.", breaks...)
+      }
+    }
+  }
+}
+
+// eachStatementSplit calls split for every statement that gets a line of its own,
+// with its list, its place there, and the blanks that a line break replaces.
+func eachStatementSplit(ctx *Context, split func(list statementList, index, pos, end int)) {
+  src := ctx.File.Text()
   for _, list := range sourceLayoutOf(ctx).lists {
     // The statements of a list share their ancestors, so one of them answers
     // for all.
@@ -76,19 +91,10 @@ func (formatStatementSplit) Check(ctx *Context, node *shimast.Node) {
     }
     for i := range list.statements {
       if pos, end, ok := statementSplitGap(ctx.File, list, i, ceded); ok {
-        edits = append(edits, TextEdit{Pos: pos, End: end, Text: layout.eol + layout.indent(list.depth)})
+        split(list, i, pos, end)
       }
     }
   }
-  if len(edits) == 0 {
-    return
-  }
-  ctx.ReportRangeFix(
-    edits[0].Pos,
-    edits[0].End,
-    "Each statement must begin on its own line.",
-    edits...,
-  )
 }
 
 // statementSplitGap returns the whitespace run before a statement that shares
@@ -106,38 +112,28 @@ func statementSplitGap(file *shimast.SourceFile, list statementList, index int, 
   if start <= 0 || start > len(src) {
     return 0, 0, false
   }
-  // Walk back over the whitespace run that precedes the statement.
-  ws := start
-  for ws > 0 && (src[ws-1] == ' ' || src[ws-1] == '\t') {
-    ws--
-  }
-  if ws == 0 || src[ws-1] == '\n' {
+  if beginsLine(file, start) {
     // First non-whitespace byte on its line already; that is
     // `format/indent`'s job, not this rule's.
     return 0, 0, false
   }
+  ws := blanksBefore(src, start)
   // Do not split a statement off a leading-semicolon ASI guard
   // (`;(expr)`): the lone `;` before it is an empty-statement guard
   // that format/orphan-semi intentionally merged onto this line, and
   // re-splitting it would oscillate against that rule. The `;` is a
   // guard (not a terminator like `foo();bar()`) when only whitespace
   // precedes it back to the start of its line.
-  if src[ws-1] == ';' {
-    k := ws - 1
-    for k > 0 && (src[k-1] == ' ' || src[k-1] == '\t') {
-      k--
-    }
-    if k == 0 || src[k-1] == '\n' {
-      return 0, 0, false
-    }
+  if src[ws-1] == ';' && beginsLine(file, ws-1) {
+    return 0, 0, false
   }
-  // A block that opens right after its own `case`/`default` label
-  // (`case 2: {`) is not sharing a line with a preceding statement;
-  // the only thing before it is the clause label, and Prettier keeps
-  // the brace on the label line. Abstain so the rule does not break
-  // the block off into `case 2:\n{`.
+  // A block that is the only statement of its clause stays behind the
+  // `case`/`default` label. Any other one gets a line of its own, and
+  // format/indent then moves the lines inside it one level deeper. Where that
+  // rule leaves them, the brace stays as well.
   if index == 0 && stmt.Kind == shimast.KindBlock &&
-    (list.owner.Kind == shimast.KindCaseClause || list.owner.Kind == shimast.KindDefaultClause) {
+    (list.owner.Kind == shimast.KindCaseClause || list.owner.Kind == shimast.KindDefaultClause) &&
+    (loneBlock(list.statements) != nil || statementIndentCeded(file, stmt)) {
     return 0, 0, false
   }
   // A statement sharing its line with the `{` that opened its own block,
@@ -208,49 +204,6 @@ func gapHasComment(src string, start, end int) bool {
     }
   }
   return false
-}
-
-// formatLayout is the resolved indentation + EOL snapshot the structural
-// format rules share. Defaults match Prettier: 2-space indent, spaces
-// (not tabs), LF newlines.
-type formatLayout struct {
-  tabWidth int
-  useTabs  bool
-  eol      string
-}
-
-// indent returns the indentation string for `depth` nesting levels:
-// `depth` tab characters when useTabs, otherwise `depth * tabWidth`
-// spaces.
-func (l formatLayout) indent(depth int) string {
-  if depth <= 0 {
-    return ""
-  }
-  if l.useTabs {
-    return strings.Repeat("\t", depth)
-  }
-  return strings.Repeat(" ", depth*l.tabWidth)
-}
-
-// loadFormatLayout decodes the shared tabWidth/useTabs/endOfLine options
-// used by `format/statement-split` and `format/indent` and applies the
-// Prettier defaults. Both rules carry the identical option struct shape,
-// so the decode is funneled through the statement-split option struct.
-var formatStatementSplitOptionsCache = newJSONOptionsCache[formatStatementSplitOptions](nil)
-
-func loadFormatLayout(ctx *Context) formatLayout {
-  opts, _ := formatStatementSplitOptionsCache.getForContext(ctx)
-  layout := formatLayout{tabWidth: 2, useTabs: false, eol: "\n"}
-  if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    layout.tabWidth = *opts.TabWidth
-  }
-  if opts.UseTabs != nil {
-    layout.useTabs = *opts.UseTabs
-  }
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    layout.eol = "\r\n"
-  }
-  return layout
 }
 
 func init() {

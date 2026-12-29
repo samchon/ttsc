@@ -1,4 +1,7 @@
-import type { TtscTransformFilesystemOperations } from "@ttsc/unplugin/api";
+import {
+  type TtscTransformFilesystemOperations,
+  WireSchema,
+} from "@ttsc/unplugin/api";
 import os from "node:os";
 import path from "node:path";
 
@@ -33,27 +36,29 @@ interface StoreBinding {
  * environment (#3270). The reader still validates each input state.
  */
 function canPack(value: object): value is TransformEvidence {
-  const record = value as Record<string, unknown>;
+  if (!WireSchema.isPlainRecord(value)) return false;
   if (
-    Array.isArray(value) ||
-    record.version !== 1 ||
-    "volatile" in record ||
-    !Array.isArray(record.inputs) ||
-    typeof record.environment !== "object" ||
-    record.environment === null ||
-    Array.isArray(record.environment)
+    value.version !== 1 ||
+    "volatile" in value ||
+    !Array.isArray(value.inputs) ||
+    !WireSchema.isPlainRecord(value.environment)
   )
     return false;
-  for (const input of record.inputs)
-    if (typeof input !== "object" || input === null || Array.isArray(input))
+  for (const input of value.inputs)
+    if (!WireSchema.isPlainRecord(input)) return false;
+  if (
+    value.wholeEnvironment !== undefined &&
+    !WireSchema.isSha256Digest(value.wholeEnvironment)
+  )
+    return false;
+  for (const key in value.environment) {
+    if (
+      Object.hasOwn(value.environment, key) &&
+      !WireSchema.isSha256Digest(value.environment[key])
+    )
       return false;
-  const digest = (text: unknown) =>
-    typeof text === "string" && /^[0-9a-f]{64}$/.test(text);
-  return (
-    (record.wholeEnvironment === undefined ||
-      digest(record.wholeEnvironment)) &&
-    Object.values(record.environment).every(digest)
-  );
+  }
+  return true;
 }
 
 function wrapStore(

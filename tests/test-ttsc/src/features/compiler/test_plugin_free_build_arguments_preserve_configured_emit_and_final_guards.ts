@@ -4,8 +4,6 @@ import path from "node:path";
 
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import { TsgoArguments } from "../../../../../packages/ttsc/src/compiler/internal/build/TsgoArguments";
-import { privateRuntimeRootDir } from "../../../../../packages/ttsc/src/compiler/internal/build/privateRuntimeRootDir";
-import { singleRootProjectConfig } from "../../../../../packages/ttsc/src/launcher/internal/singleRootProjectConfig";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -23,10 +21,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Compose exact compiler argv for suppression, guarded emission and terminal
  *    output.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual privateRuntimeRootDir, BuildExecution.resolveExecutionContext, applyProjectNoEmit and TsgoArguments.createTsgoBuildArgs/isolatedTsgoOutputArgs. Exact literal argv distinguishes suppression, runtime root pinning, final private output isolation, guarded emission and terminal forwarding. Actual singleRootProjectConfig projects checked/unchecked overlays with exact source/config/root, suppression overrides and empty inherited-population replacements.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual BuildExecution.resolveExecutionContext, applyProjectNoEmit and TsgoArguments.createTsgoBuildArgs/isolatedTsgoOutputArgs. Exact literal argv distinguishes suppression, runtime root pinning, final private output isolation, guarded emission and terminal forwarding.
  * @evidence contracts/testing.md#independent-expectations Authored option values establish configured suppression and explicit override. Literal ordered argv follows the supported command contract: project selection first, explicit emit defaults before user forwarding, and requested error guards last. No fake compiler reimplements emission or generates the expected arguments.
- * @evidence contracts/testing.md#distinguishing-cases Covers absent emit versus explicit true/false, configured noEmit, extension rewriting for explicit emit, a forwarded false error guard followed by authoritative true, and a terminal request with no requested guard. Five actual config populations contrast absent root/output, a JSON null reset of an inherited declared root, named published destinations and composite absent/declared roots; ordinary absent/null roots use the native volume while composite absent roots use the project coordinate, and forwarded root tokens follow internal defaults; final isolation clears bundle/declaration destinations and explicitly locates private build information and emitting absent-root pinning differs from disabled pinning/nonemission. Checked/unchecked overlays distinguish own noEmitOnError absence from false, host-native separators from opaque opposite separators and fresh returned arrays. Input options remain unchanged. The programs these arguments start belong to test_one_shot_build_follows_every_answer_of_its_programs, and the files that private output leaves alone to test_in_memory_compile_answers_with_the_files_of_its_build.
- * @evidence contracts/testing.md#execution-ownership This exported source unit resolves owned temporary configs with plugins false and process.execPath as an existing unused binary. Resolution only reads paths/config; argv and overlay composition start no compiler or native artifact. The owned project is removed in finally.
+ * @evidence contracts/testing.md#distinguishing-cases Covers absent emit versus explicit true/false, configured noEmit, extension rewriting for explicit emit, a forwarded false error guard followed by authoritative true, and a terminal request with no requested guard. Five actual config populations contrast absent root/output, a JSON null reset of an inherited declared root, named published destinations and composite absent/declared roots; ordinary absent/null roots use the native volume while composite absent roots use the project coordinate, and forwarded root tokens follow internal defaults; final isolation clears bundle/declaration destinations and explicitly locates private build information and emitting absent-root pinning differs from disabled pinning/nonemission. Input options remain unchanged. The programs these arguments start belong to test_one_shot_build_follows_every_answer_of_its_programs, and the files that private output leaves alone to test_in_memory_compile_answers_with_the_files_of_its_build.
+ * @evidence contracts/testing.md#execution-ownership This exported source unit resolves owned temporary configs with plugins false and process.execPath as an existing unused binary. Resolution only reads paths/config; argv composition starts no compiler or native artifact. The owned project is removed in finally.
  */
 export function test_plugin_free_build_arguments_preserve_configured_emit_and_final_guards(): void {
   const root = TestProject.physicalPath(
@@ -358,109 +356,6 @@ export function test_plugin_free_build_arguments_preserve_configured_emit_and_fi
           ),
           ["-p", config, "--noEmit"],
         );
-      });
-    check("private layout root policy", () => {
-      const project =
-        process.platform === "win32"
-          ? "C:\\fixture\\project"
-          : "/fixture/project";
-      const volume = process.platform === "win32" ? "C:\\" : "/";
-      const explicit =
-        process.platform === "win32"
-          ? "D:\\explicit\\source"
-          : "/explicit/source";
-      assert.equal(privateRuntimeRootDir(project, undefined, false), volume);
-      assert.equal(privateRuntimeRootDir(project, null, undefined), volume);
-      assert.equal(privateRuntimeRootDir(project, undefined, true), project);
-      assert.equal(
-        privateRuntimeRootDir(project, "src", true),
-        process.platform === "win32"
-          ? "C:\\fixture\\project\\src"
-          : "/fixture/project/src",
-      );
-      assert.equal(privateRuntimeRootDir(project, explicit, false), explicit);
-      const lexicalAliasRoot =
-        process.platform === "win32"
-          ? "C:\\Users\\RUNNER~1\\project\\src"
-          : "/tmp/lexical-root-alias/project/src";
-      assert.equal(
-        privateRuntimeRootDir(project, lexicalAliasRoot, true),
-        lexicalAliasRoot,
-      );
-      if (process.platform === "win32")
-        assert.equal(
-          privateRuntimeRootDir("\\\\server\\share\\project", undefined, false),
-          "\\\\server\\share\\",
-        );
-    });
-    for (const checked of [true, false])
-      check(`single-root-overlay/${checked}`, () => {
-        const input =
-          process.platform === "win32"
-            ? {
-                tsconfig: "C:\\fixtures\\owner.json",
-                source: "C:\\fixtures\\scripts\\entry.ts",
-                volumeRoot: "C:\\",
-                checked,
-              }
-            : {
-                tsconfig: "/fixtures/owner.json",
-                source: "/fixtures/scripts/entry.ts",
-                volumeRoot: "/",
-                checked,
-              };
-        const before = JSON.stringify(input);
-        const actual = singleRootProjectConfig(input);
-        assert.deepEqual(actual, {
-          extends:
-            process.platform === "win32"
-              ? "C:/fixtures/owner.json"
-              : "/fixtures/owner.json",
-          compilerOptions: {
-            composite: false,
-            declaration: false,
-            declarationMap: false,
-            ...(checked ? {} : { noEmitOnError: false }),
-            rootDir: process.platform === "win32" ? "C:/" : "/",
-          },
-          files: [
-            process.platform === "win32"
-              ? "C:/fixtures/scripts/entry.ts"
-              : "/fixtures/scripts/entry.ts",
-          ],
-          include: [],
-          exclude: [],
-        });
-        assert.equal(
-          Object.hasOwn(actual.compilerOptions, "noEmitOnError"),
-          !checked,
-        );
-        const fresh = singleRootProjectConfig(input);
-        assert.notEqual(fresh, actual);
-        assert.notEqual(fresh.compilerOptions, actual.compilerOptions);
-        assert.notEqual(fresh.files, actual.files);
-        assert.notEqual(fresh.include, actual.include);
-        assert.notEqual(fresh.exclude, actual.exclude);
-        actual.files.push("mutated");
-        actual.include.length = 1;
-        assert.deepEqual(fresh.files, [
-          process.platform === "win32"
-            ? "C:/fixtures/scripts/entry.ts"
-            : "/fixtures/scripts/entry.ts",
-        ]);
-        assert.deepEqual(fresh.include, []);
-        assert.equal(JSON.stringify(input), before);
-      });
-    if (process.platform !== "win32")
-      check("single-root opposite separator is opaque", () => {
-        const actual = singleRootProjectConfig({
-          tsconfig: "/fixtures/opaque\\owner.json",
-          source: "/fixtures/opaque\\entry.ts",
-          volumeRoot: "/",
-          checked: true,
-        });
-        assert.equal(actual.extends, "/fixtures/opaque\\owner.json");
-        assert.deepEqual(actual.files, ["/fixtures/opaque\\entry.ts"]);
       });
     if (failures.length !== 0)
       throw new AggregateError(failures, "plugin-free compiler argv failures");

@@ -55,7 +55,8 @@ const joined = {
  * 1. Compare the helper's launch and the command it is sent.
  * 2. Return every way a command ends, with its output in the asked encoding.
  * 3. Withdraw a command whose output is too large, or whose caller cancelled, and
- *    keep the first reason.
+ *    keep the first reason. Break the helper's input after the command was
+ *    sent, and refuse the start itself.
  * 4. Refuse each incomplete or contradictory receipt, naming only its lifetime
  *    fields.
  *
@@ -333,6 +334,36 @@ export async function test_owned_native_process_judges_every_answer_of_its_super
     [unstarted.states, unstarted.kept],
     [["not-started"], false],
   );
+
+  const deaf = await run(async (supervisor) => {
+    await supervisor.payload;
+    (supervisor.child as unknown as ChildProcess).stdin!.emit(
+      "error",
+      new Error("write EPIPE"),
+    );
+    supervisor.close(joined);
+  });
+  assert.equal(deaf.error, undefined, "the receipt decides, not the pipe");
+  assert.equal(deaf.result.status, 0);
+  const refusal = new Error("spawn EAGAIN");
+  let exchange = "";
+  await assert.rejects(
+    OwnedNativeProcess.run(
+      "tool",
+      [],
+      { cwd: root, env: { TTSC_BINARY: binary } },
+      undefined,
+      () => assert.fail("nothing started"),
+      (_file, args) => {
+        exchange = path.dirname(args[2]!);
+        assert.equal(fs.existsSync(exchange), true);
+        throw refusal;
+      },
+    ),
+    refusal,
+  );
+  assert.notEqual(exchange, "");
+  assert.equal(fs.existsSync(exchange), false);
 
   // 4. Receipts that prove nothing.
   const change = (fields: object) => ({ ...joined, ...fields });

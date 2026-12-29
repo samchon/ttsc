@@ -28,7 +28,7 @@ func TestPrismaLocatesAcrossAMultiFileSet(t *testing.T) {
   locations, _ := locatePrismaDeclarations(project.root, []string{
     "prisma/sale.prisma",
     "prisma/seller.prisma",
-  }, newPrismaCapture(project.inputReader()))
+  }, newPrismaCapture(project.session()))
   if locations["Sale"].Path != "prisma/sale.prisma" || locations["Sale"].Line != 1 {
     t.Fatalf("Sale located at %+v", locations["Sale"])
   }

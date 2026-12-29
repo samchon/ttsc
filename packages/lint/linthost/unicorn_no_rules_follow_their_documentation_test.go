@@ -40,6 +40,9 @@ func TestUnicornNoRulesFollowTheirDocumentation(t *testing.T) {
     {"unicorn/no-for-loop", "", "for (let i = 0; i < a.length; i++) { f(a[i]); b.forEach((c, i) => { i++; }); }", []string{"for (let i = 0; i < a.length; i++) { f(a[i]); b.forEach((c, i) => { i++; }); }"}},
     {"unicorn/no-for-loop", "", "for (let i = 0; i < a.length; i++) { b.forEach((c, i) => f(a[i])); } for (let i = 0; i < a.length; i++) { f(a[i]); b.forEach((c, i) => f(a[i])); }", nil},
     {"unicorn/no-for-loop", "", "for (let i = 0, n = a.length; i < n; i++) { f(a[i]); } for (let i = 0, n = b.length; n > i; i++, n) { f(b[i], n); } for (let i = 0; i < c.length; i = i + 1) { f(c[i]); }", []string{"for (let i = 0, n = a.length; i < n; i++) { f(a[i]); }", "for (let i = 0, n = b.length; n > i; i++, n) { f(b[i], n); }", "for (let i = 0; i < c.length; i = i + 1) { f(c[i]); }"}},
+    // A type that names the array is a use of it beside its elements.
+    {"unicorn/no-for-loop", "", "for (let i = 0; i < a.length; i++) { f(a[i] as typeof a); } for (let i = 0; i < a.length; i++) { f(a[i] as typeof a.b); }", nil},
+    {"unicorn/no-for-loop", "", "for (let i = 0; i < a.length; i++) { f(a[i] as typeof b.a); }", []string{"for (let i = 0; i < a.length; i++) { f(a[i] as typeof b.a); }"}},
     // Upstream passes the first object and reports the second, whose member it
     // cannot evaluate. `for…of` throws on both.
     {"unicorn/no-for-loop", "", "const a = { length: 1, 0: 'b' }, c = { length: d }; for (let i = 0; i < a.length; i++) { f(a[i]); } for (let i = 0; i < c.length; i++) { f(c[i]); }", nil},

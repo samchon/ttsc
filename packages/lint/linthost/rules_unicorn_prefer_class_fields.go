@@ -97,7 +97,8 @@ func unicornDeclaredMember(class *shimast.Node, member referenceMember) (field, 
 }
 
 // unicornIsLiteralValue reports whether node is a literal, or an array or object
-// of literals alone.
+// of literals alone. It looks through `as const` and no other type wrapper.
+// Upstream looks through none.
 func unicornIsLiteralValue(node *shimast.Node) bool {
   node = stripParens(node)
   switch node.Kind {

@@ -27,7 +27,7 @@ func TestHintsPublishOnlyUsableEntries(t *testing.T) {
     "docs/pricing.md": "## Sale Price {#sale-price}\n",
     "src/sale.ts":     hintsSatisfiedSource,
   }, hintsMarkdownConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if len(hints) == 0 {
     t.Fatal("expected a corpus")
   }

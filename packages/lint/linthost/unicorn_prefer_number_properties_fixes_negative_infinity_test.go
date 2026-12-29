@@ -4,11 +4,14 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesFixesNegativeInfinity proves the negated
-// Infinity fix rewrites the whole unary to Number.NEGATIVE_INFINITY.
+// TestUnicornPreferNumberPropertiesFixesNegativeInfinity verifies that the
+// fix of a negated `Infinity` replaces the whole unary expression.
 //
-// 1. Run the authored negative Infinity fixture with checkInfinity enabled through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// `Number.NEGATIVE_INFINITY` already holds the sign. A fix that kept the
+// minus would turn the value positive.
+//
+//  1. Fix `-Infinity` with `checkInfinity` on.
+//  2. Compare the whole source with the authored `Number.NEGATIVE_INFINITY`.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution rewrites the whole negated global Infinity expression to the independently authored Number.NEGATIVE_INFINITY source.
 // @evidence contracts/testing.md#independent-expectations The supported negative constant preference establishes the literal whole-unary replacement rather than adding a negation to the positive constant.

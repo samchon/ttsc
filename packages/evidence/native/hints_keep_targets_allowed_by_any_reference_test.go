@@ -42,7 +42,7 @@ export function testContract(): void {}
       }
     ]
   }]}`)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   exclusion := targetInserts(targetHintsAt(hints, "@evidenceExclude "))
   if !contains(exclusion, "docs/spec.md#contract") {
     t.Fatalf("allowed twin did not preserve the exclusion hint: %v", exclusion)

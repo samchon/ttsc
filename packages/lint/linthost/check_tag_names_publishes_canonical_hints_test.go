@@ -43,7 +43,7 @@ func TestJSDocCheckTagNamesPublishesCanonicalHints(t *testing.T) {
     hint := hints[index]
     if hint.Insert != tag || hint.Label != "" || hint.Detail != jsdocTagHintDetail(tag) ||
       hint.Trigger.Scope != publicrule.HintScopeJSDoc || hint.Trigger.After != "@" {
-      t.Fatalf("hint %d for %q does not match the rule corpus: %#v", index, tag, hint)
+      t.Errorf("hint %d for %q does not match the rule corpus: %#v", index, tag, hint)
     }
     details[tag] = hint.Detail
   }
@@ -55,7 +55,7 @@ func TestJSDocCheckTagNamesPublishesCanonicalHints(t *testing.T) {
   }
   for tag, expected := range expectedDetails {
     if detail := details[tag]; detail != expected {
-      t.Fatalf("%q detail: want %q, got %q", tag, expected, detail)
+      t.Errorf("%q detail: want %q, got %q", tag, expected, detail)
     }
   }
   assertJSDocRuleLines(t, name, "/**\n * Handles the input.\n * @param value Input value.\n */\nexport function handle(value: unknown): unknown { return value; }\n")

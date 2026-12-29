@@ -10,47 +10,25 @@ import (
 
 func runFunctionalRule(t *testing.T, ruleName, source string) []*Finding {
   t.Helper()
-  return runFunctionalRuleWithResolver(
-    t,
-    source,
-    RuleConfig{ruleName: SeverityError},
-    nil,
-  )
+  return runFunctionalRuleWithOptions(t, ruleName, source, "")
 }
 
 func runFunctionalRuleWithOptions(t *testing.T, ruleName, source, optsJSON string) []*Finding {
   t.Helper()
-  options := RuleOptionsMap{ruleName: json.RawMessage(optsJSON)}
-  return runFunctionalRuleWithResolver(
-    t,
-    source,
-    InlineRuleResolver{
-      Rules:   RuleConfig{ruleName: SeverityError},
-      Options: options,
-    },
-    options,
-  )
-}
-
-func runFunctionalRuleWithResolver(
-  t *testing.T,
-  source string,
-  resolver RuleResolver,
-  options RuleOptionsMap,
-) []*Finding {
-  t.Helper()
   file := parseTSFile(t, "/virtual/functional.ts", source)
-  engine := NewEngineWithResolver(resolver)
-  if unknown := engine.UnknownRules(); len(unknown) != 0 {
-    t.Fatalf("unknown functional rules: %v", unknown)
+  engine, err := newRuleSnapshotEngine(ruleName, json.RawMessage(optsJSON))
+  if err != nil {
+    t.Fatalf("%s: %v", ruleName, err)
   }
   findings := engine.Run([]*shimast.SourceFile{file}, nil)
-  if err := validateSemanticRuleFindings(engine.EnabledRules(), findings); err != nil {
+  if err := validateSemanticRuleFindings(engine.enabled, findings); err != nil {
     t.Fatalf("invalid functional findings: %v", err)
   }
-  recordFindingBehavioralWitnessesByRule(t, findings, func(ruleName string) behavioralWitnessKind {
-    return behavioralWitnessKindForOptions(ruleName, options)
-  })
+  kind := behavioralWitnessEngine
+  if optsJSON != "" {
+    kind = behavioralWitnessOptions
+  }
+  recordFindingBehavioralWitnesses(t, findings, kind)
   return findings
 }
 

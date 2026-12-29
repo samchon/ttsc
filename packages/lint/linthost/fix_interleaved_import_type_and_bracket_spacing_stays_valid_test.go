@@ -81,7 +81,7 @@ func TestFixInterleavedImportTypeAndBracketSpacingStaysValid(t *testing.T) {
       t.Fatalf("pass %d source diagnostics: %+v", pass, diagnostics)
     }
     findings := prog.runLintCycle(engine)
-    fixed, err := applyFindingFixes(root, findings)
+    fixed, _, err := applyFindingFixes(findings, nil)
     prog.close()
     if err != nil {
       t.Fatalf("pass %d applyFindingFixes: %v", pass, err)

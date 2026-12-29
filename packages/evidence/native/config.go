@@ -5,7 +5,6 @@ import (
   "encoding/json"
   "fmt"
   "net/url"
-  "path"
   "sort"
   "strings"
 
@@ -15,14 +14,19 @@ import (
 const graphConfigCacheLimit = 64
 
 type graphConfigCacheEntry struct {
-  raw      string
   config   graphConfig
   problems []string
 }
 
-var graphConfigCache = newLRUCache(graphConfigCacheLimit, graphConfigCacheLimit, func(entry *graphConfigCacheEntry) string {
-  return entry.raw
-})
+type graphConfigCache struct {
+  lruCache[string, *graphConfigCacheEntry]
+}
+
+func newGraphConfigCache(rounds ...*checkRounds) *graphConfigCache {
+  return &graphConfigCache{
+    lruCache: newLRUCache[string, *graphConfigCacheEntry](graphConfigCacheLimit, rounds...),
+  }
+}
 
 // cloneDecodedGraphConfig copies the outer claim and reference slices so
 // per-cycle severity and base resolution can mutate them without touching the
@@ -41,18 +45,24 @@ func cloneDecodedGraphConfig(config graphConfig) graphConfig {
   return graphConfig{Claims: claims}
 }
 
-func decodeGraphConfig(raw json.RawMessage) (graphConfig, []string) {
+func (cache *graphConfigCache) decode(raw json.RawMessage) (graphConfig, []string) {
+  if cache == nil {
+    return decodeGraphConfigUncached(raw)
+  }
   key := string(raw)
-  if cached, hit := graphConfigCache.get(key); hit {
+  if cached, hit := cache.get(key); hit {
     return cloneDecodedGraphConfig(cached.config), append([]string(nil), cached.problems...)
   }
   config, problems := decodeGraphConfigUncached(raw)
-  stored := graphConfigCache.putIfAbsent(key, &graphConfigCacheEntry{
-    raw:      key,
+  stored := cache.putIfAbsent(key, &graphConfigCacheEntry{
     config:   config,
     problems: problems,
   })
   return cloneDecodedGraphConfig(stored.config), append([]string(nil), stored.problems...)
+}
+
+func decodeGraphConfig(raw json.RawMessage) (graphConfig, []string) {
+  return decodeGraphConfigUncached(raw)
 }
 
 func decodeGraphConfigUncached(raw json.RawMessage) (graphConfig, []string) {
@@ -69,16 +79,16 @@ func decodeGraphConfigUncached(raw json.RawMessage) (graphConfig, []string) {
   problems := rejectUnknownFields(object, []string{"claims"}, graphRuleName, "configuration")
   claimRaw, exists := object["claims"]
   if !exists {
-    problems = append(problems, "Invalid evidence/graph configuration at claims: the required claim array is missing.")
+    problems = append(problems, configurationProblem(graphRuleName, "claims", "the required claim array is missing."))
     return config, problems
   }
   var claims []json.RawMessage
   if err := json.Unmarshal(claimRaw, &claims); err != nil {
-    problems = append(problems, "Invalid evidence/graph configuration at claims: expected an array of Markdown or TypeScript claims.")
+    problems = append(problems, configurationProblem(graphRuleName, "claims", "expected an array of Markdown or TypeScript claims."))
     return config, problems
   }
   if len(claims) == 0 {
-    problems = append(problems, "Invalid evidence/graph configuration at claims: at least one claim is required; an empty graph cannot establish evidence coverage.")
+    problems = append(problems, configurationProblem(graphRuleName, "claims", "at least one claim is required; an empty graph cannot establish evidence coverage."))
     return config, problems
   }
   for index, claimRaw := range claims {
@@ -110,7 +120,7 @@ func decodeClaim(raw json.RawMessage, index int) (claimSpec, []string) {
   name := ""
   if rawName, exists := object["name"]; exists {
     if err := json.Unmarshal(rawName, &name); err != nil {
-      problems = append(problems, "Invalid evidence/graph configuration at "+path+".name: expected a diagnostic-only string label.")
+      problems = append(problems, configurationProblem(graphRuleName, path+".name", "expected a diagnostic-only string label."))
     }
   }
   disabled := false
@@ -120,7 +130,7 @@ func decodeClaim(raw json.RawMessage, index int) (claimSpec, []string) {
       disabled = true
     case "false":
     default:
-      problems = append(problems, "Invalid evidence/graph configuration at "+path+".disabled: expected a boolean.")
+      problems = append(problems, configurationProblem(graphRuleName, path+".disabled", "expected a boolean."))
     }
   }
   severity, severityProblems := decodeGraphSeverity(object["severity"], path+".severity")
@@ -189,7 +199,7 @@ func decodeReferences(
   path string,
 ) ([]referenceSpec, []string) {
   if len(bytes.TrimSpace(raw)) == 0 {
-    return nil, []string{"Invalid evidence/graph configuration at " + path + ": the required evidence reference is missing."}
+    return nil, []string{configurationProblem(graphRuleName, path, "the required evidence reference is missing.")}
   }
   trimmed := bytes.TrimSpace(raw)
   elements := []json.RawMessage{}
@@ -198,13 +208,13 @@ func decodeReferences(
     elements = append(elements, raw)
   case '[':
     if err := json.Unmarshal(raw, &elements); err != nil {
-      return nil, []string{"Invalid evidence/graph configuration at " + path + ": expected one reference object or an array of reference objects."}
+      return nil, []string{configurationProblem(graphRuleName, path, "expected one reference object or an array of reference objects.")}
     }
     if len(elements) == 0 {
-      return nil, []string{"Invalid evidence/graph configuration at " + path + ": an empty reference array creates no coverage obligation; provide at least one evidence reference."}
+      return nil, []string{configurationProblem(graphRuleName, path, "an empty reference array creates no coverage obligation; provide at least one evidence reference.")}
     }
   default:
-    return nil, []string{"Invalid evidence/graph configuration at " + path + ": expected one reference object or an array of reference objects."}
+    return nil, []string{configurationProblem(graphRuleName, path, "expected one reference object or an array of reference objects.")}
   }
   references := make([]referenceSpec, 0, len(elements))
   problems := []string{}
@@ -277,7 +287,7 @@ func decodeReference(
     if _, exists := object["package"]; exists {
       problems = append(
         problems,
-        "Invalid evidence/graph configuration at "+path+".package: only a TypeScript reference can select an installed package; Markdown and Swagger evidence lives in this project.",
+        configurationProblem(graphRuleName, path+".package", "only a TypeScript reference can select an installed package; Markdown and Swagger evidence lives in this project."),
       )
     }
   }
@@ -293,13 +303,13 @@ func decodeReference(
     if _, exists := object["files"]; exists {
       problems = append(
         problems,
-        "Invalid evidence/graph configuration at "+path+".files: a Swagger reference owns one document; use singular 'file' and a reference array for multiple documents.",
+        configurationProblem(graphRuleName, path+".files", "a Swagger reference owns one document; use singular 'file' and a reference array for multiple documents."),
       )
     }
     if _, exists := object["symbol"]; exists {
       problems = append(
         problems,
-        "Invalid evidence/graph configuration at "+path+".symbol: Swagger references select every operation and do not accept a symbol selector.",
+        configurationProblem(graphRuleName, path+".symbol", "Swagger references select every operation and do not accept a symbol selector."),
       )
     }
     var sourceProblem string
@@ -312,7 +322,7 @@ func decodeReference(
     if _, exists := object["file"]; exists {
       problems = append(
         problems,
-        "Invalid evidence/graph configuration at "+path+".file: singular 'file' is only supported by Swagger references; Markdown and TypeScript references use 'files' globs.",
+        configurationProblem(graphRuleName, path+".file", "singular 'file' is only supported by Swagger references; Markdown and TypeScript references use 'files' globs."),
       )
     }
     var fileProblems []string
@@ -491,9 +501,12 @@ func rejectForeignTypeScriptReference(
     claimKind == "" {
     return ""
   }
-  return "Invalid evidence/graph configuration at " + path +
-    ".type: TypeScript evidence requires a Markdown or TypeScript claim; a " + string(claimKind) +
-    " claim does not support file-qualified code citations. Move the citation to a supported claim."
+  return configurationProblem(
+    graphRuleName,
+    path+".type",
+    "TypeScript evidence requires a Markdown or TypeScript claim; a "+string(claimKind)+
+      " claim does not support file-qualified code citations. Move the citation to a supported claim.",
+  )
 }
 
 // decodeTypeScriptReference reads the two ways a TypeScript population is
@@ -511,13 +524,13 @@ func decodeTypeScriptReference(
   reference := referenceSpec{}
   if raw, exists := object["package"]; exists {
     if _, rooted := object["root"]; rooted {
-      problems = append(problems, "Invalid evidence/graph configuration at "+path+": 'root' and 'package' select different TypeScript populations and cannot be combined. Choose one base and its 'files' patterns.")
+      problems = append(problems, configurationProblem(graphRuleName, path, "'root' and 'package' select different TypeScript populations and cannot be combined. Choose one base and its 'files' patterns."))
     }
     var value string
     if err := json.Unmarshal(raw, &value); err != nil {
-      problems = append(problems, "Invalid evidence/graph configuration at "+path+".package: expected an installed package name.")
+      problems = append(problems, configurationProblem(graphRuleName, path+".package", "expected an installed package name."))
     } else if name, problem := normalizePackageName(value); problem != "" {
-      problems = append(problems, "Invalid evidence/graph configuration at "+path+".package: "+problem)
+      problems = append(problems, configurationProblem(graphRuleName, path+".package", problem))
     } else {
       reference.Package = name
     }
@@ -525,7 +538,7 @@ func decodeTypeScriptReference(
   if _, exists := object["file"]; exists {
     problems = append(
       problems,
-      "Invalid evidence/graph configuration at "+path+".file: singular 'file' is only supported by Swagger references; a TypeScript reference selects its population with 'files' globs.",
+      configurationProblem(graphRuleName, path+".file", "singular 'file' is only supported by Swagger references; a TypeScript reference selects its population with 'files' globs."),
     )
   }
   if _, exists := object["files"]; exists {
@@ -537,7 +550,7 @@ func decodeTypeScriptReference(
   if reference.Package == "" {
     problems = append(
       problems,
-      "Invalid evidence/graph configuration at "+path+": a local TypeScript reference needs 'files' globs. There is no implicit project population.",
+      configurationProblem(graphRuleName, path, "a local TypeScript reference needs 'files' globs. There is no implicit project population."),
     )
   }
   // A package with no globs falls back to its own declaration entry, which is
@@ -576,11 +589,11 @@ func decodeArtifactKind(
   allowSwagger bool,
 ) (artifactKind, string) {
   if len(bytes.TrimSpace(raw)) == 0 {
-    return "", "Invalid evidence/graph configuration at " + path + ": the artifact discriminator is required."
+    return "", configurationProblem(graphRuleName, path, "the artifact discriminator is required.")
   }
   var value string
   if err := json.Unmarshal(raw, &value); err != nil {
-    return "", "Invalid evidence/graph configuration at " + path + ": expected a supported artifact type string."
+    return "", configurationProblem(graphRuleName, path, "expected a supported artifact type string.")
   }
   switch artifactKind(value) {
   case artifactMarkdown, artifactPrisma, artifactTypeScript:
@@ -589,13 +602,13 @@ func decodeArtifactKind(
     if allowSwagger {
       return artifactSwagger, ""
     }
-    return "", "Invalid evidence/graph configuration at " + path + ": Swagger is evidence-only and cannot be a claim; expected 'markdown', 'prisma', or 'typescript'."
+    return "", configurationProblem(graphRuleName, path, "Swagger is evidence-only and cannot be a claim; expected 'markdown', 'prisma', or 'typescript'.")
   default:
     expected := "'markdown', 'prisma', or 'typescript'"
     if allowSwagger {
       expected = "'markdown', 'prisma', 'swagger', or 'typescript'"
     }
-    return "", "Invalid evidence/graph configuration at " + path + ": unsupported artifact type '" + value + "'; expected " + expected + "."
+    return "", configurationProblem(graphRuleName, path, "unsupported artifact type '"+value+"'; expected "+expected+".")
   }
 }
 
@@ -633,7 +646,7 @@ func decodeRoot(
   case artifactMarkdown, artifactPrisma, artifactTypeScript:
   case artifactSwagger:
     return "", []string{
-      "Invalid evidence/graph configuration at " + configPath + ": a Swagger reference owns one exact document; write the ancestor-relative or absolute location in 'file' instead.",
+      configurationProblem(graphRuleName, configPath, "a Swagger reference owns one exact document; write the ancestor-relative or absolute location in 'file' instead."),
     }
   default:
     // The discriminator is already reported; a second message about a
@@ -650,27 +663,27 @@ func decodePopulationRoot(
   var value string
   if err := json.Unmarshal(raw, &value); err != nil {
     return "", []string{
-      "Invalid evidence/graph configuration at " + configPath + ": expected one directory path this population's globs resolve against.",
+      configurationProblem(graphRuleName, configPath, "expected one directory path this population's globs resolve against."),
     }
   }
   normalized, problem := normalizeRootPath(value)
   if problem != "" {
-    return "", []string{"Invalid evidence/graph configuration at " + configPath + ": " + problem}
+    return "", []string{configurationProblem(graphRuleName, configPath, problem)}
   }
   return normalized, nil
 }
 
 func decodeSwaggerSource(raw json.RawMessage, configPath string) (string, string) {
   if len(bytes.TrimSpace(raw)) == 0 {
-    return "", "Invalid evidence/graph configuration at " + configPath + ": the required Swagger file path or URL is missing."
+    return "", configurationProblem(graphRuleName, configPath, "the required Swagger file path or URL is missing.")
   }
   var value string
   if err := json.Unmarshal(raw, &value); err != nil {
-    return "", "Invalid evidence/graph configuration at " + configPath + ": expected one exact file path or http(s) URL."
+    return "", configurationProblem(graphRuleName, configPath, "expected one exact file path or http(s) URL.")
   }
   source, problem := normalizeSwaggerSource(value)
   if problem != "" {
-    return "", "Invalid evidence/graph configuration at " + configPath + ": " + problem
+    return "", configurationProblem(graphRuleName, configPath, problem)
   }
   return source, ""
 }
@@ -699,9 +712,8 @@ func normalizeSwaggerSource(value string) (string, string) {
   if strings.TrimSpace(value) != value {
     return "", "Swagger sources must not have leading or trailing whitespace."
   }
-  normalized := strings.ReplaceAll(value, "\\", "/")
-  drive := hasWindowsDrivePrefix(normalized)
-  if drive && !strings.HasPrefix(normalized[2:], "/") {
+  drive := hasWindowsDrivePrefix(value)
+  if isDriveRelative(value) {
     return "", "local Swagger path '" + value + "' is drive-relative, so it resolves against whatever directory that drive currently sits on rather than against a stable base. Write the full path."
   }
   parsed, err := url.Parse(value)
@@ -724,25 +736,18 @@ func normalizeSwaggerSource(value string) (string, string) {
   if !drive && strings.Contains(value, "://") {
     return "", "invalid Swagger source URL '" + displaySwaggerSource(value) + "'."
   }
-  // A trailing separator is read before cleaning, because `path.Clean` removes
-  // it — after which `docs/` and `docs` are one string and the author who
-  // meant a directory gets a missing-file diagnostic instead.
-  directory := strings.HasSuffix(normalized, "/")
-  // A UNC share is cleaned by hand, because `path.Clean` collapses its leading
-  // `//` into one slash and turns a network location into a local one that
-  // still reads like what was written.
-  if strings.HasPrefix(normalized, "//") {
-    normalized = "//" + strings.TrimPrefix(path.Clean(normalized), "/")
-  } else {
-    normalized = path.Clean(normalized)
-  }
+  normalized := cleanDeclaredPath(value)
+  // A trailing separator is read from the declared spelling, because cleaning
+  // removes it from everything but a root — after which `docs/` and `docs` are
+  // one string and the author who meant a directory gets a missing-file
+  // diagnostic instead.
   switch {
-  case directory,
+  case strings.HasSuffix(value, "/"),
+    strings.HasSuffix(value, "\\"),
+    strings.HasSuffix(normalized, "/"),
     normalized == ".",
     normalized == "..",
-    normalized == "/",
-    strings.HasSuffix(normalized, "/.."),
-    len(normalized) == 2 && hasWindowsDrivePrefix(normalized):
+    strings.HasSuffix(normalized, "/.."):
     return "", "Swagger source '" + value + "' names a directory rather than a document; a reference owns one exact file."
   }
   return normalized, ""
@@ -750,18 +755,18 @@ func normalizeSwaggerSource(value string) (string, string) {
 
 func decodeFiles(raw json.RawMessage, path string) (globSet, []string) {
   if len(bytes.TrimSpace(raw)) == 0 {
-    return globSet{}, []string{"Invalid evidence/graph configuration at " + path + ": the required project-relative glob array is missing."}
+    return globSet{}, []string{configurationProblem(graphRuleName, path, "the required project-relative glob array is missing.")}
   }
   var patterns []string
   if err := json.Unmarshal(raw, &patterns); err != nil {
-    return globSet{}, []string{"Invalid evidence/graph configuration at " + path + ": expected an array of project-relative glob strings."}
+    return globSet{}, []string{configurationProblem(graphRuleName, path, "expected an array of project-relative glob strings.")}
   }
   if len(patterns) == 0 {
-    return globSet{}, []string{"Invalid evidence/graph configuration at " + path + ": at least one positive glob is required."}
+    return globSet{}, []string{configurationProblem(graphRuleName, path, "at least one positive glob is required.")}
   }
   globs, err := newGlobSet(patterns)
   if err != nil {
-    return globSet{}, []string{"Invalid evidence/graph configuration at " + path + ": " + causeText(err) + "."}
+    return globSet{}, []string{configurationProblem(graphRuleName, path, causeText(err)+".")}
   }
   return globs, nil
 }
@@ -843,7 +848,7 @@ func decodeSymbols(
 func decodeObject(raw json.RawMessage, path string) (map[string]json.RawMessage, string) {
   var object map[string]json.RawMessage
   if err := json.Unmarshal(raw, &object); err != nil || object == nil {
-    return nil, "Invalid evidence/graph configuration at " + path + ": expected an object."
+    return nil, configurationProblem(graphRuleName, path, "expected an object.")
   }
   return object, ""
 }
@@ -939,11 +944,4 @@ func describePopulation(base populationBase, globs globSet) string {
     return describePatterns(globs)
   }
   return describePatterns(globs) + " under root '" + populationRootLabel(base) + "'"
-}
-
-func describeReferenceSources(reference referenceSpec) string {
-  if reference.Type != artifactSwagger {
-    return describePopulation(reference.Base, reference.Files)
-  }
-  return "'" + displaySwaggerSource(reference.Source) + "'"
 }

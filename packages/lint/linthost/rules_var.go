@@ -1,8 +1,9 @@
 package linthost
 
 import (
+  "encoding/json"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // noVar: ban `var` declarations. ESLint canonical:
@@ -94,7 +95,7 @@ func (noVar) Check(ctx *Context, node *shimast.Node) {
 //     a VALUE before the list's Pos(). A non-reference occurrence of the
 //     same text — a member name (`o.x`), an object-literal key (`{x:1}`), a
 //     statement label (`x:`), or a type reference (`: x`) — binds no value and
-//     must not force a decline; isValueReferenceIdentifier classifies these.
+//     must not force a decline; roles.go classifies these.
 //
 //  3. No block-scope escape. `var` is function/global-scoped while `let` is
 //     block-scoped, so a `var` declared inside a block and read after the
@@ -351,18 +352,11 @@ func hoistedFunctionReadsEarly(names *noVarNames, target string, list *shimast.N
       return true
     }
     for _, use := range names.references[identifierText(function.Name())] {
-      switch use.Parent.Kind {
-      case shimast.KindExportSpecifier:
+      if use.Parent.Kind == shimast.KindExportSpecifier {
         if names.importsCode {
           return true
         }
         continue
-      case shimast.KindShorthandPropertyAssignment:
-      default:
-        // The name of a declaration is no use of it.
-        if use.Parent.Name() == use {
-          continue
-        }
       }
       if runsEarly(use) {
         return true
@@ -422,7 +416,7 @@ type noVarNamesKey struct{}
 type noVarNames struct {
   // bindings counts the positions that introduce each name, not its uses.
   bindings map[string]int
-  // references holds the identifiers in value position by name.
+  // references holds by name the identifiers that read, write or hand on a value.
   references map[string][]*shimast.Node
   // evals holds the direct calls of eval, whatever the name is bound to.
   evals []*shimast.Node
@@ -457,7 +451,7 @@ func noVarNamesOf(ctx *Context) *noVarNames {
     }
   })
   forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
-    if name := identifierText(node); name != "" && isValueReferenceIdentifier(node) {
+    if name := identifierText(node); name != "" && (namesValue(node) || passesValueOn(node)) {
       names.references[name] = append(names.references[name], node)
     }
   })
@@ -715,65 +709,6 @@ func bindingNamesIntroducedBy(node *shimast.Node) []string {
   return nil
 }
 
-// isValueReferenceIdentifier reports whether an Identifier node occupies a
-// value-reference position rather than a non-reference role that merely
-// reuses the same text. The use-before-declaration gate in
-// isNoVarAutoFixSafe matches identifiers by text alone, so it would
-// otherwise decline on positions that bind no value:
-//
-//   - the `name` of a property access (`o.x`) or qualified name (`A.x`);
-//   - an object-literal property key (`{ x: 1 }`) or shorthand key;
-//   - a statement label (`x:` / `break x`);
-//   - a type reference (`: x`) whose `TypeName` is the identifier;
-//   - the tag of an intrinsic JSX element (`<x />`).
-//
-// Classification is by the identifier's parent node kind and slot, never
-// by text. Any unrecognized parent is treated as a value reference
-// (safety first: an unclassified position keeps declining).
-func isValueReferenceIdentifier(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return true
-  }
-  switch parent.Kind {
-  case shimast.KindPropertyAccessExpression:
-    // `o.x`: only the object expression is a reference; the member name
-    // is a property, not a binding.
-    access := parent.AsPropertyAccessExpression()
-    return access == nil || access.Name() != node
-  case shimast.KindQualifiedName:
-    // `A.x` in type position: the right side is a property name.
-    qn := parent.AsQualifiedName()
-    return qn == nil || qn.Right != node
-  case shimast.KindPropertyAssignment:
-    // `{ x: target }`: the key is not a reference; the value is.
-    assign := parent.AsPropertyAssignment()
-    return assign == nil || assign.Name() != node
-  // `{ x }`: an object-literal shorthand is a VALUE READ of binding `x`
-  // (object destructuring parses as KindBindingElement and is handled
-  // elsewhere). It falls through to the default `true` so the
-  // use-before-declaration gate sees the forward reference and declines.
-  case shimast.KindLabeledStatement:
-    // `x:` label — a statement label shares no namespace with values.
-    lbl := parent.AsLabeledStatement()
-    return lbl == nil || lbl.Label != node
-  case shimast.KindBreakStatement:
-    brk := parent.AsBreakStatement()
-    return brk == nil || brk.Label != node
-  case shimast.KindContinueStatement:
-    cont := parent.AsContinueStatement()
-    return cont == nil || cont.Label != node
-  case shimast.KindTypeReference:
-    // `: x` — a type reference lives in the type namespace.
-    ref := parent.AsTypeReferenceNode()
-    return ref == nil || ref.TypeName != node
-  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
-    // `<div>` names an element of the platform, `<Div>` a component.
-    return parent.TagName() != node || !shimscanner.IsIntrinsicJsxName(identifierText(node))
-  }
-  return true
-}
-
 // preferConst follows ESLint's binding semantics rather than comparing
 // identifier text. TypeScript's checker resolves every declaration and write
 // target to its lexical symbol, so same-spelled bindings in sibling, nested,
@@ -819,8 +754,15 @@ type preferConstCandidate struct {
   writes           []preferConstWrite
 }
 
-var preferConstOptionsCache = newJSONOptionsCache(func() preferConstOptions {
-  return preferConstOptions{Destructuring: "any"}
+var preferConstOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (preferConstOptions, error) {
+  var options preferConstOptions
+  if decodeRuleOptions(raw, &options) != nil {
+    options = preferConstOptions{}
+  }
+  if options.Destructuring != "all" {
+    options.Destructuring = "any"
+  }
+  return options, nil
 })
 
 func (preferConst) Name() string { return "prefer-const" }
@@ -834,9 +776,6 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
   }
 
   options, _ := preferConstOptionsCache.getForContext(ctx)
-  if options.Destructuring != "all" {
-    options.Destructuring = "any"
-  }
 
   candidates := make([]*preferConstCandidate, 0)
   bySymbol := make(map[*shimast.Symbol]*preferConstCandidate)
@@ -867,7 +806,7 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
         nameNode:    nameNode,
         declaration: child,
         listNode:    listNode,
-        scope:       preferConstLexicalScope(nameNode),
+        scope:       scopeHolder(nameNode),
         initialized: initialized,
       }
       if destructuring {
@@ -899,53 +838,23 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
 
   writeTargets := make(map[*shimast.Node]struct{})
   forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
-    switch child.Kind {
-    case shimast.KindBinaryExpression:
-      expr := child.AsBinaryExpression()
-      if expr == nil || expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) ||
-        isDestructuringDefaultAssignment(child) {
-        return
-      }
-      kind := preferConstReassignment
-      if expr.OperatorToken.Kind == shimast.KindEqualsToken {
-        kind = preferConstSimpleAssignment
-      }
-      targets := assignmentTargetIdentifiers(expr.Left)
+    kind := preferConstReassignment
+    if child.Kind == shimast.KindBinaryExpression && child.AsBinaryExpression().OperatorToken.Kind == shimast.KindEqualsToken {
+      kind = preferConstSimpleAssignment
+    }
+    targets := writeTargetIdentifiers(child)
+    for _, target := range targets {
+      preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, child, kind)
+    }
+    if kind == preferConstSimpleAssignment && len(targets) > 1 {
       for _, target := range targets {
-        preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, child, kind)
-      }
-      if kind == preferConstSimpleAssignment && len(targets) > 1 {
-        for _, target := range targets {
-          if _, possible := candidateNames[identifierText(target)]; !possible {
-            continue
-          }
-          symbol := valueSymbolAtIdentifier(ctx, target)
-          if candidate := bySymbol[symbol]; candidate != nil {
-            groups[child] = appendPreferConstCandidate(groups[child], candidate)
-          }
+        if _, possible := candidateNames[identifierText(target)]; !possible {
+          continue
         }
-      }
-    case shimast.KindPrefixUnaryExpression:
-      expr := child.AsPrefixUnaryExpression()
-      if expr != nil && (expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken) {
-        for _, target := range assignmentTargetIdentifiers(expr.Operand) {
-          preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
+        symbol := valueSymbolAtIdentifier(ctx, target)
+        if candidate := bySymbol[symbol]; candidate != nil {
+          groups[child] = appendPreferConstCandidate(groups[child], candidate)
         }
-      }
-    case shimast.KindPostfixUnaryExpression:
-      expr := child.AsPostfixUnaryExpression()
-      if expr != nil && (expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken) {
-        for _, target := range assignmentTargetIdentifiers(expr.Operand) {
-          preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
-        }
-      }
-    case shimast.KindForOfStatement, shimast.KindForInStatement:
-      stmt := child.AsForInOrOfStatement()
-      if stmt == nil || stmt.Initializer == nil || stmt.Initializer.Kind == shimast.KindVariableDeclarationList {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(stmt.Initializer) {
-        preferConstRecordWrite(ctx, bySymbol, candidateNames, writeTargets, target, nil, preferConstReassignment)
       }
     }
   })
@@ -1084,7 +993,7 @@ func preferConstAssignmentCanInitialize(
 ) bool {
   assignment := write.assignment
   if assignment == nil || assignment.Kind != shimast.KindBinaryExpression ||
-    candidate.scope == nil || candidate.scope != preferConstLexicalScope(write.target) {
+    candidate.scope == nil || candidate.scope != scopeHolder(write.target) {
     return false
   }
   expr := assignment.AsBinaryExpression()
@@ -1092,14 +1001,11 @@ func preferConstAssignmentCanInitialize(
     return false
   }
 
-  statementOwner := assignment
-  for statementOwner.Parent != nil && statementOwner.Parent.Kind == shimast.KindParenthesizedExpression {
-    statementOwner = statementOwner.Parent
-  }
-  if statementOwner.Parent == nil || statementOwner.Parent.Kind != shimast.KindExpressionStatement {
+  statement := skipParents(assignment).Parent
+  if statement == nil || statement.Kind != shimast.KindExpressionStatement {
     return false
   }
-  container := statementOwner.Parent.Parent
+  container := statement.Parent
   if container == nil {
     return false
   }
@@ -1174,7 +1080,7 @@ func preferConstDeclarationScope(declaration *shimast.Node) *shimast.Node {
     }
     return nil
   }
-  return preferConstLexicalScope(declaration)
+  return scopeHolder(declaration)
 }
 
 func preferConstAssignmentTargetHasMember(node *shimast.Node) bool {
@@ -1265,27 +1171,6 @@ func appendPreferConstCandidate(group []*preferConstCandidate, candidate *prefer
   return append(group, candidate)
 }
 
-func bindingIdentifierNodes(node *shimast.Node) []*shimast.Node {
-  if node == nil {
-    return nil
-  }
-  if node.Kind == shimast.KindIdentifier {
-    return []*shimast.Node{node}
-  }
-  pattern := node.AsBindingPattern()
-  if pattern == nil || pattern.Elements == nil {
-    return nil
-  }
-  var identifiers []*shimast.Node
-  for _, elementNode := range pattern.Elements.Nodes {
-    element := elementNode.AsBindingElement()
-    if element != nil {
-      identifiers = append(identifiers, bindingIdentifierNodes(element.Name())...)
-    }
-  }
-  return identifiers
-}
-
 func preferConstIsForStatementInitializer(listNode *shimast.Node) bool {
   return listNode != nil && listNode.Parent != nil && listNode.Parent.Kind == shimast.KindForStatement
 }
@@ -1295,36 +1180,6 @@ func preferConstIsForInOrOfInitializer(listNode *shimast.Node) bool {
     return false
   }
   return listNode.Parent.Kind == shimast.KindForInStatement || listNode.Parent.Kind == shimast.KindForOfStatement
-}
-
-func preferConstLexicalScope(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
-    if isFunctionLikeKind(ancestor) {
-      return ancestor
-    }
-    switch ancestor.Kind {
-    case shimast.KindSourceFile,
-      shimast.KindModuleBlock,
-      shimast.KindCaseBlock,
-      shimast.KindForStatement,
-      shimast.KindForInStatement,
-      shimast.KindForOfStatement,
-      shimast.KindCatchClause,
-      shimast.KindClassStaticBlockDeclaration,
-      shimast.KindPropertyDeclaration:
-      return ancestor
-    case shimast.KindBlock:
-      if ancestor.Parent != nil && (isFunctionLikeKind(ancestor.Parent) ||
-        ancestor.Parent.Kind == shimast.KindClassStaticBlockDeclaration) {
-        return ancestor.Parent
-      }
-      return ancestor
-    }
-  }
-  return nil
 }
 
 // isSingleDeclarationList reports whether the VariableDeclarationList contains

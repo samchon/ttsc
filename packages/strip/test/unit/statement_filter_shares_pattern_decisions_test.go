@@ -19,7 +19,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The unit drives the driver's matcher and list filter over synthetic call expressions.
 // @evidence contracts/testing.md#independent-expectations A single exact comparison needs no heap buffer. A long wildcard falls outside the local buffer. Require a measurable cost for one pass before comparing the filter to it.
-// @evidence contracts/testing.md#distinguishing-cases Deep and shallow names, a wrong root, a nonmatching tail, retained neighbours and a late arguments reference separate the work and ordering requirements.
+// @evidence contracts/testing.md#distinguishing-cases Deep and shallow names, the bare last name, a wrong root, a nonmatching tail, retained neighbours and a late arguments reference separate the work and ordering requirements.
 // @evidence contracts/testing.md#execution-ownership The unit owns one syntax factory and all lists. It uses allocation counts without clocks, files or processes.
 func TestStatementFilterSharesPatternDecisions(t *testing.T) {
   factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
@@ -45,6 +45,7 @@ func TestStatementFilterSharesPatternDecisions(t *testing.T) {
   if !stripShouldStripStatement(long, exact) ||
     stripShouldStripStatement(call("other."+deep), exact) ||
     stripShouldStripStatement(call(deep+".other"), exact) ||
+    stripShouldStripStatement(call("log"), exact) ||
     stripShouldStripStatement(call(strings.Replace(deep, "service", "other", 1)), exact) {
     t.Fatal("exact pattern lost its full callee")
   }

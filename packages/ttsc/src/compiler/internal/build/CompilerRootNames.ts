@@ -5,6 +5,7 @@ import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
 import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
+import { jsconfigAllowsJavaScript } from "../project/jsconfigAllowsJavaScript";
 import { readJsoncFile } from "../project/readJsoncFile";
 
 /**
@@ -121,13 +122,7 @@ export namespace CompilerRootNames {
       const own = { ...(config.compilerOptions as object | undefined) } as {
         allowJs?: unknown;
       };
-      // Every config of this name brings its own default, also as a base and
-      // over one. A null resets what is inherited, but alone it is skipped.
-      if (
-        path.basename(file) === "jsconfig.json" &&
-        (own.allowJs === undefined ||
-          (own.allowJs === null && configPaths.length === 1))
-      )
+      if (jsconfigAllowsJavaScript(file, own.allowJs, configPaths.length !== 1))
         own.allowJs = true;
       Object.assign(options, own);
       if ("include" in config) include = config.include;

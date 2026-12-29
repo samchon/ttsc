@@ -38,14 +38,105 @@ func typeIsAlways(checker *shimchecker.Checker, t *shimchecker.Type, accepts fun
 }
 
 // typeBehindParameter returns the constraint of a type parameter, an indexed
-// access or a conditional type, and any other type as it is.
+// access or a conditional type, and any other type as it is. A place without a
+// contextual type gives nil, which stays.
 func typeBehindParameter(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
-  if t.Flags()&shimchecker.TypeFlagsInstantiableNonPrimitive != 0 {
+  if t != nil && t.Flags()&shimchecker.TypeFlagsInstantiableNonPrimitive != 0 {
     if constraint := checker.GetBaseConstraintOfType(t); constraint != nil {
       return constraint
     }
   }
   return t
+}
+
+// unionParts returns the members of a union, any other type alone, and
+// nothing for no type.
+func unionParts(t *shimchecker.Type) []*shimchecker.Type {
+  if t == nil {
+    return nil
+  }
+  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
+    return t.Types()
+  }
+  return []*shimchecker.Type{t}
+}
+
+// hasCallableWellKnownSymbolProperty reports whether `t` — or, for a union,
+// ANY constituent — exposes a callable property keyed by the global
+// well-known symbol `Symbol.<symbolName>`:
+//
+//   - the property NAME is resolved through the checker's own
+//     `getPropertyNameForKnownSymbolName`, i.e. through the unique-symbol
+//     type of the real global `SymbolConstructor` member, never by matching
+//     source text or declared type names;
+//   - the property LOOKUP goes through `GetPropertyOfType`, which resolves
+//     inherited members, intersections, and type aliases;
+//   - the property TYPE is resolved at the source location before checking
+//     call signatures, so a same-named non-callable property is not mistaken
+//     for an implemented protocol;
+//   - constrained type parameters recurse through their base constraint.
+//
+// Union constituents are tested individually because a union type only
+// surfaces properties present on every constituent, while upstream accepts a
+// union when at least one constituent implements the protocol (e.g.
+// `AsyncIterable<T> | Iterable<T>` stays valid under `for await`).
+func hasCallableWellKnownSymbolProperty(
+  checker *shimchecker.Checker,
+  location *shimast.Node,
+  t *shimchecker.Type,
+  symbolName string,
+) bool {
+  if t.Flags()&shimchecker.TypeFlagsTypeParameter != 0 {
+    constraint := checker.GetBaseConstraintOfType(t)
+    if constraint == nil || constraint == t {
+      return false
+    }
+    return hasCallableWellKnownSymbolProperty(checker, location, constraint, symbolName)
+  }
+  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
+    for _, part := range t.Types() {
+      if hasCallableWellKnownSymbolProperty(checker, location, part, symbolName) {
+        return true
+      }
+    }
+    return false
+  }
+  name := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, symbolName)
+  property := checker.GetPropertyOfType(t, name)
+  if property == nil {
+    return false
+  }
+  propertyType := checker.GetTypeOfSymbolAtLocation(property, location)
+  return len(checker.GetSignaturesOfType(propertyType, shimchecker.SignatureKindCall)) > 0
+}
+
+// parameterTypeAt returns the type that signature gives to
+// the argument at index, also through a rest parameter, or nil when it takes no
+// such argument.
+func parameterTypeAt(
+  checker *shimchecker.Checker,
+  signature *shimchecker.Signature,
+  index int,
+  location *shimast.Node,
+) *shimchecker.Type {
+  parameters := signature.Parameters()
+  if len(parameters) == 0 {
+    return nil
+  }
+  parameterIndex := index
+  if parameterIndex >= len(parameters) {
+    if !signature.HasRestParameter() {
+      return nil
+    }
+    parameterIndex = len(parameters) - 1
+  }
+  parameterType := checker.GetTypeOfSymbolAtLocation(parameters[parameterIndex], location)
+  if signature.HasRestParameter() && parameterIndex == len(parameters)-1 && index >= parameterIndex {
+    if elementType := checker.GetNumberIndexType(parameterType); elementType != nil {
+      return elementType
+    }
+  }
+  return parameterType
 }
 
 // typeIsAlwaysOf is typeIsAlways for a set of flags.

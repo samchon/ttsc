@@ -1,6 +1,5 @@
 import path from "node:path";
 
-import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { afterDelay } from "../../../internal/afterDelay";
@@ -10,12 +9,13 @@ import type { PluginContentIdentities } from "../../../plugin/internal/source/Pl
 import type { ITtscCompilerDiagnostic } from "../../../structures/ITtscCompilerDiagnostic";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
+import { HostProcessStart } from "../../../system/process/HostProcessStart";
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { WatchInputChange } from "./WatchInputChange";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
 import { unresolvedImportsOf } from "./unresolvedImportsOf";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * How long after a build an edit made during it may still be undelivered. A
@@ -23,6 +23,15 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * only the restored state is then seen.
  */
 const UNDELIVERED_EDIT_MS = 1_000;
+
+/**
+ * How far `Date.now()` can lie behind the time of a file written just before.
+ *
+ * On Windows it counts on from a system time that is renewed once per clock
+ * tick, every 15.6 ms, while a file gets the precise time. Everywhere it drops
+ * the fraction of a millisecond that a file time keeps.
+ */
+const CLOCK_LAG_MS = 17;
 
 /** How long the first build waits that nobody knows to be needed. */
 const FIRST_DOUBT_MS = 1_000;
@@ -49,6 +58,10 @@ const LONGEST_DELAY_MS = 2 ** 31 - 1;
  * Consecutive edits may share a message. Each path still retires its own
  * pending rewrites and requests its own change, even if a listener throws.
  *
+ * A build can write its own inputs. One that does so in every build asks for
+ * ever later builds, with equal bytes (samchon/ttsc#2884) as with others
+ * (samchon/ttsc#3903).
+ *
  * @evidence contracts/common.md#principled-implementation One worker owns topology decisions on cloned options while callbacks stay in the launcher. One FIFO channel orders notifications before correlated completion replies, and the worker checks a build report against the revision it observed.
  * @evidence contracts/common.md#clear-and-simple-design The facade separates option capture, reply dispatch and worker lifetime; the synchronous core retains filesystem policy and watcher ownership.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Existing native case observations, compiler membership and content proofs remain authoritative. The explicit worker factory supplies transport without replacing globals, and the default starts the actual packaged CommonJS entry without a synchronous barrier or metadata shortcut.
@@ -68,13 +81,22 @@ export class AsyncWatchTopology {
   private sequence = 0;
   private observedMembershipRevision = 0;
   /**
+   * How far changes that were left to a later build moved the worker's
+   * revision. The launcher's own revision leaves them out, so the report of the
+   * running build still applies.
+   */
+  private deferredMoves = 0;
+  /**
    * The build started last, in epoch milliseconds. One that may only have
    * repeated a result keeps the start of the last build that surely read.
    */
   private build:
     | { endedAt?: number; sequence: number; startedAt: number }
     | undefined;
-  /** The last build during which each file was rewritten with equal bytes. */
+  /**
+   * The last build during which each file was rewritten with equal bytes, or
+   * during which an input that a load names changed, by `doubtKey`.
+   */
   private readonly rewrites = new Map<string, number>();
   /** Questions about a file since the last request that covered it (#3267). */
   private readonly questions = new Map<string, { pending: number }>();
@@ -82,8 +104,9 @@ export class AsyncWatchTopology {
   /** Close may cancel a question before the worker replies to an idle request. */
   private interruptedRewrites = false;
   /**
-   * The files nobody could tell about, each with the delay of its last request
-   * and what cancels that request, or the build it asked for once it was made.
+   * The files nobody could tell about, by `doubtKey`, each with the delay of
+   * its last request and what cancels that request, or the build it asked for
+   * once it was made.
    */
   private readonly doubts = new Map<
     string,
@@ -155,6 +178,10 @@ export class AsyncWatchTopology {
         const waiting = this.pending.get(reply.id);
         if (waiting === undefined) return;
         this.pending.delete(reply.id);
+        // Told in the order of the port, ahead of the caller that waits.
+        if (reply.ok && reply.covered) this.callbacks.onCovered?.();
+        if (reply.ok && reply.compared !== undefined)
+          this.callbacks.onCompared?.(reply.compared);
         // The worker serializes thrown values; restore them so callers
         // receive an Error with its message, stack and causes.
         if (reply.ok) waiting.resolve();
@@ -162,13 +189,18 @@ export class AsyncWatchTopology {
         return;
       }
       switch (reply.event) {
-        case "input":
+        case "input": {
+          const moved =
+            reply.membershipRevision - this.observedMembershipRevision;
           this.observedMembershipRevision = reply.membershipRevision;
-          this.requestNow(reply.change);
+          if (this.repeats(reply.change, reply.changedAt, reply.seenAt))
+            this.deferredMoves += moved;
+          else this.requestNow(reply.change);
           break;
+        }
         case "edits":
           this.observedMembershipRevision = reply.membershipRevision;
-          visitWatchGroup(reply.paths, (path) =>
+          attemptEach(reply.paths, (path) =>
             this.requestNow({ kind: "compiler", path }),
           );
           break;
@@ -196,7 +228,7 @@ export class AsyncWatchTopology {
           );
           break;
         case "rewrite":
-          this.decideRewrite(reply.change, reply.changedAt);
+          this.decideRewrite(reply.change, reply.changedAt, reply.seenAt);
           break;
         case "failure":
           this.fail(restoreCompilerError(reply.error));
@@ -229,9 +261,12 @@ export class AsyncWatchTopology {
     });
   }
 
-  /** Latest membership revision delivered by this worker. */
+  /**
+   * Latest membership revision delivered by this worker, without the moves of
+   * changes that were left to a later build.
+   */
   public get membershipRevision(): number {
-    return this.observedMembershipRevision;
+    return this.observedMembershipRevision - this.deferredMoves;
   }
 
   /**
@@ -262,7 +297,7 @@ export class AsyncWatchTopology {
         this.doubts.delete(file);
     const read = mayRepeat ? this.build?.startedAt : undefined;
     this.build = { sequence, startedAt: read ?? Date.now() };
-    return this.observedMembershipRevision;
+    return this.membershipRevision;
   }
 
   /**
@@ -295,6 +330,10 @@ export class AsyncWatchTopology {
    * the revision; after a build that threw, the `"reportFailed"` mode lists
    * only while something still waits for a report.
    *
+   * A change that was left to a later build supersedes no report, since no
+   * other build follows at once (samchon/ttsc#3903). A report that crossed such
+   * a change on its way is posted again.
+   *
    * A resident host hands out one array until a member moves, so the array the
    * worker received last is not cloned again (#2840). A caller must therefore
    * never change an array it reported. An empty array withdraws both copies and
@@ -305,34 +344,48 @@ export class AsyncWatchTopology {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Membership still comes from the core's native compiler-input reader.
    * @evidence contracts/common.md#meaningful-documentation Prose states the membership and publication boundary and which notification supersedes a build's report.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method frames data and passes paths unchanged. The worker and core own native execution.
-   * @evidence contracts/performance.md#efficient-algorithms Framing adds one pending entry, and cloning visits the reported path text only of an array the worker does not hold. The worker checks one scalar before the core can list, traverse or hash.
-   * @evidence contracts/performance.md#reuse-equivalent-work An accepted compiler report replaces a listing. A superseded refresh performs neither operation because the newer notification owns another cycle.
+   * @evidence contracts/performance.md#efficient-algorithms Framing adds one pending entry, and cloning visits the reported path text only of an array the worker does not hold. The worker checks one scalar before the core can list, traverse or hash. A report is posted again only for a change that arrived before its reply.
+   * @evidence contracts/performance.md#reuse-equivalent-work An accepted compiler report replaces a listing. A superseded refresh performs neither operation because the newer notification owns another cycle. A repeated post sends no list, since the worker holds it.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Correlation remains live until reply or worker failure. One reported array survives until replacement, withdrawal or shutdown. A refused withdrawal retries on the next listing.
    */
-  public refresh(
+  public async refresh(
     notify: boolean,
     programFiles?: readonly string[],
     expectedMembershipRevision?: number,
     mode?: "reportFailed" | "reportFollows",
   ): Promise<void> {
-    const operation: WatchTopologyWorkerProtocol.Operation = {
-      expectedMembershipRevision,
-      method: "refresh",
-      notify,
-      ...(mode === undefined ? {} : { mode }),
-    };
-    if (programFiles?.length) {
-      operation.programFiles =
-        programFiles === this.reported ? "unchanged" : programFiles;
-      operation.startedAt = this.build?.startedAt;
-    } else {
-      // Drop the array now. If posting fails, the next listing still has to
-      // tell the worker to release its copy (#3522).
-      if (programFiles !== undefined && this.reported !== undefined)
-        this.reported = "withdrawn";
-      if (this.reported === "withdrawn") operation.programFiles = "withdrawn";
+    for (;;) {
+      const moves = this.deferredMoves;
+      const operation: WatchTopologyWorkerProtocol.Operation = {
+        expectedMembershipRevision:
+          expectedMembershipRevision === undefined
+            ? undefined
+            : expectedMembershipRevision + moves,
+        method: "refresh",
+        notify,
+        ...(mode === undefined ? {} : { mode }),
+      };
+      if (programFiles?.length) {
+        operation.programFiles =
+          programFiles === this.reported ? "unchanged" : programFiles;
+        operation.startedAt = this.build?.startedAt;
+      } else {
+        // Drop the array now. If posting fails, the next listing still has to
+        // tell the worker to release its copy (#3522).
+        if (programFiles !== undefined && this.reported !== undefined)
+          this.reported = "withdrawn";
+        if (this.reported === "withdrawn") operation.programFiles = "withdrawn";
+      }
+      await this.request(operation);
+      // A change that was still on its way here can have refused the report. No
+      // build follows it at once, so the report is posted again.
+      if (
+        !programFiles?.length ||
+        moves === this.deferredMoves ||
+        this.closing !== undefined
+      )
+        return;
     }
-    return this.request(operation);
   }
 
   /**
@@ -361,6 +414,28 @@ export class AsyncWatchTopology {
       workspace,
       repairedWorkspaceAnchors,
     });
+  }
+
+  /**
+   * Follow the files that decided the plugin descriptors, before the load reads
+   * on (samchon/ttsc#3937).
+   *
+   * @param inputs Absolute paths without repetition.
+   * @param since When that load began, before it read them.
+   * @evidence contracts/common.md#principled-implementation Completion follows the core's registration, so an edit made after it is heard. The start of the load tells one made before.
+   * @evidence contracts/common.md#clear-and-simple-design One operation carries the names of one load.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The core decides what moved; transport drops no name.
+   * @evidence contracts/common.md#meaningful-documentation Prose states whose files are meant and when they are followed.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The names cross as data.
+   * @evidence contracts/performance.md#efficient-algorithms Cloning visits the path text once per load.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The core compares equal sets.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One pending correlation is kept until the reply or worker failure.
+   */
+  public setDescriptorInputs(
+    inputs: readonly string[],
+    since: number,
+  ): Promise<void> {
+    return this.request({ method: "setDescriptorInputs", inputs, since });
   }
 
   /**
@@ -409,17 +484,24 @@ export class AsyncWatchTopology {
    * One check phase lets the current batch finish even during continuous edits.
    * Later notifications and outstanding host answers can still request builds.
    *
-   * @evidence contracts/common.md#principled-implementation The worker queues its reply behind deferred decisions. FIFO delivery places their notifications before the reply.
+   * While the caller holds a loss, the worker also compares every input with
+   * what it last read, so the batch names what no watch told
+   * (samchon/ttsc#3905).
+   *
+   * @evidence contracts/common.md#principled-implementation The worker queues its reply behind deferred decisions. FIFO delivery places their notifications before the reply. The same order places what a comparison found before its answer.
    * @evidence contracts/common.md#clear-and-simple-design The launcher needs one delivery boundary before it drains the batch.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No elapsed time certifies that an edit has been delivered.
    * @evidence contracts/common.md#meaningful-documentation The comment distinguishes queued decisions from later work.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The operation uses only the worker port.
-   * @evidence contracts/performance.md#efficient-algorithms One round trip and one check phase per scheduled batch. Worker backlog can delay the reply.
+   * @evidence contracts/performance.md#efficient-algorithms One round trip and one check phase per scheduled batch. Worker backlog can delay the reply. Only a standing loss adds one comparison.
    * @evidence contracts/performance.md#reuse-equivalent-work The pending batch shares this request until it starts.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The request leaves the pending map on reply, posting error or worker failure. Close joins outstanding replies.
    */
   public flushNotifications(): Promise<void> {
-    return this.request({ method: "flushNotifications" });
+    return this.request({
+      method: "flushNotifications",
+      ...(this.callbacks.mayMissChanges?.() === true ? { compare: true } : {}),
+    });
   }
 
   /**
@@ -483,16 +565,22 @@ export class AsyncWatchTopology {
    * before therefore requests nothing by itself, or the watch would never rest.
    * It does when a host holds another text of it (samchon/ttsc#2881), and later
    * when nobody can tell (samchon/ttsc#2884).
+   *
+   * The clock of a server can be behind or ahead of this one. `seenAt` alone
+   * therefore proves that the writing came before the build, and only both
+   * times together prove that it came after.
    */
-  private decideRewrite(change: WatchInputChange, changedAt: number): void {
+  private decideRewrite(
+    change: WatchInputChange,
+    changedAt: number,
+    seenAt: number = changedAt,
+  ): void {
     if (this.failed || this.closing !== undefined) return;
     const build = this.build;
     if (
       build === undefined ||
       change.path === undefined ||
-      changedBeforeRead(changedAt, build.startedAt) ||
-      (build.endedAt !== undefined &&
-        changedAt > build.endedAt + UNDELIVERED_EDIT_MS)
+      !fellInto(build, changedAt, seenAt, UNDELIVERED_EDIT_MS)
     )
       return;
     const last = this.rewrites.get(change.path);
@@ -504,6 +592,48 @@ export class AsyncWatchTopology {
     void this.reconsider(change, change.path, build.sequence).catch(
       (error: unknown) => this.fail(error),
     );
+  }
+
+  /**
+   * Whether a changed input is left to a later build, because it also changed
+   * during the build before.
+   *
+   * The load of a build can write a file that a plugin or a package names, and
+   * other bytes each time. A build at once for every such change would never
+   * let the watch rest (samchon/ttsc#3903). Nothing tells that change from an
+   * edit, so none is dropped. The later request comes after the delays of a
+   * rewrite that nobody can tell about. An edit outside a build is requested at
+   * once, as is every input without a time.
+   */
+  private repeats(
+    change: WatchInputChange,
+    changedAt?: number,
+    seenAt: number | undefined = changedAt,
+  ): boolean {
+    const { build } = this;
+    if (
+      this.failed ||
+      this.closing !== undefined ||
+      build === undefined ||
+      change.path === undefined ||
+      changedAt === undefined ||
+      seenAt === undefined ||
+      !fellInto(build, changedAt, seenAt, CLOCK_LAG_MS)
+    )
+      return false;
+    const key = doubtKey(change, change.path);
+    const last = this.rewrites.get(key);
+    this.rewrites.set(key, build.sequence);
+    const next = this.doubts.get(key)?.next;
+    // A second change during one build follows the answer to the first.
+    if (
+      last !== build.sequence - 1 &&
+      (next === undefined ||
+        (typeof next === "number" && next < build.sequence))
+    )
+      return false;
+    this.requestLater(change, key, build.sequence);
+    return true;
   }
 
   /**
@@ -589,7 +719,7 @@ export class AsyncWatchTopology {
 
   /**
    * Request a build after a delay, for a file rewritten during `build` that
-   * nobody can tell about.
+   * nobody can tell about, or for an input that `repeats`.
    *
    * The delay doubles when the build requested last for the file met the
    * rewrite. A generator that runs inside every build then costs ever fewer of
@@ -607,13 +737,19 @@ export class AsyncWatchTopology {
   ): void {
     const last = this.doubts.get(file);
     if (typeof last?.next === "function") {
-      if (change.kind !== "compiler") last.change = change;
+      // The request that waits still has to ask for a new Program.
+      if (change.kind !== "compiler")
+        last.change =
+          last.change.invalidate === true
+            ? { ...change, invalidate: true }
+            : change;
       return;
     }
     if (
       typeof last?.next === "number" &&
       last.next > build &&
-      (change.kind === "compiler" || last.change.kind !== "compiler")
+      (change.kind === "compiler" || last.change.kind !== "compiler") &&
+      (change.invalidate !== true || last.change.invalidate === true)
     )
       return;
     const delay =
@@ -744,4 +880,29 @@ export class AsyncWatchTopology {
     this.pending.clear();
     this.callbacks.onFailure(error);
   }
+}
+
+/**
+ * Whether a file changed while a build ran, or at most `slack` milliseconds
+ * after it. Both times are those of `onRewrite`.
+ */
+function fellInto(
+  build: { endedAt?: number; startedAt: number },
+  changedAt: number,
+  seenAt: number,
+  slack: number,
+): boolean {
+  return (
+    !changedBeforeRead(seenAt, build.startedAt) &&
+    (build.endedAt === undefined ||
+      Math.min(changedAt, seenAt) <= build.endedAt + slack)
+  );
+}
+
+/**
+ * The key of a file in doubt. A file can be a source and an input of a project
+ * rule at once. A change of the one asks for nothing that the other needs.
+ */
+function doubtKey(change: WatchInputChange, file: string): string {
+  return change.kind === "project" ? `${file}\0project` : file;
 }

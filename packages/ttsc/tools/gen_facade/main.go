@@ -27,6 +27,7 @@ import (
   "fmt"
   "go/format"
   "go/types"
+  "io"
   "io/fs"
   "log"
   "maps"
@@ -36,6 +37,7 @@ import (
   "strings"
   "sync"
 
+  "github.com/samchon/ttsc/packages/ttsc/tools/bridgetypes"
   "golang.org/x/mod/modfile"
   "golang.org/x/tools/go/packages"
 )
@@ -48,40 +50,59 @@ const (
 )
 
 func main() {
-  bridgeRoot := flag.String("bridge", "../../bridge", "bridge root of the compiler target")
-  facadeRoot := flag.String("facade", "../../shim", "facade root of the compiler target")
-  check := flag.Bool("check", false, "report stale facades without writing them")
-  flag.Parse()
-
-  outputs, err := generate(*bridgeRoot, *facadeRoot)
-  if err != nil {
+  if err := run(os.Args[1:], os.Stdout, loadBridge); err != nil {
     log.Fatalf("gen_facade: %v", err)
+  }
+}
+
+func run(args []string, stdout io.Writer, load func(dir, importPath string) (*types.Package, error)) error {
+  fs := flag.NewFlagSet("gen_facade", flag.ContinueOnError)
+  fs.SetOutput(io.Discard)
+  bridgeRoot := fs.String("bridge", "../../bridge", "bridge root of the compiler target")
+  facadeRoot := fs.String("facade", "../../shim", "facade root of the compiler target")
+  check := fs.Bool("check", false, "report stale facades without writing them")
+  if err := fs.Parse(args); err != nil {
+    return err
+  }
+  outputs, err := generateWith(*bridgeRoot, *facadeRoot, load)
+  if err != nil {
+    return err
   }
   if *check {
     stale, err := staleFacades(*facadeRoot, outputs)
     if err != nil {
-      log.Fatalf("gen_facade: %v", err)
+      return err
     }
     if len(stale) > 0 {
-      log.Fatalf("gen_facade: stale facades (run go -C tools/gen_facade run .):\n  %s", strings.Join(stale, "\n  "))
+      return fmt.Errorf("stale facades (run go -C tools/gen_facade run .):\n  %s", strings.Join(stale, "\n  "))
     }
-    return
+    return nil
   }
-  for _, output := range outputs {
-    if err := os.MkdirAll(filepath.Dir(output.path), 0o755); err != nil {
-      log.Fatalf("gen_facade: %v", err)
-    }
-    if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
-      log.Fatalf("gen_facade: %v", err)
-    }
-    fmt.Printf("gen_facade: wrote %s\n", output.path)
-  }
+  return writeFacadesTo(outputs, stdout)
 }
 
 // facadeOutput is one generated facade file and its destination.
 type facadeOutput struct {
   path   string
   source []byte
+}
+
+// writeFacades writes each output and names it on the standard output.
+func writeFacades(outputs []facadeOutput) error {
+  return writeFacadesTo(outputs, os.Stdout)
+}
+
+func writeFacadesTo(outputs []facadeOutput, stdout io.Writer) error {
+  for _, output := range outputs {
+    if err := os.MkdirAll(filepath.Dir(output.path), 0o755); err != nil {
+      return err
+    }
+    if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
+      return err
+    }
+    fmt.Fprintf(stdout, "gen_facade: wrote %s\n", output.path)
+  }
+  return nil
 }
 
 // staleFacades returns what the committed facades below facadeRoot need the
@@ -117,9 +138,12 @@ type bridge struct {
 }
 
 // generate loads every bridge below bridgeRoot and renders its facade below
-// facadeRoot. Nothing is written here, so a failed bridge leaves every committed
-// facade untouched.
+// facadeRoot.
 func generate(bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
+  return generateWith(bridgeRoot, facadeRoot, loadBridge)
+}
+
+func generateWith(bridgeRoot string, facadeRoot string, load func(dir, importPath string) (*types.Package, error)) ([]facadeOutput, error) {
   rels, err := discoverBridges(bridgeRoot)
   if err != nil {
     return nil, err
@@ -128,11 +152,18 @@ func generate(bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
   concurrently(len(rels), func(index int) {
     rel := rels[index]
     bridges[index].rel = rel
-    bridges[index].pkg, failures[index] = loadBridge(filepath.Join(bridgeRoot, filepath.FromSlash(rel)), bridgePrefix+rel)
+    bridges[index].pkg, failures[index] = load(filepath.Join(bridgeRoot, filepath.FromSlash(rel)), bridgePrefix+rel)
   })
   if err := errors.Join(failures...); err != nil {
     return nil, err
   }
+  return renderFacades(bridges, bridgeRoot, facadeRoot)
+}
+
+// renderFacades renders the source and the manifest of every bridge's facade.
+// Nothing is written here, so a failed bridge leaves every committed facade
+// untouched.
+func renderFacades(bridges []bridge, bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
   index := newAliasIndex(bridges)
   outputs := make([]facadeOutput, 0, len(bridges))
   var problems []error
@@ -278,7 +309,7 @@ func newAliasIndex(bridges []bridge) aliasIndex {
     scope := b.pkg.Scope()
     for _, name := range scope.Names() {
       obj, ok := scope.Lookup(name).(*types.TypeName)
-      if !ok || !obj.Exported() || !obj.IsAlias() {
+      if !ok || !obj.Exported() {
         continue
       }
       export, ok := obj.Type().(*types.Alias)
@@ -292,14 +323,14 @@ func newAliasIndex(bridges []bridge) aliasIndex {
         rhs := alias.Rhs()
         next, isAlias := rhs.(*types.Alias)
         if isAlias {
-          if key, ok := internalKey(next.Obj()); ok && coversType(export, next.TypeParams(), next.TypeArgs()) {
+          if key, ok := internalKey(next.Obj()); ok && bridgetypes.Forwards(export, next.TypeParams(), next.TypeArgs()) {
             add(key, ref)
           }
           alias = next
           continue
         }
         if named, isNamed := rhs.(*types.Named); isNamed {
-          if key, ok := internalKey(named.Obj()); ok && coversType(export, named.TypeParams(), named.TypeArgs()) {
+          if key, ok := internalKey(named.Obj()); ok && bridgetypes.Forwards(export, named.TypeParams(), named.TypeArgs()) {
             add(key, ref)
           }
         }
@@ -316,28 +347,6 @@ func internalKey(obj *types.TypeName) (string, bool) {
     return "", false
   }
   return obj.Pkg().Path() + "." + obj.Name(), true
-}
-
-// coversType checks that the bridge forwards its parameters in order and
-// accepts every argument the target allows. Instantiating in reverse also
-// substitutes references between parameters in dependent constraints (#3557).
-func coversType(export *types.Alias, target *types.TypeParamList, args *types.TypeList) bool {
-  params := export.TypeParams()
-  if params.Len() != args.Len() || params.Len() != target.Len() {
-    return false
-  }
-  if params.Len() == 0 {
-    return true
-  }
-  reverse := make([]types.Type, params.Len())
-  for i := range params.Len() {
-    if !types.Identical(params.At(i), args.At(i)) {
-      return false
-    }
-    reverse[i] = target.At(i)
-  }
-  _, err := types.Instantiate(nil, export, reverse, true)
-  return err == nil
 }
 
 // importSet assigns each imported package one local name in a facade file.

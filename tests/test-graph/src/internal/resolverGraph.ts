@@ -101,7 +101,7 @@ export function createSyntheticGraph(
     project: "C:/synthetic-graph",
     tsconfig: "tsconfig.json",
     provenance: {
-      schemaVersion: 8,
+      schemaVersion: 9,
       capabilities: [],
       producer: { tool: "unit-fixture", version: "", typescript: "" },
       universe: { configs: [], roots: [] },

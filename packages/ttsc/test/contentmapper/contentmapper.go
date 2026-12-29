@@ -8,10 +8,13 @@ import (
   "fmt"
   "io"
   "net/textproto"
+  "os"
+  "path/filepath"
   "slices"
   "strconv"
   "strings"
   "sync"
+  "testing"
 )
 
 // Mapper answers for every mapper package of the projects a test loads. Its
@@ -154,6 +157,48 @@ func (m Mapper) serve(directory string, log *Log, in io.Reader, out io.Writer) e
       return err
     }
   }
+}
+
+// ServeColumn answers for the mapper of WriteProject: a `.sql` file whose text
+// names one column becomes a module that exports a `query` with that column as
+// its only property.
+func ServeColumn() *Log {
+  return Serve(Mapper{Transform: func(_, content string) string {
+    return Query(content, "string")
+  }})
+}
+
+// WriteProject writes a project whose index.ts reads `query.name` from query.sql,
+// which only the project's content mapper can turn into TypeScript, and returns
+// its root.
+func WriteProject(t testing.TB) string {
+  t.Helper()
+  root := t.TempDir()
+  for name, text := range map[string]string{
+    "tsconfig.json": `{
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
+  "files": ["index.ts"],
+  "contentMappers": [{ "package": "sql-mapper", "extensions": [".sql"] }]
+}
+`,
+    "index.ts":  "import { query } from \"./query.sql\";\nexport const value: string = query.name;\n",
+    "query.sql": "name\n",
+    "node_modules/sql-mapper/package.json": `{
+  "name": "sql-mapper",
+  "version": "1.0.0",
+  "typescript": { "contentMapper": { "exec": ["mapper"] } }
+}
+`,
+  } {
+    file := filepath.Join(root, filepath.FromSlash(name))
+    if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+      t.Fatal(err)
+    }
+  }
+  return root
 }
 
 // Query declares the `query` a mapped file exports: one property, named by the

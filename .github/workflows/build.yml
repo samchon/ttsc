@@ -23,31 +23,14 @@ jobs:
         with:
           go-version-file: packages/ttsc/go.mod
           cache: false
-      - name: Locate Go caches
-        id: go-cache
-        shell: bash
-        run: |
-          printf 'modules=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'objects=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          printf 'GOCACHE=%s\n' "$(go env GOCACHE)" >> "$GITHUB_ENV"
-          printf 'image=%s\n' "${ImageOS:-default}" >> "$GITHUB_OUTPUT"
-          printf 'node-arch=%s\n' "$(node -p process.arch)" >> "$GITHUB_OUTPUT"
-          printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
+      # The tests and the consumers compile for one system. Their snapshots would
+      # leave the TypeScript compiler of every other target to this job.
       - name: Restore Go modules and objects
         id: go-objects
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/prepare-test-caches
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modules }}
-            ${{ steps.go-cache.outputs.objects }}
-          # Go validates each object's source, compiler and flags; share only object/module caches.
-          # A weekly snapshot admits new objects without creating a copy for every source edit/workflow.
-          key: ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.go-cache.outputs.epoch }}
-          restore-keys: |
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
+          go-version: ${{ steps.go.outputs.go-version }}
+          snapshot: ttsc-go-platforms-v1
       - run: pnpm install --frozen-lockfile
         id: install
       # Check the public compiler surface against the pinned 7.1 release.
@@ -60,13 +43,13 @@ jobs:
       - run: pnpm run build
         id: build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-      # The full build owns the shared snapshot: every platform and graph
-      # package is built, so the objects every other job restores are in it.
+      # go-cache.yml renews this snapshot on master. Go compiles what an older one
+      # lacks, so a pull request stores a copy only when it found none at all.
       - name: Save Built Go Modules and Objects
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.cache-primary-key != '' && steps.go-objects.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.matched == '' }}
+        uses: actions/cache/save@v6
         with:
           path: |
-            ${{ steps.go-cache.outputs.modules }}
-            ${{ steps.go-cache.outputs.objects }}
-          key: ${{ steps.go-objects.outputs.cache-primary-key }}
+            ${{ steps.go-objects.outputs.modules }}
+            ${{ steps.go-objects.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.primary-key }}

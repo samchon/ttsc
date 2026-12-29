@@ -2535,9 +2535,10 @@ async function runResidentLoaderPool(): Promise<void> {
               lock,
               process.platform === "win32" ? "junction" : "dir",
             );
-            if (protocol === "v2")
-              assert.equal(fs.existsSync(managedRequest(managedEnv)), true);
-            else assert.throws(() => managedRequest(managedEnv));
+            // No version that shares this key locks the two older forms.
+            if (protocol === "v3")
+              assert.throws(() => managedRequest(managedEnv));
+            else assert.equal(fs.existsSync(managedRequest(managedEnv)), true);
             assert.deepEqual(
               fs.readdirSync(outsideLock).sort(),
               outsideEntries,

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
 
 /**
@@ -15,13 +14,11 @@ import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/interna
  * 2. Lose a command: a release does nothing and a further command is refused. A
  *    nested request and the one after it are not concerned, also when a request
  *    throws.
- * 3. Refuse a release, alone, after an earlier failure and after a thrown
- *    `undefined`: the owner of the request and the caller get the same error.
  *
- * @evidence contracts/testing.md#behavioral-verification The production namespace runs with callbacks that record their calls, inside the ledger of the shipped synchronous owner.
- * @evidence contracts/testing.md#independent-expectations The case alone decides which command ended, so it knows which releases may run; the errors are compared by identity.
- * @evidence contracts/testing.md#distinguishing-cases A running, ended and lost command, a nested and a later request, and a refused release with and without an earlier failure differ in one fact each.
- * @evidence contracts/testing.md#execution-ownership The case starts no process and touches no file.
+ * @evidence contracts/testing.md#behavioral-verification The production namespace runs with callbacks that record their calls.
+ * @evidence contracts/testing.md#independent-expectations The case alone decides which command ended, so it knows which releases may run.
+ * @evidence contracts/testing.md#distinguishing-cases A running, ended and lost command and a nested and a later request differ in one fact each.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process and touches no file. What a refused release throws belongs to test_a_refused_release_keeps_the_failure_before_it.
  */
 export function test_sourcenativeretirement_releases_nothing_a_lost_command_may_read(): void {
   const released: string[] = [];
@@ -68,31 +65,4 @@ export function test_sourcenativeretirement_releases_nothing_a_lost_command_may_
     "answer",
   );
   assert.deepEqual(released, ["nested", "later"]);
-
-  const refusal = new Error("authored release refusal");
-  for (const earlier of [undefined, { error: failure }, { error: undefined }]) {
-    const failures: unknown[] = [];
-    let thrown: unknown;
-    OwnedSynchronousProcess.run(
-      { cancel: new SharedArrayBuffer(4), failures },
-      () => {
-        try {
-          SourceNativeRetirement.release(() => {
-            throw refusal;
-          }, earlier);
-        } catch (error) {
-          thrown = error;
-        }
-      },
-    );
-    assert.equal(failures.length, 1);
-    assert.equal(failures[0], thrown);
-    if (earlier === undefined) assert.equal(thrown, refusal);
-    else {
-      assert.ok(thrown instanceof AggregateError);
-      assert.equal(thrown.errors.length, 2);
-      assert.equal(thrown.errors[0], earlier.error);
-      assert.equal(thrown.errors[1], refusal);
-    }
-  }
 }

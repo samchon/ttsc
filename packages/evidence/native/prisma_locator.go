@@ -108,9 +108,8 @@ var prismaMemberBlocks = map[string]bool{
 func locatePrismaDeclarations(
   root string,
   sources []string,
-  captures ...*prismaCapture,
+  capture *prismaCapture,
 ) (map[string]prismaLocation, []prismaCommentRun) {
-  capture := prismaCaptureOf(captures, evidenceInputReader{})
   locations := map[string]prismaLocation{}
   comments := []prismaCommentRun{}
   for _, source := range sources {
@@ -118,7 +117,7 @@ func locatePrismaDeclarations(
     if file.err != nil {
       continue
     }
-    scan := capture.scans.scan(source, file)
+    scan := capture.memory.scans.scan(source, file)
     for key, location := range scan.Locations {
       if _, exists := locations[key]; !exists {
         locations[key] = location
@@ -168,9 +167,6 @@ func scanPrismaFile(
   content = prismaLineBreaks.Replace(strings.TrimPrefix(content, prismaByteOrderMark))
   scan := prismaFileScan{Locations: locations}
   record := func(key string, line int) {
-    if key == "" {
-      return
-    }
     if _, exists := locations[key]; exists {
       return
     }
@@ -431,14 +427,8 @@ func prismaMemberName(trimmed string) (string, bool) {
   if strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, "}") {
     return "", false
   }
-  fields := strings.Fields(trimmed)
-  if len(fields) == 0 {
-    return "", false
-  }
-  if !isPrismaIdentifier(fields[0]) {
-    return "", false
-  }
-  return fields[0], true
+  name := strings.Fields(trimmed)[0]
+  return name, isPrismaIdentifier(name)
 }
 
 // isPrismaIdentifier mirrors the grammar's `identifier` rule: unicode

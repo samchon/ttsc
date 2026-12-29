@@ -12,22 +12,22 @@ Source: [`eslint-plugin-security@4.0.0`](https://github.com/eslint-community/esl
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 - [`security/detect-bidi-characters`](#rule-security-detect-bidi-characters): Detect Trojan-Source bidi control characters hidden inside source.
 - [`security/detect-buffer-noassert`](#rule-security-detect-buffer-noassert): Detect Buffer reads/writes called with `noAssert = true`.
 - [`security/detect-child-process`](#rule-security-detect-child-process): Detect `child_process.exec` calls with a computed command, and requires of `child_process` that no name keeps.
-- [`security/detect-disable-mustache-escape`](#rule-security-detect-disable-mustache-escape): Detect assignments setting `escapeMarkup = false` (or the equivalent option on Handlebars/Mustache-style engines).
-- [`security/detect-eval-with-expression`](#rule-security-detect-eval-with-expression): Detect `eval(...)` calls whose argument is not a string literal.
+- [`security/detect-disable-mustache-escape`](#rule-security-detect-disable-mustache-escape): Detect assignments such as `view.escapeMarkup = false`.
+- [`security/detect-eval-with-expression`](#rule-security-detect-eval-with-expression): Detect `eval(...)` calls whose argument the source does not fix.
 - [`security/detect-new-buffer`](#rule-security-detect-new-buffer): Detect `new Buffer(input)` constructions with non-literal input, historical source of allocation-disclosure bugs.
-- [`security/detect-no-csrf-before-method-override`](#rule-security-detect-no-csrf-before-method-override): Detect Express applications mounting `csrf` middleware before `methodOverride`.
-- [`security/detect-non-literal-fs-filename`](#rule-security-detect-non-literal-fs-filename): Detect `fs` calls whose filename argument is not a string literal.
-- [`security/detect-non-literal-regexp`](#rule-security-detect-non-literal-regexp): Detect `new RegExp(...)` construction.
+- [`security/detect-no-csrf-before-method-override`](#rule-security-detect-no-csrf-before-method-override): Detect a call of `express.csrf()` before one of `express.methodOverride()`.
+- [`security/detect-non-literal-fs-filename`](#rule-security-detect-non-literal-fs-filename): Detect `fs` calls whose filename argument the source does not fix.
+- [`security/detect-non-literal-regexp`](#rule-security-detect-non-literal-regexp): Detect `RegExp` calls and constructions whose pattern the source does not fix.
 - [`security/detect-non-literal-require`](#rule-security-detect-non-literal-require): Detect `require(...)` calls whose specifier is computed at runtime.
 - [`security/detect-object-injection`](#rule-security-detect-object-injection): Detect dynamic bracket-access such as `obj[req.body.x] = ...`.
-- [`security/detect-possible-timing-attacks`](#rule-security-detect-possible-timing-attacks): Detect direct equality comparisons involving secret-like identifiers , use `crypto.timingSafeEqual` instead.
-- [`security/detect-pseudoRandomBytes`](#rule-security-detect-pseudorandombytes): Detect `crypto.pseudoRandomBytes`, which produces values.
-- [`security/detect-unsafe-regex`](#rule-security-detect-unsafe-regex): Detect regex literals with catastrophic backtracking potential (ReDoS).
+- [`security/detect-possible-timing-attacks`](#rule-security-detect-possible-timing-attacks): Detect direct equality comparisons with a variable that names a secret; use `crypto.timingSafeEqual` instead.
+- [`security/detect-pseudoRandomBytes`](#rule-security-detect-pseudorandombytes): Detect `crypto.pseudoRandomBytes`, a deprecated name of `crypto.randomBytes`.
+- [`security/detect-unsafe-regex`](#rule-security-detect-unsafe-regex): Detect regular expressions with catastrophic backtracking potential (ReDoS).
 
 ## Rules
 
@@ -51,7 +51,7 @@ const access = "user‮";
 
 Detect Buffer reads/writes called with `noAssert = true`, which skips Node's offset/length bounds checks.
 
-The flag lets the offset slide past the buffer end and read unrelated memory, so production code should never set it.
+The flag lets the offset slide past the buffer end and read unrelated memory, so production code should never set it. Node 10 and later ignore it. The rule goes by the method name and does not resolve the receiver.
 
 Example:
 
@@ -96,7 +96,7 @@ require("child_process").exec(command);
 
 ### `security/detect-disable-mustache-escape`
 
-Detect assignments setting `escapeMarkup = false` (or the equivalent option on Handlebars/Mustache-style engines), which turns off HTML entity escaping in template output.
+Detect assignments of `false` to a member named `escapeMarkup`, which turns off HTML entity escaping in the template engines that have this option. An option in an object literal is not read.
 
 Result: an unguarded XSS sink for caller-controlled strings.
 
@@ -112,9 +112,9 @@ view.escapeMarkup = false;
 
 ### `security/detect-eval-with-expression`
 
-Detect `eval(...)` calls whose argument is not a string literal.
+Detect `eval(...)` calls whose argument the source does not fix. A string, a join of strings, and a variable that keeps one are fixed.
 
-Any expression argument means caller-controlled data can reach a code-execution sink. The rule flags the call shape, not proven taint.
+Any other argument may carry caller-controlled data into a code-execution sink. The rule flags the call shape, not proven taint.
 
 Example:
 
@@ -132,7 +132,7 @@ Detect `new Buffer(input)` constructions with non-literal input, historical sour
 
 The three APIs that replaced it are offered as editor suggestions: `Buffer.from`, `Buffer.alloc`, and `Buffer.allocUnsafe`. None is applied automatically. Which one is correct depends on what the argument turns out to be, and this rule fires precisely when the argument is not a literal, so the source cannot say. Choosing for the author is how the constructor's original hazard returns: `Buffer.allocUnsafe` applied to what was really a string hands back uninitialized heap memory.
 
-The finding stays untagged even though Node deprecated its global constructor in DEP0005. This rule mirrors the upstream syntax-only match, which can also report a user-defined constructor named `Buffer`; a rule-level `Deprecated` tag would stamp that application constructor too.
+The finding stays untagged even though Node deprecated its global constructor in DEP0005. Another script or runtime can define the `Buffer` that the file does not declare, and a rule-level `Deprecated` tag would stamp that constructor too.
 
 Example:
 
@@ -146,7 +146,9 @@ new Buffer(input);
 
 ### `security/detect-no-csrf-before-method-override`
 
-Detect Express applications mounting `csrf` middleware before `methodOverride`, which lets the CSRF token be bypassed.
+Detect a call of `express.csrf()` before one of `express.methodOverride()` in the same file, which lets the CSRF token be bypassed.
+
+The object is the module `express`, or an `express` that the file does not declare. A bare `csrf()` and a parameter of that name do not count. The rule compares the order in the source, not the order in which the middleware runs.
 
 Example:
 
@@ -181,7 +183,7 @@ fs.readFileSync(filename);
 
 ### `security/detect-non-literal-regexp`
 
-Detect `new RegExp(...)` construction whose pattern argument is not a string literal.
+Detect `new RegExp(...)` and `RegExp(...)` whose pattern argument the source does not fix. A string, a join of strings, and a variable that keeps one are fixed.
 
 Caller-controlled patterns can both trigger catastrophic backtracking and let an attacker reshape the matcher to bypass intended validation.
 
@@ -247,13 +249,13 @@ if (password === "mypass") {
 
 ### `security/detect-pseudoRandomBytes`
 
-Detect `crypto.pseudoRandomBytes`, which produces values that are not cryptographically secure.
+Detect `crypto.pseudoRandomBytes`, a deprecated name of `crypto.randomBytes`.
 
-Tokens, session ids, and key material must use `crypto.randomBytes` (or Web Crypto's `getRandomValues`) instead.
+Both names run the same cryptographically secure generator. The old one reads as if it did not.
 
-Node deprecated the name in DEP0115 and the member name alone is rewritten to `randomBytes`, so the API is repaired whether it is called or passed around as a value. The rename is automatic when the source proves `crypto` is an import or require of Node's `crypto` / `node:crypto` module. A name-only match gets the same edit as an editor suggestion instead, because a local application object can also be named `crypto`.
+Node deprecated the name in DEP0115 and the member name alone is rewritten to `randomBytes`, so the API is repaired whether it is called or passed around as a value. The rename is automatic when the source proves `crypto` is an import or require of Node's `crypto` / `node:crypto` module. A `crypto` that the file does not declare gets the same edit as an editor suggestion instead, because another script or runtime can define it.
 
-The rule stays untagged for that same reason. Diagnostic tags are rule-level, so `Deprecated` would also strike through a reported member on a user-defined `crypto` object.
+The rule stays untagged for that same reason. Diagnostic tags are rule-level, so `Deprecated` would also strike through a member of such an object.
 
 Example:
 
@@ -267,7 +269,7 @@ crypto.pseudoRandomBytes;
 
 ### `security/detect-unsafe-regex`
 
-Detect regex literals with catastrophic backtracking potential (ReDoS), which are groups repeated without bound that repeat a part without bound themselves.
+Detect regular expressions with catastrophic backtracking potential (ReDoS), which are groups repeated without bound that repeat a part without bound themselves. Regex literals, and `RegExp` with a literal pattern with or without `new`, are read.
 
 Matching caller-controlled input against such a pattern can block the event loop for seconds.
 

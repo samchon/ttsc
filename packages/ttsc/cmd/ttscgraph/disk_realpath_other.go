@@ -6,12 +6,14 @@ import (
   "errors"
   "path/filepath"
   "syscall"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
-// diskRealpath resolves physical identity using the native filesystem. An empty
+// diskRealpath resolves physical identity using the shared pathidentity owner. An empty
 // result records unavailable identity rather than substituting the lexical path.
 func diskRealpath(path string) string {
-  resolved, err := filepath.EvalSymlinks(path)
+  resolved, err := pathidentity.Physical(path)
   if err != nil {
     return ""
   }

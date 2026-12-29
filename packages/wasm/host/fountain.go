@@ -22,6 +22,7 @@ import (
   "fmt"
   "math"
   "path/filepath"
+  "slices"
   "sync"
 
   "github.com/microsoft/typescript-go/shim/ast"
@@ -84,13 +85,13 @@ type ReleaseSnapshotResult struct {
 // @evidence contracts/common.md#principled-implementation A string slice projects registry identities without a second public program representation.
 // @evidence contracts/common.md#clear-and-simple-design A flat current-handle list exposes membership without expanding each entry into an unused snapshot descriptor.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Current map membership supplies the list rather than a history of expected handles.
-// @evidence contracts/common.md#meaningful-documentation Native member comments identify live state and unspecified order under the documentation skill.
+// @evidence contracts/common.md#meaningful-documentation Native member comments identify live state and deterministic sorted order under the documentation skill.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ListSnapshotsResult is a data type and acquires no handle, task or retained state.
 // @evidenceExclude contracts/performance.md#efficient-algorithms ListSnapshotsResult is a data type and chooses no algorithm or processing strategy.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work ListSnapshotsResult is a data type and coordinates no shared or repeated computation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation ListSnapshotsResult is a data type and performs no native filesystem, path or process operation.
 type ListSnapshotsResult struct {
-  // Handles lists live registry keys in unspecified order; empty encodes as [].
+  // Handles lists live registry keys in sorted order; empty encodes as [].
   Handles []string `json:"handles"`
 }
 
@@ -350,6 +351,7 @@ func (api *API) listSnapshots(Options) Response {
     handles = append(handles, h)
   }
   api.snapshotsMu.RUnlock()
+  slices.Sort(handles)
   return success(ListSnapshotsResult{Handles: handles})
 }
 
@@ -361,7 +363,7 @@ func (api *API) getSourceFiles(options Options) Response {
     files := entry.prog.SourceFiles()
     out := make([]string, 0, len(files))
     for _, f := range files {
-      out = append(out, apiOutputKey(entry.cwd, string(f.FileName())))
+      out = append(out, driver.TransformOutputKey(entry.cwd, string(f.FileName())))
     }
     return success(GetSourceFilesResult{Files: out})
   })
@@ -393,17 +395,16 @@ func (api *API) getDiagnostics(options Options) Response {
     diags := entry.prog.Diagnostics()
     out := make([]CompileDiagnostic, 0, len(diags))
     for _, d := range diags {
-      found := NewCompileDiagnostic(d)
       if filter != "" {
-        if found.File == nil {
+        if d.File == "" {
           continue
         }
-        rel := apiOutputKey(entry.cwd, *found.File)
-        if rel != filter && *found.File != filter {
+        slashed := filepath.ToSlash(d.File)
+        if driver.TransformOutputKey(entry.cwd, slashed) != filter && slashed != filter {
           continue
         }
       }
-      out = append(out, found)
+      out = append(out, NewCompileDiagnostic(d))
     }
     return success(GetDiagnosticsResult{Diagnostics: out})
   })
@@ -430,14 +431,9 @@ func (api *API) getTypeAtPosition(options Options) Response {
     if !hasTypeAtLocation(node) || entry.prog.Checker == nil {
       return success(GetTypeAtPositionResult{Type: nil})
     }
-    semanticNode := ast.GetNodeAtPosition(file, pos, false)
-    if semanticNode == nil {
-      return success(GetTypeAtPositionResult{Type: nil})
-    }
-    t := entry.prog.Checker.GetTypeAtLocation(semanticNode)
-    if t == nil {
-      return success(GetTypeAtPositionResult{Type: nil})
-    }
+    // The file itself holds every position, and the checker answers a node
+    // without a type with its error type, so neither result is nil.
+    t := entry.prog.Checker.GetTypeAtLocation(ast.GetNodeAtPosition(file, pos, false))
     return success(GetTypeAtPositionResult{
       Type: &TypeInfo{
         Text:  entry.prog.Checker.TypeToString(t),
@@ -548,17 +544,14 @@ func hasTypeAtLocation(node *ast.Node) bool {
 
 // resolveSnapshotFile finds a SourceFile by path, accepting either an
 // absolute path or a path relative to the snapshot's cwd.
+//
+// The Program resolves a relative path against the directory of its config,
+// which may hold another file of that name.
 func resolveSnapshotFile(entry *snapshotEntry, path string) *ast.SourceFile {
-  if file := entry.prog.SourceFile(path); file != nil {
-    return file
-  }
   if !filepath.IsAbs(path) {
-    abs := filepath.Join(entry.cwd, path)
-    if file := entry.prog.SourceFile(abs); file != nil {
-      return file
-    }
+    path = filepath.Join(entry.cwd, path)
   }
-  return nil
+  return entry.prog.SourceFile(path)
 }
 
 // success wraps a JSON-able payload in the standard `{code, stdout, stderr,
@@ -597,15 +590,10 @@ func nodeInfoOf(file *ast.SourceFile, node *ast.Node) *NodeInfo {
 // including up to a few declaration sites so callers can implement "go to
 // definition" without follow-up snapshot queries.
 func symbolInfoOf(entry *snapshotEntry, sym *ast.Symbol) *SymbolInfo {
-  if sym == nil {
-    return nil
-  }
   info := &SymbolInfo{
     Name:  ast.SymbolNameOf(sym),
+    Text:  entry.prog.Checker.SymbolToString(sym),
     Flags: int(ast.SymbolFlagsOf(sym)),
-  }
-  if entry.prog.Checker != nil {
-    info.Text = entry.prog.Checker.SymbolToString(sym)
   }
   decls := ast.SymbolDeclarationsOf(sym)
   if len(decls) > 0 {
@@ -619,13 +607,10 @@ func symbolInfoOf(entry *snapshotEntry, sym *ast.Symbol) *SymbolInfo {
     }
     out := make([]SymbolDeclaration, 0, capped)
     for _, d := range decls[:capped] {
-      if d == nil {
-        continue
-      }
       item := SymbolDeclaration{Pos: d.Pos(), End: d.End()}
       if file := ast.GetSourceFileOfNode(d); file != nil {
         item.Pos = tokenStart(file, d)
-        key := apiOutputKey(entry.cwd, string(file.FileName()))
+        key := driver.TransformOutputKey(entry.cwd, string(file.FileName()))
         item.File = &key
       }
       out = append(out, item)

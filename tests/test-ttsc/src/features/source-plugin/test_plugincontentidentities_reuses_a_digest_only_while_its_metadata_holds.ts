@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
-import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
 import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
@@ -26,20 +24,13 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  *    content again and match an independent digest.
  * 2. Give a file a stamp the reference cannot separate; the record must be neither
  *    trusted nor rewritten. The change stamp counts too, since a copy keeps the
- *    modification stamp of its source (samchon/ttsc#2917). Refuse a store whose
- *    root lies inside a plugin source.
+ *    modification stamp of its source (samchon/ttsc#2917).
  * 3. Hand the store a second reference for another device; it must ask for it only
  *    when a proof needs one, once per store, and keep its own reference.
- * 4. Mint the references of the other devices from temporary directories on a
- *    covered device, on one that refuses, and twice on a new one, with a
- *    project whose own device is covered and one whose is not. List the
- *    directories a mint considers by itself. The unit worker's environment
- *    names its own folder alone, so a second drive or `/tmp` never appears.
- *    Mint the real reference from a private directory every mint reuses.
  *
- * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open, sourceDirectory, separable and temporaryReference run against a real module directory and a real cache root; the observable result is the returned digest, the record file on disk, the requests for a second reference and the directory its probe leaves.
+ * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open, sourceDirectory and separable run against a real module directory and a real cache root; the observable result is the returned digest, the record file on disk and the requests for a second reference.
  * @evidence contracts/testing.md#independent-expectations Direct pluginSourceDigest calls are the oracle for fresh readings and the corrupted literal for a reused record. Authored devices and stamps of the second reference decide which proofs separate.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged separable metadata reuses; identical-byte rewrite, content edit, addition, rename and deletion reread; an unseparable stamp neither reuses nor records, and a reference between an old modification and a new change separates nothing; a cache root inside the source refuses the store; opening and same-device proofs ask for no second reference, while cross-device proofs, listings and an explicit request each ask once per store; a covered, a refused, a new and a repeated device, and a project on a covered and an uncovered one, separate where a probe is minted (#2802). Executable and GOROOT records share digest and are covered by their own units and the E2E warm-load budget.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged separable metadata reuses; identical-byte rewrite, content edit, addition, rename and deletion reread; an unseparable stamp neither reuses nor records, and a reference between an old modification and a new change separates nothing; opening and same-device proofs ask for no second reference, while cross-device proofs, listings and an explicit request each ask once per store. Where those references are minted belongs to test_each_device_without_a_reference_mints_one. Executable and GOROOT records share digest and are covered by their own units and the E2E warm-load budget.
  * @evidence contracts/testing.md#execution-ownership The unit calls the source operations over a copied package fixture and passes the second reference in; no filesystem operation is replaced and nothing starts.
  */
 export function test_plugincontentidentities_reuses_a_digest_only_while_its_metadata_holds(): void {
@@ -181,19 +172,6 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
       );
   });
 
-  verify("a cache root inside a plugin source opens no store", () => {
-    assert.equal(
-      PluginContentIdentities.open({
-        projectRoot: root,
-        cacheDir: path.join(module, "cache"),
-        env: {},
-        sources: [module],
-      }),
-      undefined,
-    );
-    assert.equal(fs.existsSync(path.join(module, "cache")), false);
-  });
-
   const device = fs.lstatSync(cache, { bigint: true }).dev;
   verify("a second reference is asked for once and only when needed", () => {
     const foreign = device + 1n;
@@ -256,109 +234,6 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
     PluginContentIdentities.ensureTemporaryReference(forced.store);
     assert.equal(forced.store.references.has(foreign), true);
     assert.deepEqual(forced.requests, once);
-  });
-
-  const uid =
-    typeof process.getuid === "function" ? process.getuid() : undefined;
-  const probes =
-    uid === undefined
-      ? "ttsc-clock-references"
-      : `ttsc-clock-references-${uid}`;
-  // The device of each directory is authored: 1 is the cache root's, 2 holds a
-  // directory another user took, and the machine's own is minted.
-  for (const [name, projectDevice, expected] of [
-    ["the cache root covers the project", 1n, ["second"]],
-    ["only the installation covers the project", 4n, ["own", "second"]],
-  ] as const)
-    verify(`each other device gets one reference: ${name}`, () => {
-      const project = path.join(root, `project-${projectDevice}`);
-      const own = path.join(project, "node_modules", ".cache", "ttsc", "temp");
-      fs.mkdirSync(path.join(project, "node_modules"), { recursive: true });
-      const devices = new Map([
-        [path.join(project, "covered"), 1n],
-        [path.join(project, "refused"), 2n],
-        [path.join(project, "second"), device],
-        [path.join(project, "same"), device],
-      ]);
-      const temporaries = [...devices.keys()].map((directory) => ({
-        directory,
-      }));
-      for (const { directory } of temporaries) fs.mkdirSync(directory);
-      fs.writeFileSync(path.join(project, "refused", probes), "");
-      const minted = PluginContentIdentities.temporaryReference(
-        project,
-        new Map([[1n, 1n]]),
-        temporaries,
-        (directory) => devices.get(directory) ?? projectDevice,
-      );
-      assert.deepEqual([...minted.references.keys()], [device]);
-      assert.deepEqual(
-        [own, ...devices.keys()]
-          .filter((parent) =>
-            fs
-              .statSync(path.join(parent, probes), { throwIfNoEntry: false })
-              ?.isDirectory(),
-          )
-          .map((parent) => (parent === own ? "own" : path.basename(parent))),
-        expected,
-      );
-      assert.equal(
-        fs.existsSync(path.join(project, "node_modules", ".cache")),
-        (expected as readonly string[]).includes("own"),
-        "an installation nobody needs is left alone",
-      );
-    });
-
-  verify("only directories the environment names are considered", () => {
-    const considered: string[] = [];
-    PluginContentIdentities.temporaryReference(
-      root,
-      new Map([[1n, 1n]]),
-      undefined,
-      (directory) => {
-        considered.push(directory);
-        return 1n;
-      },
-    );
-    assert.deepEqual(considered, [TestProject.physicalPath(os.tmpdir()), root]);
-    // A Windows profile can lie on another drive than TEMP (#2802).
-    for (const [platform, expected] of [
-      ["linux", [os.tmpdir()]],
-      [
-        "win32",
-        [os.tmpdir(), path.join(os.homedir(), "AppData", "Local", "Temp")],
-      ],
-    ] as const)
-      assert.deepEqual(
-        systemTempOutsideProject.environmentTemporaries(platform),
-        expected,
-      );
-  });
-  verify("a reference comes from one private directory", () => {
-    const temporary = systemTempOutsideProject(root);
-    const directory = path.join(temporary, probes);
-    const mint = (): bigint => {
-      const minted = PluginContentIdentities.temporaryReference(
-        root,
-        new Map(),
-      );
-      assert.equal(
-        minted.references.has(fs.statSync(temporary, { bigint: true }).dev),
-        true,
-      );
-      return fs.lstatSync(directory, { bigint: true }).ino;
-    };
-    assert.equal(mint(), mint(), "the directory is not recreated");
-    const stats = fs.lstatSync(directory);
-    assert.equal(stats.isDirectory(), true);
-    if (uid !== undefined) assert.equal(stats.mode & 0o077, 0);
-    assert.deepEqual(
-      fs
-        .readdirSync(directory)
-        .filter((name) => name.startsWith(`clock-${process.pid}-`)),
-      [],
-      "a probe is removed at once",
-    );
   });
 
   if (failures.length !== 0)

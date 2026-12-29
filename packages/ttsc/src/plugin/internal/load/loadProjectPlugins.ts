@@ -1,4 +1,3 @@
-import type childProcess from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -13,8 +12,8 @@ import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRuntimeCapabilities";
+import { keepDrive } from "../../../internal/pathIdentity/keepDrive";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
-import { spawnSyncResilient } from "../../../internal/spawnSyncResilient";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { ITtscPlugin } from "../../../structures/ITtscPlugin";
 import type { ITtscPluginContributor } from "../../../structures/ITtscPluginContributor";
@@ -22,9 +21,13 @@ import type { ITtscPluginFactoryContext } from "../../../structures/ITtscPluginF
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
-import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
-import { pluginDescriptorFailureReason } from "../pluginDescriptorFailureReason";
+import type {
+  TtscDescriptorInputsHandler,
+  TtscPluginSourceInputsHandler,
+} from "../../../structures/internal/TtscSingleFileEmitOptions";
+import { runSynchronously } from "../../../system/process/runSynchronously";
 import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailure";
+import { readPluginDescriptorFailure } from "../readPluginDescriptorFailure";
 import { CompilerLine } from "../source/CompilerLine";
 import { CompilerTarget } from "../source/CompilerTarget";
 import { GoEnvironmentReading } from "../source/GoEnvironmentReading";
@@ -51,6 +54,7 @@ import { PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./PLUGIN_DESCRIPTOR_SHIM_SOURCE";
 import { PluginDescriptorAdmission } from "./PluginDescriptorAdmission";
 import { PluginDescriptorEvaluationCache } from "./PluginDescriptorEvaluationCache";
 import { PluginPackageResolution } from "./PluginPackageResolution";
+import { PluginWatchReports } from "./PluginWatchReports";
 import { ProjectPluginEntries } from "./ProjectPluginEntries";
 import { allocateEvaluationDirectory } from "./allocateEvaluationDirectory";
 import { composeNativeHosts } from "./composeNativeHosts";
@@ -121,7 +125,7 @@ import { validatePluginSource } from "./validatePluginSource";
  * @param options.tsconfig - Alias for `file`.
  * @param options.watchReplacementLinks - Keep the selecting links registered
  *   with the physical build roots across rebuilds.
- * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
+ * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. A watch gets the names that decided the descriptors, without a proof, before the load reads their sources or throws their failure. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
  * @evidence contracts/common.md#clear-and-simple-design The operation owns one ordered load generation; private helpers separate discovery, evaluation, validation, composition and proof merging, while package resolution and source building remain their own modules.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Descriptor module caches are isolated rather than deleting application singletons. ttsx retry occurs only for explicit supported TypeScript loader incompatibility, with plugins disabled to avoid recursive self-hosting; arbitrary descriptor failures are not retried into false success.
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains result provenance, environment and path options; helper comments explain input races, conservative proof omission, fallback authority and cleanup. Member/tag spacing and separated concepts follow the documentation skill.
@@ -167,6 +171,16 @@ export function loadProjectPlugins(options: {
    * report names the physical replacement roots that supplied the build.
    */
   onWatchInputs?: TtscPluginSourceInputsHandler;
+
+  /**
+   * Receive the files that decided the descriptors, before the load reads the
+   * plugins' sources (samchon/ttsc#3937): what their lookups and evaluations
+   * read, and what the descriptors list in `hostInputs`. A load whose
+   * descriptors failed reports what can repair it before it throws, with what
+   * the error of a factory lists in `hostInputs` (samchon/ttsc#3903). They are
+   * names to watch and prove nothing.
+   */
+  onDescriptorInputs?: TtscDescriptorInputsHandler;
 
   /** A continuing watch also needs the links that selected those roots. */
   watchReplacementLinks?: boolean;
@@ -318,6 +332,7 @@ export namespace loadProjectPlugins {
   export function* steps(
     options: Parameters<typeof loadProjectPlugins>[0],
   ): WatchInputPublication.Sequence<ReturnType<typeof loadProjectPlugins>> {
+    const since = Date.now();
     // Snapshot the caller environment before `withPluginLoaderEnv` injects
     // host-owned Node/ttsx locators into process.env. Under a Bun parent the
     // direct descriptor evaluator must remain Bun unless the caller explicitly
@@ -334,86 +349,35 @@ export namespace loadProjectPlugins {
     const additionalProjectRoots = projectConsumerRoots(
       projectSnapshot.project.identity,
     );
-    const publish = options.onWatchInputs;
-    const observations: PluginBuildEnvironmentWitness.Record = new Map();
-    const record =
-      publish === undefined
-        ? undefined
-        : (witness: PluginBuildEnvironmentWitness.Record): void =>
-            PluginBuildEnvironmentWitness.retainForRecovery(
-              observations,
-              witness,
-            );
-    let selected: Parameters<TtscPluginSourceInputsHandler> | undefined;
-    let handoffFailed = false;
+    const reports = new PluginWatchReports(
+      projectSnapshot.project.root,
+      options,
+      since,
+    );
+    const observe = reports.observe;
     const sequence = stepsForProject(
-      publish === undefined
-        ? options
-        : {
-            ...options,
-            onWatchInputs: (
-              ...args: Parameters<TtscPluginSourceInputsHandler>
-            ) => {
-              selected = args;
-              try {
-                return publish(args[0], args[1], args[2], args[3]);
-              } catch (error) {
-                handoffFailed = true;
-                throw error;
-              }
-            },
-          },
+      options,
       callerEnv,
       projectSnapshot,
       additionalProjectRoots,
-      record,
+      observe,
+      reports,
     );
     const scoped = <T>(step: () => T): T =>
       OwnedSynchronousProcess.withProjectRoots(additionalProjectRoots, () =>
-        GoEnvironmentReading.withRecoveryObservations(record, step),
+        GoEnvironmentReading.withRecoveryObservations(observe, step),
       );
     try {
       return yield* {
         [Symbol.iterator]: () => ({
           next: () => scoped(() => sequence.next()),
-          throw: (error: unknown) => {
-            handoffFailed = true;
-            return scoped(() => sequence.throw(error));
-          },
+          throw: (error: unknown) => scoped(() => sequence.throw(error)),
           return: (result: ReturnType<typeof loadProjectPlugins>) =>
             scoped(() => sequence.return(result)),
         }),
       };
     } catch (error) {
-      if (
-        !handoffFailed &&
-        publish !== undefined &&
-        selected !== undefined &&
-        observations.size !== 0
-      ) {
-        const moved = new Set<string>();
-        const retry = new Map(
-          PluginBuildEnvironmentWitness.retryBaseline(observations, (key) =>
-            moved.add(key),
-          ),
-        );
-        const workspace = PluginBuildEnvironmentWitness.watchInputs(
-          [retry],
-          projectSnapshot.project.root,
-        );
-        const repaired = Object.entries(workspace)
-          .filter(([, { entries }]) => entries.some(([key]) => moved.has(key)))
-          .map(([anchor]) => anchor);
-        try {
-          yield publish(selected[0], selected[1], workspace, repaired);
-        } catch (publicationError) {
-          throw new AggregateError(
-            [error, publicationError],
-            `${error instanceof Error ? error.message : String(error)}\nttsc: could not publish Go workspace recovery inputs: ${publicationError instanceof Error ? publicationError.message : String(publicationError)}`,
-          );
-        }
-      }
-      throw error;
+      return yield* reports.failed(error);
     }
   }
 
@@ -426,6 +390,7 @@ export namespace loadProjectPlugins {
     onWorkspaceFailure: Parameters<
       typeof buildSourcePlugin
     >[0]["onWorkspaceFailure"],
+    reports: PluginWatchReports,
   ): WatchInputPublication.Sequence<ReturnType<typeof loadProjectPlugins>> {
     const { project } = projectSnapshot;
     const projectHostInputs = projectSnapshot.hostInputs;
@@ -445,8 +410,26 @@ export namespace loadProjectPlugins {
         specifier,
         path.join(baseDir, "package.json"),
       );
-      const { conditions, request } =
-        PluginPackageResolution.selectPluginRequest(specifier, baseDir);
+      const taken = (): EntryLookup["inputs"] => {
+        const inputs = recorder.takeInputs();
+        reports.read(inputs.map((input) => input.resolved));
+        return inputs;
+      };
+      let selection: ReturnType<
+        typeof PluginPackageResolution.selectPluginRequest
+      >;
+      try {
+        selection = PluginPackageResolution.selectPluginRequest(
+          specifier,
+          baseDir,
+        );
+      } catch (error) {
+        // The places without the package are where an install puts it.
+        recorder.endResolution(resolution, undefined, error);
+        taken();
+        throw error;
+      }
+      const { conditions, request } = selection;
       recorder.endResolution(
         resolution,
         request,
@@ -454,7 +437,7 @@ export namespace loadProjectPlugins {
         conditions ?? requireConditions(),
       );
       recorder.verify();
-      const found = { inputs: recorder.takeInputs(), request };
+      const found = { inputs: taken(), request };
       lookups.set(key, found);
       return found;
     };
@@ -472,7 +455,8 @@ export namespace loadProjectPlugins {
             },
           ).filter((entry) => entry.config.enabled !== false);
     if (configured.length === 0) {
-      yield options.onWatchInputs?.([], undefined, {});
+      yield* reports.described(() => descriptorInputs([]));
+      yield* reports.sources([], undefined, {});
       const finalPhase = HostInputObservationPhase.create();
       return {
         ...collectHostInputSnapshot(
@@ -557,6 +541,7 @@ export namespace loadProjectPlugins {
       version: ttscBuildLabel(),
       print: options.print,
       additionalProjectRoots,
+      reports,
     };
     const evaluated = withPluginLoaderEnv(
       () =>
@@ -730,6 +715,7 @@ export namespace loadProjectPlugins {
         ...candidate,
         ...resolvePluginGoModule(candidate.source, candidate.label),
       }));
+    yield* reports.described(() => descriptorInputs(evaluated));
     // One reading of each source directory, shared by package selection and
     // every build below and reported as the state the binaries were keyed on.
     const sourceDigests = cache.sourceDigests;
@@ -799,7 +785,7 @@ export namespace loadProjectPlugins {
       );
     } catch (error) {
       if (compilerDeclaration !== undefined)
-        yield options.onWatchInputs?.(
+        yield* reports.sources(
           sourceWatchInputs(
             candidates.map((candidate) => candidate.moduleRoot),
           ),
@@ -873,7 +859,7 @@ export namespace loadProjectPlugins {
         .filter((row) => row.moduleRelative === undefined)
         .map((row) => row.directory);
     };
-    if (options.onWatchInputs !== undefined) {
+    if (reports.takesSources) {
       // The prospective context reads the admitted module layout and anchors its
       // tool there before kind exists. Keep both possible final-root baselines:
       // a linked package keeps packageDir, and an executable keeps moduleRoot.
@@ -894,10 +880,7 @@ export namespace loadProjectPlugins {
       // read every source the load proves from records a moment later.
       // A worker owns the watch baseline now. Complete this handoff before Go
       // metadata or source proof consumes the roots, preserving #1728 (#1758).
-      yield options.onWatchInputs(
-        sourceWatchInputs(interests),
-        sourceIdentities,
-      );
+      yield* reports.sources(sourceWatchInputs(interests), sourceIdentities);
       const initialSize = interests.size;
       for (const candidate of candidates) {
         // Nested source-only proposals replace the outer root manifests. Do not
@@ -914,10 +897,7 @@ export namespace loadProjectPlugins {
       // selects the module and the physical directory supplies its bytes.
       for (const link of replacementLinks) interests.add(link);
       if (interests.size !== initialSize)
-        yield options.onWatchInputs(
-          sourceWatchInputs(interests),
-          sourceIdentities,
-        );
+        yield* reports.sources(sourceWatchInputs(interests), sourceIdentities);
     }
     const proposals = NativeSourcePackages.propose(
       candidates.map((candidate) => ({
@@ -1059,19 +1039,15 @@ export namespace loadProjectPlugins {
       .sort();
     // Admission can now narrow the provisional interests without restamping the
     // retained package/module baselines. Final host errors still keep these roots.
-    const selectedWatchInputs =
-      options.onWatchInputs === undefined
-        ? undefined
-        : sourceWatchInputs(
-            replacementLinks.size === 0
-              ? buildDirectories
-              : new Set([...buildDirectories, ...replacementLinks]),
-          );
+    const selectedWatchInputs = !reports.takesSources
+      ? undefined
+      : sourceWatchInputs(
+          replacementLinks.size === 0
+            ? buildDirectories
+            : new Set([...buildDirectories, ...replacementLinks]),
+        );
     if (selectedWatchInputs !== undefined) {
-      yield options.onWatchInputs?.(
-        selectedWatchInputs,
-        effectiveSourceIdentities,
-      );
+      yield* reports.sources(selectedWatchInputs, effectiveSourceIdentities);
       readings.currentWitnessReadings.clear();
     }
     const keyedDirectories = new Set(buildDirectories);
@@ -1393,7 +1369,7 @@ export namespace loadProjectPlugins {
     const workspaceInputs = environment();
     if (selectedWatchInputs !== undefined) {
       reportReadings = undefined;
-      yield options.onWatchInputs?.(
+      yield* reports.sources(
         !sourcesQualified
           ? sourceWatchInputs(
               new Set([...keyedDirectories, ...replacementLinks]),
@@ -1526,6 +1502,44 @@ interface EntryLookup {
 }
 
 /**
+ * What decided the descriptors of a load: the entry of each with its manifest,
+ * what their lookups and evaluations read, and what they list in `hostInputs`.
+ * A `configFile` is none of it unless a descriptor names it, since only the
+ * native plugin reads it.
+ */
+function descriptorInputs(
+  evaluated: readonly {
+    hostInputRealpaths: Readonly<Record<string, string | null>>;
+    hostInputs: readonly string[];
+    plugin: ITtscPlugin;
+    request: string;
+  }[],
+): {
+  hostInputRealpaths: Record<string, string | null>;
+  hostInputs: string[];
+} {
+  const inputs = new Set<string>();
+  for (const { hostInputs, plugin, request } of evaluated) {
+    inputs.add(path.resolve(request));
+    const manifest = PluginPackageResolution.findNearestPackageJson(request);
+    if (manifest !== undefined) inputs.add(path.resolve(manifest));
+    for (const file of hostInputs) inputs.add(path.resolve(file));
+    // Not validated yet: a list that is refused fails the load further on.
+    const listed: unknown = plugin.hostInputs;
+    if (Array.isArray(listed))
+      for (const file of listed)
+        if (typeof file === "string" && path.isAbsolute(file))
+          inputs.add(path.resolve(file));
+  }
+  return {
+    hostInputRealpaths: mergeObservedHostInputRealpaths(
+      ...evaluated.map((entry) => entry.hostInputRealpaths),
+    ),
+    hostInputs: [...inputs],
+  };
+}
+
+/**
  * Collect exact JavaScript-host files that universally influence the loaded
  * transform. Program files belong to the native reference graph; this list is
  * deliberately limited to config ancestry, descriptor entries, the project
@@ -1654,7 +1668,9 @@ function collectHostInputSnapshot(
             const target = hostInputRealpaths[file];
             return (
               !named.has(file) &&
-              (target === undefined || target === null || !named.has(target)) &&
+              (target === undefined ||
+                target === null ||
+                !named.has(keepDrive(file, target))) &&
               typeof hostInputHashes[file] === "string" &&
               hostInputHashes[file] === baselineHashes[file]
             );
@@ -1773,6 +1789,7 @@ function loadPluginEntry(
     effectiveEnv,
     descriptorCache,
   );
+  descriptorCache.reports?.read(loaded.inputs);
   const plugin = PluginDescriptorAdmission.descriptor(
     loaded.descriptor,
     specifier,
@@ -1861,6 +1878,9 @@ interface DescriptorCacheOptions {
 
   /** Receives what an evaluation printed; standard error by default. */
   print?: (output: Buffer) => void;
+
+  /** Takes what the evaluations read, for a watch if one of them fails. */
+  reports?: PluginWatchReports;
 
   /** This ttsc build's version. */
   version: string;
@@ -2113,9 +2133,9 @@ function loadCommonJsDescriptor(
       fs.writeFileSync(bunConfig, "", "utf8");
     }
     const diagnosticsFd = fs.openSync(diagnostics, "w");
-    let result: ReturnType<typeof childProcess.spawnSync>;
+    let result: runSynchronously.Result;
     try {
-      result = spawnSyncResilient(
+      result = runSynchronously(
         runtime,
         [
           ...(runtimeCapabilities.bun
@@ -2159,17 +2179,20 @@ function loadCommonJsDescriptor(
           // Hold direct-evaluator diagnostics until its retry decision is
           // known. A successful ttsx fallback must not inherit the expected
           // loader stack from the discarded first attempt.
-          stdio: ["ignore", diagnosticsFd, diagnosticsFd],
+          output: bothInto(diagnosticsFd, diagnostics),
+          // A descriptor is the project's own program and may take any time.
+          deadlineMs: "none",
+          origin: "plugin-descriptor",
           windowsHide: true,
         },
-        { stderr: diagnostics, stdout: diagnostics },
       );
     } finally {
       fs.closeSync(diagnosticsFd);
     }
     const failure = commonJsDescriptorProcessFailure(result, request);
     if (failure !== undefined) {
-      const reason = pluginDescriptorFailureReason(out);
+      const { reason, retryWithTtsx: loadable } =
+        readPluginDescriptorFailure(out);
       // Output is held back only for a retry that will run: a script descriptor,
       // or an installation without ttsx, ends with this attempt.
       const retryWithTtsx =
@@ -2177,7 +2200,7 @@ function loadCommonJsDescriptor(
         node !== undefined &&
         ttsx !== undefined &&
         ttsx.length !== 0 &&
-        commonJsDescriptorRetryWithTtsx(out);
+        loadable;
       if (!retryWithTtsx)
         replayEvaluationDiagnostics(diagnostics, descriptorCache.print);
       throw new CommonJsDescriptorLoadError(
@@ -2282,6 +2305,9 @@ function loadCommonJsDescriptor(
       parsed.startupPreloadFiles,
     );
     return evaluation;
+  } catch (error) {
+    rememberFailedReads(descriptorCache, request, out, inputsOut);
+    throw error;
   } finally {
     removeEvaluationTempDir(dir);
   }
@@ -2418,17 +2444,20 @@ function omitUnstableHostInputHashes(
   return hashes;
 }
 
-/** Read the isolated loader's explicit retry classification. */
-function commonJsDescriptorRetryWithTtsx(file: string): boolean {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    return (
-      PluginPackageResolution.isRecord(parsed) &&
-      parsed.__ttscRetryWithTtsx === true
-    );
-  } catch {
-    return false;
-  }
+/**
+ * Tell a watch what an evaluation read that gave no descriptor
+ * (samchon/ttsc#3903). The evaluator reports each input as soon as a resolution
+ * settles, so the records stand however it ended.
+ */
+function rememberFailedReads(
+  { reports }: DescriptorCacheOptions,
+  request: string,
+  out: string,
+  inputsOut: string,
+): void {
+  if (reports?.takesReads !== true) return;
+  reports.read(readTtsxDescriptorInputs(inputsOut, request, undefined).inputs);
+  reports.read(readPluginDescriptorFailure(out).inputs);
 }
 
 function commonJsDescriptorProcessFailure(
@@ -2522,51 +2551,49 @@ function loadDescriptorViaTtsx(
     );
     fs.writeFileSync(shim, PLUGIN_DESCRIPTOR_SHIM_SOURCE);
     const diagnosticsFd = fs.openSync(diagnostics, "w");
-    let result: ReturnType<typeof childProcess.spawnSync>;
+    let result: runSynchronously.Result;
     try {
-      result = spawnSyncResilient(
-        node,
-        [ttsx, "--no-plugins", shim],
-        {
-          additionalProjectRoots,
-          cwd: descriptorCache.projectRoot,
-          env: {
-            ...descriptorRecordEnvironment(
-              effectiveEnv,
-              descriptorCache.identities?.root,
-            ),
-            // Carry ttsc's own node/ttsx locators explicitly so the child
-            // (which may recurse into further descriptor loads) finds them
-            // even when the instance-env snapshot predates
-            // `withPluginLoaderEnv`.
-            TTSC_NODE_BINARY: node,
-            TTSC_TTSX_BINARY: ttsx,
-            TTSC_PLUGIN_CONTEXT: JSON.stringify({
-              binary: context.binary,
-              cwd: context.cwd,
-              dirname: context.dirname,
-              filename: context.filename,
-              plugin: context.plugin,
-              pluginConfigDir: context.pluginConfigDir,
-              projectRoot: context.projectRoot,
-              tsconfig: context.tsconfig,
-            }),
-            TTSC_PLUGIN_DESCRIPTOR_LOAD: "1",
-            TTSC_PLUGIN_DESCRIPTOR_OUT: out,
-            // The generated shim arms its own descriptor observation only
-            // after its bootstrap imports have completed, even under an armed
-            // caller.
-            TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
-            TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT: inputsOut,
-            TTSC_PLUGIN_ENTRY: request,
-          },
-          // Both child streams are human output. They pass through a file, which
-          // has no output ceiling and shows whether the answer may be kept.
-          stdio: ["ignore", diagnosticsFd, diagnosticsFd],
-          windowsHide: true,
+      result = runSynchronously(node, [ttsx, "--no-plugins", shim], {
+        additionalProjectRoots,
+        cwd: descriptorCache.projectRoot,
+        env: {
+          ...descriptorRecordEnvironment(
+            effectiveEnv,
+            descriptorCache.identities?.root,
+          ),
+          // Carry ttsc's own node/ttsx locators explicitly so the child
+          // (which may recurse into further descriptor loads) finds them
+          // even when the instance-env snapshot predates
+          // `withPluginLoaderEnv`.
+          TTSC_NODE_BINARY: node,
+          TTSC_TTSX_BINARY: ttsx,
+          TTSC_PLUGIN_CONTEXT: JSON.stringify({
+            binary: context.binary,
+            cwd: context.cwd,
+            dirname: context.dirname,
+            filename: context.filename,
+            plugin: context.plugin,
+            pluginConfigDir: context.pluginConfigDir,
+            projectRoot: context.projectRoot,
+            tsconfig: context.tsconfig,
+          }),
+          TTSC_PLUGIN_DESCRIPTOR_LOAD: "1",
+          TTSC_PLUGIN_DESCRIPTOR_OUT: out,
+          // The generated shim arms its own descriptor observation only
+          // after its bootstrap imports have completed, even under an armed
+          // caller.
+          TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
+          TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT: inputsOut,
+          TTSC_PLUGIN_ENTRY: request,
         },
-        { stderr: diagnostics, stdout: diagnostics },
-      );
+        // Both child streams are human output. They pass through a file, which
+        // has no output ceiling and shows whether the answer may be kept.
+        output: bothInto(diagnosticsFd, diagnostics),
+        // A descriptor is the project's own program and may take any time.
+        deadlineMs: "none",
+        origin: "plugin-descriptor",
+        windowsHide: true,
+      });
     } finally {
       fs.closeSync(diagnosticsFd);
       replayEvaluationDiagnostics(diagnostics, descriptorCache.print);
@@ -2575,7 +2602,7 @@ function loadDescriptorViaTtsx(
     if (processFailure) {
       // The descriptor's stack is on the user's stderr by now. A reason a
       // caller can act on arrives through the result file instead.
-      const reason = pluginDescriptorFailureReason(out);
+      const { reason } = readPluginDescriptorFailure(out);
       throw reason === ""
         ? processFailure
         : new Error(`${processFailure.message}
@@ -2624,6 +2651,9 @@ ${reason}`);
     )
       keepDescriptorEvaluation(entry, evaluation, diagnostics, []);
     return evaluation;
+  } catch (error) {
+    rememberFailedReads(descriptorCache, request, out, inputsOut);
+    throw error;
   } finally {
     removeEvaluationTempDir(dir);
   }
@@ -2856,6 +2886,11 @@ function pluginDescriptorRuntimeBinary(env: NodeJS.ProcessEnv): string {
   return (
     env.TTSC_NODE_BINARY ?? process.env.TTSC_NODE_BINARY ?? process.execPath
   );
+}
+
+/** One open file for both streams of an evaluation, in the order written. */
+function bothInto(fd: number, file: string): runSynchronously.Files {
+  return { stderrFd: fd, stderrPath: file, stdoutFd: fd, stdoutPath: file };
 }
 
 /** Replay a child's human output without imposing a fixed output ceiling. */

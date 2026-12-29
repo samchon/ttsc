@@ -93,6 +93,7 @@ export async function test_watch_loop_rechecks_single_file_membership(): Promise
               binary,
               file: a,
               plugins: false,
+              onDescriptorInputs: undefined,
               onProjectInputs: undefined,
               onWatchInputs: undefined,
             },

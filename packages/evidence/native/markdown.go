@@ -192,11 +192,7 @@ func (inline *markdownHybridInline) Parse(parent ast.Node, reader text.Reader, _
   source := parent.(ast.BlockNode).Source()
   end := min(owner.End, source[len(source)-1].Stop)
   start := segment.Start
-  for {
-    line, segment := reader.PeekLine()
-    if line == nil {
-      break
-    }
+  for line, segment := reader.PeekLine(); line != nil; line, segment = reader.PeekLine() {
     if end <= segment.Stop {
       reader.Advance(end - segment.Start)
       break
@@ -233,7 +229,7 @@ func markdownParserRegions(source string, document ast.Node, comments bool) []ma
       }
     case *ast.HTMLBlock:
       if comments && value.HTMLBlockKind == ast.HTMLBlockKind2 {
-        end := markdownCommentEnd(source, value.Pos())
+        end, _ := markdownCommentEnd(source, value.Pos())
         regions = append(regions, markdownRegion{Start: value.Pos(), End: end})
       }
     case *ast.RawHTML:
@@ -290,7 +286,7 @@ func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine,
   }
   lexical := make([]markdownLexicalLine, len(lines))
   spans := [][2]int{}
-  commentStart := -1
+  commentStart, commentEnd, commentClosed := -1, 0, false
   opaqueStart, opaqueEnd := 0, 0
   offset := 0
   for index, rawLine := range lines {
@@ -306,21 +302,14 @@ func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine,
     }
     for cursor := 0; cursor < len(line); {
       if commentStart >= 0 {
-        end, closed := len(line), false
-        if offset+cursor == commentStart+4 && strings.HasPrefix(line[cursor:], ">") {
-          end, closed = cursor+1, true
-        } else if offset+cursor == commentStart+4 && strings.HasPrefix(line[cursor:], "->") {
-          end, closed = cursor+2, true
-        } else if closing := strings.Index(line[cursor:], "-->"); closing >= 0 {
-          end, closed = cursor+closing+3, true
-        }
+        end := min(len(line), commentEnd-offset)
         mask(cursor, end, true)
         if commentStart < offset {
           heading[cursor] = 'x'
         }
         cursor = end
-        if closed {
-          spans = append(spans, [2]int{commentStart, offset + end})
+        if commentClosed && offset+end == commentEnd {
+          spans = append(spans, [2]int{commentStart, commentEnd})
           commentStart = -1
         }
         continue
@@ -354,6 +343,7 @@ func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine,
       }
       if strings.HasPrefix(line[cursor:], "<!--") {
         commentStart = offset + cursor
+        commentEnd, commentClosed = markdownCommentEnd(content, commentStart)
         mask(cursor, cursor+4, true)
         cursor += 4
         continue
@@ -423,56 +413,69 @@ func markdownOpaqueEnd(content string, start int) int {
     return start
   }
   pre := !closing && strings.EqualFold(content[name:cursor], "pre")
+  end, closed := markdownTagEnd(content, cursor)
+  if !closed && (!pre || end < len(content)) {
+    return start
+  }
+  if pre {
+    for probe := end; probe+6 <= len(content); probe++ {
+      if strings.EqualFold(content[probe:probe+6], "</pre>") {
+        return probe + 6
+      }
+    }
+    return len(content)
+  }
+  return end
+}
+
+// markdownCommentEnd returns the byte after the HTML comment that opens at
+// start, and whether the comment closes at all. One that does not runs to the end
+// of the content.
+//
+// The closing marker of an empty comment may overlap its opening one. A CommonMark
+// HTML block may retain unrelated text from the closing line, so its own end does
+// not answer this.
+func markdownCommentEnd(content string, start int) (int, bool) {
+  body := start + len("<!--")
+  for _, overlapping := range []string{">", "->"} {
+    if strings.HasPrefix(content[body:], overlapping) {
+      return body + len(overlapping), true
+    }
+  }
+  if closing := strings.Index(content[body:], "-->"); closing >= 0 {
+    return body + closing + 3, true
+  }
+  return len(content), false
+}
+
+// markdownTagEnd returns the byte after the HTML tag whose attributes begin at
+// cursor, and whether the tag closes at all. A `>` inside a quoted attribute or a
+// template attribute does not close it. A tag that does not close ends at the `<`
+// that opens another one, or at the end of the content.
+func markdownTagEnd(content string, cursor int) (int, bool) {
   quote := byte(0)
   for cursor < len(content) {
     char := content[cursor]
-    if quote != 0 {
+    switch {
+    case quote != 0:
       if char == quote {
         quote = 0
       }
       cursor++
-    } else if char == '\'' || char == '"' {
+    case char == '\'' || char == '"':
       quote = char
       cursor++
-    } else if strings.HasPrefix(content[cursor:], "={`") {
+    case strings.HasPrefix(content[cursor:], "={`"):
       cursor = markdownTemplateEnd(content, cursor+3)
-    } else if char == '>' {
-      cursor++
-      if pre {
-        for probe := cursor; probe+6 <= len(content); probe++ {
-          if strings.EqualFold(content[probe:probe+6], "</pre>") {
-            return probe + 6
-          }
-        }
-        return len(content)
-      }
-      return cursor
-    } else if char == '<' {
-      return start
-    } else {
+    case char == '>':
+      return cursor + 1, true
+    case char == '<':
+      return cursor, false
+    default:
       cursor++
     }
   }
-  if pre {
-    return len(content)
-  }
-  return start
-}
-
-// markdownCommentEnd clips a protected comment to its actual closing byte;
-// CommonMark HTML blocks may retain unrelated text from the closing line.
-func markdownCommentEnd(content string, start int) int {
-  body := start + 4
-  if strings.HasPrefix(content[body:], ">") {
-    return body + 1
-  }
-  if strings.HasPrefix(content[body:], "->") {
-    return body + 2
-  }
-  if close := strings.Index(content[body:], "-->"); close >= 0 {
-    return body + close + 3
-  }
-  return len(content)
+  return len(content), false
 }
 
 func markdownTemplateEnd(content string, from int) int {
@@ -495,14 +498,9 @@ func markdownTemplateEnd(content string, from int) int {
 // between them. Two populations sharing a base share one walk, so the cost
 // tracks the roots an author declared rather than the populations they wrote.
 func loadMarkdownInventories(
-  root string,
   config graphConfig,
-  captures ...*markdownCapture,
+  capture *markdownCapture,
 ) (map[string]*artifactInventory, graphDiagnostics) {
-  capture := &markdownCapture{}
-  if len(captures) != 0 && captures[0] != nil {
-    capture = captures[0]
-  }
   inventories := map[string]*artifactInventory{}
   problems := graphDiagnostics{}
   for _, base := range configuredBases(config, artifactMarkdown) {
@@ -597,10 +595,7 @@ func loadMarkdownBase(
       return nil
     }
     relative, ok := relativeProjectPath(from, current)
-    if !ok {
-      return nil
-    }
-    if !globs.matches(relative) {
+    if !ok || !globs.matches(relative) {
       return nil
     }
     address := base.addressOf(relative)
@@ -612,7 +607,13 @@ func loadMarkdownBase(
   // consumed remain part of this Check's snapshot even if that later walk no
   // longer sees them. Reproject their original inventory and failures only
   // where this phase selects the same address.
-  for relative, captured := range capture.inventories[base.Absolute] {
+  capturedRelatives := make([]string, 0, len(capture.inventories[base.Absolute]))
+  for relative := range capture.inventories[base.Absolute] {
+    capturedRelatives = append(capturedRelatives, relative)
+  }
+  sort.Strings(capturedRelatives)
+  for _, relative := range capturedRelatives {
+    captured := capture.inventories[base.Absolute][relative]
     if _, seen := inventories[base.address(relative)]; !seen && globs.matches(relative) {
       project(relative, captured.inventory, captured.err)
     }
@@ -815,9 +816,6 @@ func scanMarkdownInventory(
   for _, match := range commentSpans {
     commentStart := match[0]
     line := commentLines.lineAt(commentStart)
-    if line <= 0 || line > len(lines) {
-      continue
-    }
     // `<!-->` and `<!--->` are complete comments with no body, so their closing
     // marker overlaps their opening one and there is nothing to parse.
     bodyStart, bodyEnd := match[0]+4, match[1]-3
@@ -828,66 +826,24 @@ func scanMarkdownInventory(
     if !mayContainEvidenceTag(comment) {
       continue
     }
+    carrier := address.tagCarrier(line, markdownHost{symbol: hostAtLine[line-1], id: hostIDAtLine[line-1]})
     for _, parsed := range parseDeclarations(comment) {
       sequence++
-      inventory.Declarations = append(inventory.Declarations, &evidenceDeclaration{
-        ID:              "markdown:" + address.Key + ":" + decimal(line+parsed.LineOffset) + ":" + decimal(sequence),
-        HostID:          hostIDAtLine[line-1],
-        SemanticHostIDs: []string{hostIDAtLine[line-1]},
-        Type:            artifactMarkdown,
-        Tag:             parsed.Tag,
-        Target:          parsed.Target,
-        Reason:          parsed.Reason,
-        Hosts:           symbolSet{hostAtLine[line-1]: true},
-        Path:            address.Display,
-        Line:            line + parsed.LineOffset,
-        Sequence:        sequence,
-      })
+      inventory.Declarations = append(inventory.Declarations, carrier.declaration(parsed, sequence))
     }
-    for _, review := range parseReviews(comment) {
-      inventory.Reviews = append(inventory.Reviews, &evidenceReview{
-        SemanticHostIDs: []string{hostIDAtLine[line-1]},
-        Reviews:         review.Reviews,
-        Type:            artifactMarkdown,
-        Target:          review.Target,
-        Fingerprint:     review.Fingerprint,
-        Description:     review.Description,
-        Path:            address.Display,
-        Line:            line + review.LineOffset,
-      })
+    for _, parsed := range parseReviews(comment) {
+      inventory.Reviews = append(inventory.Reviews, carrier.review(parsed))
     }
   }
   for position, section := range sections {
-    owner := sectionOwners[position]
+    carrier := address.tagCarrier(section.start+1, sectionOwners[position])
     regions := markdownSectionRegions(lines, lexical, section)
     for _, parsed := range parseRegionDeclarations(regions, false, 0) {
       sequence++
-      line := section.start + 1 + parsed.LineOffset
-      inventory.Declarations = append(inventory.Declarations, &evidenceDeclaration{
-        ID:              "markdown:" + address.Key + ":" + decimal(line) + ":" + decimal(sequence),
-        HostID:          owner.id,
-        SemanticHostIDs: []string{owner.id},
-        Type:            artifactMarkdown,
-        Tag:             parsed.Tag,
-        Target:          parsed.Target,
-        Reason:          parsed.Reason,
-        Hosts:           symbolSet{owner.symbol: true},
-        Path:            address.Display,
-        Line:            line,
-        Sequence:        sequence,
-      })
+      inventory.Declarations = append(inventory.Declarations, carrier.declaration(parsed, sequence))
     }
-    for _, review := range parseRegionReviews(regions, 0) {
-      inventory.Reviews = append(inventory.Reviews, &evidenceReview{
-        SemanticHostIDs: []string{owner.id},
-        Reviews:         review.Reviews,
-        Type:            artifactMarkdown,
-        Target:          review.Target,
-        Fingerprint:     review.Fingerprint,
-        Description:     review.Description,
-        Path:            address.Display,
-        Line:            section.start + 1 + review.LineOffset,
-      })
+    for _, parsed := range parseRegionReviews(regions, 0) {
+      inventory.Reviews = append(inventory.Reviews, carrier.review(parsed))
     }
   }
   assignMarkdownDigests(inventory, content, lines, digestHostIDAtLine, commentSpans)
@@ -901,6 +857,20 @@ func scanMarkdownInventory(
 type markdownHost struct {
   symbol string
   id     string
+}
+
+// tagCarrier describes the documentation that opens at a line of a document and
+// belongs to a host.
+func (address artifactAddress) tagCarrier(line int, host markdownHost) tagCarrier {
+  return tagCarrier{
+    Type:            artifactMarkdown,
+    Address:         address.Key,
+    Path:            address.Display,
+    Line:            line,
+    HostID:          host.id,
+    SemanticHostIDs: []string{host.id},
+    Hosts:           symbolSet{host.symbol: true},
+  }
 }
 
 // assignMarkdownDigests gives every unit the text it alone owns.
@@ -1218,12 +1188,14 @@ func markdownHeadingIdentity(title string) (string, string) {
   return title, markdownSlug(title)
 }
 
+// markdownSlug derives the anchor of a heading that declares none. A mark
+// belongs to the letter before it: a vowel sign, or a decomposed accent.
 func markdownSlug(title string) string {
   var builder strings.Builder
   lastHyphen := false
   for _, char := range strings.ToLower(title) {
     switch {
-    case unicode.IsLetter(char), unicode.IsNumber(char), char == '_':
+    case unicode.IsLetter(char), unicode.IsMark(char), unicode.IsNumber(char), char == '_':
       builder.WriteRune(char)
       lastHyphen = false
     case char == '-' || unicode.IsSpace(char):
@@ -1268,9 +1240,6 @@ func reportUnreadableMarkdownTags(
   lexical []markdownLexicalLine,
   sections []markdownAnnotationSection,
 ) {
-  if inventory == nil {
-    return
-  }
   openers := make(map[int]bool, len(sections))
   for _, section := range sections {
     openers[section.start] = true

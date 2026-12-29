@@ -48,12 +48,12 @@ func TestNewProjectInputContextPreservesOwnedOptions(t *testing.T) {
   first.Identity.PhysicalProjectRoot = "/mutated/first"
   first.Options[0] = 'Y'
   if second.Identity != expectedIdentity || string(second.Options) != `{"file":"docs/first.md"}` || options[0] != 'X' {
-    t.Fatalf("context storage aliases sibling or input: second=%#v input=%q", second, options)
+    t.Errorf("context storage aliases sibling or input: second=%#v input=%q", second, options)
   }
   for _, absent := range []json.RawMessage{nil, {}} {
     context := rule.NewProjectInputContext(rule.ProjectIdentity{}, rule.SeverityOff, absent)
     if context == nil || context.Identity != (rule.ProjectIdentity{}) || context.Severity != rule.SeverityOff || len(context.Options) != 0 {
-      t.Fatalf("empty context fabricated identity or options: %#v", context)
+      t.Errorf("empty context fabricated identity or options: %#v", context)
     }
   }
 }

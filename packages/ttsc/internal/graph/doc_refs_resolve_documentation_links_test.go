@@ -197,8 +197,8 @@ export namespace Documented2 {
   assertDocRef(t, g, "#hostsClosure.inner:function", "sale.ts#ISale:interface")
 
   // A class, an interface, and a namespace carry documentation of their own,
-  // and the container walk the edge pass would naturally reuse never visits any
-  // of them as a node: it descends straight into their members. Each of these
+  // and the uses of the source walk, which the edge pass would naturally reuse,
+  // never hold any of them as a whole, only their members. Each of these
   // resolved to nothing while the tag beside it was indexed, so the two halves
   // a reader composes disagreed exactly where a type is documented.
   assertDocRef(t, g, "#Documented:class", "sale.ts#ISale:interface")

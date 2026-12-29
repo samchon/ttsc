@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { createBunFilter } from "../../../../../packages/unplugin/src/core/bun/createBunFilter";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies the Bun `filter` option selects by path alone and spells paths one
@@ -40,44 +41,73 @@ import { createBunFilter } from "../../../../../packages/unplugin/src/core/bun/c
  *   Bun host runs; reads and the loader's skip response belong to test_bun_filter_leaves_unselected_modules_to_bun.
  */
 export function test_bun_filter_matches_one_spelling_on_every_host(): void {
-  assert.equal(createBunFilter(undefined), undefined);
-  assert.equal(createBunFilter([]), undefined);
+  const ledger = new TestFailureLedger();
+  ledger.row("undefined skips nothing", () =>
+    assert.equal(createBunFilter(undefined), undefined),
+  );
+  ledger.row("empty list skips nothing", () =>
+    assert.equal(createBunFilter([]), undefined),
+  );
 
   const posix = "/project/src/a.ts";
   const windows = "C:\\project\\src\\a.ts";
-  const source = createBunFilter(/\/src\/a\.ts$/);
-  assert.ok(source);
-  assert.equal(source(posix), true);
-  assert.equal(source(windows), true);
-  assert.equal(source("/project/src/b.ts"), false);
+  ledger.row("POSIX and Windows spellings", () => {
+    const source = createBunFilter(/\/src\/a\.ts$/);
+    assert.ok(source);
+    assert.equal(source(posix), true);
+    assert.equal(source(windows), true);
+    assert.equal(source("/project/src/b.ts"), false);
+  });
 
   const global = /a\.ts$/g;
   global.lastIndex = 5;
   const sticky = /\/project\//y;
-  for (const pattern of [global, sticky]) {
-    const filter = createBunFilter(pattern);
-    assert.ok(filter);
-    for (let attempt = 0; attempt < 4; ++attempt) {
-      assert.equal(filter(posix), true, `repeat ${attempt} must still select`);
-      assert.equal(filter("/other/b.ts"), false);
-    }
+  for (const [label, pattern] of [
+    ["global", global],
+    ["sticky", sticky],
+  ] as const) {
+    ledger.row(`${label} repeat stability`, () => {
+      const filter = createBunFilter(pattern);
+      assert.ok(filter);
+      for (let attempt = 0; attempt < 4; ++attempt) {
+        assert.equal(
+          filter(posix),
+          true,
+          `repeat ${attempt} must still select`,
+        );
+        assert.equal(filter("/other/b.ts"), false);
+      }
+    });
   }
-  assert.equal(global.lastIndex, 5, "the caller's pattern must stay untouched");
-
-  const alternatives = createBunFilter([/\/a\.ts$/, /\/b\.ts$/]);
-  assert.ok(alternatives);
-  assert.equal(alternatives("/project/src/a.ts"), true);
-  assert.equal(alternatives("/project/src/b.ts"), true);
-  assert.equal(alternatives("/project/src/c.ts"), false);
-
-  assert.equal(createBunFilter(/\/SRC\//)!(posix), false);
-  assert.equal(createBunFilter(/\/SRC\//i)!(posix), true);
-
-  assert.throws(
-    () => createBunFilter("a.ts" as never),
-    new TypeError(
-      "@ttsc/unplugin filter must be a RegExp or an array of RegExp.",
+  ledger.row("caller lastIndex preserved", () =>
+    assert.equal(
+      global.lastIndex,
+      5,
+      "the caller's pattern must stay untouched",
     ),
   );
-  assert.throws(() => createBunFilter([/a/, "b"] as never), TypeError);
+
+  ledger.row("alternatives", () => {
+    const alternatives = createBunFilter([/\/a\.ts$/, /\/b\.ts$/]);
+    assert.ok(alternatives);
+    assert.equal(alternatives("/project/src/a.ts"), true);
+    assert.equal(alternatives("/project/src/b.ts"), true);
+    assert.equal(alternatives("/project/src/c.ts"), false);
+  });
+
+  ledger.row("case sensitivity", () => {
+    assert.equal(createBunFilter(/\/SRC\//)!(posix), false);
+    assert.equal(createBunFilter(/\/SRC\//i)!(posix), true);
+  });
+
+  ledger.row("rejects non-RegExp", () => {
+    assert.throws(
+      () => createBunFilter("a.ts" as never),
+      new TypeError(
+        "@ttsc/unplugin filter must be a RegExp or an array of RegExp.",
+      ),
+    );
+    assert.throws(() => createBunFilter([/a/, "b"] as never), TypeError);
+  });
+  ledger.throwIfFailed("Bun filter option checks failed");
 }

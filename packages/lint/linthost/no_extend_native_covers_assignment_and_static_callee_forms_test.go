@@ -40,6 +40,8 @@ func TestNoExtendNativeCoversAssignmentAndStaticCalleeForms(t *testing.T) {
     {"dynamic method", "Object[method](Array.prototype, 'extra', {value: 1});\n", 0},
     {"prototype read", "const value = Array.prototype.extra;\n", 0},
     {"constructor property", "Array.extra += 1;\n", 0},
+    {"target in a pattern", "[Array.prototype.extra] = [1];\n", 0},
+    {"default in a pattern", "[Array.prototype.extra = 1] = [];\n", 0},
   }
   for _, row := range cases {
     t.Run(row.name, func(t *testing.T) {

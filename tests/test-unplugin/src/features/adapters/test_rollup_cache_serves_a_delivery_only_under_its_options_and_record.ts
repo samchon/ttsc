@@ -166,30 +166,43 @@ function assertRefusedInvalidation(root: string, write: Write): void {
   if (process.platform !== "win32" && process.getuid?.() === 0) return;
   const toolDirectory = fallbackToolDirectoryLocation(root);
   assert.ok(toolDirectory);
-  const file = path.join(toolDirectory, "records", "restored.json");
-  const compiler = path.join(root, "repaired-compiler");
+  const mark = { privateStorage: true as const };
   try {
-    const digest = write(file, 0, {
-      privateStorage: true,
-      recoveryTree: { file: compiler, digest: null },
-    });
-    const previous = fs.readFileSync(file);
-    const { ask, proof } = createProof();
-    const meta = proof.deliver({
-      options: "A",
-      record: { digest, file, privateStorage: true },
-    });
-    assert.equal(ask(meta), false);
-    fs.mkdirSync(compiler);
-    fs.chmodSync(file, 0o444);
-    try {
-      proof.begin();
-      assert.equal(ask(meta), true);
-      ask({ [NAME]: { options: "A", record: { digest, file } } }, "other.ts");
-      assert.equal(ask(meta, "sibling.ts"), true);
-      assert.deepEqual(fs.readFileSync(file), previous);
-    } finally {
-      fs.chmodSync(file, 0o600);
+    for (const [name, directory, storage, other] of [
+      ["managed", toolDirectory, mark, {}],
+      ["ordinary", path.join(root, "ordinary"), {}, mark],
+    ] as const) {
+      const file = path.join(directory, "records", "restored.json");
+      const compiler = path.join(root, `repaired-${name}-compiler`);
+      const digest = write(file, 0, {
+        ...storage,
+        recoveryTree: { file: compiler, digest: null },
+      });
+      const previous = fs.readFileSync(file);
+      const { ask, proof } = createProof();
+      const meta = proof.deliver({
+        options: "A",
+        record: { digest, file, ...storage },
+      });
+      assert.equal(ask(meta), false);
+      fs.mkdirSync(compiler);
+      fs.chmodSync(file, 0o444);
+      try {
+        proof.begin();
+        assert.equal(
+          ask(meta),
+          true,
+          `a stale ${name} record that refuses to move restores nothing`,
+        );
+        ask(
+          { [NAME]: { options: "A", record: { digest, file, ...other } } },
+          "other.ts",
+        );
+        assert.equal(ask(meta, "sibling.ts"), true);
+        assert.deepEqual(fs.readFileSync(file), previous);
+      } finally {
+        fs.chmodSync(file, 0o600);
+      }
     }
   } finally {
     fs.rmSync(toolDirectory, { force: true, recursive: true });

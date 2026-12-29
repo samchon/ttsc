@@ -1,15 +1,17 @@
-// unicorn/prefer-array-index-of: `arr.findIndex(x => x === literal)` is
-// the long-hand spelling of `arr.indexOf(literal)`. Both return the
-// index of the first matching element; `indexOf` is a direct comparison
-// against a value and is faster, shorter, and clearer about intent.
+// unicorn/prefer-array-index-of: `arr.findIndex(x => x === value)` is
+// the long-hand spelling of `arr.indexOf(value)`, and `findLastIndex` that of
+// `lastIndexOf`. Both return the index of the matching element; `indexOf` is a
+// direct comparison against a value and is faster, shorter, and clearer about
+// intent.
 //
-// AST-only: visit each `CallExpression` whose callee is
-// `PropertyAccess(_, findIndex)`. The single argument must be a
-// function (`ArrowFunction` or `FunctionExpression`) with exactly one
-// parameter. The function body — concise body, or a block body whose
+// AST-only: visit each `CallExpression` whose callee is a property access of
+// `findIndex` or `findLastIndex`. The single argument must be an arrow function
+// or a function expression, neither async nor a generator, with exactly one
+// plain parameter. The function body — concise body, or a block body whose
 // single statement is a `return` — must be a strict-equality comparison
-// between the parameter identifier and a literal (string, number,
-// boolean, null, bigint). Reports on the call.
+// between the parameter and a value. A value that reads the parameter, the
+// function's own name, or its own `this` or `arguments` exists only inside the
+// callback and keeps the call silent. Reports on the call.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-array-index-of.md
 package linthost
 
@@ -22,124 +24,109 @@ func (unicornPreferArrayIndexOf) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornPreferArrayIndexOf) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil ||
-    call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  callee := node.Expression()
+  if callee.Kind != shimast.KindPropertyAccessExpression {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "findIndex" {
-    return
-  }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
-    return
-  }
-  fn := stripParens(call.Arguments.Nodes[0])
-  if fn == nil {
-    return
-  }
-  var body *shimast.Node
-  switch fn.Kind {
-  case shimast.KindArrowFunction:
-    arrow := fn.AsArrowFunction()
-    if arrow == nil {
-      return
-    }
-    body = arrow.Body
-  case shimast.KindFunctionExpression:
-    expr := fn.AsFunctionExpression()
-    if expr == nil {
-      return
-    }
-    body = expr.Body
+  method := identifierText(callee.Name())
+  replacement := ""
+  switch method {
+  case "findIndex":
+    replacement = "indexOf"
+  case "findLastIndex":
+    replacement = "lastIndexOf"
   default:
     return
   }
-  params := fn.Parameters()
-  if len(params) != 1 {
-    return
-  }
-  paramName := parameterIdentifierName(params[0])
-  if paramName == "" {
-    return
-  }
-  expr := unicornPreferArrayIndexOfBodyExpression(body)
-  if expr == nil {
-    return
-  }
-  bin := expr.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil ||
-    bin.OperatorToken.Kind != shimast.KindEqualsEqualsEqualsToken {
-    return
-  }
-  left := stripParens(bin.Left)
-  right := stripParens(bin.Right)
-  if left == nil || right == nil {
-    return
-  }
-  if unicornPreferArrayIndexOfMatchesParam(left, paramName) &&
-    unicornPreferArrayIndexOfIsLiteral(right) {
-    ctx.Report(node, "Prefer `Array#indexOf()` over `Array#findIndex(x => x === literal)`.")
-    return
-  }
-  if unicornPreferArrayIndexOfMatchesParam(right, paramName) &&
-    unicornPreferArrayIndexOfIsLiteral(left) {
-    ctx.Report(node, "Prefer `Array#indexOf()` over `Array#findIndex(x => x === literal)`.")
+  if unicornSearchesForOneValue(ctx, node) {
+    ctx.Report(node, "Prefer `Array#"+replacement+"()` over `Array#"+method+"(x => x === value)`.")
   }
 }
 
-// unicornPreferArrayIndexOfBodyExpression normalizes the function body to
-// the comparison expression: a concise arrow body returns its expression,
-// a block body with a single `return expr;` returns the expression.
-func unicornPreferArrayIndexOfBodyExpression(body *shimast.Node) *shimast.Node {
+// unicornSearchesForOneValue reports whether the only argument of call is a
+// callback that compares its parameter by `===` with a value from outside it.
+func unicornSearchesForOneValue(ctx *Context, call *shimast.Node) bool {
+  arguments := call.Arguments()
+  if len(arguments) != 1 || hasQuestionDot(call) {
+    return false
+  }
+  fn := stripParens(arguments[0])
+  if !isFunctionExpression(fn) || isGeneratorFunction(fn) ||
+    hasModifier(fn, shimast.KindAsyncKeyword) || len(fn.Parameters()) != 1 {
+    return false
+  }
+  parameter := fn.Parameters()[0].AsParameterDeclaration()
+  name := identifierText(parameter.Name())
+  if name == "" || parameter.DotDotDotToken != nil || parameter.Initializer != nil {
+    return false
+  }
+  body := unicornOnlyReturnedValue(fn.Body())
+  if body == nil || body.Kind != shimast.KindBinaryExpression {
+    return false
+  }
+  comparison := body.AsBinaryExpression()
+  if comparison.OperatorToken.Kind != shimast.KindEqualsEqualsEqualsToken {
+    return false
+  }
+  value := comparison.Right
+  if identifierText(stripParens(comparison.Left)) != name {
+    if identifierText(stripParens(value)) != name {
+      return false
+    }
+    value = comparison.Left
+  }
+  return !unicornReadsItsCallback(ctx, value, fn)
+}
+
+// unicornOnlyReturnedValue returns the value of a function body that does
+// nothing but return it: the expression body of an arrow, or the value of the
+// `return` that is alone in a block. It returns nil for any other body.
+func unicornOnlyReturnedValue(body *shimast.Node) *shimast.Node {
   if body == nil {
     return nil
   }
-  if body.Kind != shimast.KindBlock {
-    expr := stripParens(body)
-    if expr == nil || expr.Kind != shimast.KindBinaryExpression {
+  if body.Kind == shimast.KindBlock {
+    statements := body.AsBlock().Statements.Nodes
+    if len(statements) != 1 || statements[0].Kind != shimast.KindReturnStatement {
       return nil
     }
-    return expr
+    body = statements[0].AsReturnStatement().Expression
   }
-  block := body.AsBlock()
-  if block == nil || block.Statements == nil || len(block.Statements.Nodes) != 1 {
-    return nil
-  }
-  stmt := block.Statements.Nodes[0]
-  if stmt == nil || stmt.Kind != shimast.KindReturnStatement {
-    return nil
-  }
-  ret := stmt.AsReturnStatement()
-  if ret == nil || ret.Expression == nil {
-    return nil
-  }
-  expr := stripParens(ret.Expression)
-  if expr == nil || expr.Kind != shimast.KindBinaryExpression {
-    return nil
-  }
-  return expr
+  return stripParens(body)
 }
 
-func unicornPreferArrayIndexOfMatchesParam(node *shimast.Node, name string) bool {
-  return identifierText(node) == name
-}
-
-func unicornPreferArrayIndexOfIsLiteral(node *shimast.Node) bool {
-  if node == nil {
-    return false
+// unicornReadsItsCallback reports whether value, an expression in the body of
+// fn, takes something that only a call of fn supplies: its parameter, its own
+// name, or for a function expression its `this` and `arguments`.
+func unicornReadsItsCallback(ctx *Context, value, fn *shimast.Node) bool {
+  parameter := fn.Parameters()[0]
+  names := map[string]*shimast.Node{identifierText(fn.Name()): fn, identifierText(parameter.Name()): parameter}
+  var reads func(node *shimast.Node, own bool) bool
+  reads = func(node *shimast.Node, own bool) bool {
+    switch node.Kind {
+    case shimast.KindThisKeyword:
+      return own
+    case shimast.KindIdentifier:
+      if !namesValue(node) {
+        return false
+      }
+      name := identifierText(node)
+      if own && name == "arguments" {
+        return true
+      }
+      declaration := names[name]
+      if declaration == nil {
+        return false
+      }
+      binding := lexicalScopesOf(ctx, fn).bindingOf(node)
+      return binding != nil && binding.declaration == declaration
+    }
+    if own && node.Kind != shimast.KindArrowFunction && (isFunctionLikeKind(node) || node.Kind == shimast.KindClassExpression || node.Kind == shimast.KindClassDeclaration) {
+      own = false
+    }
+    return node.ForEachChild(func(child *shimast.Node) bool { return reads(child, own) })
   }
-  switch node.Kind {
-  case shimast.KindStringLiteral,
-    shimast.KindNumericLiteral,
-    shimast.KindBigIntLiteral,
-    shimast.KindNoSubstitutionTemplateLiteral,
-    shimast.KindNullKeyword,
-    shimast.KindTrueKeyword,
-    shimast.KindFalseKeyword:
-    return true
-  }
-  return false
+  return reads(value, fn.Kind == shimast.KindFunctionExpression)
 }
 
 func init() {

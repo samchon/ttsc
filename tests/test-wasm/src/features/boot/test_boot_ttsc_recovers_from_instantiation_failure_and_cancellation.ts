@@ -1,4 +1,3 @@
-import { bootTtsc } from "@ttsc/wasm";
 import assert from "node:assert/strict";
 
 import { FAKE_API, withBootStubs } from "../../internal/bootHarness";
@@ -37,8 +36,8 @@ export const test_boot_ttsc_recovers_from_instantiation_failure_and_cancellation
             return new Promise<void>(() => undefined);
           },
         },
-        async () => {
-          const instantiate = WebAssembly.instantiateStreaming;
+        async ({ boot, globals, runtime }) => {
+          const instantiate = runtime.instantiateStreaming;
           const cause = new Error(
             cancelled ? "navigation during compilation" : "invalid wasm bytes",
           );
@@ -49,7 +48,7 @@ export const test_boot_ttsc_recovers_from_instantiation_failure_and_cancellation
           let complete!: (
             value: WebAssembly.WebAssemblyInstantiatedSource,
           ) => void;
-          WebAssembly.instantiateStreaming = async () => {
+          runtime.instantiateStreaming = async () => {
             started();
             if (!cancelled) throw cause;
             return new Promise<WebAssembly.WebAssemblyInstantiatedSource>(
@@ -59,7 +58,7 @@ export const test_boot_ttsc_recovers_from_instantiation_failure_and_cancellation
             );
           };
           const controller = new AbortController();
-          const first = bootTtsc({
+          const first = boot({
             apiName,
             wasmUrl,
             signal: controller.signal,
@@ -75,9 +74,9 @@ export const test_boot_ttsc_recovers_from_instantiation_failure_and_cancellation
           });
           const assertReleased = (): void => {
             assert.equal(runs, 0);
-            assert.equal(Object.hasOwn(globalThis, apiName + "Ready"), false);
-            assert.equal(Object.hasOwn(globalThis, apiName + "Failed"), false);
-            assert.equal(Object.hasOwn(globalThis, "fs"), false);
+            assert.equal(Object.hasOwn(globals, apiName + "Ready"), false);
+            assert.equal(Object.hasOwn(globals, apiName + "Failed"), false);
+            assert.equal(Object.hasOwn(globals, "fs"), false);
           };
           assertReleased();
           if (cancelled) {
@@ -88,8 +87,8 @@ export const test_boot_ttsc_recovers_from_instantiation_failure_and_cancellation
             await new Promise<void>((resolve) => setImmediate(resolve));
             assertReleased();
           }
-          WebAssembly.instantiateStreaming = instantiate;
-          const retried = await bootTtsc({ apiName, wasmUrl });
+          runtime.instantiateStreaming = instantiate;
+          const retried = await boot({ apiName, wasmUrl });
           assert.equal(retried.api as unknown, FAKE_API);
           assert.equal(runs, 1);
         },

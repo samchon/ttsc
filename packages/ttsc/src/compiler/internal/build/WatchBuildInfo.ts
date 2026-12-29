@@ -32,7 +32,7 @@ import { createProjectTempDirectory } from "../../../internal/createProjectTempD
  */
 export class WatchBuildInfo {
   private owned:
-    | { directory: string; ownership: fs.Stats; emit: boolean }
+    | { directory: string; ownership: fs.BigIntStats; emit: boolean }
     | undefined;
 
   /**
@@ -66,7 +66,7 @@ export class WatchBuildInfo {
         );
         this.owned = {
           directory,
-          ownership: fs.lstatSync(directory),
+          ownership: fs.lstatSync(directory, { bigint: true }),
           emit: false,
         };
         if (process.env.TTSC_WATCH_DEBUG_INPUTS)
@@ -86,7 +86,7 @@ export class WatchBuildInfo {
     if (this.owned === undefined) return false;
     const { directory, ownership } = this.owned;
     try {
-      const current = fs.lstatSync(directory);
+      const current = fs.lstatSync(directory, { bigint: true });
       return (
         current.isDirectory() &&
         current.dev === ownership.dev &&

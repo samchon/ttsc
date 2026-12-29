@@ -16,10 +16,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Load packages without a `./sync` export, with one whose program lacks
  *    `emitToString`, and with a complete one.
- * 2. Load the workspace's own TypeScript, whose line decides the answer.
+ * 2. Load the workspace's own TypeScript. Every supported version has the API.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production TypeScriptSyncApi.load against real package manifests on disk, resolved through Node's own exports resolution by package name.
- * @evidence contracts/testing.md#independent-expectations The authored packages define exactly which members exist; the workspace expectation follows the published exports of TypeScript 7.0 (no ./sync) and 7.1 (./sync with Program.emitToString).
+ * @evidence contracts/testing.md#independent-expectations The authored packages define exactly which members exist; the workspace expectation follows the exports TypeScript publishes since 7.1, the oldest line ttsc supports (./sync with Program.emitToString).
  * @evidence contracts/testing.md#distinguishing-cases An absent export, a present export missing one member and a complete export distinguish export resolution from member checking; the complete package returns its own API class, not a substitute.
  * @evidence contracts/testing.md#execution-ownership A source unit over temporary package directories; requiring the authored CommonJS modules starts no process, and the workspace package is only required.
  */
@@ -91,9 +91,8 @@ export function test_typescript_sync_api_loads_only_a_complete_published_api(): 
   const { version } = JSON.parse(fs.readFileSync(workspace, "utf8")) as {
     version: string;
   };
-  assert.equal(
-    TypeScriptSyncApi.load(workspace) !== undefined,
-    true,
+  assert.ok(
+    TypeScriptSyncApi.load(workspace),
     `workspace TypeScript ${version}`,
   );
 }

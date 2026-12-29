@@ -5,36 +5,12 @@
 package strip_test
 
 import (
-  "context"
-  "os"
-  "os/exec"
   _ "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   _ "github.com/samchon/ttsc/packages/strip/driver"
-  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configloader"
 )
-
-// configLoaderEdge mirrors the driver's own type field for field: everything a
-// config load does outside the memory of its process.
-type configLoaderEdge struct {
-  createDirectory func(location string) (string, error)
-  evaluations     *configevaluations.Store
-  linkModules     func(tempDir, sourceDir string) error
-  run             func(command *exec.Cmd) ([]byte, error)
-  writeFile       func(name string, data []byte, mode os.FileMode) error
-}
-
-//go:linkname stripNativeConfigLoaderEdge github.com/samchon/ttsc/packages/strip/driver.nativeConfigLoaderEdge
-func stripNativeConfigLoaderEdge() configLoaderEdge
-
-// hostInputReporter mirrors the driver's unexported interface method for method.
-type hostInputReporter interface {
-  ReportHostInput(file string)
-  ReportHostInputHash(file string, hash *string)
-  ReportHostInputRealpath(file string, realpath *string)
-  ReportObservationIncomplete()
-}
 
 // hostInputReports is the reporter a case observes. A nil function is a report
 // the case does not look at.
@@ -70,12 +46,12 @@ func (r hostInputReports) ReportObservationIncomplete() {
 }
 
 //go:linkname stripLoadStripConfigMapReporting github.com/samchon/ttsc/packages/strip/driver.loadStripConfigMap
-func stripLoadStripConfigMapReporting(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (map[string]any, error)
+func stripLoadStripConfigMapReporting(pluginConfig map[string]any, cwd, tsconfigPath string, reporter configloader.Reporter) (map[string]any, error)
 
 // stripLoadStripConfigMapWithReporters loads the config and hands every report
 // to the function of its kind.
-func stripLoadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error) {
-  return stripLoadStripConfigMapReporting(edge, pluginConfig, cwd, tsconfigPath, hostInputReports{
+func stripLoadStripConfigMapWithReporters(pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error) {
+  return stripLoadStripConfigMapReporting(pluginConfig, cwd, tsconfigPath, hostInputReports{
     input:      reporter,
     hash:       hashReporter,
     realpath:   realpathReporter,
@@ -83,13 +59,9 @@ func stripLoadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig ma
   })
 }
 
-//go:linkname stripFindNearestNodeModules github.com/samchon/ttsc/packages/strip/driver.stripFindNearestNodeModules
-func stripFindNearestNodeModules(start string) string
-
-// stripLoadStripConfigMap loads the config without observing its inputs. Its edge
-// is empty, so a config that needs a process or a loader directory fails here.
+// stripLoadStripConfigMap loads the config without observing its inputs.
 func stripLoadStripConfigMap(pluginConfig map[string]any, cwd, tsconfigPath string) (map[string]any, error) {
-  return stripLoadStripConfigMapWithReporters(configLoaderEdge{}, pluginConfig, cwd, tsconfigPath, nil, nil, nil)
+  return stripLoadStripConfigMapWithReporters(pluginConfig, cwd, tsconfigPath, nil, nil, nil)
 }
 
 type stripRewriter struct {
@@ -97,6 +69,7 @@ type stripRewriter struct {
   stripDebugger bool
   check         func()
   maxParts      int
+  factory       *shimast.NodeFactory
 }
 
 type stripCallPattern struct {
@@ -135,33 +108,3 @@ func registeredPlugins() []any
 
 //go:linkname stripStringArrayConfig github.com/samchon/ttsc/packages/strip/driver.stringArrayConfig
 func stripStringArrayConfig(config map[string]any, key string) ([]string, error)
-
-//go:linkname stripEqualStringSlices github.com/samchon/ttsc/packages/strip/driver.equalStringSlices
-func stripEqualStringSlices(left, right []string) bool
-
-//go:linkname stripTypeScriptLoaderTsconfig github.com/samchon/ttsc/packages/strip/driver.stripTypeScriptLoaderTsconfig
-func stripTypeScriptLoaderTsconfig(loader, location, outDir string) string
-
-//go:linkname stripResolveTtsxLauncher github.com/samchon/ttsc/packages/strip/driver.stripResolveTtsxLauncher
-func stripResolveTtsxLauncher(anchors []string) string
-
-//go:linkname stripNodePackageManifestFrom github.com/samchon/ttsc/packages/strip/driver.stripNodePackageManifestFrom
-func stripNodePackageManifestFrom(anchor, pkg string) string
-
-//go:linkname stripNodePlatformPairFor github.com/samchon/ttsc/packages/strip/driver.stripNodePlatformPairFor
-func stripNodePlatformPairFor(goos, goarch string) (string, string)
-
-//go:linkname stripPlatformCompilerFrom github.com/samchon/ttsc/packages/strip/driver.stripPlatformCompilerFrom
-func stripPlatformCompilerFrom(packageDir, platform, arch string) string
-
-//go:linkname stripLinkNodeModules github.com/samchon/ttsc/packages/strip/driver.stripLinkNodeModules
-func stripLinkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error
-
-//go:linkname stripTtsxCommandContext github.com/samchon/ttsc/packages/strip/driver.stripTtsxCommandContext
-func stripTtsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd
-
-//go:linkname stripLoadStripConfigFileWithInputs github.com/samchon/ttsc/packages/strip/driver.loadStripConfigFileWithInputs
-func stripLoadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error)
-
-//go:linkname stripRelativeImportSpecifier github.com/samchon/ttsc/packages/strip/driver.stripRelativeImportSpecifier
-func stripRelativeImportSpecifier(fromDir, location string) (string, error)

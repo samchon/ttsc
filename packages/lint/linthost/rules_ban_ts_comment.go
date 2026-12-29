@@ -23,7 +23,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "fmt"
   "regexp"
@@ -32,64 +31,6 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
-
-// tsCommentJSWhitespace is the ECMAScript `\s` character class. The
-// upstream regexes run under JavaScript semantics where `\s` covers the
-// Unicode space separators and the BOM; Go's `\s` is ASCII-only, so the
-// class is spelled out to keep the port byte-faithful.
-const tsCommentJSWhitespace = `[\t\n\v\f\r \x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]`
-
-var (
-  // tsPragmaLineRegex matches the `@ts-check` / `@ts-nocheck` pragma form
-  // against the FULL line-comment text (`//...`): two or three leading
-  // slashes, optional whitespace, then the directive. Mirrors upstream's
-  // singleLinePragmaRegEx applied to `'//' + comment.value`.
-  tsPragmaLineRegex = regexp.MustCompile(`^///?` + tsCommentJSWhitespace + `*@ts-(?P<directive>check|nocheck)(?P<description>.*)$`)
-
-  // tsDirectiveLineRegex matches `@ts-expect-error` / `@ts-ignore` against
-  // a line comment's value (text after the opening `//`): any number of
-  // extra slashes, optional whitespace, then the directive.
-  tsDirectiveLineRegex = regexp.MustCompile(`^/*` + tsCommentJSWhitespace + `*@ts-(?P<directive>expect-error|ignore)(?P<description>.*)`)
-
-  // tsDirectiveBlockRegex matches `@ts-expect-error` / `@ts-ignore`
-  // against the last line of a block comment's value.
-  tsDirectiveBlockRegex = regexp.MustCompile(`^` + tsCommentJSWhitespace + `*(?:/|\*)*` + tsCommentJSWhitespace + `*@ts-(?P<directive>expect-error|ignore)(?P<description>.*)`)
-
-  // tsCommentLineBreakRegex splits block-comment values on the ECMAScript
-  // line terminators (upstream LINEBREAK_MATCHER).
-  tsCommentLineBreakRegex = regexp.MustCompile(`\r\n|[\r\n\x{2028}\x{2029}]`)
-)
-
-// tsCommentDirective is one recognized directive with the raw description
-// text that follows it (untrimmed, exactly as the upstream regex captures
-// it — descriptionFormat patterns match against this raw text).
-type tsCommentDirective struct {
-  directive   string // "check" | "nocheck" | "expect-error" | "ignore"
-  description string
-}
-
-// findTsDirectiveInComment classifies one comment token. `raw` is the full
-// comment text including delimiters. Returns nil when the comment carries
-// no supported directive.
-func findTsDirectiveInComment(kind shimast.Kind, raw string) *tsCommentDirective {
-  if kind == shimast.KindSingleLineCommentTrivia {
-    if match := tsPragmaLineRegex.FindStringSubmatch(raw); match != nil {
-      return &tsCommentDirective{directive: match[1], description: match[2]}
-    }
-    if match := tsDirectiveLineRegex.FindStringSubmatch(raw[2:]); match != nil {
-      return &tsCommentDirective{directive: match[1], description: match[2]}
-    }
-    return nil
-  }
-  // Block comment: only the last line can carry an effective directive,
-  // matching the compiler's scanner (and the upstream rule).
-  value := strings.TrimSuffix(raw[2:], "*/")
-  lines := tsCommentLineBreakRegex.Split(value, -1)
-  if match := tsDirectiveBlockRegex.FindStringSubmatch(lines[len(lines)-1]); match != nil {
-    return &tsCommentDirective{directive: match[1], description: match[2]}
-  }
-  return nil
-}
 
 // tsDirectivePolicy is the normalized evaluation mode for one directive.
 // At most one of `ban` and `requireDescription` is set; `format` is only
@@ -105,7 +46,7 @@ type tsDirectivePolicy struct {
 // the string "allow-with-description", or `{ descriptionFormat }` — the
 // upstream DirectiveConfig union.
 type banTsCommentOptions struct {
-  MinimumDescriptionLength *int            `json:"minimumDescriptionLength"`
+  MinimumDescriptionLength *float64        `json:"minimumDescriptionLength"`
   TsCheck                  json.RawMessage `json:"ts-check"`
   TsExpectError            json.RawMessage `json:"ts-expect-error"`
   TsIgnore                 json.RawMessage `json:"ts-ignore"`
@@ -115,13 +56,14 @@ type banTsCommentOptions struct {
 // resolvedBanTsCommentOptions is the per-run policy table after merging
 // user options over the upstream recommended defaults.
 type resolvedBanTsCommentOptions struct {
-  minimumDescriptionLength int
+  minimumDescriptionLength float64
   check                    tsDirectivePolicy
   expectError              tsDirectivePolicy
   ignore                   tsDirectivePolicy
   nocheck                  tsDirectivePolicy
 }
 
+// policy returns the mode of one of the four directives.
 func (o resolvedBanTsCommentOptions) policy(directive string) tsDirectivePolicy {
   switch directive {
   case "check":
@@ -130,10 +72,8 @@ func (o resolvedBanTsCommentOptions) policy(directive string) tsDirectivePolicy 
     return o.expectError
   case "ignore":
     return o.ignore
-  case "nocheck":
-    return o.nocheck
   }
-  return tsDirectivePolicy{}
+  return o.nocheck
 }
 
 // resolveBanTsCommentOptions merges the decoded options over the upstream
@@ -168,44 +108,35 @@ func resolveBanTsCommentOptions(raw banTsCommentOptions) resolvedBanTsCommentOpt
 }
 
 // normalizeTsDirectiveConfig turns one raw DirectiveConfig value into a
-// policy. Upstream validates the shape through its JSON schema and rejects
-// the whole config on mismatch; this host has no schema layer, so a value
-// outside the documented union quietly keeps the directive's documented
-// default rather than inventing a stricter policy.
+// policy. A value outside the documented union keeps the documented default of
+// the directive.
 func normalizeTsDirectiveConfig(raw json.RawMessage, def tsDirectivePolicy) tsDirectivePolicy {
-  if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+  if len(raw) == 0 || string(raw) == "null" {
     return def
   }
   var flag bool
-  if json.Unmarshal(raw, &flag) == nil {
+  if booleanOption(&flag)(raw) == nil {
     return tsDirectivePolicy{ban: flag}
   }
   var literal string
-  if json.Unmarshal(raw, &literal) == nil {
-    if literal == "allow-with-description" {
-      return tsDirectivePolicy{requireDescription: true}
-    }
-    return def
+  if textOption(&literal)(raw) == nil && literal == "allow-with-description" {
+    return tsDirectivePolicy{requireDescription: true}
   }
   var object struct {
     DescriptionFormat *string `json:"descriptionFormat"`
   }
-  if json.Unmarshal(raw, &object) == nil {
-    // Upstream treats an object without a truthy descriptionFormat as
-    // plain allowance: it neither bans nor demands a description.
-    if object.DescriptionFormat == nil || *object.DescriptionFormat == "" {
-      return tsDirectivePolicy{}
-    }
-    format, err := regexp.Compile(*object.DescriptionFormat)
-    if err != nil {
-      // The format cannot be enforced (upstream would have thrown while
-      // constructing the RegExp). Keep the description-length gate the
-      // object form implies instead of silently allowing everything.
-      return tsDirectivePolicy{requireDescription: true}
-    }
-    return tsDirectivePolicy{requireDescription: true, format: format}
+  if decodeRuleOptions(raw, &object) != nil {
+    return def
   }
-  return def
+  // Upstream treats an object without a truthy descriptionFormat as
+  // plain allowance: it neither bans nor demands a description.
+  if object.DescriptionFormat == nil || *object.DescriptionFormat == "" {
+    return tsDirectivePolicy{}
+  }
+  // A format that does not compile cannot be enforced. The object form still
+  // asks for a description of the minimum length.
+  format, _ := regexp.Compile(*object.DescriptionFormat)
+  return tsDirectivePolicy{requireDescription: true, format: format}
 }
 
 // banTsComment implements typescript/ban-ts-comment.
@@ -216,18 +147,13 @@ func (banTsComment) Visits() []shimast.Kind { return []shimast.Kind{shimast.Kind
 
 var banTsCommentOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedBanTsCommentOptions, error) {
   var raw banTsCommentOptions
-  if len(rawPayload) > 0 {
-    if err := json.Unmarshal(rawPayload, &raw); err != nil {
-      return resolvedBanTsCommentOptions{}, err
-    }
+  if decodeRuleOptions(rawPayload, &raw) != nil {
+    raw = banTsCommentOptions{}
   }
   return resolveBanTsCommentOptions(raw), nil
 })
 
 func (banTsComment) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   text := ctx.File.Text()
   // Cheap short-circuit: every supported directive contains this
   // substring, so directive-free files skip the comment re-scan entirely
@@ -236,10 +162,7 @@ func (banTsComment) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  options, err := banTsCommentOptionsCache.getForContext(ctx)
-  if err != nil {
-    return
-  }
+  options, _ := banTsCommentOptionsCache.getForContext(ctx)
 
   // The compiler only honors `@ts-nocheck` before the first statement;
   // upstream compares source lines, so a directive on the same line as
@@ -272,9 +195,9 @@ func (banTsComment) Check(ctx *Context, node *shimast.Node) {
       }
     }
     if policy.requireDescription {
-      if stringLength(strings.TrimSpace(matched.description)) < options.minimumDescriptionLength {
+      if float64(stringLength(strings.TrimSpace(matched.description))) < options.minimumDescriptionLength {
         ctx.ReportRange(pos, end, fmt.Sprintf(
-          "Include a description after the `@ts-%[1]s` directive to explain why the @ts-%[1]s is necessary. The description must be %[2]d characters or longer.",
+          "Include a description after the `@ts-%[1]s` directive to explain why the @ts-%[1]s is necessary. The description must be %[2]v characters or longer.",
           matched.directive, options.minimumDescriptionLength,
         ))
       } else if policy.format != nil && !policy.format.MatchString(matched.description) {
@@ -295,14 +218,9 @@ func reportTsIgnoreInsteadOfExpectError(ctx *Context, text string, pos, end int)
   const message = "Use `@ts-expect-error` instead of `@ts-ignore`, as `@ts-ignore` will do nothing if the following line is error-free."
   // Search the comment body (both `//` and `/*` delimiters are two bytes),
   // mirroring upstream's comment.value.replace(/@ts-ignore/, ...) which
-  // rewrites the first occurrence in the delimiter-free value.
-  body := text[pos:end]
-  index := strings.Index(body[2:], "@ts-ignore")
-  if index < 0 {
-    ctx.ReportRange(pos, end, message)
-    return
-  }
-  editPos := pos + 2 + index
+  // rewrites the first occurrence in the delimiter-free value. The comment was
+  // matched as an `ignore` directive, so it holds one.
+  editPos := pos + 2 + strings.Index(text[pos+2:end], "@ts-ignore")
   ctx.ReportRangeSuggestion(
     pos,
     end,

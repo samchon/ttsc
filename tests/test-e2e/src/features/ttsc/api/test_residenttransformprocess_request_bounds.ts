@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events";
 
 import { ResidentTransformProcess } from "../../../../../../packages/ttsc/lib/compiler/internal/ResidentTransformProcess.js";
 import { observeResidentTransformClose } from "../../../internal/ttsc/internal/observeResidentTransformClose";
+import { residentTransformChild } from "../../../internal/ttsc/internal/residentTransformChild";
 
 /** A host that stays alive and consumes stdin but intentionally never replies. */
 const SILENT_STUB = `
@@ -66,14 +67,14 @@ function delay(ms: number): Promise<void> {
  * 4. Deliver a synthetic late protocol line after retirement and prove it cannot
  *    settle a later caller; dispose remains idempotent.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises delayed reply acceptance, pre-enqueue abort without host damage, post-enqueue abort with distinct collateral retirement, settled callers, removed abort listener and ignored late line after retirement.
+ * @evidence contracts/testing.md#behavioral-verification Exercises delayed reply acceptance, pre-enqueue abort without host damage, post-enqueue abort with distinct collateral retirement, settled callers, removed abort listener and a late line that a retired host no longer hears.
  * @evidence contracts/testing.md#independent-expectations Authored delayed/silent peers, abort reasons and filenames establish reply and error ownership independently. Actual Promise outcomes, a later request's identical terminal error and standard AbortSignal listener inspection observe retirement without assuming private queue storage.
- * @evidence contracts/testing.md#distinguishing-cases Pre-write and in-flight cancellation intentionally differ; delayed success distinguishes latency from failure, and synthetic late delivery checks the terminal reader branch.
- * @evidence contracts/testing.md#execution-ownership case_compiler_protocol_boundaries runs this export on the Linux arm64 cell. Three actual Node peers run through ResidentTransformProcess and join close; one late-line probe invokes the private reader directly and certifies no native pipe ordering.
- * @evidence contracts/e2e.md#necessary-boundary Real pending requests, live pipes and abort delivery must settle without shifting FIFO ownership; the direct late-line injection isolates a race branch without claiming an actual OS kill ordering.
+ * @evidence contracts/testing.md#distinguishing-cases Pre-write and in-flight cancellation intentionally differ; delayed success distinguishes latency from failure. The late line shows that a retired host hears its output no more; it reaches no reader, so the row does not show how a reader answers one.
+ * @evidence contracts/testing.md#execution-ownership case_compiler_protocol_boundaries runs this export on the Linux arm64 cell. Three actual Node peers run through ResidentTransformProcess and join close; one late-line probe emits on the retired child's output stream and certifies no native pipe ordering.
+ * @evidence contracts/e2e.md#necessary-boundary Real pending requests, live pipes and abort delivery must settle without shifting FIFO ownership; the late line stands for a pipe tail after the retirement without claiming an actual OS kill ordering.
  * @evidence contracts/e2e.md#shared-execution Delayed success and preabort healthy reuse share one delayed peer; queued abort and late-tail terminal checks each require their own lifetime.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each independent phase subscribes to actual child close before requests, then disposes and awaits that receipt in finally while preserving preparation/verdict/cleanup failures. Concurrent abort promises have settlement observers before abort. Private child access is cleanup-only and timeout is failure, not arbitrary descendant termination; controllers and slots remain phase-local.
- * @evidence contracts/e2e.md#preserved-coverage Original 40ms delayed identity, preabort reason/healthy reply, in-flight AbortError/editor reason/collateral error, private late-line input/10ms pause/later rejection and repeated disposal remain. A finite delay does not prove every latency, and direct late injection is not an observed OS kill race. All three phases remain independently attempted.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each independent phase subscribes to actual child close before requests, then disposes and awaits that receipt in finally while preserving preparation/verdict/cleanup failures. Concurrent abort promises have settlement observers before abort. Private child access serves cleanup and the late line, and timeout is failure, not arbitrary descendant termination; controllers and slots remain phase-local.
+ * @evidence contracts/e2e.md#preserved-coverage Original 40ms delayed identity, preabort reason/healthy reply, in-flight AbortError/editor reason/collateral error, late-line input/10ms pause/later rejection and repeated disposal remain. A finite delay does not prove every latency, and direct late injection is not an observed OS kill race. All three phases remain independently attempted.
  */
 export const test_residenttransformprocess_request_bounds = async () => {
   const failures: unknown[] = [];
@@ -160,9 +161,9 @@ export const test_residenttransformprocess_request_bounds = async () => {
     }
   }
 
-  // A line buffered after retirement belongs to no new request. Calling the
-  // reader boundary directly models that late pipe tail without relying on a
-  // platform-specific child-process kill race.
+  // A retired host hears its output no more, so a line that arrives late
+  // settles no new request. The child's own output stream tells the line, which
+  // needs no platform-specific race with the end of a process.
   {
     let proc: ResidentTransformProcess | undefined;
     let release: (() => Promise<void>) | undefined;
@@ -179,11 +180,10 @@ export const test_residenttransformprocess_request_bounds = async () => {
         cancelled,
         (error: Error) => error.name === "AbortError",
       );
-      (
-        proc as unknown as {
-          onLine: (line: string) => void;
-        }
-      ).onLine(JSON.stringify({ found: true, typescript: "late.ts" }));
+      residentTransformChild(proc).stdout.emit(
+        "data",
+        Buffer.from('{"found":true,"typescript":"late.ts"}\n'),
+      );
       await delay(10);
       await assert.rejects(
         () => client.request({ file: "later.ts" }, "transform"),

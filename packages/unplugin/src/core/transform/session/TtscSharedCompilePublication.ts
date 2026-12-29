@@ -58,7 +58,10 @@ export interface TtscSharedCompilePublication {
    * each use, which throws `TtscSharedPayloadError` for a missing or altered
    * one (samchon/ttsc#2313).
    */
-  result: ITtscCompilerTransformation;
+  result: Exclude<
+    ITtscCompilerTransformation,
+    ITtscCompilerTransformation.IException
+  >;
 
   /** Native Program that produced this result, if still held by the host. */
   programGeneration?: string;

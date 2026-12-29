@@ -8,8 +8,6 @@ import (
   "os"
   "path/filepath"
   "testing"
-
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 )
 
 // TestCheckObservationsHoldTheManifestAnAddonRuleRead verifies that a check names
@@ -91,13 +89,13 @@ func TestCheckObservationsHoldTheManifestAnAddonRuleRead(t *testing.T) {
 
   // The compiler looks for the same names, so only a reader of its own tells
   // whether the rule recorded the folders it passed.
-  reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+  reader := newDiskInputReader()
   file := parseTSFile(t, filepath.Join(root, ".storybook", "main.ts"), source)
   if found := storybookFindPackageJSON(ruleInputs{reader: reader}, file); found != manifest {
     t.Errorf("the nearest manifest is %q, want %q", found, manifest)
   }
   for path, want := range map[string]string{manifest: "file", filepath.Join(root, ".storybook", "package.json"): "missing"} {
-    if proof, failure := reader.compiler.predicateProof(path); failure != "" || proof.Stat == nil || *proof.Stat != want {
+    if proof, failure := reader.compiler.Prove(path); failure != "" || proof.Stat == nil || *proof.Stat != want {
       t.Errorf("%s has the record %+v (%s), want %s", path, proof, failure, want)
     }
   }

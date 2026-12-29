@@ -56,16 +56,16 @@ func TestSwaggerOperationsParticipateInCoverage(t *testing.T) {
   }
   states, stateProblems := materializeClaimStates(
     anchoredGraph("", config),
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{
-      "api/openapi.json": {
-        Path:  "api/openapi.json",
-        Type:  artifactSwagger,
-        Units: []*evidenceUnit{post, get},
+    graphInventories{
+      Swagger: map[string]*artifactInventory{
+        "api/openapi.json": {
+          Path:  "api/openapi.json",
+          Type:  artifactSwagger,
+          Units: []*evidenceUnit{post, get},
+        },
       },
+      TypeScript: map[string]*artifactInventory{"src/ref.ts": claimInventory},
     },
-    map[string]*artifactInventory{"src/ref.ts": claimInventory},
     newTypeScriptLoader("", map[string]*artifactInventory{"src/ref.ts": claimInventory}),
   )
   problems := append(

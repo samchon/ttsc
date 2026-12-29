@@ -1,10 +1,10 @@
 import path from "node:path";
-import { isMainThread } from "node:worker_threads";
+import { ProcessIdentity } from "ttsc/internal/process";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { pathIsWithin } from "../filesystem/pathIsWithin";
 import { userStateDirectory } from "../filesystem/userStateDirectory";
-import { ProcessOwner } from "../utils/ProcessOwner";
+import { ExitRemoval } from "../utils/ExitRemoval";
 import { disposeFilesystemClockReference } from "./disposeFilesystemClockReference";
 import { refreshFilesystemClockReference } from "./refreshFilesystemClockReference";
 
@@ -31,10 +31,10 @@ import { refreshFilesystemClockReference } from "./refreshFilesystemClockReferen
  * (`userStateDirectory`), whose provider rechecks the native layout on each
  * call; the probe is rewritten in place. A later session attempts to reclaim
  * dead-process entries when it scans that state root. The main thread registers
- * best-effort exit removal for its first successfully obtained directory.
- * Worker threads share the process's name and so the directory: a probe another
- * thread rewrites between this one's write and its read is still a stamp minted
- * before this proof reads.
+ * the directory with `ExitRemoval`, a best-effort removal. Worker threads share
+ * the process's name and so the directory: a probe another thread rewrites
+ * between this one's write and its read is still a stamp minted before this
+ * proof reads.
  *
  * Minting is an optimization's precondition, never a requirement. When the
  * directory cannot be had, either physical address cannot be resolved, or the
@@ -51,7 +51,7 @@ import { refreshFilesystemClockReference } from "./refreshFilesystemClockReferen
  * @evidence contracts/portability.md#os-neutral-implementation The native user-state provider selects process storage; physical root and probe-directory resolution through the supplied coherent native view prevents lexical aliases from concealing containment. Unknown physical identity withdraws reference authority; observed device/time metadata qualifies cross-volume applicability.
  * @evidence contracts/performance.md#efficient-algorithms Each call pays the state provider's native path/ownership checks and two physical path resolutions before an admitted delegated probe write/lstat. Work includes path text and native observations, not a cached directory lookup; the probe is rewritten rather than opening a temporary tree per proof.
  * @evidence contracts/performance.md#reuse-equivalent-work Generation-free proofs share the same process probe and per-operation reference table while still minting before every proof that depends on separability.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The provider's process-named directory and one probe persist between detached proofs. One main-thread listener attempts removal of the first acquired directory, and later session scans attempt dead-process reclamation. Native refusal or changed state-root backing can leave entries; neither exit nor a future scan guarantees successful or timely removal.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The provider's process-named directory and one probe persist between detached proofs. `ExitRemoval` attempts removal of each acquired directory once, and later session scans attempt dead-process reclamation. Native refusal or changed state-root backing can leave entries; neither exit nor a future scan guarantees successful or timely removal.
  */
 export function refreshProcessClockReference(
   root: string,
@@ -78,17 +78,11 @@ export function refreshProcessClockReference(
 
 /**
  * This process's probe directory, created when absent, or `undefined` when the
- * state root cannot hold it; its removal is registered on the main thread's
- * exit the first time it is found.
+ * state root cannot hold it. `ExitRemoval` removes it with the process.
  */
 function processClockDirectory(): string | undefined {
-  const directory = userStateDirectory(`${ProcessOwner.name()}-clock`);
-  if (directory !== undefined && isMainThread && !exitCleanupRegistered) {
-    exitCleanupRegistered = true;
-    process.once("exit", () => disposeFilesystemClockReference(directory));
-  }
+  const directory = userStateDirectory(`${ProcessIdentity.name()}-clock`);
+  if (directory !== undefined)
+    ExitRemoval.register(directory, disposeFilesystemClockReference);
   return directory;
 }
-
-/** Whether the main thread already removes the directory on exit. */
-let exitCleanupRegistered = false;

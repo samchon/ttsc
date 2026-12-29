@@ -1,9 +1,9 @@
 import path from "node:path";
+import { startsWithConfigDirTemplate } from "ttsc/tsconfig";
 
 import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { absolutizePathsTarget } from "./absolutizePathsTarget";
 import { findDeclaredFileSpecs } from "./findDeclaredFileSpecs";
-import { startsWithConfigDirTemplate } from "./startsWithConfigDirTemplate";
 
 /** Top-level file specifications that accept the same template. */
 const CONFIG_DIR_TEMPLATE_FILE_SPECS = ["exclude", "files", "include"] as const;

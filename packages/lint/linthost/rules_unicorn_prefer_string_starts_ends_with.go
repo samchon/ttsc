@@ -98,8 +98,7 @@ func unicornPreferStringStartsEndsWithMatches(callSide, literalSide *shimast.Nod
   if callSide.Kind != shimast.KindCallExpression {
     return false
   }
-  if literalSide.Kind != shimast.KindStringLiteral &&
-    literalSide.Kind != shimast.KindNoSubstitutionTemplateLiteral {
+  if !isStringLikeLiteral(literalSide) {
     return false
   }
   call := callSide.AsCallExpression()

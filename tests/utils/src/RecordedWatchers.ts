@@ -191,17 +191,37 @@ export function deliverWatchEvent(
 ): void {
   let delivered = 0;
   for (const watcher of [...watchers]) {
-    if (!watcher.active) continue;
+    if (!watchHears(watcher, entry)) continue;
     const relative = path.relative(watcher.location, entry);
-    const observed =
-      relative === "" ||
-      relative === path.basename(entry) ||
-      (watcher.recursive &&
-        !relative.startsWith("..") &&
-        !path.isAbsolute(relative));
-    if (!observed) continue;
     watcher.listener(event, relative === "" ? path.basename(entry) : relative);
     delivered += 1;
   }
   assert.ok(delivered !== 0, `no registered watcher observes ${entry}`);
+}
+
+/**
+ * Whether a recorded watch is open and would hear of this path: the watched
+ * directory itself, an entry directly in it, or anything below it when the
+ * watch is recursive. An entry named `..x` lies below its directory; only the
+ * component `..` leaves one.
+ *
+ * @evidence contracts/common.md#principled-implementation A native watch names its directory's own entries, and a recursive one everything below, so scope and lifetime decide together.
+ * @evidence contracts/common.md#clear-and-simple-design Delivery and the cases that look for a covering watch ask this one rule.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer comes from the recorded registration, never from what a topology should have opened.
+ * @evidence contracts/common.md#meaningful-documentation The summary lists the three places a watch hears of.
+ * @evidence contracts/portability.md#os-neutral-implementation Native relative and isAbsolute compare the spellings, so another drive is never inside. Letter case and links are not resolved.
+ * @evidence contracts/performance.md#efficient-algorithms One comparison of two paths.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work The watch can close between two questions.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+ */
+export function watchHears(watcher: IRecordedWatcher, entry: string): boolean {
+  if (!watcher.active) return false;
+  const relative = path.relative(watcher.location, entry);
+  return (
+    relative === "" ||
+    relative === path.basename(entry) ||
+    (watcher.recursive &&
+      relative.split(path.sep)[0] !== ".." &&
+      !path.isAbsolute(relative))
+  );
 }

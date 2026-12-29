@@ -6,12 +6,11 @@ import (
 )
 
 // CaseSensitivityOf reports the case policy the filesystem compares names
-// with. TypeScript 7.0 spells it UseCaseSensitiveFileNames and TypeScript 7.1
-// spells it CaseSensitivity; code that must compile on both compiler targets
-// calls this function, which the 7.0 shim declares with the same signature.
+// with. Plugin code that calls it compiles when a compiler line names the
+// method differently.
 //
 // @evidence contracts/common.md#principled-implementation Returns FS.CaseSensitivity.
-// @evidence contracts/common.md#clear-and-simple-design One method call keeps the target difference inside the shim.
+// @evidence contracts/common.md#clear-and-simple-design One method call keeps the compiler's own API inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The policy is the filesystem's own answer, not inferred from the OS name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the two spellings and the shared signature.
 // @evidence contracts/portability.md#os-neutral-implementation The filesystem implementation owns how it learns its case policy; this function adds no OS assumption.

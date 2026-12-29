@@ -22,6 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    it imports stands in no text.
  * 4. Take the member away, or make it unreadable: its names go, or every name
  *    stays.
+ * 5. Import a mapped name where no manifest maps it: it names no package. Every
+ *    name stays where the manifest cannot be read.
  *
  * @evidence contracts/testing.md#behavioral-verification The production scan reads real files and its answers are compared.
  * @evidence contracts/testing.md#independent-expectations The forms in which a declaration can name a module are written out by hand.
@@ -111,4 +113,14 @@ export function test_installed_names_keep_every_package_a_declaration_can_look_f
     "imported",
     "later",
   ]);
+
+  // 5.
+  const bare = write(
+    "node_modules/bare/index.d.ts",
+    'import m from "#mapped";',
+  );
+  const mapped = new Map([["bare", bare]]);
+  assert.deepEqual(ask(["target"], mapped, "1"), []);
+  fs.mkdirSync(path.join(root, "node_modules", "bare", "package.json"));
+  assert.deepEqual(ask(["target"], mapped, "1"), ["target"]);
 }

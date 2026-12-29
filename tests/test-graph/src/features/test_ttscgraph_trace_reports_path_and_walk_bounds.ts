@@ -13,11 +13,14 @@ import {
  *
  * 1. Author graphs with reachable targets, disconnected ends and a junction.
  * 2. Inspect normal and complete paths at exact and insufficient depths.
- * 3. Compare open walks whose limits include or omit an eligible node or hop.
+ * 3. Compare open walks whose limits include or omit an eligible node or hop, also
+ *    where one node takes the whole hop limit.
+ * 4. Ask for a target nobody declares, for a junction that only one focus follows,
+ *    and backward along types alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual application indexes authored graph data and runs trace in its path, forward, reverse and impact modes.
  * @evidence contracts/testing.md#independent-expectations Literal edges define the three-hop seam, thirteen-hop chain, junction, cycles, external and type edges, and implementation relation. Exact hops, path length, follow-up action and truncation follow from those edges.
- * @evidence contracts/testing.md#distinguishing-cases Found paths include a zero-hop identity. Exhaustion contrasts with a depth-limited path, an external filtered by policy, and an already visited cycle. The walk rows distinguish exact and exceeded depth, node and hop limits, including cross edges and cycles.
+ * @evidence contracts/testing.md#distinguishing-cases Found paths include a zero-hop identity. Exhaustion contrasts with a depth-limited path, an external filtered by policy, and an already visited cycle. The walk rows distinguish exact and exceeded depth, node and hop limits, including cross edges and cycles. A shared type joins two ends for every relation and not for execution, and a type walk leaves the call and the dispatch out.
  * @evidence contracts/testing.md#execution-ownership The test-graph runner invokes this export directly in one Node process. Producer facts, transport and native session shutdown remain boundary assertions.
  */
 export async function test_ttscgraph_trace_reports_path_and_walk_bounds(): Promise<void> {
@@ -54,6 +57,10 @@ export async function test_ttscgraph_trace_reports_path_and_walk_bounds(): Promi
   const functions = new Set([
     "apartLeft",
     "apartRight",
+    "typeLeft",
+    "typeRight",
+    "manyStart",
+    "manyTarget",
     ...calls.flat().filter((name) => name !== "Emitter.fire"),
   ]);
   const node = (
@@ -72,6 +79,8 @@ export async function test_ttscgraph_trace_reports_path_and_walk_bounds(): Promi
     node("TypeLeaf", "interface"),
     node("TypeMiddle", "interface"),
     node("TypeBase", "interface"),
+    node("TypeShared", "interface"),
+    node("TypeOther", "interface"),
     node("Emitter", "interface"),
     node("Emitter.fire", "method"),
     node("Silent", "class"),
@@ -97,6 +106,12 @@ export async function test_ttscgraph_trace_reports_path_and_walk_bounds(): Promi
     edge("TypeLeaf", "TypeMiddle", "extends"),
     edge("TypeMiddle", "TypeBase", "extends"),
     edge("Silent.fire", "Emitter.fire", "implements"),
+    edge("typeLeft", "TypeShared", "type_ref"),
+    edge("typeRight", "TypeShared", "type_ref"),
+    ...(["calls", "instantiates", "renders", "accesses"] as const).map((kind) =>
+      edge("manyStart", "manyTarget", kind),
+    ),
+    edge("manyStart", "TypeOther", "type_ref"),
   ]);
   const application = new TtscGraphApplication(graph);
   const trace = async (request: Omit<ITtscGraphTrace.IRequest, "type">) => {
@@ -228,6 +243,37 @@ export async function test_ttscgraph_trace_reports_path_and_walk_bounds(): Promi
     "dispatches",
   );
 
+  const nowhere = await trace({ from: "apartLeft", to: "nowhere" });
+  assert.equal(nowhere.next.action, "outside");
+  assert.equal(nowhere.result.start?.name, "apartLeft");
+  assert.equal(nowhere.result.path, undefined);
+  assert.equal(nowhere.result.candidates, undefined);
+
+  // The type both ends name is a seam between them, but no code runs in it.
+  const typed = { from: "typeLeft", to: "typeRight" } as const;
+  const shared = await trace({ ...typed, focus: "all" });
+  assert.equal(shared.next.action, "inspect");
+  assert.deepEqual(
+    shared.result.junctions?.map(({ name }) => name),
+    ["TypeShared"],
+  );
+  const executed = await trace({ ...typed, focus: "execution" });
+  assert.equal(executed.next.action, "outside");
+  assert.equal(executed.result.junctions, undefined);
+
+  // Types alone: neither the call of a function that names one, nor the
+  // dispatch that leads from an implementation to its callers.
+  for (const [from, reached] of [
+    ["TypeBase", ["TypeMiddle", "typeBoundary", "TypeLeaf"]],
+    ["Silent.fire", []],
+  ] as const)
+    assert.deepEqual(
+      (
+        await trace({ from, direction: "reverse", focus: "types" })
+      ).result.reached.map(({ name }) => name),
+      reached,
+    );
+
   for (const [direction, completeStart, omittedStart] of [
     ["forward", "leafStart", "chainStart"],
     ["reverse", "leaf", "chainTail"],
@@ -299,5 +345,23 @@ export async function test_ttscgraph_trace_reports_path_and_walk_bounds(): Promi
     });
     assert.equal(result.result.hops.length, 4);
     assert.equal(result.result.truncated, truncated);
+  }
+  // Two hops for each node. Four relations to one node take all four, so the
+  // second node has no hop left although it has a place.
+  for (const [maxNodes, numHops, reached] of [
+    [2, 4, ["manyTarget"]],
+    [3, 5, ["manyTarget", "TypeOther"]],
+  ] as const) {
+    const { result } = await trace({
+      from: "manyStart",
+      focus: "all",
+      maxNodes,
+    });
+    assert.equal(result.hops.length, numHops);
+    assert.deepEqual(
+      result.reached.map(({ name }) => name),
+      reached,
+    );
+    assert.equal(result.truncated, maxNodes === 2);
   }
 }

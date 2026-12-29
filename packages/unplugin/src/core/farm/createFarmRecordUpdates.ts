@@ -37,20 +37,26 @@
  * waits until the compiler is idle (`compiling`, with Farm 2's
  * `waitForCompileFinish`). Moves heard while it waits are one update of all
  * their files. A file whose modules ran in the compile it waited for is left
- * out, since updating it again would run them twice (samchon/ttsc#2669).
+ * out, since updating it again would run them twice (samchon/ttsc#2669). A Farm
+ * 1 compiler that never becomes idle ends the wait with a report, and the next
+ * move starts another one.
  *
  * @evidence contracts/common.md#principled-implementation Each request is the one Farm's own watcher makes for a changed path, through the API that mode uses, so Farm's HMR, queueing and resource writing apply unchanged; it is made only once no hook of the compile is on the stack and the compiler is idle.
  * @evidence contracts/common.md#clear-and-simple-design One owner holds the current compiler and server and turns the moves of one wait into one request; the bridge only announces moves.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No Farm watcher, event or private member is touched; only the plugin hooks and update methods Farm publishes are used, and each major receives only the hooks its plugin API defines.
  * @evidence contracts/common.md#meaningful-documentation The comment states why Farm cannot observe the files, which API each mode uses, how the two majors are told apart, how Farm 1's server hook joins the plugin and how failures surface.
  * @evidence contracts/portability.md#os-neutral-implementation Each file is handed back in the absolute native spelling the adapter registered it under.
- * @evidence contracts/performance.md#efficient-algorithms One asynchronous Farm call for all files moved until the compiler is idle; Farm 1, which has no readiness promise, is rechecked every 10 ms only while it compiles.
+ * @evidence contracts/performance.md#efficient-algorithms One asynchronous Farm call for all files moved until the compiler is idle; Farm 1, which has no readiness promise, is rechecked every 10 ms only while it compiles, up to a limit.
  * @evidence contracts/performance.md#reuse-equivalent-work A run the awaited compile already made is not requested again.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the latest compiler and server are retained, replaced when Farm creates new ones, and the files awaiting an idle compiler, released as their request is made.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the latest compiler and server are retained, replaced when Farm creates new ones, and the files awaiting an idle compiler, released as their request is made or their wait ends.
  */
 export function createFarmRecordUpdates(
-  /** Runs a recheck after a delay; a Node timer if omitted. */
-  timer: (callback: () => void, delay: number) => unknown = setTimeout,
+  /**
+   * Runs a recheck after a delay; if omitted, a Node timer that keeps no
+   * process alive.
+   */
+  timer: (callback: () => void, delay: number) => unknown = (callback, delay) =>
+    setTimeout(callback, delay).unref(),
 ): {
   /**
    * The Farm plugin hooks that hand over the compiler and the dev server. The
@@ -142,17 +148,25 @@ export function createFarmRecordUpdates(
  * Leave the hook a move may have been announced from, then wait until the
  * compiler is idle: Farm 2 through its readiness promise, Farm 1, which has
  * none, by rechecking its `compiling` flag.
+ *
+ * Farm 1 clears the flag only after a compile that succeeds, and `farm watch`
+ * runs on after one that failed. The rechecks therefore end, with an error that
+ * says so (#3830).
  */
 async function untilIdle(
   compiler: FarmUpdateCompiler,
   later: (callback: () => void, delay: number) => unknown,
 ): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
-  while (compiler.compiling === true) {
+  for (let waited = 0; compiler.compiling === true; waited += IDLE_RECHECK_MS) {
     if (typeof compiler.waitForCompileFinish === "function")
       await (compiler.waitForCompileFinish as () => Promise<void>)();
-    if (compiler.compiling === true)
-      await new Promise<void>((resolve) => later(resolve, IDLE_RECHECK_MS));
+    if (compiler.compiling !== true) return;
+    if (waited >= IDLE_LIMIT_MS)
+      throw new Error(
+        `the compiler stayed busy for ${IDLE_LIMIT_MS / 60_000} minutes, so changed modules were not updated. Farm 1 stays busy after its first compile failed; restart it once the error is repaired.`,
+      );
+    await new Promise<void>((resolve) => later(resolve, IDLE_RECHECK_MS));
   }
 }
 
@@ -169,6 +183,9 @@ function report(compiler: FarmUpdateCompiler, error: unknown): void {
 
 /** How often a Farm 1 compiler, which has no readiness promise, is rechecked. */
 const IDLE_RECHECK_MS = 10;
+
+/** The rechecks one wait makes at most, as time; far longer than a compile. */
+const IDLE_LIMIT_MS = 600_000;
 
 /** The Farm compiler members a request uses, in both majors. */
 interface FarmUpdateCompiler {

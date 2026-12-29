@@ -25,6 +25,10 @@ export function collectClockProbes(
   now: number = Date.now(),
 ): void {
   if (collected.has(directory)) return;
+  if (collected.size >= MAX_COLLECTED) {
+    const oldest = collected.values().next().value;
+    if (oldest !== undefined) collected.delete(oldest);
+  }
   collected.add(directory);
   let names: string[];
   try {
@@ -52,3 +56,4 @@ const SETTLED_AGE_MS = 10 * 60 * 1000;
 
 /** The directories this process has collected. */
 const collected = new Set<string>();
+const MAX_COLLECTED = 64;

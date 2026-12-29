@@ -1,43 +1,31 @@
 package linthost
 
-import (
-  "sync/atomic"
+import shimast "github.com/microsoft/typescript-go/shim/ast"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-)
-
-// reactJSXNoUndef rejects JSX elements whose tag is a bare uppercase
-// identifier that has no value-level declaration anywhere in the source
-// file. Lowercase tags are intrinsic HTML; qualified `<Foo.Bar>` forms
-// are skipped because resolving the outer name requires module-level
-// information that belongs to the type checker.
+// reactJSXNoUndef rejects a component that nothing in scope declares or imports.
+// For a member tag such as `<A.B>` it asks about the first name.
+//
+// As upstream does, it takes a name of any meaning for declared, a type too. It
+// does not follow the workaround of upstream that takes the names of the first
+// scope in the file for visible everywhere.
 //
 // Reference: https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/jsx-no-undef.md
 type reactJSXNoUndef struct{}
 
 func (reactJSXNoUndef) Name() string { return "react/jsx-no-undef" }
 func (reactJSXNoUndef) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindJsxElement, shimast.KindJsxSelfClosingElement}
+  return []shimast.Kind{shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement}
 }
 
 func (reactJSXNoUndef) Check(ctx *Context, node *shimast.Node) {
-  info := reactJSXElementFromNode(node)
-  if info.opening == nil {
+  component := componentOfTag(node)
+  if component == nil {
     return
   }
-  tagNode := reactExtrasOpeningTagNameNode(info.opening)
-  name := identifierText(tagNode)
-  if name == "" {
-    return
+  name := identifierText(component)
+  if lexicalScopesOf(ctx, component).bindingMeaning(component, name, anyMeaning, shimast.KindUnknown) == nil {
+    ctx.Report(node, "'"+name+"' is not defined.")
   }
-  first := name[0]
-  if first < 'A' || first > 'Z' {
-    return
-  }
-  if ctx.reactDeclaredNames()[name] {
-    return
-  }
-  ctx.Report(info.opening, "'"+name+"' is not defined.")
 }
 
 // reactDisplayName rejects `React.memo(...)` / `forwardRef(...)`
@@ -80,84 +68,6 @@ func (reactDisplayName) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "Component definition is missing display name.")
 }
 
-// reactExtrasOpeningTagNameNode returns the TagName node from either a
-// JsxOpeningElement (the node on a paired JsxElement) or a
-// JsxSelfClosingElement directly.
-func reactExtrasOpeningTagNameNode(opening *shimast.Node) *shimast.Node {
-  if opening == nil {
-    return nil
-  }
-  switch opening.Kind {
-  case shimast.KindJsxOpeningElement:
-    el := opening.AsJsxOpeningElement()
-    if el == nil {
-      return nil
-    }
-    return el.TagName
-  case shimast.KindJsxSelfClosingElement:
-    el := opening.AsJsxSelfClosingElement()
-    if el == nil {
-      return nil
-    }
-    return el.TagName
-  }
-  return nil
-}
-
-// reactDeclaredNamesKey is the fileMemo sentinel under which a file's set
-// of value-level declared names is cached.
-type reactDeclaredNamesKey struct{}
-
-// reactDeclaredNamesCollectCount records how many times
-// reactExtrasFileDeclaredNames walks a file. The memoized accessor triggers
-// it once per file, so a regression back to the per-tag walk makes this scale
-// with the JSX-element count — the property the scaling test pins. Read only
-// by tests; the per-file atomic add is negligible next to the walk it guards.
-var reactDeclaredNamesCollectCount atomic.Int64
-
-// reactDeclaredNames returns the set of value-level names declared anywhere
-// in this file, computed once per file and cached on the shared fileMemo so
-// react/jsx-no-undef does an O(1) membership check per capitalized tag rather
-// than walking the whole file per JSX element. Without a memo (a Context built
-// outside the engine) it recomputes, matching the pre-memoization behavior.
-func (c *Context) reactDeclaredNames() map[string]bool {
-  if cached, ok := c.fileValue(reactDeclaredNamesKey{}); ok {
-    return cached.(map[string]bool)
-  }
-  names := reactExtrasFileDeclaredNames(c)
-  c.setFileValue(reactDeclaredNamesKey{}, names)
-  return names
-}
-
-// reactExtrasFileDeclaredNames collects every name bound in the source file
-// by an import, a function or class, a variable, a parameter, an element of a
-// destructuring pattern or an enum. It reads the whole file because JSX names
-// resolve lexically in the surrounding closure, not against a single statement
-// list.
-func reactExtrasFileDeclaredNames(ctx *Context) map[string]bool {
-  reactDeclaredNamesCollectCount.Add(1)
-  names := map[string]bool{}
-  forEachFileNodeOf(ctx, []shimast.Kind{
-    shimast.KindFunctionDeclaration,
-    shimast.KindFunctionExpression,
-    shimast.KindClassDeclaration,
-    shimast.KindClassExpression,
-    shimast.KindVariableDeclaration,
-    shimast.KindParameter,
-    shimast.KindBindingElement,
-    shimast.KindEnumDeclaration,
-    shimast.KindImportClause,
-    shimast.KindNamespaceImport,
-    shimast.KindImportSpecifier,
-    shimast.KindImportEqualsDeclaration,
-  }, func(child *shimast.Node) {
-    if name := identifierText(child.Name()); name != "" {
-      names[name] = true
-    }
-  })
-  return names
-}
-
 // reactExtrasIsDisplayNameWrapperCall reports whether the call
 // expression is `React.memo`, `React.forwardRef`, or a bare `memo` /
 // `forwardRef` invocation — the wrappers whose inner anonymous function
@@ -166,11 +76,11 @@ func reactExtrasIsDisplayNameWrapperCall(call *shimast.CallExpression) bool {
   if call == nil {
     return false
   }
-  name := callCalleeName(call)
+  name := identifierText(call.Expression)
   if name == "memo" || name == "forwardRef" {
     return true
   }
-  _, prop, ok := reactPropertyAccessParts(call.Expression)
+  _, prop, ok := propertyAccessParts(call.Expression)
   return ok && (prop == "memo" || prop == "forwardRef")
 }
 

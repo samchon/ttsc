@@ -39,10 +39,7 @@ func TestServeDigestsProveTextAfterParsing(t *testing.T) {
       Key:   "1:source:src/main.ts",
       Nodes: []graph.DumpNode{{ID: "src/main.ts#main:function", Name: item.text}},
     }
-    digest, encoded, err := encodeServeGraphShard(&shard)
-    if err != nil {
-      t.Fatal(err)
-    }
+    digest, encoded := encodeServeGraphShard(&shard)
     var parsed serveGraphShard
     if err := json.Unmarshal(encoded, &parsed); err != nil {
       t.Fatal(err)
@@ -57,8 +54,8 @@ func TestServeDigestsProveTextAfterParsing(t *testing.T) {
     if !bytes.Equal(again, encoded) {
       t.Errorf("%q is written as\n%s\nand read as\n%s", item.text, encoded, again)
     }
-    if proven, err := digestJSON(parsed); err != nil || proven != digest {
-      t.Errorf("%q: the reader computes %s, %v; want %s", item.text, proven, err, digest)
+    if proven := digestJSON(parsed); proven != digest {
+      t.Errorf("%q: the reader computes %s, want %s", item.text, proven, digest)
     }
   }
 }

@@ -11,10 +11,8 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "fmt"
-  "io"
   "sort"
   "strings"
 
@@ -29,10 +27,10 @@ type noRestrictedSyntaxOption struct {
   messageSet bool
 }
 
+// noRestrictedSyntaxOptionKey tells the options of a list apart. A selector
+// string and an object with that selector are two options.
 type noRestrictedSyntaxOptionKey struct {
-  selector   string
-  message    string
-  messageSet bool
+  option     noRestrictedSyntaxOption
   structured bool
 }
 
@@ -118,96 +116,55 @@ func compileNoRestrictedSyntaxOptions(raw json.RawMessage) ([]compiledNoRestrict
 }
 
 func decodeNoRestrictedSyntaxOptions(raw json.RawMessage) ([]noRestrictedSyntaxOption, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+  if string(raw) == "null" {
     return nil, nil
   }
-  encoded := make([]json.RawMessage, 0, 1)
-  if raw[0] == '[' {
-    if err := decodeStrictJSON(raw, &encoded); err != nil {
-      return nil, fmt.Errorf("no-restricted-syntax options must be selector strings or {selector,message} objects: %w", err)
-    }
-  } else {
-    encoded = append(encoded, append(json.RawMessage(nil), raw...))
+  encoded, err := positionalRuleOptions(raw)
+  if err != nil {
+    return nil, fmt.Errorf("no-restricted-syntax options must be selector strings or {selector,message} objects: %w", err)
   }
 
   options := make([]noRestrictedSyntaxOption, 0, len(encoded))
   seen := make(map[noRestrictedSyntaxOptionKey]struct{}, len(encoded))
   for index, item := range encoded {
-    item = bytes.TrimSpace(item)
-    if len(item) == 0 {
-      return nil, fmt.Errorf("no-restricted-syntax option %d is empty", index+1)
-    }
-    option := noRestrictedSyntaxOption{}
-    uniquenessKey := noRestrictedSyntaxOptionKey{}
-    switch item[0] {
-    case '"':
-      if err := decodeStrictJSON(item, &option.selector); err != nil {
-        return nil, fmt.Errorf("no-restricted-syntax option %d must be a selector string: %w", index+1, err)
+    var option noRestrictedSyntaxOption
+    structured := item[0] == '{'
+    if structured {
+      var selector, message *string
+      if err := readRuleObjectInAnyCase(item, map[string]func(json.RawMessage) error{
+        "selector": ruleOptionValue(&selector, "a string"),
+        "message":  ruleOptionValue(&message, "a string"),
+      }); err != nil {
+        refused := err.(*ruleOptionError)
+        switch {
+        case refused.unknown:
+          return nil, fmt.Errorf("no-restricted-syntax option %d must contain only selector and message: json: unknown field %q", index+1, refused.name)
+        case refused.name == "":
+          return nil, fmt.Errorf("no-restricted-syntax option %d must contain only selector and message: %w", index+1, refused.cause)
+        }
+        return nil, fmt.Errorf("no-restricted-syntax option %d %s must be a string: expected JSON string", index+1, refused.name)
       }
-      uniquenessKey.selector = option.selector
-    case '{':
-      object := struct {
-        Selector json.RawMessage `json:"selector"`
-        Message  json.RawMessage `json:"message"`
-      }{}
-      if err := decodeStrictJSON(item, &object); err != nil {
-        return nil, fmt.Errorf("no-restricted-syntax option %d must contain only selector and message: %w", index+1, err)
-      }
-      if len(object.Selector) == 0 {
+      if selector == nil {
         return nil, fmt.Errorf("no-restricted-syntax option %d is missing selector", index+1)
       }
-      if err := decodeNoRestrictedSyntaxString(object.Selector, &option.selector); err != nil {
-        return nil, fmt.Errorf("no-restricted-syntax option %d selector must be a string: %w", index+1, err)
+      option.selector = *selector
+      if message != nil {
+        option.message, option.messageSet = *message, true
       }
-      if len(object.Message) != 0 {
-        if err := decodeNoRestrictedSyntaxString(object.Message, &option.message); err != nil {
-          return nil, fmt.Errorf("no-restricted-syntax option %d message must be a string: %w", index+1, err)
-        }
-        option.messageSet = true
-      }
-      uniquenessKey = noRestrictedSyntaxOptionKey{
-        selector:   option.selector,
-        message:    option.message,
-        messageSet: option.messageSet,
-        structured: true,
-      }
-    default:
+    } else if textOption(&option.selector)(item) != nil {
       return nil, fmt.Errorf("no-restricted-syntax option %d must be a selector string or {selector,message} object", index+1)
     }
     if strings.TrimSpace(option.selector) == "" {
       return nil, fmt.Errorf("no-restricted-syntax option %d selector must not be empty", index+1)
     }
-    if _, duplicate := seen[uniquenessKey]; duplicate {
+    key := noRestrictedSyntaxOptionKey{option: option, structured: structured}
+    if _, duplicate := seen[key]; duplicate {
       return nil, fmt.Errorf("no-restricted-syntax option %d duplicates an earlier option", index+1)
     }
-    seen[uniquenessKey] = struct{}{}
+    seen[key] = struct{}{}
     options = append(options, option)
   }
   return options, nil
-}
-
-func decodeNoRestrictedSyntaxString(raw json.RawMessage, out *string) error {
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) < 2 || trimmed[0] != '"' {
-    return fmt.Errorf("expected JSON string")
-  }
-  return decodeStrictJSON(trimmed, out)
-}
-
-func decodeStrictJSON(raw json.RawMessage, out any) error {
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  decoder.DisallowUnknownFields()
-  if err := decoder.Decode(out); err != nil {
-    return err
-  }
-  if err := decoder.Decode(&struct{}{}); err != io.EOF {
-    if err == nil {
-      return fmt.Errorf("multiple JSON values")
-    }
-    return err
-  }
-  return nil
 }
 
 func init() {

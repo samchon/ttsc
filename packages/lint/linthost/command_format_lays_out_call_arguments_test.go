@@ -1,6 +1,9 @@
 package linthost
 
-import "testing"
+import (
+  "strings"
+  "testing"
+)
 
 // TestCommandFormatLaysOutCallArguments verifies which argument of a call stays
 // on the line of its parenthesis and which calls put every argument on its own
@@ -481,9 +484,10 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
     "a as any": true, "a as unknown": true, "a as number": true, "a as boolean": true, "a as never": true,
     "a as undefined": true, "a as null": true, "a as object": true, "a as symbol": true, "a as bigint": true,
     `a as "x"`: true, "a as `x${string}`": true,
+    "make() - 1": true, "-make()": true, "`x${a}`": true,
 
-    "a ? b : c": false, "[a]": false, "{ a: 1 }": false, "a - b - c": false, "make() - 1": false, "-make()": false,
-    "`x${a}`": false, "make(1, 2)": false, "make(deep(1))": false, "make([1])": false, "make({ a: 1 })": false,
+    "a ? b : c": false, "[a]": false, "{ a: 1 }": false, "a - b - c": false,
+    "make(1) - 1": false, "`x${make(1)}`": false, "make(1, 2)": false, "make(deep(1))": false, "make([1])": false, "make({ a: 1 })": false,
     "make(a.b(1, 2).c)": false, "new Map([a])": false, "new Map(a, b)": false,
     "(a - b) as T": false, "make(1) as T": false, "a as string[][][]": false, "a as Map<A, B>": false,
     "a as A | B": false, "a as () => void": false, "a as [string]": false, "a satisfies A | B": false,
@@ -505,13 +509,20 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
       broken = callee + "(\n  " + description + ",\n  " + callback + " {\n    run();\n  },\n  " + rest + ",\n);\n"
       rest = ", " + rest
     }
+    name := callee + description[:1] + callback + rest
     src := callee + "(" + description + ", " + callback + " {\n  run();\n}" + rest + ");\n"
     want := broken
     if hugs {
       // No edit widens the widest line, so an exploded call would stay.
-      src, want = callee+"("+description+", "+callback+" { run(); }"+rest+");\n", src
+      src = callee + "(" + description + ", " + callback + " { run(); }" + rest + ");\n"
+      // The arguments stay, so the path of the callee breaks: before its last
+      // name, and only behind a name that is a path itself.
+      if last := strings.LastIndex(callee, "."); strings.Count(callee, ".") > 1 {
+        callee = callee[:last] + "\n  " + callee[last:]
+      }
+      want = callee + "(" + description + ", " + callback + " {\n  run();\n}" + rest + ");\n"
     }
-    cases = append(cases, formatCase{name: callee + description[:1] + callback + rest, src: src, want: want})
+    cases = append(cases, formatCase{name: name, src: src, want: want})
   }
   for _, callee := range []string{
     "it", "it.only", "it.skip", "describe", "describe.only", "describe.skip", "test", "test.only", "test.skip",
@@ -526,9 +537,14 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
   }
   testCall(true, "test", "`"+long+"`", "() =>", "")
   testCall(true, "test", "`"+long+"${a}`", "function ()", "")
-  testCall(false, "test", "NAME + `"+long+"`", "() =>", "")
   testCall(true, "test", `"`+long+`"`, "function (done)", "2500")
   testCall(false, "test", `"`+long+`"`, "function (a, b)", "2500")
   testCall(false, "test", `"`+long+`"`, "() =>", "LIMIT")
+  // A description that is no literal makes no test call, and breaks like any chain.
+  cases = append(cases, formatCase{
+    name: "test(NAME + description)",
+    src:  "test(NAME + `" + long + "`, () => {\n  run();\n});\n",
+    want: "test(\n  NAME +\n    `" + long + "`,\n  () => {\n    run();\n  },\n);\n",
+  })
   assertFormatCases(t, map[string]any{}, cases)
 }

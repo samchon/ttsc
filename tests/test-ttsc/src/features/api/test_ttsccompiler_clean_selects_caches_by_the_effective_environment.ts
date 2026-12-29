@@ -5,6 +5,7 @@ import path from "node:path";
 import { TtscCompiler } from "../../../../../packages/ttsc/src/TtscCompiler";
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { cleanCompilerCaches } from "../../../../../packages/ttsc/src/internal/cleanCompilerCaches";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -19,6 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    Add a machine-wide directory, which only a clean without one removes.
  * 3. Clean two instances whose environment objects change after construction.
  * 4. Clean through a linked project and compare the reported spellings.
+ * 5. Clean a directory that has no config, and refuse a named config that is
+ *    missing.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscCompiler.clean and the operation it delegates to run on seeded directories; the reported paths and the complete list of surviving directories are asserted.
  * @evidence contracts/testing.md#independent-expectations The rows name the removed directories by the documented ownership: plugins and recorded answers of any selected root, go-build and package-artifacts only of a default root or one named ttsc, a dedicated Go cache, the legacy directories, the recorded answers of the installation, and never GOCACHE or what a process owns beside those answers.
@@ -96,15 +99,12 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
       ),
     );
   };
-  const failures: Error[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
+  const ledger = new TestFailureLedger();
+  const check = (name: string, run: () => void): void =>
+    ledger.row(name, () => {
       seed();
       run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+    });
   const requireRemoved = (
     removed: readonly string[],
     expected: readonly string[],
@@ -270,6 +270,15 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
     seed();
     requireRemoved(clean("selected", "selected-go"), [...selected, ...always]);
   });
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Clean selected other caches");
+  check("a directory without a config is its own project", () => {
+    const bare = path.join(root, "bare");
+    const kept = path.join(bare, "node_modules", ".cache", "ttsc", "plugins");
+    const clean = (tsconfig?: string): string[] =>
+      new TtscCompiler({ cwd: bare, env: none, tsconfig }).clean();
+    fs.mkdirSync(kept, { recursive: true });
+    assert.throws(() => clean("absent.json"), /absent\.json/);
+    assert.equal(fs.existsSync(kept), true);
+    assert.deepEqual(clean(), [kept]);
+  });
+  ledger.throwIfFailed("Clean selected other caches");
 }

@@ -7,8 +7,7 @@ import "testing"
 // invalidation decides wrongly or leaves to its caller, and still reuses results
 // when the declarations stay the same (#2011, #2222).
 //
-//   - A consumer of a global has no edge to the file that declares it. TypeScript
-//     7.0 lists every file for such a change and then discards the list.
+//   - A consumer of a global has no edge to the file that declares it.
 //   - An unaffected file's diagnostics are copied with the locations they were
 //     computed at. Lines added above a declaration, or a syntax error that comes
 //     and goes, leave such a location on a replaced file.

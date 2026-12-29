@@ -9,22 +9,6 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs"
 )
 
-// IsProjectConfig reports whether name identifies a config of the Program,
-// including inherited configs and project references. Both the driver and
-// lint must reload when an import exposes one of these inputs as a source.
-//
-// @evidence contracts/common.md#principled-implementation The root command line, the compiler's resolved references and their extended files identify the inputs that a source update cannot replace.
-// @evidence contracts/common.md#clear-and-simple-design Driver and lint use one identity check for each config and its bases.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts A JSON import alone cannot certify that a file is safe to edit in place.
-// @evidence contracts/common.md#meaningful-documentation The summary identifies the covered config graph and the reload decision.
-// @evidence contracts/portability.md#os-neutral-implementation The compiler's path keys and the supplied filesystem's real paths handle case and links.
-// @evidence contracts/performance.md#efficient-algorithms Visit each resolved reference once without copying lists of extended files.
-// @evidence contracts/performance.md#reuse-equivalent-work Resolve the candidate at most once and only when a lexical comparison is insufficient.
-// @evidence contracts/performance.md#bound-retention-and-release-resources No path or Program survives the lookup through this function.
-func IsProjectConfig(program *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, disk vfs.FS, name tspath.RootedFilePath) bool {
-  return projectInput(program, parsed, disk, name, nil)
-}
-
 // ManifestAliases indexes inputs of one set of resolutions. Config holds
 // response files and manifests read during project parsing. Graph holds the
 // Program's manifest reads. Keep Config across graph rebuilds and reset the
@@ -57,41 +41,30 @@ type ManifestAliases struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Share the index while command, project and graph inputs stay valid.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Only lexical and physical input keys enter the index. No Program or text survives the call through this method.
 func (aliases *ManifestAliases) IsResolutionInput(program *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, disk vfs.FS, name tspath.RootedFilePath) bool {
-  return projectInput(program, parsed, disk, name, aliases)
-}
-
-// A nil index limits the lookup to configs for IsProjectConfig.
-func projectInput(program *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, disk vfs.FS, name tspath.RootedFilePath, aliases *ManifestAliases) bool {
-  if aliases != nil && strings.EqualFold(name.BaseName(), "package.json") {
+  if strings.EqualFold(name.BaseName(), "package.json") {
     return true
   }
   if program == nil {
     return false
   }
-  var targets map[tspath.PathKey]struct{}
-  if aliases == nil {
-    targets = (shimcompiler.MissedLookups{}).ResolutionInputs(program, parsed, disk, nil)
-  } else {
-    if aliases.targets == nil {
-      graph := shimcompiler.MissedLookups{Manifests: aliases.Graph}
-      if len(aliases.Config) == 0 && len(graph.Manifests) == 0 {
-        for _, info := range program.PackageJsonCacheEntries {
-          if info.Exists() {
-            graph.Manifests = append(graph.Manifests, info.PackageDirectory.ResolveFile("package.json"))
-          }
+  if aliases.targets == nil {
+    graph := shimcompiler.MissedLookups{Manifests: aliases.Graph}
+    if len(aliases.Config) == 0 && len(graph.Manifests) == 0 {
+      for _, info := range program.PackageJsonCacheEntries {
+        if info.Exists() {
+          graph.Manifests = append(graph.Manifests, info.PackageDirectory.ResolveFile("package.json"))
         }
       }
-      aliases.targets = graph.ResolutionInputs(program, parsed, disk, aliases.Config)
     }
-    targets = aliases.targets
+    aliases.targets = graph.ResolutionInputs(program, parsed, disk, aliases.Config)
   }
-  if _, found := targets[shimcompiler.ProgramPathKey(program, name)]; found {
+  if _, found := aliases.targets[shimcompiler.ProgramPathKey(program, name)]; found {
     return true
   }
   physical := tspath.RootedFilePathFromPath(disk.Realpath(name.AsPath()))
-  if aliases != nil && strings.EqualFold(physical.BaseName(), "package.json") {
+  if strings.EqualFold(physical.BaseName(), "package.json") {
     return true
   }
-  _, found := targets[shimcompiler.ProgramPathKey(program, physical)]
+  _, found := aliases.targets[shimcompiler.ProgramPathKey(program, physical)]
   return found
 }

@@ -18,7 +18,7 @@ export namespace LintConfigCase {
 
   /** The record of one evaluation, and what it did to make it. */
   export interface IGraph {
-    /** Inputs whose content was read. */
+    /** How often the content of an input was read. */
     reads: number;
     finalizeDependencies: () => Dependency[];
     /** The resolve hook, which asks `next` what a request resolves to. */
@@ -29,19 +29,31 @@ export namespace LintConfigCase {
     ) => { url: string };
   }
 
-  const { createDependencyGraph, evaluateLintConfig } = createRequire(
-    import.meta.url,
-  )(path.join(LOADERS, "config_evaluation.cjs")) as {
-    createDependencyGraph: (
-      configUrl: string,
-      resolutionRoot: string,
-    ) => IGraph;
-    evaluateLintConfig: (
-      configUrl: string,
-      resolutionRoot: string,
-      chain: readonly string[] | null,
-    ) => Promise<Result>;
-  };
+  /** What one evaluation asks the environment. */
+  export interface IEnvironment {
+    /** Stands for `process.env` while the config runs. */
+    observed: NodeJS.ProcessEnv;
+    finalize: () => NonNullable<Result["environment"]>;
+    /** Runs work that is not the config's own. */
+    quietly: <T>(run: () => T) => T;
+  }
+
+  const { createDependencyGraph, createEnvironmentRecord, evaluateLintConfig } =
+    createRequire(import.meta.url)(
+      path.join(LOADERS, "config_evaluation.cjs"),
+    ) as {
+      createDependencyGraph: (
+        configUrl: string,
+        resolutionRoot: string,
+      ) => IGraph;
+      createEnvironmentRecord: () => IEnvironment;
+      evaluateLintConfig: (
+        configUrl: string,
+        resolutionRoot: string,
+        chain: readonly string[] | null,
+        options?: { compiled?: boolean },
+      ) => Promise<Result>;
+    };
 
   /** Writes a tree by relative path and returns its physical root. */
   export function tree(files: Record<string, string>): string {
@@ -59,12 +71,19 @@ export namespace LintConfigCase {
   export function evaluate(
     config: string,
     chain: readonly string[] | null = [config],
+    options?: { compiled?: boolean },
   ): Promise<Result> {
     return evaluateLintConfig(
       pathToFileURL(config).href,
       path.dirname(config),
       chain,
+      options,
     );
+  }
+
+  /** Starts to observe the environment of this process. */
+  export function environment(): IEnvironment {
+    return createEnvironmentRecord();
   }
 
   /** Starts the record of a config's evaluation without evaluating it. */

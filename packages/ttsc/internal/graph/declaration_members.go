@@ -20,10 +20,9 @@ func structuralMemberName(symbol *shimast.Symbol) (string, bool) {
     case parent.Kind == shimast.KindClassExpression:
       owner = classExpressionOwner(parent)
     case isParameterProperty(declaration):
-      class := parent.Parent
-      if class != nil && class.Kind == shimast.KindClassExpression {
+      if class := parent.Parent; class.Kind == shimast.KindClassExpression {
         owner = classExpressionOwner(class)
-      } else if class != nil && class.Symbol() != nil {
+      } else {
         owner = qualifiedName(class.Symbol())
       }
     }
@@ -42,9 +41,7 @@ func typeLiteralOwner(literal *shimast.Node) string {
     case shimast.KindUnionType, shimast.KindIntersectionType, shimast.KindParenthesizedType:
       continue
     case shimast.KindTypeAliasDeclaration, shimast.KindPropertySignature, shimast.KindPropertyDeclaration:
-      if node.Symbol() != nil {
-        return qualifiedName(node.Symbol())
-      }
+      return qualifiedName(node.Symbol())
     }
     break
   }
@@ -62,7 +59,7 @@ func typeLiteralMembers(typeNode *shimast.Node) []*shimast.Node {
   walk = func(node *shimast.Node) {
     if node.Kind == shimast.KindTypeLiteral {
       literal := node.AsTypeLiteralNode()
-      if typeLiteralOwner(node) == "" || literal.Members == nil {
+      if typeLiteralOwner(node) == "" {
         return
       }
       for _, member := range literal.Members.Nodes {
@@ -96,48 +93,61 @@ func isParameterProperty(node *shimast.Node) bool {
 // boundClassExpression unwraps the transparent expression forms around a
 // variable's class initializer, without guessing classes returned by factories.
 func boundClassExpression(binding *shimast.Node) *shimast.Node {
-  variable := binding.AsVariableDeclaration()
-  if variable == nil {
-    return nil
-  }
-  node := variable.Initializer
-  for node != nil {
-    switch node.Kind {
-    case shimast.KindClassExpression:
-      return node
-    case shimast.KindParenthesizedExpression, shimast.KindAsExpression, shimast.KindSatisfiesExpression,
-      shimast.KindTypeAssertionExpression, shimast.KindNonNullExpression:
-      node = node.Expression()
-    default:
-      return nil
-    }
+  if node := unwrapExpression(binding.Initializer()); node != nil && node.Kind == shimast.KindClassExpression {
+    return node
   }
   return nil
 }
 
 // classExpressionOwner uses the outer binding even for a named expression;
 // its internal class name is private to that expression's body.
+//
+// A destructuring pattern is no symbol, so the first name it declares stands
+// for it, in braces, whether or not the class has a name of its own. A scope
+// declares a name once, which keeps two such classes apart, and no identifier
+// has a brace, which keeps their members apart from those of a type with that
+// name (samchon/ttsc#4050). A pattern that declares nothing names no owner.
 func classExpressionOwner(expression *shimast.Node) string {
   if binding := classExpressionBinding(expression); binding != nil {
     return qualifiedName(binding.Symbol())
   }
-  return ""
+  parent := wrappedParent(expression)
+  if parent.Kind != shimast.KindVariableDeclaration {
+    return ""
+  }
+  symbol := firstPatternSymbol(parent.Name())
+  if symbol == nil {
+    return ""
+  }
+  name := "{" + simpleName(symbol) + "}"
+  if prefix := containerPrefix(symbol); prefix != "" {
+    return prefix + "." + name
+  }
+  return name
+}
+
+// firstPatternSymbol returns the symbol of the first name that a destructuring
+// pattern declares, or nil for a pattern without a name and for no pattern.
+func firstPatternSymbol(name *shimast.Node) *shimast.Symbol {
+  if name == nil || !shimast.IsBindingPattern(name) {
+    return nil
+  }
+  for _, element := range name.AsBindingPattern().Elements.Nodes {
+    if symbol := element.Symbol(); symbol != nil && shimast.SymbolNameOf(symbol) != "" {
+      return symbol
+    }
+    if symbol := firstPatternSymbol(element.Name()); symbol != nil {
+      return symbol
+    }
+  }
+  return nil
 }
 
 // classExpressionBinding preserves the actual declaration behind an owner
 // name, so a shadowing local cannot borrow a same-named indexed value.
 func classExpressionBinding(expression *shimast.Node) *shimast.Node {
-  for parent := expression.Parent; parent != nil; parent = parent.Parent {
-    switch parent.Kind {
-    case shimast.KindParenthesizedExpression, shimast.KindAsExpression, shimast.KindSatisfiesExpression,
-      shimast.KindTypeAssertionExpression, shimast.KindNonNullExpression:
-      continue
-    case shimast.KindVariableDeclaration:
-      if parent.Symbol() != nil && boundClassExpression(parent) == expression {
-        return parent
-      }
-    }
-    break
+  if parent := wrappedParent(expression); parent.Kind == shimast.KindVariableDeclaration && parent.Symbol() != nil {
+    return parent
   }
   return nil
 }

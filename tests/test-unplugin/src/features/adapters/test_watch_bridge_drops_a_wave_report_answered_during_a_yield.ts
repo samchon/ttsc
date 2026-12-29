@@ -9,6 +9,7 @@ import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core
 import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 import { createScriptedTimers } from "../../internal/createScriptedTimers";
@@ -35,7 +36,7 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * @evidence contracts/testing.md#execution-ownership This source unit invokes the real bridge and observer with supported quiet watch/poll capabilities over temporary files and records. It launches no native host or producer; finally closes each bridge and clears its timers.
  */
 export async function test_watch_bridge_drops_a_wave_report_answered_during_a_yield(): Promise<void> {
-  const failures: unknown[] = [];
+  const failures = new TestFailureLedger();
   for (const mode of ["answered", "unanswered", "stale"] as const) {
     const root = TestProject.createProject({
       "first.ts": "first",
@@ -117,22 +118,17 @@ export async function test_watch_bridge_drops_a_wave_report_answered_during_a_yi
           "a completed delivery cannot acquire an old signal",
         );
     } catch (error) {
-      failures.push(new Error(mode, { cause: error }));
+      failures.add(new Error(mode, { cause: error }));
     } finally {
       await bridge.close();
     }
   }
   for (const observed of ["recorded", "vanished"] as const)
     for (const edited of [true, false])
-      try {
-        await assertObservedAgain(observed, edited);
-      } catch (error) {
-        failures.push(
-          new Error(`${observed}, edited: ${edited}`, { cause: error }),
-        );
-      }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "yielded bridge acknowledgments");
+      await failures.rowAsync(`${observed}, edited: ${edited}`, () =>
+        assertObservedAgain(observed, edited),
+      );
+  failures.throwIfFailed("yielded bridge acknowledgments");
 }
 
 /**

@@ -10,7 +10,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies a resident list still has its bundled libraries before watch skips
  * the compiler listing. A restored timestamp can hide a removal (#3521).
  *
- * 1. Translate a list twice and require the same result object.
+ * 1. Translate a list twice and require the same result object, and none for a
+ *    compiler without the library (samchon/ttsc#2801).
  * 2. Remove a library, replace it with a directory and restore the file.
  * 3. Remove a link target while keeping the reported paths fixed.
  *
@@ -42,6 +43,12 @@ export function test_compiler_program_files_recheck_bundled_libraries(): void {
       several ? [library, source, second, library] : [source, library],
     );
     assert.equal(read(), first);
+    ledger.row("another compiler has its own libraries", () => {
+      const other = path.join(root, "other", "tsc");
+      fs.mkdirSync(path.dirname(other), { recursive: true });
+      assert.equal(CompilerProgramFiles.fromHost(report, other), undefined);
+      assert.deepEqual(read(), first);
+    });
     fs.unlinkSync(library);
     fs.utimesSync(directory, 1, 1);
     ledger.row("missing library with restored directory time", () => {

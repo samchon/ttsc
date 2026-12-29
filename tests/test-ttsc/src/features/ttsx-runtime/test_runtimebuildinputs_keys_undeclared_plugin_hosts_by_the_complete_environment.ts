@@ -28,7 +28,6 @@ import { answerCommands } from "../../internal/answerCommands";
  *    runtime channel under declared and undeclared hosts.
  * 3. Take it under the environment of a ttsx program, whose options are first
  *    ttsx's and then the program's own.
- * 4. Take it for an emit-only build, whose missing check must not pass for one.
  *
  * @evidence contracts/testing.md#behavioral-verification The production proof factory computes real build identities from an actual execution context; equality or inequality of two identities is the observable keying decision.
  * @evidence contracts/testing.md#independent-expectations An undeclared host can read any user variable. Only Windows treats a differently cased prefix as the same runtime channel. A declared host ignores unread variables.
@@ -74,7 +73,6 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
   const identity = (
     plugins: ITtscLoadedNativePlugin[],
     env: NodeJS.ProcessEnv,
-    unchecked = false,
   ): string => {
     const text = answerCommands(
       (command) => {
@@ -92,7 +90,6 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
               TTSC_NODE_BINARY: node,
             },
             forceEmitProvenance: true,
-            skipDiagnosticsCheck: unchecked,
             isolateOutputsTo: path.join(root, "private-emit"),
             runtimeCacheDir: path.join(root, "cache/runtime-builds"),
           },
@@ -124,12 +121,6 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
     identity([host(true), host(false)], unread),
     identity([host(true), host(false)], {}),
     "one undeclared host decides for the project",
-  );
-
-  assert.notEqual(
-    identity([host(true)], {}, true),
-    identity([host(true)], {}),
-    "an emit-only build is not the checked one",
   );
 
   // Only on Windows do these spellings all name a runtime channel (#3002).

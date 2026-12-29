@@ -19,10 +19,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    digest is the frame the native peer's test also writes out.
  * 2. Create an uncounted file: the selection stays current. Create the missing
  *    counted one: it does not.
+ * 3. Digest a directory whose entries all count, with a file, a folder and, on
+ *    POSIX, a link. Digest one that is not there. On POSIX also ask for one
+ *    that is a link to itself: that is no absence, so it is refused.
  *
  * @evidence contracts/testing.md#behavioral-verification The launcher's own capture and validation run over real files.
  * @evidence contracts/testing.md#independent-expectations The digest is framed by hand from the physical directory, the entry's name and its kind, as the Go test `TestLSPReloadDirectoriesCountNamedEntries` frames it.
- * @evidence contracts/testing.md#distinguishing-cases One counted entry exists and one is missing; an uncounted and a counted creation differ only in name.
+ * @evidence contracts/testing.md#distinguishing-cases One counted entry exists and one is missing; an uncounted and a counted creation differ only in name. A link is framed with its target, and a missing directory differs from an empty one.
  * @evidence contracts/testing.md#execution-ownership In-process calls over a temporary directory; no server starts.
  */
 export function test_ttscserver_selection_snapshot_counts_only_named_directory_entries(): void {
@@ -52,4 +55,29 @@ export function test_ttscserver_selection_snapshot_counts_only_named_directory_e
   assert.equal(initialLSPProjectInputSnapshotIsCurrent(snapshot), true);
   fs.writeFileSync(path.join(root, "absent.ts"), "");
   assert.equal(initialLSPProjectInputSnapshotIsCurrent(snapshot), false);
+
+  const all = path.join(root, "all");
+  fs.mkdirSync(path.join(all, "folder"), { recursive: true });
+  fs.writeFileSync(path.join(all, "file.ts"), "");
+  const entries = ["file.ts\0file\0", "folder\0directory\0"];
+  if (process.platform !== "win32") {
+    fs.symlinkSync("../present.ts", path.join(all, "link.ts"));
+    entries.push("link.ts\0symlink\0../present.ts");
+  }
+  const digest = (name: string): string =>
+    LSPProjectInputDigest.lspProjectInputReloadDirectoryDigest(
+      path.join(root, name),
+    );
+  assert.equal(
+    digest("all"),
+    hash(`directory\0${physical}/all\0${hash(entries.join("\0"))}`),
+  );
+  assert.equal(
+    digest("absent"),
+    hash(`directory\0${physical}/absent\0${hash("missing\0")}`),
+  );
+  if (process.platform !== "win32") {
+    fs.symlinkSync("loop", path.join(root, "loop"));
+    assert.throws(() => digest("loop"), { code: "ELOOP" });
+  }
 }

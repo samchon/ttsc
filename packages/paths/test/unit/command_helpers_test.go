@@ -13,10 +13,6 @@ import (
   shared "github.com/samchon/ttsc/packages/paths/test/internal/shared"
 )
 
-// commandVersion mirrors the version constant `plugin/main.go` hands to the
-// shared dispatch; only the dispatch semantics, not the number, matter here.
-const commandVersion = "test"
-
 type transformResult struct {
   TypeScript map[string]string `json:"typescript"`
 }
@@ -26,7 +22,7 @@ type transformResult struct {
 // It returns the dispatch status and both captured streams.
 func runCommand(args ...string) (int, string, string) {
   var stdout, stderr bytes.Buffer
-  status := utility.RunCommandWithIO("@ttsc/paths", commandVersion, args, &stdout, &stderr)
+  status := utility.RunCommandWithIO("@ttsc/paths", "", args, &stdout, &stderr)
   return status, stdout.String(), stderr.String()
 }
 

@@ -32,7 +32,7 @@ func unitPhysical(_, name string, follow bool) string {
       break
     }
     target := string(buffer[:size])
-    if size > 1 && target[0] != '\\' && target[1] != ':' {
+    if size > 0 && !IsPathSeparator(target[0]) && (size == 1 || target[1] != ':') {
       target = place[:unitParent(place)] + `\` + target
     }
     if place, err = syscall.FullPath(target); err != nil {
@@ -79,11 +79,23 @@ func unitSpelling(place string) string {
     return ""
   }
   buffer := make([]uint16, syscall.MAX_LONG_PATH)
-  size, err := windows.GetFinalPathNameByHandle(handle, &buffer[0], uint32(len(buffer)), 0)
-  syscall.CloseHandle(handle)
-  if err != nil {
-    return ""
+  var size uint32
+  for {
+    size, err = windows.GetFinalPathNameByHandle(handle, &buffer[0], uint32(len(buffer)), 0)
+    if err != nil {
+      syscall.CloseHandle(handle)
+      return ""
+    }
+    if size < uint32(len(buffer)) {
+      break
+    }
+    if size > 1<<16 {
+      syscall.CloseHandle(handle)
+      return ""
+    }
+    buffer = make([]uint16, size+1)
   }
+  syscall.CloseHandle(handle)
   spelled := syscall.UTF16ToString(buffer[:size])
   if len(spelled) > 6 && unitBegins(spelled, `\\?\`) && spelled[5] == ':' {
     return spelled[4:]

@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification resolvePopulationBase and display preserve authored root spelling across six Windows path shapes.
  * @evidence contracts/testing.md#independent-expectations Six literal locations and unchanged declared roots are independent display expectations.
  * @evidence contracts/testing.md#distinguishing-cases In-project, ascending and same-volume paths contrast with different-volume roots, a bare drive root and a UNC share.
- * @evidence contracts/testing.md#execution-ownership TestALocationIsSpelledTheWayAReaderOpensIt is a Windows-only Go unit entry of package evidence, run by go test on a Windows host. It creates real NTFS directory junctions through linkWindowsPopulationDirectory and drives the rule in-process; it starts no ttsc check, lint sidecar or installed consumer.
+ * @evidence contracts/testing.md#execution-ownership TestALocationIsSpelledTheWayAReaderOpensIt is a Windows-only Go unit entry of package evidence, run by go test on a Windows host. It calls resolvePopulationBase and display on path strings and touches no filesystem.
  */
 func TestALocationIsSpelledTheWayAReaderOpensIt(t *testing.T) {
   project := `C:\home\me\project`
@@ -40,10 +40,10 @@ func TestALocationIsSpelledTheWayAReaderOpensIt(t *testing.T) {
   } {
     base := resolvePopulationBase(project, entry.declared)
     if got := base.display("requirements/pricing.md"); got != entry.expected {
-      t.Fatalf("root %q location = %q, want %q", entry.declared, got, entry.expected)
+      t.Errorf("root %q location = %q, want %q", entry.declared, got, entry.expected)
     }
     if base.Declared != entry.declared {
-      t.Fatalf("root %q declared = %q", entry.declared, base.Declared)
+      t.Errorf("root %q declared = %q", entry.declared, base.Declared)
     }
   }
 }

@@ -6,10 +6,14 @@ import (
   "testing"
 )
 
-// TestCommandCheckCorpusCleanProjectExitsZero keeps the native corpus clean
-// source and all eight original rule policies at the owning check boundary.
-// A violating-source control prevents a universally successful command from
-// passing the original zero-exit assertion.
+// TestCommandCheckCorpusCleanProjectExitsZero verifies `check` exits with zero
+// and prints nothing for a project that breaks none of its eight rules.
+//
+// A command that judged nothing would pass as well, so the same project also
+// runs with a violation.
+//
+//  1. Check the clean source under rules of every severity.
+//  2. Put a `var` into the source, and require its error and exit code two.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual check command accepts the original clean string/value.length/void source under all eight lint-violations rule policies with no output, then reports a no-var error after only the source is changed.
 // @evidence contracts/testing.md#independent-expectations Authored clean syntax violates none of the eight canonical rules, independently requiring status zero and empty stdout/stderr; the added var control independently requires status two and a no-var diagnostic.
@@ -31,7 +35,7 @@ func TestCommandCheckCorpusCleanProjectExitsZero(t *testing.T) {
   args := []string{"check", "--cwd", root, "--noEmit", "--plugins-json", lintManifest(t)}
   code, stdout, stderr := runCommand(t, args)
   if code != 0 || stdout != "" || stderr != "" {
-    t.Fatalf("original clean corpus failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+    t.Errorf("original clean corpus failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }
   writeFile(t, filepath.Join(root, "src", "main.ts"), "export var value: string = \"hi\";\n")
   code, stdout, stderr = runCommand(t, args)

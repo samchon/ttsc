@@ -14,7 +14,7 @@ Source: [`eslint-plugin-unicorn`](https://github.com/sindresorhus/eslint-plugin-
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 Rules whose native port is registered but intentionally diagnostic-free are marked as illustrative in their detailed section.
 
@@ -37,7 +37,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-for-loop`](#rule-unicorn-no-for-loop): Prefer `for...of` over index-based `for` loops over arrays.
 - [`unicorn/no-hex-escape`](#rule-unicorn-no-hex-escape): Prefer Unicode escape over hexadecimal escape.
 - [`unicorn/no-immediate-mutation`](#rule-unicorn-no-immediate-mutation): Reject changing a variable directly after its assignment.
-- [`unicorn/no-instanceof-builtins`](#rule-unicorn-no-instanceof-builtins): Reject `instanceof Array`, `instanceof Error`, `instanceof Map`, etc., they fail across realms and for subclasses.
+- [`unicorn/no-instanceof-builtins`](#rule-unicorn-no-instanceof-builtins): Reject `instanceof` with `Array`, `Function` and the wrappers of the primitives.
 - [`unicorn/no-invalid-fetch-options`](#rule-unicorn-no-invalid-fetch-options): Reject GET / HEAD `fetch()` calls that also set a request `body`.
 - [`unicorn/no-invalid-remove-event-listener`](#rule-unicorn-no-invalid-remove-event-listener): Reject `removeEventListener` calls whose handler argument is a fresh function reference.
 - [`unicorn/no-keyword-prefix`](#rule-unicorn-no-keyword-prefix): Reject identifiers that start with a reserved word.
@@ -67,10 +67,10 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-unused-properties`](#rule-unicorn-no-unused-properties): Reject object properties that are never read after definition.
 - [`unicorn/no-useless-collection-argument`](#rule-unicorn-no-useless-collection-argument): Reject useless initializer arguments on collection constructors.
 - [`unicorn/no-useless-error-capture-stack-trace`](#rule-unicorn-no-useless-error-capture-stack-trace): Reject `Error.captureStackTrace(this, MyError)` in the constructor of a built-in error's subclass.
-- [`unicorn/no-useless-fallback-in-spread`](#rule-unicorn-no-useless-fallback-in-spread): Reject `...(x ?? {})` and similar fallbacks.
+- [`unicorn/no-useless-fallback-in-spread`](#rule-unicorn-no-useless-fallback-in-spread): Reject `...(x ?? {})` and similar fallbacks in an object spread.
 - [`unicorn/no-useless-iterator-to-array`](#rule-unicorn-no-useless-iterator-to-array): Reject `iterator.toArray()` where the iterator works directly.
 - [`unicorn/no-useless-length-check`](#rule-unicorn-no-useless-length-check): Reject `arr.length` checks that the iteration method itself already handles.
-- [`unicorn/no-useless-promise-resolve-reject`](#rule-unicorn-no-useless-promise-resolve-reject): Reject `return Promise.resolve(x)` / `return Promise.reject(e)` inside `async` functions.
+- [`unicorn/no-useless-promise-resolve-reject`](#rule-unicorn-no-useless-promise-resolve-reject): Reject `return Promise.resolve(x)` / `return Promise.reject(e)` inside `async` functions and promise callbacks.
 - [`unicorn/no-useless-spread`](#rule-unicorn-no-useless-spread): Reject spreads that build a collection only to take it apart.
 - [`unicorn/no-useless-switch-case`](#rule-unicorn-no-useless-switch-case): Reject `case` clauses with an empty body that immediately precede a `default`.
 - [`unicorn/no-useless-undefined`](#rule-unicorn-no-useless-undefined): Reject explicit `undefined` returns in functions without a return type.
@@ -79,11 +79,11 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 ### Prefer
 
 - [`unicorn/prefer-add-event-listener`](#rule-unicorn-prefer-add-event-listener): Prefer `addEventListener` / `removeEventListener` over assigning to `on*` properties.
-- [`unicorn/prefer-array-find`](#rule-unicorn-prefer-array-find): Prefer `Array#find` over `filter(...)[0]`.
+- [`unicorn/prefer-array-find`](#rule-unicorn-prefer-array-find): Prefer `Array#find` and `Array#findLast` over a `filter(...)` of which one element is read.
 - [`unicorn/prefer-array-flat`](#rule-unicorn-prefer-array-flat): Prefer `Array#flat` over legacy flattening idioms.
 - [`unicorn/prefer-array-flat-map`](#rule-unicorn-prefer-array-flat-map): Prefer `Array#flatMap` over `map(...).flat()`.
 - [`unicorn/prefer-array-index-of`](#rule-unicorn-prefer-array-index-of): Prefer `indexOf` / `lastIndexOf` over `findIndex` / `findLastIndex`.
-- [`unicorn/prefer-array-some`](#rule-unicorn-prefer-array-some): Prefer `Array#some` over `filter(...).length > 0` and `filter(...).length !== 0`.
+- [`unicorn/prefer-array-some`](#rule-unicorn-prefer-array-some): Prefer `Array#some` over `filter(...).length > 0`, a tested `find(...)` and `findIndex(...) !== -1`.
 - [`unicorn/prefer-at`](#rule-unicorn-prefer-at): Prefer `Array#at` / `String#at` over index arithmetic from the end.
 - [`unicorn/prefer-bigint-literals`](#rule-unicorn-prefer-bigint-literals): Prefer `1n` over `BigInt(1)` and `BigInt("1")`.
 - [`unicorn/prefer-blob-reading-methods`](#rule-unicorn-prefer-blob-reading-methods): Prefer `Blob#arrayBuffer()` / `Blob#text()` over `FileReader#readAsArrayBuffer` / `readAsText`.
@@ -93,15 +93,15 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-date-now`](#rule-unicorn-prefer-date-now): Prefer `Date.now()` over `new Date().getTime()` / `+new Date()`.
 - [`unicorn/prefer-default-parameters`](#rule-unicorn-prefer-default-parameters): Prefer default parameter syntax over an `x = x ?? default` that starts the function body.
 - [`unicorn/prefer-dom-node-append`](#rule-unicorn-prefer-dom-node-append): Prefer `Node#append` over `Node#appendChild`.
-- [`unicorn/prefer-dom-node-dataset`](#rule-unicorn-prefer-dom-node-dataset): Prefer `Element#dataset` over `getAttribute` / `setAttribute` for `data-*` attributes.
+- [`unicorn/prefer-dom-node-dataset`](#rule-unicorn-prefer-dom-node-dataset): Prefer `Element#dataset` over the attribute methods for `data-*` attributes.
 - [`unicorn/prefer-dom-node-remove`](#rule-unicorn-prefer-dom-node-remove): Prefer `ChildNode#remove` over `parent.removeChild(child)`.
 - [`unicorn/prefer-dom-node-text-content`](#rule-unicorn-prefer-dom-node-text-content): Prefer `Node#textContent` over `HTMLElement#innerText`.
 - [`unicorn/prefer-event-target`](#rule-unicorn-prefer-event-target): Prefer `EventTarget` over Node's `EventEmitter`.
-- [`unicorn/prefer-export-from`](#rule-unicorn-prefer-export-from): Prefer `export ... from` over importing-then-re-exporting in two statements.
+- [`unicorn/prefer-export-from`](#rule-unicorn-prefer-export-from): Export an imported name by `export … from`.
 - [`unicorn/prefer-global-this`](#rule-unicorn-prefer-global-this): Prefer `globalThis` over `window`, `self`, and `global`.
 - [`unicorn/prefer-import-meta-properties`](#rule-unicorn-prefer-import-meta-properties): Prefer `import.meta.dirname` / `import.meta.filename` over `fileURLToPath` workarounds.
-- [`unicorn/prefer-includes`](#rule-unicorn-prefer-includes): Prefer `String#includes` / `Array#includes` over `indexOf(...) !== -1`.
-- [`unicorn/prefer-json-parse-buffer`](#rule-unicorn-prefer-json-parse-buffer): Prefer passing a `Buffer` directly to `JSON.parse` (Node 21+).
+- [`unicorn/prefer-includes`](#rule-unicorn-prefer-includes): Prefer `String#includes` / `Array#includes` over `indexOf(...) !== -1` and `some(x => x === value)`.
+- [`unicorn/prefer-json-parse-buffer`](#rule-unicorn-prefer-json-parse-buffer): Read a file for `JSON.parse` without the encoding UTF-8.
 - [`unicorn/prefer-keyboard-event-key`](#rule-unicorn-prefer-keyboard-event-key): Prefer `KeyboardEvent#key` over the deprecated `KeyboardEvent#keyCode` / `charCode` / `which`.
 - [`unicorn/prefer-logical-operator-over-ternary`](#rule-unicorn-prefer-logical-operator-over-ternary): Prefer `a || b` / `a ?? b` over the equivalent ternary.
 - [`unicorn/prefer-math-min-max`](#rule-unicorn-prefer-math-min-max): Prefer `Math.min` / `Math.max` over ternaries computing the same value.
@@ -109,7 +109,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-modern-dom-apis`](#rule-unicorn-prefer-modern-dom-apis): Prefer `before` / `after` / `replaceWith` over `insertBefore` / `replaceChild` / `insertAdjacentText`.
 - [`unicorn/prefer-modern-math-apis`](#rule-unicorn-prefer-modern-math-apis): Prefer `Math.log10` / `Math.log2` / `Math.hypot` / `Math.abs` over their legacy approximations.
 - [`unicorn/prefer-module`](#rule-unicorn-prefer-module): Prefer ES modules over CommonJS.
-- [`unicorn/prefer-native-coercion-functions`](#rule-unicorn-prefer-native-coercion-functions): Prefer the bare `String` / `Number` / `Boolean` / `BigInt` functions over `x => String(x)` arrow wrappers.
+- [`unicorn/prefer-native-coercion-functions`](#rule-unicorn-prefer-native-coercion-functions): Prefer the bare `String` / `Number` / `Boolean` / `BigInt` functions over functions that only wrap one.
 - [`unicorn/prefer-negative-index`](#rule-unicorn-prefer-negative-index): Prefer negative-index lookups over `arr.length - 1` / `arr.length - 2` arithmetic.
 - [`unicorn/prefer-node-protocol`](#rule-unicorn-prefer-node-protocol): Prefer `node:fs` / `node:path` / etc. over the bare Node builtin specifier.
 - [`unicorn/prefer-number-properties`](#rule-unicorn-prefer-number-properties): Prefer `Number.isNaN` / `Number.parseInt` / `Number.NaN` over their global counterparts.
@@ -123,17 +123,17 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-set-has`](#rule-unicorn-prefer-set-has): Prefer `Set#has` over `Array#includes` for an array that is only searched, and more than once.
 - [`unicorn/prefer-set-size`](#rule-unicorn-prefer-set-size): Prefer `Set#size` over `[...set].length`.
 - [`unicorn/prefer-simple-condition-first`](#rule-unicorn-prefer-simple-condition-first): Place identifier and strict-comparison gates before complex conditions in boolean `&&` / `||` chains.
-- [`unicorn/prefer-single-call`](#rule-unicorn-prefer-single-call): Prefer a single `push` / `unshift` with multiple arguments.
-- [`unicorn/prefer-spread`](#rule-unicorn-prefer-spread): Prefer spread over a single-argument `Array.from`.
+- [`unicorn/prefer-single-call`](#rule-unicorn-prefer-single-call): Prefer a single `push`, `unshift`, `classList.add`, `classList.remove` or `importScripts` with multiple arguments.
+- [`unicorn/prefer-spread`](#rule-unicorn-prefer-spread): Prefer `[...items]` over `Array.from()`, `concat()`, `slice()`, `toSpliced()` and `split("")`.
 - [`unicorn/prefer-string-raw`](#rule-unicorn-prefer-string-raw): Prefer `String.raw` for path literals and other strings.
-- [`unicorn/prefer-string-replace-all`](#rule-unicorn-prefer-string-replace-all): Prefer `String#replaceAll(literal, replacement)` over `replace(/literal/g, replacement)`.
+- [`unicorn/prefer-string-replace-all`](#rule-unicorn-prefer-string-replace-all): Prefer `text.replaceAll()` over `text.replace()` with a global pattern.
 - [`unicorn/prefer-string-slice`](#rule-unicorn-prefer-string-slice): Prefer `String#slice` over the deprecated `substr` / `substring`.
 - [`unicorn/prefer-string-starts-ends-with`](#rule-unicorn-prefer-string-starts-ends-with): Prefer `String#startsWith` / `String#endsWith` over equivalent `RegExp#test` and slice-then-compare idioms.
 - [`unicorn/prefer-string-trim-start-end`](#rule-unicorn-prefer-string-trim-start-end): Prefer `String#trimStart` / `String#trimEnd` over the deprecated `trimLeft` / `trimRight`.
-- [`unicorn/prefer-structured-clone`](#rule-unicorn-prefer-structured-clone): Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))` for deep cloning.
+- [`unicorn/prefer-structured-clone`](#rule-unicorn-prefer-structured-clone): Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))` and `_.cloneDeep(x)` for deep cloning.
 - [`unicorn/prefer-switch`](#rule-unicorn-prefer-switch): Prefer `switch` over chains of three or more `if` / `else if` branches comparing the same discriminant.
 - [`unicorn/prefer-ternary`](#rule-unicorn-prefer-ternary): Prefer a ternary over `if` / `else`.
-- [`unicorn/prefer-top-level-await`](#rule-unicorn-prefer-top-level-await): Prefer top-level `await` over `.then` / IIFE wrappers in ES modules.
+- [`unicorn/prefer-top-level-await`](#rule-unicorn-prefer-top-level-await): Prefer top-level `await` over promise chains and IIFE wrappers in ES modules.
 - [`unicorn/prefer-type-error`](#rule-unicorn-prefer-type-error): Require throwing `TypeError` when the surrounding `if` is a runtime type check.
 
 ### Require
@@ -146,34 +146,34 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 
 ### Consistency
 
-- [`unicorn/consistent-assert`](#rule-unicorn-consistent-assert): Enforce consistent assertion style when using `node:assert`.
+- [`unicorn/consistent-assert`](#rule-unicorn-consistent-assert): Prefer `assert.ok(value)` over `assert(value)`.
 - [`unicorn/consistent-date-clone`](#rule-unicorn-consistent-date-clone): Prefer passing a `Date` directly to the `Date` constructor.
 - [`unicorn/consistent-destructuring`](#rule-unicorn-consistent-destructuring): Once a property is destructured from an object, require subsequent reads to use the destructured binding.
 - [`unicorn/consistent-empty-array-spread`](#rule-unicorn-consistent-empty-array-spread): Reject a ternary spread in an array literal that spreads an array or no array.
 - [`unicorn/consistent-existence-index-check`](#rule-unicorn-consistent-existence-index-check): Compare a `const` index against the `-1` sentinel instead of against zero.
-- [`unicorn/consistent-function-scoping`](#rule-unicorn-consistent-function-scoping): Hoist function declarations to the highest scope.
+- [`unicorn/consistent-function-scoping`](#rule-unicorn-consistent-function-scoping): Report a function that captures nothing from the scope around it and can move out of it.
 - [`unicorn/consistent-template-literal-escape`](#rule-unicorn-consistent-template-literal-escape): Enforce a consistent style when escaping `${` in template literals.
 
 ### Other checks
 
 - [`unicorn/better-regex`](#rule-unicorn-better-regex): Rewrite regex literals into shorter, consistent, and safer form.
-- [`unicorn/catch-error-name`](#rule-unicorn-catch-error-name): Enforce a canonical parameter name in `catch` clauses.
+- [`unicorn/catch-error-name`](#rule-unicorn-catch-error-name): Enforce one parameter name (`error`) for a caught value.
 - [`unicorn/custom-error-definition`](#rule-unicorn-custom-error-definition): Require the constructor of an `Error` subclass to call `super(...)`.
 - [`unicorn/empty-brace-spaces`](#rule-unicorn-empty-brace-spaces): Reject whitespace inside empty `{}` braces.
 - [`unicorn/error-message`](#rule-unicorn-error-message): Require a non-empty `message` argument.
-- [`unicorn/escape-case`](#rule-unicorn-escape-case): Require consistent case for escape sequences.
+- [`unicorn/escape-case`](#rule-unicorn-escape-case): Require uppercase values in escape sequences.
 - [`unicorn/expiring-todo-comments`](#rule-unicorn-expiring-todo-comments): Require a `[condition]` after every `TODO`/`FIXME`/`XXX` marker of a comment.
-- [`unicorn/explicit-length-check`](#rule-unicorn-explicit-length-check): Require explicit comparison of `.length` / `.size`.
+- [`unicorn/explicit-length-check`](#rule-unicorn-explicit-length-check): Require `xs.length === 0` or `xs.length > 0` to ask whether a value is empty.
 - [`unicorn/filename-case`](#rule-unicorn-filename-case): Enforce a single case style (kebab / camel / snake / pascal) for source filenames and directory names.
 - [`unicorn/import-style`](#rule-unicorn-import-style): Restrict each module's allowed import styles.
 - [`unicorn/isolated-functions`](#rule-unicorn-isolated-functions): Reject references to outer-scope variables inside functions marked as isolated.
 - [`unicorn/new-for-builtins`](#rule-unicorn-new-for-builtins): Require `new` when calling builtin constructors like `Error`, `Map`, `Set`, `Date`.
 - [`unicorn/number-literal-case`](#rule-unicorn-number-literal-case): Enforce one consistent case for a numeric literal's prefix, hex digits, and exponent.
-- [`unicorn/numeric-separators-style`](#rule-unicorn-numeric-separators-style): Enforce `_` separator grouping in numeric literals.
+- [`unicorn/numeric-separators-style`](#rule-unicorn-numeric-separators-style): Enforce `_` between groups of digits in numeric literals.
 - [`unicorn/prevent-abbreviations`](#rule-unicorn-prevent-abbreviations): Apply canonical replacement semantics to bindings, compound names, opt-in property checks, and filenames.
-- [`unicorn/relative-url-style`](#rule-unicorn-relative-url-style): Enforce a single style for relative URLs passed to `new URL`.
+- [`unicorn/relative-url-style`](#rule-unicorn-relative-url-style): Reject a leading `./` that a relative URL passed to `new URL` does not need.
 - [`unicorn/string-content`](#rule-unicorn-string-content): Rewrite configured patterns inside string literals and template quasis.
-- [`unicorn/switch-case-braces`](#rule-unicorn-switch-case-braces): Enforce a consistent presence/absence of `{}` braces around `case` clauses inside `switch`.
+- [`unicorn/switch-case-braces`](#rule-unicorn-switch-case-braces): Require `{}` braces around the statements of a `case` or `default` clause, and reject them in an empty one.
 - [`unicorn/switch-case-break-position`](#rule-unicorn-switch-case-break-position): Require terminating statements to sit inside a `case` clause's sole block.
 - [`unicorn/template-indent`](#rule-unicorn-template-indent): Normalize selected multiline template bodies while preserving substitutions and raw escapes.
 - [`unicorn/text-encoding-identifier-case`](#rule-unicorn-text-encoding-identifier-case): Enforce a canonical case for text-encoding identifiers, the dash-less `"utf8"` by default.
@@ -210,7 +210,9 @@ export default {
 
 ### `unicorn/catch-error-name`
 
-Enforce a canonical parameter name (`error`) in `catch` clauses. A name that ends in `error` or `Error` passes, and so does an unused `_`.
+Enforce one parameter name (`error`) in `catch` clauses and in the functions written as the handler of `promise.catch(handler)` and `promise.then(done, handler)`. A name that ends in `error` or `Error` passes, also with underscores behind it, and so does an unused `_`.
+
+Where `error` is taken, the message names the first free one of `error_`, `error__` and so on.
 
 Example:
 
@@ -226,7 +228,7 @@ try {
 
 ### `unicorn/consistent-assert`
 
-Enforce consistent assertion style when using `node:assert`.
+Prefer `assert.ok(value)` over the bare call `assert(value)` of the function that `node:assert` and `node:assert/strict` export, whatever name the import gives it. A namespace import, a type-only import and an `assert` that the file does not import are not reported.
 
 Example:
 
@@ -234,7 +236,7 @@ Example:
 import assert from "node:assert";
 
 // reports: unicorn/consistent-assert (error)
-assert.equal(1, 1);
+assert(1 + 1 === 2);
 ```
 
 <a id="rule-unicorn-consistent-date-clone"></a>
@@ -303,7 +305,7 @@ Only a comparison on a `const` index binding is reported, matching the upstream 
 
 ### `unicorn/consistent-function-scoping`
 
-Hoist function declarations to the highest scope that does not capture any outer variables.
+Report a function that captures nothing from the scope around it and can move out of it.
 
 Example:
 
@@ -368,7 +370,7 @@ const o = { };
 
 ### `unicorn/error-message`
 
-Require a non-empty `message` argument when constructing a built-in `Error`.
+Require a non-empty `message` argument when constructing a built-in `Error`. The message is the second argument of `AggregateError` and the third of `SuppressedError`. A message that is an array, an object or a constant other than a text is reported too. A message that the file does not show, as in `new Error(text)`, is accepted.
 
 Example:
 
@@ -381,9 +383,9 @@ throw new Error();
 
 ### `unicorn/escape-case`
 
-Require consistent case for escape sequences (`\xA9` over `\xa9`, `\u00B5` over `\u00b5`).
+Require uppercase values in escape sequences (`\xA9` over `\xa9`, `\u00B5` over `\u00b5`, and in a regular expression `\cJ` over `\cj`).
 
-Escapes are read from the raw source of string literals and of every template segment, including the segments of an interpolated template. An escaped backslash opens no escape, so `"\\xa9"` is left alone, and an escape ends after its digits, so the letters trailing the canonical `"\x41bcd"` are not part of it. Tagged templates are skipped because the tag function observes the raw text, and the text of a JSX attribute because it has no escapes.
+Escapes are read from the raw source of string literals, regular expressions and every template segment, including the segments of an interpolated template. An escaped backslash opens no escape, so `"\\xa9"` is left alone, and an escape ends after its digits, so the letters trailing the canonical `"\x41bcd"` are not part of it. Tagged templates are skipped because the tag function observes the raw text, and the text of a JSX attribute because it has no escapes.
 
 Example:
 
@@ -410,9 +412,11 @@ export const legacyMode = true;
 
 ### `unicorn/explicit-length-check`
 
-Require explicit comparison of `.length` / `.size` instead of relying on truthy coercion.
+Require one spelling where code asks whether a `.length` or `.size` is zero: `xs.length === 0`, and `xs.length > 0`.
 
-The rule covers conditions, `!`, `Boolean(...)` and either side of `&&`. The number that `text.length || 80` gives is not reported, nor are `this.length` and a length beside its own check, as in `xs.length > 0 && xs.length`.
+The rule reports the bare number in a condition, a `!` or `Boolean()` around it, also through `&&` and `||`, and comparisons in another spelling, as `xs.length < 1`, `0 !== xs.length` and `!(xs.length > 0)`. It reports the number in an `&&` outside a condition too, although it may be the result there.
+
+The number that `text.length || 80` gives is not reported, nor are `this.length` and a member of an optional chain, which may be `undefined`.
 
 Example:
 
@@ -575,7 +579,7 @@ export default function () {
 
 ### `unicorn/no-array-callback-reference`
 
-Reject passing a function reference directly as the callback to `map` / `filter` / `forEach` / etc., which silently leaks extra index/array arguments to the callee.
+Reject passing a function reference directly as the callback to `map` / `filter` / `forEach` / etc., which silently leaks extra index/array arguments to the callee. Only a bare name such as `isEven` is reported, not `math.isEven` or `makePredicate()`.
 
 Example:
 
@@ -606,7 +610,7 @@ Example:
 
 ### `unicorn/no-array-method-this-argument`
 
-Reject the second `thisArg` argument to array methods; use an explicit closure instead.
+Reject the second `thisArg` argument to array methods and the third one to `Array.from` / `Array.fromAsync`; use an explicit closure instead.
 
 Example:
 
@@ -752,7 +756,7 @@ for (let i = 0; i < xs.length; i++) {
 
 Prefer Unicode escape (`\u00A9`) over hexadecimal escape (`\xA9`).
 
-Escapes are read from the raw source of string literals and of every template segment, including the segments of an interpolated template. An escaped backslash opens no escape, so `"\\x64"` is left alone. Tagged templates are skipped because the tag function observes the raw text, and the text of a JSX attribute because it has no escapes.
+Escapes are read from the raw source of string literals, regular expressions and every template segment, including the segments of an interpolated template. An escaped backslash opens no escape, so `"\\x64"` is left alone. Tagged templates are skipped because the tag function observes the raw text, and the text of a JSX attribute because it has no escapes.
 
 Example:
 
@@ -781,7 +785,9 @@ values.push(4);
 
 ### `unicorn/no-instanceof-builtins`
 
-Reject `instanceof Array`, `instanceof Error`, `instanceof Map`, etc., they fail across realms and for subclasses.
+Reject `instanceof Array`, `instanceof Function`, and `instanceof` with the wrappers `String`, `Number`, `Boolean`, `BigInt` and `Symbol`. An array of another realm is no instance of the `Array` here, and a primitive is no instance of its wrapper.
+
+A constructor that the file declares itself is not the built-in and is not reported, where the upstream rule reads the name alone.
 
 Example:
 
@@ -791,6 +797,13 @@ const x: unknown = [];
 if (x instanceof Array) {
   void x;
 }
+```
+
+With `{ "strategy": "strict" }`, the other built-in constructors are reported too: the errors, the collections, the buffers with their typed arrays, `Object`, `RegExp`, `Date`, `Promise`, `Proxy` and `FinalizationRegistry`:
+
+```jsonc
+// lint.config.json rule entry
+"unicorn/no-instanceof-builtins": ["error", { "strategy": "strict" }]
 ```
 
 <a id="rule-unicorn-no-invalid-fetch-options"></a>
@@ -824,7 +837,7 @@ el.removeEventListener("click", () => {});
 
 ### `unicorn/no-keyword-prefix`
 
-Reject identifiers that start with a reserved word (`newFoo`, `classBar`).
+Reject identifiers that start with a reserved word (`newFoo`, `classBar`) where they are declared. The local name of an import counts, and a renamed import does not: `import { newFoo as foo }` passes.
 
 Example:
 
@@ -898,7 +911,7 @@ if (x !== 0) {
 
 ### `unicorn/no-negation-in-equality-check`
 
-Reject `!a === b`; require `a !== b` or `!(a === b)`.
+Reject `!a === b`; require `a !== b` or `!(a === b)`. `!!a === b` and `(!a) === b` are accepted.
 
 Example:
 
@@ -1092,7 +1105,7 @@ const flat = [1, [2]].flat(1);
 
 ### `unicorn/no-unnecessary-array-splice-count`
 
-Reject `.length` / `Infinity` as the deleteCount argument to `splice` / `toSpliced`; omit it to delete to the end.
+Reject `.length` / `Infinity` as the deleteCount argument to `splice` / `toSpliced`; omit it to delete to the end. The length has to be the one of the same array, and a call that also inserts elements is not reported.
 
 Example:
 
@@ -1156,7 +1169,7 @@ export default {
 
 ### `unicorn/no-unnecessary-slice-end`
 
-Reject `.length` / `Infinity` as the end argument to `slice`; omit it to slice to the end.
+Reject `.length` / `Infinity` as the end argument to `slice`; omit it to slice to the end. The length has to be the one of the same value.
 
 Example:
 
@@ -1198,7 +1211,7 @@ const r = ((n) => (n > 0.5 ? 1 : 2))(Math.random());
 
 Reject object properties that are never read after definition.
 
-The rule follows every reference to a variable bound to an object literal (or annotated with an inline `{...}` type, including function parameters) and reports the properties no reference can reach. Static accesses must name the key, destructuring must bind it, and matching references recurse into nested objects. Any escape (aliasing, passing, returning, spreading, exporting, mutating, or a dynamic key access) conservatively keeps every property.
+The rule follows every reference to a variable bound to an object literal (or annotated with an inline `{...}` type, including function parameters) and reports the properties no reference can reach. Static accesses must name the key, destructuring must bind it, and matching references recurse into nested objects. Any escape (aliasing, passing, returning, spreading, exporting, mutating, or a dynamic key in an access or a pattern) conservatively keeps every property.
 
 Example:
 
@@ -1248,7 +1261,7 @@ void new MyError("x");
 
 ### `unicorn/no-useless-fallback-in-spread`
 
-Reject `...(x ?? {})` and similar fallbacks when spreading; the spread of `null` / `undefined` is already a no-op.
+Reject `...(x ?? {})` and similar fallbacks in an object spread, where `null` and `undefined` already add nothing. A spread in an array or a call needs an iterable value and keeps its fallback.
 
 Example:
 
@@ -1296,7 +1309,7 @@ const allPositive = xs.length === 0 || xs.every((x) => x > 0);
 
 ### `unicorn/no-useless-promise-resolve-reject`
 
-Reject `return Promise.resolve(x)` / `return Promise.reject(e)` inside `async` functions, `return x` and `throw e` work identically.
+Reject `return Promise.resolve(x)` / `return Promise.reject(e)` inside `async` functions and inside callbacks of `then`, `catch` and `finally`, where `return x` and `throw e` work identically.
 
 Example:
 
@@ -1345,7 +1358,7 @@ switch (x) {
 
 ### `unicorn/no-useless-undefined`
 
-Reject explicit `return undefined` and `return void 0` statements in functions without a return type. Default initializers and call arguments are not checked.
+Reject explicit `return undefined` and `return void 0` statements in functions without a return type. Default initializers and call arguments are not checked, because TypeScript may need them: `f(undefined)` fits a required parameter, and `x = undefined` makes a parameter optional.
 
 Example:
 
@@ -1386,7 +1399,7 @@ const n = 1E10;
 
 ### `unicorn/numeric-separators-style`
 
-Enforce `_` separator grouping (every 3 digits for decimal, every 4 for hex) in numeric literals.
+Enforce `_` between groups of digits. A decimal number has groups of three from five digits on, a binary and an octal one groups of four, and a hexadecimal one groups of two. The integer and the exponent group from the right, the fraction from the left: `12_345.678_9e10_000`. A literal without `_` is reported too. A legacy octal such as `0777` is not, because it may hold no `_`.
 
 Example:
 
@@ -1399,7 +1412,7 @@ const big = 1_2345;
 
 ### `unicorn/prefer-add-event-listener`
 
-Prefer `addEventListener` / `removeEventListener` over assigning to `on*` properties.
+Prefer `addEventListener` / `removeEventListener` over assigning to `on*` properties. A file that loads `koa` or `sax` passes, because their objects have no `addEventListener`.
 
 Example:
 
@@ -1413,7 +1426,7 @@ el.onclick = () => {};
 
 ### `unicorn/prefer-array-find`
 
-Prefer `Array#find` over `filter(...)[0]`. A `filter` that belongs to a library such as lodash, or whose argument is no callback, is not reported. The rule tells both by their spelling.
+Prefer `Array#find` over a `filter(...)` of which one element is read. It reports `[0]`, `at(0)` and `shift()`, `at(-1)` and `pop()` in favor of `findLast`, the destructuring `[x] = list.filter(f)`, and a variable whose every use reads the first element. A `filter` that belongs to a library such as lodash, or whose argument is no callback, is not reported. The rule tells both by their spelling.
 
 Example:
 
@@ -1427,7 +1440,7 @@ const first = xs.filter((x) => x > 1)[0];
 
 ### `unicorn/prefer-array-flat`
 
-Prefer `Array#flat` over legacy flattening idioms (`[].concat(...arrs)`, `reduce` with `concat`).
+Prefer `Array#flat` over legacy flattening idioms: `[].concat(...arrs)`, also through `apply` and `call`, `reduce` with `concat` or two spreads, `flatMap((x) => x)` and `_.flatten(arr)`.
 
 Example:
 
@@ -1453,7 +1466,7 @@ const result = [1, 2].map((x) => [x, x]).flat();
 
 ### `unicorn/prefer-array-index-of`
 
-Prefer `indexOf` / `lastIndexOf` over `findIndex` / `findLastIndex` when matching by `===`.
+Prefer `indexOf` / `lastIndexOf` over `findIndex` / `findLastIndex` when matching by `===`. A callback passes when the value it compares with depends on the element or on the callback itself.
 
 Example:
 
@@ -1467,7 +1480,7 @@ const i = xs.findIndex((x) => x === 2);
 
 ### `unicorn/prefer-array-some`
 
-Prefer `Array#some` over `filter(...).length > 0`, `filter(...).length !== 0` and `filter(...).length != 0`. A `filter` that belongs to a library such as lodash, or whose argument is no callback, is not reported. The rule tells both by their spelling.
+Prefer `Array#some` over `filter(...).length > 0`, `filter(...).length !== 0` and `filter(...).length != 0`. It also reports a `find(...)` or `findLast(...)` that is only tested, as in `if (list.find(f))`, or compared with `undefined`, and a comparison of `findIndex(...)` or `findLastIndex(...)` with `-1` or `0` that only asks for the presence. A method that belongs to a library such as lodash, or whose argument is no callback, is not reported. The rule tells both by their spelling.
 
 Example:
 
@@ -1481,7 +1494,7 @@ const hasLarge = xs.filter((x) => x > 1).length > 0;
 
 ### `unicorn/prefer-at`
 
-Prefer `Array#at` / `String#at` over negative index arithmetic when the indexed value and the `.length` receiver are the same runtime reference. Receiver mismatches are left unchanged because `.at(-N)` would select a different element. So are an assignment, an update and a `delete`, which `.at()` cannot do, and `arguments`, `children` and `childNodes`, which have no such method.
+Prefer `Array#at` / `String#at` over negative index arithmetic when the indexed value and the `.length` receiver are the same runtime reference. Receiver mismatches are left unchanged because `.at(-N)` would select a different element. The rule also reports `text.charAt(text.length - 1)`, one element of a slice from the end, as in `list.slice(-1)[0]` and `list.slice(-1).pop()`, and `_.last(list)`. An assignment, an update and a `delete` are not reported, because `.at()` cannot do them, nor are `arguments`, `children` and `childNodes`, which have no such method.
 
 Example:
 
@@ -1511,7 +1524,7 @@ const big = BigInt(1);
 
 ### `unicorn/prefer-blob-reading-methods`
 
-Prefer `Blob#arrayBuffer()` / `Blob#text()` over `FileReader#readAsArrayBuffer` / `readAsText`.
+Prefer `Blob#arrayBuffer()` / `Blob#text()` over `FileReader#readAsArrayBuffer` / `readAsText`. `readAsText` with an encoding passes, because `Blob#text()` always reads UTF-8.
 
 Example:
 
@@ -1544,7 +1557,7 @@ class C {
 
 ### `unicorn/prefer-classlist-toggle`
 
-Prefer `Element#classList.toggle(name, condition)` over manual `add` / `remove` branches. Both branches have to read the same element and the same class without a call; a spread and an optional `classList?.add` are not reported.
+Prefer `Element#classList.toggle(name, condition)` over manual `add` / `remove` branches of an `if` or a `?:`. Both branches have to read the same element and the same class without a call. The choice of the method, `classList[on ? "add" : "remove"](name)`, is reported too. A spread and an optional `classList?.add` are not.
 
 Example:
 
@@ -1576,7 +1589,7 @@ const code = "a".charCodeAt(0);
 
 ### `unicorn/prefer-date-now`
 
-Prefer `Date.now()` over `new Date().getTime()` / `+new Date()`.
+Prefer `Date.now()` over `new Date().getTime()` / `+new Date()` and over every other conversion of a `new Date()` to a number: `valueOf()`, `Number()`, `BigInt()`, unary `-` and the operators `-`, `*`, `/`, `%` and `**`, as in `new Date() - start`. Binary `+` joins texts and is not reported, nor is a `Date` constructed from an argument.
 
 Example:
 
@@ -1620,7 +1633,7 @@ parent.appendChild(child);
 
 ### `unicorn/prefer-dom-node-dataset`
 
-Prefer `Element#dataset` over `getAttribute` / `setAttribute` for `data-*` attributes.
+Prefer `Element#dataset` over `getAttribute`, `setAttribute`, `removeAttribute` and `hasAttribute` for `data-*` attributes. An awaited `getAttribute`, which belongs to a browser driver, is not reported.
 
 Example:
 
@@ -1649,7 +1662,7 @@ parent.removeChild(child);
 
 ### `unicorn/prefer-dom-node-text-content`
 
-Prefer `Node#textContent` over `HTMLElement#innerText`.
+Prefer `Node#textContent` over `HTMLElement#innerText`, also in a destructuring such as `const { innerText } = element`.
 
 Example:
 
@@ -1678,13 +1691,12 @@ const em = new EventEmitter();
 
 ### `unicorn/prefer-export-from`
 
-Prefer `export ... from` over importing-then-re-exporting in two statements.
+Prefer `export { a } from "b"` over importing a name and exporting it again. The rule reports each specifier of `export { a }`, also a renamed one, `export default a`, and `export const c = a` when nothing in the file reads `c`. A namespace has no form for a default export, so `export default ns` passes.
 
 Example:
 
 ```ts
 import { useState } from "react";
-
 // reports: unicorn/prefer-export-from (error)
 export { useState };
 ```
@@ -1706,7 +1718,7 @@ const root = window;
 
 ### `unicorn/prefer-import-meta-properties`
 
-Prefer `import.meta.dirname` / `import.meta.filename` over `fileURLToPath` workarounds.
+Prefer `import.meta.dirname` / `import.meta.filename` over `fileURLToPath(import.meta.url)`, `fileURLToPath(new URL(".", import.meta.url))` and `path.dirname(...)` of the file name of the module, which may be kept in a variable.
 
 Example:
 
@@ -1721,7 +1733,7 @@ const filename = fileURLToPath(import.meta.url);
 
 ### `unicorn/prefer-includes`
 
-Prefer `String#includes` / `Array#includes` over a comparison of `indexOf(...)` with `-1` or `0` that only asks for the presence. `_.indexOf(list, x)` takes the list as an argument and is not reported. Unlike upstream, the `-1` of an equality may also stand on the left.
+Prefer `String#includes` / `Array#includes` over a comparison of `indexOf(...)` or `lastIndexOf(...)` with `-1` or `0` that only asks for the presence, and over `some(x => x === value)`. `_.indexOf(list, x)` takes the list as an argument and is not reported. Unlike upstream, the `-1` of an equality may also stand on the left.
 
 Example:
 
@@ -1735,14 +1747,17 @@ const found = arr.indexOf(2) !== -1;
 
 ### `unicorn/prefer-json-parse-buffer`
 
-Prefer passing a `Buffer` directly to `JSON.parse` (Node 21+) instead of decoding to a string first.
+Read a file without the encoding UTF-8 when its content is only handed to `JSON.parse`, which decodes a `Buffer` itself. The rule reports the encoding of `x.readFile(path, "utf8")` and `x.readFileSync(path, "utf8")`, also as `{ encoding: "utf8" }`, through `await`, and through a variable that nothing else reads. An option beside `encoding` keeps the argument, and the call passes.
+
+The upstream rule drops the argument by a fix. The types of TypeScript let `JSON.parse` take a string only, so the call needs a type assertion after it, and here the change is a suggestion.
 
 Example:
 
 ```ts
-const buf = Buffer.from('{"ok":true}');
+import fs from "node:fs";
+
 // reports: unicorn/prefer-json-parse-buffer (error)
-const data = JSON.parse(buf.toString());
+const data = JSON.parse(fs.readFileSync("package.json", "utf8"));
 ```
 
 <a id="rule-unicorn-prefer-keyboard-event-key"></a>
@@ -1763,7 +1778,7 @@ const code = event.keyCode;
 
 ### `unicorn/prefer-logical-operator-over-ternary`
 
-Prefer `a || b` / `a ?? b` over the equivalent ternary `a ? a : b`.
+Prefer `a || b` / `a ?? b` over the equivalent ternary `a ? a : b` or `!a ? b : a`. `||` keeps the truthiness test and `??` tests only for `null` and `undefined`, so the rule reports without a fix.
 
 Example:
 
@@ -1777,7 +1792,7 @@ const y = x ? x : 0;
 
 ### `unicorn/prefer-math-min-max`
 
-Prefer `Math.min` / `Math.max` over ternaries computing the same value.
+Prefer `Math.min` / `Math.max` over ternaries computing the same value. An operand passes when its literal, its type assertion or the declaration of its variable shows that it is no number, because the built-ins throw for a `bigint` and give a number for a string or `Date`. The rule reads no other types, so an operand whose type is only inferred elsewhere is reported.
 
 Example:
 
@@ -1848,7 +1863,7 @@ require("path");
 
 ### `unicorn/prefer-native-coercion-functions`
 
-Prefer the bare `String` / `Number` / `Boolean` / `BigInt` functions over `x => String(x)` arrow wrappers.
+Prefer the bare `String` / `Number` / `Boolean` / `BigInt` functions over `x => String(x)` and every other function or method that only wraps one. A callback `x => x` of `every`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex` and `some` is reported in favor of `Boolean`.
 
 Example:
 
@@ -1861,7 +1876,7 @@ const xs = ["1", "2"].map((x) => Number(x));
 
 ### `unicorn/prefer-negative-index`
 
-Prefer negative-index lookups (`arr.at(-1)`, `arr.slice(-2)`) over `arr.length - 1` / `arr.length - 2` arithmetic.
+Prefer negative-index lookups (`arr.at(-1)`, `arr.slice(-2)`) over `arr.length - 1` / `arr.length - 2` arithmetic. The rule reads both arguments of `slice` and `subarray` and the first one of `splice`, `toSpliced` and `at`, also when the method is borrowed, as in `Array.prototype.slice.call(arr, arr.length - 1)`. The length has to be the one of the same value.
 
 Example:
 
@@ -1875,7 +1890,7 @@ const tail = a.slice(a.length - 1);
 
 ### `unicorn/prefer-node-protocol`
 
-Prefer `node:fs` / `node:path` / etc. over the bare Node builtin specifier.
+Prefer `node:fs` / `node:path` / etc. over the bare Node builtin specifier in imports, exports, `import(...)` as a call or a type, `require(...)` and `process.getBuiltinModule(...)`. The deprecated `punycode` and `sys` are accepted.
 
 Example:
 
@@ -1961,7 +1976,7 @@ try {
 
 ### `unicorn/prefer-prototype-methods`
 
-Prefer borrowing prototype methods (`Array.prototype.slice.call`) over `[].slice.call` empty-instance lookups.
+Prefer borrowing prototype methods (`Array.prototype.slice.call`) over `[].slice.call` empty-instance lookups and over the global `hasOwnProperty.call`.
 
 Example:
 
@@ -2091,7 +2106,7 @@ if (featureEnabled && isAllowed(user)) {
 
 ### `unicorn/prefer-single-call`
 
-Prefer a single `push` / `unshift` with multiple arguments over consecutive calls on the same array. Upstream covers `classList.add`, `classList.remove` and `importScripts` as well.
+Prefer a single `push`, `unshift`, `classList.add`, `classList.remove` or `importScripts` with multiple arguments over consecutive calls on the same object. The `push` of a stream takes one chunk and is not reported.
 
 Example:
 
@@ -2106,7 +2121,13 @@ xs.push(2);
 
 ### `unicorn/prefer-spread`
 
-Prefer spread (`[...items]`) over `Array.from(items)` with one argument. `Array.from({ length: 3 })` is not reported. The type of the argument is not read, so check that it is iterable.
+Prefer the spread operator over `Array.from(items)`, `items.concat(others)`, `items.slice()`, `items.toSpliced()` and `text.split("")`. The names of the methods decide, so a string with `concat` or `slice` is reported too. These calls pass:
+
+- `Array.from({ length: 3 })`, since a spread needs an iterable value. The type of any other argument is not read, so check that it is iterable.
+- `concat` on a text, a sum, the result of `join()`, or a name such as `Buffer`.
+- `slice` on `this`, on a new typed array or buffer, and on the names `arrayBuffer`, `blob`, `buffer` and `file`.
+
+The upstream rule also reports a receiver in an optional chain, as in `a?.b.concat(c)`. Here it passes, since the chain may give `undefined`, which a spread refuses.
 
 Example:
 
@@ -2137,7 +2158,9 @@ const q = "C:\\Users\tme";
 
 ### `unicorn/prefer-string-replace-all`
 
-Prefer `String#replaceAll(literal, replacement)` over `replace(/literal/g, replacement)`.
+Prefer `text.replaceAll(pattern, value)` over `text.replace(pattern, value)` when the pattern is a regular expression with the flag `g`: a literal, a `RegExp` with its flags written out, or a constant that holds one of them.
+
+In a call that already says `replaceAll`, a literal that stands for one fixed text, as `/\./g` does, is reported with the string for it. A pattern with another flag than `g`, `u` and `v` passes there.
 
 Example:
 
@@ -2203,7 +2226,7 @@ const s = "  hi  ".trimLeft();
 
 ### `unicorn/prefer-structured-clone`
 
-Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))` for deep cloning.
+Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))` and `_.cloneDeep(x)` for deep cloning.
 
 Example:
 
@@ -2217,7 +2240,7 @@ const clone = JSON.parse(JSON.stringify(original));
 
 ### `unicorn/prefer-switch`
 
-Prefer `switch` over chains of three or more `if` / `else if` branches comparing the same discriminant. Only `===` with a string or number literal on its right counts, and a discriminant with a call, which would run once per branch, is not reported.
+Prefer `switch` over chains of three or more `if` / `else if` branches comparing the same discriminant. Only `===` with a string or number literal on its right counts, and a discriminant with a call, which would run once per branch, is not reported. Branches with other conditions may stand before and after the three.
 
 Example:
 
@@ -2237,7 +2260,7 @@ if (k === "a") {
 
 ### `unicorn/prefer-ternary`
 
-Prefer a ternary over `if` / `else` whose two branches differ only in the right-hand side of a common assignment, `return`, or `throw`. An `else if` chain and a branch that already holds a ternary are not reported.
+Prefer a ternary over `if` / `else` whose two branches differ only in the right-hand side of a common assignment or in the value of a `return`, `throw`, `await` or `yield`. An `else if` chain and a branch that already holds a ternary are not reported.
 
 Example:
 
@@ -2257,7 +2280,7 @@ function f(): number {
 
 ### `unicorn/prefer-top-level-await`
 
-Prefer top-level `await` over `.then` chains, async IIFEs and bare calls of an async function of the file in ES modules. A promise that is awaited, kept in a variable, discarded by `void`, or passed to `Promise.all` and its siblings is not reported.
+Prefer top-level `await` over `.then`, `.catch` and `.finally` chains, async IIFEs and bare calls of an async function of the file in ES modules. A promise that is awaited, kept in a variable, discarded by `void`, or passed to `Promise.all` and its siblings is not reported.
 
 Example:
 
@@ -2296,7 +2319,7 @@ Apply the complete canonical replacement table to lexical bindings and their ref
 
 The established `unicorn/prevent-abbreviations` ID is retained for configuration compatibility. Its behavior follows the final upstream version before `eslint-plugin-unicorn` renamed the rule to `name-replacements` in June 2026.
 
-A binding is diagnosed once at its declaration. One collision-free replacement is autofixed across every reference, while ambiguous replacements are editor suggestions. Bindings declared with a named `export` modifier, plus ambient, cross-file-merged, JSX tag, `.vue` source, parameter-property, and attached-JSDoc `@param` bindings, remain diagnostic-only because a source-only rename cannot safely preserve their external names or references. A local binding re-exported through an export list remains fixable because the fixer preserves the external spelling (`export { err }` becomes `export { error as err }`). Default-export local names can likewise change without changing the external `default` name. The conservative `.vue` gate protects template references that are outside TypeScript's source-file AST.
+A binding is diagnosed once at its declaration. One collision-free replacement is autofixed across every reference, while ambiguous replacements are editor suggestions. Bindings declared with a named `export` modifier, plus ambient, cross-file-merged, JSX tag, `.vue` source, parameter-property, and attached-JSDoc `@param` bindings, remain diagnostic-only because a source-only rename cannot safely preserve their external names or references. A local binding re-exported through an export list remains fixable because the fixer preserves the external spelling (`export { err }` becomes `export { error as err }`). Default-export local names can likewise change without changing the external `default` name. The conservative `.vue` gate protects template references that are outside TypeScript's source-file AST. A file without `import` and `export` shares its top-level names with other scripts of the program. The fix renames such a name in its own file only, so rename the uses in other files yourself.
 
 The option object supports `replacements`, `extendDefaultReplacements`, `allowList`, `extendDefaultAllowList`, `ignore`, `checkVariables`, `checkProperties`, `checkFilenames`, `checkShorthandProperties`, `checkDefaultAndNamespaceImports`, and `checkShorthandImports`. Import controls accept `true`, `false`, or `"internal"`. The `ignore` option accepts regular-expression strings.
 
@@ -2329,7 +2352,7 @@ export default {
 
 ### `unicorn/relative-url-style`
 
-Enforce a single style (always leading `./` vs. never) for relative URLs passed to `new URL`.
+Reject a leading `./` in the relative URL passed to `new URL`, as in `new URL("./file.js", base)`. The `./` is kept where the URL would mean something else without it: before a scheme-like or a network path, and before an empty path, a query or a fragment unless the base is a literal directory.
 
 Example:
 
@@ -2430,7 +2453,7 @@ const label = "unicorn";
 
 ### `unicorn/switch-case-braces`
 
-Enforce a consistent presence/absence of `{}` braces around `case` clauses inside `switch`.
+Require `{}` braces around the statements of a `case` or `default` clause, and reject them in an empty one.
 
 Example:
 

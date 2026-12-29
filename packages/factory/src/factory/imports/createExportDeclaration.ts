@@ -1,6 +1,7 @@
 import type {
   ExportDeclaration,
   Expression,
+  ImportAttributes,
   ModifierLike,
   NamedExports,
   NamespaceExport,
@@ -17,7 +18,7 @@ import { createStringLiteral } from "../literals/createStringLiteral";
  * (undefined) for a bare `export *`. Set `isTypeOnly` to emit `export type`.
  * The `moduleSpecifier` is optional: supply it for a re-export with `from`, or
  * leave it off to export local bindings. A raw string is wrapped in a string
- * literal.
+ * literal. The `attributes` of a re-export print behind it as `with { ... }`.
  *
  * Given named exports of `a` re-exported from `"./mod"`, this prints:
  *
@@ -30,6 +31,7 @@ import { createStringLiteral } from "../literals/createStringLiteral";
  * @param isTypeOnly Whether this is a type-only import/export.
  * @param exportClause The export clause; omitted for `export *`.
  * @param moduleSpecifier The module specifier (the `from` target).
+ * @param attributes The import attributes of a re-export, if any.
  * @returns The created {@link ExportDeclaration}.
  * @evidence contracts/common.md#principled-implementation
  *   Named, namespace and omitted clauses distinguish brace exports, namespace
@@ -52,6 +54,7 @@ export const createExportDeclaration = (
   isTypeOnly: boolean,
   exportClause: NamedExports | NamespaceExport | undefined,
   moduleSpecifier?: Expression | string,
+  attributes?: ImportAttributes,
 ): ExportDeclaration =>
   make("ExportDeclaration", {
     modifiers,
@@ -61,4 +64,5 @@ export const createExportDeclaration = (
       typeof moduleSpecifier === "string"
         ? createStringLiteral(moduleSpecifier)
         : moduleSpecifier,
+    attributes,
   });

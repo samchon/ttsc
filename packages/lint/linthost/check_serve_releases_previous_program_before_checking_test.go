@@ -28,6 +28,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An in-place edit, a moved import and a reload replace the Program in three different ways, each with the graph active.
 // @evidence contracts/testing.md#execution-ownership In-process resident state over a temporary project; the test closes it and starts no native binary.
 func TestCheckServeReleasesPreviousProgramBeforeChecking(t *testing.T) {
+  // A collection scans the frame it interrupts in a running goroutine without a
+  // stack map, so another test could keep a dead object alive.
+  runAlone(t)
   root := seedLintProject(t, "import { alpha } from \"./alpha\";\nexport const main: number = alpha();\n")
   main := filepath.Join(root, "src", "main.ts")
   alpha := filepath.Join(root, "src", "alpha.ts")

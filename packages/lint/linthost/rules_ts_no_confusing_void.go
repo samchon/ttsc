@@ -1,90 +1,107 @@
-// noConfusingVoidExpression reports `void X` operator uses placed in
-// positions where the surrounding context expects a value. The `void`
-// operator always evaluates to `undefined`, so threading it through a
-// binary expression, ternary, call argument, initializer, or `return`
-// statement is almost always a confusion between the operator and the
-// `void` type.
+// typescript/no-confusing-void-expression: a call of type `void` gives nothing to
+// read. A place that takes its value, as in `const a = log()`, shows that the
+// author expected one, and `return log()` makes the reader look for it.
 //
-// Allowed positions:
-//   - statement: `void x;`
-//   - arrow function concise body: `() => void x`
-//   - operand of an enclosing `void`: `void void x` — only the outer
-//     `void` is checked; the inner one is acceptable as the `void`
-//     operand of another `void`.
-//   - the initializer or incrementor of a `for`, and any operand of a
-//     comma but the last;
-//   - a branch of a ternary or the right operand of `&&`, `||` and `??`
-//     that itself stands in one of these places: `ready && void run();`
-//
-// This rule is AST-only — it does not consult the Checker for the
-// surrounding function's return type, so `return void X` from a
-// `void`-returning function is still reported. This matches the
-// behavior the upstream rule produces with its
-// `ignoreVoidReturningFunctions: false` default.
-//
-// https://typescript-eslint.io/rules/no-confusing-void-expression/
+// The rule reads each call, tagged template and `await` whose type is `void` or
+// `undefined`. It may stand as a statement and before a comma, and there also
+// behind `&&`, `||` or `??` and in a branch of a ternary. Every other place is
+// reported, `void log()` among them.
+// https://typescript-eslint.io/rules/no-confusing-void-expression
 package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type noConfusingVoidExpression struct{}
 
-func (noConfusingVoidExpression) Name() string {
-  return "typescript/no-confusing-void-expression"
-}
+func (noConfusingVoidExpression) Name() string           { return "typescript/no-confusing-void-expression" }
+func (noConfusingVoidExpression) NeedsTypeChecker() bool { return true }
 func (noConfusingVoidExpression) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindVoidExpression}
+  return []shimast.Kind{shimast.KindCallExpression, shimast.KindTaggedTemplateExpression, shimast.KindAwaitExpression}
 }
 func (noConfusingVoidExpression) Check(ctx *Context, node *shimast.Node) {
-  if isValidVoidExpressionPosition(node) {
+  place := placeThatReads(node)
+  if place == nil || !isVoidLikeAt(ctx.Checker, node) {
     return
   }
-  ctx.Report(node, "Placing `void` operator in a value position is confusing — use it only as a statement, an arrow concise body, or inside another `void`.")
+  switch {
+  case place.Kind == shimast.KindArrowFunction:
+    ctx.Report(node, "Returning a void expression from an arrow function shorthand is forbidden. Please add braces to the arrow function.")
+  case place.Kind != shimast.KindReturnStatement:
+    ctx.Report(node, "Placing a void expression inside another expression is forbidden. Move it to its own statement instead.")
+  case isLastStatementOfFunction(place):
+    ctx.Report(node, "Returning a void expression from a function is forbidden. Please remove the `return` statement.")
+  default:
+    ctx.Report(node, "Returning a void expression from a function is forbidden. Please move it before the `return` statement.")
+  }
 }
 
-// isValidVoidExpressionPosition reports whether the `void X` expression
-// at `node` sits where nothing reads its value. The right operand of a
-// logical operator, a branch of a ternary, the last operand of a comma and
-// a parenthesized expression pass the question on to the place they stand
-// in, because their value is the value of the whole.
-func isValidVoidExpressionPosition(node *shimast.Node) bool {
-  for node.Parent != nil {
-    parent := node.Parent
+// placeThatReads returns the ancestor that takes the value of node, or nil when
+// none does.
+func placeThatReads(node *shimast.Node) *shimast.Node {
+  for {
+    operand := skipParents(node)
+    parent := operand.Parent
     switch parent.Kind {
-    case shimast.KindParenthesizedExpression:
-    case shimast.KindExpressionStatement, shimast.KindVoidExpression:
-      return true
-    case shimast.KindArrowFunction:
-      return parent.AsArrowFunction().Body == node
-    case shimast.KindForStatement:
-      loop := parent.AsForStatement()
-      return loop.Initializer == node || loop.Incrementor == node
+    case shimast.KindExpressionStatement:
+      return nil
     case shimast.KindConditionalExpression:
-      if parent.AsConditionalExpression().Condition == node {
-        return false
+      if parent.AsConditionalExpression().Condition == operand {
+        return parent
       }
     case shimast.KindBinaryExpression:
       binary := parent.AsBinaryExpression()
-      switch binary.OperatorToken.Kind {
-      case shimast.KindCommaToken:
-        if binary.Left == node {
-          return true
+      switch operator := binary.OperatorToken.Kind; {
+      case operator == shimast.KindCommaToken:
+        // `b` stands before a comma in `a, b, c`, which is `(a, b), c` here.
+        if binary.Left == operand || isCommaBefore(parent) {
+          return nil
         }
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-        if binary.Left == node {
-          return false
-        }
-      default:
-        return false
+        return parent
+      case !isLogicalOperator(operator) || binary.Left == operand:
+        return parent
       }
     default:
-      return false
+      return parent
     }
     node = parent
   }
-  return false
+}
+
+// isCommaBefore reports whether node, without parentheses of its own, is the
+// left side of a comma.
+func isCommaBefore(node *shimast.Node) bool {
+  if node.Parent.Kind != shimast.KindBinaryExpression {
+    return false
+  }
+  binary := node.Parent.AsBinaryExpression()
+  return binary.OperatorToken.Kind == shimast.KindCommaToken && binary.Left == node
+}
+
+// isVoidLikeAt reports whether the type of node, or what constrains it, is
+// `void` or `undefined`.
+func isVoidLikeAt(checker *shimchecker.Checker, node *shimast.Node) bool {
+  t := checker.GetTypeAtLocation(node)
+  if t == nil {
+    return false
+  }
+  if constraint := checker.GetBaseConstraintOfType(t); constraint != nil {
+    t = constraint
+  }
+  return t.Flags()&(shimchecker.TypeFlagsVoid|shimchecker.TypeFlagsUndefined) != 0
+}
+
+// isLastStatementOfFunction reports whether statement ends the body of a
+// function.
+func isLastStatementOfFunction(statement *shimast.Node) bool {
+  block := statement.Parent
+  if block.Kind != shimast.KindBlock || !isFunctionLikeKind(block.Parent) {
+    return false
+  }
+  statements := block.Statements()
+  return statements[len(statements)-1] == statement
 }
 
 func init() {

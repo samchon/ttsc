@@ -204,8 +204,7 @@ export async function case_explicit_precompilation_overlaps_project_gates(): Pro
     )!;
     assert.ok(betaGeneration);
     assert.equal(betaGeneration.servedFiles?.size ?? 0, 0);
-    assert.notEqual(betaGeneration.diagnosticsReported, true);
-    assert.equal(betaGeneration.divergentDeliveryReported?.size ?? 0, 0);
+    assert.equal(betaGeneration.reported, undefined);
     assert.deepEqual(effects, { watch: 1, project: 1, volatile: 0 });
     assert.match((await deliver(beta))!.code, /"BETA"/);
     assert.deepEqual(effects, { watch: 2, project: 2, volatile: 0 });

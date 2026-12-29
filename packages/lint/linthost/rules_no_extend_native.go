@@ -34,11 +34,7 @@ func (noExtendNative) Check(ctx *Context, node *shimast.Node) {
 // the assigned member key itself is not inspected: any write to a member of the
 // prototype extends it.
 func checkExtendNativeAssignment(ctx *Context, node *shimast.Node) {
-  expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) {
-    return
-  }
-  target := stripParens(expr.Left)
+  target := stripParens(writtenTarget(node))
   if target == nil {
     return
   }

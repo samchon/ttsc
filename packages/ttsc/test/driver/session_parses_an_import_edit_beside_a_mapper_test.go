@@ -21,7 +21,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases One edit drops a dependency and the mapped edit restores it. An old mapping loses both the helper and the new column.
 // @evidence contracts/testing.md#execution-ownership Go discovers this driver unit. The test answers the mapper protocol in process and closes the session.
 func TestSessionParsesAnImportEditBesideAMapper(t *testing.T) {
-  root := writeContentMapperProject(t)
+  root := contentmapper.WriteProject(t)
   const importer = "import { query } from './query.sql'; export const name = query.name;\n"
   const dependency = "import './helper';\n"
   writeProjectFile(t, root, "helper.ts", "export {};\n")

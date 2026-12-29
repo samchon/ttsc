@@ -13,6 +13,12 @@ type SnapshotNode = TtscGraphReadonly<ITtscGraphNode>;
 type SnapshotEdge = TtscGraphReadonly<ITtscGraphEdge>;
 
 /**
+ * The schema of a saved dump that is read although its producer did not look
+ * for the `doc` of a node. The next schema only added that field.
+ */
+export const UNDOCUMENTED_SCHEMA_VERSION = 8;
+
+/**
  * The in-memory resident graph the MCP tools answer from.
  *
  * It loads one `ttscgraph dump` — the checker-resolved fact graph — then
@@ -51,11 +57,25 @@ export class TtscGraphMemory {
   /** The absolute project root the dump was built for. */
   readonly project: string;
 
-  /** Provenance-gated source display facts cached for this exact snapshot. */
+  /**
+   * The lines of the sources of this exact snapshot, for a caller that shows
+   * them. A source that changed since has none.
+   */
   readonly source: TtscGraphSourceReader;
+
+  /**
+   * Whether the producer looked for the `doc` of a node. An absent `doc` says
+   * nothing about the source otherwise.
+   *
+   * Only a dump of {@link UNDOCUMENTED_SCHEMA_VERSION} is known not to have
+   * looked. A dump built by hand without a manifest counts as documented: its
+   * nodes carry whatever `doc` their author gave them.
+   */
+  readonly documented: boolean;
 
   private constructor(
     project: string,
+    schemaVersion: number | undefined,
     nodes: TtscGraphRows<SnapshotNode>,
     edges: TtscGraphRows<SnapshotEdge>,
     source: TtscGraphSourceReader,
@@ -64,6 +84,7 @@ export class TtscGraphMemory {
     advance?: ReturnType<typeof TtscGraphProjection.advance>,
   ) {
     this.project = project;
+    this.documented = schemaVersion !== UNDOCUMENTED_SCHEMA_VERSION;
     this.nodeRows = nodes;
     this.edgeRows = edges;
     this.source = source;
@@ -156,6 +177,9 @@ export class TtscGraphMemory {
     const { nodes, edges } = TtscGraphProjection.full(dump);
     return new TtscGraphMemory(
       dump.project,
+      // A dump built by hand may lack the manifest its type promises. The
+      // source reader below accepts that too.
+      dump.provenance?.schemaVersion,
       TtscGraphRows.of(nodes, TtscGraphProjection.compareNodes),
       TtscGraphRows.of(edges, TtscGraphProjection.compareEdges),
       new TtscGraphSourceReader(dump.project, dump.provenance),
@@ -181,7 +205,7 @@ export class TtscGraphMemory {
    * @evidence contracts/common.md#principled-implementation Validated frozen fact identity and complete projection dependencies qualify component reuse; construction never mutates the preceding model.
    * @evidence contracts/common.md#clear-and-simple-design The projection owner handles synthesis components and this model owns ordered query indexes and source authority.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts This internal path requires the store's complete validation; public from still detaches caller DTOs and no graph facts or validation are omitted.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the validated-input premise, staged commit and per-generation source-reader boundary.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the validated-input premise, the staged commit, what a delta saves and the per-generation source-reader boundary.
    * @evidence contracts/performance.md#efficient-algorithms A delta synthesizes its own files and advances the rows and the buckets their facts belong to; the rest of the generation is neither visited nor copied. Without a delta, projection and index scans compare every reference.
    * @evidence contracts/performance.md#reuse-equivalent-work Same-file owner/module dependencies qualify immutable components; a bucket no touched fact belongs to is the previous one, and exact ordered reference equality retains the others. New source adjudication is intentionally independent.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each model retains only its current components, facts, indexes and source reader; unchanged values may also belong to retained old models, without a link retaining prior model generations.
@@ -209,6 +233,7 @@ export class TtscGraphMemory {
       new TtscGraphSourceReader(dump.project, dump.provenance);
     return new TtscGraphMemory(
       dump.project,
+      dump.provenance.schemaVersion,
       projection.nodes,
       projection.edges,
       source,

@@ -43,6 +43,8 @@ The legacy Graph batch is retired: `graph.transport`, `graph.native-lifetimes`, 
 | Installed line-peer scene | Real child exit and inherited pipe authority, including late delivery and platform distinctions | `graph.native-lifetimes` invokes the same process case through the packed Graph client's adapter. |
 | `MetroResidentBoundary.observeGraphProof` | Actual Graph outside-input recapture, error and recovered native result across two Programs | Metro #1986 owns the legacy hybrid adapter. The Graph-only candidate makes no equivalent outside-input claim. |
 
+The rows named `Inline` were authored in `identityBoundary.ts`. It lost its last caller in this migration, and #3707 removed it with the inputs that only it used.
+
 ## Unregistered scene files
 
 These files have no caller in the baseline runner. Their assertions require an explicit disposition before further removal.
@@ -56,8 +58,8 @@ These files have no caller in the baseline runner. Their assertions require an e
 | `case_ttscgraph_dump_survives_unresolved_workspace_import` | Unresolved shared import outcomes and alias absence remain in `graphIdentityCorpus` through link removal. |
 | `case_ttscgraph_installed_decoders_validate_wire_shapes` | `graph.native-lifetimes` invokes it against the built decoders: the generated guards refuse each wrong field. `test_ttscgraph_wire_decoders_reject_malformed_contracts` holds syntax, version order and the viewer mapping in source, where the unit loader supplies an authored guard. |
 | `case_ttscgraph_installed_launcher_preserves_argument_boundary` | `graph.native-lifetimes` invokes the real installed-copy argv controls. |
-| `case_ttscgraph_mcp_client_joins_actual_transport_lifetimes` | The active line-peer boundary owns actual child and pipe settlement. The dormant test-client-specific negative matrix still needs a disposition. |
-| `case_ttscgraph_member_relations_follow_checker_dispatch` | `TestMemberRelationEdgesPreserveCheckerBoundaries` and `TestRunDumpEmitsOnlyCheckerVerifiedMemberRelations` cover native facts; the dormant exact MCP combination is unverified. |
+| `case_ttscgraph_mcp_client_joins_actual_transport_lifetimes` | Retired. It asserts only the test client, and no product code runs in it. The active line-peer boundary owns actual child and pipe settlement. `test_ttscgraph_peer_owns_its_program_to_the_end` ends the product's transport in each way, also with a descendant on its streams. |
+| `case_ttscgraph_member_relations_follow_checker_dispatch` | `TestMemberRelationEdgesPreserveCheckerBoundaries` and `TestRunDumpEmitsOnlyCheckerVerifiedMemberRelations` refuse the invalid pair in the native facts. `test_ttscgraph_trace_dispatches_to_what_runs` requires the trace to follow the relation and not the equal name. `graph.transport` traces accepted pairs through MCP. |
 | `case_ttscgraph_resident_adapter_owns_real_native_lifetime` | `graph.native-lifetimes` invokes the original cancellation, recovery and close case. |
 
 ## Rehearsal evidence

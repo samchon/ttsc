@@ -122,10 +122,9 @@ export function startWaitingRun(
     const timer = setTimeout(() => {
       void fail(new Error(`ttsx ${entry} did not start:\n${output}`));
     }, 120_000);
-    launcher.stdout!.on("data", (chunk: Buffer) => {
-      const bytes = chunk.toString("utf8");
-      output += bytes;
-      stdout += bytes;
+    launcher.stdout!.setEncoding("utf8").on("data", (text: string) => {
+      output += text;
+      stdout += text;
       for (;;) {
         const newline = stdout.indexOf("\n");
         if (newline < 0) break;
@@ -152,8 +151,8 @@ export function startWaitingRun(
         });
       }
     });
-    launcher.stderr!.on("data", (chunk: Buffer) => {
-      output += chunk.toString("utf8");
+    launcher.stderr!.setEncoding("utf8").on("data", (text: string) => {
+      output += text;
     });
     launcher.once("error", (error) => void fail(error));
     launcher.once("close", () => {

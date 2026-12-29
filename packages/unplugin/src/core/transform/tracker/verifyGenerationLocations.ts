@@ -1,4 +1,5 @@
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { GenerationTrackers } from "./GenerationTrackers";
 
 /**
  * Recheck every watched directory's identity against the one its tracker opened
@@ -42,12 +43,5 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
 export function verifyGenerationLocations(
   cached: TtscCachedProjectTransform,
 ): Map<string, string | undefined> {
-  const seen = new Map<string, string | undefined>();
-  for (const tracker of [
-    cached.projectMutationTracker,
-    cached.hostInputMutationTracker,
-    cached.candidateMutationTracker,
-  ])
-    tracker?.verifyLocations?.(seen);
-  return seen;
+  return GenerationTrackers.verifyLocations(cached);
 }

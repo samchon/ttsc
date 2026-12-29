@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { ResidentTransformProcess } from "../../../../packages/ttsc/lib/compiler/internal/ResidentTransformProcess.js";
 import {
   TtscCompiler,
   TtscService,
 } from "../../../../packages/ttsc/lib/index.js";
+import type { TtscService as SourceService } from "../../../../packages/ttsc/src/TtscService";
 import { observeResidentTransformClose } from "../internal/ttsc/internal/observeResidentTransformClose";
 import { BatchWorkspace } from "./BatchWorkspace";
 
@@ -84,9 +84,9 @@ export async function serviceCorpus(
   let closed = false;
   try {
     service = new TtscService(context);
+    // The source's type names the private client, so a move fails the type check.
     close = observeResidentTransformClose(
-      (service as unknown as { readonly resident: ResidentTransformProcess })
-        .resident,
+      (service as unknown as SourceService)["resident"],
     );
     const first = await service.transformFile(main, {
       signal: new AbortController().signal,

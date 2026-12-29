@@ -193,22 +193,15 @@ func reportStringEscapes(ctx *Context, raw string, base int, whitelist string, i
 // and the trailing `v` (unicodeSets) flag widens it further because more
 // punctuation is meaningful inside a class in that mode.
 func reportRegexEscapes(ctx *Context, raw string, base int) {
-  if len(raw) < 3 || raw[0] != '/' {
+  body, flags, ended := cutRegexpLiteral(raw)
+  if !ended {
     return
   }
-  // The regex pattern is between the leading `/` and the trailing
-  // `/<flags>`; locate the closing slash by scanning right-to-left.
-  closing := strings.LastIndexByte(raw, '/')
-  if closing <= 0 {
-    return
-  }
-  body := raw[1:closing]
-  // Flags follow the closing slash. The `v` (unicodeSets) flag promotes the
-  // ClassSetSyntaxCharacters to meaningful members of a character class, so
-  // their escapes must be preserved there; deleting one corrupts the source.
-  // Mirrors ESLint selecting REGEX_CLASSSET_CHARACTER_ESCAPES over
-  // REGEX_GENERAL_ESCAPES on that flag.
-  unicodeSets := strings.IndexByte(raw[closing+1:], 'v') >= 0
+  // The `v` (unicodeSets) flag promotes the ClassSetSyntaxCharacters to
+  // meaningful members of a character class, so their escapes must be preserved
+  // there; deleting one corrupts the source. Mirrors ESLint selecting
+  // REGEX_CLASSSET_CHARACTER_ESCAPES over REGEX_GENERAL_ESCAPES on that flag.
+  unicodeSets := strings.IndexByte(flags, 'v') >= 0
   // Classes nest under `v` alone. Elsewhere `[` inside a class is a character.
   classDepth, classStart := 0, 0
   for i := 0; i < len(body); i++ {
@@ -414,6 +407,20 @@ func isUselessRegexEscape(ch byte, inClass, unicodeSets bool) bool {
   return true
 }
 
+// regexpNoUselessEscapeAlias gives the half of no-useless-escape about regular
+// expressions the name that eslint-plugin-regexp has for it.
+type regexpNoUselessEscapeAlias struct{}
+
+func (regexpNoUselessEscapeAlias) Name() string { return "regexp/no-useless-escape" }
+func (regexpNoUselessEscapeAlias) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindRegularExpressionLiteral}
+}
+func (regexpNoUselessEscapeAlias) Check(ctx *Context, node *shimast.Node) {
+  pos, end := tokenRange(ctx.File, node)
+  reportRegexEscapes(ctx, ctx.File.Text()[pos:end], pos)
+}
+
 func init() {
   Register(noUselessEscape{})
+  Register(regexpNoUselessEscapeAlias{})
 }

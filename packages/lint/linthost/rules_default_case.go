@@ -56,14 +56,7 @@ func (defaultCase) ValidateOptions(raw json.RawMessage) error {
 }
 func (defaultCase) Check(ctx *Context, node *shimast.Node) {
   sw := node.AsSwitchStatement()
-  if sw == nil || sw.CaseBlock == nil || ctx.File == nil {
-    return
-  }
-  block := sw.CaseBlock.AsCaseBlock()
-  if block == nil || block.Clauses == nil {
-    return
-  }
-  clauses := block.Clauses.Nodes
+  clauses := sw.CaseBlock.AsCaseBlock().Clauses.Nodes
   // Empty switch: upstream skips it because an empty case block offers no
   // clause to read the marker comment from.
   if len(clauses) == 0 {

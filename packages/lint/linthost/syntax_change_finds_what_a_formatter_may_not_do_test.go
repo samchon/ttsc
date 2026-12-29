@@ -9,6 +9,7 @@ import "testing"
 //  1. Pair a source with a text that a formatter may give it, and one it may not.
 //  2. Compare the pair without a rule that owns more than the layout.
 //  3. Repeat the reordered, merged and renamed ones with the rule that owns that.
+//     A tag that moved still counts.
 //
 // @evidence contracts/testing.md#behavioral-verification The comparison that the format command applies to each changed file reads two parsed texts.
 // @evidence contracts/testing.md#independent-expectations Every pair is authored by hand, and the grammar decides whether both texts say the same.
@@ -51,6 +52,7 @@ func TestSyntaxChangeFindsWhatAFormatterMayNotDo(t *testing.T) {
     {name: "tag", before: "/** @return a */\nb", after: "/** @returns a */\nb"},
     {name: "renamed tag", before: "/** @return a */\nb", after: "/** @returns a */\nb", rule: tags, same: true},
     {name: "lost beside a tag", before: "/** @return a */\nb", after: "/** @returns */\nb", rule: tags},
+    {name: "moved tag", before: "/**\n * @return a\n * @arg b\n */\nc", after: "/**\n * @param b\n * @returns a\n */\nc", rule: tags},
   } {
     change := syntaxChange(parseSourceText(t, "/a.tsx", row.before), parseSourceText(t, "/a.tsx", row.after), map[string]struct{}{row.rule: {}})
     if (change == "") != row.same {

@@ -73,14 +73,14 @@ export function runNativeCheckWithObservations(
     return run([]);
 
   let directory: string;
-  let ownership: fs.Stats;
+  let ownership: fs.BigIntStats;
   try {
     directory = createProjectTempDirectory(
       "ttsc-check-observations-",
       projectRoot,
       additionalProjectRoots,
     );
-    ownership = fs.lstatSync(directory);
+    ownership = fs.lstatSync(directory, { bigint: true });
   } catch (error) {
     if (emitting) return { ...run([]), observationsComplete: false };
     throw error;
@@ -166,8 +166,11 @@ export function runNativeCheckWithObservations(
 }
 
 /** Refuse artifact IO or removal through a replaced private directory. */
-function assertDirectoryOwnership(directory: string, captured: fs.Stats): void {
-  const current = fs.lstatSync(directory);
+function assertDirectoryOwnership(
+  directory: string,
+  captured: fs.BigIntStats,
+): void {
+  const current = fs.lstatSync(directory, { bigint: true });
   if (
     !current.isDirectory() ||
     current.isSymbolicLink() ||
@@ -267,9 +270,9 @@ function parseObservations(
 
 /**
  * The compiler's legacy projection is paired, including two nulls for a
- * negative lookup (driver.legacyProofFromObservation). Check it before a
- * different phase can supply a missing predicate for the same name (#3305).
- * Only the predicates are replayed when the runtime stores this build.
+ * negative lookup (inputledger.Observation.Legacy). Check it before a different
+ * phase can supply a missing predicate for the same name (#3305). Only the
+ * predicates are replayed when the runtime stores this build.
  */
 function legacyProofHolds(
   graph: NonNullable<TtscBuildResult["graph"]>,

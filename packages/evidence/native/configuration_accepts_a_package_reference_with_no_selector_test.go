@@ -1,15 +1,16 @@
 package evidence
 
 import (
+  "encoding/json"
   "testing"
 )
 
 /**
  * Verifies a package reference needs no selector.
  *
- * The negative twin of the case above. A package can name its own declaration
- * entry, so requiring one from the consumer would be asking them to restate
- * what the manifest already says.
+ * A local reference needs `files`, which
+ * TestConfigurationNamesEveryMalformedValue requires. A package names its own
+ * declaration entry, so asking the consumer for one would repeat the manifest.
  *
  *  1. Configure a package reference with neither selector.
  *  2. Decode the configuration.
@@ -21,10 +22,14 @@ import (
  *
  * @evidence contracts/testing.md#distinguishing-cases A package reference without a local selector is accepted as the adjacent negative twin of local reference omission.
  *
- * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticConfigurationAcceptsAPackageReferenceWithNoSelector is a Go unit entry in the native test process; it decodes one in-memory JSON reference through the decodeReferenceProblems helper and decodeGraphConfig with no filesystem, package installation, artifact build or product host, and has a single case with no table.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticConfigurationAcceptsAPackageReferenceWithNoSelector is a Go unit entry in the native test process; it decodes one in-memory JSON configuration with decodeGraphConfig, with no filesystem, package installation, artifact build or product host, and has a single case with no table.
  */
 func TestEvidenceSemanticConfigurationAcceptsAPackageReferenceWithNoSelector(t *testing.T) {
-  problems := decodeReferenceProblems(t, `{"type":"typescript","package":"@org/api"}`)
+  _, problems := decodeGraphConfig(json.RawMessage(`{"claims":[{
+    "type":"typescript",
+    "files":["src/**"],
+    "reference":{"type":"typescript","package":"@org/api"}
+  }]}`))
   if len(problems) != 0 {
     t.Fatalf("a package reference should need no selector, got:\n%v", problems)
   }

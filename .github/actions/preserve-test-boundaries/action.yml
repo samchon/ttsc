@@ -1,0 +1,24 @@
+name: Preserve first-party compatibility boundaries
+description: Keep the receipts and diagnostics of one boundary cell.
+inputs:
+  cell:
+    description: Compatibility cell ID that run-test-boundaries ran.
+    required: true
+runs:
+  using: composite
+  steps:
+    # A step of its own. The runner gives every step inside a composite action
+    # the time limit of the whole, so an upload behind the cases would end with
+    # the case that hung, and only these files name that case.
+    - uses: actions/upload-artifact@v7
+      with:
+        name: boundary-observations-${{ inputs.cell }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/boundary-observations/**/ci-profile.json
+          ${{ runner.temp }}/boundary-observations/**/*.jsonl
+          ${{ runner.temp }}/boundary-observations/**/*.jsonl.integrity
+          ${{ runner.temp }}/boundary-observations/**/*-stdout.bin
+          ${{ runner.temp }}/boundary-observations/**/*-stderr.bin
+          ${{ runner.temp }}/boundary-observations/**/preparation-environment.json
+        if-no-files-found: error
+        retention-days: 7

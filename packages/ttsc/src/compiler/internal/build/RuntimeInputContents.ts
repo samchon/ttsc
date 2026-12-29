@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 
 /**
  * Witness the content of a compiler-selected input population, reusing each
@@ -252,7 +254,7 @@ export namespace RuntimeInputContents {
     const directory = (location: string): string => {
       let physical = directories.get(location);
       if (physical === undefined) {
-        physical = fs.realpathSync.native(location);
+        physical = nativeRealpath(location);
         directories.set(location, physical);
       }
       return physical;
@@ -266,7 +268,7 @@ export namespace RuntimeInputContents {
         if (entry.isSymbolicLink()) {
           if (stamped !== false) linked.add(file);
           return {
-            physical: fs.realpathSync.native(file),
+            physical: nativeRealpath(file),
             stats: fs.statSync(file, { bigint: true }),
           };
         }
@@ -278,7 +280,7 @@ export namespace RuntimeInputContents {
           stats: entry,
         };
       } catch (error) {
-        if (!missing(error)) throw error;
+        if (!isMissingPathError(error)) throw error;
         return null;
       }
     };
@@ -382,7 +384,7 @@ export namespace RuntimeInputContents {
               throwIfNoEntry: false,
             });
           } catch (error) {
-            if (!missing(error)) throw error;
+            if (!isMissingPathError(error)) throw error;
           }
           if (entry !== undefined) break;
           if (!nearest) return;
@@ -399,7 +401,7 @@ export namespace RuntimeInputContents {
             stats = fs.statSync(location, { bigint: true });
           directory(location);
         } catch (error) {
-          if (!missing(error)) throw error;
+          if (!isMissingPathError(error)) throw error;
           throw new UnsettledInput(
             `Unresolved input after the reference: ${location}`,
             false,
@@ -560,7 +562,7 @@ export namespace RuntimeInputContents {
       fs.statSync(file);
       return false;
     } catch (error) {
-      return missing(error);
+      return isMissingPathError(error);
     }
   }
 
@@ -671,12 +673,7 @@ export namespace RuntimeInputContents {
       visit(location, entry);
       // A relative target starts at the physical folder of its link.
       if (entry.isSymbolicLink())
-        walk(
-          path.resolve(
-            fs.realpathSync.native(parent),
-            fs.readlinkSync(location),
-          ),
-        );
+        walk(path.resolve(nativeRealpath(parent), fs.readlinkSync(location)));
     };
     for (const location of locations) walk(location);
   }
@@ -802,13 +799,5 @@ export namespace RuntimeInputContents {
       rows.clear();
     }
     return rows;
-  }
-
-  /** Only native absent-path errors authorize a missing input witness. */
-  function missing(error: unknown): boolean {
-    return (
-      (error as NodeJS.ErrnoException)?.code === "ENOENT" ||
-      (error as NodeJS.ErrnoException)?.code === "ENOTDIR"
-    );
   }
 }

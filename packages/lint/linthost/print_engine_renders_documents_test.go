@@ -44,6 +44,7 @@ func TestPrintEngineRendersDocuments(t *testing.T) {
     {name: "column behind a flat line", doc: Concat(pair, pair), options: PrintOptions{PrintWidth: 13}, want: "foo barfoo\nbar"},
     {name: "comma that fits behind a group", doc: Concat(pair, Text(","), Hardline(), Text("x")), options: PrintOptions{PrintWidth: 8}, want: "foo bar,\nx"},
     {name: "comma past the width behind a group", doc: Concat(pair, Text(","), Hardline(), Text("x")), options: PrintOptions{PrintWidth: 7}, want: "foo\nbar,\nx"},
+    {name: "softline behind a group", doc: Concat(pair, Softline(), Text("wide")), options: PrintOptions{PrintWidth: 7}, want: "foo bar\nwide"},
     {name: "alternative past the width behind a group", doc: Concat(pair, IfBreak(Text(","), Text(""))), options: PrintOptions{PrintWidth: 7}, want: "foo\nbar,"},
     {name: "text of several lines behind a group", doc: Concat(pair, Text("!\nlong text")), options: PrintOptions{PrintWidth: 8}, want: "foo bar!\nlong text"},
     {name: "options behind a group", doc: Concat(pair, ConditionalGroup(Text(" wide"), Concat(Text("("), Hardline(), Text(")")))), options: PrintOptions{PrintWidth: 8}, want: "foo bar(\n)"},

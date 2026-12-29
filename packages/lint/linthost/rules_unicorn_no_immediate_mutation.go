@@ -45,7 +45,7 @@ func (unicornNoImmediateMutation) Check(ctx *Context, node *shimast.Node) {
 func unicornAssignedValue(statement *shimast.Node) (string, *shimast.Node) {
   switch statement.Kind {
   case shimast.KindVariableStatement:
-    declarations := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
+    declarations := variableDeclarations(statement)
     if len(declarations) == 0 {
       return "", nil
     }
@@ -149,7 +149,7 @@ func unicornAnyReads(nodes []*shimast.Node, name string) bool {
   reads := false
   for _, node := range nodes {
     walkDescendants(node, func(inner *shimast.Node) {
-      reads = reads || identifierText(inner) == name && isValueReference(inner)
+      reads = reads || identifierText(inner) == name && namesValue(inner)
     })
   }
   return reads

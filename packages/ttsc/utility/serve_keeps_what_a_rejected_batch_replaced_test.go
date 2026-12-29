@@ -18,10 +18,14 @@ import (
 // unobservable, or whose apply a test fails.
 type serveObservationProbe struct {
   incomplete bool
+  panics     bool
   failure    error
 }
 
 func (probe *serveObservationProbe) ApplyProgram(_ *driver.Program, ctx driver.PluginContext) error {
+  if probe.panics {
+    panic("probe")
+  }
   if probe.incomplete {
     ctx.ReportObservationIncomplete()
   }

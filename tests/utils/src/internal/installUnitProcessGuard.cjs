@@ -2,11 +2,12 @@
 /**
  * Refuses every process start, every connection, datagram and name lookup off
  * this machine, every write into the checkout, the user's home or a shared
- * temporary folder, every wait for time to pass and every replacement of a
- * timer, the clock, the runtime's identity or a standard stream in this thread.
- * `fetch` is not among them, because `bootTtsc` runs on the globals of a web
- * worker, which its cases have to supply; the connection guard covers the real
- * one. A listener does its deeds in the name of the case that added it.
+ * temporary folder, every wait for time to pass, every replacement of a timer,
+ * the clock, the runtime's identity or a standard stream in this thread, and in
+ * the worker's own thread every count of calls. `fetch` is not among them,
+ * because `bootTtsc` runs on the globals of a web worker, which its cases have
+ * to supply; the connection guard covers the real one. A listener does its
+ * deeds in the name of the case that added it.
  *
  * `UnitWorkerPool` preloads the module with `--require`, which also runs in
  * every worker thread; `--import` does not reach a thread that evaluates its
@@ -38,6 +39,7 @@ const dgram = require("node:dgram");
 const dns = require("node:dns");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
+const inspector = require("node:inspector");
 const { syncBuiltinESMExports } = require("node:module");
 const net = require("node:net");
 const os = require("node:os");
@@ -51,6 +53,7 @@ const { guardUnitConnections } = require("./guardUnitConnections.ts");
 const { guardUnitGlobals } = require("./guardUnitGlobals.ts");
 const { guardUnitListeners } = require("./guardUnitListeners.ts");
 const { guardUnitProcesses } = require("./guardUnitProcesses.ts");
+const { guardUnitProfiles } = require("./guardUnitProfiles.ts");
 const { guardUnitTime } = require("./guardUnitTime.ts");
 const { guardUnitWrites } = require("./guardUnitWrites.ts");
 const { writeUnitReport } = require("./writeUnitReport.ts");
@@ -98,6 +101,8 @@ const { bind, enter, refuse } = createUnitRefusals((deed, stack) =>
 );
 guardUnitListeners({ EventEmitter, EventTarget }, bind);
 guardUnitProcesses(childProcess, process, answerDirectoryCaseQuery, refuse);
+// A case that counts calls has a thread of its own.
+if (workerThreads.isMainThread) guardUnitProfiles(inspector, refuse);
 guardUnitConnections({ dgram, dns, net }, refuse);
 guardUnitWrites(
   fs,
@@ -135,7 +140,14 @@ guardUnitGlobals(
       ]),
     ],
     ["AbortSignal", AbortSignal, ["timeout"]],
-    ["Atomics", Atomics, ["wait"]],
+    [
+      "Atomics",
+      Atomics,
+      [
+        "wait",
+        ...(typeof Atomics.waitAsync === "function" ? ["waitAsync"] : []),
+      ],
+    ],
     ["Date", Date, ["now"]],
     ["process", process, ["arch", "execPath", "platform"]],
     ["process.stdout", process.stdout, ["write"]],
@@ -173,6 +185,10 @@ AsyncLocalStorage.snapshot()(() => {
   ];
   // Node itself refuses a call without a program, so this replaces no process.
   if (process.execve !== undefined) attempts.push(() => process.execve());
+  if (workerThreads.isMainThread)
+    attempts.push(() =>
+      new inspector.Session().post("Profiler.startPreciseCoverage"),
+    );
   for (const attempt of attempts)
     try {
       attempt();

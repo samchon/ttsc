@@ -27,7 +27,7 @@ import (
 //  2. Run the graph under the link limits of each platform.
 //  3. Compare the refusal, or the obligation of a population that was reached.
 //
-// @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over a tree in memory with directory links, and configuredPrismaAddressesWithHealth over the same tree for the Prisma root.
+// @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over a tree in memory with directory links, and configuredPrismaAddresses over the same tree for the Prisma root.
 // @evidence contracts/testing.md#independent-expectations The limits are those the platforms document. Every sentence is a literal, and the length of the chain decides which side refuses it.
 // @evidence contracts/testing.md#distinguishing-cases 32 links resolve everywhere and 34 do not. A chain above the root differs from one at the root. The project root as a Markdown base is refused without naming a property, and as a TypeScript base it still owes its obligation.
 // @evidence contracts/testing.md#execution-ownership In-process rule calls over memory. TestTheResolverFollowsExactlyItsBoundOfLinks asks the real filesystem.
@@ -138,9 +138,7 @@ func TestALinkChainEndsWhereTheRuleOrTheKernelStops(t *testing.T) {
       inputs.chain(workspace, filepath.Join(workspace, "shared"), 35)
       config := decodeInventoryConfig(t, tree.root, `{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"type",
         "reference":{"type":"prisma","root":"../hop34","files":["models/**/*.prisma"],"symbol":"model"}}]}`)
-      config.inputs = evidenceInputReader{host: inputs}
-      resolveGraphBases(tree.root, &config)
-      addresses, failed, problems := configuredPrismaAddressesWithHealth(config)
+      addresses, failed, problems := configuredPrismaAddresses(config, newPrismaCapture(evidenceSession{inputs: evidenceInputReader{host: inputs}}))
       assertLinkRefusal(t, problems, "prisma root '../hop34'", 35 > kernel.follows)
       if len(addresses) != 0 || len(failed) != 1 {
         t.Fatalf("a refused root selected %d schemas and failed %d populations", len(addresses), len(failed))

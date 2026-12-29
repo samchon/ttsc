@@ -11,11 +11,15 @@ import (
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // LoadedProgramCheck holds the lint diagnostics and consulted workspace
 // boundaries from a check that borrows its Program. The caller owns the
 // compiler diagnostics and decides when to release the borrowed generation.
+// WorkspaceWarnings has one sentence for each workspace package whose rules an
+// unread file may have named. The host shows it as a warning.
 //
 // @evidence contracts/common.md#principled-implementation Findings and workspace selection belong to one lint cycle over the borrowed Program.
 // @evidence contracts/common.md#clear-and-simple-design The result retains findings and workspace selection together for the host that requested both.
@@ -26,12 +30,13 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The result has no generation admission policy.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The CLI adapter owns when and how long it retains this result.
 type LoadedProgramCheck struct {
-  Diagnostics      []*shimdw.LintDiagnostic
-  UnknownRules     []string
-  WorkspaceOwner   string
-  WorkspaceConfigs []string
-  WorkspaceInputs  map[string]string
-  Observations     LoadedProgramCheckObservations
+  Diagnostics       []*shimdw.LintDiagnostic
+  UnknownRules      []string
+  WorkspaceWarnings []string
+  WorkspaceOwner    string
+  WorkspaceConfigs  []string
+  WorkspaceInputs   map[string]string
+  Observations      LoadedProgramCheckObservations
 }
 
 // LoadedProgramCheckObservations carries the rule reads that a borrowed
@@ -52,7 +57,7 @@ type LoadedProgramCheckObservations struct {
   HostInputHashes    map[string]*string
   HostInputRealpaths map[string]*string
   EnvironmentInputs  map[string]*string
-  InputObservations  map[string]transformInputObservation
+  InputObservations  map[string]inputledger.Observation
   InputProofFailures map[string]string
 }
 
@@ -329,7 +334,7 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     checker:         checker,
     borrowedChecker: true,
     identity:        normalizeProjectIdentity(opts.projectIdentity, opts.cwd, opts.tsconfig),
-    inputReader:     newProjectInputReader(newInputObservationFS(fs)),
+    inputReader:     newProjectInputReader(inputledger.New(fs)),
     physicalPaths:   physicalPaths,
   }
   prog.recordRuleConfigInputs(rules)
@@ -342,12 +347,13 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     prog.inputReader.Unavailable()
   }
   return LoadedProgramCheck{
-    Diagnostics:      findingsToLintDiagnostics(findings),
-    UnknownRules:     prog.unknownRules(engine),
-    WorkspaceOwner:   prog.workspaceOwner,
-    WorkspaceConfigs: prog.workspaceConfigs,
-    WorkspaceInputs:  prog.workspaceInputs,
-    Observations:     prog.loadedProgramCheckObservations(),
+    Diagnostics:       findingsToLintDiagnostics(findings),
+    UnknownRules:      prog.unknownRules(engine),
+    WorkspaceWarnings: prog.workspaceWarnings,
+    WorkspaceOwner:    prog.workspaceOwner,
+    WorkspaceConfigs:  prog.workspaceConfigs,
+    WorkspaceInputs:   prog.workspaceInputs,
+    Observations:      prog.loadedProgramCheckObservations(),
   }, err
 }
 
@@ -372,12 +378,12 @@ func (p *program) loadedProgramCheckObservations() LoadedProgramCheckObservation
     HostInputHashes:    hashes,
     HostInputRealpaths: realpaths,
     EnvironmentInputs:  lintEnvironmentInputs(),
-    InputObservations:  map[string]transformInputObservation{},
+    InputObservations:  map[string]inputledger.Observation{},
     InputProofFailures: map[string]string{},
   }
   observer := p.inputReader.compiler
-  for _, name := range observer.observedPaths() {
-    observation, failure := observer.predicateProof(name)
+  for _, name := range observer.Paths() {
+    observation, failure := observer.Prove(name)
     if failure == "" {
       result.InputObservations[filepath.Clean(name)] = observation
     } else {

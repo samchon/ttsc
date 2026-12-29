@@ -78,8 +78,8 @@ import (
 //   - Build information stores locations as offsets and no module resolution.
 //     A result it restores is dropped when a file it points into changed, or when
 //     its file imports a module without a declaration.
-//   - TypeScript 7.0 does not mark every file affected when a file that affects
-//     the global scope changes its declarations. Such a change starts over.
+//   - Any file can use a declaration of the global scope without a reference to
+//     the file that declares it. A change of such a declaration starts over.
 //   - A generation whose query stopped at a syntax error never compared its
 //     changes. They stay pending here until a later generation compares them.
 //   - A checker raises a report without a location, such as a missing global
@@ -597,6 +597,33 @@ func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program)
   })
 }
 
+// Rest returns a Program over program's files that has made no checker yet, and
+// has the state answer from it. An owner of several projects calls it for one
+// that no request reads, since a checker holds every type it resolved. The
+// parsed files, the resolutions and the stored results stay, so a later
+// generation is checked as it would have been. The owner must continue from the
+// returned Program and drop its own references to program, because either one
+// keeps the checkers.
+//
+// It returns program itself when upstream does not reuse it.
+//
+// @evidence contracts/common.md#principled-implementation A checker belongs to one Program generation, so upstream's own reuse of a Program over the same files yields the same generation without them.
+// @evidence contracts/common.md#clear-and-simple-design One call replaces the Program and moves the state to it. When to rest is the owner's decision.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No checker is emptied in place, and a refused reuse is not replaced by a new load.
+// @evidence contracts/common.md#meaningful-documentation The prose states what is released, what stays and what the owner must drop.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Nothing is read from the disk.
+// @evidence contracts/performance.md#efficient-algorithms A successful replacement copies the file list and path index once. No file is parsed, bound or checked.
+// @evidence contracts/performance.md#reuse-equivalent-work Every stored diagnostic and signature stands, because the files and resolutions are the same objects.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps no reference to program or its checkers after a successful reuse. A refusal keeps that one Program.
+func (s *ResidentDiagnostics) Rest(program *Program) *Program {
+  fresh := withoutCheckers(program)
+  if fresh == nil {
+    return program
+  }
+  s.replaceProgram(program, fresh)
+  return fresh
+}
+
 // replaceProgram has the current generation answer from next in place of program.
 // Both hold the same files and resolutions, so every stored result stands. It
 // does nothing when program is not the current generation.
@@ -773,6 +800,9 @@ func (s *ResidentDiagnostics) settleUnlocated(program *Program) bool {
 
 // advance wraps program over the current generation and replaces it.
 func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, replaced []*innerast.SourceFile) {
+  // A resident load starts from a copy of its lender's state and can still be
+  // discarded. The lender then answers from its own pending records (#3613).
+  s.globals, s.unlocated = maps.Clone(s.globals), maps.Clone(s.unlocated)
   previous := s.wrapper
   fromBuildInfo := s.fromBuildInfo
   if previous != nil && !fromBuildInfo && previous.GetProgram() == program {
@@ -1078,9 +1108,6 @@ func declarationSignature(ctx context.Context, program *Program, snapshot increm
 // lazily when a later edit arrives. JSON and declaration files keep the text
 // hash that upstream uses for them.
 func completeSerializedDeclarationSignatures(ctx context.Context, program *Program, wrapper *incremental.Program) {
-  if program == nil || wrapper == nil {
-    return
-  }
   snapshot := snapshotOf(wrapper)
   var pending []pendingSignature
   for _, file := range program.GetSourceFiles() {
@@ -1773,9 +1800,6 @@ type bytesBuildInfoReader struct {
 }
 
 func (r *bytesBuildInfoReader) ReadBuildInfo(_ *innertsoptions.ParsedCommandLine) *incremental.BuildInfo {
-  if len(r.data) == 0 {
-    return nil
-  }
   var document struct {
     incremental.BuildInfo
     Proofs []byte `json:"ttscFileProofs,omitzero"`
@@ -1794,13 +1818,7 @@ func (r *bytesBuildInfoReader) ReadBuildInfo(_ *innertsoptions.ParsedCommandLine
 }
 
 func readBuildInfoProgramFromBytes(parsed *innertsoptions.ParsedCommandLine, host innercompiler.CompilerHost, logicalBuildInfoPath tspath.RootedFilePath, reader *bytesBuildInfoReader) *incremental.Program {
-  if parsed == nil || host == nil || len(reader.data) == 0 || logicalBuildInfoPath == "" {
-    return nil
-  }
   opts := parsed.CompilerOptions()
-  if opts == nil {
-    return nil
-  }
   prevIncremental := opts.Incremental
   prevBuildInfoFile := opts.TsBuildInfoFile
   opts.Incremental = innercore.TSTrue

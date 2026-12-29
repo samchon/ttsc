@@ -61,7 +61,7 @@ export async function test_resident_check_process_requires_agreeing_host_hashes(
     ] as const)
       await ledger.rowAsync(row, async () => {
         const line = JSON.stringify({ ...hashes, [other]: b });
-        const result = await owner.request(`${line}\n`);
+        const result = await owner.request(line);
         assert.deepEqual(result.hostInputs, reply.hostInputs);
         assert.deepEqual(result.hostInputHashes, { ...expected, [other]: b });
       });
@@ -73,7 +73,7 @@ export async function test_resident_check_process_requires_agreeing_host_hashes(
       const invalid = open();
       try {
         await assert.rejects(
-          invalid.request(`${JSON.stringify(malformed)}\n`),
+          invalid.request(JSON.stringify(malformed)),
           /malformed reply/,
         );
       } finally {

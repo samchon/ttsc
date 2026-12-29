@@ -27,9 +27,6 @@ func (curly) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindIfStatement:
     stmt := node.AsIfStatement()
-    if stmt == nil {
-      return
-    }
     curlyReportNonBlock(ctx, stmt.ThenStatement, "if")
     // Allow `else if (...)` — the else branch carries another
     // IfStatement that is itself visited and reported separately.

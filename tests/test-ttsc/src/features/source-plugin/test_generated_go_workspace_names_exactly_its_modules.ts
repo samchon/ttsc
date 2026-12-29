@@ -18,7 +18,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 2. Refuse a plugin that replaces one of these modules, and a compiler source of
  *    another module.
  * 3. Edit the manifest, the settings and the tool while Go reads: refuse, then
- *    read again.
+ *    read again. Refuse a manifest that cannot be read.
  * 4. Refuse to copy a source into itself.
  *
  * @evidence contracts/testing.md#behavioral-verification The writer and materializer run over real directories. A supplied reader counts calls while forwarding them to the production reader. The next write must reject a new conflict.
@@ -205,6 +205,11 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
       `${moved} is read again`,
     );
   }
+
+  // A manifest that cannot be read is not a missing one.
+  fs.mkdirSync(path.join(root, "unreadable", "go.mod"), { recursive: true });
+  assert.throws(() => manifests.read(at("unreadable")), { code: "EISDIR" });
+  assert.equal(manifests.read(at("bare")).modulePath, null);
 
   // 4. A copy inside its own source would grow without end.
   for (const target of ["foreign", "foreign/copy", "foreign/..copy"])

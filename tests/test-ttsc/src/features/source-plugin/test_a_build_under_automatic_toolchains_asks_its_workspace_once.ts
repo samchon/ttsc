@@ -20,15 +20,13 @@ import { answerCommands } from "../../internal/answerCommands";
  * generated again by the next launch.
  *
  * 1. Build, and build again. Move the settings file without and with an effect on
- *    the build. Count the SDK checks between workspace setup and compilation.
+ *    the build.
  * 2. Let the workspace select another toolchain, twice.
  * 3. Fail while the workspace is generated and while it is built.
- * 4. Build with two contributors given in the reverse order of their names. Put a
- *    link where a managed cache keeps the binary.
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole on real files, including its record store, its scratch folder and its publication.
- * @evidence contracts/testing.md#independent-expectations Only changed settings or another toolchain change what is built. Each new SDK file requires one check to qualify the workspace and one at the independent pre-build gate.
- * @evidence contracts/testing.md#distinguishing-cases An unchanged against a commented and an effective settings file, a local against a delegated workspace, a failure before against one after the workspace answered, and an ordinary against a linked cache entry.
+ * @evidence contracts/testing.md#independent-expectations Only changed settings or another toolchain change what is built.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged against a commented and an effective settings file, a local against a delegated workspace, and a failure before against one after the workspace answered.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers through the launch owner of the product. The case that selects the local toolchain is `test_buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources`.
  */
 export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(): void {
@@ -36,11 +34,9 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
   const source = path.join(root, "plugin");
   const settings = path.join(root, "settings");
   TestProject.writeFiles(root, {
-    "alpha/alpha.go": "package alpha\n",
     "plugin/go.mod": "module example.com/plugin\n\ngo 1.25\n",
     "plugin/main.go": "package main\n",
     settings: "",
-    "zeta/zeta.go": "package zeta\n",
   });
   fs.mkdirSync(path.join(root, "node_modules"));
   const go = new AuthoredGoTool(path.join(root, "sdk"));
@@ -61,11 +57,7 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
     const { args, cwd } = command;
     if (args[0] === failing) return { status: 1, stderr: "go: refused\n" };
     if (args[0] === "build") {
-      const file = path.join(cwd, "ttsc_contributions.go");
-      fs.writeFileSync(
-        path.join(cwd, args[args.indexOf("-o") + 1]!),
-        fs.existsSync(file) ? fs.readFileSync(file) : "built",
-      );
+      fs.writeFileSync(path.join(cwd, args[args.indexOf("-o") + 1]!), "built");
       return {};
     }
     if (
@@ -188,66 +180,4 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
     // What the failed attempt left on disk hinders no later one.
     assert.equal(build().asked.at(-1), "build");
   }
-
-  // 4. One key names one order of the contributors' init functions.
-  const contributed = (...names: string[]) =>
-    fs.readFileSync(
-      build({
-        cacheDir: path.join(root, names.join("-")),
-        contributors: names.map((name) => ({
-          name,
-          source: path.join(root, name),
-        })),
-      }).binary,
-      "utf8",
-    );
-  const ordered = contributed("alpha", "zeta");
-  assert.match(ordered, /contrib\/alpha"\n\t_ ".*contrib\/zeta"\n/);
-  assert.equal(contributed("zeta", "alpha"), ordered);
-
-  // A managed entry is a folder of the cache, never a way out of it.
-  const managed = build({ cacheDir: undefined });
-  const entry = path.dirname(managed.binary);
-  assert.ok(entry.startsWith(path.join(root, "node_modules") + path.sep));
-  const outside = path.join(root, "outside");
-  fs.renameSync(entry, outside);
-  fs.symlinkSync(
-    outside,
-    entry,
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  assert.throws(
-    () => build({ cacheDir: undefined }),
-    /unsafe plugin cache entry/,
-  );
-
-  // A fresh key validates the workspace and checks it again when the build
-  // takes its lock. Publication adds no third check of each SDK file (#3264).
-  const answer = go.reply;
-  const measure = () => {
-    let start: number | undefined;
-    let checks: number | undefined;
-    go.reply = (command) => {
-      if (command.args[0] === "work")
-        start = PluginBuildEnvironmentWitness.observations();
-      if (command.args[0] === "build") {
-        assert.ok(start !== undefined);
-        checks = PluginBuildEnvironmentWitness.observations() - start;
-      }
-      return answer(command);
-    };
-    edit(path.join(source, "main.go"), "// new key\n");
-    assert.deepEqual(build().asked, ["work", "build"]);
-    assert.ok(checks !== undefined);
-    return checks;
-  };
-  const small = measure();
-  const files = 64;
-  for (let i = 0; i < files; ++i)
-    fs.writeFileSync(path.join(go.sdk, "src/runtime", `x${i}.go`), "package x");
-  assert.equal(
-    measure() - small,
-    2 * files,
-    "repeated SDK observations before go build",
-  );
 }

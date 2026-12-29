@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscGraphMemory";
 import { TtscGraphShardStore } from "../../../../packages/graph/src/model/TtscGraphShardStore";
+import { DUMP_SCHEMA_VERSION } from "../../../../packages/graph/src/model/loadGraph";
 import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structures/ITtscGraphSnapshot";
 import { TestProject } from "../../../utils/src/TestProject";
 
@@ -93,7 +94,6 @@ function transaction(
   sequence: number,
   previous?: ITtscGraphSnapshot.ITransaction,
   changed = shards,
-  deletes: string[] = [],
 ): ITtscGraphSnapshot.ITransaction {
   const manifest = shards
     .map((shard) => ({
@@ -101,6 +101,7 @@ function transaction(
       digest: TtscGraphShardStore.shardDigest(shard),
     }))
     .sort((a, b) => Buffer.compare(Buffer.from(a.key), Buffer.from(b.key)));
+  // The generation is the digest of these fields in this order.
   const fields = {
     tsconfig: "tsconfig.json",
     producer: {
@@ -114,16 +115,18 @@ function transaction(
   };
   return {
     protocolVersion: 1,
-    schemaVersion: 8,
+    schemaVersion: DUMP_SCHEMA_VERSION,
     project: "/fixture",
     ...fields,
     sequence,
-    generation: generation(fields),
+    generation: createHash("sha256")
+      .update(JSON.stringify(fields))
+      .digest("hex"),
     upserts: changed.map((shard) => ({
       shard,
       digest: TtscGraphShardStore.shardDigest(shard),
     })),
-    deletes,
+    deletes: [],
     ...(previous === undefined
       ? {}
       : {
@@ -131,24 +134,6 @@ function transaction(
           baseGeneration: previous.generation,
         }),
   };
-}
-function generation(
-  value: Pick<
-    ITtscGraphSnapshot.ITransaction,
-    "tsconfig" | "producer" | "capabilities" | "universe" | "manifest"
-  >,
-): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify({
-        tsconfig: value.tsconfig,
-        producer: value.producer,
-        capabilities: value.capabilities,
-        universe: value.universe,
-        manifest: value.manifest,
-      }),
-    )
-    .digest("hex");
 }
 function shard(file: string, name: string): Shard {
   return {
@@ -162,7 +147,6 @@ function shard(file: string, name: string): Shard {
         file,
         external: false,
         signature: "(): void",
-        docTags: [{ name: "evidence", text: "docs/spec.md#" + name }],
       },
     ],
     edges: [],

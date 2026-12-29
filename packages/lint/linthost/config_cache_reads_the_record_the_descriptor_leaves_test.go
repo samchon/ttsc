@@ -22,7 +22,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production cache loader answers from the authored file, or asks the supplied evaluation, which counts its calls.
 // @evidence contracts/testing.md#independent-expectations The path and the JSON text are spelled out here. test_lint_descriptor_decides_from_supplied_evaluations requires the same key and shape of the factory, so neither side can move alone.
-// @evidence contracts/testing.md#distinguishing-cases A complete record contrasts with a truncated one, one without a proof, one of another version and one whose helper was edited.
+// @evidence contracts/testing.md#distinguishing-cases A complete record contrasts with a truncated one, one without a proof, one of another version, one whose helper was edited and one that another environment answered.
 // @evidence contracts/testing.md#execution-ownership The evaluation is a supplied function, so no process starts. The projects and the folder of the records are temporary.
 func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
@@ -31,6 +31,10 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     return hex.EncodeToString(sum[:])
   }
   const text, helperText = "export default authored;\n", "// helper\n"
+  const asked = "LINT_CASE_DESCRIPTOR_RECORD"
+  t.Setenv(asked, "one")
+  answer := digest(asked + "\x00=one\x00")
+  environment := `{"reads":["` + asked + `"],"digest":"` + answer + `"}`
   cases := []struct {
     name    string
     version string
@@ -41,7 +45,25 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     {name: "complete"},
     {name: "truncated", edit: func(record string) string { return record[:len(record)-1] }, want: 1},
     {name: "unproven", edit: func(record string) string {
-      return `{"value":{"rules":{"no-var":"error"}},"dependencies":[],"dependenciesTracked":true}`
+      return `{"value":{"rules":{"no-var":"error"}},"dependencies":[],"dependenciesTracked":true,"environment":` + environment + `}`
+    }, want: 1},
+    {name: "without an environment", edit: func(record string) string {
+      return strings.Replace(record, `"environment":`, `"other":`, 1)
+    }, want: 1},
+    {name: "of another answer", edit: func(record string) string {
+      return strings.Replace(record, answer, digest(""), 1)
+    }, want: 1},
+    {name: "without an answer", edit: func(record string) string {
+      return strings.Replace(record, answer, "", 1)
+    }, want: 1},
+    {name: "not marked as complete", edit: func(record string) string {
+      return strings.Replace(record, `"dependenciesTracked":true`, `"dependenciesTracked":false`, 1)
+    }, want: 1},
+    {name: "no config", edit: func(record string) string {
+      return strings.Replace(record, `{"rules":{"no-var":"error"}}`, `["error"]`, 1)
+    }, want: 1},
+    {name: "a number no host reads", edit: func(record string) string {
+      return strings.Replace(record, `"no-var":"error"`, `"no-var":1e999`, 1)
     }, want: 1},
     {name: "another version", version: "v0", want: 1},
     {name: "an edited helper", helper: "// edited\n", want: 1},
@@ -68,13 +90,13 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
       proofs = append(proofs, `{"digest":"`+digest(body)+`","identityStable":true,"kind":"file","path":`+
         literal(location)+`,"realpath":`+literal(location)+`,"scope":"watch"}`)
     }
-    record := `{"value":{"rules":{"no-var":"error"}},"dependencies":[` + strings.Join(proofs, ",") + `],"dependenciesTracked":true}`
+    record := `{"value":{"rules":{"no-var":"error"}},"dependencies":[` + strings.Join(proofs, ",") + `],"dependenciesTracked":true,"environment":` + environment + `}`
     if scenario.edit != nil {
       record = scenario.edit(record)
     }
     version := scenario.version
     if version == "" {
-      version = "v14"
+      version = "v16"
     }
     stored := filepath.Join(directory, digest(strings.Join([]string{version, "config-graph", config, text}, "\x00"))+".json")
     writeFile(t, stored, record)
@@ -86,8 +108,7 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     evaluated, err := loadCachedConfigEvaluation(&configProofs{kept: configEvaluationsIn(temporary)}, config, func(string) (evaluatedConfigFile, error) {
       evaluations++
       return evaluatedConfigFile{
-        value:               map[string]any{"rules": map[string]any{"no-var": "off"}},
-        dependenciesTracked: true,
+        value: map[string]any{"rules": map[string]any{"no-var": "off"}},
         dependencyDigests: []configDependencyFingerprint{{
           Path:           config,
           Digest:         digest(text),

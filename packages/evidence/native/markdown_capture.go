@@ -1,6 +1,9 @@
 package evidence
 
-import "io/fs"
+import (
+  "io/fs"
+  "sort"
+)
 
 // markdownCapture owns the first Markdown observations of one Check. Its
 // inventories retain the first consumed bytes' interpretation and address;
@@ -29,6 +32,8 @@ import "io/fs"
 // and distinct file selections. A clean Corpus retains the inventories needed
 // for Hints. The capture owns no descriptor or task.
 type markdownCapture struct {
+  inputs       evidenceInputReader
+  cache        *markdownInventoryCache
   bases        map[string]markdownCapturedBase
   walks        map[string]markdownCapturedWalk
   inventories  map[string]map[string]markdownCapturedInventory
@@ -64,10 +69,10 @@ func (capture *markdownCapture) resolve(base populationBase) (string, string) {
   if prior, ok := capture.bases[base.Absolute]; ok {
     return prior.from, prior.problem
   }
-  observation := markdownCapturedBase{problem: baseDirectoryProblem(base, artifactMarkdown)}
+  observation := markdownCapturedBase{problem: baseDirectoryProblem(base, artifactMarkdown, capture.inputs)}
   if observation.problem == "" {
     var resolved bool
-    observation.from, resolved = resolvedBaseDirectory(base)
+    observation.from, resolved = resolvedBaseDirectory(base, capture.inputs)
     if !resolved {
       observation.problem = unresolvedBaseProblem(base, artifactMarkdown)
     }
@@ -97,7 +102,7 @@ func (capture *markdownCapture) walk(base populationBase, from string, globs pop
   }
   observation := markdownCapturedWalk{}
   observedErrors := map[string]bool{}
-  observation.err = base.inputs.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+  observation.err = capture.inputs.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
     if prior := capture.walkErrors[base.Absolute][path]; prior != nil {
       err = prior
     } else if err != nil {
@@ -118,16 +123,19 @@ func (capture *markdownCapture) walk(base populationBase, from string, globs pop
   // Broader discovery can omit an earlier failed entry after a deletion or
   // pruning change. Its first failure still belongs to this snapshot; replay
   // it through the new phase's relevance, severity and population-health gate.
+  // None of them ends the walk: a failure of the base itself returned above.
   if observation.err == nil {
-    for path, err := range capture.walkErrors[base.Absolute] {
-      if observedErrors[path] {
-        continue
+    failedPaths := make([]string, 0, len(capture.walkErrors[base.Absolute]))
+    for path := range capture.walkErrors[base.Absolute] {
+      if !observedErrors[path] {
+        failedPaths = append(failedPaths, path)
       }
+    }
+    sort.Strings(failedPaths)
+    for _, path := range failedPaths {
+      err := capture.walkErrors[base.Absolute][path]
       observation.entries = append(observation.entries, markdownWalkObservation{path: path, err: err})
-      if result := visit(path, nil, err); result != nil && result != fs.SkipDir {
-        observation.err = result
-        break
-      }
+      _ = visit(path, nil, err)
     }
   }
   if observation.err != nil {
@@ -150,10 +158,10 @@ func (capture *markdownCapture) read(address artifactAddress, current string) (*
   if prior, ok := capture.inventories[address.Base.Absolute][address.Relative]; ok {
     return prior.inventory, prior.err
   }
-  content, err := address.Base.inputs.ReadFile(current)
+  content, err := capture.inputs.ReadFile(current)
   var inventory *artifactInventory
   if err == nil {
-    inventory = markdownInventories.scan(address, content)
+    inventory = capture.cache.scan(address, content)
   } else {
     inventory = &artifactInventory{Path: address.Display, Type: artifactMarkdown, LoadFailed: true}
   }

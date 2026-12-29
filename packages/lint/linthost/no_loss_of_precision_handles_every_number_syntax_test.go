@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "strconv"
   "strings"
   "testing"
 )
@@ -17,7 +18,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Every named literal subcase compares the precision predicate to its fixed bool, and the decimal tie subcase checks coefficient 13 and magnitude 0.
 // @evidence contracts/testing.md#independent-expectations Hand-authored flags follow Number significant-digit preservation, integer representability, finite/subnormal range and BigInt exclusion; the 1.25 two-digit tie independently rounds upward to 13e0. This is not a claim that ordinary decimals are exact binary rationals.
-// @evidence contracts/testing.md#distinguishing-cases Original decimal/base/legacy/separator forms, carry, sign, zero, huge exponent, finite/subnormal limits, BigInt and malformed input distinctions retain their named failure identities.
+// @evidence contracts/testing.md#distinguishing-cases Original decimal/base/legacy/separator forms, carry, sign, zero, every power of ten, huge exponent, finite/subnormal limits, BigInt and malformed input distinctions retain their named failure identities.
 // @evidence contracts/testing.md#execution-ownership TestNoLossOfPrecisionHandlesEveryNumberSyntax is selected in the shared Go unit population. Its named literal subtests call numericLiteralLosesPrecision directly, and the decimal-tie subtest calls roundFloatToDecimalPrecision; all original failure identities remain owned by this entry. No consumer install, native artifact build or real product host runs.
 func TestNoLossOfPrecisionHandlesEveryNumberSyntax(t *testing.T) {
   tests := []struct {
@@ -74,6 +75,19 @@ func TestNoLossOfPrecisionHandlesEveryNumberSyntax(t *testing.T) {
     {name: "separated decimal bigint", literal: "9_007_199_254_740_993n", loses: false},
     {name: "hexadecimal bigint", literal: "0x20000000000001n", loses: false},
     {name: "malformed literal", literal: "1e", loses: false},
+    {name: "malformed exponent sign", literal: "1.5e+", loses: false},
+    {name: "malformed hexadecimal", literal: "0x", loses: false},
+    {name: "zeroes between the point and the digits", literal: "0.00123", loses: false},
+  }
+  // The nearest number to a power of ten may lie below it, as at 1e23, and
+  // rounds back to its one digit.
+  for exponent := -323; exponent <= 308; exponent++ {
+    literal := "1e" + strconv.Itoa(exponent)
+    tests = append(tests, struct {
+      name    string
+      literal string
+      loses   bool
+    }{name: "power of ten " + literal, literal: literal})
   }
 
   for _, test := range tests {

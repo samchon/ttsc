@@ -5,27 +5,34 @@ import path from "node:path";
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { passClock } from "../../../../utils/src/internal/passClock";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 import type { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies a watching load names the same source folders whether its build
- * succeeds, fails or cannot start, and an unchanged load starts nothing.
+ * Verifies a watching load names the files that decided its descriptors and the
+ * same source folders whether its build succeeds, fails or cannot start, and an
+ * unchanged load starts nothing.
  *
  * A watch can only recover from a broken plugin when it hears the edit that
  * repairs it. A folder missing from a failed load's report leaves the watch
- * waiting for good.
+ * waiting for good. A file a descriptor listed selects other plugins later, so
+ * a load that succeeds has to name it too (samchon/ttsc#3937).
  *
  * 1. Load a host with a replaced module, a contributor and a linked package, and
- *    collect what each handoff names and what Go had done by then.
+ *    collect what each handoff names and what Go had done by then. Every load
+ *    of the case names the descriptors' files once, before any source: an
+ *    import, both descriptors and an absent file that one of them lists. A
+ *    `configFile` only the native plugin reads is not among them. The time told
+ *    with them precedes every evaluation (samchon/ttsc#3903).
  * 2. Load again unchanged, then edit each source; only an edit builds, and the
  *    load after the last one starts nothing.
  * 3. Lose Go, let Go refuse the metadata, and fail the build over one edit; the
  *    named folders stay the same, and the next good load recovers.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole with a real project, record store and binary cache.
- * @evidence contracts/testing.md#independent-expectations The four folders are authored here, and the number of builds follows from the edits between two loads.
+ * @evidence contracts/testing.md#independent-expectations The four folders and the files of the descriptors are authored here, and the number of builds follows from the edits between two loads.
  * @evidence contracts/testing.md#distinguishing-cases A cold, an unchanged and an edited load of each kind of source, a compile error, a killed build, an absent toolchain and refused package metadata.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project; Go and the descriptor runtime are answered here, so no process starts.
  */
@@ -41,6 +48,7 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
       "linked/plugin/transform.go": "package transform\n",
       "shared/go.mod": "module example.com/shared\n",
       "shared/shared.go": "package shared\n",
+      "plugins/dep.cjs": "// import\n",
       "plugins/host.cjs": "// host\n",
       "plugins/linked.cjs": "// linked\n",
     }),
@@ -54,18 +62,36 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
     file("node_modules/typescript"),
     process.platform === "win32" ? "junction" : "dir",
   );
+  // `rules.json` is absent, and `host.config.json` is no descriptor's.
+  const deciding = [
+    "plugins/dep.cjs",
+    "plugins/host.cjs",
+    "plugins/linked.cjs",
+    "rules.json",
+  ];
+  const rules = file("rules.json");
   const descriptors: Record<string, object> = {
     host: {
       contributors: [{ name: "rule", source: file("contributor") }],
+      hostInputHashes: { [rules]: null },
+      hostInputs: [rules],
       source: file("host"),
       stage: "transform",
     },
     linked: { source: file("linked/plugin"), stage: "transform" },
   };
-  const evaluator = new AuthoredDescriptorEvaluator((request) => {
-    const name = path.basename(request, ".cjs");
-    return { hostInputHashes: {}, name, ...descriptors[name] };
-  });
+  /** When the present load first evaluated a descriptor, if it did. */
+  let evaluatedAt: number | undefined;
+  const evaluator = new AuthoredDescriptorEvaluator(
+    (request) => {
+      evaluatedAt ??= Date.now();
+      // Whatever the load does from here on has a later time.
+      passClock(evaluatedAt);
+      const name = path.basename(request, ".cjs");
+      return { hostInputHashes: {}, name, ...descriptors[name] };
+    },
+    () => [file("plugins/dep.cjs")],
+  );
   const go = new AuthoredGoTool(file("sdk"));
   go.authorOverlay();
   const node = go.authorNode();
@@ -94,8 +120,16 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
   const load = (binary: string = go.binary) => {
     builds = 0;
     evaluator.evaluations.length = 0;
+    evaluatedAt = undefined;
+    const started = Date.now();
     const start = go.commands.length;
     const handoffs: { builds: number; inputs: string[] }[] = [];
+    const decided: {
+      files: readonly string[];
+      /** Whether the load told a time before any of its reads. */
+      timely: boolean;
+      sources: number;
+    }[] = [];
     let message = "";
     let sources: string[] = [];
     try {
@@ -105,6 +139,7 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
           cacheDir: file("cache"),
           cwd: root,
           entries: ["host", "linked"].map((name) => ({
+            configFile: "host.config.json",
             transform: `./plugins/${name}.cjs`,
           })),
           env: SidecarEnvironment.merge(process.env, {
@@ -118,6 +153,13 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
             TTSC_TSGO_BINARY: undefined,
             TTSC_TSGO_SOURCE: undefined,
           }),
+          onDescriptorInputs: (files, since) => {
+            decided.push({
+              files,
+              timely: started <= since && since <= (evaluatedAt ?? Date.now()),
+              sources: handoffs.length,
+            });
+          },
           onWatchInputs: (inputs) => {
             handoffs.push({ builds, inputs: [...inputs] });
           },
@@ -128,6 +170,16 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
     } catch (error) {
       message = (error as Error).message;
     }
+    assert.deepEqual(
+      decided.map(({ files, ...rest }) => ({
+        files: [...deciding, "host.config.json"].filter((name) =>
+          files.includes(file(name)),
+        ),
+        ...rest,
+      })),
+      [{ files: deciding, timely: true, sources: 0 }],
+      "the descriptors' files are named once and before any source",
+    );
     return {
       builds,
       evaluations: evaluator.evaluations.length,

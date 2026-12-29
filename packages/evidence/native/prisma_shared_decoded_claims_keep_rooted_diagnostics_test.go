@@ -50,7 +50,8 @@ func TestPrismaSharedDecodedClaimsKeepRootedDiagnostics(t *testing.T) {
         t.Fatal(err)
       }
       config := decodeInventoryConfig(t, root, scenario.config)
-      addresses, problems := configuredPrismaAddresses(config)
+      capture := newPrismaCapture(evidenceSession{})
+      addresses, _, problems := configuredPrismaAddresses(config, capture)
       if len(problems) != 0 || len(addresses) != 2 {
         t.Fatalf("expected two healthy rooted addresses: %d, %v", len(addresses), problems)
       }
@@ -58,8 +59,8 @@ func TestPrismaSharedDecodedClaimsKeepRootedDiagnostics(t *testing.T) {
       for _, address := range addresses {
         inventories[address.Key] = &artifactInventory{Path: address.Display, Type: artifactPrisma}
       }
-      problems = prismaUnitsFromOutcome(root, distinctPrismaSources(root, addresses), inventories,
-        prismaSetOutcome{Models: []prismaModel{{Name: "sale", Fields: []prismaField{{Name: "id", Symbol: "column"}}}}}, config)
+      problems = prismaUnitsFromOutcome(root, distinctPrismaSources(root, addresses, capture.inputs), inventories,
+        prismaSetOutcome{Models: []prismaModel{{Name: "sale", Fields: []prismaField{{Name: "id", Symbol: "column"}}}}}, config, capture)
       if len(problems) != 0 {
         t.Fatalf("decoded scan must attach cleanly: %v", problems)
       }
@@ -68,8 +69,7 @@ func TestPrismaSharedDecodedClaimsKeepRootedDiagnostics(t *testing.T) {
         markdown[path], _ = scanProjectMarkdown(path, text)
       }
       loader := newTypeScriptLoader(root, map[string]*artifactInventory{})
-      states, problems := materializeClaimStates(config, markdown, inventories,
-        map[string]*artifactInventory{}, map[string]*artifactInventory{}, loader)
+      states, problems := materializeClaimStates(config, graphInventories{Markdown: markdown, Prisma: inventories}, loader)
       if len(states) != 2 {
         t.Fatalf("both claims must remain materialized: %d", len(states))
       }

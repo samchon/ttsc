@@ -1,11 +1,7 @@
 package linthost
 
 import (
-  "encoding/json"
-  "path/filepath"
-  "runtime"
   "slices"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -55,9 +51,6 @@ func (awaitThenable) Visits() []shimast.Kind {
   }
 }
 func (awaitThenable) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   switch node.Kind {
   case shimast.KindAwaitExpression:
     checkAwaitThenableExpression(ctx, node)
@@ -78,13 +71,7 @@ func (awaitThenable) Check(ctx *Context, node *shimast.Node) {
 // even a non-thenable await creates an observable microtask boundary.
 func checkAwaitThenableExpression(ctx *Context, node *shimast.Node) {
   expr := node.AsAwaitExpression()
-  if expr == nil || expr.Expression == nil {
-    return
-  }
   operandType := ctx.Checker.GetTypeAtLocation(expr.Expression)
-  if operandType == nil {
-    return
-  }
   if classifyPromiseAwaitability(ctx.Checker, expr.Expression, operandType) != promiseAwaitabilityNever {
     return
   }
@@ -94,10 +81,6 @@ func checkAwaitThenableExpression(ctx *Context, node *shimast.Node) {
   // where the operand alone reads as something else, as in `await {a: 1}`.
   startPos, _ := tokenRange(ctx.File, node)
   awaitEnd := startPos + len("await")
-  if startPos < 0 || awaitEnd > expr.Expression.Pos() {
-    ctx.Report(node, message)
-    return
-  }
   edit, ok := replaceExpression(ctx.File.Text(), node, startPos, awaitEnd, "")
   if !ok {
     ctx.Report(node, message)
@@ -125,16 +108,9 @@ func checkAwaitThenablePromiseAggregator(ctx *Context, node *shimast.Node) {
   }
 
   argument := stripParens(call.Arguments.Nodes[0])
-  if argument == nil {
-    return
-  }
   if argument.Kind == shimast.KindArrayLiteralExpression {
-    array := argument.AsArrayLiteralExpression()
-    if array == nil || array.Elements == nil {
-      return
-    }
-    for _, element := range array.Elements.Nodes {
-      if element == nil || element.Kind == shimast.KindOmittedExpression {
+    for _, element := range argument.Elements() {
+      if element.Kind == shimast.KindOmittedExpression {
         continue
       }
       elementType := ctx.Checker.GetTypeAtLocation(element)
@@ -145,11 +121,11 @@ func checkAwaitThenablePromiseAggregator(ctx *Context, node *shimast.Node) {
     return
   }
 
-  argumentType := constrainedPromiseType(ctx.Checker, ctx.Checker.GetTypeAtLocation(argument))
+  argumentType := typeBehindParameter(ctx.Checker, ctx.Checker.GetTypeAtLocation(argument))
   if !isIterablePromiseAggregatorInput(ctx.Checker, argument, argumentType) {
     return
   }
-  for _, part := range promiseUnionParts(argumentType) {
+  for _, part := range unionParts(argumentType) {
     for _, elementType := range promiseIterableElementTypes(ctx.Checker, part) {
       if promiseTypePartsHaveAwaitability(ctx.Checker, argument, elementType, promiseAwaitabilityNever) {
         reportInvalidPromiseAggregatorInput(ctx, argument)
@@ -177,11 +153,11 @@ func reportInvalidPromiseAggregatorInput(ctx *Context, node *shimast.Node) {
 // elements).
 func checkAwaitThenableForAwaitOf(ctx *Context, node *shimast.Node) {
   stmt := node.AsForInOrOfStatement()
-  if stmt == nil || stmt.AwaitModifier == nil || stmt.Expression == nil {
+  if stmt.AwaitModifier == nil {
     return
   }
   t := ctx.Checker.GetTypeAtLocation(stmt.Expression)
-  if t == nil || t.Flags()&shimchecker.TypeFlagsAny != 0 {
+  if t.Flags()&shimchecker.TypeFlagsAny != 0 {
     return
   }
   if hasCallableWellKnownSymbolProperty(ctx.Checker, stmt.Expression, t, "asyncIterator") {
@@ -203,17 +179,13 @@ func checkAwaitThenableAwaitUsing(ctx *Context, node *shimast.Node) {
   if shimast.GetCombinedNodeFlags(node)&shimast.NodeFlagsBlockScoped != shimast.NodeFlagsAwaitUsing {
     return
   }
-  list := node.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return
-  }
-  for _, declNode := range list.Declarations.Nodes {
+  for _, declNode := range node.AsVariableDeclarationList().Declarations.Nodes {
     decl := declNode.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil {
+    if decl.Initializer == nil {
       continue
     }
     t := ctx.Checker.GetTypeAtLocation(decl.Initializer)
-    if t == nil || t.Flags()&shimchecker.TypeFlagsAny != 0 {
+    if t.Flags()&shimchecker.TypeFlagsAny != 0 {
       continue
     }
     if hasCallableWellKnownSymbolProperty(ctx.Checker, decl.Initializer, t, "asyncDispose") {
@@ -221,67 +193,6 @@ func checkAwaitThenableAwaitUsing(ctx *Context, node *shimast.Node) {
     }
     ctx.Report(decl.Initializer, "Unexpected `await using` of a value that is not async disposable.")
   }
-}
-
-// hasCallableWellKnownSymbolProperty reports whether `t` — or, for a union,
-// ANY constituent — exposes a callable property keyed by the global
-// well-known symbol `Symbol.<symbolName>`:
-//
-//   - the property NAME is resolved through the checker's own
-//     `getPropertyNameForKnownSymbolName`, i.e. through the unique-symbol
-//     type of the real global `SymbolConstructor` member, never by matching
-//     source text or declared type names;
-//   - the property LOOKUP goes through `GetPropertyOfType`, which resolves
-//     inherited members, intersections, and type aliases;
-//   - the property TYPE is resolved at the source location before checking
-//     call signatures, so a same-named non-callable property is not mistaken
-//     for an implemented protocol;
-//   - constrained type parameters recurse through their base constraint.
-//
-// Union constituents are tested individually because a union type only
-// surfaces properties present on every constituent, while upstream accepts a
-// union when at least one constituent implements the protocol (e.g.
-// `AsyncIterable<T> | Iterable<T>` stays valid under `for await`).
-func hasCallableWellKnownSymbolProperty(
-  checker *shimchecker.Checker,
-  location *shimast.Node,
-  t *shimchecker.Type,
-  symbolName string,
-) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  if t.Flags()&shimchecker.TypeFlagsTypeParameter != 0 {
-    constraint := checker.GetBaseConstraintOfType(t)
-    if constraint == nil || constraint == t {
-      return false
-    }
-    return hasCallableWellKnownSymbolProperty(checker, location, constraint, symbolName)
-  }
-  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if hasCallableWellKnownSymbolProperty(checker, location, part, symbolName) {
-        return true
-      }
-    }
-    return false
-  }
-  name := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, symbolName)
-  if name == "" {
-    return false
-  }
-  property := checker.GetPropertyOfType(t, name)
-  if property == nil {
-    return false
-  }
-  propertyType := checker.GetTypeOfSymbolAtLocation(property, location)
-  if propertyType == nil {
-    return false
-  }
-  return len(checker.GetSignaturesOfType(propertyType, shimchecker.SignatureKindCall)) > 0
 }
 
 type promiseAwaitability uint8
@@ -307,9 +218,6 @@ func classifyPromiseAwaitability(
   location *shimast.Node,
   t *shimchecker.Type,
 ) promiseAwaitability {
-  if checker == nil || t == nil {
-    return promiseAwaitabilityMay
-  }
   if t.Flags()&shimchecker.TypeFlagsTypeParameter != 0 {
     constraint := checker.GetBaseConstraintOfType(t)
     if constraint == nil || constraint == t {
@@ -322,9 +230,6 @@ func classifyPromiseAwaitability(
   }
   if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
     parts := t.Types()
-    if len(parts) == 0 {
-      return promiseAwaitabilityMay
-    }
     classification := classifyPromiseAwaitability(checker, location, parts[0])
     for _, part := range parts[1:] {
       if classifyPromiseAwaitability(checker, location, part) != classification {
@@ -339,105 +244,13 @@ func classifyPromiseAwaitability(
   return promiseAwaitabilityNever
 }
 
-// isThenableAtLocation mirrors ts-api-utils' thenable predicate. A `then`
-// property is valid only when one call signature accepts a first parameter
-// whose apparent type is callable. Resolving both symbols at `location`
-// mirrors upstream's contextual symbol lookup.
-func isThenableAtLocation(checker *shimchecker.Checker, location *shimast.Node, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  apparent := checker.GetApparentType(t)
-  if apparent == nil {
-    return false
-  }
-  for _, part := range promiseUnionParts(apparent) {
-    if part == nil {
-      continue
-    }
-    thenProperty := checker.GetPropertyOfType(part, "then")
-    if thenProperty == nil {
-      continue
-    }
-    thenType := checker.GetTypeOfSymbolAtLocation(thenProperty, location)
-    for _, thenPart := range promiseUnionParts(thenType) {
-      if thenPart == nil {
-        continue
-      }
-      for _, signature := range checker.GetSignaturesOfType(thenPart, shimchecker.SignatureKindCall) {
-        parameters := signature.Parameters()
-        if len(parameters) > 0 && isCallableCallbackParameter(checker, location, parameters[0]) {
-          return true
-        }
-      }
-    }
-  }
-  return false
-}
-
-func isCallableCallbackParameter(
-  checker *shimchecker.Checker,
-  location *shimast.Node,
-  parameter *shimast.Symbol,
-) bool {
-  if checker == nil || parameter == nil {
-    return false
-  }
-  callbackType := checker.GetTypeOfSymbolAtLocation(parameter, location)
-  if callbackType == nil {
-    return false
-  }
-  callbackType = checker.GetApparentType(callbackType)
-  if callbackType == nil {
-    return false
-  }
-  if declaration := shimast.SymbolValueDeclarationOf(parameter); declaration != nil {
-    if parameterDeclaration := declaration.AsParameterDeclaration(); parameterDeclaration != nil && parameterDeclaration.DotDotDotToken != nil {
-      callbackType = checker.GetNumberIndexType(callbackType)
-      if callbackType == nil {
-        return false
-      }
-    }
-  }
-  for _, part := range promiseUnionParts(callbackType) {
-    if part != nil && len(checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall)) > 0 {
-      return true
-    }
-  }
-  return false
-}
-
-func constrainedPromiseType(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
-  if checker == nil || t == nil || t.Flags()&shimchecker.TypeFlagsTypeParameter == 0 {
-    return t
-  }
-  if constraint := checker.GetBaseConstraintOfType(t); constraint != nil && constraint != t {
-    return constraint
-  }
-  return t
-}
-
-func promiseUnionParts(t *shimchecker.Type) []*shimchecker.Type {
-  if t == nil {
-    return nil
-  }
-  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
-    return t.Types()
-  }
-  return []*shimchecker.Type{t}
-}
-
 func promiseTypePartsAllHaveAwaitability(
   checker *shimchecker.Checker,
   location *shimast.Node,
   t *shimchecker.Type,
   want promiseAwaitability,
 ) bool {
-  parts := promiseUnionParts(t)
-  if len(parts) == 0 {
-    return false
-  }
-  for _, part := range parts {
+  for _, part := range unionParts(t) {
     if classifyPromiseAwaitability(checker, location, part) != want {
       return false
     }
@@ -451,82 +264,8 @@ func promiseTypePartsHaveAwaitability(
   t *shimchecker.Type,
   want promiseAwaitability,
 ) bool {
-  for _, part := range promiseUnionParts(t) {
+  for _, part := range unionParts(t) {
     if classifyPromiseAwaitability(checker, location, part) == want {
-      return true
-    }
-  }
-  return false
-}
-
-func promiseAggregatorCallParts(call *shimast.CallExpression) (*shimast.Node, string, bool) {
-  if call == nil || call.Expression == nil {
-    return nil, "", false
-  }
-  object, method, ok := promisePropertyAccessParts(call.Expression)
-  switch method {
-  case "all", "allSettled", "any", "race":
-    return object, method, ok
-  }
-  return nil, "", false
-}
-
-func isNativePromiseConstructorLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  return isNativePromiseConstructorLikeSeen(checker, t, map[*shimchecker.Type]struct{}{})
-}
-
-func isNativePromiseConstructorLikeSeen(
-  checker *shimchecker.Checker,
-  t *shimchecker.Type,
-  seen map[*shimchecker.Type]struct{},
-) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  if _, ok := seen[t]; ok {
-    return false
-  }
-  seen[t] = struct{}{}
-  defer delete(seen, t)
-
-  flags := t.Flags()
-  if flags&shimchecker.TypeFlagsIntersection != 0 {
-    for _, part := range t.Types() {
-      if isNativePromiseConstructorLikeSeen(checker, part, seen) {
-        return true
-      }
-    }
-    return false
-  }
-  if flags&shimchecker.TypeFlagsUnion != 0 {
-    parts := t.Types()
-    if len(parts) == 0 {
-      return false
-    }
-    for _, part := range parts {
-      if !isNativePromiseConstructorLikeSeen(checker, part, seen) {
-        return false
-      }
-    }
-    return true
-  }
-  if flags&shimchecker.TypeFlagsTypeParameter != 0 {
-    return isNativePromiseConstructorLikeSeen(checker, checker.GetBaseConstraintOfType(t), seen)
-  }
-
-  symbol := t.Symbol()
-  if symbol == nil {
-    return false
-  }
-  if shimast.SymbolNameOf(symbol) == "PromiseConstructor" && checker.IsLibSymbolForHoverVerbosity(symbol) {
-    return true
-  }
-  declared := checker.GetDeclaredTypeOfSymbol(symbol)
-  if declared == nil || declared.ObjectFlags()&shimchecker.ObjectFlagsClassOrInterface == 0 {
-    return false
-  }
-  for _, base := range checker.GetBaseTypes(declared) {
-    if isNativePromiseConstructorLikeSeen(checker, base, seen) {
       return true
     }
   }
@@ -538,11 +277,7 @@ func isIterablePromiseAggregatorInput(
   location *shimast.Node,
   t *shimchecker.Type,
 ) bool {
-  parts := promiseUnionParts(t)
-  if len(parts) == 0 {
-    return false
-  }
-  for _, part := range parts {
+  for _, part := range unionParts(t) {
     if !hasCallableWellKnownSymbolProperty(checker, location, part, "iterator") {
       return false
     }
@@ -556,9 +291,6 @@ func isIterablePromiseAggregatorInput(
 // container's unrelated generic arguments are never mistaken for its yield
 // type.
 func promiseIterableElementTypes(checker *shimchecker.Checker, t *shimchecker.Type) []*shimchecker.Type {
-  if checker == nil || t == nil {
-    return nil
-  }
   if shimchecker.IsTupleType(t) {
     return checker.GetTypeArguments(t)
   }
@@ -566,24 +298,6 @@ func promiseIterableElementTypes(checker *shimchecker.Checker, t *shimchecker.Ty
     return []*shimchecker.Type{elementType}
   }
   return nil
-}
-
-// isThenableType reports whether t has a callable `then` property, which is
-// the runtime-observable contract for "thenable" in the ES spec. The check
-// intentionally mirrors what the JS engine uses at await-time.
-func isThenableType(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  prop := checker.GetPropertyOfType(t, "then")
-  if prop == nil {
-    return false
-  }
-  propType := checker.GetTypeOfSymbol(prop)
-  if propType == nil {
-    return false
-  }
-  return len(checker.GetSignaturesOfType(propType, shimchecker.SignatureKindCall)) > 0
 }
 
 // noFloatingPromises rejects discarded built-in Promises and, when requested,
@@ -601,47 +315,11 @@ func isThenableType(checker *shimchecker.Checker, t *shimchecker.Type) bool {
 type noFloatingPromises struct{ optionsRule }
 
 type noFloatingPromisesOptions struct {
-  AllowForKnownSafeCalls    []promiseTypeOrValueSpecifier `json:"allowForKnownSafeCalls"`
-  AllowForKnownSafePromises []promiseTypeOrValueSpecifier `json:"allowForKnownSafePromises"`
-  CheckThenables            bool                          `json:"checkThenables"`
-  IgnoreIIFE                bool                          `json:"ignoreIIFE"`
-  IgnoreVoid                *bool                         `json:"ignoreVoid"`
-}
-
-type promiseTypeOrValueSpecifier struct {
-  From        string
-  Names       []string
-  Path        string
-  PackageName string
-  Universal   bool
-}
-
-func (s *promiseTypeOrValueSpecifier) UnmarshalJSON(data []byte) error {
-  var name string
-  if err := json.Unmarshal(data, &name); err == nil {
-    s.Names = []string{name}
-    s.Universal = true
-    return nil
-  }
-
-  var raw struct {
-    From    string          `json:"from"`
-    Name    json.RawMessage `json:"name"`
-    Path    string          `json:"path"`
-    Package string          `json:"package"`
-  }
-  if err := json.Unmarshal(data, &raw); err != nil {
-    return err
-  }
-  if err := json.Unmarshal(raw.Name, &name); err == nil {
-    s.Names = []string{name}
-  } else if err := json.Unmarshal(raw.Name, &s.Names); err != nil {
-    return err
-  }
-  s.From = raw.From
-  s.Path = raw.Path
-  s.PackageName = raw.Package
-  return nil
+  AllowForKnownSafeCalls    []typeOrValueSpecifier `json:"allowForKnownSafeCalls"`
+  AllowForKnownSafePromises []typeOrValueSpecifier `json:"allowForKnownSafePromises"`
+  CheckThenables            bool                   `json:"checkThenables"`
+  IgnoreIIFE                bool                   `json:"ignoreIIFE"`
+  IgnoreVoid                *bool                  `json:"ignoreVoid"`
 }
 
 func (o noFloatingPromisesOptions) ignoresVoid() bool {
@@ -664,17 +342,7 @@ func (noFloatingPromises) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindExpressionStatement}
 }
 func (noFloatingPromises) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
-  stmt := node.AsExpressionStatement()
-  if stmt == nil || stmt.Expression == nil {
-    return
-  }
-  expr := unwrapFloatingPromiseExpression(stmt.Expression)
-  if expr == nil {
-    return
-  }
+  expr := stripParens(node.Expression())
   options, _ := noFloatingPromisesOptionsCache.getForContext(ctx)
   if options.IgnoreIIFE && isImmediatelyInvokedFunctionExpression(expr) {
     return
@@ -710,10 +378,7 @@ func analyzeFloatingPromise(
   node *shimast.Node,
   options noFloatingPromisesOptions,
 ) floatingPromiseResult {
-  node = unwrapFloatingPromiseExpression(node)
-  if node == nil {
-    return floatingPromiseResult{}
-  }
+  node = stripParens(node)
 
   // A configured safe call stays safe wherever recursive expression analysis
   // reaches it. The callee's symbol/source identity is unchanged by a comma,
@@ -729,7 +394,7 @@ func analyzeFloatingPromise(
 
   if node.Kind == shimast.KindBinaryExpression {
     binary := node.AsBinaryExpression()
-    if binary != nil && binary.OperatorToken != nil && binary.OperatorToken.Kind == shimast.KindCommaToken {
+    if binary.OperatorToken.Kind == shimast.KindCommaToken {
       if result := analyzeFloatingPromise(ctx, binary.Left, options); result.unhandled {
         return result
       }
@@ -738,41 +403,24 @@ func analyzeFloatingPromise(
   }
 
   if !options.ignoresVoid() && node.Kind == shimast.KindVoidExpression {
-    expression := node.AsVoidExpression()
-    if expression == nil {
-      return floatingPromiseResult{}
-    }
-    return analyzeFloatingPromise(ctx, expression.Expression, options)
+    return analyzeFloatingPromise(ctx, node.Expression(), options)
   }
 
   t := ctx.Checker.GetTypeAtLocation(node)
-  if t == nil {
-    return floatingPromiseResult{}
-  }
   if isFloatingPromiseArray(ctx, node, t, options) {
     return floatingPromiseResult{unhandled: true, promiseArray: true}
   }
   if node.Kind == shimast.KindArrayLiteralExpression {
-    array := node.AsArrayLiteralExpression()
-    if array != nil && array.Elements != nil {
-      for _, element := range array.Elements.Nodes {
-        element = unwrapFloatingPromiseExpression(element)
-        if element != nil && element.Kind == shimast.KindSpreadElement {
-          if spread := element.AsSpreadElement(); spread != nil {
-            element = unwrapFloatingPromiseExpression(spread.Expression)
-          }
-        }
-        if element == nil {
-          continue
-        }
-        elementType := ctx.Checker.GetTypeAtLocation(element)
-        if elementType != nil && (isFloatingPromiseType(ctx, element, elementType, options) ||
-          isFloatingPromiseArray(ctx, element, elementType, options)) {
-          return floatingPromiseResult{unhandled: true, promiseArray: true}
-        }
-        if result := analyzeFloatingPromise(ctx, element, options); result.unhandled {
-          return floatingPromiseResult{unhandled: true, promiseArray: true}
-        }
+    for _, element := range node.Elements() {
+      if element.Kind == shimast.KindSpreadElement {
+        element = element.Expression()
+      }
+      element = stripParens(element)
+      elementType := ctx.Checker.GetTypeAtLocation(element)
+      if isFloatingPromiseType(ctx, element, elementType, options) ||
+        isFloatingPromiseArray(ctx, element, elementType, options) ||
+        analyzeFloatingPromise(ctx, element, options).unhandled {
+        return floatingPromiseResult{unhandled: true, promiseArray: true}
       }
     }
   }
@@ -787,25 +435,17 @@ func analyzeFloatingPromise(
   switch node.Kind {
   case shimast.KindConditionalExpression:
     conditional := node.AsConditionalExpression()
-    if conditional == nil {
-      return floatingPromiseResult{unhandled: true}
-    }
     if result := analyzeFloatingPromise(ctx, conditional.WhenFalse, options); result.unhandled {
       return result
     }
     return analyzeFloatingPromise(ctx, conditional.WhenTrue, options)
   case shimast.KindBinaryExpression:
     binary := node.AsBinaryExpression()
-    if binary != nil && binary.OperatorToken != nil {
-      switch binary.OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken,
-        shimast.KindBarBarToken,
-        shimast.KindQuestionQuestionToken:
-        if result := analyzeFloatingPromise(ctx, binary.Left, options); result.unhandled {
-          return result
-        }
-        return analyzeFloatingPromise(ctx, binary.Right, options)
+    if isLogicalOperator(binary.OperatorToken.Kind) {
+      if result := analyzeFloatingPromise(ctx, binary.Left, options); result.unhandled {
+        return result
       }
+      return analyzeFloatingPromise(ctx, binary.Right, options)
     }
   }
   if !callResultIsFloating {
@@ -821,22 +461,12 @@ func analyzeFloatingPromiseCall(
   callResultIsFloating bool,
 ) floatingPromiseResult {
   call := node.AsCallExpression()
-  if call == nil {
-    return floatingPromiseResult{unhandled: callResultIsFloating}
-  }
   receiver, method, ok := floatingPromiseMethodCall(call)
   if !ok {
     return floatingPromiseResult{unhandled: callResultIsFloating}
   }
 
-  receiverType := ctx.Checker.GetTypeAtLocation(receiver)
-  if receiverType == nil {
-    return floatingPromiseResult{unhandled: callResultIsFloating}
-  }
-  apparent := ctx.Checker.GetApparentType(receiverType)
-  if apparent == nil {
-    return floatingPromiseResult{unhandled: callResultIsFloating}
-  }
+  apparent := ctx.Checker.GetApparentType(ctx.Checker.GetTypeAtLocation(receiver))
 
   var nonPromiseReceivers []*shimchecker.Type
   sawPromiseReceiver := false
@@ -850,15 +480,12 @@ func analyzeFloatingPromiseCall(
   // inversion of the option this borrows its name from.
   sawOutOfScopeThenable := false
   receiverIsOptional := floatingPromisePropertyAccessIsOptional(call.Expression)
-  for _, part := range promiseUnionParts(apparent) {
-    if part == nil {
-      continue
-    }
+  for _, part := range unionParts(apparent) {
     if receiverIsOptional && part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
       continue
     }
 
-    if typeMatchesSomePromiseSpecifier(ctx, part, options.AllowForKnownSafePromises) {
+    if typeMatchesSomeSpecifier(ctx, part, options.AllowForKnownSafePromises) {
       sawPromiseReceiver = true
       continue
     }
@@ -896,18 +523,17 @@ func analyzeFloatingPromiseCall(
         return result
       }
     case "then":
-      if call.Arguments != nil && len(call.Arguments.Nodes) != 0 && call.Arguments.Nodes[0].Kind == shimast.KindSpreadElement {
+      if len(call.Arguments.Nodes) != 0 && call.Arguments.Nodes[0].Kind == shimast.KindSpreadElement {
         return floatingPromiseResult{unhandled: true}
       }
       if result := rejectionHandlerResult(ctx, call, 1); result.unhandled {
         return result
       }
-    case "finally":
+    default:
+      // `finally` keeps the state of its receiver.
       if result := analyzeFloatingPromise(ctx, receiver, options); result.unhandled {
         return result
       }
-    default:
-      return floatingPromiseResult{unhandled: true}
     }
   }
 
@@ -920,15 +546,15 @@ func analyzeFloatingPromiseCall(
 }
 
 func rejectionHandlerResult(ctx *Context, call *shimast.CallExpression, index int) floatingPromiseResult {
-  if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) <= index {
+  if len(call.Arguments.Nodes) <= index {
     return floatingPromiseResult{unhandled: true}
   }
-  handler := unwrapFloatingPromiseExpression(call.Arguments.Nodes[index])
-  if handler == nil || handler.Kind == shimast.KindSpreadElement {
+  handler := stripParens(call.Arguments.Nodes[index])
+  if handler.Kind == shimast.KindSpreadElement {
     return floatingPromiseResult{unhandled: true}
   }
   t := ctx.Checker.GetTypeAtLocation(handler)
-  if t != nil && len(ctx.Checker.GetSignaturesOfType(t, shimchecker.SignatureKindCall)) > 0 {
+  if len(ctx.Checker.GetSignaturesOfType(t, shimchecker.SignatureKindCall)) > 0 {
     return floatingPromiseResult{}
   }
   return floatingPromiseResult{unhandled: true, nonFunctionHandler: true}
@@ -938,23 +564,11 @@ func rejectionHandlerResult(ctx *Context, call *shimast.CallExpression, index in
 // shapes. analyzeFloatingPromiseCall separately proves which receiver branches
 // implement that protocol and inspects the return types of every other branch.
 func floatingPromiseMethodCall(call *shimast.CallExpression) (*shimast.Node, string, bool) {
-  if call == nil || call.Expression == nil {
+  receiver, method, ok := memberParts(call.Expression)
+  if !ok || !isPromiseInstanceMethod(method) {
     return nil, "", false
   }
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
-  if !ok {
-    return nil, "", false
-  }
-  switch method {
-  case "catch", "then", "finally":
-  default:
-    return nil, "", false
-  }
-  receiver = unwrapFloatingPromiseExpression(receiver)
-  if receiver == nil {
-    return nil, "", false
-  }
-  return receiver, method, true
+  return stripParens(receiver), method, true
 }
 
 // floatingPromisePropertyAccessIsOptional reports whether a null or undefined
@@ -994,29 +608,15 @@ func floatingPromiseMethodReturnIsUnhandled(
     return true
   }
   propertyType := ctx.Checker.GetTypeOfSymbolAtLocation(property, call.Expression)
-  if propertyType == nil {
-    return true
-  }
 
-  sawBranch := false
-  for _, part := range promiseUnionParts(propertyType) {
-    if part == nil {
-      continue
-    }
+  for _, part := range unionParts(propertyType) {
     if call.QuestionDotToken != nil && part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
-      sawBranch = true
       continue
     }
-    signatures := ctx.Checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall)
-    if len(signatures) == 0 {
-      if apparent := ctx.Checker.GetApparentType(part); apparent != nil && apparent != part {
-        signatures = ctx.Checker.GetSignaturesOfType(apparent, shimchecker.SignatureKindCall)
-      }
-    }
+    signatures := ctx.Checker.GetSignaturesOfType(ctx.Checker.GetApparentType(part), shimchecker.SignatureKindCall)
     if len(signatures) == 0 {
       return true
     }
-    sawBranch = true
     signature := floatingPromiseApplicableSignature(ctx, call, signatures)
     if signature == nil {
       return true
@@ -1025,7 +625,7 @@ func floatingPromiseMethodReturnIsUnhandled(
       return true
     }
   }
-  return !sawBranch
+  return false
 }
 
 // floatingPromiseApplicableSignature selects an overload only when public
@@ -1039,19 +639,12 @@ func floatingPromiseApplicableSignature(
   call *shimast.CallExpression,
   signatures []*shimchecker.Signature,
 ) *shimchecker.Signature {
-  if ctx == nil || ctx.Checker == nil || call == nil || len(signatures) == 0 {
-    return nil
-  }
   var applicable []*shimchecker.Signature
   for _, signature := range signatures {
     switch floatingPromiseSignatureApplicability(ctx.Checker, call, signature) {
     case floatingPromiseCallApplicable:
       applicable = append(applicable, signature)
-    case floatingPromiseCallIncompatible:
-      continue
     case floatingPromiseCallUncertain:
-      return nil
-    default:
       return nil
     }
   }
@@ -1080,21 +673,17 @@ func floatingPromiseEquivalentOverloads(
   call *shimast.CallExpression,
   signatures []*shimchecker.Signature,
 ) bool {
-  if checker == nil || call == nil || len(signatures) < 2 {
-    return false
-  }
   first := signatures[0]
   firstParameters := first.Parameters()
   firstDeclaration := first.Declaration()
-  stableSourceOrder := firstDeclaration != nil
+  stableSourceOrder := true
   firstHasLiteralParameters := floatingPromiseSignatureHasLiteralParameters(first)
-  if first.HasRestParameter() || len(first.TypeParameters()) != 0 {
+  if len(first.TypeParameters()) != 0 {
     return false
   }
   for _, signature := range signatures[1:] {
     parameters := signature.Parameters()
     if len(parameters) != len(firstParameters) ||
-      signature.HasRestParameter() != first.HasRestParameter() ||
       shimchecker.Checker_getMinArgumentCount(checker, signature) != shimchecker.Checker_getMinArgumentCount(checker, first) ||
       len(signature.TypeParameters()) != len(first.TypeParameters()) {
       return false
@@ -1102,8 +691,7 @@ func floatingPromiseEquivalentOverloads(
     for index := range firstParameters {
       left := floatingPromiseParameterType(checker, call, first, index)
       right := floatingPromiseParameterType(checker, call, signature, index)
-      if left == nil || right == nil ||
-        left.Flags()&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown) != 0 ||
+      if left.Flags()&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown) != 0 ||
         right.Flags()&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown) != 0 ||
         !checker.IsTypeAssignableTo(left, right) ||
         !checker.IsTypeAssignableTo(right, left) {
@@ -1112,13 +700,9 @@ func floatingPromiseEquivalentOverloads(
     }
     declaration := signature.Declaration()
     if declaration == nil || firstDeclaration == nil ||
-      declaration.Parent != firstDeclaration.Parent {
-      stableSourceOrder = false
-    }
-    if !floatingPromiseSignatureParametersHaveSameSyntax(first, signature) {
-      stableSourceOrder = false
-    }
-    if !firstHasLiteralParameters && floatingPromiseSignatureHasLiteralParameters(signature) {
+      declaration.Parent != firstDeclaration.Parent ||
+      !floatingPromiseDeclarationsHaveSameParameterSyntax(firstDeclaration, declaration) ||
+      !firstHasLiteralParameters && floatingPromiseSignatureHasLiteralParameters(signature) {
       stableSourceOrder = false
     }
   }
@@ -1130,9 +714,6 @@ func floatingPromiseEquivalentOverloads(
   // an arbitrary declaration is safe only if every possible selection has the
   // exact same return type.
   firstReturn := checker.GetReturnTypeOfSignature(first)
-  if firstReturn == nil {
-    return false
-  }
   for _, signature := range signatures[1:] {
     if checker.GetReturnTypeOfSignature(signature) != firstReturn {
       return false
@@ -1141,46 +722,22 @@ func floatingPromiseEquivalentOverloads(
   return true
 }
 
-func floatingPromiseSignatureParametersHaveSameSyntax(
-  left *shimchecker.Signature,
-  right *shimchecker.Signature,
-) bool {
-  if left == nil || right == nil || left.Declaration() == nil || right.Declaration() == nil {
-    return false
-  }
-  leftParameters := left.Declaration().Parameters()
-  rightParameters := right.Declaration().Parameters()
-  if len(leftParameters) != len(rightParameters) {
-    return false
-  }
-  for index := range leftParameters {
-    if leftParameters[index] == nil || rightParameters[index] == nil {
-      return false
-    }
-    leftType := leftParameters[index].Type()
-    rightType := rightParameters[index].Type()
+func floatingPromiseDeclarationsHaveSameParameterSyntax(left, right *shimast.Node) bool {
+  return slices.EqualFunc(left.Parameters(), right.Parameters(), func(left, right *shimast.Node) bool {
+    leftType, rightType := left.Type(), right.Type()
     if leftType == nil || rightType == nil || leftType.Kind != rightType.Kind {
       return false
     }
     leftText := shimast.NodeText(leftType)
-    rightText := shimast.NodeText(rightType)
-    if leftText == "" || rightText == "" || leftText != rightText {
-      return false
-    }
-  }
-  return true
+    return leftText != "" && leftText == shimast.NodeText(rightType)
+  })
 }
 
 func floatingPromiseSignatureHasLiteralParameters(signature *shimchecker.Signature) bool {
-  if signature == nil || signature.Declaration() == nil {
-    return false
-  }
-  for _, parameter := range signature.Declaration().Parameters() {
-    if parameter != nil && parameter.Type() != nil && parameter.Type().Kind == shimast.KindLiteralType {
-      return true
-    }
-  }
-  return false
+  declaration := signature.Declaration()
+  return declaration != nil && slices.ContainsFunc(declaration.Parameters(), func(parameter *shimast.Node) bool {
+    return parameter.Type() != nil && parameter.Type().Kind == shimast.KindLiteralType
+  })
 }
 
 func floatingPromiseSignatureApplicability(
@@ -1188,15 +745,13 @@ func floatingPromiseSignatureApplicability(
   call *shimast.CallExpression,
   signature *shimchecker.Signature,
 ) floatingPromiseCallApplicability {
-  if checker == nil || call == nil || signature == nil {
+  arguments := call.Arguments.Nodes
+  // A spread stands for any number of arguments.
+  spreads := slices.ContainsFunc(arguments, func(argument *shimast.Node) bool {
+    return argument.Kind == shimast.KindSpreadElement
+  })
+  if spreads || signature.ThisParameter() != nil {
     return floatingPromiseCallUncertain
-  }
-  if signature.ThisParameter() != nil {
-    return floatingPromiseCallUncertain
-  }
-  arguments := []*shimast.Node(nil)
-  if call.Arguments != nil {
-    arguments = call.Arguments.Nodes
   }
   parameters := signature.Parameters()
   if len(arguments) < shimchecker.Checker_getMinArgumentCount(checker, signature) {
@@ -1213,7 +768,7 @@ func floatingPromiseSignatureApplicability(
   }
   typeArguments := call.AsNode().TypeArguments()
   typeParameters := signature.TypeParameters()
-  if len(typeArguments) > len(typeParameters) || (len(typeArguments) != 0 && len(typeParameters) == 0) {
+  if len(typeArguments) > len(typeParameters) {
     return floatingPromiseCallIncompatible
   }
   if len(typeParameters) != 0 {
@@ -1227,33 +782,12 @@ func floatingPromiseSignatureApplicability(
     )
   }
   for index, argument := range arguments {
-    if argument == nil {
-      return floatingPromiseCallUncertain
-    }
-    if argument.Kind == shimast.KindSpreadElement {
-      return floatingPromiseCallUncertain
-    }
     if floatingPromiseExpressionNeedsCandidateContext(checker, argument) {
       return floatingPromiseCallUncertain
     }
     parameterType := floatingPromiseParameterType(checker, call, signature, index)
     argumentType := checker.GetTypeAtLocation(argument)
-    if parameterType == nil || argumentType == nil {
-      return floatingPromiseCallUncertain
-    }
-    if floatingPromiseFunctionArgument(argument) {
-      if !floatingPromiseTypeMayAcceptFunction(checker, parameterType) {
-        if checker.IsTypeAssignableTo(argumentType, parameterType) {
-          continue
-        }
-        return floatingPromiseCallIncompatible
-      }
-      if parameterType.Flags()&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown) != 0 {
-        if checker.IsTypeAssignableTo(argumentType, parameterType) {
-          continue
-        }
-        return floatingPromiseCallIncompatible
-      }
+    if isFunctionExpression(stripParens(argument)) && floatingPromiseTypeAcceptsCall(checker, parameterType) {
       applicability := floatingPromiseCallableArgumentApplicability(
         checker,
         call,
@@ -1267,9 +801,6 @@ func floatingPromiseSignatureApplicability(
         return applicability
       }
       continue
-    }
-    if checker.IsContextSensitive(argument) {
-      return floatingPromiseCallUncertain
     }
     if !checker.IsTypeAssignableTo(argumentType, parameterType) {
       return floatingPromiseCallIncompatible
@@ -1297,13 +828,7 @@ func floatingPromiseGenericSignatureApplicability(
   }
   explicit := make([]*shimchecker.Type, len(typeParameters))
   for index, typeArgumentNode := range typeArgumentNodes {
-    if typeArgumentNode == nil {
-      return floatingPromiseCallUncertain
-    }
     typeArgument := checker.GetTypeFromTypeNode(typeArgumentNode)
-    if typeArgument == nil {
-      return floatingPromiseCallUncertain
-    }
     applicability := floatingPromiseTypeParameterCandidateApplicability(
       checker,
       typeParameters[index],
@@ -1326,20 +851,11 @@ func floatingPromiseGenericSignatureApplicability(
       checker.GetMinTypeArgumentCount(typeParameters),
       floatingPromiseSignatureIsJavaScript(signature),
     )
-    if len(explicit) != len(typeParameters) {
-      return floatingPromiseCallUncertain
-    }
   }
 
   inferred := make(map[*shimchecker.Type][]*shimchecker.Type, len(typeParameters))
   for index, argument := range arguments {
-    if argument == nil || argument.Kind == shimast.KindSpreadElement {
-      return floatingPromiseCallUncertain
-    }
     parameterType := floatingPromiseParameterType(checker, call, signature, index)
-    if parameterType == nil {
-      return floatingPromiseCallUncertain
-    }
     applicability := floatingPromiseGenericArgumentApplicability(
       checker,
       call,
@@ -1396,9 +912,6 @@ func floatingPromiseGenericArgumentApplicability(
     return floatingPromiseCallUncertain
   }
   argumentType := checker.GetTypeAtLocation(argument)
-  if argumentType == nil {
-    return floatingPromiseCallUncertain
-  }
   if typeParameterIndex := floatingPromiseTypeParameterIndex(typeParameters, parameterType); typeParameterIndex >= 0 {
     if checker.IsContextSensitive(argument) {
       return floatingPromiseCallUncertain
@@ -1424,10 +937,7 @@ func floatingPromiseGenericArgumentApplicability(
     return floatingPromiseCallApplicable
   }
   if parameterType.Flags()&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown) != 0 {
-    if checker.IsTypeAssignableTo(argumentType, parameterType) {
-      return floatingPromiseCallApplicable
-    }
-    return floatingPromiseCallIncompatible
+    return floatingPromiseCallApplicable
   }
   if floatingPromiseTypeContainsOpaqueMappedObject(checker, parameterType, nil) {
     // Reverse inference from mapped types depends on private mapped-type
@@ -1438,7 +948,7 @@ func floatingPromiseGenericArgumentApplicability(
   }
 
   apparentParameter := checker.GetApparentType(parameterType)
-  if apparentParameter != nil && len(checker.GetSignaturesOfType(apparentParameter, shimchecker.SignatureKindCall)) != 0 {
+  if len(checker.GetSignaturesOfType(apparentParameter, shimchecker.SignatureKindCall)) != 0 {
     return floatingPromiseCallableArgumentApplicability(
       checker,
       call,
@@ -1472,15 +982,8 @@ func floatingPromiseCallableArgumentApplicability(
   explicit []*shimchecker.Type,
   inferred map[*shimchecker.Type][]*shimchecker.Type,
 ) floatingPromiseCallApplicability {
-  argumentType := checker.GetTypeAtLocation(argument)
-  if argumentType == nil {
-    return floatingPromiseCallUncertain
-  }
   expectedType := checker.GetApparentType(parameterType)
-  actualType := checker.GetApparentType(argumentType)
-  if expectedType == nil || actualType == nil {
-    return floatingPromiseCallUncertain
-  }
+  actualType := checker.GetApparentType(checker.GetTypeAtLocation(argument))
   expectedSignatures := checker.GetSignaturesOfType(expectedType, shimchecker.SignatureKindCall)
   actualSignatures := checker.GetSignaturesOfType(actualType, shimchecker.SignatureKindCall)
   if len(expectedSignatures) != 1 {
@@ -1525,9 +1028,6 @@ func floatingPromiseCallableArgumentApplicability(
     }
     expectedPropertyType := checker.GetTypeOfSymbolAtLocation(expectedProperty, call.Expression)
     actualPropertyType := checker.GetTypeOfSymbolAtLocation(actualProperty, argument)
-    if expectedPropertyType == nil || actualPropertyType == nil {
-      return floatingPromiseCallUncertain
-    }
     if floatingPromiseTypeContainsAnyTypeParameter(
       checker,
       expectedPropertyType,
@@ -1550,21 +1050,14 @@ func floatingPromiseCallableArgumentApplicability(
     // two minima alone cannot conclusively exclude this candidate.
     return floatingPromiseCallUncertain
   }
-  comparableParameters := len(actualParameters)
-  if comparableParameters > len(expectedParameters) {
-    comparableParameters = len(expectedParameters)
-  }
-  for index := 0; index < comparableParameters; index++ {
-    expectedParameter := floatingPromiseSignatureParameterType(
+  for index := range min(len(actualParameters), len(expectedParameters)) {
+    expectedParameter := parameterTypeAt(
       checker,
       expected,
       index,
       call.Expression,
     )
-    actualParameter := floatingPromiseSignatureParameterType(checker, actual, index, argument)
-    if expectedParameter == nil || actualParameter == nil {
-      return floatingPromiseCallUncertain
-    }
+    actualParameter := parameterTypeAt(checker, actual, index, argument)
     if floatingPromiseTypeContainsAnyTypeParameter(checker, expectedParameter, typeParameters, call.Expression, nil) {
       return floatingPromiseCallUncertain
     }
@@ -1579,9 +1072,6 @@ func floatingPromiseCallableArgumentApplicability(
 
   expectedReturn := checker.GetReturnTypeOfSignature(expected)
   actualReturn := checker.GetReturnTypeOfSignature(actual)
-  if expectedReturn == nil || actualReturn == nil {
-    return floatingPromiseCallUncertain
-  }
   implicitReturn := floatingPromiseFunctionHasImplicitReturnType(argument)
   returnNeedsContext := floatingPromiseFunctionReturnNeedsCandidateContext(checker, argument)
   if typeParameterIndex := floatingPromiseTypeParameterIndex(typeParameters, expectedReturn); typeParameterIndex >= 0 {
@@ -1644,22 +1134,9 @@ func floatingPromiseCallableArgumentApplicability(
 }
 
 func floatingPromiseSymbolHasNonPublicDeclaration(symbol *shimast.Symbol) bool {
-  if symbol == nil {
-    return false
-  }
-  hasNonPublicModifier := func(declaration *shimast.Node) bool {
-    return declaration != nil &&
-      declaration.ModifierFlags()&(shimast.ModifierFlagsPrivate|shimast.ModifierFlagsProtected) != 0
-  }
-  if hasNonPublicModifier(shimast.SymbolValueDeclarationOf(symbol)) {
-    return true
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if hasNonPublicModifier(declaration) {
-      return true
-    }
-  }
-  return false
+  return slices.ContainsFunc(shimast.SymbolDeclarationsOf(symbol), func(declaration *shimast.Node) bool {
+    return declaration.ModifierFlags()&(shimast.ModifierFlagsPrivate|shimast.ModifierFlagsProtected) != 0
+  })
 }
 
 func floatingPromiseTypeParameterCandidateApplicability(
@@ -1669,9 +1146,6 @@ func floatingPromiseTypeParameterCandidateApplicability(
   typeParameters []*shimchecker.Type,
   location *shimast.Node,
 ) floatingPromiseCallApplicability {
-  if checker == nil || typeParameter == nil || candidate == nil {
-    return floatingPromiseCallUncertain
-  }
   constraint := checker.GetConstraintOfTypeParameter(typeParameter)
   if constraint == nil || constraint == typeParameter {
     return floatingPromiseCallApplicable
@@ -1695,22 +1169,11 @@ func floatingPromiseTypeParameterIndex(typeParameters []*shimchecker.Type, candi
 }
 
 func floatingPromiseInferencesHaveWitness(checker *shimchecker.Checker, inferred []*shimchecker.Type) bool {
-  for _, witness := range inferred {
-    if witness == nil {
-      continue
-    }
-    acceptsAll := true
-    for _, candidate := range inferred {
-      if candidate == nil || !checker.IsTypeAssignableTo(candidate, witness) {
-        acceptsAll = false
-        break
-      }
-    }
-    if acceptsAll {
-      return true
-    }
-  }
-  return false
+  return slices.ContainsFunc(inferred, func(witness *shimchecker.Type) bool {
+    return !slices.ContainsFunc(inferred, func(candidate *shimchecker.Type) bool {
+      return !checker.IsTypeAssignableTo(candidate, witness)
+    })
+  })
 }
 
 func floatingPromiseTypeContainsOpaqueMappedObject(
@@ -1718,9 +1181,6 @@ func floatingPromiseTypeContainsOpaqueMappedObject(
   t *shimchecker.Type,
   visited map[*shimchecker.Type]bool,
 ) bool {
-  if checker == nil || t == nil {
-    return false
-  }
   if visited == nil {
     visited = make(map[*shimchecker.Type]bool)
   }
@@ -1756,9 +1216,6 @@ func floatingPromiseTypeContainsAnyTypeParameter(
   location *shimast.Node,
   visited map[*shimchecker.Type]bool,
 ) bool {
-  if checker == nil || t == nil {
-    return true
-  }
   if floatingPromiseTypeParameterIndex(typeParameters, t) >= 0 ||
     t.Flags()&shimchecker.TypeFlagsTypeParameter != 0 {
     return true
@@ -1806,14 +1263,13 @@ func floatingPromiseTypeContainsAnyTypeParameter(
         return true
       }
       for index := range signature.Parameters() {
-        parameterType := floatingPromiseSignatureParameterType(checker, signature, index, location)
-        if parameterType == nil ||
-          floatingPromiseTypeContainsAnyTypeParameter(checker, parameterType, typeParameters, location, visited) {
+        parameterType := parameterTypeAt(checker, signature, index, location)
+        if floatingPromiseTypeContainsAnyTypeParameter(checker, parameterType, typeParameters, location, visited) {
           return true
         }
       }
-      if returnType := checker.GetReturnTypeOfSignature(signature); returnType == nil ||
-        floatingPromiseTypeContainsAnyTypeParameter(checker, returnType, typeParameters, location, visited) {
+      returnType := checker.GetReturnTypeOfSignature(signature)
+      if floatingPromiseTypeContainsAnyTypeParameter(checker, returnType, typeParameters, location, visited) {
         return true
       }
     }
@@ -1821,25 +1277,18 @@ func floatingPromiseTypeContainsAnyTypeParameter(
   if t.Flags()&shimchecker.TypeFlagsObject != 0 {
     for _, property := range shimchecker.Checker_getPropertiesOfType(checker, t) {
       propertyType := checker.GetTypeOfSymbolAtLocation(property, location)
-      if propertyType == nil ||
-        floatingPromiseTypeContainsAnyTypeParameter(checker, propertyType, typeParameters, location, visited) {
+      if floatingPromiseTypeContainsAnyTypeParameter(checker, propertyType, typeParameters, location, visited) {
         return true
       }
     }
     for _, indexInfo := range checker.GetIndexInfosOfType(t) {
-      if indexInfo == nil ||
-        floatingPromiseTypeContainsAnyTypeParameter(checker, indexInfo.KeyType(), typeParameters, location, visited) ||
+      if floatingPromiseTypeContainsAnyTypeParameter(checker, indexInfo.KeyType(), typeParameters, location, visited) ||
         floatingPromiseTypeContainsAnyTypeParameter(checker, indexInfo.ValueType(), typeParameters, location, visited) {
         return true
       }
     }
   }
   return false
-}
-
-func floatingPromiseFunctionArgument(node *shimast.Node) bool {
-  node = unwrapFloatingPromiseExpression(node)
-  return node != nil && (node.Kind == shimast.KindArrowFunction || node.Kind == shimast.KindFunctionExpression)
 }
 
 // floatingPromiseExpressionNeedsCandidateContext reports expression shapes
@@ -1854,10 +1303,7 @@ func floatingPromiseExpressionNeedsCandidateContext(
   checker *shimchecker.Checker,
   node *shimast.Node,
 ) bool {
-  node = unwrapFloatingPromiseExpression(node)
-  if node == nil {
-    return true
-  }
+  node = stripParens(node)
   switch node.Kind {
   case shimast.KindObjectLiteralExpression,
     shimast.KindArrayLiteralExpression,
@@ -1876,17 +1322,8 @@ func floatingPromiseExpressionNeedsCandidateContext(
     shimast.KindTaggedTemplateExpression:
     return floatingPromiseCallNeedsCandidateContext(checker, node)
   case shimast.KindBinaryExpression:
-    binary := node.AsBinaryExpression()
-    if binary == nil || binary.OperatorToken == nil {
-      return true
-    }
-    switch binary.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken,
-      shimast.KindQuestionQuestionToken,
-      shimast.KindCommaToken:
-      return true
-    }
+    operator := node.AsBinaryExpression().OperatorToken.Kind
+    return isLogicalOperator(operator) || operator == shimast.KindCommaToken
   }
   return false
 }
@@ -1895,8 +1332,8 @@ func floatingPromiseExpressionChildNeedsCandidateContext(
   checker *shimchecker.Checker,
   node *shimast.Node,
 ) bool {
-  node = unwrapFloatingPromiseExpression(node)
-  return floatingPromiseFunctionArgument(node) ||
+  // A `yield` may stand alone.
+  return node == nil || isFunctionExpression(stripParens(node)) ||
     floatingPromiseExpressionNeedsCandidateContext(checker, node)
 }
 
@@ -1904,39 +1341,19 @@ func floatingPromiseCallNeedsCandidateContext(
   checker *shimchecker.Checker,
   node *shimast.Node,
 ) bool {
-  if checker == nil || node == nil {
-    return true
-  }
   var callee *shimast.Node
   if node.Kind == shimast.KindTaggedTemplateExpression {
-    tagged := node.AsTaggedTemplateExpression()
-    if tagged != nil {
-      callee = tagged.Tag
-    }
+    callee = node.AsTaggedTemplateExpression().Tag
   } else {
     callee = node.Expression()
-  }
-  if callee == nil {
-    return true
-  }
-  calleeType := checker.GetTypeAtLocation(callee)
-  if calleeType == nil {
-    return true
   }
   signatureKind := shimchecker.SignatureKindCall
   if node.Kind == shimast.KindNewExpression {
     signatureKind = shimchecker.SignatureKindConstruct
   }
   sawSignature := false
-  for _, part := range promiseUnionParts(calleeType) {
-    apparent := checker.GetApparentType(part)
-    if apparent == nil {
-      return true
-    }
-    for _, signature := range checker.GetSignaturesOfType(apparent, signatureKind) {
-      if signature == nil {
-        return true
-      }
+  for _, part := range unionParts(checker.GetTypeAtLocation(callee)) {
+    for _, signature := range checker.GetSignaturesOfType(checker.GetApparentType(part), signatureKind) {
       sawSignature = true
       target := signature.Target()
       if len(signature.TypeParameters()) != 0 ||
@@ -1949,57 +1366,37 @@ func floatingPromiseCallNeedsCandidateContext(
 }
 
 func floatingPromiseFunctionHasImplicitReturnType(node *shimast.Node) bool {
-  node = unwrapFloatingPromiseExpression(node)
-  return floatingPromiseFunctionArgument(node) && node.Type() == nil
+  node = stripParens(node)
+  return isFunctionExpression(node) && node.Type() == nil
 }
 
 func floatingPromiseFunctionReturnNeedsCandidateContext(
   checker *shimchecker.Checker,
   node *shimast.Node,
 ) bool {
-  node = unwrapFloatingPromiseExpression(node)
   if !floatingPromiseFunctionHasImplicitReturnType(node) {
     return false
   }
-  if node.Kind == shimast.KindFunctionExpression {
-    expression := node.AsFunctionExpression()
-    if expression == nil || expression.AsteriskToken != nil {
-      return true
-    }
-  }
-  body := node.Body()
-  if body == nil {
+  node = stripParens(node)
+  if isGeneratorFunction(node) {
     return true
   }
+  body := node.Body()
   if body.Kind != shimast.KindBlock {
     return floatingPromiseExpressionNeedsCandidateContext(checker, body)
   }
   needsContext := false
-  walkConsistentReturnBody(body, func(statement *shimast.Node) {
-    if needsContext || statement == nil {
-      return
-    }
-    if expression := statement.Expression(); expression != nil &&
-      floatingPromiseExpressionNeedsCandidateContext(checker, expression) {
-      needsContext = true
-    }
+  forEachReturn(body, func(statement *shimast.Node) {
+    expression := statement.Expression()
+    needsContext = needsContext ||
+      expression != nil && floatingPromiseExpressionNeedsCandidateContext(checker, expression)
   })
   return needsContext
 }
 
-func floatingPromiseTypeMayAcceptFunction(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  if t.Flags()&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown) != 0 {
-    return true
-  }
-  for _, part := range promiseUnionParts(t) {
-    if part == nil {
-      continue
-    }
-    apparent := checker.GetApparentType(part)
-    if apparent != nil && len(checker.GetSignaturesOfType(apparent, shimchecker.SignatureKindCall)) != 0 {
+func floatingPromiseTypeAcceptsCall(checker *shimchecker.Checker, t *shimchecker.Type) bool {
+  for _, part := range unionParts(t) {
+    if len(checker.GetSignaturesOfType(checker.GetApparentType(part), shimchecker.SignatureKindCall)) != 0 {
       return true
     }
   }
@@ -2012,48 +1409,10 @@ func floatingPromiseParameterType(
   signature *shimchecker.Signature,
   index int,
 ) *shimchecker.Type {
-  if checker == nil || call == nil || signature == nil || index < 0 {
-    return nil
-  }
-  return floatingPromiseSignatureParameterType(checker, signature, index, call.Expression)
-}
-
-func floatingPromiseSignatureParameterType(
-  checker *shimchecker.Checker,
-  signature *shimchecker.Signature,
-  index int,
-  location *shimast.Node,
-) *shimchecker.Type {
-  if checker == nil || signature == nil || index < 0 || location == nil {
-    return nil
-  }
-  parameters := signature.Parameters()
-  if len(parameters) == 0 {
-    return nil
-  }
-  parameterIndex := index
-  if parameterIndex >= len(parameters) {
-    if !signature.HasRestParameter() {
-      return nil
-    }
-    parameterIndex = len(parameters) - 1
-  }
-  parameterType := checker.GetTypeOfSymbolAtLocation(parameters[parameterIndex], location)
-  if parameterType == nil {
-    return nil
-  }
-  if signature.HasRestParameter() && parameterIndex == len(parameters)-1 && index >= parameterIndex {
-    if elementType := checker.GetNumberIndexType(parameterType); elementType != nil {
-      return elementType
-    }
-  }
-  return parameterType
+  return parameterTypeAt(checker, signature, index, call.Expression)
 }
 
 func floatingPromiseSignatureIsJavaScript(signature *shimchecker.Signature) bool {
-  if signature == nil {
-    return false
-  }
   declaration := signature.Declaration()
   return declaration != nil && declaration.Flags&shimast.NodeFlagsJavaScriptFile != 0
 }
@@ -2072,12 +1431,9 @@ func floatingPromiseSignatureReturnIsUnhandled(
   options noFloatingPromisesOptions,
 ) bool {
   returnType := ctx.Checker.GetReturnTypeOfSignature(signature)
-  if returnType == nil {
-    return true
-  }
   typeParameters := signature.TypeParameters()
   if len(typeParameters) == 0 {
-    return floatingPromiseInferenceIsUncertain(returnType, nil) ||
+    return floatingPromiseInferenceIsUncertain(returnType) ||
       isFloatingPromiseType(ctx, node, returnType, options) ||
       isFloatingPromiseArray(ctx, node, returnType, options)
   }
@@ -2090,7 +1446,7 @@ func floatingPromiseSignatureReturnIsUnhandled(
       return true
     }
     for _, inferredType := range inferred {
-      if floatingPromiseInferenceIsUncertain(inferredType, nil) ||
+      if floatingPromiseInferenceIsUncertain(inferredType) ||
         floatingPromiseTypeContainsAnyTypeParameter(ctx.Checker, inferredType, nil, node, nil) ||
         isFloatingPromiseType(ctx, node, inferredType, options) ||
         isFloatingPromiseArray(ctx, node, inferredType, options) {
@@ -2105,13 +1461,7 @@ func floatingPromiseSignatureReturnIsUnhandled(
   return true
 }
 
-func floatingPromiseInferenceIsUncertain(
-  t *shimchecker.Type,
-  visited map[*shimchecker.Type]bool,
-) bool {
-  if t == nil {
-    return true
-  }
+func floatingPromiseInferenceIsUncertain(t *shimchecker.Type) bool {
   if t.Flags()&(shimchecker.TypeFlagsAny|
     shimchecker.TypeFlagsUnknown|
     shimchecker.TypeFlagsTypeParameter|
@@ -2120,22 +1470,8 @@ func floatingPromiseInferenceIsUncertain(
     shimchecker.TypeFlagsSubstitution) != 0 {
     return true
   }
-  if t.Flags()&shimchecker.TypeFlagsUnionOrIntersection == 0 {
-    return false
-  }
-  if visited == nil {
-    visited = make(map[*shimchecker.Type]bool)
-  }
-  if visited[t] {
-    return false
-  }
-  visited[t] = true
-  for _, part := range t.Types() {
-    if floatingPromiseInferenceIsUncertain(part, visited) {
-      return true
-    }
-  }
-  return false
+  return t.Flags()&shimchecker.TypeFlagsUnionOrIntersection != 0 &&
+    slices.ContainsFunc(t.Types(), floatingPromiseInferenceIsUncertain)
 }
 
 func floatingPromiseNakedReturnInferences(
@@ -2145,20 +1481,11 @@ func floatingPromiseNakedReturnInferences(
   typeParameter *shimchecker.Type,
   typeParameterIndex int,
 ) []*shimchecker.Type {
-  if checker == nil || call == nil || signature == nil || typeParameter == nil {
-    return nil
-  }
   typeArguments := call.AsNode().TypeArguments()
   if len(typeArguments) != 0 {
     provided := make([]*shimchecker.Type, len(typeArguments))
     for index, typeArgument := range typeArguments {
-      if typeArgument == nil {
-        return nil
-      }
       provided[index] = checker.GetTypeFromTypeNode(typeArgument)
-      if provided[index] == nil {
-        return nil
-      }
     }
     filled := checker.FillMissingTypeArguments(
       provided,
@@ -2166,74 +1493,35 @@ func floatingPromiseNakedReturnInferences(
       checker.GetMinTypeArgumentCount(signature.TypeParameters()),
       floatingPromiseSignatureIsJavaScript(signature),
     )
-    if typeParameterIndex < 0 || typeParameterIndex >= len(filled) {
-      return nil
-    }
     return []*shimchecker.Type{filled[typeParameterIndex]}
-  }
-  if call.Arguments == nil {
-    return nil
   }
   var inferred []*shimchecker.Type
   for index, argument := range call.Arguments.Nodes {
-    if argument == nil || argument.Kind == shimast.KindSpreadElement {
-      return nil
-    }
     parameterType := floatingPromiseParameterType(checker, call, signature, index)
     argumentType := checker.GetTypeAtLocation(argument)
-    if parameterType == nil || argumentType == nil {
-      return nil
-    }
     if parameterType == typeParameter {
-      if !floatingPromiseTypeParameterAccepts(checker, typeParameter, argumentType) {
-        return nil
-      }
       inferred = append(inferred, argumentType)
       continue
     }
-    for _, parameterPart := range promiseUnionParts(parameterType) {
+    for _, parameterPart := range unionParts(parameterType) {
       for _, parameterSignature := range checker.GetSignaturesOfType(parameterPart, shimchecker.SignatureKindCall) {
         if checker.GetReturnTypeOfSignature(parameterSignature) != typeParameter {
           continue
         }
-        for _, argumentPart := range promiseUnionParts(argumentType) {
+        for _, argumentPart := range unionParts(argumentType) {
           for _, argumentSignature := range checker.GetSignaturesOfType(argumentPart, shimchecker.SignatureKindCall) {
-            if actualReturn := checker.GetReturnTypeOfSignature(argumentSignature); actualReturn != nil {
-              if !floatingPromiseTypeParameterAccepts(checker, typeParameter, actualReturn) {
-                return nil
-              }
-              inferred = append(inferred, actualReturn)
-            }
+            inferred = append(inferred, checker.GetReturnTypeOfSignature(argumentSignature))
           }
         }
       }
     }
   }
   if len(inferred) == 0 {
-    defaultType := checker.GetDefaultFromTypeParameter(typeParameter)
-    if defaultType != nil && !floatingPromiseTypeContainsAnyTypeParameter(
-      checker,
-      defaultType,
-      signature.TypeParameters(),
-      call.Expression,
-      nil,
-    ) && floatingPromiseTypeParameterAccepts(checker, typeParameter, defaultType) {
+    if defaultType := checker.GetDefaultFromTypeParameter(typeParameter); defaultType != nil {
       return []*shimchecker.Type{defaultType}
     }
   }
   return inferred
-}
-
-func floatingPromiseTypeParameterAccepts(
-  checker *shimchecker.Checker,
-  typeParameter *shimchecker.Type,
-  inferred *shimchecker.Type,
-) bool {
-  if checker == nil || typeParameter == nil || inferred == nil {
-    return false
-  }
-  constraint := checker.GetConstraintOfTypeParameter(typeParameter)
-  return constraint == nil || constraint == typeParameter || checker.IsTypeAssignableTo(inferred, constraint)
 }
 
 func isFloatingPromiseType(
@@ -2242,15 +1530,8 @@ func isFloatingPromiseType(
   t *shimchecker.Type,
   options noFloatingPromisesOptions,
 ) bool {
-  if t == nil {
-    return false
-  }
-  apparent := ctx.Checker.GetApparentType(t)
-  if apparent == nil {
-    return false
-  }
-  for _, part := range promiseUnionParts(apparent) {
-    if part == nil || typeMatchesSomePromiseSpecifier(ctx, part, options.AllowForKnownSafePromises) {
+  for _, part := range unionParts(ctx.Checker.GetApparentType(t)) {
+    if typeMatchesSomeSpecifier(ctx, part, options.AllowForKnownSafePromises) {
       continue
     }
     if isNativePromiseInstanceLike(ctx.Checker, part) {
@@ -2268,34 +1549,7 @@ func isCatchableThenableAtLocation(
   location *shimast.Node,
   t *shimchecker.Type,
 ) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  apparent := checker.GetApparentType(t)
-  if apparent == nil {
-    return false
-  }
-  for _, part := range promiseUnionParts(apparent) {
-    thenProperty := checker.GetPropertyOfType(part, "then")
-    if thenProperty == nil {
-      continue
-    }
-    thenType := checker.GetTypeOfSymbolAtLocation(thenProperty, location)
-    for _, thenPart := range promiseUnionParts(thenType) {
-      if thenPart == nil {
-        continue
-      }
-      for _, signature := range checker.GetSignaturesOfType(thenPart, shimchecker.SignatureKindCall) {
-        parameters := signature.Parameters()
-        if len(parameters) >= 2 &&
-          isCallableCallbackParameter(checker, location, parameters[0]) &&
-          isCallableCallbackParameter(checker, location, parameters[1]) {
-          return true
-        }
-      }
-    }
-  }
-  return false
+  return hasThenTaking(checker, location, t, 2)
 }
 
 func isFloatingPromiseArray(
@@ -2304,11 +1558,8 @@ func isFloatingPromiseArray(
   t *shimchecker.Type,
   options noFloatingPromisesOptions,
 ) bool {
-  for _, part := range promiseUnionParts(t) {
+  for _, part := range unionParts(t) {
     apparent := ctx.Checker.GetApparentType(part)
-    if apparent == nil {
-      continue
-    }
     if shimchecker.Checker_isArrayType(ctx.Checker, apparent) {
       arguments := ctx.Checker.GetTypeArguments(apparent)
       if len(arguments) > 0 && isFloatingPromiseType(ctx, location, arguments[0], options) {
@@ -2326,397 +1577,37 @@ func isFloatingPromiseArray(
   return false
 }
 
-func isNativePromiseInstanceLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  return isNativePromiseInstanceLikeSeen(checker, t, map[*shimchecker.Type]struct{}{})
-}
-
-func isNativePromiseInstanceLikeSeen(
-  checker *shimchecker.Checker,
-  t *shimchecker.Type,
-  seen map[*shimchecker.Type]struct{},
-) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  if _, ok := seen[t]; ok {
-    return false
-  }
-  seen[t] = struct{}{}
-  defer delete(seen, t)
-
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if isNativePromiseInstanceLikeSeen(checker, part, seen) {
-        return true
-      }
-    }
-    return false
-  }
-  if flags&shimchecker.TypeFlagsTypeParameter != 0 {
-    return isNativePromiseInstanceLikeSeen(checker, checker.GetBaseConstraintOfType(t), seen)
-  }
-
-  symbol := t.Symbol()
-  if symbol == nil {
-    return false
-  }
-  if shimast.SymbolNameOf(symbol) == "Promise" && checker.IsLibSymbolForHoverVerbosity(symbol) {
-    return true
-  }
-  declared := checker.GetDeclaredTypeOfSymbol(symbol)
-  if declared == nil || declared.ObjectFlags()&shimchecker.ObjectFlagsClassOrInterface == 0 {
-    return false
-  }
-  for _, base := range checker.GetBaseTypes(declared) {
-    if isNativePromiseInstanceLikeSeen(checker, base, seen) {
-      return true
-    }
-  }
-  return false
-}
-
 func isKnownSafePromiseCall(
   ctx *Context,
   node *shimast.Node,
-  specifiers []promiseTypeOrValueSpecifier,
+  specifiers []typeOrValueSpecifier,
 ) bool {
-  if node == nil || node.Kind != shimast.KindCallExpression || len(specifiers) == 0 {
+  if node.Kind != shimast.KindCallExpression || len(specifiers) == 0 {
     return false
   }
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return false
-  }
-  callee := unwrapFloatingPromiseExpression(call.Expression)
-  if callee == nil {
-    return false
-  }
-  if valueMatchesSomePromiseSpecifier(ctx, callee, specifiers) {
-    return true
-  }
-  return typeMatchesSomePromiseSpecifier(ctx, ctx.Checker.GetTypeAtLocation(callee), specifiers)
-}
-
-func valueMatchesSomePromiseSpecifier(
-  ctx *Context,
-  node *shimast.Node,
-  specifiers []promiseTypeOrValueSpecifier,
-) bool {
-  staticName, symbol := promiseValueNameAndSymbol(ctx.Checker, node)
-  for _, specifier := range specifiers {
-    if promiseSpecifierMatchesSymbol(ctx, specifier, staticName, symbol) {
-      return true
-    }
-  }
-  return false
-}
-
-func promiseValueNameAndSymbol(
-  checker *shimchecker.Checker,
-  node *shimast.Node,
-) (string, *shimast.Symbol) {
-  if checker == nil || node == nil {
-    return "", nil
-  }
-  node = unwrapFloatingPromiseExpression(node)
-  if node == nil {
-    return "", nil
-  }
-  var nameNode *shimast.Node
-  var staticName string
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    nameNode = node
-    staticName = identifierText(node)
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access != nil {
-      nameNode = access.Name()
-      staticName = identifierText(nameNode)
-    }
-  case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    if access != nil && access.ArgumentExpression != nil {
-      switch access.ArgumentExpression.Kind {
-      case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-        staticName = stringLiteralText(access.ArgumentExpression)
-      }
-      receiverType := checker.GetTypeAtLocation(access.Expression)
-      if receiverType != nil && staticName != "" {
-        return staticName, checker.GetPropertyOfType(receiverType, staticName)
-      }
-    }
-  }
-  symbol := checker.GetSymbolAtLocation(nameNode)
-  if symbol != nil && shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
-    symbol = checker.GetAliasedSymbol(symbol)
-  }
-  return staticName, symbol
-}
-
-func typeMatchesSomePromiseSpecifier(
-  ctx *Context,
-  t *shimchecker.Type,
-  specifiers []promiseTypeOrValueSpecifier,
-) bool {
-  for _, specifier := range specifiers {
-    if typeMatchesPromiseSpecifier(ctx, t, specifier) {
-      return true
-    }
-  }
-  return false
-}
-
-func typeMatchesPromiseSpecifier(
-  ctx *Context,
-  t *shimchecker.Type,
-  specifier promiseTypeOrValueSpecifier,
-) bool {
-  if ctx == nil || ctx.Checker == nil || t == nil {
-    return false
-  }
-  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
-    parts := t.Types()
-    if len(parts) == 0 {
-      return false
-    }
-    for _, part := range parts {
-      if !typeMatchesPromiseSpecifier(ctx, part, specifier) {
-        return false
-      }
-    }
-    return true
-  }
-
-  symbol := shimchecker.Type_getTypeNameSymbol(t)
-  if symbol == nil {
-    symbol = t.Symbol()
-  }
-  if symbol != nil && shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
-    symbol = ctx.Checker.GetAliasedSymbol(symbol)
-  }
-  if promiseSpecifierMatchesSymbol(ctx, specifier, "", symbol) {
-    return true
-  }
-  if t.Flags()&shimchecker.TypeFlagsIntersection != 0 {
-    for _, part := range t.Types() {
-      if typeMatchesPromiseSpecifier(ctx, part, specifier) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func promiseSpecifierMatchesSymbol(
-  ctx *Context,
-  specifier promiseTypeOrValueSpecifier,
-  staticName string,
-  symbol *shimast.Symbol,
-) bool {
-  symbolName := ""
-  if symbol != nil {
-    symbolName = shimast.SymbolNameOf(symbol)
-  }
-  if !promiseSpecifierNameMatches(specifier.Names, staticName, symbolName) {
-    return false
-  }
-  if specifier.Universal {
-    return true
-  }
-  switch specifier.From {
-  case "file":
-    return promiseSymbolDeclaredInFile(ctx, symbol, specifier.Path)
-  case "lib":
-    return symbol != nil && ctx.Checker.IsLibSymbolForHoverVerbosity(symbol)
-  case "package":
-    return promiseSymbolDeclaredInPackage(symbol, specifier.PackageName)
-  default:
-    return false
-  }
-}
-
-func promiseSpecifierNameMatches(names []string, candidates ...string) bool {
-  for _, name := range names {
-    for _, candidate := range candidates {
-      if name != "" && name == candidate {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func promiseSymbolDeclaredInFile(ctx *Context, symbol *shimast.Symbol, configuredPath string) bool {
-  if ctx == nil || ctx.File == nil || symbol == nil {
-    return false
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    source := sourceFileForPromiseDeclaration(declaration)
-    if source == nil || ctx.Checker.IsLibSymbolForHoverVerbosity(symbol) {
-      continue
-    }
-    if configuredPath == "" {
-      if ctx.CurrentDirectory == "" || promisePathWithin(ctx.CurrentDirectory, string(source.FileName())) {
-        return true
-      }
-      continue
-    }
-    if promiseDeclarationPathMatches(ctx.CurrentDirectory, string(source.FileName()), configuredPath) {
-      return true
-    }
-  }
-  return false
-}
-
-func promiseDeclarationPathMatches(currentDirectory, declarationFile, configuredPath string) bool {
-  configuredPath = filepath.Clean(filepath.FromSlash(configuredPath))
-  if !filepath.IsAbs(configuredPath) {
-    configuredPath = filepath.Join(currentDirectory, configuredPath)
-  }
-  return promiseCanonicalPath(declarationFile) == promiseCanonicalPath(configuredPath)
-}
-
-func promisePathWithin(currentDirectory, declarationFile string) bool {
-  root := promiseCanonicalPath(currentDirectory)
-  declaration := promiseCanonicalPath(declarationFile)
-  relative, err := filepath.Rel(root, declaration)
-  if err != nil || filepath.IsAbs(relative) {
-    return false
-  }
-  return relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
-}
-
-func promiseCanonicalPath(path string) string {
-  path = filepath.Clean(path)
-  if runtime.GOOS == "windows" {
-    return strings.ToLower(path)
-  }
-  return path
-}
-
-func promiseSymbolDeclaredInPackage(symbol *shimast.Symbol, packageName string) bool {
-  if symbol == nil || packageName == "" {
-    return false
-  }
-  packagePath := "/node_modules/" + strings.Trim(packageName, "/") + "/"
-  typesName := strings.TrimPrefix(packageName, "@")
-  typesName = strings.Replace(typesName, "/", "__", 1)
-  typesPath := "/node_modules/@types/" + typesName + "/"
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    for parent := declaration; parent != nil; parent = parent.Parent {
-      if parent.Kind == shimast.KindModuleDeclaration {
-        if name := parent.Name(); name != nil && stringLiteralText(name) == packageName {
-          return true
-        }
-      }
-      if parent.Kind == shimast.KindSourceFile {
-        source := parent.AsSourceFile()
-        if source == nil {
-          break
-        }
-        fileName := "/" + strings.TrimLeft(filepath.ToSlash(string(source.FileName())), "/")
-        if strings.Contains(fileName, packagePath) || strings.Contains(fileName, typesPath) {
-          return true
-        }
-        break
-      }
-    }
-  }
-  return false
-}
-
-func sourceFileForPromiseDeclaration(node *shimast.Node) *shimast.SourceFile {
-  for current := node; current != nil; current = current.Parent {
-    if current.Kind == shimast.KindSourceFile {
-      return current.AsSourceFile()
-    }
-  }
-  return nil
+  callee := stripParens(node.Expression())
+  t := ctx.Checker.GetTypeAtLocation(callee)
+  return valueMatchesSomeSpecifier(ctx, callee, t, specifiers) || typeMatchesSomeSpecifier(ctx, t, specifiers)
 }
 
 func isImmediatelyInvokedFunctionExpression(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindCallExpression {
+  if node.Kind != shimast.KindCallExpression {
     return false
   }
-  call := node.AsCallExpression()
-  if call == nil {
-    return false
-  }
-  callee := unwrapFloatingPromiseExpression(call.Expression)
-  return callee != nil && (callee.Kind == shimast.KindArrowFunction || callee.Kind == shimast.KindFunctionExpression)
+  return isFunctionExpression(stripParens(node.Expression()))
 }
 
-func unwrapFloatingPromiseExpression(node *shimast.Node) *shimast.Node {
-  for node != nil {
-    switch node.Kind {
-    case shimast.KindParenthesizedExpression,
-      shimast.KindPartiallyEmittedExpression:
-      next := node.Expression()
-      if next == nil {
-        return node
-      }
-      node = next
-    default:
-      return node
-    }
-  }
-  return nil
-}
-
-// isPromiseTypedExpression reports whether `t` represents a Promise (or
-// structurally callable thenable) under the older shared boolean policy used by
-// the other Promise rules. no-floating-promises has its own option-aware native
-// Promise and catchable-thenable boundary above. Unlike
-// classifyPromiseAwaitability, `any`, `unknown`, and `never` are skipped because
-// they cannot prove that a real Promise is present.
-func isPromiseTypedExpression(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if isPromiseTypedExpression(checker, part) {
-        return true
-      }
-    }
-    return false
-  }
-  if checker.GetPromisedTypeOfPromise(t) != nil {
-    return true
-  }
-  return isThenableType(checker, t)
-}
-
-// returnAwait: `return promise;` inside try/catch/finally lets the rejection
-// escape the surrounding handler instead of being observed by it. Awaiting the
-// promise first (`return await promise;`) keeps the rejection inside the
-// async function's microtask queue, so the enclosing `catch` or `finally` can
-// see it. typescript-eslint recommended-type-checked:
+// returnAwait: a promise that leaves an async function without an `await`
+// settles after the scopes around the return have ended. Its rejection then
+// passes the `catch` and `finally` that would have seen it, and a resource of a
+// `using` declaration is disposed while the promise still runs.
 // https://typescript-eslint.io/rules/return-await/
 //
-// Trigger condition (walks up from the return statement and stops at the
-// nearest function boundary):
-//
-//   - the return is lexically inside a `try` block — fire;
-//   - the return is lexically inside a `finally` block — fire;
-//   - the return is lexically inside a `catch` block AND its own `try` has a
-//     `finally`, or another try/catch/finally context wraps it — fire.
-//
-// Returning a Promise from outside any handler is fine: the caller observes
-// the rejection through its own await. The rule is type-aware: it consults
-// `ctx.Checker.GetTypeAtLocation` and `GetPromisedTypeOfPromise` to skip
-// non-Promise returns. A function that is not async cannot await, so its returns
-// pass. Each value that a conditional, `&&`, `||`, `??` or comma expression can
-// give is judged by its own type, because the type of the whole is a union.
+// returnAwaitReason decides where an `await` matters. The rule is type-aware and
+// skips returns that hold no promise. A function that is not async cannot await,
+// so its returns pass. Each value that a conditional, `&&`, `||`, `??` or comma
+// expression can give is judged by its own type, because the type of the whole
+// is a union.
 type returnAwait struct{}
 
 func (returnAwait) Name() string { return "typescript/return-await" }
@@ -2727,21 +1618,15 @@ func (returnAwait) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindReturnStatement}
 }
 func (returnAwait) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   ret := node.AsReturnStatement()
-  if ret == nil || ret.Expression == nil {
+  if ret.Expression == nil {
     return
   }
-  if !returnAwaitInsideHandler(node) {
+  if fn := nearestFunction(node); fn == nil || !hasAsyncModifier(fn) {
     return
   }
-  if fn := nearestFunctionLike(node); fn == nil || !hasAsyncModifier(fn) {
-    return
-  }
-  if givesUnawaitedPromise(ctx, ret.Expression) {
-    ctx.Report(node, "Returning a Promise from a try/catch/finally block requires `await` so the surrounding handler observes the rejection.")
+  if reason := returnAwaitReason(node); reason != "" && givesUnawaitedPromise(ctx, ret.Expression) {
+    ctx.Report(node, reason)
   }
 }
 
@@ -2749,9 +1634,6 @@ func (returnAwait) Check(ctx *Context, node *shimast.Node) {
 // node does not await.
 func givesUnawaitedPromise(ctx *Context, node *shimast.Node) bool {
   value := stripParens(node)
-  if value == nil {
-    return false
-  }
   switch value.Kind {
   case shimast.KindAwaitExpression:
     return false
@@ -2768,74 +1650,52 @@ func givesUnawaitedPromise(ctx *Context, node *shimast.Node) bool {
       return givesUnawaitedPromise(ctx, binary.Right)
     }
   }
-  t := ctx.Checker.GetTypeAtLocation(value)
-  return t != nil && ctx.Checker.GetPromisedTypeOfPromise(t) != nil
+  return ctx.Checker.GetPromisedTypeOfPromise(ctx.Checker.GetTypeAtLocation(value)) != nil
 }
 
-// returnAwaitInsideHandler walks the parent chain from `node` upward, stops at
-// the nearest function boundary, and reports whether the return statement sits
-// inside a try block, a finally block, or a catch block that its own finally
-// follows or another try/catch/finally context wraps.
+// returnAwaitReason returns why a promise that node returns has to be awaited, or
+// "" when nothing in the function sees the difference.
 //
-// The function boundary stop matches `walkToFinally` in rules_finally: a return
-// inside a nested function targets that inner function, so it cannot escape
-// the outer try/catch/finally and must not trip the rule.
-func returnAwaitInsideHandler(node *shimast.Node) bool {
-  cur := node.Parent
-  for cur != nil {
-    if isFunctionLikeKind(cur) || cur.Kind == shimast.KindSourceFile {
-      return false
-    }
-    if cur.Kind == shimast.KindBlock {
-      grand := cur.Parent
-      if grand != nil && grand.Kind == shimast.KindTryStatement {
-        try := grand.AsTryStatement()
-        if try != nil {
-          if try.TryBlock == cur {
-            return true
-          }
-          if try.FinallyBlock == cur {
-            return true
-          }
-        }
+//   - A `try` block always has a handler behind it.
+//   - A `catch` clause has one only when its own `finally` follows.
+//   - A `finally` block has none. Like a `catch` without a `finally`, it leaves
+//     the decision to the statements around it.
+//   - A `using` declaration before the return disposes its resource when the
+//     scope ends.
+//
+// The walk stops at the function that the return leaves.
+func returnAwaitReason(node *shimast.Node) string {
+  for child, cur := node, node.Parent; cur != nil && !isFunctionLikeKind(cur); child, cur = cur, cur.Parent {
+    if cur.Kind == shimast.KindTryStatement {
+      try := cur.AsTryStatement()
+      if child == try.TryBlock || child != try.FinallyBlock && try.FinallyBlock != nil {
+        return "Returning a Promise from a try/catch/finally block requires `await` so the surrounding handler observes the rejection."
       }
+    } else if declaresUsingBefore(cur, child) {
+      return "Returning a Promise from the scope of a `using` declaration requires `await` so the resource outlives the Promise."
     }
-    if cur.Kind == shimast.KindCatchClause {
-      // Inside a catch: only fires when its own finally would run before the
-      // promise settles, or another try/catch/finally wraps this one so the
-      // rejection can be re-observed.
-      if cur.Parent.AsTryStatement().FinallyBlock != nil || hasEnclosingTryContext(cur.Parent) {
-        return true
-      }
-    }
-    cur = cur.Parent
   }
-  return false
+  return ""
 }
 
-// hasEnclosingTryContext walks upward from `node` and reports whether the path
-// to the nearest function boundary crosses any try block, catch clause, or
-// finally block. Used by the catch-clause arm of returnAwaitInsideHandler to
-// decide whether the catch is itself wrapped by another handler.
-func hasEnclosingTryContext(node *shimast.Node) bool {
-  for cur := node; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) || cur.Kind == shimast.KindSourceFile {
-      return false
-    }
-    if cur.Kind == shimast.KindBlock {
-      grand := cur.Parent
-      if grand != nil && grand.Kind == shimast.KindTryStatement {
-        try := grand.AsTryStatement()
-        if try != nil && (try.TryBlock == cur || try.FinallyBlock == cur) {
-          return true
-        }
-      }
-    }
-    if cur.Kind == shimast.KindCatchClause {
+// declaresUsingBefore reports whether a `using` or `await using` declaration of
+// the scope node precedes its child limit. A clause of a switch cannot hold one
+// outside a block.
+func declaresUsingBefore(node, limit *shimast.Node) bool {
+  found := false
+  node.ForEachChild(func(child *shimast.Node) bool {
+    if child == limit {
       return true
     }
-  }
-  return false
+    switch child.Kind {
+    case shimast.KindVariableStatement:
+      found = child.AsVariableStatement().DeclarationList.Flags&shimast.NodeFlagsUsing != 0
+    case shimast.KindVariableDeclarationList:
+      found = child.Flags&shimast.NodeFlagsUsing != 0
+    }
+    return found
+  })
+  return found
 }
 
 // promise/param-names mirrors eslint-plugin-promise's constructor convention:
@@ -2854,13 +1714,13 @@ func (promiseParamNames) Check(ctx *Context, node *shimast.Node) {
   }
   params := executor.Parameters()
   if len(params) > 0 {
-    name := parameterIdentifierName(params[0])
+    name := identifierText(params[0].Name())
     if name != "" && name != "resolve" && name != "_resolve" {
       ctx.Report(params[0], "Promise constructor first parameter should be named resolve.")
     }
   }
   if len(params) > 1 {
-    name := parameterIdentifierName(params[1])
+    name := identifierText(params[1].Name())
     if name != "" && name != "reject" && name != "_reject" {
       ctx.Report(params[1], "Promise constructor second parameter should be named reject.")
     }
@@ -2874,8 +1734,7 @@ func (promiseAvoidNew) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression}
 }
 func (promiseAvoidNew) Check(ctx *Context, node *shimast.Node) {
-  ne := node.AsNewExpression()
-  if ne != nil && namesPromise(ne.Expression) {
+  if namesPromise(node.Expression()) {
     ctx.Report(node, "Avoid creating new promises directly.")
   }
 }
@@ -2887,12 +1746,7 @@ func (promiseNoNewStatics) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression}
 }
 func (promiseNoNewStatics) Check(ctx *Context, node *shimast.Node) {
-  ne := node.AsNewExpression()
-  if ne == nil {
-    return
-  }
-  method, ok := promiseStaticMethod(ne.Expression)
-  if ok {
+  if method, ok := promiseStaticMethod(node.Expression()); ok {
     ctx.Report(node, "Avoid calling new on Promise."+method+"().")
   }
 }
@@ -2905,9 +1759,6 @@ func (promiseValidParams) Visits() []shimast.Kind {
 }
 func (promiseValidParams) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Arguments == nil {
-    return
-  }
   object, method, ok := promiseCallMethod(call)
   // `then`, `catch` and `finally` name a promise by themselves. A static
   // method does so on `Promise` only: `path.resolve(a, b)` is another API.
@@ -2943,7 +1794,7 @@ func (promiseSpecOnly) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression}
 }
 func (promiseSpecOnly) Check(ctx *Context, node *shimast.Node) {
-  obj, prop, ok := promisePropertyAccessParts(node)
+  obj, prop, ok := memberParts(node)
   if !ok {
     return
   }
@@ -2956,7 +1807,7 @@ func (promiseSpecOnly) Check(ctx *Context, node *shimast.Node) {
     }
     return
   }
-  base, baseProp, baseOK := promisePropertyAccessParts(obj)
+  base, baseProp, baseOK := memberParts(obj)
   if baseOK && namesPromise(base) && baseProp == "prototype" && !isPromiseInstanceMethod(prop) {
     ctx.Report(node, "Avoid using non-standard Promise.prototype."+prop+".")
   }
@@ -3011,7 +1862,7 @@ func (promisePreferCatch) Visits() []shimast.Kind {
 func (promisePreferCatch) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
   _, method, ok := promiseCallMethod(call)
-  if !ok || method != "then" || call.Arguments == nil || len(call.Arguments.Nodes) < 2 {
+  if !ok || method != "then" || len(call.Arguments.Nodes) < 2 {
     return
   }
   ctx.Report(call.Arguments.Nodes[1], "Prefer catch() to passing a rejection handler to then().")
@@ -3024,11 +1875,7 @@ func (promiseCatchOrReturn) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindExpressionStatement}
 }
 func (promiseCatchOrReturn) Check(ctx *Context, node *shimast.Node) {
-  stmt := node.AsExpressionStatement()
-  if stmt == nil || stmt.Expression == nil {
-    return
-  }
-  chain := unwrapReferenceExpression(stmt.Expression)
+  chain := unwrapReferenceExpression(node.Expression())
   if !isPromiseExpression(chain) || isCypressChain(chain) {
     return
   }
@@ -3055,19 +1902,19 @@ func (promiseAlwaysReturn) Visits() []shimast.Kind {
 func (promiseAlwaysReturn) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
   _, method, ok := promiseCallMethod(call)
-  if !ok || method != "then" || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if !ok || method != "then" || len(call.Arguments.Nodes) == 0 {
     return
   }
   callback := stripParens(call.Arguments.Nodes[0])
-  if callback == nil || !isFunctionLikeKind(callback) {
+  if !isFunctionLikeKind(callback) {
     return
   }
   body := callback.Body()
   if body == nil || body.Kind != shimast.KindBlock {
     return
   }
-  if !statementListCompletion(body.Statements()).normal ||
-    holdsProcessExit(ctx, body) && blockReturnsOrThrows(ctx, body) ||
+  completion := completionAnalysis{exits: func(stmt *shimast.Node) bool { return isProcessExit(ctx, stmt) }}
+  if !completion.list(body.Statements()).normal ||
     endsPromiseChain(node) && fillsGlobalThis(ctx, body) {
     return
   }
@@ -3080,17 +1927,11 @@ func isProcessExit(ctx *Context, stmt *shimast.Node) bool {
     return false
   }
   call := unwrapReferenceExpression(stmt.AsExpressionStatement().Expression)
-  if call == nil || call.Kind != shimast.KindCallExpression {
+  if call.Kind != shimast.KindCallExpression {
     return false
   }
-  object, method, ok := promisePropertyAccessParts(call.Expression())
+  object, method, ok := memberParts(call.Expression())
   return ok && (method == "exit" || method == "abort") && readsProcess(ctx, object)
-}
-
-func holdsProcessExit(ctx *Context, body *shimast.Node) bool {
-  found := false
-  walkFunctionBody(body, func(node *shimast.Node) { found = found || isProcessExit(ctx, node) })
-  return found
 }
 
 // fillsGlobalThis reports whether a statement of body assigns to a member of
@@ -3101,7 +1942,7 @@ func fillsGlobalThis(ctx *Context, body *shimast.Node) bool {
       continue
     }
     expression := unwrapReferenceExpression(stmt.AsExpressionStatement().Expression)
-    if expression == nil || expression.Kind != shimast.KindBinaryExpression {
+    if expression.Kind != shimast.KindBinaryExpression {
       continue
     }
     assignment := expression.AsBinaryExpression()
@@ -3144,7 +1985,7 @@ func endsPromiseChain(node *shimast.Node) bool {
       }
       node = parent
     case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-      _, name, _ := promisePropertyAccessParts(parent)
+      _, name, _ := memberParts(parent)
       if name != "catch" && name != "finally" || !isCalleeOfCall(parent) {
         return false
       }
@@ -3165,7 +2006,7 @@ func (promiseNoReturnWrap) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindReturnStatement:
     ret := node.AsReturnStatement()
-    if ret == nil || ret.Expression == nil || !isInsidePromiseCallbackFunction(node) {
+    if ret.Expression == nil || !isInsidePromiseCallbackFunction(node) {
       return
     }
     if method, ok := promiseResolveRejectCall(ret.Expression); ok {
@@ -3173,7 +2014,7 @@ func (promiseNoReturnWrap) Check(ctx *Context, node *shimast.Node) {
     }
   case shimast.KindArrowFunction:
     arrow := node.AsArrowFunction()
-    if arrow == nil || arrow.Body == nil || arrow.Body.Kind == shimast.KindBlock || !isPromiseCallbackFunction(node) {
+    if arrow.Body.Kind == shimast.KindBlock || !isPromiseCallbackFunction(node) {
       return
     }
     if method, ok := promiseResolveRejectCall(arrow.Body); ok {
@@ -3193,7 +2034,7 @@ func (promiseNoReturnInFinally) Check(ctx *Context, node *shimast.Node) {
     // It ends the callback and gives nothing back.
     return
   }
-  if fn := nearestFunctionLike(node); fn != nil && isPromiseCallbackFunctionFor(fn, "finally") {
+  if fn := nearestFunction(node); fn != nil && isPromiseCallbackFunctionFor(fn, "finally") {
     ctx.Report(node, "Do not return from a Promise finally() callback.")
   }
 }
@@ -3219,13 +2060,10 @@ func (promiseNoNesting) Check(ctx *Context, node *shimast.Node) {
 // argumentsUseBindingOf reports whether an argument of call reads what fn
 // declares. Such a callback cannot move out of fn.
 func argumentsUseBindingOf(ctx *Context, call *shimast.CallExpression, fn *shimast.Node) bool {
-  if call.Arguments == nil {
-    return false
-  }
   scopes, found := lexicalScopesOf(ctx, fn), false
   for _, argument := range call.Arguments.Nodes {
     walkDescendants(argument, func(node *shimast.Node) {
-      if found || !isValueReference(node) {
+      if found || node.Kind != shimast.KindIdentifier || !namesValue(node) {
         return
       }
       binding := scopes.bindingOf(node)
@@ -3244,21 +2082,18 @@ func (promiseNoCallbackInPromise) Visits() []shimast.Kind {
 }
 func (promiseNoCallbackInPromise) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil {
-    return
-  }
-  if isCallbackName(callCalleeName(call)) {
+  if isCallbackName(identifierText(call.Expression)) {
     if enclosingFunctionThat(node, isPromiseReaction) != nil && enclosingFunctionThat(node, isDeferredFunction) == nil {
       ctx.Report(node, "Avoid calling callbacks inside promise callbacks.")
     }
     return
   }
   _, method, ok := promiseCallMethod(call)
-  if !ok || (method != "then" && method != "catch") || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if !ok || (method != "then" && method != "catch") || len(call.Arguments.Nodes) == 0 {
     return
   }
   first := stripParens(call.Arguments.Nodes[0])
-  if first != nil && first.Kind == shimast.KindIdentifier && isCallbackName(identifierText(first)) {
+  if first.Kind == shimast.KindIdentifier && isCallbackName(identifierText(first)) {
     ctx.Report(first, "Avoid passing callbacks into promise chains.")
   }
 }
@@ -3296,10 +2131,7 @@ func (promisePreferAwaitToCallbacks) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    if name := callCalleeName(call); name == "callback" || name == "cb" {
+    if name := identifierText(call.Expression); name == "callback" || name == "cb" {
       ctx.Report(node, "Avoid callbacks. Prefer async/await.")
       return
     }
@@ -3311,7 +2143,7 @@ func (promisePreferAwaitToCallbacks) Check(ctx *Context, node *shimast.Node) {
     if len(params) == 0 {
       return
     }
-    lastName := parameterIdentifierName(params[len(params)-1])
+    lastName := identifierText(params[len(params)-1].Name())
     if lastName == "callback" || lastName == "cb" {
       ctx.Report(params[len(params)-1], "Avoid callbacks. Prefer async/await.")
     }
@@ -3341,7 +2173,7 @@ func (promiseNoMultipleResolved) Check(ctx *Context, node *shimast.Node) {
   scopes := lexicalScopesOf(ctx, node)
   isResolver := func(callee *shimast.Node) bool {
     callee = stripParens(callee)
-    if callee == nil || callee.Kind != shimast.KindIdentifier {
+    if callee.Kind != shimast.KindIdentifier {
       return false
     }
     binding := scopes.bindingOf(callee)
@@ -3421,8 +2253,7 @@ func (flow *resolverFlow) visit(node *shimast.Node, in resolverPath) resolverPat
     expression := node.AsBinaryExpression()
     in = flow.visit(expression.Left, in)
     right := flow.visit(expression.Right, in)
-    switch expression.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+    if isLogicalOperator(expression.OperatorToken.Kind) {
       return joinResolverPaths(in, right)
     }
     return right
@@ -3546,13 +2377,6 @@ func (flow *resolverFlow) reach(target *resolverPath, in resolverPath) {
   }
 }
 
-// namesPromise reports whether node is called `Promise`. The rules of this file
-// ask no scope: a library such as Bluebird is imported by that name, makes
-// promises as well, and is what `spec-only` looks for.
-func namesPromise(node *shimast.Node) bool {
-  return identifierText(stripParens(node)) == "Promise"
-}
-
 func promiseExecutor(node *shimast.Node) *shimast.Node {
   ne := node.AsNewExpression()
   if ne == nil || !namesPromise(ne.Expression) || ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
@@ -3563,62 +2387,6 @@ func promiseExecutor(node *shimast.Node) *shimast.Node {
     return nil
   }
   return executor
-}
-
-func parameterIdentifierName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  param := node.AsParameterDeclaration()
-  if param == nil {
-    return ""
-  }
-  return identifierText(param.Name())
-}
-
-// promisePropertyAccessParts returns the object and the name of a member access.
-// `p["catch"]` names the member of `p.catch` (#2971), so a caller that rewrites
-// the source must not expect a dot.
-func promisePropertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
-  node = stripParens(node)
-  if node == nil {
-    return nil, "", false
-  }
-  member, ok := referenceMemberParts(node)
-  if !ok || member.private || member.staticKey == nil || *member.staticKey == "" {
-    return nil, "", false
-  }
-  return member.object, *member.staticKey, true
-}
-
-func promiseCallMethod(call *shimast.CallExpression) (*shimast.Node, string, bool) {
-  if call == nil || call.Expression == nil {
-    return nil, "", false
-  }
-  object, method, ok := promisePropertyAccessParts(call.Expression)
-  if !ok {
-    return nil, "", false
-  }
-  if namesPromise(object) && !isPromiseStaticMethod(method) {
-    return nil, "", false
-  }
-  return object, method, true
-}
-
-func promiseStaticMethod(node *shimast.Node) (string, bool) {
-  object, method, ok := promisePropertyAccessParts(node)
-  if !ok || !namesPromise(object) || !isPromiseStaticMethod(method) {
-    return "", false
-  }
-  return method, true
-}
-
-func isPromiseStaticMethod(method string) bool {
-  switch method {
-  case "all", "allSettled", "any", "race", "reject", "resolve", "try", "withResolvers":
-    return true
-  }
-  return false
 }
 
 func isPromiseInstanceMethod(method string) bool {
@@ -3660,17 +2428,8 @@ func promiseResolveRejectCall(node *shimast.Node) (string, bool) {
   return method, true
 }
 
-func nearestFunctionLike(node *shimast.Node) *shimast.Node {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) {
-      return cur
-    }
-  }
-  return nil
-}
-
 func isInsidePromiseCallbackFunction(node *shimast.Node) bool {
-  if fn := nearestFunctionLike(node); fn != nil {
+  if fn := nearestFunction(node); fn != nil {
     return isPromiseCallbackFunction(fn)
   }
   return false
@@ -3693,41 +2452,15 @@ func isPromiseCallbackFunctionFor(fn *shimast.Node, method string) bool {
   return ok && actual == method
 }
 
-// callTaking returns the call that takes the function fn, or `fn.bind(...)`, as
-// an argument. It returns nil when there is none.
-func callTaking(fn *shimast.Node) *shimast.CallExpression {
-  for {
-    child, parent := outsideWrappers(fn)
-    if parent == nil {
-      return nil
-    }
-    switch parent.Kind {
-    case shimast.KindCallExpression:
-      call := parent.AsCallExpression()
-      if call.Arguments == nil || !slices.Contains(call.Arguments.Nodes, child) {
-        return nil
-      }
-      return call
-    case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-      if _, name, _ := promisePropertyAccessParts(parent); name != "bind" || !isCalleeOfCall(parent) {
-        return nil
-      }
-      _, fn = outsideWrappers(parent)
-    default:
-      return nil
-    }
-  }
-}
-
 // isDeferredFunction reports whether fn runs in a later turn of the event loop.
 func isDeferredFunction(fn *shimast.Node) bool {
   call := callTaking(fn)
   if call == nil {
     return false
   }
-  name := callCalleeName(call)
+  name := identifierText(call.Expression)
   if name == "" {
-    _, name, _ = promisePropertyAccessParts(call.Expression)
+    _, name, _ = memberParts(call.Expression)
   }
   switch name {
   case "setImmediate", "setTimeout", "requestAnimationFrame", "nextTick":
@@ -3739,136 +2472,12 @@ func isDeferredFunction(fn *shimast.Node) bool {
 // enclosingFunctionThat returns the nearest function around node that holds, or
 // nil.
 func enclosingFunctionThat(node *shimast.Node, holds func(fn *shimast.Node) bool) *shimast.Node {
-  for fn := nearestFunctionLike(node); fn != nil; fn = nearestFunctionLike(fn) {
+  for fn := nearestFunction(node); fn != nil; fn = nearestFunction(fn) {
     if holds(fn) {
       return fn
     }
   }
   return nil
-}
-
-func blockReturnsOrThrows(ctx *Context, block *shimast.Node) bool {
-  if block == nil || block.Kind != shimast.KindBlock {
-    return false
-  }
-  return statementsReturnOrThrow(ctx, block.Statements())
-}
-
-func statementsReturnOrThrow(ctx *Context, statements []*shimast.Node) bool {
-  for _, stmt := range statements {
-    if statementReturnsOrThrows(ctx, stmt) {
-      return true
-    }
-  }
-  return false
-}
-
-func statementReturnsOrThrows(ctx *Context, stmt *shimast.Node) bool {
-  if stmt == nil {
-    return false
-  }
-  switch stmt.Kind {
-  case shimast.KindReturnStatement, shimast.KindThrowStatement:
-    return true
-  case shimast.KindExpressionStatement:
-    return isProcessExit(ctx, stmt)
-  case shimast.KindBlock:
-    return statementsReturnOrThrow(ctx, stmt.Statements())
-  case shimast.KindIfStatement:
-    ifStmt := stmt.AsIfStatement()
-    if ifStmt == nil || ifStmt.ThenStatement == nil || ifStmt.ElseStatement == nil {
-      return false
-    }
-    return statementReturnsOrThrows(ctx, ifStmt.ThenStatement) &&
-      statementReturnsOrThrows(ctx, ifStmt.ElseStatement)
-  case shimast.KindTryStatement:
-    return tryStatementReturnsOrThrows(ctx, stmt)
-  case shimast.KindSwitchStatement:
-    return switchStatementReturnsOrThrows(ctx, stmt)
-  case shimast.KindLabeledStatement:
-    labeled := stmt.AsLabeledStatement()
-    return labeled != nil && statementReturnsOrThrows(ctx, labeled.Statement)
-  }
-  return false
-}
-
-func tryStatementReturnsOrThrows(ctx *Context, stmt *shimast.Node) bool {
-  tryStmt := stmt.AsTryStatement()
-  if tryStmt == nil {
-    return false
-  }
-  if tryStmt.FinallyBlock != nil && statementsReturnOrThrow(ctx, tryStmt.FinallyBlock.Statements()) {
-    return true
-  }
-  if tryStmt.TryBlock == nil || !statementsReturnOrThrow(ctx, tryStmt.TryBlock.Statements()) {
-    return false
-  }
-  if tryStmt.CatchClause == nil {
-    return true
-  }
-  catchClause := tryStmt.CatchClause.AsCatchClause()
-  return catchClause != nil &&
-    catchClause.Block != nil &&
-    statementsReturnOrThrow(ctx, catchClause.Block.Statements())
-}
-
-func switchStatementReturnsOrThrows(ctx *Context, stmt *shimast.Node) bool {
-  switchStmt := stmt.AsSwitchStatement()
-  if switchStmt == nil || switchStmt.CaseBlock == nil {
-    return false
-  }
-  caseBlock := switchStmt.CaseBlock.AsCaseBlock()
-  if caseBlock == nil || caseBlock.Clauses == nil {
-    return false
-  }
-  clauses := caseBlock.Clauses.Nodes
-  hasDefault := false
-  for index, clauseNode := range clauses {
-    if clauseNode == nil {
-      return false
-    }
-    if clauseNode.Kind == shimast.KindDefaultClause {
-      hasDefault = true
-    }
-    if !switchClauseEntryReturnsOrThrows(ctx, clauses[index:]) {
-      return false
-    }
-  }
-  return hasDefault
-}
-
-func switchClauseEntryReturnsOrThrows(ctx *Context, clauses []*shimast.Node) bool {
-  for _, clauseNode := range clauses {
-    clause := clauseNode.CaseOrDefaultClauseData()
-    if clause == nil || clause.Statements == nil {
-      return false
-    }
-    if statementsReturnOrThrow(ctx, clause.Statements.Nodes) {
-      return true
-    }
-  }
-  return false
-}
-
-func walkFunctionBody(root *shimast.Node, visit func(*shimast.Node)) {
-  if root == nil {
-    return
-  }
-  var walk func(*shimast.Node)
-  walk = func(node *shimast.Node) {
-    if node == nil {
-      return
-    }
-    if node != root && isFunctionLikeKind(node) {
-      return
-    }
-    visit(node)
-    node.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
-  }
-  walk(root)
 }
 
 func isCallbackName(name string) bool {
@@ -3880,14 +2489,14 @@ func isCallbackName(name string) bool {
 }
 
 func isErrorFirstCallback(fn *shimast.Node) bool {
-  if fn == nil || !isFunctionLikeKind(fn) || isPromiseCallbackFunction(fn) {
+  if !isFunctionLikeKind(fn) || isPromiseCallbackFunction(fn) {
     return false
   }
   params := fn.Parameters()
   if len(params) == 0 {
     return false
   }
-  switch parameterIdentifierName(params[0]) {
+  switch identifierText(params[0].Name()) {
   case "err", "error":
     return true
   }
@@ -3895,15 +2504,19 @@ func isErrorFirstCallback(fn *shimast.Node) bool {
 }
 
 func hasErrorFirstCallbackArgument(call *shimast.CallExpression) bool {
-  if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if len(call.Arguments.Nodes) == 0 {
     return false
   }
   last := stripParens(call.Arguments.Nodes[len(call.Arguments.Nodes)-1])
-  if last == nil || !isFunctionLikeKind(last) || isArrayIterationCallback(call) {
+  if !isFunctionLikeKind(last) || isArrayIterationCallback(call) {
     return false
   }
   params := last.Parameters()
-  return len(params) > 0 && (parameterIdentifierName(params[0]) == "err" || parameterIdentifierName(params[0]) == "error")
+  if len(params) == 0 {
+    return false
+  }
+  name := identifierText(params[0].Name())
+  return name == "err" || name == "error"
 }
 
 // isArrayIterationCallback reports whether call hands its last argument to an
@@ -3917,7 +2530,7 @@ func isArrayIterationCallback(call *shimast.CallExpression) bool {
   }
   takes := 1
   if !ok {
-    method, takes = callCalleeName(call), 2
+    method, takes = identifierText(call.Expression), 2
   } else if name := identifierText(object); name == "_" || name == "lodash" || name == "underscore" {
     takes = 2
   }
@@ -3939,15 +2552,11 @@ func isInsideAwaitOrYield(node *shimast.Node) bool {
 
 func isDirectReturnValue(node *shimast.Node) bool {
   parent := node.Parent
-  if parent == nil {
-    return false
-  }
   if parent.Kind == shimast.KindReturnStatement {
     return true
   }
   if parent.Kind == shimast.KindArrowFunction {
-    arrow := parent.AsArrowFunction()
-    return arrow != nil && arrow.Body == node
+    return parent.Body() == node
   }
   return false
 }

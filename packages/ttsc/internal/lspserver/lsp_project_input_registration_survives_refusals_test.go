@@ -121,3 +121,9 @@ func (editor *refusingEditor) Write(frame []byte) (int, error) {
   }
   return editor.Buffer.Write(frame)
 }
+
+// WriteString refuses as Write does. The method of the embedded buffer would
+// take the header of a frame whose body is refused.
+func (editor *refusingEditor) WriteString(frame string) (int, error) {
+  return editor.Write([]byte(frame))
+}

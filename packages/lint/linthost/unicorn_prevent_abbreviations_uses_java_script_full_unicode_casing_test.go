@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsUsesJavaScriptFullUnicodeCasing verifies that the fixer and actual casing helpers are compared with authored sharp-S and dotted-I outputs.
+// TestUnicornPreventAbbreviationsUsesJavaScriptFullUnicodeCasing verifies
+// that changing the case of a letter follows the full Unicode mapping of
+// JavaScript.
 //
-// JavaScript full Unicode casing independently expands sharp-S to SS and dotted-I to i plus combining dot; simple-rune casing would fail these literals.
+// Go maps one letter to one letter. JavaScript maps `ß` to `SS` and `İ` to an
+// `i` with a combining dot, and the lookup of a word depends on it.
+//
+//  1. Fix `ß` with a replacement in the options and compare the whole output.
+//  2. Raise the first letter of `ßeta` and lower that of `İtem`.
+//  3. Compare both with the authored results.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer and actual casing helpers are compared with authored sharp-S and dotted-I outputs.
 // @evidence contracts/testing.md#independent-expectations JavaScript full Unicode casing independently expands sharp-S to SS and dotted-I to i plus combining dot; simple-rune casing would fail these literals.

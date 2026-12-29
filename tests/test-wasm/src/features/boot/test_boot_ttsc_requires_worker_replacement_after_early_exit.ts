@@ -1,4 +1,4 @@
-import { BootTtscWorkerTerminationError, bootTtsc } from "@ttsc/wasm";
+import { BootTtscWorkerTerminationError } from "@ttsc/wasm";
 import assert from "node:assert/strict";
 
 import { withBootStubs } from "../../internal/bootHarness";
@@ -34,23 +34,20 @@ export const test_boot_ttsc_requires_worker_replacement_after_early_exit =
           return Promise.resolve();
         },
       },
-      async () => {
+      async ({ boot }) => {
         let terminal!: BootTtscWorkerTerminationError;
+        await assert.rejects(boot({ apiName, wasmUrl }), (error: unknown) => {
+          assert.ok(error instanceof BootTtscWorkerTerminationError);
+          terminal = error;
+          assert.match(error.message, /exited before signaling readiness/);
+          return true;
+        });
         await assert.rejects(
-          bootTtsc({ apiName, wasmUrl }),
-          (error: unknown) => {
-            assert.ok(error instanceof BootTtscWorkerTerminationError);
-            terminal = error;
-            assert.match(error.message, /exited before signaling readiness/);
-            return true;
-          },
-        );
-        await assert.rejects(
-          bootTtsc({ apiName, wasmUrl }),
+          boot({ apiName, wasmUrl }),
           (error: unknown) => error === terminal,
         );
         await assert.rejects(
-          bootTtsc({ apiName, wasmUrl: wasmUrl + "?replacement=1" }),
+          boot({ apiName, wasmUrl: wasmUrl + "?replacement=1" }),
           (error: unknown) => error === terminal,
         );
         assert.equal(attempt, 1);

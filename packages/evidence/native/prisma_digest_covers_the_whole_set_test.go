@@ -24,7 +24,7 @@ func TestPrismaDigestCoversTheWholeSet(t *testing.T) {
   const first, second = "model A {\n  id String @id\n}\n", "model B {\n  id String @id\n}\n"
   digest := func(files map[string]string, sources ...string) string {
     project := newMemoryProject("", files)
-    return prismaContentDigest(project.root, sources, newPrismaCapture(project.inputReader()))
+    return prismaContentDigest(project.root, sources, newPrismaCapture(project.session()))
   }
   set := map[string]string{"prisma/a.prisma": first, "prisma/b.prisma": second}
   original := digest(set, "prisma/a.prisma", "prisma/b.prisma")

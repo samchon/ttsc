@@ -38,6 +38,9 @@ func TestLoadRuleConfigRejectsMalformedShapes(t *testing.T) {
     {`{"extends":"./good.json"}`, ""},
     {`{"files":"src/**","ignores":"dist/**","rules":{}}`, ""},
     {`{"files":["src/**"],"ignores":["dist/**","lib/**"],"format":{}}`, ""},
+    // A field `plugins` that is no object names no contributor and is ignored.
+    {`{"plugins":["./rules"]}`, ""},
+    {`{"plugins":"./rules"}`, ""},
     {`{"extends":""}`, `config.extends must not be empty`},
     {`{"extends":" "}`, `config.extends must not be empty`},
     {`{"extends":7}`, `config.extends must be a string path to another config file`},
@@ -56,6 +59,12 @@ func TestLoadRuleConfigRejectsMalformedShapes(t *testing.T) {
     {`{"ignores":7}`, `config.ignores must be a string or string array`},
     {`{"rules":["no-var"]}`, `config.rules must be a rule severity map`},
     {`{"format":true}`, `config.format must be an object`},
+    {`{"rules":{"no-var":"error","eslint/no-var":"error"}}`, `config.rules: @ttsc/lint: rule keys "eslint/no-var" and "no-var" both resolve to "no-var"`},
+    {`{"rules":{"no-var":"fatal"}}`, `rule "no-var": unknown severity "fatal"`},
+    {`{"rules":{"no-var":[3]}}`, `rule "no-var": unknown severity 3`},
+    {`{"rules":{"no-var":[]}}`, `rule "no-var": severity tuple must not be empty`},
+    {`{"rules":{"no-var":true}}`, `rule "no-var": severity must be one of`},
+    {`[]`, `must export an ITtscLintConfig object`},
   } {
     writeFile(t, config, row.config)
     _, err := LoadConfigResolver(&PluginEntry{}, root, "tsconfig.json")

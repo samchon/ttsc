@@ -8,14 +8,14 @@
  * previous wording credited the object form to webpack and Rspack, which never
  * supply one.)
  *
- * `find` is `unknown` rather than `string` because Vite's array form accepts a
- * `RegExp`, and narrowing it here is what used to drop that form before the one
- * place that could report the drop ever saw it (samchon/ttsc#1315).
+ * `find` includes `RegExp` because Vite's array form accepts one, and narrowing
+ * it to `string` is what used to drop that form before the one place that could
+ * report the drop ever saw it (samchon/ttsc#1315).
  *
- * @evidence contracts/common.md#principled-implementation The declared alias retains an unknown find value until translation can judge host regex versus string semantics; optional Vite root preserves root-relative replacement context.
+ * @evidence contracts/common.md#principled-implementation The declared alias retains a string or RegExp find until translation judges whether paths can express it; optional Vite root preserves root-relative replacement context.
  * @evidence contracts/common.md#clear-and-simple-design One normalized declaration shape represents both host object and array forms without mixing parsing with compiler-path translation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Regex aliases are not silently coerced into unsupported compiler patterns, and no other host is claimed to supply Vite's alias contract.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain form ownership, unknown find, and root-relative resolution; useful member comments retain the boundary reasons.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain form ownership, both kinds of find, and root-relative resolution; useful member comments retain the boundary reasons.
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Optional root carries a native Vite directory, while find remains module
  *   syntax and replacement may be native absolute, root-relative or unsupported
@@ -33,7 +33,7 @@
  */
 export interface TtscDeclaredAlias {
   /** The alias key, as declared: a module specifier prefix, or a `RegExp`. */
-  find: unknown;
+  find: string | RegExp;
 
   /** What the matched prefix is replaced with, as declared. */
   replacement: string;

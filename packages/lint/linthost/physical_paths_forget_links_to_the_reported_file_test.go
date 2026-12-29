@@ -20,7 +20,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The index answers files and links of a temporary tree before and after the reported change.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses the target that every link leads to, and names one edited file.
 // @evidence contracts/testing.md#distinguishing-cases An edited plain file, a direct link and a link through a link separate what a report costs from what it withdraws.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the cases that need a file link are left out where the system does not permit one.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls over a temporary tree. A system that refuses a file link fails the case.
 func TestPhysicalPathsForgetLinksToTheReportedFile(t *testing.T) {
   runBesideOthers(t)
   root := realProjectPath(t.TempDir())
@@ -43,19 +43,8 @@ func TestPhysicalPathsForgetLinksToTheReportedFile(t *testing.T) {
     t.Fatalf("an edited file was resolved %d times and left %d own answers, want 1 and 0", index.work.files, len(index.files))
   }
 
-  link := func(path, target string) error {
-    if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-      t.Fatal(err)
-    }
-    return os.Symlink(target, path)
-  }
-  if err := link(direct, named); err != nil {
-    t.Logf("file links are not permitted here: %v", err)
-    return
-  }
-  if err := link(chained, direct); err != nil {
-    t.Fatal(err)
-  }
+  linkFile(t, named, direct)
+  linkFile(t, direct, chained)
   files := []string{direct, chained, named}
   require := func(want string) {
     t.Helper()
@@ -68,9 +57,10 @@ func TestPhysicalPathsForgetLinksToTheReportedFile(t *testing.T) {
   }
   index.follow(false, nil)
   require(named)
-  if err := link(named, target); err != nil {
+  if err := os.Remove(named); err != nil {
     t.Fatal(err)
   }
+  linkFile(t, target, named)
   index.follow(true, []string{named})
   require(target)
 }

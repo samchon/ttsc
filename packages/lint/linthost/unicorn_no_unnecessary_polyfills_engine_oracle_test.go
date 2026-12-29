@@ -4,6 +4,7 @@ import (
   "encoding/json"
   "os"
   "path/filepath"
+  "slices"
   "testing"
   "time"
 )
@@ -29,13 +30,8 @@ func readPolyfillOracle(t *testing.T, name string, out interface{}) {
 
 func assertPolyfillStringSlice(t *testing.T, label string, got, want []string) {
   t.Helper()
-  if len(got) != len(want) {
-    t.Fatalf("%s: length mismatch: want %d, got %d\nwant %v\ngot  %v", label, len(want), len(got), want, got)
-  }
-  for i := range want {
-    if got[i] != want[i] {
-      t.Fatalf("%s[%d]: want %q, got %q\nwant %v\ngot  %v", label, i, want[i], got[i], want, got)
-    }
+  if !slices.Equal(got, want) {
+    t.Errorf("%s:\nwant %v\ngot  %v", label, want, got)
   }
 }
 
@@ -70,18 +66,22 @@ func TestUnicornNoUnnecessaryPolyfillsBrowserslistQueryOracle(t *testing.T) {
   if len(fixture.Cases) == 0 {
     t.Fatal("browserslist-cases.json has no cases")
   }
-  now := func() time.Time { return time.UnixMilli(fixture.FrozenNowMs) }
+  opts := browserslistOpts{
+    now:   func() time.Time { return time.UnixMilli(fixture.FrozenNowMs) },
+    files: newBrowserslistFiles(ruleInputs{}, t.TempDir()),
+  }
   for index, testCase := range fixture.Cases {
     queries := decodePolyfillQueries(t, testCase.Query)
-    got, err := browserslistResolve(queries, true, browserslistOpts{now: now})
+    got, err := browserslistResolve(queries, true, opts)
     if testCase.Error {
       if err == nil {
-        t.Fatalf("case %d query=%s: want resolve error, got %v", index, testCase.Query, got)
+        t.Errorf("case %d query=%s: want resolve error, got %v", index, testCase.Query, got)
       }
       continue
     }
     if err != nil {
-      t.Fatalf("case %d query=%s: resolve error: %v", index, testCase.Query, err)
+      t.Errorf("case %d query=%s: resolve error: %v", index, testCase.Query, err)
+      continue
     }
     assertPolyfillStringSlice(t, "query "+string(testCase.Query), got, testCase.Expected)
   }
@@ -94,7 +94,7 @@ func TestUnicornNoUnnecessaryPolyfillsBrowserslistQueryOracle(t *testing.T) {
   }
   assertPolyfillStringSlice(t, "the last major", browserslistGetMajorVersions([]string{"1", "2", "2.5"}, 1), []string{"2", "2.5"})
   for _, query := range []string{"last 0 major versions", "last 0 chrome major versions", "last 0 node major versions", "last 0 electron major versions"} {
-    if got, err := browserslistResolve([]string{query}, true, browserslistOpts{now: now}); err != nil || len(got) == 0 {
+    if got, err := browserslistResolve([]string{query}, true, opts); err != nil || len(got) == 0 {
       t.Errorf("%s resolves to %v, %v", query, got, err)
     }
   }

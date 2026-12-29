@@ -8,6 +8,7 @@ import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 import type { TtscTransformedOutput } from "../envelope/TtscTransformedOutput";
 import { SharedCompilePayloads } from "../session/SharedCompilePayloads";
 import { createTransformScratchDirectory } from "../tsconfig/createTransformScratchDirectory";
+import { GenerationAuthority } from "./GenerationAuthority";
 import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 
 /**
@@ -41,12 +42,9 @@ export namespace TransformOutputSpill {
   const readers = new WeakMap<object, Spill>();
   /** The files a result reads from, own and inherited, each counted once. */
   const held = new WeakMap<ITtscCompilerTransformation, Set<Spill>>();
-  /** The inherited file of each module a result did not spill itself. */
-  const inherited = new WeakMap<
-    ITtscCompilerTransformation,
-    Map<string, Spill>
-  >();
-  const dropped = new FinalizationRegistry<Set<Spill>>(releaseAll);
+  const dropped: Abandonments = new FinalizationRegistry<() => void>((end) =>
+    end(),
+  );
 
   interface Spill {
     descriptor: number;
@@ -70,21 +68,21 @@ export namespace TransformOutputSpill {
    * @evidence contracts/performance.md#reuse-equivalent-work Carried modules keep their file instead of being written again.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each count ends with release or with the result's collection.
    */
-  export function adopt(result: ITtscCompilerTransformation): void {
+  export function adopt(
+    result: ITtscCompilerTransformation,
+    abandonments: Abandonments = dropped,
+  ): void {
     if (result.type !== "success" || held.has(result)) return;
     const spills = new Set<Spill>();
-    const modules = new Map<string, Spill>();
     for (const key of Object.keys(result.typescript)) {
       const get = Object.getOwnPropertyDescriptor(result.typescript, key)?.get;
       const spill = get === undefined ? undefined : readers.get(get);
       if (spill === undefined || !live.has(spill)) continue;
-      modules.set(key, spill);
       spills.add(spill);
     }
     for (const spill of spills) spill.holders += 1;
     held.set(result, spills);
-    if (modules.size !== 0) inherited.set(result, modules);
-    dropped.register(result, spills, spills);
+    abandonments.register(result, endOf(spills), spills);
   }
 
   /**
@@ -100,8 +98,11 @@ export namespace TransformOutputSpill {
    * @evidence contracts/performance.md#reuse-equivalent-work The next result inherits the open files.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Explicit release unregisters the callback before decrementing counts. Collection of an abandoned callback can release the same counts without retaining the cache.
    */
-  export function pin(result: ITtscCompilerTransformation): () => void {
-    adopt(result);
+  export function pin(
+    result: ITtscCompilerTransformation,
+    abandonments: Abandonments = dropped,
+  ): () => void {
+    adopt(result, abandonments);
     const files = held.get(result);
     if (!files?.size) return () => {};
     const spills = new Set(files);
@@ -109,9 +110,9 @@ export namespace TransformOutputSpill {
     // A predecessor cache may disappear without an explicit reset (#2192).
     // Its pin has an independent lifetime from the original result.
     const unpin = () => {
-      if (dropped.unregister(spills)) releaseAll(spills);
+      if (abandonments.unregister(spills)) releaseAll(spills);
     };
-    dropped.register(unpin, spills, spills);
+    abandonments.register(unpin, endOf(spills), spills);
     return unpin;
   }
 
@@ -137,21 +138,20 @@ export namespace TransformOutputSpill {
     if (
       files === undefined ||
       result.type !== "success" ||
-      cached.projectSnapshotComplete !== true ||
-      cached.freshDeliveryOnly === true ||
-      cached.snapshotDeliveryOnly === true ||
+      !GenerationAuthority.isReusable(cached) ||
       generations.has(result)
     )
       return;
 
     // Modules carried from an earlier result already live in its file, and
     // those of an adopted one in the shared store (samchon/ttsc#2313).
-    const carried = inherited.get(result);
-    const keys = Object.keys(result.typescript).filter(
-      (key) =>
-        carried?.has(key) !== true &&
-        !SharedCompilePayloads.owns(result.typescript, key),
-    );
+    const keys = Object.keys(result.typescript).filter((key) => {
+      const get = Object.getOwnPropertyDescriptor(result.typescript, key)?.get;
+      return (
+        (get === undefined || !readers.has(get)) &&
+        !SharedCompilePayloads.owns(result.typescript, key)
+      );
+    });
     let characters = 0;
     for (const key of keys) {
       characters += result.typescript[key]!.length;
@@ -260,7 +260,8 @@ export namespace TransformOutputSpill {
     result: ITtscCompilerTransformation.ISuccess,
     key: string,
   ): TtscTransformedOutput | undefined {
-    const spill = inherited.get(result)?.get(key) ?? generations.get(result);
+    const get = Object.getOwnPropertyDescriptor(result.typescript, key)?.get;
+    const spill = get === undefined ? undefined : readers.get(get);
     return spill === undefined ? undefined : readEntry(spill, key);
   }
 
@@ -304,6 +305,15 @@ export namespace TransformOutputSpill {
       dropped.unregister(spills);
       releaseAll(spills);
     }
+  }
+
+  /**
+   * What to run once the owner of a count was collected. It is created here, in
+   * a scope that holds the files alone. A function that reached the owner would
+   * keep it alive, and the engine would never report it.
+   */
+  function endOf(spills: ReadonlySet<Spill>): () => void {
+    return () => releaseAll(spills);
   }
 
   /** End one reader of each file, closing a file no reader is left on. */
@@ -358,7 +368,9 @@ export namespace TransformOutputSpill {
     try {
       fs.unlinkSync(spill.file!);
       delete spill.file;
-      fs.rmdirSync(spill.directory!);
+      const directory = spill.directory!;
+      fs.rmdirSync(directory);
+      OwnedTempDirectory.forget(directory);
       delete spill.directory;
     } catch {
       // A named file still provides disk storage on filesystems that refuse.
@@ -378,9 +390,19 @@ export namespace TransformOutputSpill {
   function remove(directory: string, file?: string): void {
     try {
       if (file !== undefined) fs.unlinkSync(file);
-      fs.rmdirSync(directory);
     } catch {
-      // The disk cache is optional. A failed removal must not change a verdict.
+      // The disk cache is optional. A failed unlink must not skip releasing
+      // the directory and its renewal claim.
     }
+    OwnedTempDirectory.release(directory, { recursive: false });
   }
 }
+
+/**
+ * Tells of an owner that was collected without a release, by running what was
+ * registered for it. A `FinalizationRegistry` of the engine by default.
+ */
+type Abandonments = Pick<
+  FinalizationRegistry<() => void>,
+  "register" | "unregister"
+>;

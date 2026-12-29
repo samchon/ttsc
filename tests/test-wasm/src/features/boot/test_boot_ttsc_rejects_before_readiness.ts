@@ -1,5 +1,5 @@
 import { TestValidator } from "@nestia/e2e";
-import { BootTtscWorkerTerminationError, bootTtsc } from "@ttsc/wasm";
+import { BootTtscWorkerTerminationError } from "@ttsc/wasm";
 
 import { withBootStubs } from "../../internal/bootHarness";
 
@@ -34,9 +34,9 @@ export const test_boot_ttsc_rejects_before_readiness =
       {
         onRun: () => Promise.reject(new Error(panic)),
       },
-      async () => {
+      async ({ boot }) => {
         try {
-          await bootTtsc({ apiName, wasmUrl: "http://local/early-exit.wasm" });
+          await boot({ apiName, wasmUrl: "http://local/early-exit.wasm" });
         } catch (error) {
           caught = error as Error;
         }

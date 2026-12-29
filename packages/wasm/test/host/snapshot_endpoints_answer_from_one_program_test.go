@@ -39,8 +39,22 @@ const café = recordValue; // trailing comment
   if handle == "" {
     t.Fatal("snapshot returned no handle")
   }
+  second := payload[host.SnapshotResult](t, api, "snapshot", map[string]any{"cwd": root}).Handle
+  if second == "" || second == handle {
+    t.Fatalf("second snapshot handle = %q (first = %q)", second, handle)
+  }
+  wantHandles := []string{handle, second}
+  slices.Sort(wantHandles)
+  for range 20 {
+    if live := payload[host.ListSnapshotsResult](t, api, "snapshots", nil).Handles; !slices.Equal(live, wantHandles) {
+      t.Fatalf("live handles = %q, want sorted %q", live, wantHandles)
+    }
+  }
+  if !payload[host.ReleaseSnapshotResult](t, api, "releaseSnapshot", map[string]any{"handle": second}).Released {
+    t.Fatalf("expected second snapshot %q to release", second)
+  }
   if live := payload[host.ListSnapshotsResult](t, api, "snapshots", nil).Handles; !slices.Equal(live, []string{handle}) {
-    t.Fatalf("live handles = %q", live)
+    t.Fatalf("live handles after releasing second = %q", live)
   }
 
   files := payload[host.GetSourceFilesResult](t, api, "getSourceFiles", map[string]any{"handle": handle}).Files

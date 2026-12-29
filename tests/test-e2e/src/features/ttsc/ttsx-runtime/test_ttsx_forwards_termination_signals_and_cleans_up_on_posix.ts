@@ -162,18 +162,12 @@ export async function runRuntimeSignalSessions(
 }
 
 /**
- * Original signal program bytes shared by both owning entries.
+ * A program that prints its ready token and then waits for a signal.
  *
- * @evidence contracts/testing.md#behavioral-verification Deliberate executable input is consumed by runRuntimeSignalSessions, which asserts native handled exit3, unhandled SIGTERM and exactly one group SIGINT handler output. No assertion merely checks this string's arrangement.
- * @evidence contracts/testing.md#independent-expectations Authored handlers print the received signal and exit3; independent native close code/signal and empty runtime indices supply the observed result outside this producer.
- * @evidence contracts/testing.md#distinguishing-cases The boolean supplies handled SIGTERM/SIGINT versus a program without handlers. Both publish authenticated readiness and stay live until the real signal.
- * @evidence contracts/testing.md#execution-ownership The named POSIX test and legacy canonical Runtime caller execute these fixture bytes through runRuntimeSignalSessions. This helper is not another discovered experiment.
- * @evidence contracts/e2e.md#necessary-boundary Actual ttsx executes this input; constructing its bytes alone proves neither kernel signal delivery nor cleanup.
- * @evidence contracts/e2e.md#shared-execution Both modes reuse supplied project tools; their three distinct termination lifetimes and repeated checked compilation remain explicit unfinished consolidation costs.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each real session receives a fresh ready token. The session owner joins close and cleans its group; this immutable input owns no process or timer.
- * @evidence contracts/e2e.md#preserved-coverage Original handled/unhandled programs, code3, exact output occurrence, native SIGTERM and three directory cleanup assertions remain in runRuntimeSignalSessions; authored input replaces no actual result.
+ * With `handles` it prints the signal it received and exits 3. Without, it has
+ * no handler, so the signal ends it.
  */
-export function runtimeSignalProgram(handles: boolean): string {
+function runtimeSignalProgram(handles: boolean): string {
   return [
     `declare const process: { env: Record<string, string | undefined>; on(event: string, listener: (signal: string) => void): void; exit(code: number): never };`,
     `declare function setInterval(callback: () => void, ms: number): unknown;`,
@@ -256,10 +250,9 @@ function runUntilSignaled(
     const timer = setTimeout(() => {
       fail(new Error(`ttsx ${entry} did not end:\n${output}`));
     }, 120_000);
-    child.stdout!.on("data", (chunk: Buffer) => {
-      const bytes = chunk.toString("utf8");
-      output += bytes;
-      stdout += bytes;
+    child.stdout!.setEncoding("utf8").on("data", (text: string) => {
+      output += text;
+      stdout += text;
       for (;;) {
         const newline = stdout.indexOf("\n");
         if (newline < 0) break;
@@ -275,8 +268,8 @@ function runUntilSignaled(
         }
       }
     });
-    child.stderr!.on("data", (chunk: Buffer) => {
-      output += chunk.toString("utf8");
+    child.stderr!.setEncoding("utf8").on("data", (text: string) => {
+      output += text;
     });
     child.once("error", fail);
     child.once("close", (code, received) => {

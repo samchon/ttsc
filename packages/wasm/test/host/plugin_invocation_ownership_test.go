@@ -24,14 +24,22 @@ func (plugin invocationPlugin) Run(invocation *host.PluginInvocation) int {
   return plugin.run(invocation)
 }
 
-// TestPluginInvocationOutputOwnership proves that normal writes, registered
-// child writes, concurrent calls, and late writes all stay inside the request
-// that owns their writers. It prevents the browser host from regressing to
-// process-global stdout/stderr capture.
+// TestPluginInvocationOutputOwnership verifies that what a plugin writes goes
+// to the call that runs it and to no other.
+//
+// Capturing the output of the whole process would mix calls that run at the
+// same time, and would take the output of the host with it.
+//
+//  1. Write to the output of the process during a call, and require the write
+//     outside the result.
+//  2. Write from the plugin and from its registered child, and from two calls
+//     at once, and compare each result.
+//  3. Write after the call has returned, and require the result unchanged.
+//  4. Call without a context, and require one of its own.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls InvokePlugin with plugins that write through the invocation streams and asserts the captured stdout, stderr and exit code, that process-global os.Stdout and os.Stderr are untouched, and that a write after Run is rejected, so global capture or a late write changing a finished result fails.
 // @evidence contracts/testing.md#independent-expectations The expected strings are authored in the plugin bodies, including a sentinel written to os.Stdout while Run is active that must not appear in the result.
-// @evidence contracts/testing.md#distinguishing-cases Unrelated process output, registered child output, two concurrent invocations with distinct arguments, and registration and writes after Run returns are separate subtests.
+// @evidence contracts/testing.md#distinguishing-cases Unrelated process output, registered child output, two concurrent invocations with distinct arguments, registration and writes after Run returns, and a call without a context or a task are separate subtests.
 // @evidence contracts/testing.md#execution-ownership Calls the actual host package in the native Go test process without a Program or browser; the panic path is owned by TestPluginInvocationPanicWaitsForChildrenAndClosesOwnership.
 func TestPluginInvocationOutputOwnership(t *testing.T) {
   t.Run("leaves unrelated process output outside the result", func(t *testing.T) {
@@ -72,8 +80,10 @@ func TestPluginInvocationOutputOwnership(t *testing.T) {
 
   t.Run("captures normal and registered child output", func(t *testing.T) {
     childRelease := make(chan struct{})
-    result := make(chan host.APIResult, 1)
     plugin := invocationPlugin{name: "child", run: func(invocation *host.PluginInvocation) int {
+      // The child writes only after the last statement of Run, so its output is
+      // lost unless InvokePlugin waits for it.
+      defer close(childRelease)
       fmt.Fprint(invocation.Stdout, "parent")
       if !invocation.Go(func(context.Context) {
         <-childRelease
@@ -83,11 +93,7 @@ func TestPluginInvocationOutputOwnership(t *testing.T) {
       }
       return 7
     }}
-    go func() {
-      result <- host.InvokePlugin(context.Background(), plugin, "build", []string{"one"})
-    }()
-    close(childRelease)
-    got := <-result
+    got := host.InvokePlugin(context.Background(), plugin, "build", []string{"one"})
     if got.Code != 7 || got.Stdout != "parent" || got.Stderr != "child" {
       t.Fatalf("unexpected result: %#v", got)
     }
@@ -151,6 +157,22 @@ func TestPluginInvocationOutputOwnership(t *testing.T) {
     }
     if got.Stdout != "owned" {
       t.Fatalf("completed result changed after late write: %q", got.Stdout)
+    }
+  })
+
+  t.Run("gives a call without a context one of its own", func(t *testing.T) {
+    plugin := invocationPlugin{name: "bare", run: func(invocation *host.PluginInvocation) int {
+      if invocation.Go(nil) {
+        t.Error("a missing task was registered")
+      }
+      if invocation.Context.Err() != nil {
+        t.Error("the call started canceled")
+      }
+      return len(invocation.Args)
+    }}
+    var none context.Context
+    if got := host.InvokePlugin(none, plugin, "run", []string{"one"}); got.Code != 1 {
+      t.Fatalf("result = %#v, want code 1", got)
     }
   })
 }

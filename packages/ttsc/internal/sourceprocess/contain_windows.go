@@ -3,7 +3,6 @@
 package sourceprocess
 
 import (
-  "encoding/json"
   "io"
   "os"
   "os/exec"
@@ -37,11 +36,7 @@ func runCommand(req request, protocolDir string, cancel <-chan struct{}, out, er
       completed.Error = &processError{Code: "EIO", Message: cleanupErr.Error()}
     }
   }()
-  data, err := json.Marshal(req)
-  if err != nil {
-    return failure("EINVAL", err.Error())
-  }
-  if err = os.WriteFile(filepath.Join(dir, "request.json"), data, 0600); err != nil {
+  if err = writeRequest(dir, req); err != nil {
     return failure("EIO", err.Error())
   }
   jobName := "Local\\" + filepath.Base(dir)

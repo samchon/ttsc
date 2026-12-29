@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
@@ -33,47 +32,11 @@ import { TestProject } from "../TestProject";
 // failure messages can include the raw output.
 
 const TESTING_PACKAGE_ROOT = TestProject.TEST_PACKAGE_ROOT;
-const TTSC_BIN = path.join(
-  TestProject.WORKSPACE_ROOT,
-  "packages",
-  "ttsc",
-  "lib",
-  "launcher",
-  "ttsc.js",
-);
-const TTSX_BIN = path.join(
-  TestProject.WORKSPACE_ROOT,
-  "packages",
-  "ttsc",
-  "lib",
-  "launcher",
-  "ttsx.js",
-);
 const LINT_PACKAGE_DIR = path.join(
   TestProject.WORKSPACE_ROOT,
   "packages",
   "lint",
 );
-
-// The fixture tmpdir doesn't `pnpm install` its own deps — that would be
-// far too slow. Instead we resolve the native `tsc` binary from the workspace
-// once and forward it to every spawned ttsc via env vars (matches the
-// shared testing project helper's strategy).
-const TSGO_BINARY = (function resolveTsgoBinary() {
-  const packageJson = TestProject.REQUIRE_FROM_TEST.resolve(
-    "typescript/package.json",
-    { paths: [TestProject.WORKSPACE_ROOT] },
-  );
-  const requireFromTypeScript = createRequire(packageJson);
-  const platformPackageJson = requireFromTypeScript.resolve(
-    `@typescript/typescript-${process.platform}-${process.arch}/package.json`,
-  );
-  return path.join(
-    path.dirname(platformPackageJson),
-    "lib",
-    process.platform === "win32" ? "tsc.exe" : "tsc",
-  );
-})();
 
 // Plugin builds (Go) take ~1-2s the first time; share the cache dir
 // across the whole test run so subsequent cases reuse the binary. The
@@ -438,7 +401,7 @@ export namespace TestLint {
   ): IRunLintResult {
     const result = E2eProcessTrace.spawnSync(
       process.execPath,
-      [TTSC_BIN, "--cwd", tmpdir, ...args, "--noEmit"],
+      [TestProject.TTSC_BIN, "--cwd", tmpdir, ...args, "--noEmit"],
       {
         cwd: tmpdir,
         env: {
@@ -446,8 +409,10 @@ export namespace TestLint {
           GOCACHE: TestProject.sharedGoBuildCache(),
           ...env,
           TTSC_CACHE_DIR: SHARED_CACHE_DIR,
-          TTSC_TTSX_BINARY: TTSX_BIN,
-          TTSC_TSGO_BINARY: TSGO_BINARY,
+          TTSC_TTSX_BINARY: TestProject.TTSX_BIN,
+          // The fixture installs no compiler of its own, which would be far
+          // too slow, so every run gets the one of the workspace.
+          TTSC_TSGO_BINARY: TestProject.TSGO_BINARY,
           PATH: prependGoToPath(),
         },
         encoding: "utf8",

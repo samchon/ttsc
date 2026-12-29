@@ -1,6 +1,6 @@
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { GoBuildCacheCoordination } from "./GoBuildCacheCoordination";
-import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
+import { pluginBuildLock } from "./pluginBuildLock";
 
 /**
  * Run one Go build under a cross-process cache lease when ttsc owns the cache.
@@ -77,10 +77,7 @@ export function withGoBuildCacheLease<T>(
     } finally {
       lease.finish();
     }
-    if (
-      performance.now() - started >
-      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_WAIT_MS
-    ) {
+    if (performance.now() - started > pluginBuildLock.WAIT_MS) {
       throw new Error(
         `ttsc: timed out waiting for Go build cache maintenance at ${cacheRoot}`,
       );

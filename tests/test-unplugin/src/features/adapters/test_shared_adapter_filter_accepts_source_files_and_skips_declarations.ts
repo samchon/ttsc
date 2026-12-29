@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies the shared `transformInclude` predicate accepts exactly the
@@ -27,8 +28,11 @@ import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
  */
 export async function test_shared_adapter_filter_accepts_source_files_and_skips_declarations(): Promise<void> {
   const raw = unplugin.raw(undefined, { framework: "rollup" });
+  const ledger = new TestFailureLedger();
   for (const id of ["main.ts", "main.tsx", "main.mts", "main.cts"]) {
-    assert.equal(raw.transformInclude?.(id), true, id);
+    ledger.row(`include ${id}`, () =>
+      assert.equal(raw.transformInclude?.(id), true, id),
+    );
   }
   for (const id of [
     "main.js",
@@ -46,6 +50,9 @@ export async function test_shared_adapter_filter_accepts_source_files_and_skips_
     "node_modules/pkg/main.mts",
     "\0virtual.ts",
   ]) {
-    assert.equal(raw.transformInclude?.(id), false, id);
+    ledger.row(`exclude ${id}`, () =>
+      assert.equal(raw.transformInclude?.(id), false, id),
+    );
   }
+  ledger.throwIfFailed("shared adapter transformInclude filter failed");
 }

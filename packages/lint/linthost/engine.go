@@ -22,9 +22,11 @@ import (
   "encoding/json"
   "errors"
   "fmt"
+  "maps"
   "math/bits"
   "os"
   "reflect"
+  "slices"
   "sort"
   "sync"
 
@@ -252,6 +254,7 @@ type Context struct {
   cycleMemo      *cycleMemo
   astCache       *fileASTCache
   external       *externalReads
+  modules        programModules
   patterns       *userPatternCache
   // compiler answers for the options Checker works with, and is empty where
   // Checker is nil.
@@ -623,11 +626,11 @@ func (c *Context) nodeFindingRange(node *shimast.Node) (int, int) {
   if node == nil {
     return shimdw.NormalizeLintRange(c.File, 0, 0)
   }
-  pos, end := shimdw.NormalizeLintRange(c.File, node.Pos(), node.End())
-  if c.File != nil {
-    pos = shimscanner.SkipTrivia(c.File.Text(), pos)
+  pos := node.Pos()
+  if c.File != nil && pos >= 0 && pos <= len(c.File.Text()) {
+    pos = shimscanner.GetTokenPosOfNode(node, c.File, false)
   }
-  return shimdw.NormalizeLintRange(c.File, pos, end)
+  return shimdw.NormalizeLintRange(c.File, pos, node.End())
 }
 
 // ReportRange records a finding at an explicit byte range inside the
@@ -1063,14 +1066,11 @@ type Engine struct {
   hasTypeScopedRules         bool
   hasObservedRules           bool
   hasUncacheableRules        bool
-  // observedReadsTypes marks an observed rule that also uses the checker, whose
-  // findings move with the file's types too.
-  observedReadsTypes bool
-  serial             bool
-  projectSettings    map[string]ProjectRuleSetting
-  projectSelection   projectSourceSelection
-  configError        error
-  currentDirectory   string
+  serial                     bool
+  projectSettings            map[string]ProjectRuleSetting
+  projectSelection           projectSourceSelection
+  configError                error
+  currentDirectory           string
   // scopePasses holds the walks of each cache scope's rules, indexed by the
   // scope's bit.
   scopePasses [4]rulePasses
@@ -1148,28 +1148,10 @@ func (e *Engine) runsSerial() bool {
   return e == nil || e.serial || e.needsTypeChecker
 }
 
-// NewEngine returns an engine configured for `config`. Rules whose
-// severity is `off` have no file subscriptions; option validation still considers
-// declared variants. Active unknown names are recorded so the caller can surface
-// them as a configuration warning rather than a silent typo.
-//
-// Call ConfigError before execution; invalid declarations do not form a
-// usable engine. The registry and configuration must remain stable afterward.
-//
-// @evidence contracts/common.md#principled-implementation RuleConfig implements the resolver contract, so delegation preserves flat severity semantics under the same validation and binding rules.
-// @evidence contracts/common.md#clear-and-simple-design The flat-config constructor delegates to the single resolver-based constructor, avoiding a second dispatch implementation.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Flat configuration uses the supported resolver interface without exceptions for particular callers or rule names.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains disabled and unknown rules, the ConfigError requirement and input stability before the tags.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation The flat-config adapter introduces no native path or process policy; resolver-based construction and rule callbacks own their supported input operations.
-// @evidence contracts/performance.md#efficient-algorithms Delegation includes resolver construction over the whole file/project registry, config names, option validation and subscribed kinds; the wrapper does not make that work constant. RuleConfig supplies flat severity metadata without options payloads.
-// @evidence contracts/performance.md#reuse-equivalent-work The delegated constructor deduplicates identical per-rule option bytes within this construction. Each call returns a distinct configurable engine; this wrapper coordinates no cross-call sharing.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The newly created engine transfers to its caller with registry subscriptions, configuration and binding state; validation-only tables end at construction. The wrapper retains no history of returned engines and owns no native handle or task.
-func NewEngine(config RuleConfig) *Engine {
-  return NewEngineWithResolver(config)
-}
-
 // NewEngineWithResolver returns an engine configured by a resolver that can
-// vary rule severities per file.
+// vary rule severities per file. A rule whose severity is `off` everywhere has no
+// file subscriptions, but its options are validated. Active unknown names are
+// recorded, so the caller can warn of them.
 //
 // ResolveProjectRules failure stops construction before subsequent resolver
 // and rule metadata calls. Option validation failures are collected in
@@ -1313,9 +1295,6 @@ func (r *ruleRegistry) newEngine(config RuleResolver, formatOnly bool) *Engine {
       eng.hasTypeScopedRules = true
     case observedScope:
       eng.hasObservedRules = true
-      if needsChecker {
-        eng.observedReadsTypes, eng.hasTypeScopedRules = true, true
-      }
     case uncacheableScope:
       eng.hasUncacheableRules = true
     }
@@ -1378,48 +1357,22 @@ func (r *ruleRegistry) newEngine(config RuleResolver, formatOnly bool) *Engine {
 // registered implementation. Directive-side unknowns are deduped so the
 // same misspelling on every page doesn't flood the warning channel.
 //
-// Callers must treat the returned slice as read-only: when no directive
-// names have been collected, it may share the engine's configuration list.
+// The returned slice belongs to the caller.
 //
 // @evidence contracts/common.md#principled-implementation A locked snapshot of directive names is unioned with construction-time unknowns and sorted, preserving one warning identity per collected name.
 // @evidence contracts/common.md#clear-and-simple-design The accessor merges the two sources of unknown identity while mutation remains in the narrowly locked directive collector.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown names come from resolver entries and parsed directives, not a whitelist of expected diagnostics.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains both sources, deduplication and borrowed-slice ownership before the tags.
+// @evidence contracts/common.md#meaningful-documentation Native prose explains both sources, deduplication and the ownership of the result before the tags.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation UnknownRules merges rule-name lists and touches no filesystem path or process.
-// @evidence contracts/performance.md#efficient-algorithms Copies m directive names under the lock and borrows the already sorted configured list when m is zero. Otherwise a hash-set union over n+m names sorts u unique names, requiring O(n+m+u log u) name operations and O(n+m) temporary entries; hashing and comparison also examine name bytes.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work UnknownRules reads the current engine state for one warning snapshot; it does not coordinate a shared producer across requests or consumers. With no directive additions it directly reuses the construction-time sorted list.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The directive mutex is held only while the discovered names are copied and is released before the merge; the returned slice is new when extras exist.
+// @evidence contracts/performance.md#efficient-algorithms Copies n configured and m directive names under the lock, then sorts and compacts the copy in O((n+m) log(n+m)) name comparisons, which also examine name bytes. Both lists hold only names the project misspelled.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work UnknownRules reads the current engine state for one warning snapshot; it does not coordinate a shared producer across requests or consumers.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The directive mutex is held only while the discovered names are copied and is released before the sort; the returned slice is new.
 func (e *Engine) UnknownRules() []string {
-  if e == nil {
-    return nil
-  }
   e.unknownDirectiveMu.Lock()
-  extras := make([]string, 0, len(e.unknownDirectives))
-  for name := range e.unknownDirectives {
-    extras = append(extras, name)
-  }
+  names := slices.AppendSeq(slices.Clone(e.unknown), maps.Keys(e.unknownDirectives))
   e.unknownDirectiveMu.Unlock()
-  if len(extras) == 0 {
-    return e.unknown
-  }
-  seen := make(map[string]struct{}, len(e.unknown)+len(extras))
-  out := make([]string, 0, len(e.unknown)+len(extras))
-  for _, name := range e.unknown {
-    if _, dup := seen[name]; dup {
-      continue
-    }
-    seen[name] = struct{}{}
-    out = append(out, name)
-  }
-  for _, name := range extras {
-    if _, dup := seen[name]; dup {
-      continue
-    }
-    seen[name] = struct{}{}
-    out = append(out, name)
-  }
-  sort.Strings(out)
-  return out
+  slices.Sort(names)
+  return slices.Compact(names)
 }
 
 // resetUnknownDirectives clears per-cycle directive warnings before reusing
@@ -1442,7 +1395,7 @@ func (e *Engine) collectUnknownDirectiveRules(directives *lintInlineDirectives) 
   }
   for _, rec := range directives.records {
     for _, raw := range rec.ruleList {
-      name := normalizeDirectiveRuleName(raw)
+      name := normalizeBuiltinRuleName(raw)
       if name == "" {
         continue
       }
@@ -1493,20 +1446,6 @@ func (e *Engine) ConfigError() error {
   }
   return e.configError
 }
-
-// EnabledRules returns the engine's file-rule binding summary by name.
-// Severities describe the resolver's display projection, not necessarily
-// every file's resolved policy. The map is borrowed and must not be mutated.
-//
-// @evidence contracts/common.md#principled-implementation The stored display projection identifies bound file rules while per-file severity stays with ResolveRules, preserving the distinction between introspection and execution policy.
-// @evidence contracts/common.md#clear-and-simple-design The accessor exposes the existing binding summary without resolving synthetic files or mixing project-rule settings into it.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Introspection uses the actual bound metadata rather than a separately maintained rule list.
-// @evidence contracts/common.md#meaningful-documentation Native prose states file-rule scope, projected severity and borrowed-map ownership before its tags.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation EnabledRules returns a rule map and touches no filesystem path or process.
-// @evidenceExclude contracts/performance.md#efficient-algorithms EnabledRules is a single field read with no loop.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work EnabledRules keeps no cache and shares no computation.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources EnabledRules returns the engine's own map without copying; the engine owns it.
-func (e *Engine) EnabledRules() map[string]Severity { return e.enabled }
 
 // Run walks the source files supplied by the caller and returns the collected
 // findings. By default files are processed in parallel, bounded by

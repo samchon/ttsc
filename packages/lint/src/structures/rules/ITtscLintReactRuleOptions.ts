@@ -33,8 +33,9 @@ export interface ITtscLintReactOnlyExportComponentsRuleOptions {
   allowExportNames?: readonly string[];
 
   /**
-   * Permit literal / string / boolean / template / binary constant exports
-   * alongside component exports.
+   * Permit exports of a literal, a template or the result of an operator, such
+   * as `24 * 60`, alongside component exports. `&&`, `||` and `??` hand on
+   * another value and do not count.
    *
    * @default false
    */

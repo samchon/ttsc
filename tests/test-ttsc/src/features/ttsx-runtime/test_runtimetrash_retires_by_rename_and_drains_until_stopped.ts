@@ -19,12 +19,12 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * 2. Drain the trash to completion.
  * 3. Stop one drain at once and one at its first directory, then let another one
  *    finish what they left.
- * 4. End drains at a limit: assert each takes a few of the oldest trees until the
- *    trash is within it (samchon/ttsc#2863).
+ * 4. Put a file and a link beside a tree, and then a file where the trash belongs.
+ *    Neither is followed. Refuse a change before and after the trash was made.
  *
  * @evidence contracts/testing.md#behavioral-verification The production namespace renames and deletes a real tree; the run index's entries and the trash's presence are observed directly.
  * @evidence contracts/testing.md#independent-expectations The authored tree's directories and files determine what must leave the run index and what the drain must delete.
- * @evidence contracts/testing.md#distinguishing-cases A populated directory, a missing directory, a drain run to completion and drains stopped before and during their walk followed by another drain separate retirement, refusal and deletion.
+ * @evidence contracts/testing.md#distinguishing-cases A populated directory, a missing directory, a drain run to completion and drains stopped before and during their walk followed by another drain, a stray file, a link out of the trash, a file at the trash's name and a refused change separate retirement, refusal and deletion.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; the test owns its temporary tree and removes it in finally.
  */
 export async function test_runtimetrash_retires_by_rename_and_drains_until_stopped(): Promise<void> {
@@ -77,31 +77,41 @@ export async function test_runtimetrash_retires_by_rename_and_drains_until_stopp
     await drained("a later drain finishes the work");
     assert.deepEqual(asked, { early: 0, midway: 1 });
 
-    // 4. A drain asked to end at a limit takes the oldest trees, a few at a
-    // time, and none once the trash is within the limit.
-    const fill = (from: number, to: number): string[] => {
-      const names: string[] = [];
-      for (let time = from; time <= to; ++time) {
-        names.push(`${time}-1-tree`);
-        fs.mkdirSync(path.join(trash, names.at(-1)!), { recursive: true });
-        fs.writeFileSync(path.join(trash, names.at(-1)!, "a.js"), "output");
-      }
-      return names;
-    };
-    const trees = fill(10, 17);
-    for (const [limit, left] of [
-      [2, trees.slice(4)],
-      [2, trees.slice(6)],
-      [2, trees.slice(6)],
-    ] as const) {
-      await RuntimeTrash.drain(runs)(limit);
-      assert.deepEqual(fs.readdirSync(trash).sort(), left);
+    // 4. What is no tree is removed itself, never what a link leads to.
+    const outside = path.join(runs, "outside");
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "kept"), "kept");
+    fs.mkdirSync(path.join(trash, "1-1-tree"), { recursive: true });
+    fs.symlinkSync(outside, path.join(trash, "0-link"), "junction");
+    fs.writeFileSync(path.join(trash, "0-file"), "stray");
+    await RuntimeTrash.drain(runs, () => false)(0);
+    assert.equal(fs.readdirSync(trash).length, 3, "a refused drain");
+    RuntimeTrash.drain(runs);
+    await drained("a drain removes what is no tree");
+    assert.deepEqual(fs.readdirSync(outside), ["kept"]);
+
+    const last = populate("run-3");
+    for (const answers of [[false], [true, false]]) {
+      const asked: string[] = [];
+      assert.equal(
+        RuntimeTrash.retire(last, runs, (directory) => {
+          asked.push(directory);
+          return answers[asked.length - 1]!;
+        }),
+        false,
+      );
+      assert.deepEqual(
+        asked,
+        answers.map(() => trash),
+      );
+      assert.equal(fs.existsSync(trash), answers.length === 2);
     }
-    // The end of the caller itself waits for no limit.
-    const stop = RuntimeTrash.drain(runs);
-    void stop(0);
-    await stop();
-    assert.deepEqual(fs.readdirSync(trash).sort(), trees.slice(6));
+    fs.rmdirSync(trash);
+    fs.writeFileSync(trash, "file");
+    assert.equal(RuntimeTrash.retire(last, runs), false);
+    await RuntimeTrash.drain(runs)(0);
+    assert.equal(fs.readFileSync(trash, "utf8"), "file");
+    assert.deepEqual(fs.readdirSync(last), ["fs"]);
   } finally {
     fs.rmSync(runs, { recursive: true, force: true });
   }

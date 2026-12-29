@@ -30,7 +30,7 @@ func TestEngineAcceptsPayloadForOptionRule(t *testing.T) {
   if err := engine.ConfigError(); err != nil {
     t.Fatalf("marked option rule rejected valid payload: %v", err)
   }
-  if engine.EnabledRules()["no-else-return"] != SeverityError {
-    t.Fatalf("marked option rule was not enabled: %v", engine.EnabledRules())
+  if engine.enabled["no-else-return"] != SeverityError {
+    t.Fatalf("marked option rule was not enabled: %v", engine.enabled)
   }
 }

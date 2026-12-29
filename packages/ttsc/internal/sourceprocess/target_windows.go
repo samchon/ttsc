@@ -71,13 +71,14 @@ type windowsLaunch struct {
 // newWindowsLaunch preserves the selected executable, argv0, the verbatim
 // argument policy and the environment. The inner already runs in req.Cwd, which
 // matches exec.Cmd's relative executable authority before CreateProcess performs
-// its own child-directory change.
-func newWindowsLaunch(req request) (windowsLaunch, error) {
+// its own child-directory change. exec.Cmd already completed the environment when
+// it started the inner, so completing it again changes nothing.
+func newWindowsLaunch(req request, environment []string) (windowsLaunch, error) {
   selected := exec.Command(req.Command, req.Args...)
   if selected.Err != nil {
     return windowsLaunch{}, selected.Err
   }
-  selected.Env = environment(req.Env)
+  selected.Env = environment
   executable, err := filepath.Abs(selected.Path)
   if err != nil {
     return windowsLaunch{}, err
@@ -115,8 +116,8 @@ func environmentBlock(entries []string) ([]uint16, error) {
 // and primary-thread handles, so publication and waiting never look up a reused
 // PID. Only the duplicated standard handles are inherited, and they are released
 // after creation on every path; no broker or shell takes part.
-func startWindowsTarget(req request, input *os.File) (*suspendedTarget, error) {
-  launch, err := newWindowsLaunch(req)
+func startWindowsTarget(req request, environment []string, input *os.File) (*suspendedTarget, error) {
+  launch, err := newWindowsLaunch(req, environment)
   if err != nil {
     return nil, err
   }
@@ -132,7 +133,7 @@ func startWindowsTarget(req request, input *os.File) (*suspendedTarget, error) {
   if err != nil {
     return nil, err
   }
-  environment, err := environmentBlock(launch.environment)
+  block, err := environmentBlock(launch.environment)
   if err != nil {
     return nil, err
   }
@@ -162,9 +163,9 @@ func startWindowsTarget(req request, input *os.File) (*suspendedTarget, error) {
   startup.Flags = windows.STARTF_USESTDHANDLES
   startup.StdInput, startup.StdOutput, startup.StdErr = handles[0], handles[1], handles[2]
   var info windows.ProcessInformation
-  err = windows.CreateProcess(application, commandLine, nil, nil, true, windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, &environment[0], cwd, &startup.StartupInfo, &info)
+  err = windows.CreateProcess(application, commandLine, nil, nil, true, windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, &block[0], cwd, &startup.StartupInfo, &info)
   runtime.KeepAlive(handles)
-  runtime.KeepAlive(environment)
+  runtime.KeepAlive(block)
   if err != nil {
     return nil, err
   }

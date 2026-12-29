@@ -1,15 +1,13 @@
 package main
 
 import (
-  "go/ast"
-  "go/importer"
-  "go/parser"
-  "go/token"
   "go/types"
   "runtime"
   "slices"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/tools/bridgetypes/authoredtypes"
 )
 
 // Verifies private field support preserves the complete upstream struct layout.
@@ -27,8 +25,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Slice, interface and pointer fields surround the accessed field; an unknown field must fail, and only the selected private accessor may exist.
 // @evidence contracts/testing.md#execution-ownership This generator source unit runs in tools/gen_shims in one Go process using parser and type-checker operations without a native artifact, installation or subprocess.
 func TestPrivateFieldSupportPreservesUpstreamLayout(t *testing.T) {
-  fset := token.NewFileSet()
-  upstreamFile, err := parser.ParseFile(fset, "upstream.go", `package checker
+  imports := authoredtypes.Packages{}
+  upstream := imports.Check(t, tsgoInternalPrefix+"checker", `package checker
 type Context struct{}
 type Implementation struct{}
 type Host interface{ CurrentDirectory() string }
@@ -39,27 +37,13 @@ type NodeBuilder struct {
   impl *Implementation
   verbosity *Verbosity
 }
-`, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  upstream, err := (&types.Config{}).Check(tsgoInternalPrefix+"checker", fset, []*ast.File{upstreamFile}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
+`)
   named := upstream.Scope().Lookup("NodeBuilder").Type().(*types.Named)
   output, err := generatePrivateFieldSupport(named, []string{"impl"}, "checker")
   if err != nil {
     t.Fatal(err)
   }
-  generated, err := parser.ParseFile(fset, "generated.go", output, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  checked, err := (&types.Config{Importer: fieldSupportImporter{upstream}}).Check("fixture/shim/checker", fset, []*ast.File{generated}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
+  checked := imports.Check(t, "fixture/shim/checker", string(output))
   mirror := checked.Scope().Lookup("extra_NodeBuilder").Type().Underlying().(*types.Struct)
   original := named.Underlying().(*types.Struct)
   expected := []string{"contexts", "host", "impl", "verbosity"}
@@ -92,13 +76,4 @@ type NodeBuilder struct {
   if _, err := generatePrivateFieldSupport(named, []string{"missing"}, "checker"); err == nil {
     t.Fatal("absent field was accepted")
   }
-}
-
-type fieldSupportImporter struct{ upstream *types.Package }
-
-func (i fieldSupportImporter) Import(path string) (*types.Package, error) {
-  if path == i.upstream.Path() {
-    return i.upstream, nil
-  }
-  return importer.Default().Import(path)
 }

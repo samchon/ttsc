@@ -52,8 +52,8 @@ func TestNoRestrictedTypesOptionsValidatorRejectsEveryMalformedSchemaBoundary(t 
         !strings.Contains(err.Error(), `invalid options for rule "typescript/no-restricted-types"`) {
         t.Fatalf("invalid options mismatch: want=%q got=%v", test.want, err)
       }
-      if _, active := engine.EnabledRules()[noRestrictedTypesRuleName]; active {
-        t.Fatalf("invalid options entered the dispatch table: %v", engine.EnabledRules())
+      if _, active := engine.enabled[noRestrictedTypesRuleName]; active {
+        t.Fatalf("invalid options entered the dispatch table: %v", engine.enabled)
       }
     })
   }

@@ -5,18 +5,21 @@ import path from "node:path";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import type { watchDirectory } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectory";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { collectWatchReferences } from "../../internal/collectWatchReferences";
+import { referencePath } from "../../../../utils/src/internal/referencePath";
 
 /**
  * Verifies a surviving handle releases its registration pass (#3528).
  *
  * 1. Open two external directories per pass and keep one of each pair.
- * 2. Drop closed listeners and collect the obsolete plans and observations.
- * 3. End surviving watches and check the errors reach their owner.
+ * 2. Drop closed listeners, and require that neither the topology nor a live
+ *    listener reaches an obsolete plan, observation or listener.
+ * 3. Judge a listener created in the frame of its pass, as before the repair, and
+ *    require it to be found.
+ * 4. End surviving watches and check the errors reach their owner.
  *
- * @evidence contracts/testing.md#behavioral-verification WatchTopology publishes multiple compiler and project populations. Weak references observe the actual recursive plans, path contexts and retired subscriptions.
+ * @evidence contracts/testing.md#behavioral-verification WatchTopology publishes multiple compiler and project populations. The references of the live owners are followed to the actual recursive plans, path contexts and retired subscriptions.
  * @evidence contracts/testing.md#independent-expectations Each sibling has an independent physical directory. Its departure leaves the first handle usable with no further need for the pass that opened both.
- * @evidence contracts/testing.md#distinguishing-cases A live compiler handle can retain an obsolete desired map. A project handle can also retain an identity context. Replaced directories and setup failures have separate tests.
+ * @evidence contracts/testing.md#distinguishing-cases A live compiler handle can retain an obsolete desired map. A project handle can also retain an identity context. The listener of the original defect names nothing of its pass and is found through the scope alone. Replaced directories and setup failures have separate tests.
  * @evidence contracts/testing.md#execution-ownership This unit supplies a recursive backend over temporary directories. It delivers errors in process and checks that shutdown drains the live listeners.
  */
 export async function test_watch_topology_releases_previous_directory_registrations(): Promise<void> {
@@ -29,7 +32,7 @@ export async function test_watch_topology_releases_previous_directory_registrati
   fs.mkdirSync(root);
   fs.writeFileSync(main, "export {};");
   fs.writeFileSync(tsconfig, '{"files":["main.ts"]}');
-  const retained: string[] = [];
+  const retained: [string, string][] = [];
   for (const lane of ["compiler", "project"]) {
     const live = new Map<
       string,
@@ -72,7 +75,8 @@ export async function test_watch_topology_releases_previous_directory_registrati
       else topology.setProjectInputs({ files, globs: [], root });
     };
     const kept: string[] = [];
-    const released: WeakRef<object>[] = [];
+    // No function captures this list, or the case itself would reach it.
+    const released: object[] = [];
     try {
       topology.refresh(false, [main], undefined, Number.MAX_SAFE_INTEGER);
       await topology.whenIdle();
@@ -81,21 +85,24 @@ export async function test_watch_topology_releases_previous_directory_registrati
         const sibling = named(pair + "-retired");
         publish([...kept, sibling]);
         released.push(
-          new WeakRef(
-            lane === "compiler"
-              ? topology["outermost"]!.desired
-              : topology["physicalIdentities"]!,
-          ),
-          new WeakRef(live.get(path.dirname(sibling))!),
+          lane === "compiler"
+            ? topology["outermost"]!.desired
+            : topology["physicalIdentities"]!,
+          live.get(path.dirname(sibling))!,
         );
         await topology.whenIdle();
         publish([...kept]);
         await topology.whenIdle();
         assert.equal(live.has(path.dirname(sibling)), false);
       }
-      await collectWatchReferences();
-      if (released.some((reference) => reference.deref() !== undefined))
-        retained.push(lane);
+      // The class stands for the state of its module.
+      const owners = [topology, WatchTopology, ...live.values()];
+      const held = referencePath(owners, released);
+      if (held !== undefined) retained.push([lane, held]);
+      assert.ok(
+        referencePath([...owners, listenerOfItsPass(released[0]!)], released),
+        "the listener of the original defect was not found",
+      );
       assert.deepEqual(errors, []);
       const failure = new Error("active watch ended");
       live.get(path.dirname(kept[0]!))!.fail(failure);
@@ -107,4 +114,11 @@ export async function test_watch_topology_releases_previous_directory_registrati
     assert.equal(live.size, 0);
   }
   assert.deepEqual(retained, [], "retained previous directory registration");
+}
+
+/** The error listener of before #3528: one scope with the work of its pass. */
+function listenerOfItsPass(desired: object): () => void {
+  const retire = (): unknown => desired;
+  retire();
+  return () => undefined;
 }

@@ -1,7 +1,6 @@
 package utility
 
 import (
-  "bufio"
   "crypto/rand"
   "encoding/json"
   "errors"
@@ -202,35 +201,13 @@ func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write
   defer func() {
     status = reportProgramFinalization(errOut, status, state.close())
   }()
-  // An idle host returns the garbage of its answers, as check-serve does
-  // (samchon/ttsc#2334). A return cancels a waiting release.
-  defer memory.BeforeRequest()
-  // ReadString imposes no line-length limit; a cap would be an arbitrary
-  // ceiling at which the resident host dies.
-  reader := bufio.NewReader(in)
-  for {
-    raw, err := reader.ReadString('\n')
-    if line := strings.TrimSpace(raw); line != "" {
-      memory.BeforeRequest()
-      var request transformServeRequest
-      if decodeErr := json.Unmarshal([]byte(line), &request); decodeErr != nil || request.Nonce == "" {
-        fmt.Fprintf(errOut, "ttsc utility transform-serve: invalid request: %q\n", line)
-        return 2
-      }
-      if answerErr := state.answer(request, out, errOut); answerErr != nil {
-        fmt.Fprintf(errOut, "ttsc utility transform-serve: %v\n", answerErr)
-        return 2
-      }
-      memory.AfterAnswer()
+  return serveLines("transform-serve", in, errOut, memory, func(line string) error {
+    var request transformServeRequest
+    if err := json.Unmarshal([]byte(line), &request); err != nil || request.Nonce == "" {
+      return fmt.Errorf("invalid request: %q", line)
     }
-    if err != nil {
-      if err != io.EOF {
-        fmt.Fprintf(errOut, "ttsc utility transform-serve: read error: %v\n", err)
-        return 2
-      }
-      return 0
-    }
-  }
+    return state.answer(request, out, errOut)
+  })
 }
 
 // transformServeState holds the Programs the next requests borrow from.
@@ -448,9 +425,6 @@ func setSnapshotPublish(publish *bool) func() {
 func (s *transformServeState) commit(project string, prog *driver.Program, next *transformGeneration) error {
   old := s.committed[project]
   if !prog.CanLend() {
-    if old == prog {
-      return s.release(project)
-    }
     if err := prog.Close(); err != nil {
       return err
     }
@@ -458,10 +432,10 @@ func (s *transformServeState) commit(project string, prog *driver.Program, next 
   }
   err := errors.Join(prog.PublishCompilationSnapshot(), prog.ReleaseContentMappers())
   if old != prog {
-    if err != nil {
-      return errors.Join(err, prog.Close())
+    if err == nil {
+      err = s.release(project)
     }
-    if err := s.release(project); err != nil {
+    if err != nil {
       return errors.Join(err, prog.Close())
     }
   }

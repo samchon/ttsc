@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -75,39 +74,22 @@ func resolveNoInnerDeclarationsOptions(ctx *Context) noInnerDeclarationsOptions 
   return resolved
 }
 
+// parseNoInnerDeclarationsOptions keeps the default of each value that is
+// unknown or of a wrong type.
 func parseNoInnerDeclarationsOptions(rawPayload json.RawMessage) (noInnerDeclarationsOptions, error) {
   resolved := noInnerDeclarationsOptions{allowBlockScopedFunc: true}
-  if len(rawPayload) == 0 {
+  slots, err := positionalRuleOptions(rawPayload)
+  if err != nil {
     return resolved, nil
   }
-
-  raw := bytes.TrimSpace(rawPayload)
-  if len(raw) == 0 {
-    return resolved, nil
-  }
-  var slots []json.RawMessage
-  if raw[0] == '[' {
-    // Decode into a zero-value slice. Seeding it with raw would let the first
-    // RawMessage reuse and overwrite Context.Options' backing bytes, changing
-    // the option seen by every later declaration in the same file.
-    if err := json.Unmarshal(raw, &slots); err != nil {
-      return resolved, nil
-    }
-  } else {
-    slots = []json.RawMessage{raw}
-  }
-
   if len(slots) > 0 {
     var mode string
-    if json.Unmarshal(slots[0], &mode) == nil && mode == "both" {
-      resolved.both = true
-    }
+    resolved.both = decodeRuleOptions(slots[0], &mode) == nil && mode == "both"
   }
   if len(slots) > 1 {
     var options noInnerDeclarationsBlockOptions
-    if json.Unmarshal(slots[1], &options) == nil && options.BlockScopedFunctions == "disallow" {
-      resolved.allowBlockScopedFunc = false
-    }
+    disallowed := decodeRuleOptions(slots[1], &options) == nil && options.BlockScopedFunctions == "disallow"
+    resolved.allowBlockScopedFunc = !disallowed
   }
   return resolved, nil
 }

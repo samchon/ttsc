@@ -9,13 +9,17 @@ import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/
 import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
 import { runWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/runWatch";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
 
 type Edges = NonNullable<Parameters<typeof runWatch>[3]>;
 type Hearing = Parameters<Edges["topology"]>[1];
 type Delegation = Parameters<Edges["workspace"]>[1];
-type Request = Pick<RunBuildOptions, "onProjectInputs" | "onWatchInputs">;
+type Request = Pick<
+  RunBuildOptions,
+  "onDescriptorInputs" | "onProjectInputs" | "onWatchInputs"
+>;
 type Build = (
   request: Request,
 ) => Partial<TtscBuildResult> | Promise<Partial<TtscBuildResult>>;
@@ -41,17 +45,18 @@ type Watch = ReturnType<typeof open>;
  *    waited before it was heard counts toward the 60 ms of its batch. The
  *    worker finishes delivering that batch before the build starts. A burst of
  *    writes that outlasts the wait takes one build, and a tool that never
- *    pauses is built after 500 ms (#3443).
+ *    pauses is built after 1000 ms (#3443, #4054).
  * 3. A part that may have missed a change is reported. No later batch claims to be
  *    complete. Load the whole Program after a source loss and reselect the
- *    execution after a plugin loss.
+ *    execution after a plugin loss. Only a batch whose delivery compared every
+ *    input stays an ordinary one (samchon/ttsc#3905).
  * 4. Each failure ends the watch with its message, and keeps the status of a build
  *    that had failed already. Shutdown closes the shared process after
  *    everything that leases it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real runWatch runs; the calls it makes on its parts, what it prints, its replies and its exit code are compared.
  * @evidence contracts/testing.md#independent-expectations Transcripts, messages and statuses are authored literals, and each argument is compared with the object the row handed in.
- * @evidence contracts/testing.md#distinguishing-cases One edit, a burst and an endless writer differ in when the build starts. Root and delegated edits during a build distinguish a quiet last interval from one with a change. Moving a write from 440 to 459 ms lets the same build take the edit at 465 ms. Delivery, refusal and shutdown lead to different build counts and statuses. Coverage loss and complete batches, and file and project watches are checked separately.
+ * @evidence contracts/testing.md#distinguishing-cases One edit, a short burst, one that outlasts 500 ms and an endless writer differ in when the build starts. Root and delegated edits during a build distinguish a quiet last interval from one with a change. Moving a write from 440 to 459 ms lets the same build take the edit at 465 ms. Delivery, refusal and shutdown lead to different build counts and statuses. Coverage loss and complete batches, and file and project watches are checked separately.
  * @evidence contracts/testing.md#execution-ownership The unit owns one temporary project and supplies every part, so no process, thread or native watcher starts.
  */
 export async function test_watch_loop_answers_for_every_part_it_joins(): Promise<void> {
@@ -65,7 +70,7 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
     JSON.stringify({ include: ["src"] }),
   );
 
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   for (const [name, row] of [
     ...cycles(root),
     ...requests(root),
@@ -91,24 +96,42 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
         }
       },
     ] satisfies Rows[number],
+    [
+      "a comparison in place of lost coverage",
+      async () => {
+        const answers = [true, false];
+        const watch: Watch = open(root, {
+          flush: async () => {
+            if (watch.hearing.mayMissChanges!())
+              watch.hearing.onCompared!(answers.shift()!);
+          },
+        });
+        try {
+          await watch.settle();
+          watch.edit();
+          await watch.settle();
+          assert.equal(answers.length, 2, "asked while every watch stands");
+          watch.hearing.onError(root, new Error("lost plugin"), true);
+          for (let builds = 3; builds <= 4; ++builds) {
+            watch.edit();
+            assert.equal(await watch.settle(), builds);
+          }
+          assert.deepEqual(watch.builds.slice(2), [
+            { changed: [watch.main], complete: true },
+            { reload: true },
+          ]);
+        } finally {
+          await watch.stop();
+        }
+      },
+    ] satisfies Rows[number],
     ...delivery(root),
     ...bursts(root),
     ...queuedBursts(root),
     ...ends(root),
-  ]) {
-    try {
-      await row();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      failures
-        .map(({ cause, message }) => `${message}: ${String(cause)}`)
-        .join("\n"),
-    );
+  ])
+    await ledger.rowAsync(name, row);
+  ledger.throwIfFailed("the watch handed a part something else");
 }
 
 type Rows = [name: string, row: () => Promise<void>][];
@@ -218,20 +241,25 @@ function bursts(root: string): Rows {
           waits: [40, 20],
         }),
     ],
-    [
-      "a burst of writes",
+    ...(
+      [
+        [120, 140, 5],
+        [620, 640, 30],
+      ] as const
+    ).map(([last, start, steps]): Rows[number] => [
+      `a burst of writes for ${last} ms`,
       async () => {
-        const { starts, waits } = await run(every(10, 120));
+        const { starts, waits } = await run(every(10, last));
         assert.equal(
           starts.length,
           1,
-          `a burst of 120 ms took ${starts.length} builds`,
+          `a burst of ${last} ms took ${starts.length} builds`,
         );
-        // The step from 120 to 140 ms is the first that brings nothing.
-        assert.deepEqual(starts, [140]);
-        assert.deepEqual(waits, [40, 20, 20, 20, 20, 20]);
+        // The step after the last write is the first that brings nothing.
+        assert.deepEqual(starts, [start]);
+        assert.deepEqual(waits, [40, ...new Array<number>(steps).fill(20)]);
       },
-    ],
+    ]),
     [
       "a burst that continues after a running build",
       async () => {
@@ -246,13 +274,13 @@ function bursts(root: string): Rows {
     [
       "a tool that never pauses",
       async () => {
-        const { starts } = await run(every(10, 700));
+        const { starts } = await run(every(10, 1200));
         assert.equal(
           starts[0],
-          500,
+          1000,
           `a tool that never pauses was built after ${starts[0]} ms`,
         );
-        assert.deepEqual(starts, [500, 900]);
+        assert.deepEqual(starts, [1000, 1400]);
       },
     ],
   ];
@@ -266,7 +294,7 @@ function queuedBursts(root: string): Rows {
     { last: 40, end: 60, waits: [0] },
     { last: 59, end: 60, waits: [0, 20] },
     { last: 79, end: 80, waits: [0, 20], waited: 60 },
-    { last: 499, end: 500, waits: [0] },
+    { last: 999, end: 1000, waits: [0] },
   ];
   return cases.map(({ last, end, waits, waited }) => [
     `second edit at ${last} ms before the build ends at ${end} ms`,
@@ -407,19 +435,24 @@ function requests(root: string): Rows {
       ["anchor"],
     ];
     const snapshot = { files: ["rules.md"], globs: [], root };
+    const descriptors: [string[], number] = [["plugin.cjs"], 5];
     const answers: unknown[] = [];
     const watch = open(root, {
       argv,
-      build: ({ onProjectInputs, onWatchInputs }) => {
+      build: ({ onDescriptorInputs, onProjectInputs, onWatchInputs }) => {
         const publish = onWatchInputs as unknown as (
           ...given: unknown[]
         ) => unknown;
-        answers.push(publish(...inputs), onProjectInputs!(snapshot));
+        answers.push(
+          onDescriptorInputs!(...descriptors),
+          publish(...inputs),
+          onProjectInputs!(snapshot),
+        );
         return {};
       },
     });
     await watch.settle();
-    assert.deepEqual(watch.published, [inputs, [snapshot]]);
+    assert.deepEqual(watch.published, [descriptors, inputs, [snapshot]]);
     // The build waits for the baseline through this very promise.
     assert.ok(answers.every((answer) => answer === watch.receipt));
     await watch.stop();
@@ -632,7 +665,7 @@ function certainty(root: string): Rows {
   const place = path.join(root, "src");
   const refused = "[ttsc] watch error on .: refused\n";
   const unobserved =
-    "[ttsc] project-input watch unavailable on src; changes under this root are not being observed\n";
+    "[ttsc] project-input watch unavailable on src; changes under this root are found late or with the next build\n";
   const throws: Build = () => {
     throw new Error("no plugin");
   };
@@ -1009,6 +1042,7 @@ function open(root: string, parts: Parts = {}) {
         `refresh ${String(given[3] ?? "report")}`,
         `refresh ${JSON.stringify(given)}`,
       ),
+    setDescriptorInputs: publish,
     setExtraInputs: publish,
     setProjectInputs: publish,
     whenIdle: () => answer("idle"),

@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestTypeScriptClaimRootKeepsOtherProgramRootsOutOfItsInventory runs as a Go unit entry in the native package. loadTypeScriptInventories executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestTypeScriptClaimRootKeepsOtherProgramRootsOutOfItsInventory(t *testing.T) {
-  root, config, sources := rootedTypeScriptProgram(
+  project, config := rootedTypeScriptProgram(
     t,
     map[string]string{
       "packages/api/src/structures/ISale.ts": "export interface ISale {}",
@@ -36,7 +36,7 @@ func TestTypeScriptClaimRootKeepsOtherProgramRootsOutOfItsInventory(t *testing.T
       "reference":{"type":"markdown","files":["docs/**/*.md"]}
     }]}`,
   )
-  inventories := loadTypeScriptInventories(root, sources, config)
+  inventories := loadTypeScriptInventories(project.root, project.sources, config, project.inputReader())
   if len(inventories) != 1 {
     t.Fatalf("rooted inventories = %v, want one API source", inventories)
   }

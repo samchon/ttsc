@@ -1,8 +1,8 @@
 package lspserver
 
-import "path/filepath"
+import "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 
 // Keep the original bytes and resolve links before any following "..".
 func workspacePhysicalDirectory(location string) (string, error) {
-  return filepath.EvalSymlinks(location)
+  return pathidentity.Physical(location)
 }

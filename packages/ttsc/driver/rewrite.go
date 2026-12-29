@@ -460,7 +460,7 @@ func (p *Program) emitWithBuildInfo(program *shimcompiler.Program, emit shimcomp
   var parsedNames, prepare func() func()
   if len(p.imports) != 0 {
     parsedNames = p.checkImports
-    prepare = func() func() { return p.declarationImports(program, emit) }
+    prepare = func() func() { return p.declarationImports(emit) }
   }
   checking := program
   if p.transformed {
@@ -532,7 +532,7 @@ func (p *Program) emitNative(ctx context.Context, program *shimcompiler.Program,
   if len(p.imports) == 0 || program.Options().NoEmit.IsTrue() && emit.EmitOnly != shimcompiler.EmitOnlyBuilderSignature {
     return program.Emit(ctx, emit)
   }
-  restore := p.declarationImports(program, emit)
+  restore := p.declarationImports(emit)
   if restore == nil {
     return program.Emit(ctx, emit)
   }
@@ -544,17 +544,11 @@ func (p *Program) emitNative(ctx context.Context, program *shimcompiler.Program,
     }
     return program.Emit(ctx, options)
   }()
-  if ctx.Err() != nil {
-    return nil
-  }
   if emit.EmitOnly != shimcompiler.EmitAll || program.Options().EmitDeclarationOnly.IsTrue() {
     return declarations
   }
   emit.EmitOnly = shimcompiler.EmitOnlyJs
   scripts := program.Emit(ctx, emit)
-  if ctx.Err() != nil {
-    return nil
-  }
   return shimcompiler.CombineEmitResults([]*shimcompiler.EmitResult{declarations, scripts})
 }
 
@@ -566,14 +560,7 @@ func (p *Program) emitNative(ctx context.Context, program *shimcompiler.Program,
 // `Incremental || Composite` here: a second copy of the rule is a second thing
 // to keep in step with upstream.
 func (p *Program) emitsBuildInfo() bool {
-  if p == nil || p.TSProgram == nil {
-    return false
-  }
-  options := p.TSProgram.Options()
-  if options == nil {
-    return false
-  }
-  return options.IsIncremental()
+  return p.TSProgram.Options().IsIncremental()
 }
 
 // DefaultWriteFile is the default disk writer used when EmitAll's caller does not
@@ -611,9 +598,6 @@ func defaultWriteFile(fileName, text string) error {
 // JavaScript file, so a .jsx output needs no kind of its own.
 func parseRewriteOutput(outputName, text string) *ast.SourceFile {
   parseName := filepath.ToSlash(outputName)
-  if !filepath.IsAbs(outputName) {
-    parseName = "/" + strings.TrimPrefix(parseName, "/")
-  }
   return shimparser.ParseSourceFile(ast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(parseName)}, text, shimcore.ScriptKindJS)
 }
 
@@ -632,19 +616,17 @@ func rewriteHeaderStart(text string) int {
 // Comments do not interrupt directives, but a nonliteral statement does.
 func rewriteDirectiveEnd(file *ast.SourceFile) int {
   pos := rewriteHeaderStart(file.Text())
-  if file.Statements != nil {
-    for _, statement := range file.Statements.Nodes {
-      if !isRewriteDirective(statement) {
-        break
-      }
-      pos = statement.End()
+  for _, statement := range file.Statements.Nodes {
+    if !isRewriteDirective(statement) {
+      break
     }
+    pos = statement.End()
   }
   return pos
 }
 
 func isRewriteDirective(statement *ast.Node) bool {
-  return statement != nil && statement.Kind == ast.KindExpressionStatement &&
+  return statement.Kind == ast.KindExpressionStatement &&
     statement.AsExpressionStatement().Expression.Kind == ast.KindStringLiteral
 }
 
@@ -661,14 +643,12 @@ func hasRewriteSentinel(file *ast.SourceFile) bool {
   if at(rewriteHeaderStart(text)) {
     return true
   }
-  if file.Statements != nil {
-    for _, statement := range file.Statements.Nodes {
-      if !isRewriteDirective(statement) {
-        break
-      }
-      if at(statement.End()) {
-        return true
-      }
+  for _, statement := range file.Statements.Nodes {
+    if !isRewriteDirective(statement) {
+      break
+    }
+    if at(statement.End()) {
+      return true
     }
   }
   return false
@@ -706,11 +686,8 @@ type emittedRewriteCall struct {
 
 func collectEmittedRewriteCalls(file *ast.SourceFile) []emittedRewriteCall {
   calls := []emittedRewriteCall{}
-  var visit func(*ast.Node)
-  visit = func(node *ast.Node) {
-    if node == nil {
-      return
-    }
+  var visit func(*ast.Node) bool
+  visit = func(node *ast.Node) bool {
     if node.Kind == ast.KindCallExpression {
       call := node.AsCallExpression()
       if call.QuestionDotToken == nil {
@@ -722,12 +699,10 @@ func collectEmittedRewriteCalls(file *ast.SourceFile) []emittedRewriteCall {
         }
       }
     }
-    node.ForEachChild(func(child *ast.Node) bool {
-      visit(child)
-      return false
-    })
+    node.ForEachChild(visit)
+    return false
   }
-  file.ForEachChild(func(node *ast.Node) bool { visit(node); return false })
+  file.ForEachChild(visit)
   return calls
 }
 
@@ -883,70 +858,45 @@ type emittedImportBinding struct {
 // keeps alias discovery coupled to that output instead of guessing a maximum.
 func collectEmittedImportBindings(file *ast.SourceFile) map[string][]emittedImportBinding {
   bindings := map[string][]emittedImportBinding{}
-  if file == nil || file.Statements == nil {
-    return bindings
-  }
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
-    if statement.Kind == ast.KindImportDeclaration {
+    switch statement.Kind {
+    case ast.KindImportDeclaration:
       collectRetainedImportBinding(bindings, statement.AsImportDeclaration())
-      continue
-    }
-    if statement.Kind != ast.KindVariableStatement {
-      continue
-    }
-    variables := statement.AsVariableStatement()
-    if variables == nil || variables.DeclarationList == nil {
-      continue
-    }
-    declarations := variables.DeclarationList.AsVariableDeclarationList()
-    if declarations == nil || declarations.Declarations == nil {
-      continue
-    }
-    for _, declaration := range declarations.Declarations.Nodes {
-      if declaration == nil {
-        continue
+    case ast.KindVariableStatement:
+      for _, variable := range declaredVariables(statement) {
+        name := identifierName(variable.Name())
+        module, kind, ok := emittedRequireModule(variable.Initializer)
+        if name != "" && ok {
+          bindings[module] = append(bindings[module], emittedImportBinding{name: name, kind: kind})
+        }
       }
-      variable := declaration.AsVariableDeclaration()
-      if variable == nil {
-        continue
-      }
-      name := identifierName(variable.Name())
-      module, kind, ok := emittedRequireModule(variable.Initializer)
-      if name == "" || !ok {
-        continue
-      }
-      bindings[module] = append(bindings[module], emittedImportBinding{name: name, kind: kind})
     }
   }
   return bindings
 }
 
-func collectRetainedImportBinding(bindings map[string][]emittedImportBinding, declaration *ast.ImportDeclaration) {
-  if declaration == nil || declaration.ImportClause == nil {
-    return
+// declaredVariables lists the declarations of one parsed variable statement.
+func declaredVariables(statement *ast.Node) []*ast.VariableDeclaration {
+  list := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
+  variables := make([]*ast.VariableDeclaration, 0, len(list.Declarations.Nodes))
+  for _, declaration := range list.Declarations.Nodes {
+    variables = append(variables, declaration.AsVariableDeclaration())
   }
+  return variables
+}
+
+func collectRetainedImportBinding(bindings map[string][]emittedImportBinding, declaration *ast.ImportDeclaration) {
+  // The parser takes any expression for a module name; the checker reports it.
   module, ok := stringLiteralValue(declaration.ModuleSpecifier)
-  if !ok {
+  if !ok || declaration.ImportClause == nil {
     return
   }
   clause := declaration.ImportClause.AsImportClause()
-  if clause == nil {
-    return
-  }
   if name := identifierName(clause.Name()); name != "" {
     bindings[module] = append(bindings[module], emittedImportBinding{name: name, kind: emittedImportRetainedDefault})
   }
-  if clause.NamedBindings == nil || clause.NamedBindings.Kind != ast.KindNamespaceImport {
-    return
-  }
-  namespace := clause.NamedBindings.AsNamespaceImport()
-  if namespace == nil {
-    return
-  }
-  if name := identifierName(namespace.Name()); name != "" {
+  if clause.NamedBindings != nil && clause.NamedBindings.Kind == ast.KindNamespaceImport {
+    name := identifierName(clause.NamedBindings.Name())
     bindings[module] = append(bindings[module], emittedImportBinding{name: name, kind: emittedImportRetainedNamespace})
   }
 }
@@ -961,7 +911,7 @@ func emittedRequireModule(node *ast.Node) (string, emittedImportKind, bool) {
     return "", emittedImportDirect, false
   }
   call := node.AsCallExpression()
-  if call == nil || call.QuestionDotToken != nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+  if call.QuestionDotToken != nil || len(call.Arguments.Nodes) != 1 {
     return "", emittedImportDirect, false
   }
   if identifierName(call.Expression) == "require" {
@@ -987,23 +937,15 @@ func callExpressionName(node *ast.Node) string {
   if name := identifierName(node); name != "" {
     return name
   }
-  if node == nil || node.Kind != ast.KindPropertyAccessExpression {
+  if node.Kind != ast.KindPropertyAccessExpression {
     return ""
   }
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return ""
-  }
-  return identifierName(access.Name())
+  return identifierName(node.Name())
 }
 
 func unwrapParentheses(node *ast.Node) *ast.Node {
   for node != nil && node.Kind == ast.KindParenthesizedExpression {
-    expression := node.AsParenthesizedExpression()
-    if expression == nil || expression.Expression == nil {
-      return nil
-    }
-    node = expression.Expression
+    node = node.Expression()
   }
   return node
 }
@@ -1012,22 +954,14 @@ func identifierName(node *ast.Node) string {
   if node == nil || node.Kind != ast.KindIdentifier {
     return ""
   }
-  identifier := node.AsIdentifier()
-  if identifier == nil {
-    return ""
-  }
-  return identifier.Text
+  return node.Text()
 }
 
 func stringLiteralValue(node *ast.Node) (string, bool) {
   if node == nil || node.Kind != ast.KindStringLiteral {
     return "", false
   }
-  literal := node.AsStringLiteral()
-  if literal == nil {
-    return "", false
-  }
-  return literal.Text, true
+  return node.Text(), true
 }
 
 type sourceImportKind uint8
@@ -1089,14 +1023,11 @@ func rewriteAliases(r Rewrite, emittedBindings map[string][]emittedImportBinding
   switch {
   case len(preferred) == 1:
     binding = preferred[0]
-  case len(preferred) > 1:
-    return []string{r.RootName}
-  case len(candidates) == 1:
+  case len(preferred) == 0 && len(candidates) == 1:
     binding = candidates[0]
-  case len(candidates) > 1:
-    return []string{r.RootName}
   default:
-    // An ESM emit retains the source binding instead of creating a require.
+    // An ESM emit retains the source binding instead of creating a require,
+    // and several bindings name none.
     return []string{r.RootName}
   }
   if imported.kind == sourceImportDefault {
@@ -1106,45 +1037,29 @@ func rewriteAliases(r Rewrite, emittedBindings map[string][]emittedImportBinding
 }
 
 func sourceImportForRoot(file *ast.SourceFile, root string) (sourceImport, bool) {
-  if file == nil || file.Statements == nil {
-    return sourceImport{}, false
-  }
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
     switch statement.Kind {
     case ast.KindImportDeclaration:
       declaration := statement.AsImportDeclaration()
-      if declaration == nil || declaration.ImportClause == nil {
+      if declaration.ImportClause == nil {
         continue
       }
       clause := declaration.ImportClause.AsImportClause()
-      if clause == nil {
-        continue
-      }
       if identifierName(clause.Name()) == root {
         module, ok := stringLiteralValue(declaration.ModuleSpecifier)
         return sourceImport{module: module, kind: sourceImportDefault}, ok
       }
-      if clause.NamedBindings != nil && clause.NamedBindings.Kind == ast.KindNamespaceImport {
-        namespace := clause.NamedBindings.AsNamespaceImport()
-        if namespace != nil && identifierName(namespace.Name()) == root {
-          module, ok := stringLiteralValue(declaration.ModuleSpecifier)
-          return sourceImport{module: module, kind: sourceImportNamespace}, ok
-        }
+      if clause.NamedBindings != nil && clause.NamedBindings.Kind == ast.KindNamespaceImport && identifierName(clause.NamedBindings.Name()) == root {
+        module, ok := stringLiteralValue(declaration.ModuleSpecifier)
+        return sourceImport{module: module, kind: sourceImportNamespace}, ok
       }
     case ast.KindImportEqualsDeclaration:
       declaration := statement.AsImportEqualsDeclaration()
-      if declaration == nil || identifierName(declaration.Name()) != root || declaration.ModuleReference == nil ||
-        declaration.ModuleReference.Kind != ast.KindExternalModuleReference {
+      if identifierName(declaration.Name()) != root || declaration.ModuleReference.Kind != ast.KindExternalModuleReference {
         continue
       }
-      reference := declaration.ModuleReference.AsExternalModuleReference()
-      if reference != nil {
-        module, ok := stringLiteralValue(reference.Expression)
-        return sourceImport{module: module, kind: sourceImportEquals}, ok
-      }
+      module, ok := stringLiteralValue(declaration.ModuleReference.AsExternalModuleReference().Expression)
+      return sourceImport{module: module, kind: sourceImportEquals}, ok
     }
   }
   return sourceImport{}, false
@@ -1152,29 +1067,11 @@ func sourceImportForRoot(file *ast.SourceFile, root string) (sourceImport, bool)
 
 func sourceTopLevelVariableNames(file *ast.SourceFile) map[string]struct{} {
   names := map[string]struct{}{}
-  if file == nil || file.Statements == nil {
-    return names
-  }
   for _, statement := range file.Statements.Nodes {
-    if statement == nil || statement.Kind != ast.KindVariableStatement {
+    if statement.Kind != ast.KindVariableStatement {
       continue
     }
-    variables := statement.AsVariableStatement()
-    if variables == nil || variables.DeclarationList == nil {
-      continue
-    }
-    declarations := variables.DeclarationList.AsVariableDeclarationList()
-    if declarations == nil || declarations.Declarations == nil {
-      continue
-    }
-    for _, declaration := range declarations.Declarations.Nodes {
-      if declaration == nil {
-        continue
-      }
-      variable := declaration.AsVariableDeclaration()
-      if variable == nil {
-        continue
-      }
+    for _, variable := range declaredVariables(statement) {
       if name := identifierName(variable.Name()); name != "" {
         names[name] = struct{}{}
       }

@@ -36,7 +36,7 @@ export type ClientEntry<C extends ManagedClient> = {
   /** Physical identity key of the root when the entry was created. */
   id: string;
 
-  /** Path and version of the launcher that started the client. */
+  /** Path and version of the launcher that started the client, and its config. */
   launcher: string;
 
   /**

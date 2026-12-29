@@ -36,7 +36,7 @@ export interface ISale {
 }
 `)
   assertReported(t, messages, "Unreviewed @evidence for 'docs/spec.md#refunds'")
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Add '@evidenceReview docs/spec.md#refunds <what you checked>'",

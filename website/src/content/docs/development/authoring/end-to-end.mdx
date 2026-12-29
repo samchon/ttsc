@@ -92,6 +92,7 @@ import (
     shimprinter "github.com/microsoft/typescript-go/shim/printer"
 
     "github.com/samchon/ttsc/packages/ttsc/driver"
+    "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
 )
 
 type options struct {
@@ -185,7 +186,7 @@ func runTransform(args []string) int {
         if file == nil || file.IsDeclarationFile {
             continue
         }
-        out.TypeScript[outputKey(opts.cwd, file.FileName())] = shimprinter.EmitSourceFile(printer, file)
+        out.TypeScript[outputKey(opts.cwd, string(file.FileName()))] = shimprinter.EmitSourceFile(printer, file)
     }
     data, err := json.Marshal(out)
     if err != nil {
@@ -207,7 +208,7 @@ func parseOptions(command string, args []string) (options, bool) {
     _ = fs.String("plugins-json", "", "ttsc plugin metadata")
     _ = fs.Bool("quiet", true, "suppress summary")
     _ = fs.Bool("verbose", false, "print summary")
-    if err := fs.Parse(filterHostArgs(args, fs)); err != nil {
+    if err := fs.Parse(hostcommand.Filter(args, nil, fs)); err != nil {
         return options{}, false
     }
 
@@ -235,45 +236,6 @@ func parseOptions(command string, args []string) (options, bool) {
         outDir:   *outDir,
         tsconfig: *tsconfig,
     }, true
-}
-
-// valueFlags is the closed set of host flags passed with separate values
-// (space-form). New ttsc minors may add flags; the table is the safe seam.
-var valueFlags = map[string]bool{
-    "--cwd":          true,
-    "--tsconfig":     true,
-    "--outDir":       true,
-    "--plugins-json": true,
-}
-
-// filterHostArgs drops flags the FlagSet does not know, keeping known flags
-// (and their separately-passed values) intact for fs.Parse. This is the same
-// shape ttsc's own utility host uses; the alternative — a HasPrefix(args[i+1],
-// "-") heuristic — silently swallows positional args whenever an unknown
-// flag's value starts with "-".
-func filterHostArgs(args []string, fs *flag.FlagSet) []string {
-    out := make([]string, 0, len(args))
-    for i := 0; i < len(args); i++ {
-        a := args[i]
-        if !strings.HasPrefix(a, "-") {
-            out = append(out, a)
-            continue
-        }
-        name, _, hasEq := strings.Cut(a, "=")
-        if fs.Lookup(strings.TrimLeft(name, "-")) != nil {
-            out = append(out, a)
-            if !hasEq && valueFlags[name] && i+1 < len(args) {
-                out = append(out, args[i+1])
-                i++
-            }
-            continue
-        }
-        // Unknown flag: skip it and (if it's a known value-flag) its value.
-        if !hasEq && valueFlags[name] && i+1 < len(args) {
-            i++
-        }
-    }
-    return out
 }
 
 func loadProgram(opts options) (*driver.Program, bool) {
@@ -349,7 +311,7 @@ What matters:
 - `EmitAllRaw` lets TypeScript-Go own JavaScript, declaration, and source-map printing after the AST mutation (the `build` path).
 - `shimprinter.EmitSourceFile` renders the mutated AST per file for the `transform` path. The host treats the `typescript[path]` value as opaque text. See [Plugin protocol → Transform](/docs/development/concepts/protocol#transform).
 - This sample mutates **statement lists** (structural mutation). Leaf-text mutations (identifiers, string literals, numeric literals) need a synthesize-flag invariant or the printer silently re-reads the original source. See [Recipes → Mutating leaf-text nodes](/docs/development/authoring/recipes#mutating-leaf-text-nodes).
-- Optional flags are accepted even when unused. Future `ttsc` minors may add more optional flags; `filterHostArgs` drops unknown ones safely.
+- Optional flags are accepted even when unused. Future `ttsc` minors may add more optional flags; `hostcommand.Filter` drops the ones that the `FlagSet` does not declare, each with its value.
 
 ## 5. Use It
 
@@ -367,7 +329,7 @@ Consumer `package.json`:
   "private": true,
   "devDependencies": {
     "ttsc": "^0.18.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "ttsc-plugin-debugger-strip": "0.1.0"
   }
 }

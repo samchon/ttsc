@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "errors"
   "os"
   "path/filepath"
   "sync"
@@ -19,6 +20,8 @@ type configProofs struct {
   answers map[configQuestion]func() string
   // candidates holds what discovery found under each config name it tried.
   candidates map[string]func() (os.FileInfo, error)
+  // loading holds the configs being looked up or evaluated, by their cache key.
+  loading map[string]*configLoad
   // kept is the memory the configs of the check are evaluated through. Nil is
   // the memory of the process.
   kept *configEvaluations
@@ -71,6 +74,45 @@ func (p *configProofs) forget() {
   p.mu.Lock()
   defer p.mu.Unlock()
   clear(p.answers)
+}
+
+// configLoad is one lookup or evaluation of a config that packages of the check
+// wait for. Its result is written before done closes.
+type configLoad struct {
+  done      chan struct{}
+  evaluated evaluatedConfigFile
+  err       error
+}
+
+// loadOnce runs load for the first package that needs the config of this key.
+// Packages that ask before it ends wait and take its result, a failure too, so a
+// config that a whole workspace shares starts one process. Nothing is held after
+// the load: what may be reused then is the decision of the evaluation cache.
+func (p *configProofs) loadOnce(key string, load func() (evaluatedConfigFile, error)) (evaluatedConfigFile, error) {
+  if p == nil {
+    return load()
+  }
+  p.mu.Lock()
+  if running, ok := p.loading[key]; ok {
+    p.mu.Unlock()
+    <-running.done
+    return running.evaluated, running.err
+  }
+  own := &configLoad{done: make(chan struct{}), err: errors.New("@ttsc/lint: loading a config did not finish")}
+  if p.loading == nil {
+    p.loading = map[string]*configLoad{}
+  }
+  p.loading[key] = own
+  p.mu.Unlock()
+  // A load that panics leaves the error above to the packages that wait.
+  defer func() {
+    p.mu.Lock()
+    delete(p.loading, key)
+    p.mu.Unlock()
+    close(own.done)
+  }()
+  own.evaluated, own.err = load()
+  return own.evaluated, own.err
 }
 
 // statOnce returns a stat that asks for each path once in the check. Discovery

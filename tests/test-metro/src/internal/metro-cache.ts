@@ -74,12 +74,9 @@ function obstructWithRegularFile(target: string): () => void {
 
 /** Parse the main snapshot document, failing the test when absent. */
 function readMainSnapshot(root: string): {
-  files: string[];
   id: string;
-  tainted: boolean;
-  trees: string[];
+  projects: string[];
   version: number;
-  volatile: boolean;
 } {
   return JSON.parse(fs.readFileSync(mainSnapshotPath(root), "utf8"));
 }
@@ -99,33 +96,53 @@ function listWorkerSnapshots(root: string): string[] {
     .map((name) => path.join(directory, name));
 }
 
-/** Union of the `files` arrays across every worker snapshot on disk. */
-function workerSnapshotFiles(root: string): string[] {
-  const trees = new Set(workerSnapshotTrees(root));
+/** Union of the projects every worker snapshot on disk names. */
+function workerSnapshotProjects(root: string): string[] {
   const union = new Set<string>();
   for (const file of listWorkerSnapshots(root)) {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    for (const entry of parsed.files ?? []) {
-      if (!trees.has(entry)) union.add(entry);
-    }
+    for (const entry of parsed.projects) union.add(entry);
   }
   return [...union].sort();
 }
 
 /**
- * The recorded inputs the worker snapshots name as plugin source directories,
- * each also among the recorded files (samchon/ttsc#1487).
+ * The view of a module that a worker delivers from a project beside the Metro
+ * root, which the key of a first run does not walk.
  */
-function workerSnapshotTrees(root: string): string[] {
-  const union = new Set<string>();
-  for (const file of listWorkerSnapshots(root)) {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    for (const entry of parsed.trees ?? []) {
-      assert.ok(parsed.files.includes(entry), "a tree is a recorded file");
-      union.add(entry);
-    }
-  }
-  return [...union].sort();
+async function deliverFromOutside(root: string): Promise<any> {
+  const outside = TestProject.tmpdir("ttsc-metro-outside-");
+  TestProject.writeFiles(outside, {
+    "tsconfig.json": '{"include":["src"]}',
+    "src/index.ts": "export const outside = 1;\n",
+  });
+  const fingerprint = await TestMetroRuntime.loadFingerprint();
+  const project = fingerprint.resolveProjectView({
+    filename: path.join(outside, "src", "index.ts"),
+    projectRoot: root,
+  });
+  assert.equal(
+    path.basename(path.dirname(project.tsconfig)),
+    path.basename(outside),
+  );
+  return project;
+}
+
+/**
+ * Whether the config candidates that selected a project still answer as the
+ * evidence of its results recorded them.
+ */
+async function selectionHolds(project: {
+  discoveryInputs: readonly any[];
+}): Promise<boolean> {
+  const unplugin = await import("../../../../packages/unplugin/src/api");
+  return project.discoveryInputs.every((input) => {
+    const current = unplugin.captureWatchInputBaseline(input.file);
+    return (
+      current !== undefined &&
+      unplugin.watchInputEvidenceMatchesBaseline(input.evidence, current)
+    );
+  });
 }
 
 /** Run `prepareSnapshot` the way `withTtsc` does at config load. */
@@ -338,22 +355,16 @@ export async function assertCacheKeyFoldsNonceWithoutReadableSnapshot(): Promise
  */
 export async function assertCacheKeyFoldsNonceAfterSnapshotWriteFailure(): Promise<void> {
   const root = createBareProject();
-  const external = path.join(
-    TestProject.tmpdir("ttsc-metro-unwritable-worker-"),
-    "external.d.ts",
-  );
-  fs.writeFileSync(external, "declare const recovered: true;\n", "utf8");
   await prepareSnapshot(root);
   const originalIdentity = readMainSnapshot(root).id;
   const originalKey = await cacheKeyForRun(root);
-  const { createSnapshotRecorder, resolveProjectView } =
-    await TestMetroRuntime.loadFingerprint();
-  const recorder = createSnapshotRecorder();
-  const project = resolveProjectView({ projectRoot: root });
+  const { createSnapshotRecorder } = await TestMetroRuntime.loadFingerprint();
+  const recorder = createSnapshotRecorder("a".repeat(32));
+  const project = await deliverFromOutside(root);
 
   const restore = obstructWithRegularFile(snapshotDirectory(root));
   try {
-    recorder.record({ input: external, project });
+    recorder.record({ project });
     assert.equal(listSnapshotRecoveryFiles(root).length, 1);
     await assertRunsShareNoKey(root);
   } finally {
@@ -368,13 +379,13 @@ export async function assertCacheKeyFoldsNonceAfterSnapshotWriteFailure(): Promi
   );
 
   // The same observation retries because the failed publication stayed dirty.
-  recorder.record({ input: external, project });
-  assert.deepEqual(workerSnapshotFiles(root), [external]);
+  recorder.record({ project });
+  assert.deepEqual(workerSnapshotProjects(root), [project.tsconfig]);
   await prepareSnapshot(root);
 
   const recovered = readMainSnapshot(root);
   assert.notEqual(recovered.id, originalIdentity);
-  assert.ok(recovered.files.includes(external));
+  assert.deepEqual(recovered.projects, [project.tsconfig]);
   assert.deepEqual(listWorkerSnapshots(root), []);
   assert.deepEqual(listSnapshotRecoveryFiles(root), []);
   assert.notEqual(await cacheKeyForRun(root), originalKey);
@@ -388,22 +399,12 @@ export async function assertCacheKeyFoldsNonceAfterSnapshotWriteFailure(): Promi
  */
 export async function assertCacheKeyFoldsNonceAfterSnapshotCompactionFailure(): Promise<void> {
   const root = createBareProject();
-  const external = path.join(root, "..", "compaction-input.d.ts");
+  const external = path.join(root, "..", "compacted", "tsconfig.json");
   await prepareSnapshot(root);
   const originalIdentity = readMainSnapshot(root).id;
   fs.writeFileSync(
     path.join(snapshotDirectory(root), "graph-inputs.worker-test.json"),
-    JSON.stringify({
-      files: [external],
-      tainted: false,
-      trees: [],
-      accessibleEntries: [],
-      nativePredicates: {},
-      environment: [],
-      projects: [],
-      version: 7,
-      volatile: false,
-    }),
+    JSON.stringify({ projects: [external], version: 8 }),
     "utf8",
   );
 
@@ -430,7 +431,7 @@ export async function assertCacheKeyFoldsNonceAfterSnapshotCompactionFailure(): 
   await prepareSnapshot(root);
   const recovered = readMainSnapshot(root);
   assert.notEqual(recovered.id, originalIdentity);
-  assert.ok(recovered.files.includes(external));
+  assert.deepEqual(recovered.projects, [external]);
   assert.deepEqual(listWorkerSnapshots(root), []);
   assert.deepEqual(listSnapshotRecoveryFiles(root), []);
   await cacheKeyForRun(root);
@@ -448,17 +449,12 @@ export async function assertSnapshotFailureWithoutRecoveryStorageFailsClosed(): 
   const runId = await prepareSnapshot(root);
   const fingerprint = await TestMetroRuntime.loadFingerprint();
   fingerprint.computeProjectFingerprint({ projectRoot: root, runId });
-  const project = fingerprint.resolveProjectView({ projectRoot: root });
-  const external = path.resolve(root, "..", "unpersisted-worker-input.d.ts");
+  const project = await deliverFromOutside(root);
   const restoreCache = obstructWithRegularFile(snapshotCacheDirectory(root));
   let nonReusableRunId: string;
   try {
     assert.throws(
-      () =>
-        fingerprint.createSnapshotRecorder(runId).record({
-          input: external,
-          project,
-        }),
+      () => fingerprint.createSnapshotRecorder(runId).record({ project }),
       {
         message:
           "Unable to persist a Metro snapshot observation or its recovery record.",
@@ -514,19 +510,14 @@ export async function assertSnapshotFailureWithoutRecoveryStorageFailsClosed(): 
   ]) {
     const readOnly = createBareProject();
     if (prepared) await prepareSnapshot(readOnly);
-    const recorder = fingerprint.createSnapshotRecorder(run, undefined, {
-      operations: {
-        mkdirSync: refuse,
-        renameSync: refuse,
-        rmSync: () => undefined,
-        writeFileSync: refuse,
-      },
+    const recorder = fingerprint.createSnapshotRecorder(run, {
+      mkdirSync: refuse,
+      renameSync: refuse,
+      rmSync: () => undefined,
+      writeFileSync: refuse,
     });
-    const record = (): void =>
-      recorder.record({
-        input: external,
-        project: fingerprint.resolveProjectView({ projectRoot: readOnly }),
-      });
+    const unwalked = await deliverFromOutside(readOnly);
+    const record = (): void => recorder.record({ project: unwalked });
     if (throws)
       assert.throws(
         record,
@@ -550,8 +541,8 @@ export async function assertSnapshotFailureWithoutRecoveryStorageFailsClosed(): 
 /**
  * Asserts a claimed worker file a compaction merged but could not remove is not
  * merged again. On Windows a process holding the file, such as an antivirus
- * scan of a file just written, makes its removal fail, and a tainted leftover
- * rotated the snapshot epoch at every later compaction.
+ * scan of a file just written, makes its removal fail. A leftover merged again
+ * would bring back a project the main snapshot has forgotten since.
  */
 export async function assertCompactionDoesNotMergeALeftoverClaimedFileAgain(): Promise<void> {
   const root = createBareProject();
@@ -559,7 +550,7 @@ export async function assertCompactionDoesNotMergeALeftoverClaimedFileAgain(): P
   const mergedMain = readMainSnapshot(root);
   const claimed = "graph-inputs.worker-claimed-retained.json";
   // Model the published state after main commit and before successful unlink.
-  // Both readers must honor the compacted identity rather than replay taint.
+  // Both readers must honor the compacted identity rather than replay the file.
   fs.writeFileSync(
     mainSnapshotPath(root),
     JSON.stringify({
@@ -571,15 +562,8 @@ export async function assertCompactionDoesNotMergeALeftoverClaimedFileAgain(): P
   fs.writeFileSync(
     path.join(snapshotDirectory(root), claimed),
     JSON.stringify({
-      accessibleEntries: [],
-      files: [],
-      tainted: true,
-      trees: [],
-      nativePredicates: {},
-      environment: [],
-      projects: [],
-      version: 7,
-      volatile: false,
+      projects: [path.join(root, "..", "forgotten", "tsconfig.json")],
+      version: 8,
     }),
     "utf8",
   );
@@ -592,15 +576,22 @@ export async function assertCompactionDoesNotMergeALeftoverClaimedFileAgain(): P
   const observed = (await TestMetroRuntime.loadFingerprint()).readSnapshotState(
     root,
   );
-  assert.ok(observed, "the main snapshot and leftover must remain readable");
-  assert.equal(observed.id, merged);
-  assert.equal(observed.tainted, false, "a reader must not replay the taint");
+  assert.deepEqual(
+    observed,
+    { id: merged, projects: [] },
+    "a reader must not replay the leftover",
+  );
 
   await prepareSnapshot(root);
   assert.equal(
     readMainSnapshot(root).id,
     merged,
-    "a leftover the main snapshot already holds must not rotate the epoch again",
+    "a leftover the main snapshot already holds must not rotate the epoch",
+  );
+  assert.deepEqual(
+    readMainSnapshot(root).projects,
+    [],
+    "a compaction must not merge the leftover again",
   );
   assert.deepEqual(
     listWorkerSnapshots(root),
@@ -639,17 +630,10 @@ export async function assertPrepareSnapshotHealsCorruptWorkerFile(): Promise<voi
   const first = path.join(root, "src", "app.ts");
   const second = path.join(root, "src", "secondary.ts");
   const document = {
-    accessibleEntries: [first],
     compacted: ["graph-inputs.worker-claimed-a.json"],
-    environment: ["ALPHA", "BETA"],
-    files: [first, second],
     id: "0".repeat(32),
-    nativePredicates: { [first]: ["directory", "file"] },
     projects: [first, second],
-    tainted: false,
-    trees: [first],
-    version: 7,
-    volatile: false,
+    version: 8,
   };
   const worker = path.join(
     snapshotDirectory(root),
@@ -660,45 +644,24 @@ export async function assertPrepareSnapshotHealsCorruptWorkerFile(): Promise<voi
     return fingerprint.readSnapshotState(root);
   };
   assert.deepEqual(
-    (read(JSON.stringify(document)) as { files: string[] } | undefined)?.files,
+    (read(JSON.stringify(document)) as { projects: string[] } | undefined)
+      ?.projects,
     [first, second],
     "the unchanged document is accepted",
   );
   for (const text of ["{ torn", "null", "[]", "7"])
     assert.equal(read(text), undefined, text);
-  // The fields that name recorded files are emptied where `files` is not a
-  // list of them, so only the rule of `files` can refuse.
-  const alone = { accessibleEntries: [], nativePredicates: {}, trees: [] };
   for (const change of [
     { foreign: true },
-    { version: 6 },
-    { version: 8 },
-    { version: "7" },
-    { ...alone, files: {} },
-    { ...alone, files: [7] },
-    { files: [first, "src/app.ts"] },
-    { files: [first, first] },
-    { files: [second, first] },
+    { files: [] },
+    { version: 7 },
+    { version: 9 },
+    { version: "8" },
     { projects: {} },
     { projects: [7] },
     { projects: ["tsconfig.json"] },
     { projects: [first, first] },
     { projects: [second, first] },
-    { trees: {} },
-    { trees: [7] },
-    { trees: [path.join(root, "src", "unrecorded.ts")] },
-    { trees: [first, first] },
-    { trees: [second, first] },
-    { accessibleEntries: {} },
-    { accessibleEntries: [7] },
-    { accessibleEntries: [path.join(root, "src", "unrecorded.ts")] },
-    { accessibleEntries: [first, first] },
-    { accessibleEntries: [second, first] },
-    { nativePredicates: null },
-    { nativePredicates: [] },
-    { nativePredicates: { [first]: "file" } },
-    { tainted: 0 },
-    { volatile: "true" },
     { id: 7 },
     { id: "0".repeat(31) },
     { id: "A".repeat(32) },
@@ -730,7 +693,7 @@ export async function assertPrepareSnapshotHealsCorruptWorkerFile(): Promise<voi
     const id = readMainSnapshot(root).id;
     fs.writeFileSync(
       corrupt,
-      JSON.stringify({ ...document, id, tainted: "true" }),
+      JSON.stringify({ ...document, id, projects: "none" }),
       "utf8",
     );
     await assertRunsShareNoKey(
@@ -753,15 +716,14 @@ export async function assertPrepareSnapshotHealsCorruptWorkerFile(): Promise<voi
   }
 }
 
-/** Verify recorder-only config, topology and malformed-baseline transitions. */
+/** Verify config selection, link topology and run-baseline transitions. */
 export async function assertRecorderGuardsImplicitDependencyTransitions(): Promise<void> {
-  const unplugin = await import("../../../../packages/unplugin/src/api");
   const fingerprint = await loadFingerprintOfReusableKeys();
 
   // The static project map enumerates config candidates at and below Metro's
-  // projectRoot, while nearest-config selection can continue above it. Every
-  // rejected ancestor candidate belongs in the same run baseline; otherwise a
-  // worker correctly reporting that selection path taints every unchanged run.
+  // projectRoot, while nearest-config selection can continue above it. The key
+  // walks the project selected there, so a worker that delivers from it has
+  // nothing to record.
   const ancestorRoot = createBareProject();
   const ancestorApp = path.join(ancestorRoot, "packages", "app");
   const ancestorSource = path.join(ancestorApp, "src", "index.ts");
@@ -776,157 +738,60 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
     filename: ancestorSource,
     projectRoot: ancestorApp,
   });
-  fingerprint.createSnapshotRecorder(ancestorRunId).recordMany({
-    inputs: ancestorProject.discoveryInputs,
-    project: ancestorProject,
-  });
-  const ancestorWorker = JSON.parse(
-    fs.readFileSync(listWorkerSnapshots(ancestorApp)[0]!, "utf8"),
-  );
   assert.equal(
-    ancestorWorker.tainted,
-    false,
-    "unchanged config candidates above projectRoot must match the static run baseline",
+    ancestorProject.tsconfig,
+    path.join(ancestorRoot, "tsconfig.json"),
   );
+  fingerprint
+    .createSnapshotRecorder(ancestorRunId)
+    .record({ project: ancestorProject });
   assert.deepEqual(
-    ancestorWorker.files,
+    listWorkerSnapshots(ancestorApp),
     [],
-    "ancestor discovery inputs already covered by the static key must not enter the durable snapshot",
+    "a project above projectRoot that the key walked must not be recorded",
   );
 
-  // Exercise a native link -> real-directory -> link ABA input in this process.
-  // The static key sees the link; a direct recorder call receives the captured
-  // baseline for the same bytes in the real directory before the link returns.
-  // No compiler or product process runs here. Comparing paths or contents
-  // alone aliases A -> B -> A; comparing generation evidence with the exact
-  // run baseline taints the worker document and rotates the snapshot epoch.
-  const abaRoot = createBareProject();
-  const abaTarget = TestProject.tmpdir("ttsc-metro-baseline-target-");
-  const abaDirectory = path.join(abaRoot, "linked");
-  const abaInput = path.join(abaDirectory, "types.d.ts");
-  fs.writeFileSync(
-    path.join(abaTarget, "types.d.ts"),
-    "declare const aba: true;\n",
-    "utf8",
-  );
-  fs.symlinkSync(
-    abaTarget,
-    abaDirectory,
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  await prepareSnapshot(abaRoot);
-  const seed = fingerprint.createSnapshotRecorder();
-  seed.record({
-    input: abaInput,
-    project: fingerprint.resolveProjectView({ projectRoot: abaRoot }),
-  });
-  await prepareSnapshot(abaRoot);
-  const originalEpoch = readMainSnapshot(abaRoot).id;
-  const runId = await prepareSnapshot(abaRoot);
-  const keyedBefore = fingerprint.computeProjectFingerprint({
-    projectRoot: abaRoot,
-    runId,
-  });
-
-  fs.rmSync(abaDirectory, { force: true, recursive: true });
-  fs.mkdirSync(abaDirectory);
-  fs.writeFileSync(abaInput, "declare const aba: true;\n", "utf8");
-  const observed = unplugin.captureWatchInputBaseline(abaInput);
-  assert.ok(observed);
-  const raced = fingerprint.createSnapshotRecorder(runId);
-  raced.recordMany({
-    inputs: [
-      {
-        evidence: {
-          identity: observed.identity,
-          missing: false,
-          state: { codec: "host", hash: observed.hostHash },
-        },
-        file: abaInput,
-      },
-    ],
-    project: fingerprint.resolveProjectView({
-      filename: abaInput,
-      projectRoot: abaRoot,
-    }),
-  });
-  const racedDocument = JSON.parse(
-    fs.readFileSync(listWorkerSnapshots(abaRoot)[0]!, "utf8"),
-  );
-  assert.equal(racedDocument.tainted, true);
-
-  fs.rmSync(abaDirectory, { force: true, recursive: true });
-  fs.symlinkSync(
-    abaTarget,
-    abaDirectory,
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  await prepareSnapshot(abaRoot);
-  assert.notEqual(readMainSnapshot(abaRoot).id, originalEpoch);
-  assert.notEqual(
-    fingerprint.computeProjectFingerprint({ projectRoot: abaRoot }),
-    keyedBefore,
-    "an ABA topology race must never return to the contaminated static key",
-  );
-
-  // The durable snapshot is a mapping from compiler-visible lexical inputs to
-  // their selected physical targets, not merely a set of targets. Swapping two
-  // targets between two aliases changes module content and identity even
-  // though the old physical-identity-to-hash reduction produces the same set.
+  // Two projects behind links below the root, equal in every name and text.
+  // Swapping their targets leaves all of that alone and gives each module
+  // another file, so only the native identities can move the key.
   const swapRoot = createBareProject();
-  const swapTargetA = TestProject.tmpdir("ttsc-metro-swap-target-a-");
-  const swapTargetB = TestProject.tmpdir("ttsc-metro-swap-target-b-");
-  const swapAliasA = path.join(swapRoot, "linked-a");
-  const swapAliasB = path.join(swapRoot, "linked-b");
-  const swapInputA = path.join(swapAliasA, "types.d.ts");
-  const swapInputB = path.join(swapAliasB, "types.d.ts");
-  fs.writeFileSync(
-    path.join(swapTargetA, "types.d.ts"),
-    'declare const swapped: "a";\n',
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(swapTargetB, "types.d.ts"),
-    'declare const swapped: "b";\n',
-    "utf8",
-  );
-  const linkSwapTargets = (left: string, right: string): void => {
-    fs.rmSync(swapAliasA, { force: true, recursive: true });
-    fs.rmSync(swapAliasB, { force: true, recursive: true });
-    fs.symlinkSync(
-      left,
-      swapAliasA,
-      process.platform === "win32" ? "junction" : "dir",
-    );
-    fs.symlinkSync(
-      right,
-      swapAliasB,
-      process.platform === "win32" ? "junction" : "dir",
-    );
+  const swapTargets = ["a", "b"].map((name) => {
+    const target = TestProject.tmpdir(`ttsc-metro-swap-target-${name}-`);
+    TestProject.writeFiles(target, {
+      "tsconfig.json": '{"include":["src"]}',
+      "src/index.ts": `export const swapped = "${name}";\n`,
+    });
+    return target;
+  });
+  const linkSwapTargets = (targets: readonly string[]): void => {
+    for (const [index, target] of targets.entries()) {
+      const alias = path.join(swapRoot, `linked-${index}`);
+      fs.rmSync(alias, { force: true, recursive: true });
+      fs.symlinkSync(
+        target,
+        alias,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    }
   };
-  linkSwapTargets(swapTargetA, swapTargetB);
+  linkSwapTargets(swapTargets);
   await prepareSnapshot(swapRoot);
-  const swapSeed = fingerprint.createSnapshotRecorder();
-  const swapProject = fingerprint.resolveProjectView({ projectRoot: swapRoot });
-  swapSeed.recordMany({
-    inputs: [{ file: swapInputA }, { file: swapInputB }],
-    project: swapProject,
-  });
-  await prepareSnapshot(swapRoot);
-  const swapBefore = fingerprint.computeProjectFingerprint({
-    projectRoot: swapRoot,
-  });
+  const swapKey = (): string =>
+    fingerprint.computeProjectFingerprint({ projectRoot: swapRoot });
+  const swapBefore = swapKey();
   assert.equal(
-    fingerprint.computeProjectFingerprint({ projectRoot: swapRoot }),
+    swapKey(),
     swapBefore,
     "an unchanged lexical-to-physical mapping must keep a stable key",
   );
-  linkSwapTargets(swapTargetB, swapTargetA);
+  linkSwapTargets([...swapTargets].reverse());
   assert.notEqual(
-    fingerprint.computeProjectFingerprint({ projectRoot: swapRoot }),
+    swapKey(),
     swapBefore,
-    "swapping physical targets between lexical inputs must change the key",
+    "swapping physical targets between lexical projects must change the key",
   );
+  linkSwapTargets(swapTargets);
+  assert.equal(swapKey(), swapBefore, "the first mapping has the first key");
 
   const selectionRoot = createBareProject();
   const nestedRoot = path.join(selectionRoot, "nested");
@@ -939,12 +804,6 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
     JSON.stringify({ include: ["index.ts"] }),
     "utf8",
   );
-  await prepareSnapshot(selectionRoot);
-  const selectionRunId = await prepareSnapshot(selectionRoot);
-  fingerprint.computeProjectFingerprint({
-    projectRoot: selectionRoot,
-    runId: selectionRunId,
-  });
   let nestedConfigSelections = 0;
   const parentSelection = fingerprint.resolveProjectView({
     filename: nestedSource,
@@ -971,22 +830,25 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
     1,
     "worker evidence must reuse the predicate that selected the project",
   );
-  fingerprint.createSnapshotRecorder(selectionRunId).recordMany({
-    inputs: parentSelection.discoveryInputs,
-    project: parentSelection,
-  });
   assert.equal(
-    JSON.parse(fs.readFileSync(listWorkerSnapshots(selectionRoot)[0]!, "utf8"))
-      .tainted,
+    await selectionHolds(parentSelection),
+    false,
+    "a result selected without a config that is back must not be reused",
+  );
+  assert.equal(
+    await selectionHolds(
+      fingerprint.resolveProjectView({
+        filename: nestedSource,
+        projectRoot: selectionRoot,
+      }),
+    ),
     true,
-    "a config present in the main key but absent at worker selection must taint even after it returns",
+    "a selection the present files make must hold",
   );
 
   const corruptRoot = createBareProject();
-  const corruptInput = path.join(corruptRoot, "src", "app.ts");
-  await prepareSnapshot(corruptRoot);
   const corruptRunId = await prepareSnapshot(corruptRoot);
-  fingerprint.computeProjectFingerprint({
+  const corruptKey = fingerprint.computeProjectFingerprint({
     projectRoot: corruptRoot,
     runId: corruptRunId,
   });
@@ -994,33 +856,13 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
     snapshotDirectory(corruptRoot),
     `key-baseline-${corruptRunId}.json`,
   );
-  const baseline = JSON.parse(fs.readFileSync(corruptBaselinePath, "utf8")) as {
-    inputs: Record<string, Record<string, unknown>>;
-    projects: string[];
-    staticInputs: string[];
-  };
-  const observedCorruptInput = unplugin.captureWatchInputBaseline(corruptInput);
-  assert.ok(observedCorruptInput);
-  const corruptEntry = Object.entries(baseline.inputs).find(
-    ([, entry]) => entry.identity === observedCorruptInput.identity,
-  );
-  assert.ok(corruptEntry);
-  // The worker's evidence agrees with the baseline as it was written, so only
-  // the one changed field of a row can keep the input from being covered.
+  const written = fs.readFileSync(corruptBaselinePath, "utf8");
+  const baseline = JSON.parse(written) as { projects: string[] };
+  assert.equal(baseline.projects.length, 1);
   for (const { change, name, refused } of [
     { change: {}, name: "unchanged", refused: false },
-    { change: { version: 6 }, name: "another version", refused: true },
+    { change: { version: 7 }, name: "another version", refused: true },
     { change: { runId: "0".repeat(32) }, name: "another run", refused: true },
-    {
-      change: {
-        inputs: {
-          ...baseline.inputs,
-          [corruptEntry[0]]: { ...corruptEntry[1], realpath: { ok: true } },
-        },
-      },
-      name: "malformed realpath witness",
-      refused: true,
-    },
     {
       change: { projects: [7] },
       name: "non-string project",
@@ -1032,36 +874,8 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
       refused: true,
     },
     {
-      change: {
-        staticInputs: [
-          ...baseline.staticInputs,
-          path.join(corruptRoot, "unobserved.ts"),
-        ],
-      },
-      name: "static input without a witness",
-      refused: true,
-    },
-    // A key that names no static input leaves both empty. A list holds no path
-    // either, so only its shape tells it from such a key.
-    {
-      change: { inputs: [], staticInputs: [] },
-      name: "inputs that are a list",
-      refused: true,
-    },
-    {
-      change: { inputs: 7, staticInputs: [] },
-      name: "inputs that are a number",
-      refused: true,
-    },
-    { change: { inputs: null }, name: "inputs of null", refused: true },
-    {
       change: { projects: { length: 0 } },
       name: "projects that are no list",
-      refused: true,
-    },
-    {
-      change: { staticInputs: "" },
-      name: "static inputs that are no list",
       refused: true,
     },
   ]) {
@@ -1071,136 +885,63 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
       "utf8",
     );
     // A recorder reads its baseline once, so each row takes one of its own.
-    fingerprint.createSnapshotRecorder(corruptRunId).recordMany({
-      inputs: [
-        {
-          evidence: {
-            identity: observedCorruptInput.identity,
-            missing: false,
-            state: { codec: "host", hash: observedCorruptInput.hostHash },
-          },
-          file: corruptInput,
-        },
-      ],
+    fingerprint.createSnapshotRecorder(corruptRunId).record({
       project: fingerprint.resolveProjectView({ projectRoot: corruptRoot }),
     });
-    const [written] = listWorkerSnapshots(corruptRoot);
-    const { files, projects, tainted } = JSON.parse(
-      fs.readFileSync(written!, "utf8"),
-    );
+    // A baseline that is refused proves no walk of the project.
     assert.deepEqual(
-      { files, projects, tainted },
-      {
-        files: refused ? [corruptInput] : [],
-        // A baseline that is refused proves no walk of the project.
-        projects: refused ? [path.join(corruptRoot, "tsconfig.json")] : [],
-        tainted: refused,
-      },
+      workerSnapshotProjects(corruptRoot),
+      refused ? [path.join(corruptRoot, "tsconfig.json")] : [],
       name,
     );
-    fs.rmSync(written!);
+    for (const file of listWorkerSnapshots(corruptRoot)) fs.rmSync(file);
   }
+
+  // Workers of a run may have read its baseline already, so a key that walks
+  // other projects under the same run is withdrawn instead of replacing it.
+  fs.writeFileSync(corruptBaselinePath, written, "utf8");
+  const again = (await TestMetroRuntime.loadFingerprint())
+    .computeProjectFingerprint;
+  const keyed = { projectRoot: corruptRoot, runId: corruptRunId };
+  assert.equal(again(keyed), corruptKey, "an equal walk keeps the baseline");
+  TestProject.writeFiles(corruptRoot, {
+    "nested/tsconfig.json": '{"include":["."]}',
+    "nested/index.ts": "export const nested = 1;\n",
+  });
+  assert.match(again(keyed), /^nonce:/);
+  assert.equal(fs.readFileSync(corruptBaselinePath, "utf8"), written);
+  assert.notEqual(
+    fingerprint.computeProjectFingerprint({ projectRoot: corruptRoot }),
+    corruptKey,
+  );
 }
 
 /**
- * Verifies the two-run resolution-precedence transition. The candidates are
- * absent during run one, so the ordinary project walk cannot hash them; the
- * transform layer still delivers them through addWatchFile, and the recorder
- * must retain those missing paths.
+ * Verifies the two-run resolution-precedence transition: a file appears at a
+ * higher-priority candidate that was absent during run one.
  *
- * One candidate lies outside the project's `include`. No walk ever names it, so
- * only its record can move the full key, while an unrecorded neighbour of it
- * moves nothing. Metro's static key leaves it to the evidence of the results.
- * The other candidate becomes a member of the program, which moves the static
- * key too.
+ * One candidate lies outside the project's `include`. No walk names it, so the
+ * key stays and the evidence of the results that consulted it answers. The
+ * other becomes a member of the program, which can affect every module, so it
+ * moves the key.
  */
 export async function assertCacheKeyChangesWhenSupersedingCandidateAppears(): Promise<void> {
   const root = createBareProject();
   const outside = path.join(root, "resolved.ts");
   const member = path.join(root, "src", "generated.ts");
-  const {
-    computeProjectFingerprint,
-    createSnapshotRecorder,
-    resolveProjectView,
-  } = await loadFingerprintOfReusableKeys();
-  const fullKey = (): string =>
-    computeProjectFingerprint({ projectRoot: root });
-
   await prepareSnapshot(root);
-  createSnapshotRecorder().recordMany({
-    inputs: [{ file: outside }, { file: member }],
-    project: resolveProjectView({ projectRoot: root }),
-  });
-  assert.deepEqual(workerSnapshotFiles(root), [outside, member]);
-
-  await prepareSnapshot(root);
-  const staticKey = await cacheKeyForRun(root);
-  const absent = fullKey();
+  const absent = await cacheKeyForRun(root);
   const text = "export const generated = true;\n";
-  fs.writeFileSync(path.join(root, "unrecorded.ts"), text, "utf8");
-  assert.equal(fullKey(), absent, "an unrecorded file outside the program");
   fs.writeFileSync(outside, text, "utf8");
-  const appeared = fullKey();
-  assert.notEqual(appeared, absent, "a recorded candidate appeared");
-  assert.equal(await cacheKeyForRun(root), staticKey);
-
-  fs.writeFileSync(member, text, "utf8");
-  assert.notEqual(fullKey(), appeared, "a recorded member appeared");
-  assert.notEqual(await cacheKeyForRun(root), staticKey);
-}
-
-/**
- * Asserts a recorded volatile declaration withdraws the full fingerprint and
- * not Metro's static key, and that a clean transformed file records the
- * observation that the declaration is gone.
- *
- * The worker recorder used to write only an out-of-walk path or a positive
- * volatile declaration. A later ordinary transform whose graph contribution
- * stayed inside the project walk therefore wrote no worker document, leaving
- * the prior main snapshot's `volatile: true` value sticky forever. This models
- * two fresh Metro workers at the recorder boundary, avoiding an unrelated
- * native compiler invocation while exercising the persisted state transition.
- */
-export async function assertVolatileSnapshotWithdrawsTheFullKeyUntilCleared(): Promise<void> {
-  const root = createBareProject();
-  const options = {
-    upstreamTransformer: TestMetroRuntime.fakeUpstreamPathOnDisk(),
-  };
-  const {
-    computeProjectFingerprint,
-    createSnapshotRecorder,
-    resolveProjectView,
-  } = await TestMetroRuntime.loadFingerprint();
-  const fullKey = () => computeProjectFingerprint({ projectRoot: root });
-
-  await prepareSnapshot(root);
-  const staticKey = await cacheKeyForRun(root, options);
-  assert.match(fullKey(), /^[a-f0-9]{64}$/);
-
-  const volatileWorker = createSnapshotRecorder();
-  volatileWorker.recordVolatile({
-    project: resolveProjectView({ projectRoot: root }),
-  });
-  assert.match(fullKey(), /^nonce:/, "an uncompacted declaration counts");
-  await prepareSnapshot(root);
-  assert.equal(readMainSnapshot(root).volatile, true);
-  assert.match(fullKey(), /^nonce:/);
   assert.equal(
-    await cacheKeyForRun(root, options),
-    staticKey,
-    "per-result evidence refuses the volatile result, so other modules keep the key",
+    await cacheKeyForRun(root),
+    absent,
+    "a candidate outside the program appeared",
   );
-
-  const cleanWorker = createSnapshotRecorder();
-  cleanWorker.record({
-    input: path.join(root, "src", "app.ts"),
-    project: resolveProjectView({ projectRoot: root }),
-  });
-  await prepareSnapshot(root);
-
-  assert.equal(readMainSnapshot(root).volatile, false);
-  assert.match(fullKey(), /^[a-f0-9]{64}$/);
-  assert.equal(await cacheKeyForRun(root, options), staticKey);
+  fs.writeFileSync(member, text, "utf8");
+  assert.notEqual(await cacheKeyForRun(root), absent, "a member appeared");
+  fs.rmSync(member);
+  assert.equal(await cacheKeyForRun(root), absent, "the member is gone again");
 }
 
 /**
@@ -1217,7 +958,7 @@ export async function assertWithTtscPreparesTheSnapshot(): Promise<void> {
   const main = readMainSnapshot(root);
   assert.equal(typeof main.id, "string");
   assert.notEqual(main.id.length, 0);
-  assert.deepEqual(main.files, []);
+  assert.deepEqual(main.projects, []);
 }
 
 /**
@@ -1560,7 +1301,6 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
     process.platform === "win32" ? "junction" : "dir",
   );
   const linkedSource = path.join(linkedProject, "src", "index.ts");
-  const linkedDependency = path.join(linkedProject, "src", "dependency.ts");
   const linkedProjectView = fingerprint.resolveProjectView({
     filename: linkedSource,
     projectRoot: root,
@@ -1575,36 +1315,13 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
     !linkedProjectKey.startsWith("nonce:"),
     "the linked project map must produce a reusable static key",
   );
-  const hostInput = (file: string) => {
-    const observed = unplugin.captureWatchInputBaseline(file);
-    assert.ok(observed);
-    return {
-      evidence: {
-        identity: observed.identity,
-        missing: false,
-        state: { codec: "host" as const, hash: observed.hostHash },
-      },
-      file,
-    };
-  };
   const externalRecorder = fingerprint.createSnapshotRecorder(runId);
-  externalRecorder.recordMany({
-    inputs: [...sharedProject.discoveryInputs, hostInput(sharedDependency)],
-    project: sharedProject,
-  });
-  externalRecorder.recordMany({
-    inputs: [...linkedProjectView.discoveryInputs, hostInput(linkedDependency)],
-    project: linkedProjectView,
-  });
+  externalRecorder.record({ project: sharedProject });
+  externalRecorder.record({ project: linkedProjectView });
   assert.deepEqual(
-    workerSnapshotFiles(root),
-    [
-      sharedDependency,
-      ...sharedProject.discoveryInputs.map((input: { file: string }) =>
-        path.resolve(input.file),
-      ),
-    ].sort(),
-    "out-of-root inputs must remain durable while the linked project is covered by the static map",
+    workerSnapshotProjects(root),
+    [path.resolve(sharedProject.tsconfig)],
+    "an out-of-root project must be recorded while the linked one is covered by the static map",
   );
   fingerprint.prepareSnapshot(root);
   const beforeSharedEdit = fingerprint.computeProjectFingerprint({
@@ -1629,30 +1346,41 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
     JSON.stringify({ extends: "../tsconfig.json", include: ["."] }),
     "utf8",
   );
-  assert.notEqual(
-    afterLinkedAppearance,
-    fingerprint.computeProjectFingerprint({ projectRoot: root }),
-    "a nearer config appearing in an out-of-root watchFolders project must change the key before a worker runs",
+  assert.equal(
+    await selectionHolds(sharedProject),
+    false,
+    "a nearer config appearing in an out-of-root watchFolders project must refuse the results selected without it",
   );
   fs.rmSync(nearerSharedConfig);
+  assert.equal(await selectionHolds(sharedProject), true);
   fs.writeFileSync(sharedDependency, "export const dependency = 2;\n", "utf8");
-  const afterSharedEdit = fingerprint.computeProjectFingerprint({
+  assert.equal(
+    afterLinkedAppearance,
+    fingerprint.computeProjectFingerprint({ projectRoot: root }),
+    "the content of an out-of-root project belongs to the evidence of its results",
+  );
+  fs.writeFileSync(
+    path.join(sharedProjectRoot, "src", "new.ts"),
+    "export const newMember = true;\n",
+    "utf8",
+  );
+  const afterSharedAppearance = fingerprint.computeProjectFingerprint({
     projectRoot: root,
   });
   assert.notEqual(
     afterLinkedAppearance,
-    afterSharedEdit,
-    "editing an out-of-root implicit project's input must change the next key",
+    afterSharedAppearance,
+    "a new member of an out-of-root implicit project must change the next key",
   );
   fs.writeFileSync(
     path.join(linkedProjectTarget, "src", "dependency.ts"),
     "export const dependency = 2;\n",
     "utf8",
   );
-  assert.notEqual(
-    afterSharedEdit,
+  assert.equal(
+    afterSharedAppearance,
     fingerprint.computeProjectFingerprint({ projectRoot: root }),
-    "editing an input below a project link must change the next key",
+    "the content below a project link belongs to the evidence of its results",
   );
 
   const configured = JSON.parse(fs.readFileSync(leaf, "utf8")) as {

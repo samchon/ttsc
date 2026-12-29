@@ -1,6 +1,6 @@
 /**
  * The name the broker's probe directory starts with, followed by the owning
- * process's name (`ProcessOwner.name`, samchon/ttsc#1453).
+ * process's name (`ProcessIdentity.name`, samchon/ttsc#1453).
  *
  * The broker proves a macOS stream delivered by writing a probe into a
  * directory of its process's own, below the probed project's tool cache

@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { publishConsultedWorkspaceInputs } from "../../../../../packages/ttsc/src/compiler/internal/build/publishConsultedWorkspaceInputs";
 import { PnpmWorkspace } from "../../../../../packages/ttsc/src/internal/PnpmWorkspace";
+import { LateLoads } from "../../../../../packages/ttsc/src/launcher/internal/watch/LateLoads";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -19,11 +20,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Publish the same paths again and require no publication.
  * 3. Change a config or add a package alias during publication, or let two readers
  *    see two states of an added path, and require a request after it.
- * 4. Check which pattern shapes supply a complete directory observation.
+ * 4. Publish an empty package directory, and let a link appear in it meanwhile.
+ * 5. Record an added path as moved in five checks in a row: three request a cycle.
+ *    A difference after registration still does, and an unchanged set starts
+ *    the count again (samchon/ttsc#3903).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production step with a recording publication over real files and compares the published lists, the returned list and the order of publication and cycle request.
  * @evidence contracts/testing.md#independent-expectations Digests come from node:crypto over the authored bytes and kinds from what the test created, so each expected request follows from the authored edit.
- * @evidence contracts/testing.md#distinguishing-cases An unchanged set publishes nothing. Added paths edited during publication require a request, unlike previously watched paths. A terminal alternation has a bounded listing. Recursive patterns and leading negated extglobs must not supply a partial candidate set.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged set publishes nothing. Added paths edited during publication require a request, unlike previously watched paths. A link in a package directory is told from a directory of the same name. A path that the check recorded as moved stands against one that the comparison finds changed.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner calls this named export over a TestProject allocation; no watcher or host starts.
  */
 export async function test_consulted_workspace_inputs_publish_before_their_comparison(): Promise<void> {
@@ -44,10 +48,12 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
       edit?.();
     };
   const onStale = () => events.push("stale");
+  const late = new LateLoads();
 
   let watched = await publishConsultedWorkspaceInputs(
     [],
     [{ [manifest]: digest('packages: ["a/*"]\n') }],
+    late,
     publish(),
     onStale,
   );
@@ -61,6 +67,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
         { [manifest]: "sha256:stale-but-already-watched" },
         { [manifest]: "sha256:as-another-reader-saw-it" },
       ],
+      late,
       publish(),
       onStale,
     ),
@@ -72,6 +79,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   watched = await publishConsultedWorkspaceInputs(
     watched,
     [{ [config]: "file" }, { [manifest]: digest('packages: ["a/*"]\n') }],
+    late,
     publish(() => {
       fs.rmSync(config);
       fs.mkdirSync(config);
@@ -89,6 +97,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   watched = await publishConsultedWorkspaceInputs(
     watched,
     [{ [manifest]: digest('packages: ["a/*"]\n') }],
+    late,
     publish(),
     onStale,
   );
@@ -103,6 +112,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
     publishConsultedWorkspaceInputs(
       watched,
       [{ [config]: "file", [manifest]: digest('packages: ["b/*"]\n') }],
+      late,
       async () => {
         throw new Error("registration refused");
       },
@@ -117,7 +127,13 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   );
 
   assert.deepEqual(
-    await publishConsultedWorkspaceInputs(watched, [], publish(), onStale),
+    await publishConsultedWorkspaceInputs(
+      watched,
+      [],
+      late,
+      publish(),
+      onStale,
+    ),
     [],
   );
   assert.deepEqual(
@@ -132,6 +148,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
         { [manifest]: digest('packages: ["b/*"]\n') },
         { [manifest]: digest(`packages: ["${former}/*"]\n`) },
       ],
+      late,
       publish(),
       onStale,
     );
@@ -144,18 +161,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   fs.mkdirSync(packages);
   const alias = path.join(packages, "new");
   const empty = { [packages]: "entries:" + digest(packages + "\0").slice(7) };
-  const proof = PnpmWorkspace.discoveryInputs(root, ["packages/@(new|old)"]);
-  assert.equal(proof?.entries[packages], empty[packages]);
-  assert.equal(PnpmWorkspace.discoveryInputs(root, ["packages/**"]), null);
-  assert.equal(
-    PnpmWorkspace.discoveryInputs(root, ["packages", "!(legacy)"]),
-    null,
-  );
-  assert.deepEqual(
-    Object.keys(PnpmWorkspace.discoveryInputs(root, [])!.entries),
-    [],
-  );
-  await publishConsultedWorkspaceInputs([], [empty], publish(), onStale);
+  await publishConsultedWorkspaceInputs([], [empty], late, publish(), onStale);
   assert.deepEqual(events.splice(0), ["publish:packages"]);
   fs.mkdirSync(alias);
   const ordinary = PnpmWorkspace.packageDirectoryObservation(packages);
@@ -164,10 +170,11 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
     await publishConsultedWorkspaceInputs(
       [],
       [empty],
+      late,
       publish(() => fs.symlinkSync(config, alias, "junction")),
       onStale,
     );
-    assert.deepEqual(events, ["publish:packages", "stale"]);
+    assert.deepEqual(events.splice(0), ["publish:packages", "stale"]);
     assert.notEqual(
       PnpmWorkspace.packageDirectoryObservation(packages),
       ordinary,
@@ -175,4 +182,41 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   } finally {
     if (fs.existsSync(alias)) fs.unlinkSync(alias);
   }
+
+  // 5.
+  const text = 'packages: ["b/*"]\n';
+  /** Consult one new path, and tell whether that requested a cycle. */
+  const asks = async (
+    consulted: Readonly<Record<string, string>>,
+  ): Promise<boolean> => {
+    await publishConsultedWorkspaceInputs(
+      [],
+      [consulted],
+      late,
+      publish(),
+      onStale,
+    );
+    return events.splice(0).includes("stale");
+  };
+  const moved: Readonly<Record<string, string>> = { [manifest]: "moved" };
+  const steady = { [manifest]: digest(text) };
+  assert.equal(await asks(steady), false);
+  const asked: boolean[] = [];
+  for (let count = 1; count <= 5; ++count) asked.push(await asks(moved));
+  assert.deepEqual(asked, [true, true, true, false, false]);
+  assert.equal(
+    await asks({ ...moved, [packages]: "missing" }),
+    true,
+    "a difference found by the comparison still requests a cycle",
+  );
+  assert.equal(await asks(moved), false, "which does not end the row");
+  watched = await publishConsultedWorkspaceInputs(
+    [manifest],
+    [steady],
+    late,
+    publish(),
+    onStale,
+  );
+  assert.deepEqual(watched, [manifest]);
+  assert.equal(await asks(moved), true, "an unchanged set ends the row");
 }

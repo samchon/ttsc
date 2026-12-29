@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
-import { projectInputReloadEventShouldNotify } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputReloadEventShouldNotify";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   deliverWatchEvent,
@@ -21,12 +20,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Declare a missing reload file, a resolution directory and a warm document.
  * 2. Create, edit, delete and restore reload inputs by rename through explicit
  *    notifications.
- * 3. Contrast the warm document and named/unnamed reload planning decisions.
+ * 3. Edit the warm document: it stays in the lane of project data.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual WatchTopology callback classification gives reload declarations the cold lane. 1. Create, edit, delete and restore one initially missing file by renaming to its absent destination. 2. Create and rename entries in a resolution directory. 3. Require cold config events for both reload declarations. 4. Keep an ordinary file warm and call the raw classifier for named and unnamed inputs; surrounding admission is not performed by that classifier.
+ * @evidence contracts/testing.md#behavioral-verification Actual WatchTopology callback classification gives reload declarations the cold lane. 1. Create, edit, delete and restore one initially missing file by renaming to its absent destination. 2. Create and rename entries in a resolution directory. 3. Require cold config events for both reload declarations. 4. Keep an ordinary file warm.
  * @evidence contracts/testing.md#independent-expectations Authored reload and warm declarations and the authored lifecycle steps establish which events must surface as cold config events and which stay warm project events; literal event-kind assertions enforce that split, with the ordinary document as the warm contrast. No quiet negative twin is claimed.
- * @evidence contracts/testing.md#distinguishing-cases Create/edit/delete/rename restoration are distinct lifecycle inputs; resolution-directory creation and entry rename stay cold while a document edit stays warm. Direct classifier controls distinguish named reloads and immediate-directory deltas from warm deltas. They do not claim unchanged bytes bypass topology admission or that a producer reloads.
- * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and reload planning run with recorded subscriptions; the compiler-list provider answers the positional source's project with its one member, so no native reader runs. All original cold/warm lifecycle assertions and cleanup remain; no compiler or native observer executes.
+ * @evidence contracts/testing.md#distinguishing-cases Create/edit/delete/rename restoration are distinct lifecycle inputs; resolution-directory creation and entry rename stay cold while a document edit stays warm.
+ * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and reload planning run with recorded subscriptions; the compiler-list provider answers the positional source's project with its one member, so no native reader runs. No compiler or native observer executes.
  */
 export const test_watch_topology_treats_reload_project_inputs_as_cold_transitions =
   async (): Promise<void> => {
@@ -136,45 +135,6 @@ export const test_watch_topology_treats_reload_project_inputs_as_cold_transition
         ),
         false,
         JSON.stringify(changes),
-      );
-
-      assert.equal(
-        projectInputReloadEventShouldNotify({
-          changedInputs: [packageManifest],
-          reloadDirectories: [reloadDirectory],
-          reloadFiles: [reloadFile],
-        }),
-        true,
-        "a directory member fingerprint delta must select the cold lane",
-      );
-      assert.equal(
-        projectInputReloadEventShouldNotify({
-          changedInputs: [warmFile],
-          reloadDirectories: [reloadDirectory],
-          reloadFiles: [reloadFile],
-        }),
-        false,
-        "a filename-less warm-data delta must remain a project event",
-      );
-      assert.equal(
-        projectInputReloadEventShouldNotify({
-          changed: reloadFile,
-          changedInputs: [],
-          reloadDirectories: [reloadDirectory],
-          reloadFiles: [reloadFile],
-        }),
-        true,
-        "an admitted named reload selects cold; unchanged-byte admission is owned by topology",
-      );
-      assert.equal(
-        projectInputReloadEventShouldNotify({
-          changed: path.join(reloadDirectory, "new-package"),
-          changedInputs: [],
-          reloadDirectories: [reloadDirectory],
-          reloadFiles: [reloadFile],
-        }),
-        true,
-        "a named resolution-topology event must select the cold lane",
       );
     } finally {
       topology.close();

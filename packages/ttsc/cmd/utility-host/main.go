@@ -6,49 +6,51 @@ package main
 
 import (
   "fmt"
+  "io"
   "os"
 
   "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 func main() {
-  os.Exit(run(os.Args[1:]))
+  os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 // run dispatches the first positional argument to the matching utility command.
-// With no arguments it defaults to RunBuild so the launcher can omit the verb.
-func run(args []string) int {
+// With no arguments it defaults to a build so the launcher can omit the verb.
+// The project hosts report a refused start on the process's own stderr.
+func run(args []string, in io.Reader, out, errOut io.Writer) int {
   if len(args) == 0 {
-    return utility.RunBuild(nil)
+    return utility.RunBuildWithIO(nil, out, errOut)
   }
   switch args[0] {
   case "build":
-    return utility.RunBuild(args[1:])
+    return utility.RunBuildWithIO(args[1:], out, errOut)
   case "check":
-    return utility.RunCheck(args[1:])
+    return utility.RunCheckWithIO(args[1:], out, errOut)
   case "transform":
-    return utility.RunTransform(args[1:])
+    return utility.RunTransformWithIO(args[1:], out, errOut)
   case "serve":
-    return utility.RunServe(os.Stdin, os.Stdout, args[1:])
+    return utility.RunServe(in, out, args[1:])
   case "check-serve":
-    return utility.RunCheckServe(os.Stdin, os.Stdout, args[1:])
+    return utility.RunCheckServe(in, out, args[1:])
   case "build-serve":
-    return utility.RunBuildServe(os.Stdin, os.Stdout, args[1:])
+    return utility.RunBuildServe(in, out, args[1:])
   case "transform-serve":
-    return utility.RunTransformServe(os.Stdin, os.Stdout, os.Stderr, args[1:])
+    return utility.RunTransformServe(in, out, errOut, args[1:])
   case "-h", "--help", "help":
-    printHelp()
+    printHelp(out)
     return 0
   default:
-    fmt.Fprintf(os.Stderr, "ttsc utility: unknown command %q\n", args[0])
-    fmt.Fprintln(os.Stderr, `ttsc utility: run "help" to see supported commands`)
+    fmt.Fprintf(errOut, "ttsc utility: unknown command %q\n", args[0])
+    fmt.Fprintln(errOut, `ttsc utility: run "help" to see supported commands`)
     return 2
   }
 }
 
-// printHelp writes the utility-host usage summary to stdout.
-func printHelp() {
-  fmt.Fprintln(os.Stdout, `ttsc utility host
+// printHelp writes the utility-host usage summary.
+func printHelp(out io.Writer) {
+  fmt.Fprintln(out, `ttsc utility host
 
 Usage:
   utility-host build --tsconfig=tsconfig.json --plugins-json='[...]'

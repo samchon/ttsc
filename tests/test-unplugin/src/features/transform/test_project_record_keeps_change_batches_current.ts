@@ -134,6 +134,10 @@ export function test_project_record_keeps_change_batches_current(): void {
     assert.deepEqual(matches(route), [false, false]);
     deliver(files[0]!, [...route]);
     assert.deepEqual(matches(route), [true, true]);
+    // A batch larger than the routing inputs is searched from their side.
+    const unrelated = [at("c.txt"), at("d.txt")];
+    assert.deepEqual(matches(new Set(unrelated)), [false, false]);
+    assert.deepEqual(matches(new Set([...unrelated, ...route])), [true, true]);
   });
   ledger.row("inherited routing left a stale host record", () => {
     const old = at("old.json");

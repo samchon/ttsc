@@ -44,7 +44,7 @@ func TestAModelTheScanCouldNotLocateReachesEveryPopulationOfTheSet(t *testing.T)
       Digest: "model-digest",
       Fields: []prismaField{{Name: "id", Symbol: "column", Digest: "field-digest"}},
     }},
-  }, graphConfig{})
+  }, graphConfig{}, newPrismaCapture(evidenceSession{}))
   if len(problems) != 0 {
     t.Fatalf("an unlocated model is not a problem, got %v", problems)
   }

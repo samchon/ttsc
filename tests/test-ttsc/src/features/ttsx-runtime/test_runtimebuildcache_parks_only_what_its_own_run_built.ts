@@ -4,7 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredRuntimeStore } from "../../internal/AuthoredRuntimeStore";
 
 /**
  * Verifies a system store moves only its own run's build to a parked address.
@@ -17,13 +19,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Park a valid request read from a run and one of the launcher itself.
  * 2. Change one part of the request, the run or the store at a time: nothing moves
  *    and the target stays as it was.
+ * 3. Do the same with the requests that a run saves for an entry build and for an
+ *    adopted one, and put another folder or a link in place of the outputs.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store moves real folders, and the test looks at both ends of each move.
- * @evidence contracts/testing.md#independent-expectations The test writes every folder name in the layout a run uses and names the part each row breaks.
- * @evidence contracts/testing.md#distinguishing-cases Two valid requests move; a foreign area, generation, address, occupied target, job and guard refuse one at a time.
- * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree and starts no process.
+ * @evidence contracts/testing.md#independent-expectations The test writes every folder name in the layout a run uses and names the part each row breaks. A script holds the number of its build.
+ * @evidence contracts/testing.md#distinguishing-cases Four valid requests move; a foreign area, generation, address, occupied target, job, folder identity and guard refuse one at a time.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary trees and starts no process.
  */
 export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void {
+  const ledger = new TestFailureLedger();
   const root = TestProject.tmpdir("ttsx-park-request-");
   const store = path.join(root, "store");
   const pending = `${"b".repeat(64)}.pending`;
@@ -50,7 +55,7 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
       request: {
         outputs,
         parked: path.join(store, pending, `1-1-${crypto.randomUUID()}`),
-        job: { format: "ttsx-runtime-parked-v2", emitDir: outputs },
+        job: { format: "ttsx-runtime-parked-v3", emitDir: outputs },
       },
       recorded: true,
       store,
@@ -96,7 +101,7 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
     (attempt: Attempt): void => {
       attempt.request.outputs = path.join(attempt.run, ...segments);
       attempt.request.job = {
-        format: "ttsx-runtime-parked-v2",
+        format: "ttsx-runtime-parked-v3",
         emitDir: attempt.request.outputs,
       };
     };
@@ -132,7 +137,7 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
       (attempt) => {
         attempt.request.outputs = `${attempt.run}${path.sep}.${path.sep}deps${path.sep}${key}${path.sep}${generation}`;
         attempt.request.job = {
-          format: "ttsx-runtime-parked-v2",
+          format: "ttsx-runtime-parked-v3",
           emitDir: attempt.request.outputs,
         };
       },
@@ -141,6 +146,15 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
     ["an address below another", to(store, "deep", pending, address)],
     ["a container of another name", to(store, "b.pending", address)],
     ["an address of another name", to(store, pending, "build")],
+    [
+      "a carried build whose job is a folder",
+      (attempt) => {
+        attempt.request.carried = `${attempt.request.outputs}.parked-${crypto.randomUUID()}`;
+        fs.mkdirSync(path.join(attempt.request.carried, "job.json"), {
+          recursive: true,
+        });
+      },
+    ],
     [
       "an occupied address",
       (attempt) => fs.mkdirSync(attempt.request.parked, { recursive: true }),
@@ -158,7 +172,7 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
       "a job of another build",
       (attempt) => {
         attempt.request.job = {
-          format: "ttsx-runtime-parked-v2",
+          format: "ttsx-runtime-parked-v3",
           emitDir: attempt.run,
         };
       },
@@ -183,5 +197,136 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
       },
     ],
   ];
-  for (const [name, change] of rows) assert.equal(parks(change), false, name);
+  for (const [name, change] of rows)
+    ledger.row(name, () => assert.equal(parks(change), false));
+
+  // 3. An entry build is known by its job and its folder, not by its path.
+  type Saved = ReturnType<AuthoredRuntimeStore["saved"]>;
+  const elsewhere = (plan: RuntimeBuildCache.ParkRequest): string =>
+    path.join(
+      path.dirname(path.dirname(plan.parked)),
+      pending,
+      path.basename(plan.parked),
+    );
+  const change =
+    (edit: (plan: RuntimeBuildCache.ParkRequest) => object) =>
+    ({ file, plan }: Saved): void =>
+      fs.writeFileSync(file, JSON.stringify({ ...plan, ...edit(plan) }));
+  const refuse = (
+    name: string,
+    adopt: boolean,
+    damage: ((saved: Saved) => void) | null,
+    /** Where the script lies after the damage. */
+    kept: (outputs: string) => string = (outputs) => outputs,
+  ): void =>
+    ledger.row(`${adopt ? "an adopted" : "a fresh"} entry, ${name}`, () => {
+      const authored = new AuthoredRuntimeStore();
+      let emitDir = authored.entry("first");
+      authored.request({ emitDir });
+      if (adopt) {
+        authored.park();
+        emitDir = authored.entry("adopted");
+        authored.request({ emitDir, delivery: "adopt" });
+        assert.equal(authored.builds, 1);
+      }
+      const saved = authored.saved(emitDir);
+      assert.ok(
+        adopt ? saved.plan.launcherAdoption : saved.plan.replacement,
+        "the request names its folder",
+      );
+      damage?.(saved);
+      const { parked } = damage ? authored.saved(emitDir).plan : saved.plan;
+      /** What stands at the place of the outputs, a link by itself. */
+      const standing = () => {
+        const { dev, ino } = fs.lstatSync(emitDir, { bigint: true });
+        return { dev, ino, link: fs.lstatSync(emitDir).isSymbolicLink() };
+      };
+      const before = standing();
+      authored.park();
+      if (damage !== null) assert.deepEqual(standing(), before);
+      assert.equal(fs.existsSync(parked), damage === null);
+      if (damage === null) assert.equal(authored.parkedText(parked), "build 1");
+      assert.equal(
+        fs.existsSync(path.join(kept(emitDir), "main.js")),
+        damage !== null,
+      );
+    });
+  for (const adopt of [false, true]) {
+    refuse("intact", adopt, null);
+    refuse(
+      "a job of another output",
+      adopt,
+      change((plan) => ({ job: { ...(plan.job as object), emitDir: root } })),
+    );
+    refuse(
+      "the address of another build",
+      adopt,
+      change((plan) => ({ parked: elsewhere(plan) })),
+    );
+  }
+  refuse(
+    "no folder identity",
+    false,
+    change(() => ({ replacement: undefined })),
+  );
+  ledger.row("a fresh entry, a request saved in another run", () => {
+    const authored = new AuthoredRuntimeStore();
+    const { emitDir } = authored.request({ emitDir: authored.entry("first") });
+    const { file, plan } = authored.saved(emitDir);
+    const other = path.join(authored.system, "project", "other-run");
+    fs.mkdirSync(path.join(other, "parks"), { recursive: true });
+    fs.copyFileSync(file, path.join(other, "parks", path.basename(file)));
+    authored.park(other);
+    assert.ok(fs.existsSync(path.join(emitDir, "main.js")));
+    assert.equal(fs.existsSync(plan.parked), false);
+  });
+  const held = (outputs: string): string => `${outputs}.held`;
+  refuse(
+    "another folder at its place",
+    false,
+    ({ plan: { outputs } }) => {
+      fs.renameSync(outputs, held(outputs));
+      fs.mkdirSync(outputs);
+    },
+    held,
+  );
+  refuse(
+    "a link at its place",
+    false,
+    ({ plan: { outputs } }) => {
+      fs.renameSync(outputs, held(outputs));
+      fs.symlinkSync(held(outputs), outputs, "junction");
+    },
+    held,
+  );
+  const adoption = (
+    edit: Partial<
+      NonNullable<RuntimeBuildCache.ParkRequest["launcherAdoption"]>
+    >,
+  ) =>
+    change((plan) => ({
+      launcherAdoption: { ...plan.launcherAdoption!, ...edit },
+    }));
+  for (const [name, damage] of [
+    ["another output", adoption({ outputIdentity: "0:0" })],
+    ["another directory", adoption({ carriedIdentity: "0:0" })],
+    ["another build", adoption({ key: "b".repeat(64) })],
+    ["no adoption", change(() => ({ launcherAdoption: undefined }))],
+    [
+      "a job of other inputs",
+      change((plan) => ({
+        job: { ...(plan.job as object), identity: "other" },
+      })),
+    ],
+    [
+      "a directory no adoption names",
+      (saved) => {
+        const renamed = `${saved.plan.outputs}.taken`;
+        fs.renameSync(saved.plan.carried!, renamed);
+        change(() => ({ carried: renamed }))(saved);
+      },
+    ],
+  ] as [string, (saved: Saved) => void][])
+    refuse(name, true, damage);
+  ledger.throwIfFailed("a store parked what its run did not build");
 }

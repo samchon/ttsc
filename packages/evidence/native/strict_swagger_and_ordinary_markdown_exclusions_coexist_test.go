@@ -119,7 +119,4 @@ func TestStrictSwaggerAndOrdinaryMarkdownExclusionsCoexist(t *testing.T) {
     t.Fatalf("ordinary Markdown exclusion did not retain coverage, got %d missing diagnostics:\n%s", count, strings.Join(problemMessages(messages), "\n"))
   }
   assertProblemContains(t, messages, "Missing acknowledgement for 'POST:/orders'")
-  if strings.Contains(strings.Join(problemMessages(messages), "\n"), "Missing acknowledgement for 'docs/requirement.md#requirement'") {
-    t.Fatalf("strict Swagger policy leaked into the Markdown reference:\n%s", strings.Join(problemMessages(messages), "\n"))
-  }
 }

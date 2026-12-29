@@ -1,6 +1,10 @@
 package lspserver
 
-import "os"
+import (
+  "os"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
+)
 
 // savedDocument is the file as a save left it.
 type savedDocument struct {
@@ -26,8 +30,8 @@ func (p *Proxy) followFileOfDocument(document documentNotification) {
 // text of its file. Every keystroke asks, so the text is put together and the
 // file read only when their sizes allow it.
 func (p *Proxy) documentHasTextOfFile(uri string) bool {
-  path, local := filePathFromURI(uri)
-  if !local {
+  path, err := pathidentity.FromURI(uri)
+  if err != nil {
     return false
   }
   p.diagnosticsMu.Lock()
@@ -59,8 +63,8 @@ func (p *Proxy) documentHasTextOfFile(uri string) bool {
 //
 // The editor pump is the only user of the record.
 func (p *Proxy) rememberSave(uri string) {
-  path, local := filePathFromURI(uri)
-  if !local {
+  path, err := pathidentity.FromURI(uri)
+  if err != nil {
     return
   }
   key := projectInputFileURI(path)
@@ -81,10 +85,8 @@ func (p *Proxy) rememberSave(uri string) {
 // always invalidate the save. The editor pump checks each path at most once
 // per batch and never holds the diagnostics lock across a disk read (#3376).
 func (saved savedDocument) matches(uri string) bool {
-  path, local := filePathFromURI(uri)
-  if !local {
-    return false
-  }
+  // Only a local file has a save to match.
+  path, _ := pathidentity.FromURI(uri)
   file, err := os.Stat(path)
   return err == nil &&
     file.Mode().IsRegular() &&

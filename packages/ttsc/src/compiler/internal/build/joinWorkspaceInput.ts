@@ -1,3 +1,5 @@
+import { MOVED_WORKSPACE_INPUT } from "./MOVED_WORKSPACE_INPUT";
+
 /**
  * Add what one reader saw at a path to a record that another reader of the same
  * build may have filled already.
@@ -12,7 +14,8 @@
  *
  * @param inputs The record that grows.
  * @param file The observed path.
- * @param observed What the reader saw, as `observeWorkspaceInput` spells it.
+ * @param observed What the reader saw, as `observeWorkspaceInput` spells it, or
+ *   undefined when the path may have changed since it was read.
  * @evidence contracts/common.md#principled-implementation Only observations of the same side, or a kind that a listing or digest rules out, can contradict each other.
  * @evidence contracts/common.md#clear-and-simple-design One rule serves every place that merges the observations of a build.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A contradiction is kept instead of being decided for one reader.
@@ -25,26 +28,23 @@
 export function joinWorkspaceInput(
   inputs: Record<string, string>,
   file: string,
-  observed: string,
+  observed: string = MOVED_WORKSPACE_INPUT,
 ): void {
   const held = inputs[file];
-  if (held === undefined || observed === MOVED) {
+  if (held === undefined || observed === MOVED_WORKSPACE_INPUT) {
     inputs[file] = observed;
     return;
   }
-  if (held === observed || held === MOVED) return;
+  if (held === observed || held === MOVED_WORKSPACE_INPUT) return;
   const [more, less] =
     side(observed) < side(held) ? [observed, held] : [held, observed];
   const kind = KINDS[side(more)];
   inputs[file] =
     side(more) === side(less) ||
     (kind !== undefined && side(less) === SIDES.length && less !== kind)
-      ? MOVED
+      ? MOVED_WORKSPACE_INPUT
       : more;
 }
-
-/** An observation that no path has, so it never equals the present state. */
-const MOVED = "moved";
 
 /** The sides of a path, the one that tells most first; a kind has no prefix. */
 const SIDES = ["entries:", "sha256:", "realpath:"];

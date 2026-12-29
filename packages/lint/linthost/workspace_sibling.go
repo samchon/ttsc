@@ -22,7 +22,9 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "go.yaml.in/yaml/v3"
 )
 
@@ -156,8 +158,11 @@ func loadSiblings(
     if len(siblings[config]) == 0 {
       continue
     }
-    entry, enabled, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
-    if err != nil || !enabled {
+    entry, unread, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
+    if unread != nil {
+      prog.warnUnread(config, entry != nil, unread)
+    }
+    if entry == nil {
       // Leave the state for finishLintCycle to release with the other
       // packages that no longer own their cached findings (#3300).
       delete(prog.reachedSiblings, config)
@@ -243,7 +248,7 @@ func runWorkspaceLint(
       // A missing base has no digest. Other failed reads must still wake
       // the watch, without a later read certifying different bytes (#3464).
       var pathErr *os.PathError
-      missing := errors.As(loadErr, &pathErr) && errors.Is(pathErr, os.ErrNotExist)
+      missing := errors.As(loadErr, &pathErr) && absentInput(pathErr)
       for _, name := range failed.inputs.paths {
         observation := "unavailable"
         if missing && filepath.Clean(pathErr.Path) == filepath.Clean(name) {
@@ -339,12 +344,15 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
   }, siblingDir, l.config), l.files, results)
 
   // A whole-sibling hit skips file lookup. A borrowed check still needs
-  // the import proofs of just these files before taking their findings.
+  // the import proofs of just these files before taking their findings. A new
+  // Program can resolve the same specifier to another file.
   standing := func() bool { return engine.standingProjectResults(evaluation) }
   if l.state != nil {
     l.links = prog.linksFor(engine, l.files)
     if l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), l.links, standing) &&
-      (!engine.hasObservedRules || l.state.fileCache.confirmImports(prog.importTargets, l.files)) {
+      (!engine.hasObservedRules || l.state.fileCache.confirmImports(prog.importTargets, l.files) &&
+        l.state.fileCache.confirmModules(programModules{prog.tsProgram}, l.files)) &&
+      (!engine.hasTypeScopedRules || l.state.fileCache.confirmPackages(programModules{prog.tsProgram}, l.files)) {
       l.state.wholeHits.Add(1)
       l.state.cachedLinks = l.links
       l.findings = l.state.cachedFindings
@@ -516,12 +524,15 @@ func recordConfigWorkspaceDependencies(consulted *consultedWorkspaceInputs, depe
 //  2. Otherwise inspect sibling's nearest package.json (dependencies,
 //     devDependencies, optionalDependencies, peerDependencies) for @ttsc/lint.
 //
+// The entry is nil for a sibling that does not lint. A file that could not be
+// read and could have changed the answer is passed over, and unread names it.
+//
 // Siblings often extend one base, so completed keeps what every config declared.
 func resolveSiblingLintPlugin(
   siblingConfig string,
   consulted *consultedWorkspaceInputs,
   completed map[string]tsconfigPluginsResult,
-) (*PluginEntry, bool, error) {
+) (entry *PluginEntry, unread error, err error) {
   resolved, err := readTsconfigPlugins(
     siblingConfig,
     consulted,
@@ -529,67 +540,74 @@ func resolveSiblingLintPlugin(
     completed,
   )
   if err != nil {
-    return nil, false, err
+    return nil, nil, err
   }
+  unread = resolved.unread
   for _, item := range resolved.plugins {
     transform, ok := item.config["transform"].(string)
     if !ok || strings.TrimSpace(transform) == "" {
       continue
     }
-    if !isLintPluginTransform(transform, item.baseDir, consulted) {
+    lints, failed := isLintPluginTransform(transform, item.baseDir, consulted)
+    if !lints {
+      if unread == nil {
+        unread = failed
+      }
       continue
     }
     if enabled, ok := item.config["enabled"].(bool); ok && !enabled {
-      return nil, false, nil
+      return nil, unread, nil
     }
     if err := validateSiblingLintPluginEntry(item.config); err != nil {
-      return nil, false, err
+      return nil, nil, err
     }
     return &PluginEntry{
       Name:   "@ttsc/lint",
       Stage:  "check",
       Config: item.config,
-    }, true, nil
+    }, unread, nil
   }
 
   // No explicit @ttsc/lint entry in tsconfig.json; check nearest package.json.
-  hasLintDep, err := packageManifestDeclaresLint(filepath.Dir(siblingConfig), consulted)
+  hasLintDep, failed, err := packageManifestDeclaresLint(filepath.Dir(siblingConfig), consulted)
   if err != nil {
-    return nil, false, err
+    return nil, nil, err
+  }
+  if unread == nil {
+    unread = failed
   }
   if !hasLintDep {
-    return nil, false, nil
+    return nil, unread, nil
   }
   return &PluginEntry{
     Name:   "@ttsc/lint",
     Stage:  "check",
     Config: map[string]any{},
-  }, true, nil
+  }, unread, nil
 }
+
+var siblingLintPluginEntryKeys = []string{"transform", "enabled", "configFile"}
 
 func validateSiblingLintPluginEntry(entry map[string]any) error {
-  for key := range entry {
-    switch key {
-    case "transform", "enabled", "configFile":
-      continue
-    default:
-      return fmt.Errorf(
-        "@ttsc/lint: tsconfig plugin entry contains unsupported key %q; only \"transform\", \"enabled\", and \"configFile\" are accepted",
-        key,
-      )
-    }
-  }
-  return nil
+  return driver.ValidatePluginEntryKeys(
+    "@ttsc/lint",
+    entry,
+    siblingLintPluginEntryKeys,
+    `only "transform", "enabled", and "configFile" are accepted`,
+  )
 }
 
-func isLintPluginTransform(transform, baseDir string, consulted *consultedWorkspaceInputs) bool {
+// isLintPluginTransform reports whether a transform names @ttsc/lint, by its
+// package or by a path into it. Beside a false, unread is the first file that
+// could not be read on the way to the answer.
+func isLintPluginTransform(transform, baseDir string, consulted *consultedWorkspaceInputs) (lints bool, unread error) {
   normalized := strings.ReplaceAll(strings.TrimSpace(transform), "\\", "/")
   if normalized == "@ttsc/lint" || strings.HasPrefix(normalized, "@ttsc/lint/") {
-    return true
+    return true, nil
   }
   if !filepath.IsAbs(transform) && normalized != "." && normalized != ".." &&
     !strings.HasPrefix(normalized, "./") && !strings.HasPrefix(normalized, "../") {
-    return false
+    return false, nil
   }
   resolved := transform
   if !filepath.IsAbs(resolved) {
@@ -597,29 +615,49 @@ func isLintPluginTransform(transform, baseDir string, consulted *consultedWorksp
   }
   resolved = filepath.Clean(resolved)
   start := resolved
-  if info, err := consulted.Stat(resolved); err != nil || !info.IsDir() {
+  info, err := consulted.Stat(resolved)
+  if err != nil || !info.IsDir() {
     start = filepath.Dir(resolved)
   }
+  if err != nil && !absentInput(err) {
+    unread = fmt.Errorf("read %s: %w", resolved, err)
+  }
   for dir := start; ; dir = filepath.Dir(dir) {
-    pkgPath := filepath.Join(dir, "package.json")
-    info, err := consulted.Stat(pkgPath)
-    if err == nil && info.Mode().IsRegular() {
-      data, readErr := consulted.ReadFile(pkgPath)
-      if readErr != nil {
-        return false
-      }
-      var manifest struct {
-        Name string `json:"name"`
-      }
-      if packagemanifest.Unmarshal(data, &manifest) == nil {
-        return manifest.Name == "@ttsc/lint"
-      }
-      return false
+    var manifest struct {
+      Name string `json:"name"`
     }
-    if dir == filepath.Dir(dir) {
-      return false
+    found, err := readSiblingManifest(filepath.Join(dir, "package.json"), packagemanifest.Unmarshal, &manifest, consulted)
+    if found && err == nil && manifest.Name == "@ttsc/lint" {
+      return true, nil
+    }
+    if unread == nil {
+      unread = err
+    }
+    if found || dir == filepath.Dir(dir) {
+      return false, unread
     }
   }
+}
+
+// readSiblingManifest decodes the manifest at path into manifest and reports
+// whether a file stands there. An error beside a true means that the file has
+// no answer, and beside a false that no one can tell whether it exists.
+func readSiblingManifest(path string, unmarshal func([]byte, any) error, manifest any, consulted *consultedWorkspaceInputs) (found bool, err error) {
+  info, err := consulted.Stat(path)
+  if err != nil && !absentInput(err) {
+    return false, fmt.Errorf("read %s: %w", path, err)
+  }
+  if err != nil || !info.Mode().IsRegular() {
+    return false, nil
+  }
+  data, err := consulted.ReadFile(path)
+  if err != nil {
+    return true, fmt.Errorf("read %s: %w", path, err)
+  }
+  if err := unmarshal(data, manifest); err != nil {
+    return true, fmt.Errorf("parse %s: %w", path, err)
+  }
+  return true, nil
 }
 
 type siblingPackageManifest struct {
@@ -643,7 +681,10 @@ func (m siblingPackageManifest) declaresLint() bool {
   return false
 }
 
-func packageManifestDeclaresLint(pkgDir string, consulted *consultedWorkspaceInputs) (bool, error) {
+// packageManifestDeclaresLint reports whether the package in pkgDir depends on
+// @ttsc/lint. Beside a false, unread is the first manifest whose existence could
+// not be told. A manifest that exists and has no answer is an error.
+func packageManifestDeclaresLint(pkgDir string, consulted *consultedWorkspaceInputs) (declares bool, unread error, err error) {
   dir := filepath.Clean(pkgDir)
   for _, candidate := range []struct {
     name      string
@@ -652,22 +693,22 @@ func packageManifestDeclaresLint(pkgDir string, consulted *consultedWorkspaceInp
     {name: "package.json", unmarshal: packagemanifest.Unmarshal},
     {name: "package.yaml", unmarshal: yaml.Unmarshal},
   } {
-    manifestPath := filepath.Join(dir, candidate.name)
-    info, err := consulted.Stat(manifestPath)
-    if err != nil || !info.Mode().IsRegular() {
-      continue
-    }
-    data, readErr := consulted.ReadFile(manifestPath)
-    if readErr != nil {
-      return false, fmt.Errorf("@ttsc/lint: read %s: %w", manifestPath, readErr)
-    }
     var manifest siblingPackageManifest
-    if err := candidate.unmarshal(data, &manifest); err != nil {
-      return false, fmt.Errorf("@ttsc/lint: parse %s: %w", manifestPath, err)
+    found, err := readSiblingManifest(filepath.Join(dir, candidate.name), candidate.unmarshal, &manifest, consulted)
+    if found && err != nil {
+      return false, nil, fmt.Errorf("@ttsc/lint: %w", err)
     }
-    return manifest.declaresLint(), nil
+    if found && manifest.declaresLint() {
+      return true, nil, nil
+    }
+    if unread == nil {
+      unread = err
+    }
+    if found {
+      break
+    }
   }
-  return false, nil
+  return false, unread, nil
 }
 
 type tsconfigPluginItem struct {
@@ -678,6 +719,9 @@ type tsconfigPluginItem struct {
 type tsconfigPluginsResult struct {
   pluginsDeclared bool
   plugins         []tsconfigPluginItem
+  // unread is a base, or a path on the way to one, that the system refused and
+  // that could have declared other plugins.
+  unread error
 }
 
 type orderedJSONMap interface {
@@ -694,7 +738,7 @@ func readTsconfigPlugins(
   active map[string]struct{},
   completed map[string]tsconfigPluginsResult,
 ) (tsconfigPluginsResult, error) {
-  canonical := realProjectPath(configPath)
+  canonical := pathidentity.Location(configPath)
   if _, cycling := active[canonical]; cycling {
     return tsconfigPluginsResult{}, fmt.Errorf("@ttsc/lint: circular tsconfig extends detected: %s", canonical)
   }
@@ -722,14 +766,33 @@ func readTsconfigPlugins(
     return result, nil
   }
 
+  entries, isList := rootObj["extends"].([]any)
+  if !isList {
+    entries = []any{rootObj["extends"]}
+  }
   var base tsconfigPluginsResult
-  for _, target := range siblingTsconfigBases(configPath, rootObj["extends"], consulted) {
-    inherited, err := readTsconfigPlugins(target, consulted, active, completed)
-    if err != nil {
-      return tsconfigPluginsResult{}, err
+  for _, entry := range entries {
+    name, ok := entry.(string)
+    if !ok {
+      continue
     }
-    if inherited.pluginsDeclared {
-      base = inherited
+    target, unread := siblingTsconfigBase(configPath, name, consulted)
+    if target != "" {
+      inherited, err := readTsconfigPlugins(target, consulted, active, completed)
+      if err != nil {
+        return tsconfigPluginsResult{}, err
+      }
+      // A later list replaces an earlier one, and with it whatever an unread
+      // base before it could have declared.
+      if inherited.pluginsDeclared {
+        base = inherited
+      } else if base.unread == nil {
+        base.unread = inherited.unread
+      }
+    }
+    // A path refused on the way to target would have been taken instead of it.
+    if base.unread == nil {
+      base.unread = unread
     }
   }
 
@@ -757,69 +820,85 @@ func readTsconfigPlugins(
   return result, nil
 }
 
-// siblingTsconfigBases returns the existing files an extends value names, in
-// its order. TypeScript-Go's own config parser selects them, and hands each to
-// the extended config cache instead of reading it.
+// siblingTsconfigBase returns the existing file that one entry of an extends
+// value names, or "" without one. TypeScript-Go's own config parser selects it,
+// and hands it to the extended config cache instead of reading it.
 //
 // The parser gets no config name. With one, it would answer a config that
 // extends itself without asking the cache, and hide the cycle. The empty files
 // list keeps it from listing a directory.
-func siblingTsconfigBases(configPath string, extends any, consulted *consultedWorkspaceInputs) []string {
-  if extends == nil {
-    return nil
-  }
-  bases := &siblingBaseCollector{}
+//
+// The parser takes a path that the system refuses for a missing one, and unread
+// is the first such path. It gets one entry at a time, because it resolves a
+// whole list before it asks for a base, and a refusal would lose its place.
+func siblingTsconfigBase(configPath string, entry string, consulted *consultedWorkspaceInputs) (file string, unread error) {
+  base := &siblingBaseCollector{}
+  disk := &consultedWorkspaceFS{FS: osvfs.FS(), consulted: consulted}
   tsoptions.ParseJsonConfigFileContent(
-    map[string]any{"extends": extends, "files": []any{}},
-    tsoptions.NewDefaultParseConfigHost(consultedWorkspaceFS{FS: osvfs.FS(), consulted: consulted}),
+    map[string]any{"extends": []any{entry}, "files": []any{}},
+    tsoptions.NewDefaultParseConfigHost(disk),
     shimtspath.RootedFilePath(shimtspath.NormalizePath(configPath)).Directory(),
-    nil, "", nil, bases,
+    nil, "", nil, base,
   )
-  return bases.files
+  return base.file, disk.unread
 }
 
-// siblingBaseCollector keeps the bases the compiler resolved and gives it an
-// empty config for each.
+// siblingBaseCollector keeps the base the compiler resolved and gives it an
+// empty config for it.
 type siblingBaseCollector struct {
-  files []string
+  file string
 }
 
 func (c *siblingBaseCollector) GetExtendedConfig(file shimtspath.RootedFilePath, _ shimtspath.PathKey, _ []shimtspath.PathKey, fs vfs.FS) *tsoptions.ExtendedConfigCacheEntry {
   // A path that ends in .json is resolved without a look at the disk.
   if fs.FileExists(file) {
-    c.files = append(c.files, filepath.FromSlash(string(file)))
+    c.file = filepath.FromSlash(string(file))
   }
   return &tsoptions.ExtendedConfigCacheEntry{}
 }
 
 // consultedWorkspaceFS answers the compiler's config lookup and records every
-// path it asks for.
+// path it asks for. Its answers have no room for a refusal, so unread keeps the
+// first one.
 type consultedWorkspaceFS struct {
   vfs.FS
   consulted *consultedWorkspaceInputs
+  unread    error
 }
 
-func (f consultedWorkspaceFS) FileExists(file shimtspath.RootedFilePath) bool {
-  info, err := f.consulted.Stat(filepath.FromSlash(string(file)))
+func (f *consultedWorkspaceFS) FileExists(file shimtspath.RootedFilePath) bool {
+  name := filepath.FromSlash(string(file))
+  info, err := f.consulted.Stat(name)
+  f.note(name, err)
   return err == nil && info.Mode().IsRegular()
 }
 
-func (f consultedWorkspaceFS) DirectoryExists(directory shimtspath.RootedDirectoryPath) bool {
-  info, err := f.consulted.Stat(filepath.FromSlash(string(directory)))
+func (f *consultedWorkspaceFS) DirectoryExists(directory shimtspath.RootedDirectoryPath) bool {
+  name := filepath.FromSlash(string(directory))
+  info, err := f.consulted.Stat(name)
+  f.note(name, err)
   return err == nil && info.IsDir()
 }
 
-func (f consultedWorkspaceFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
-  data, err := f.consulted.ReadFile(filepath.FromSlash(string(file)))
+func (f *consultedWorkspaceFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
+  name := filepath.FromSlash(string(file))
+  data, err := f.consulted.ReadFile(name)
+  f.note(name, err)
   if err != nil {
     return "", false
   }
   return vfs.DecodeBytes(string(data))
 }
 
+func (f *consultedWorkspaceFS) note(name string, err error) {
+  if f.unread == nil && err != nil && !absentInput(err) {
+    f.unread = fmt.Errorf("read %s: %w", name, err)
+  }
+}
+
 // Realpath keeps the asked path. The base is then read through its link, and
 // the read records both the link and its target.
-func (f consultedWorkspaceFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
+func (f *consultedWorkspaceFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
   return path
 }
 

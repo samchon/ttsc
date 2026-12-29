@@ -11,11 +11,19 @@
 const { Buffer } = require("node:buffer");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
-const { createRequire, registerHooks } = require("node:module");
+const {
+  createRequire,
+  isBuiltin,
+  registerHooks,
+  syncBuiltinESMExports,
+} = require("node:module");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 
 const MISSING_DIGEST = createHash("sha256").update("missing\0").digest("hex");
+
+// A walk that ends at whatever module it finds first.
+const ANY_MODULE = Symbol("any module");
 
 // The ITtscLintConfig keys that survive the JSON round trip to the host.
 const CONFIG_KEYS = new Set([
@@ -43,49 +51,90 @@ const SOURCE_MODULE_EXTENSIONS = [
   ".cjs",
 ];
 
+// The variables that no record holds. ttsc sets its own for each process that it
+// starts and gives each a scratch folder, so the plugin factory and the native
+// host never agree about them. Node reads the last one when it loads a module.
+const PRIVATE_VARIABLES = "TTS[CX]_.*|TE?MP|TMPDIR|WATCH_REPORT_DEPENDENCIES";
+// What a package manager and a shell say about the script that runs. The
+// packages of a workspace differ in it, so a listing leaves it out.
+const SCRIPT_VARIABLES =
+  "(?:npm|NPM)_.*|PNPM_PACKAGE_NAME|INIT_CWD|OLDPWD|PWD|SHLVL|_";
+
 module.exports = {
   createDependencyGraph,
+  createEnvironmentRecord,
   evaluateLintConfig,
   runLintConfigLoader,
 };
 
 // runLintConfigLoader is the whole program of a loader process. The result
-// travels through a private file, because user code may write to stdout.
+// travels through a private file, because user code may write to stdout. The
+// last argument tells that the process compiles the modules it loads.
 async function runLintConfigLoader(
   configUrl,
   resolutionRoot,
   configChain,
   outputPath,
+  compiled,
 ) {
+  let graph;
+  let environment;
   try {
-    const { dependencies, entries, value } = await evaluateLintConfig(
+    graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot));
+    environment = createEnvironmentRecord();
+    const answer = await evaluateLintConfig(
       configUrl,
       resolutionRoot,
       configChain,
+      { compiled, environment, graph },
     );
     let result;
     try {
-      result = JSON.stringify({ dependencies, entries, value });
+      result = JSON.stringify(answer);
     } catch (error) {
       // Contributors are read from live objects, so a caller that asked for
       // them does not depend on what JSON can hold.
-      if (entries === undefined) throw error;
-      result = JSON.stringify({ dependencies, entries });
+      if (answer.entries === undefined) throw error;
+      result = JSON.stringify({ ...answer, value: undefined });
     }
     fs.writeFileSync(outputPath, result, "utf8");
   } catch (error) {
-    reportLoaderFailure(error, outputPath);
+    reportLoaderFailure(error, graph, environment, outputPath);
   }
 }
 
 // evaluateLintConfig imports a config and resolves what it exports. The chain
 // names the config files whose extends led here, or is null when the caller
 // reads the config alone and resolves neither its contributors nor its bases.
-// The caller reports a config that is no object, so it gets no value.
-async function evaluateLintConfig(configUrl, resolutionRoot, configChain) {
-  const graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot));
-  const hooks = registerHooks({ resolve: graph.resolve });
+// The caller reports a config that is no object, so it gets no value. One that
+// needs the inputs of a failure too brings the records that hold them.
+//
+// Resolving and compiling a module is no work of the config, so what these ask
+// the environment is not recorded. The load hook is registered only where a
+// module is compiled, because on some releases of plain Node its mere presence
+// changes what an imported CommonJS module can require.
+async function evaluateLintConfig(
+  configUrl,
+  resolutionRoot,
+  configChain,
+  {
+    compiled = false,
+    environment = createEnvironmentRecord(),
+    graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot)),
+  } = {},
+) {
+  const quiet = (hook) => (request, context, next) =>
+    environment.quietly(() => hook(request, context, next));
+  const hooks = registerHooks({
+    resolve: quiet(graph.resolve),
+    ...(compiled && {
+      load: quiet((url, context, nextLoad) => nextLoad(url, context)),
+    }),
+  });
   try {
+    process.env = environment.observed;
+    // An import of `env` from node:process holds the object of the last sync.
+    syncBuiltinESMExports();
     const location = fileURLToPath(configUrl);
     const config = await resolveConfig(
       await importConfig(location, configUrl),
@@ -99,8 +148,15 @@ async function evaluateLintConfig(configUrl, resolutionRoot, configChain) {
       isObject(config) && !Array.isArray(config)
         ? toSerializableConfig(config)
         : undefined;
-    return { dependencies: graph.finalizeDependencies(), entries, value };
+    return {
+      dependencies: graph.finalizeDependencies(),
+      entries,
+      environment: environment.finalize(),
+      value,
+    };
   } finally {
+    process.env = environment.original;
+    syncBuiltinESMExports();
     hooks.deregister();
   }
 }
@@ -118,18 +174,30 @@ async function importConfig(location, url) {
 // as data through the result file the parent already reads. Only a well-formed
 // envelope is honoured there, so a partially written or unrelated file leaves
 // the process status to speak for itself.
-function reportLoaderFailure(error, outputPath) {
+//
+// A failure stands until one of its inputs changes, and the broken file can be
+// one the config imports. So the envelope names what was read until then. A
+// failure without a graph, or whose record cannot be finished, has its reason
+// alone (samchon/ttsc#3898).
+function reportLoaderFailure(error, graph, environment, outputPath) {
   // The trailing newline ends the stack as a line of its own. Without it the
   // parent's own message, written to this same stream, starts mid-line.
   process.stderr.write(
     (error && error.stack ? error.stack : String(error)) + "\n",
   );
+  let dependencies;
+  try {
+    dependencies = graph?.finalizeDependencies();
+  } catch {
+  }
   try {
     fs.writeFileSync(
       outputPath,
       JSON.stringify({
         __ttscLoaderError:
           error && error.message ? String(error.message) : String(error),
+        dependencies,
+        environment: environment?.finalize(),
       }),
       "utf8",
     );
@@ -298,10 +366,133 @@ function extractPluginSource(value, location) {
   return typeof source === "string" ? source : undefined;
 }
 
+// createEnvironmentRecord observes what one evaluation asks the environment
+// (samchon/ttsc#3906).
+//
+// Its answer is a question, which the process that keeps the evaluation answers
+// from its own environment: the names that were asked for, set or not, and
+// whether the environment was listed. The values stay out, since the config can
+// have written them itself.
+//
+// A copy lists the names and then reads each one, as a spread and a child
+// process without an environment of its own do. It depends on every value, but
+// asks for none by its name. So the reads count by their names until the last
+// one shows a copy. A loop that picks a few names, or a package that lists them
+// without a value, depends on no more than that.
+//
+// Object.getOwnPropertyDescriptors takes every value with the same calls that
+// Object.keys makes, so it counts as a listing of names. Native code, a worker
+// thread and util.inspect reach the variables around this object. Nothing
+// observes them.
+function createEnvironmentRecord(original = process.env) {
+  const unrecorded = new RegExp(
+    "^(?:" + PRIVATE_VARIABLES + ")$",
+    process.platform === "win32" ? "i" : "",
+  );
+  const reads = new Set();
+  let listing;
+  // Of the names of the last listing, those that nothing described and nothing
+  // read since, and those that a read since then recorded.
+  let undescribed = new Set();
+  let unread = new Set();
+  let copied = new Set();
+  let muted = 0;
+  const observed = new Proxy(original, {
+    get(target, name) {
+      if (muted === 0) {
+        const listed = unread.delete(name);
+        if (recordRead(name) && listed) copied.add(name);
+        if (listed && unread.size === 0) {
+          listing.values = true;
+          for (const copy of copied) reads.delete(copy);
+        }
+      }
+      return target[name];
+    },
+    // Without this trap Node refuses the assignment, because it arrives as the
+    // definition of a property that states a value alone.
+    set(target, name, value) {
+      target[name] = value;
+      return true;
+    },
+    has(target, name) {
+      if (muted === 0) recordRead(name);
+      return name in target;
+    },
+    // A listing of the enumerable names describes each of them once.
+    getOwnPropertyDescriptor(target, name) {
+      if (muted === 0 && !undescribed.delete(name)) recordRead(name);
+      return Reflect.getOwnPropertyDescriptor(target, name);
+    },
+    ownKeys(target) {
+      const names = Reflect.ownKeys(target);
+      if (muted === 0) {
+        listing ??= {
+          values: false,
+          unlisted: "^(?:" + PRIVATE_VARIABLES + "|" + SCRIPT_VARIABLES + ")$",
+        };
+        undescribed = new Set(names);
+        unread = new Set(names);
+        copied = new Set();
+      }
+      return names;
+    },
+  });
+  return { finalize, observed, original, quietly };
+
+  // finalize returns the question. `unlisted` matches the names that a listing
+  // leaves out, in the syntax that JavaScript and Go share. On Windows it is
+  // asked about names in upper case.
+  function finalize() {
+    return { reads: [...reads].sort(), listing };
+  }
+
+  // quietly runs work that is not the config's own.
+  function quietly(run) {
+    muted++;
+    try {
+      return run();
+    } finally {
+      muted--;
+    }
+  }
+
+  // recordRead reports whether the name is new to the record.
+  function recordRead(name) {
+    if (
+      typeof name !== "string" ||
+      name === "" ||
+      reads.has(name) ||
+      unrecorded.test(name)
+    )
+      return false;
+    reads.add(name);
+    return true;
+  }
+}
+
 // createDependencyGraph records the module graph one evaluation walks, through
 // the resolve hook, and what every resolution in it depended on.
+//
+// The places a request can be found in are read before the resolver is asked. A
+// module that appears while it runs then differs from the first reading at the
+// end. Read afterwards, it would stand in the record of an answer that was made
+// without it. Asking again would not help, because Node keeps the paths and the
+// manifests it found.
+//
+// A graph has thousands of requests, most of them for a place that was read
+// already. The modules of a directory therefore share the walk of a request, and
+// each input is read once in a walk and once at the end.
 function createDependencyGraph(configUrl, resolutionRoot) {
   const dependencies = new Map();
+  // The first reading of each input by kind and path, recorded or not.
+  const readings = new Map();
+  // The manifests of the packages that were walked, as they were first read.
+  const manifests = new Map();
+  // The walks of each request, by the importer's directory.
+  const searches = new Map();
+  // The places of the walk that is running.
+  let places = [];
   const graphNodes = new Map();
   const graphEdges = [];
   const configLocation = fileURLToPath(configUrl);
@@ -331,25 +522,37 @@ function createDependencyGraph(configUrl, resolutionRoot) {
   for (const spelling of configUrlSpellings) {
     graphNodes.set(spelling, configLocation);
   }
-  // reads counts the inputs whose content a record read.
+  // reads counts how often the content of an input was read.
   const graph = { finalizeDependencies, reads: 0, recordBase, resolve };
-  recordDependency(
-    "file",
-    configLocation,
-    configUrlSpellings,
-    createHash("sha256").update(fs.readFileSync(configLocation)).digest("hex"),
-  );
-  recordPackageManifests(configLocation, configUrlSpellings);
+  recordEntryModule(configLocation, configUrlSpellings);
 
   return graph;
 
   function resolve(specifier, context, nextResolve) {
-    const resolved = nextResolve(specifier, context);
+    const parent = context.parentURL && new URL(context.parentURL).href;
+    const parentLocation = graphNodes.get(parent);
+    const search =
+      parentLocation === undefined
+        ? undefined
+        : requestSearch(specifier, parent, parentLocation, context.conditions);
+    let resolved;
+    try {
+      resolved = nextResolve(specifier, context);
+    } catch (error) {
+      // A config may catch a failed request and go on without the module. The
+      // places that were searched then decide the answer as much as a module
+      // that was found. A folder that is new takes the walk past the one that
+      // lacked it, which is then found at the end.
+      if (search !== undefined) {
+        recordPlaces(failedPlaces(search), [parent]);
+        search.owners.add(parent);
+      }
+      throw error;
+    }
     if (typeof resolved.url !== "string" || !resolved.url.startsWith("file:")) {
       return resolved;
     }
     const url = new URL(resolved.url).href;
-    const parent = context.parentURL && new URL(context.parentURL).href;
     const location = fileURLToPath(url);
     // The entry is recognized by what was asked for, not only by what came
     // back. A module URL is assigned by whoever loaded it: a compiling loader
@@ -363,7 +566,7 @@ function createDependencyGraph(configUrl, resolutionRoot) {
       configEntryUrls.has(specifier) ||
       url === new URL(configUrl).href ||
       samePhysicalPath(location, configLocation);
-    if (!entry && (parent === undefined || !graphNodes.has(parent))) {
+    if (!entry && search === undefined) {
       return resolved;
     }
     graphNodes.set(url, location);
@@ -381,13 +584,15 @@ function createDependencyGraph(configUrl, resolutionRoot) {
           pathHasNodeModules(location) && !isLocalModuleSpecifier(specifier),
         parent,
       });
-      recordResolutionTopology(
-        specifier,
-        parent,
-        url,
-        location,
-        context.conditions,
+      recordPlaces(
+        search === undefined
+          ? listPlaces(() => listModule(location))
+          : answeredPlaces(search, location),
+        [parent, url],
       );
+      // The answer ended the search, so what lay beyond it is no input. One that
+      // moved while the resolver ran is found at the end.
+      if (search !== undefined) search.owners.add(parent).add(url);
     }
     recordDependency("file", location, [url]);
     return resolved;
@@ -403,85 +608,194 @@ function createDependencyGraph(configUrl, resolutionRoot) {
       packageBoundary: false,
       parent: pathToFileURL(parentLocation).href,
     });
-    recordDependency(
-      "file",
-      location,
-      [url],
-      createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
-    );
-    recordPackageManifests(location, [url]);
+    recordEntryModule(location, [url]);
     return url;
   }
 
-  // recordDependency reads an input the first time a resolution names it. Most
-  // resolutions name the same directories and manifests again, and add owners.
+  // recordEntryModule records a config, which the evaluation loads by its path.
+  function recordEntryModule(location, owners) {
+    recordDependency(
+      "file",
+      location,
+      owners,
+      createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
+    );
+    recordPlaces(listPlaces(() => listPackageManifests(location)), owners);
+  }
+
+  // recordDependency makes an input part of the record, with its first reading,
+  // or adds owners to one that is recorded already.
   //
   // finalizeDependencies reads every input once more. The signature holds the
   // time of the last change, which nothing sets back, so whatever moves in
   // between is seen there even when its content returns.
   function recordDependency(kind, location, owners, digest) {
-    if (recordAgain(kind, location, owners)) return;
-    const signature = dependencyMetadataSignature(location);
-    graph.reads++;
-    digest ??= currentDependencyDigest(kind, location);
-    dependencies.set(kind + "\0" + location, {
-      digest: signature === undefined ? "" : digest,
-      identityStable: signature !== undefined,
-      kind,
-      names: undefined,
-      owners: new Set(owners),
-      path: location,
-      realpath: dependencyRealpath(location),
-      signature,
-    });
-  }
-
-  // recordAgain adds the owners of an input that is recorded already, and
-  // reports whether it is.
-  function recordAgain(kind, location, owners) {
-    const dependency = dependencies.get(kind + "\0" + location);
-    if (dependency === undefined) return false;
+    const key = kind + "\0" + location;
+    let dependency = dependencies.get(key);
+    if (dependency === undefined) {
+      dependency = {
+        ...readInput(kind, location, digest),
+        kind,
+        names: undefined,
+        owners: new Set(),
+        path: location,
+      };
+      dependencies.set(key, dependency);
+    }
     for (const owner of owners) dependency.owners.add(owner);
-    return true;
+    return dependency;
   }
 
-  function recordResolutionTopology(
-    specifier,
-    parentUrl,
-    childUrl,
-    childLocation,
-    conditions,
-  ) {
-    const owners = [parentUrl, childUrl];
-    const parentLocation = graphNodes.get(parentUrl);
-    if (parentLocation !== undefined && isLocalModuleSpecifier(specifier)) {
-      recordLocalModuleTopology(specifier, parentUrl, parentLocation, owners);
+  // readInput returns the first reading of an input, which it takes now if the
+  // evaluation has not met the input yet.
+  function readInput(kind, location, digest) {
+    const key = kind + "\0" + location;
+    let reading = readings.get(key);
+    if (reading === undefined) {
+      const signature = dependencyMetadataSignature(location);
+      digest ??= currentDependencyDigest(kind, location);
+      graph.reads++;
+      reading = {
+        digest: signature === undefined ? "" : digest,
+        identityStable: signature !== undefined,
+        realpath: dependencyRealpath(location),
+        signature,
+      };
+      readings.set(key, reading);
     }
-    recordDirectoryDependency(path.dirname(childLocation), owners, [
-      path.basename(childLocation),
+    return reading;
+  }
+
+  // inputMoved reads an input again and reports whether it differs from its
+  // first reading. The times around a name that is missing belong to the folders
+  // above it, so nameOnly leaves the signature out.
+  function inputMoved(kind, location, reading, nameOnly) {
+    graph.reads++;
+    return (
+      currentDependencyDigest(kind, location) !== reading.digest ||
+      dependencyRealpath(location) !== reading.realpath ||
+      (!nameOnly && dependencyMetadataSignature(location) !== reading.signature)
+    );
+  }
+
+  // listPlaces runs a walk and returns the places it named. Their owners are
+  // those the places were recorded for.
+  function listPlaces(walk) {
+    const outer = places;
+    places = [];
+    try {
+      walk();
+      return { owners: new Set(), places };
+    } finally {
+      places = outer;
+    }
+  }
+
+  // list names a place of the running walk and reads it if nothing has yet. A
+  // "level" is the entry of a node_modules directory a search asked for, of
+  // which only the name counts.
+  function list(kind, location, names) {
+    readInput(kind === "level" ? "entry" : kind, location);
+    places.push({ kind, location, names });
+  }
+
+  // recordPlaces makes the places of a walk inputs of owners. A directory takes
+  // part in a resolution only through the names a resolver probes there. With
+  // names, the record stays current while those entries hold their existence,
+  // kind and link target, so a log file or a scratch module beside the config
+  // changes nothing (samchon/ttsc#2146). Without names every entry counts, and a
+  // directory recorded that way once stays so.
+  function recordPlaces(walked, owners) {
+    const fresh = owners.filter((owner) => !walked.owners.has(owner));
+    if (fresh.length === 0) return;
+    for (const owner of fresh) walked.owners.add(owner);
+    for (const { kind, location, names } of walked.places) {
+      const input = kind === "level" ? "entry" : kind;
+      const known = dependencies.has(input + "\0" + location);
+      const dependency = recordDependency(input, location, fresh);
+      if (kind === "level" && !known) dependency.nameOnly = true;
+      if (kind !== "directory") continue;
+      if (names === undefined) dependency.names = undefined;
+      else if (!known) dependency.names = new Set(names);
+      else for (const name of names) dependency.names?.add(name);
+    }
+  }
+
+  // requestSearch walks the places a request can be found in, before anything
+  // answers it and once for all the modules of a directory. The walk ends where
+  // a module is found, as the resolver's does.
+  function requestSearch(specifier, parentUrl, parentLocation, conditions) {
+    const key = JSON.stringify([
+      path.dirname(parentLocation),
+      specifier,
+      conditions,
     ]);
-    recordPackageManifests(childLocation, owners);
-    if (
-      parentLocation !== undefined &&
-      !isLocalModuleSpecifier(specifier) &&
-      !recordPackageScopeResolution(
-        specifier,
-        parentLocation,
-        childLocation,
-        owners,
-        conditions,
-      )
-    ) {
-      recordNodeModulesSearchDirectories(
-        parentLocation,
-        specifier,
-        childLocation,
-        owners,
-        conditions,
-      );
+    let search = searches.get(key);
+    if (search === undefined) {
+      const local = isLocalModuleSpecifier(specifier);
+      const walk = (childLocation) =>
+        listPlaces(() => {
+          if (local) listLocalModule(specifier, parentUrl, parentLocation);
+          else
+            listPackageRequest(
+              specifier,
+              parentLocation,
+              childLocation,
+              conditions,
+            );
+          if (typeof childLocation === "string") listModule(childLocation);
+        });
+      search = {
+        ahead: walk(ANY_MODULE),
+        answers: new Map(),
+        failure: undefined,
+        local,
+        // The modules of the graph that asked for it, answered or not, and those
+        // that answered.
+        owners: new Set(),
+        walk,
+      };
+      searches.set(key, search);
     }
+    return search;
   }
 
+  // failedPlaces returns the places of a request without an answer. What a local
+  // request probes does not depend on the answer. The search of a package goes
+  // on where the walk ahead ended.
+  function failedPlaces(search) {
+    if (search.local) return search.ahead;
+    return (search.failure ??= search.walk(undefined));
+  }
+
+  // answeredPlaces returns the places that decided for a module.
+  function answeredPlaces(search, childLocation) {
+    let answer = search.answers.get(childLocation);
+    if (answer === undefined) {
+      answer = search.local
+        ? {
+            owners: new Set(),
+            places: [
+              ...search.ahead.places,
+              ...listPlaces(() => listModule(childLocation)).places,
+            ],
+          }
+        : search.walk(childLocation);
+      search.answers.set(childLocation, answer);
+    }
+    return answer;
+  }
+
+  // listModule lists what a found module depends on beside its content.
+  function listModule(location) {
+    list("directory", path.dirname(location), [path.basename(location)]);
+    listPackageManifests(location);
+  }
+
+  // listPackageRequest lists the places of a request that names no path. The
+  // walk ends at childLocation. Without one it lists what a failed request
+  // passed, and with ANY_MODULE it ends where a resolver finds a module.
+  //
   // Node settles two kinds of bare request inside the importer's own package
   // scope instead of searching node_modules levels: a "#" subpath import through
   // the scope's imports field (PACKAGE_IMPORTS_RESOLVE), and the package's own
@@ -492,85 +806,46 @@ function createDependencyGraph(configUrl, resolutionRoot) {
   // scope lookup does, so the manifest chain up to the scope is recorded with the
   // selected target, and an imports target naming a package continues as that
   // package's node_modules search from the scope. When the scope does not
-  // reproduce the runtime's choice, false keeps the caller's broader search.
-  function recordPackageScopeResolution(
+  // reproduce the runtime's choice, the broader search is listed.
+  function listPackageRequest(
     specifier,
     parentLocation,
     childLocation,
-    owners,
     conditions,
   ) {
-    const imports = specifier.startsWith("#");
-    const packageName = imports ? undefined : modulePackageName(specifier);
-    if (!imports && packageName === undefined) return false;
-    const manifest = packageScopeManifest(parentLocation);
-    if (manifest === undefined) return false;
-    let metadata;
-    try {
-      metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-    } catch {
-      return false;
+    const answered = typeof childLocation === "string";
+    if (!answered) {
+      // Neither a builtin module nor a URL of another scheme names a file.
+      if (isBuiltin(specifier) || /^[a-z][a-z\d+.-]+:/i.test(specifier)) return;
+      listPackageManifests(parentLocation);
     }
-    if (!isObject(metadata)) return false;
-    const selection = new Set(conditions);
-    let target;
-    if (imports) {
-      if (!isObject(metadata.imports)) return false;
-      target = selectPackageImportsTarget(metadata.imports, specifier, selection);
-    } else {
-      if (
-        metadata.name !== packageName ||
-        metadata.exports === undefined ||
-        metadata.exports === null
-      ) {
-        return false;
-      }
-      target = selectPackageExportsTarget(
-        metadata.exports,
-        "." + specifier.slice(packageName.length),
-        selection,
-      );
-    }
-    if (typeof target !== "string") return false;
-    if (!target.startsWith("./")) {
-      if (!imports) return false;
-      recordPackageManifests(parentLocation, owners);
-      recordNodeModulesSearchDirectories(
-        manifest,
-        target,
+    const scoped = packageScopeTarget(specifier, parentLocation, conditions);
+    if (answered && scoped !== undefined) listPackageManifests(parentLocation);
+    if (scoped !== undefined && !scoped.target.startsWith("./")) {
+      listNodeModulesSearch(
+        scoped.manifest,
+        scoped.target,
         childLocation,
-        owners,
         conditions,
       );
-      return true;
+      return;
     }
-    const candidate = packageExportsTarget(path.dirname(manifest), target);
+    const candidate =
+      scoped &&
+      packageExportsTarget(path.dirname(scoped.manifest), scoped.target);
     if (
-      candidate === undefined ||
-      !packagePathCandidateMatchesChild(candidate, childLocation, false)
+      candidate !== undefined &&
+      (!answered ||
+        packagePathCandidateMatchesChild(candidate, childLocation, false))
     ) {
-      return false;
+      listPackagePathCandidate(candidate);
+      return;
     }
-    recordPackageManifests(parentLocation, owners);
-    recordPackagePathCandidate(candidate, owners);
-    return true;
-  }
-
-  // A directory takes part in a resolution only through the names a resolver
-  // probes there. With names, the record stays current while those entries hold
-  // their existence, kind and link target, so a log file or a scratch module
-  // beside the config changes nothing (samchon/ttsc#2146). Without names every
-  // entry counts, and a directory recorded that way once stays so.
-  function recordDirectoryDependency(location, owners, names) {
-    const key = "directory\0" + location;
-    const previous = dependencies.get(key);
-    const narrowed =
-      names !== undefined &&
-      (previous === undefined || previous.names !== undefined);
-    recordDependency("directory", location, owners);
-    dependencies.get(key).names = narrowed
-      ? new Set([...(previous === undefined ? [] : previous.names), ...names])
-      : undefined;
+    // The scope decided by itself, also with an imports field that has no target
+    // for the request.
+    if (!answered && (scoped !== undefined || specifier.startsWith("#")))
+      return;
+    listNodeModulesSearch(parentLocation, specifier, childLocation, conditions);
   }
 
   // Observe one path's own existence and link topology instead of enumerating the
@@ -586,21 +861,20 @@ function createDependencyGraph(configUrl, resolutionRoot) {
   // could pick, and a resolution path routinely passes through an ancestor
   // directly beneath it -- /var on macOS is a symlink whose parent is the root --
   // so digesting the parent there enumerates the entire filesystem root on every
-  // config load, outside the project boundary. Record that one ancestor instead.
-  function recordAncestorDependency(parent, entry, root, owners, names) {
+  // config load, outside the project boundary. List that one ancestor instead.
+  function listAncestor(parent, entry, root, names) {
     if (parent !== root) {
-      recordDirectoryDependency(parent, owners, names);
+      list("directory", parent, names);
       return;
     }
-    recordEntryDependency(entry, owners);
-    for (const name of names)
-      recordEntryDependency(path.join(parent, name), owners);
+    list("entry", entry);
+    for (const name of names) list("entry", path.join(parent, name));
   }
 
   // A relative request probes the named path, then its extensions, then the
   // directory of that name. An import reads the specifier as a URL and a require
-  // reads it as a path, so both spellings are recorded.
-  function recordLocalModuleTopology(specifier, parentUrl, parentLocation, owners) {
+  // reads it as a path, so both spellings are listed.
+  function listLocalModule(specifier, parentUrl, parentLocation) {
     const locations = new Set();
     if (!specifier.startsWith("file:"))
       locations.add(path.resolve(path.dirname(parentLocation), specifier));
@@ -609,7 +883,7 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     } catch {
     }
     for (const location of locations) {
-      recordPackagePathCandidate(location, owners);
+      listPackagePathCandidate(location);
       const parent = path.dirname(location);
       let directory = false;
       try {
@@ -618,39 +892,33 @@ function createDependencyGraph(configUrl, resolutionRoot) {
       }
       if (!directory) continue;
       // A file of the same name is probed before the directory.
-      recordAncestorDependency(
+      listAncestor(
         parent,
         location,
         path.parse(location).root,
-        owners,
         moduleCandidateNames(location),
       );
-      const manifest = path.join(location, "package.json");
-      if (!recordOptionalFileDependency(manifest, owners)) continue;
-      try {
-        const metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-        if (isObject(metadata) && typeof metadata.main === "string")
-          recordPackagePathCandidate(path.resolve(location, metadata.main), owners);
-      } catch {
-      }
+      const main = readManifest(path.join(location, "package.json"))?.main;
+      if (typeof main === "string")
+        listPackagePathCandidate(path.resolve(location, main));
     }
   }
 
-  function recordEntryDependency(location, owners) {
-    recordDependency("entry", location, owners);
-  }
-
-  // recordOptionalFileDependency reports whether the file was there when it was
-  // first asked for.
-  function recordOptionalFileDependency(location, owners) {
-    if (recordAgain("file", location, owners)) return true;
-    if (recordAgain("optional-file", location, owners)) return false;
+  // listOptionalFile reports whether the file was there when it was first asked
+  // for.
+  function listOptionalFile(location) {
+    for (const kind of ["file", "optional-file"]) {
+      if (!readings.has(kind + "\0" + location)) continue;
+      list(kind, location);
+      return kind === "file";
+    }
     try {
       if (fs.statSync(location, { throwIfNoEntry: false })?.isFile()) {
         const digest = createHash("sha256")
           .update(fs.readFileSync(location))
           .digest("hex");
-        recordDependency("file", location, owners, digest);
+        readInput("file", location, digest);
+        list("file", location);
         return true;
       }
     } catch {
@@ -658,26 +926,44 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     // This lookup already skipped the candidate. A second probe here could
     // certify a file that appeared after that decision. The closing probe
     // must compare against the original negative answer (#3377).
-    recordDependency("optional-file", location, owners, MISSING_DIGEST);
+    readInput("optional-file", location, MISSING_DIGEST);
+    list("optional-file", location);
     return false;
   }
 
-  function recordPackageManifests(location, owners) {
+  function listPackageManifests(location) {
     let current = path.dirname(location);
     while (true) {
-      const manifest = path.join(current, "package.json");
-      if (recordOptionalFileDependency(manifest, owners)) return;
+      if (listOptionalFile(path.join(current, "package.json"))) return;
       const parent = path.dirname(current);
       if (parent === current || path.basename(current) === "node_modules") return;
       current = parent;
     }
   }
 
-  function recordNodeModulesSearchDirectories(
+  // readManifest lists a manifest and returns its object, or nothing when the
+  // file is missing or holds none.
+  function readManifest(location) {
+    if (!listOptionalFile(location)) return undefined;
+    if (!manifests.has(location)) {
+      let value;
+      try {
+        value = JSON.parse(fs.readFileSync(location, "utf8").replace(/^\uFEFF/, ""));
+      } catch {
+      }
+      manifests.set(location, isObject(value) ? value : undefined);
+    }
+    return manifests.get(location);
+  }
+
+  // The search ends at the level that holds the child. Without a child it failed,
+  // and every level up to the root of the volume took part. The listings and
+  // times of the folders on the way, a home folder among them, change while a
+  // config runs, so such a level is listed by its name alone.
+  function listNodeModulesSearch(
     parentLocation,
     specifier,
     childLocation,
-    owners,
     conditions,
   ) {
     const packageName = modulePackageName(specifier);
@@ -687,14 +973,16 @@ function createDependencyGraph(configUrl, resolutionRoot) {
         : undefined;
     let current = path.dirname(parentLocation);
     while (true) {
-      recordDirectoryDependency(current, owners, ["node_modules"]);
       const modules = path.join(current, "node_modules");
+      if (typeof childLocation === "string")
+        list("directory", current, ["node_modules"]);
+      else list("level", modules);
       try {
         if (fs.statSync(modules).isDirectory()) {
           // A request that names no package leaves unknown which entry settles it.
-          recordDirectoryDependency(
+          list(
+            "directory",
             modules,
-            owners,
             packageName === undefined
               ? undefined
               : scope !== undefined
@@ -705,9 +993,9 @@ function createDependencyGraph(configUrl, resolutionRoot) {
             const scoped = path.join(modules, scope);
             try {
               if (fs.statSync(scoped).isDirectory()) {
-                recordDirectoryDependency(
+                list(
+                  "directory",
                   scoped,
-                  owners,
                   packageName === undefined
                     ? undefined
                     : moduleCandidateNames(path.join(modules, packageName)),
@@ -717,12 +1005,11 @@ function createDependencyGraph(configUrl, resolutionRoot) {
             }
           }
           if (packageName !== undefined) {
-            const selected = recordPackageCandidateTopology(
+            const selected = listPackageCandidate(
               modules,
               packageName,
               specifier,
               childLocation,
-              owners,
               conditions,
             );
             if (
@@ -747,12 +1034,11 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     }
   }
 
-  function recordPackageCandidateTopology(
+  function listPackageCandidate(
     modules,
     packageName,
     specifier,
     childLocation,
-    owners,
     conditions,
   ) {
     const packageRoot = path.join(modules, packageName);
@@ -764,123 +1050,94 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     const subpath = specifier
       .slice(packageName.length)
       .replace(/^[/\\]+/, "");
-    const rootTopology = recordPackageRootTopology(
+    const root = listPackageRoot(
       packageRoot,
-      owners,
       subpath === "",
       subpath === "" ? "." : "./" + subpath.replaceAll("\\", "/"),
       childLocation,
       conditions,
     );
-    if (subpath !== "" && !rootTopology.hasExports) {
+    if (subpath !== "" && !root.hasExports) {
       return (
-        recordPackageSubpathTopology(
-          packageRoot,
-          subpath,
-          childLocation,
-          owners,
-        ) || rootTopology.selected
+        listPackageSubpath(packageRoot, subpath, childLocation) || root.selected
       );
     }
-    return rootTopology.selected;
+    return root.selected;
   }
 
-  function recordPackageRootTopology(
+  function listPackageRoot(
     packageRoot,
-    owners,
     useMain,
     packageSubpath,
     childLocation,
     conditions,
   ) {
     const normalizedRoot = path.resolve(packageRoot);
-    const manifest = path.join(normalizedRoot, "package.json");
-    const legacySelected = () =>
-      useMain &&
-      packagePathCandidateMatchesChild(normalizedRoot, childLocation, true);
-    if (!recordOptionalFileDependency(manifest, owners)) {
-      const selected = legacySelected();
-      if (!selected) {
-        recordPackageIndexCandidates(normalizedRoot, useMain, owners);
+    const value = readManifest(path.join(normalizedRoot, "package.json"));
+    if (value?.exports !== undefined && value.exports !== null) {
+      const target = selectPackageExportsTarget(
+        value.exports,
+        packageSubpath,
+        new Set(conditions),
+      );
+      const candidate =
+        typeof target === "string"
+          ? packageExportsTarget(normalizedRoot, target)
+          : undefined;
+      const selected =
+        candidate !== undefined &&
+        packagePathCandidateMatchesChild(candidate, childLocation, false);
+      if (selected) {
+        listPackagePathCandidate(candidate);
+      } else if (candidate !== undefined) {
+        // A nearer package the search skipped starts winning the moment its
+        // own active target appears, and neither the parent node_modules
+        // listing nor the manifest changes when only that file is created.
+        listOptionalFile(candidate);
       }
-      return { hasExports: false, selected };
+      return { hasExports: true, selected };
     }
-    try {
-      const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-      if (value !== null && typeof value === "object") {
-        const hasExports =
-          value.exports !== undefined && value.exports !== null;
-        if (hasExports) {
-          const target = selectPackageExportsTarget(
-            value.exports,
-            packageSubpath,
-            new Set(conditions),
-          );
-          const candidate =
-            typeof target === "string"
-              ? packageExportsTarget(normalizedRoot, target)
-              : undefined;
-          const selected =
-            candidate !== undefined &&
-            packagePathCandidateMatchesChild(
-              candidate,
-              childLocation,
-              false,
-            );
-          if (selected) {
-            recordPackagePathCandidate(candidate, owners);
-          } else if (candidate !== undefined) {
-            // A nearer package the search skipped starts winning the moment its
-            // own active target appears, and neither the parent node_modules
-            // listing nor the manifest changes when only that file is created.
-            recordOptionalFileDependency(candidate, owners);
-          }
-          return { hasExports: true, selected };
-        }
-        let selected = legacySelected();
-        if (useMain && typeof value.main === "string") {
-          const main = path.resolve(normalizedRoot, value.main);
-          recordPackagePathCandidate(main, owners);
-          selected =
-            packagePathCandidateMatchesChild(main, childLocation, true) ||
-            selected;
-        }
-        if (!selected) {
-          recordPackageIndexCandidates(normalizedRoot, useMain, owners);
-        }
-        return { hasExports: false, selected };
-      }
-    } catch {
+    if (!useMain) return { hasExports: false, selected: false };
+    if (typeof value?.main === "string") {
+      const main = path.resolve(normalizedRoot, value.main);
+      listPackagePathCandidate(main);
+      if (packagePathCandidateMatchesChild(main, childLocation, true))
+        return { hasExports: false, selected: true };
     }
-    const rootSelected = legacySelected();
-    if (!rootSelected) {
-      recordPackageIndexCandidates(normalizedRoot, useMain, owners);
-    }
-    return { hasExports: false, selected: rootSelected };
+    listPackageIndexCandidates(normalizedRoot, childLocation);
+    return {
+      hasExports: false,
+      selected: packagePathCandidateMatchesChild(
+        normalizedRoot,
+        childLocation,
+        true,
+      ),
+    };
   }
 
-  // recordPackageIndexCandidates pins the LOAD_INDEX fallbacks of a package root
-  // this resolution walked past without selecting. An empty package directory, or
-  // one whose manifest declares no usable entry, becomes resolvable as soon as one
-  // of these files exists, and that creation changes neither the parent directory
-  // listing nor the manifest digest already recorded for the candidate.
-  function recordPackageIndexCandidates(packageRoot, useMain, owners) {
-    if (!useMain) return;
+  // listPackageIndexCandidates pins the LOAD_INDEX fallbacks of a package root
+  // whose manifest names no entry that exists, up to the first that is there.
+  // The creation of an earlier one changes the answer, and it changes neither the
+  // parent directory listing nor the manifest digest already recorded for the
+  // candidate. The one that was chosen is a module of the graph, which records it
+  // for its own importers alone. If a walk has missed it before, it is new.
+  function listPackageIndexCandidates(packageRoot, childLocation) {
     for (const name of ["index.js", "index.json", "index.node"]) {
-      recordOptionalFileDependency(path.join(packageRoot, name), owners);
+      const location = path.join(packageRoot, name);
+      if (
+        packagePathCandidateMatchesChild(location, childLocation, false) &&
+        !readings.has("optional-file\0" + location)
+      )
+        return;
+      if (listOptionalFile(location)) return;
     }
   }
 
-  function recordPackageSubpathTopology(
-    packageRoot,
-    subpath,
-    childLocation,
-    owners,
-  ) {
+  function listPackageSubpath(packageRoot, subpath, childLocation) {
     const candidate = boundedPackageTarget(packageRoot, subpath);
     if (candidate === undefined) return false;
-    recordPackagePathCandidate(candidate, owners);
-    let selected = packagePathCandidateMatchesChild(
+    listPackagePathCandidate(candidate);
+    const selected = packagePathCandidateMatchesChild(
       candidate,
       childLocation,
       true,
@@ -890,36 +1147,25 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     } catch {
       return selected;
     }
-    const manifest = path.join(candidate, "package.json");
-    if (!recordOptionalFileDependency(manifest, owners)) return selected;
-    try {
-      const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-      if (value !== null && typeof value === "object") {
-        if (typeof value.main === "string") {
-          const main = path.resolve(candidate, value.main);
-          recordPackagePathCandidate(main, owners);
-          selected =
-            packagePathCandidateMatchesChild(main, childLocation, true) ||
-            selected;
-        }
-      }
-    } catch {
-    }
-    return selected;
+    const value = readManifest(path.join(candidate, "package.json"));
+    if (typeof value?.main !== "string") return selected;
+    const main = path.resolve(candidate, value.main);
+    listPackagePathCandidate(main);
+    return (
+      packagePathCandidateMatchesChild(main, childLocation, true) || selected
+    );
   }
 
-  function recordPackagePathCandidate(
-    candidate,
-    owners,
-    visited = new Set(),
-    depth = 0,
-  ) {
+  function listPackagePathCandidate(candidate, visited = new Set(), depth = 0) {
     const normalized = path.resolve(candidate);
     // The depth bound owns termination. A platform-wide case fold would merge
     // paths that differ only by case, which a per-directory case-sensitive
     // Windows tree keeps distinct, and would truncate a valid symlink chain.
     if (depth >= 64 || visited.has(normalized)) return;
     visited.add(normalized);
+    // Node decides the format of the file it selects by the manifests above it.
+    // They are read now and listed with the module, if this becomes one.
+    listPlaces(() => listPackageManifests(normalized));
     const parsed = path.parse(normalized);
     const components = normalized
       .slice(parsed.root.length)
@@ -938,17 +1184,16 @@ function createDependencyGraph(configUrl, resolutionRoot) {
       try {
         entry = fs.lstatSync(next);
       } catch {
-        recordAncestorDependency(current, next, parsed.root, owners, names);
+        listAncestor(current, next, parsed.root, names);
         return;
       }
       if (entry.isSymbolicLink()) {
-        recordAncestorDependency(current, next, parsed.root, owners, names);
+        listAncestor(current, next, parsed.root, names);
         try {
           const target = fs.readlinkSync(next);
           const remainder = components.slice(index + 1);
-          recordPackagePathCandidate(
+          listPackagePathCandidate(
             path.join(path.resolve(current, target), ...remainder),
-            owners,
             visited,
             depth + 1,
           );
@@ -964,22 +1209,20 @@ function createDependencyGraph(configUrl, resolutionRoot) {
         }
       }
       if (index === components.length - 1) {
-        if (isDirectory)
-          recordDirectoryDependency(next, owners, directoryModuleNames(next));
-        else
-          recordAncestorDependency(current, next, parsed.root, owners, names);
+        if (isDirectory) list("directory", next, directoryModuleNames(next));
+        else listAncestor(current, next, parsed.root, names);
         return;
       }
       if (!isDirectory) {
-        recordAncestorDependency(current, next, parsed.root, owners, names);
+        listAncestor(current, next, parsed.root, names);
         return;
       }
       current = next;
     }
     // Reached only when the candidate resolved to the filesystem root itself,
-    // which names no package. Record its existence, not its listing.
-    if (current === parsed.root) recordEntryDependency(current, owners);
-    else recordDirectoryDependency(current, owners, directoryModuleNames(current));
+    // which names no package. List its existence, not its entries.
+    if (current === parsed.root) list("entry", current);
+    else list("directory", current, directoryModuleNames(current));
   }
 
   /**
@@ -999,6 +1242,7 @@ function createDependencyGraph(configUrl, resolutionRoot) {
   }
 
   function finalizeDependencies() {
+    recordMovedPlaces();
     // Read before the closing observation of each directory, whose signature then
     // covers these entries back to the first record.
     const entries = new Map(
@@ -1015,10 +1259,12 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     );
     for (const dependency of dependencies.values()) {
       if (
-        currentDependencyDigest(dependency.kind, dependency.path) !==
-          dependency.digest ||
-        dependencyRealpath(dependency.path) !== dependency.realpath ||
-        dependencyMetadataSignature(dependency.path) !== dependency.signature
+        inputMoved(
+          dependency.kind,
+          dependency.path,
+          dependency,
+          dependency.nameOnly,
+        )
       ) {
         // It stays in the record to be watched, and proves nothing.
         dependency.digest = "";
@@ -1055,6 +1301,33 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     }));
   }
 
+  // recordMovedPlaces records what a walk read ahead of the resolver, the walk
+  // behind it left out and something has changed since. Each such place is read
+  // once more, however many requests share it.
+  function recordMovedPlaces() {
+    const moved = new Map();
+    for (const { ahead, owners } of searches.values()) {
+      if (owners.size === 0) continue;
+      const late = ahead.places.filter(({ kind, location }) => {
+        const input = kind === "level" ? "entry" : kind;
+        const key = input + "\0" + location;
+        if (!moved.has(key))
+          moved.set(
+            key,
+            !dependencies.has(key) &&
+              inputMoved(
+                input,
+                location,
+                readings.get(key),
+                input === "entry" || input === "optional-file",
+              ),
+          );
+        return moved.get(key);
+      });
+      recordPlaces({ owners: new Set(), places: late }, [...owners]);
+    }
+  }
+
   function graphWatchReachability() {
     const adjacency = new Map();
     for (const edge of graphEdges) {
@@ -1085,6 +1358,14 @@ function createDependencyGraph(configUrl, resolutionRoot) {
       }
     }
     return watched;
+  }
+}
+
+function isFile(location) {
+  try {
+    return fs.statSync(location).isFile();
+  } catch {
+    return false;
   }
 }
 
@@ -1158,6 +1439,46 @@ function packageScopeManifest(location) {
     current = parent;
   }
   return undefined;
+}
+
+// packageScopeTarget returns what the importer's own package.json maps a request
+// to, with the manifest, when that manifest settles the request.
+function packageScopeTarget(specifier, parentLocation, conditions) {
+  const imports = specifier.startsWith("#");
+  const packageName = imports ? undefined : modulePackageName(specifier);
+  if (!imports && packageName === undefined) return undefined;
+  const manifest = packageScopeManifest(parentLocation);
+  if (manifest === undefined) return undefined;
+  let metadata;
+  try {
+    metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return undefined;
+  }
+  if (!isObject(metadata)) return undefined;
+  const selection = new Set(conditions);
+  let target;
+  if (imports) {
+    if (!isObject(metadata.imports)) return undefined;
+    target = selectPackageImportsTarget(metadata.imports, specifier, selection);
+  } else {
+    if (
+      metadata.name !== packageName ||
+      metadata.exports === undefined ||
+      metadata.exports === null
+    ) {
+      return undefined;
+    }
+    target = selectPackageExportsTarget(
+      metadata.exports,
+      "." + specifier.slice(packageName.length),
+      selection,
+    );
+  }
+  // Only an imports target may name a package.
+  return typeof target === "string" && (imports || target.startsWith("./"))
+    ? { manifest, target }
+    : undefined;
 }
 
 function selectPackageImportsTarget(imports, specifier, conditions) {
@@ -1507,12 +1828,7 @@ function packagePathCandidateMatchesChild(
   childLocation,
   legacy,
 ) {
-  let child;
-  try {
-    child = fs.realpathSync.native(childLocation);
-  } catch {
-    child = path.resolve(childLocation);
-  }
+  if (childLocation === undefined) return false;
   const candidates = legacy
     ? [
         candidate,
@@ -1524,6 +1840,13 @@ function packagePathCandidateMatchesChild(
         path.join(candidate, "index.node"),
       ]
     : [candidate];
+  if (childLocation === ANY_MODULE) return candidates.some(isFile);
+  let child;
+  try {
+    child = fs.realpathSync.native(childLocation);
+  } catch {
+    child = path.resolve(childLocation);
+  }
   return candidates.some((location) => {
     try {
       return sameResolutionPath(fs.realpathSync.native(location), child);
@@ -1561,6 +1884,7 @@ function modulePackageName(specifier) {
 }
 
 function resolvedPackageContains(modules, packageName, childLocation) {
+  if (typeof childLocation !== "string") return false;
   try {
     const packageRoot = fs.realpathSync(path.join(modules, packageName));
     const child = fs.realpathSync(childLocation);

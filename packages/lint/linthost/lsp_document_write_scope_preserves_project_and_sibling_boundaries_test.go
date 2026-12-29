@@ -7,10 +7,17 @@ import (
   "testing"
 )
 
-// TestLSPDocumentWriteScopePreservesProjectAndSiblingBoundaries contrasts a
-// document command with the unchanged project-wide CLI write scope. The same
-// native Program retains both authored files, but only the selected document
-// receives file-rule findings in the document command's cycle.
+// TestLSPDocumentWriteScopePreservesProjectAndSiblingBoundaries verifies that a
+// document command judges its document alone, and a command line fix the project.
+//
+// Both use one Program. It must keep every file, because the types of the
+// document come from them, while an editor's fix may write only its document.
+//
+//  1. Load a project of two files that break the same rule.
+//  2. Run the cycle of a document command, and require the finding of that
+//     document alone.
+//  3. Run the cycle of the project, and require both findings.
+//  4. Require that neither run wrote a file.
 //
 // @evidence contracts/testing.md#behavioral-verification The real loaded Program and no-var engine produce one main finding for the document cycle and two findings for the CLI write cycle; original main and sibling bytes remain unchanged.
 // @evidence contracts/testing.md#independent-expectations Two authored var statements independently require two project findings, while a main-only command can return only its one finding. Native source filenames identify ownership independently of returned finding text.

@@ -54,6 +54,10 @@ type mergeBody struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Release publication is a one-shot explicit operation; a changed plan or input is verified afresh.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The plan and manifest have byte/count caps, input archives close after merging, staging ZIPs are removed on failure and output packs retain only verified immutable bytes.
 func MergeRecordedPacks(planPath string) error {
+  return mergeRecordedPacks(planPath, os.Stdout)
+}
+
+func mergeRecordedPacks(planPath string, output io.Writer) error {
   if !filepath.IsAbs(planPath) {
     return errors.New("merge plan must be absolute")
   }
@@ -175,9 +179,6 @@ func MergeRecordedPacks(planPath string) error {
   if len(actions) > 100000 || len(bodies) > 100000 {
     return errors.New("merged release exceeds action policy")
   }
-  if err := os.MkdirAll(plan.OutputDir, 0700); err != nil {
-    return err
-  }
   groups := make(map[uint8][]string)
   for outputID, body := range bodies {
     groups[body.members] = append(groups[body.members], outputID)
@@ -191,8 +192,8 @@ func MergeRecordedPacks(planPath string) error {
   }
   groupNames := make(map[uint8]string)
   usedNames := make(map[string]bool)
-  for members, ids := range groups {
-    sort.Strings(ids)
+  // An input can carry the name of a shared pack. Find that before any output.
+  for members := range groups {
     var names []string
     for index, input := range plan.Inputs {
       if members&(1<<index) != 0 {
@@ -210,7 +211,13 @@ func MergeRecordedPacks(planPath string) error {
     }
     usedNames[name] = true
     groupNames[members] = name
-    pack, err := writeMergedPack(plan.OutputDir, plan.PackURLBase, name, ids, bodies)
+  }
+  if err := os.MkdirAll(plan.OutputDir, 0700); err != nil {
+    return err
+  }
+  for members, ids := range groups {
+    sort.Strings(ids)
+    pack, err := writeMergedPack(plan.OutputDir, plan.PackURLBase, groupNames[members], ids, bodies)
     if err != nil {
       return err
     }
@@ -242,7 +249,7 @@ func MergeRecordedPacks(planPath string) error {
   if writeErr != nil || syncErr != nil || closeErr != nil {
     return errors.Join(writeErr, syncErr, closeErr)
   }
-  return json.NewEncoder(os.Stdout).Encode(struct {
+  return json.NewEncoder(output).Encode(struct {
     ManifestSHA256 string `json:"manifestSHA256"`
     Actions        int    `json:"actions"`
     Packs          int    `json:"packs"`
@@ -283,11 +290,14 @@ func writeMergedPack(directory, urlBase, name string, ids []string, bodies map[s
     }
     hash := sha256.New()
     count, copyErr := io.Copy(io.MultiWriter(entry, hash), io.LimitReader(input, body.length+1))
-    closeErr := input.Close()
-    if copyErr != nil || closeErr != nil || count != body.length || hex.EncodeToString(hash.Sum(nil)) != outputID {
+    failure := errors.Join(copyErr, input.Close())
+    if failure == nil && (count != body.length || hex.EncodeToString(hash.Sum(nil)) != outputID) {
+      failure = errBodyDamaged
+    }
+    if failure != nil {
       writer.Close()
       stage.Close()
-      return pack, fmt.Errorf("merged body %s failed verification: %w", outputID, errors.Join(copyErr, closeErr))
+      return pack, fmt.Errorf("merged body %s failed verification: %w", outputID, failure)
     }
     decoded += count
   }
@@ -307,15 +317,8 @@ func writeMergedPack(directory, urlBase, name string, ids []string, bodies map[s
     return pack, err
   }
   filename := name + "-" + digest.digest + ".zip"
-  final := filepath.Join(directory, filename)
-  if err := os.Link(stage.Name(), final); err != nil {
-    if !errors.Is(err, os.ErrExist) {
-      return pack, err
-    }
-    previous, hashErr := hashFile(final, packageartifacts.MaxPackBytes)
-    if hashErr != nil || previous != digest {
-      return pack, errors.New("existing merged pack differs from verified bytes")
-    }
+  if err := publishPack(stage.Name(), filename, digest, "existing merged pack differs from verified bytes"); err != nil {
+    return pack, err
   }
   return packageartifacts.Pack{
     Name: name, URL: strings.TrimRight(urlBase, "/") + "/" + filename,

@@ -5,14 +5,16 @@ import { findDeclaredValue } from "./findDeclaredValue";
 /**
  * Locate the nearest `compilerOptions.paths` declaration in the `extends` chain
  * rooted at `tsconfig`. The own config wins over its bases; within an `extends`
- * array, later entries win over earlier ones. `seen` breaks circular chains;
- * the compiler reports the actual config error. Optional decoded sources or
- * graph observations share only within the caller's current read; physical
- * cycle guards remain branch-local.
+ * array, later entries win over earlier ones. A `null` declaration clears what
+ * the bases declare, as the compiler merges options, and answers no paths.
+ * `seen` breaks circular chains; the compiler reports the actual config error.
+ * Optional decoded sources or graph observations share only within the caller's
+ * current read; physical cycle guards remain branch-local.
  *
  * @evidence contracts/common.md#principled-implementation
- *   The selector accepts a non-array paths record and the shared value reader
- *   supplies nearest-key precedence with its lexical declaring directory.
+ *   The selector accepts a non-array paths record or the null that clears one,
+ *   and the shared value reader supplies nearest-key precedence with its
+ *   lexical declaring directory.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   This adapter owns paths shape and result mapping; inheritance, cycles and
@@ -49,8 +51,8 @@ export function findDeclaredPaths(
     (parsed) => {
       const own = (parsed as { compilerOptions?: { paths?: unknown } })
         .compilerOptions?.paths;
-      return typeof own === "object" && own !== null && !Array.isArray(own)
-        ? (own as Record<string, unknown>)
+      return typeof own === "object" && !Array.isArray(own)
+        ? (own as Record<string, unknown> | null)
         : undefined;
     },
     seen,

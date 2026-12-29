@@ -10,6 +10,7 @@ import { withWorkspaceInputFiles } from "../../../compiler/internal/build/withWo
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import { settleAll } from "../../../system/process/settleAll";
 import { PendingResidentCheckWatchChanges } from "../PendingResidentCheckWatchChanges";
 import { createWorkspaceProjectChecks } from "../createWorkspaceProjectChecks";
 import { AsyncWatchTopology } from "./AsyncWatchTopology";
@@ -30,8 +31,11 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * delivering callbacks before any departing topology closes (#3222).
  *
  * After an error of its watch, an edit of the project may go unreported. Every
- * later cycle therefore checks that project again and loads its Program anew.
- * Loss of a plugin watch also requires selecting the execution again (#3218).
+ * later asynchronous cycle therefore has the watch compare every input first
+ * (#3905). Where the comparison is incomplete, and in every synchronous cycle,
+ * the project is checked again and loads its Program anew, until the first
+ * check after all its watches stand again (#3642). Loss of a plugin watch then
+ * also requires selecting the execution again (#3218).
  *
  * Delegated checks run either synchronously through `checks()` as a one-shot
  * check or asynchronously through `checksAsync()`, where each delegated project
@@ -54,7 +58,7 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  *
  * @evidence contracts/common.md#principled-implementation Delegated configs come from the checks' own reports and each is checked through its own project options (sync one-shot or per-project resident session), so watch and one-shot report the same projects with the same output; reuse rests on each project's own topology notifications. A watch registered before a check observes every read the check makes, which is the consumer watch's own ordering.
  * @evidence contracts/common.md#clear-and-simple-design One owner holds per-project results, delegations, resident sessions and topologies; createWorkspaceProjectChecks keeps queueing, cycle claims and output assembly for both lanes.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A project registered only after its check, or republished, is checked again instead of being assumed unchanged; a project whose watch cannot register or reported an error is checked on every cycle.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A project registered only after its check, or republished, is checked again instead of being assumed unchanged; a project whose watch cannot register is checked on every cycle, and so is one whose watch reported an error unless a comparison reached every input.
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state reuse, replay, closing, the registration order of resident checks and the registration window the second check closes for the others.
  * @evidence contracts/portability.md#os-neutral-implementation Each project's watch is an AsyncWatchTopology, which owns native identity and backend policy; this owner handles config paths as the checks report them.
  * @evidence contracts/performance.md#efficient-algorithms A cycle runs a delegated check only for a new or changed project; an unchanged project costs one replay. A new project in an asynchronous cycle costs one resident check, whose report answers its root project's first membership, while a project it references lists once at registration, and again only when the registered directories hold an entry its listing never read (#2016); elsewhere a project's second check runs once per registration or changed publication.
@@ -318,9 +322,7 @@ export class WorkspaceProjectWatch {
     });
     this.retired.length = 0;
     try {
-      const results = await Promise.allSettled(leaving);
-      for (const result of results)
-        if (result.status === "rejected") throw result.reason;
+      await settleAll(leaving);
     } finally {
       for (const eviction of leaving) this.evictions.delete(eviction);
     }
@@ -341,21 +343,16 @@ export class WorkspaceProjectWatch {
     this.retired.length = 0;
     this.units.clear();
     this.reached.clear();
-    const results = await Promise.allSettled([
-      ...this.evictions,
-      ...units.flatMap((unit) => [
-        closeOwner(unit.topology),
-        closeOwner(unit.session),
-      ]),
-    ]);
-    const errors = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : [],
+    await settleAll(
+      [
+        ...this.evictions,
+        ...units.flatMap((unit) => [
+          closeOwner(unit.topology),
+          closeOwner(unit.session),
+        ]),
+      ],
+      "ttsc: workspace project watch shutdown failed",
     );
-    if (errors.length !== 0)
-      throw new AggregateError(
-        errors,
-        "ttsc: workspace project watch shutdown failed",
-      );
   }
 
   /** A link can move before the old watch hears about it (#3381). */
@@ -426,7 +423,15 @@ export class WorkspaceProjectWatch {
     physical: string | null,
   ): Promise<TtscBuildResult> {
     const unit = this.reach(config, physical);
+    // A missing watch may have told nothing, so every input is compared before
+    // the project's result or its Program is kept (samchon/ttsc#3905).
+    if (unit.pending.lost) {
+      await this.deliver(unit);
+      if (this.closed) throw new Error("ttsc: workspace project watch closed");
+    }
     if (stands(unit)) {
+      // The answer covers this cycle alone.
+      unit.pending.compare(false);
       if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
     }
@@ -627,6 +632,7 @@ export class WorkspaceProjectWatch {
     const topology = watched?.topology;
     const handlers: Pick<
       RunBuildOptions,
+      | "onDescriptorInputs"
       | "onProjectInputs"
       | "onStaleWatchInputs"
       | "onWatchInputs"
@@ -634,6 +640,9 @@ export class WorkspaceProjectWatch {
     > =
       watched === undefined || topology === undefined
         ? {
+            onDescriptorInputs: (...inputs) => {
+              captured.descriptorInputs = inputs;
+            },
             onProjectInputs: (snapshot) => {
               captured.projectInputs = snapshot;
             },
@@ -693,9 +702,16 @@ export class WorkspaceProjectWatch {
     topology: NonNullable<Unit["topology"]>,
   ): Pick<
     RunBuildOptions,
-    "onProjectInputs" | "onStaleWatchInputs" | "onWatchInputs"
+    | "onDescriptorInputs"
+    | "onProjectInputs"
+    | "onStaleWatchInputs"
+    | "onWatchInputs"
   > {
     return {
+      onDescriptorInputs: async (files, since) => {
+        await topology.setDescriptorInputs(files, since);
+        unit.published = { ...unit.published, descriptorInputs: files };
+      },
       onProjectInputs: async (snapshot) => {
         await topology.setProjectInputs(snapshot);
         unit.published = {
@@ -737,6 +753,17 @@ export class WorkspaceProjectWatch {
         moved = true;
       }
     }
+    if (captured.descriptorInputs !== undefined) {
+      const [descriptorInputs, since] = captured.descriptorInputs;
+      // A watch that was told nothing follows none.
+      const followed = unit.published?.descriptorInputs ?? [];
+      if (!sameStringList(descriptorInputs, followed)) {
+        await topology.setDescriptorInputs(descriptorInputs, since);
+        if (this.closed) return false;
+        unit.published = { ...unit.published, descriptorInputs };
+        moved = true;
+      }
+    }
     if (captured.watchInputs !== undefined) {
       const [roots, , workspace, repaired] = captured.watchInputs;
       if (
@@ -763,15 +790,11 @@ export class WorkspaceProjectWatch {
     const session = () => (this.owns(unit) ? unit.answering : undefined);
     // The launcher groups notifications by this registration, even after
     // another project with the same config takes its place (#3294).
-    const flush = async (): Promise<void> => {
-      if (!this.owns(unit)) return;
-      try {
-        await unit.topology?.flushNotifications();
-      } catch (error) {
-        if (this.owns(unit)) throw error;
-      }
-    };
+    const flush = () => this.deliver(unit);
     return {
+      mayMissChanges: () => unit.pending.lost,
+      onCompared: (reached) => unit.pending.compare(reached),
+      onCovered: () => unit.pending.regain(),
       onError: (location, error, reload) => {
         if (!this.owns(unit)) return;
         unit.pending.lose(reload);
@@ -793,6 +816,16 @@ export class WorkspaceProjectWatch {
       onTopologyChange: () => this.changed(unit, undefined, true, flush),
       onUnresolvedLookups: async () => session()?.unresolvedLookups?.(),
     };
+  }
+
+  /** Receive what a project's watch still queues, while the project stands. */
+  private async deliver(unit: Unit): Promise<void> {
+    if (!this.owns(unit)) return;
+    try {
+      await unit.topology?.flushNotifications();
+    } catch (error) {
+      if (this.owns(unit)) throw error;
+    }
   }
 
   /** Mark a project changed and request a cycle. */
@@ -972,6 +1005,7 @@ export namespace WorkspaceProjectWatch {
       | "followUnresolvedImports"
       | "membershipRevision"
       | "refresh"
+      | "setDescriptorInputs"
       | "setExtraInputs"
       | "setProjectInputs"
       | "whenIdle"
@@ -1036,6 +1070,7 @@ type WorkspaceSession = Pick<ResidentCheckWatchSession, "close" | "run"> &
 
 /** Inputs one delegated check reported, awaiting publication. */
 interface Captured {
+  descriptorInputs?: Parameters<AsyncWatchTopology["setDescriptorInputs"]>;
   projectInputs?: ITtscProjectInputSnapshot;
   watchInputs?: Parameters<AsyncWatchTopology["setExtraInputs"]>;
   workspaceInputs?: Readonly<Record<string, string>>;
@@ -1062,6 +1097,7 @@ interface Unit {
   pending: PendingResidentCheckWatchChanges;
   programFiles?: readonly string[];
   published?: {
+    descriptorInputs?: readonly string[];
     projectInputs?: ITtscProjectInputSnapshot;
     projectInputsKey?: string;
     pluginRoots?: readonly string[];

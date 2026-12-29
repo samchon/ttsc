@@ -4,6 +4,8 @@ import (
   "testing"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // hidingDisk is a memoryFS on which no question for a file or a directory finds
@@ -75,7 +77,7 @@ func TestSessionLoadsAgainForAMemberItsImportsMissed(t *testing.T) {
     }
     if c.projects {
       // A load gives a Program this second record only below a snapshot document.
-      program.sourceInputs = newInputObservationFS(program.inputObserver.FS)
+      program.sourceInputs = inputledger.New(program.inputObserver.FS)
     }
     session := NewSessionFromProgram(root, overlay, program)
     t.Cleanup(func() { session.Close() })

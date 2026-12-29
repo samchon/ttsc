@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
 import { PluginBinaryUse } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBinaryUse";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -17,6 +17,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    record, and the one of an ended reader goes.
  * 3. Put another process's record into this process's own reservation: the next
  *    registration refuses it.
+ * 4. Ask whether a remote reader's record is outlived when the record is missing
+ *    and when it was just written: both protect the binary.
+ * 5. Fail while a reader writes its record: no unfinished record stays.
+ * 6. Close the reader directory: readers nobody can list protect the binary.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped questions run over real reader directories; the answers and the remaining records are compared.
  * @evidence contracts/testing.md#independent-expectations This process is the living reader and a pid the case finds absent is the ended one.
@@ -127,6 +131,47 @@ export function test_pluginbinaryuse_keeps_a_binary_for_every_unproven_reader():
     () => PluginBinaryUse.retain(entry, new Map()),
     /invalid plugin binary reader ownership/,
   );
+
+  // 4. Only an old record gives a remote reader up.
+  const foreignReader = { ...living, scope: "elsewhere" };
+  for (const record of [
+    path.join(root, "absent"),
+    path.join(users, token!, "owner.json"),
+  ])
+    assert.equal(ProcessIdentity.expired(foreignReader, record), false);
+
+  // 5. A record that cannot be written.
+  const unwritten = path.join(root, "unwritten");
+  fs.mkdirSync(unwritten);
+  const refused = new Error("no space");
+  const held: NonNullable<Parameters<typeof PluginBinaryUse.retain>[1]> =
+    new Map();
+  const unwritable = {
+    ...living,
+    toJSON: () => {
+      throw refused;
+    },
+  };
+  assert.throws(
+    () => PluginBinaryUse.retain(unwritten, held, Date.now(), unwritable),
+    refused,
+  );
+  assert.equal(held.size, 0);
+  assert.deepEqual(fs.readdirSync(path.join(unwritten, ".binary-users")), []);
+
+  // 6. Root reads every directory, and Windows has no such permission.
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const closed = path.join(root, "closed", ".binary-users");
+    fs.mkdirSync(path.join(closed, "a"), { recursive: true });
+    fs.writeFileSync(path.join(closed, "a", "owner.json"), ended);
+    fs.chmodSync(closed, 0o300);
+    try {
+      assert.equal(PluginBinaryUse.hasLiveOwners(path.dirname(closed)), true);
+    } finally {
+      fs.chmodSync(closed, 0o700);
+    }
+    assert.deepEqual(fs.readdirSync(closed), ["a"]);
+  }
 }
 
 /** A pid no system gives to a process. */

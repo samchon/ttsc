@@ -54,6 +54,8 @@ export function authorWorkspaceEmits() {
     compile: { reports: true, status: 0 },
     /** Whether the compile prints its file count after the paths. */
     counted: false,
+    /** Runs in a package load that then fails, and names what it read. */
+    failingLoad: undefined as (() => readonly string[]) | undefined,
     /** What a listing names instead of the Program's files. */
     listed: undefined as readonly string[] | undefined,
     listStatus: 0,
@@ -75,7 +77,12 @@ export function authorWorkspaceEmits() {
   const workspace = (name: string) => ({ [at(name)]: { entries: [] } });
   const session = new ResidentCheckWatchSession(undefined, {
     node: () => process.execPath,
-    plugins: function* ({ onWatchInputs, tsconfig, workspaceOwner }) {
+    plugins: function* ({
+      onDescriptorInputs,
+      onWatchInputs,
+      tsconfig,
+      workspaceOwner,
+    }) {
       if (workspaceOwner !== true) {
         yield onWatchInputs?.([at("lint")], undefined, workspace("lint"));
         return { nativePlugins: [] } as unknown as ReturnType<
@@ -84,6 +91,10 @@ export function authorWorkspaceEmits() {
       }
       const directory = path.dirname(tsconfig!);
       log.push(`load ${path.basename(directory)}`);
+      if (state.failingLoad !== undefined) {
+        yield onDescriptorInputs?.(state.failingLoad(), 0);
+        throw new Error("the package does not load");
+      }
       yield onWatchInputs?.([transform.source], undefined, workspace("plugin"));
       return {
         descriptorReadsDeclared: true,

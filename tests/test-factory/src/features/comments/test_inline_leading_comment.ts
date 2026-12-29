@@ -1,16 +1,15 @@
 import { TestValidator } from "@nestia/e2e";
 
-import factory, {
+import {
   SyntaxKind,
   addSyntheticLeadingComment,
-  addSyntheticTrailingComment,
 } from "../../../../../packages/factory/src/index";
 import { kw, param, print } from "../../internal/helpers";
 
 /**
  * Verifies an inline multi-line leading comment without a trailing newline.
  *
- * `slash-star *\/` comments with `hasTrailingNewLine` falsey are separated from
+ * A multi-line comment whose `hasTrailingNewLine` is false is separated from
  * the node by a single space instead of a line break.
  *
  * 1. A non-newline multiline leading comment stays inline before the x: number

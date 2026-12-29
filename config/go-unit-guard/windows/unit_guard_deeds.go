@@ -57,11 +57,19 @@ func unitPlace(folder Handle, name string) string {
     return name
   }
   buffer := make([]uint16, MAX_LONG_PATH)
-  size, err := GetFinalPathNameByHandle(folder, &buffer[0], uint32(len(buffer)), 0)
-  if err != nil || size > uint32(len(buffer)) {
-    return name
+  for {
+    size, err := GetFinalPathNameByHandle(folder, &buffer[0], uint32(len(buffer)), 0)
+    if err != nil {
+      return name
+    }
+    if size < uint32(len(buffer)) {
+      return UTF16ToString(buffer[:size]) + `\` + name
+    }
+    if size > 1<<16 {
+      return name
+    }
+    buffer = make([]uint16, size+1)
   }
-  return UTF16ToString(buffer[:size]) + `\` + name
 }
 
 // unitRuns refuses a program by its path, or by its command line without one.

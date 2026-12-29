@@ -7,6 +7,8 @@ import (
 
   "github.com/microsoft/typescript-go/shim/bundled"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // readDisk counts the reads of each file.
@@ -71,7 +73,7 @@ func TestTransformGraphReadsEachManifestOnce(t *testing.T) {
       if !slices.Contains(graph.Candidates[importer], "node_modules/pkg/package.json") {
         t.Errorf("%s: %s does not depend on the manifest: %v", step.name, importer, graph.Candidates[importer])
       }
-      if moved := graph.InputProofFailures[importer] == string(inputProofResolutionChanged); moved != step.moved {
+      if moved := graph.InputProofFailures[importer] == string(inputledger.FailureResolutionChanged); moved != step.moved {
         t.Errorf("%s: %s moved=%t, want %t", step.name, importer, moved, step.moved)
       }
     }

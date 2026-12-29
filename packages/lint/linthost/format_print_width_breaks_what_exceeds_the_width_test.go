@@ -73,8 +73,9 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       want:    "const x = /** value doc */ {\n  aaaa: 1,\n  bbbb: 2,\n  cccc: 3,\n};\n",
     },
     {name: "comment between members", options: `{"printWidth":10}`, src: "const x = { aa: 1, /* keep */ bb: 2 };\n"},
-    {name: "empty object", options: `{"printWidth":1}`, src: "const x = {};\n"},
-    {name: "empty array", options: `{"printWidth":1}`, src: "const x = [];\n"},
+    {name: "empty object at the width", options: `{"printWidth":13}`, src: "const x = {};\n"},
+    {name: "empty object", options: `{"printWidth":1}`, src: "const x = {};\n", want: "const x =\n  {};\n"},
+    {name: "empty array", options: `{"printWidth":1}`, src: "const x = [];\n", want: "const x =\n  [];\n"},
     {
       name:    "array of addresses",
       options: `{"printWidth":40}`,
@@ -270,9 +271,9 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       want: "run(() => {\n  switch (n) {\n    case 1:\n      f();\n\n      g();\n      break;\n\n    default:\n      h();\n  }\n});\n",
     },
     {
-      name: "block beside a case and a statement behind it",
+      name: "block of a case and a statement behind it",
       src:  "run(() => {\n  switch (n) { case 1: { f(); } g(); }\n});\n",
-      want: "run(() => {\n  switch (n) {\n    case 1: {\n      f();\n    }\n      g();\n  }\n});\n",
+      want: "run(() => {\n  switch (n) {\n    case 1:\n      {\n        f();\n      }\n      g();\n  }\n});\n",
     },
     {
       name: "leading semicolon in a case",
@@ -323,8 +324,8 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src: "for (const somewhatLongItem of collectionOfItems) run();\n" +
         "for (const somewhatLongKey in collectionOfItems) run();\n" +
         "while (firstCondition && secondCondition) run();\n",
-      want: "for (\n  const somewhatLongItem of\n  collectionOfItems\n)\n  run();\n" +
-        "for (\n  const somewhatLongKey in\n  collectionOfItems\n)\n  run();\n" +
+      want: "for (const somewhatLongItem of collectionOfItems)\n  run();\n" +
+        "for (const somewhatLongKey in collectionOfItems)\n  run();\n" +
         "while (\n  firstCondition &&\n  secondCondition\n)\n  run();\n",
     },
     {
@@ -351,6 +352,7 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       name:    "call under do and with without braces",
       options: `{"printWidth":36}`,
       src:     "do run(alphaValue, bravoValue, charlie); while (x);\nwith (scope) run(alphaValue, bravoValue, charlie);\n",
+      want:    "do\n  run(alphaValue, bravoValue, charlie); while (x);\nwith (scope)\n  run(alphaValue, bravoValue, charlie);\n",
     },
     {
       name:    "signature inside a parameter",
@@ -383,13 +385,29 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src:     "const f = (alpha: number): string => alpha;\n",
       want:    "const f = (\n  alpha: number\n): string => alpha;\n",
     },
-    {name: "arrow token at the width", options: `{"printWidth":36}`, src: "const f = (alpha: number): string => alpha;\n"},
+    {
+      name:    "arrow token at the width",
+      options: `{"printWidth":36}`,
+      src:     "const f = (alpha: number): string => alpha;\n",
+      want:    "const f = (alpha: number): string =>\n  alpha;\n",
+    },
     {
       name:    "operators of two kinds",
       options: `{"printWidth":40}`,
       src:     "const ok = alphaValue + bravoValue || charlieValue;\n",
-      want:    "const ok = alphaValue + bravoValue ||\n  charlieValue;\n",
+      want:    "const ok =\n  alphaValue + bravoValue ||\n  charlieValue;\n",
     },
+    // TypeScript reads `a < b >` at the end of a line as type arguments of `a`.
+    {name: "shift behind a shift", options: `{"printWidth":20}`, src: "const a = first << second >> third;\n", want: "const a =\n  first <<\n    second >> third;\n"},
+    {name: "comparison behind a comparison", options: `{"printWidth":20}`, src: "const a = first < second > third;\n", want: "const a =\n  first <\n  second > third;\n"},
+    {
+      name:    "comparison behind an argument",
+      options: `{"printWidth":14}`,
+      src:     "run(first < second, third > fourth);\n",
+      want:    "run(\n  first <\n    second,\n  third > fourth,\n);\n",
+    },
+    {name: "comparison alone", options: `{"printWidth":14}`, src: "a = first > second;\n", want: "a =\n  first >\n  second;\n"},
+    {name: "comment behind a comparison", options: `{"printWidth":14}`, src: "const a = first < /* b */ second > third;\n"},
     {name: "comment behind an operator", options: `{"printWidth":36}`, src: "const ok = firstCondition && /* why */ secondCondition;\n"},
 
     // Inside a template or JSX a break would change text or layout.

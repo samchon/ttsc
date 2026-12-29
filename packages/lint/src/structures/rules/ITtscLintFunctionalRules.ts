@@ -43,22 +43,24 @@ export interface ITtscLintFunctionalRules {
 
   /**
    * Reject property assignment (`obj.x = ...`), element assignment (`arr[0] =
-   * ...`), collection mutation methods, and `Object.assign`,
+   * ...`), array and `Map`/`Set` mutation methods, and `Object.assign`,
    * `Object.defineProperty`, `Object.defineProperties` and
-   * `Object.setPrototypeOf` of an existing object. A method called on an array,
-   * map or set created in the same expression, such as `[...a].sort()`, changes
-   * no existing value and is allowed. Configurable ignore patterns and
-   * `ignoreMapsAndSets` allow selected code or collection-style method names
-   * without resolving their receivers to Map/Set bindings; constructor
-   * initialization has no dedicated allowance.
+   * `Object.setPrototypeOf` of an existing object.
+   *
+   * A method called on an array, map or set created in the same expression,
+   * such as `[...a].sort()`, changes no existing value and is allowed. So is
+   * `this.x = ...` directly in a constructor, which builds the new object.
+   *
+   * The rule asks for no type. A method counts by its name, whatever its
+   * receiver is.
    *
    * @reference https://github.com/eslint-functional/eslint-plugin-functional/blob/main/docs/rules/immutable-data.md
    */
   "functional/immutable-data"?: TtscLintRuleOptionsSetting<ITtscLintFunctionalImmutableDataRuleOptions>;
 
   /**
-   * Reject `abstract` classes and `extends` clauses on class declarations;
-   * prefer composition and structural typing.
+   * Reject `abstract` classes and `extends` clauses on classes; prefer
+   * composition and structural typing.
    *
    * @reference https://github.com/eslint-functional/eslint-plugin-functional/blob/main/docs/rules/no-class-inheritance.md
    */
@@ -157,9 +159,14 @@ export interface ITtscLintFunctionalRules {
   "functional/no-try-statements"?: TtscLintRuleOptionsSetting<ITtscLintFunctionalNoTryStatementsRuleOptions>;
 
   /**
-   * Apply the native readonly-required syntax check to declared variable,
-   * parameter and property types. The compatibility `enforcement` field does
-   * not implement separate shallow, deep or immutable levels.
+   * Require declared variable, parameter and property types to be readonly.
+   *
+   * Arrays, tuples, `Array`, `Map`, `Set`, `WeakMap` and `WeakSet` need a
+   * readonly form, and the properties of a type literal need `readonly`. Any
+   * other named type is not followed to its declaration.
+   *
+   * The compatibility `enforcement` field does not implement separate shallow,
+   * deep or immutable levels.
    *
    * @reference https://github.com/eslint-functional/eslint-plugin-functional/blob/main/docs/rules/prefer-immutable-types.md
    */
@@ -204,7 +211,10 @@ export interface ITtscLintFunctionalRules {
   "functional/readonly-type"?: TtscLintRuleOptionsSetting<ITtscLintFunctionalReadonlyTypeRuleOptions>;
 
   /**
-   * Apply readonly-required syntax checks by _declaration name_ policy.
+   * Require readonly members and readonly collection types in interfaces and
+   * type aliases. A _declaration name_ policy can select the declarations to
+   * check.
+   *
    * Configured level and comparator values are retained for compatibility; the
    * native subset computes no immutability level to compare.
    *

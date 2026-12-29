@@ -1,6 +1,7 @@
 package compiler_test
 
 import (
+  "path"
   "slices"
   "testing"
 
@@ -46,7 +47,8 @@ func TestResidentCompilationFollowsPathSpelling(t *testing.T) {
       if again.Declined || again.Loaded || again.Status != 0 || again.Parsed != 0 || again.Checked != 0 {
         t.Errorf("repeated save at %s: %+v", renamed, again)
       }
-      if !slices.Equal(project.disk.asked, []string{"resolve " + renamed, "read " + renamed}) {
+      group := path.Dir(renamed)
+      if !slices.Equal(project.disk.asked, []string{"list " + group, "list /project/src", "list /project", "read " + renamed}) {
         t.Errorf("disk work for a duplicate notification: %v", project.disk.asked)
       }
     }

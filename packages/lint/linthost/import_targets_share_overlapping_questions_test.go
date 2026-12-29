@@ -5,8 +5,6 @@ import (
   "sync/atomic"
   "testing"
   "testing/synctest"
-
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 )
 
 // TestImportTargetsShareOverlappingQuestions verifies that concurrent import
@@ -36,7 +34,7 @@ func TestImportTargetsShareOverlappingQuestions(t *testing.T) {
   }
   synctest.Test(t, func(t *testing.T) {
     index := newImportTargets()
-    index.inputs = newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    index.inputs = newDiskInputReader()
     release := make(chan struct{})
     var reads atomic.Int32
     physical := index.inputs.physicalPath

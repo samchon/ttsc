@@ -61,7 +61,7 @@ func TestIgnoredMembershipFollowsAFolderReplacedByALink(t *testing.T) {
   if ignored := membership.answer(built, true); ignored[named] {
     t.Error("a source of a plain folder was ignored")
   }
-  if membership.moved(nil) || asked != 1 {
+  if membership.moved(&diskWitness{}) || asked != 1 {
     t.Errorf("an unmoved folder was asked about %d times, want 1", asked)
   }
 
@@ -74,13 +74,13 @@ func TestIgnoredMembershipFollowsAFolderReplacedByALink(t *testing.T) {
     }
     t.Fatal(err)
   }
-  if !membership.moved(nil) {
+  if !membership.moved(&diskWitness{}) {
     t.Error("a source at another place kept the answer of the old one")
   }
   if ignored := membership.answer(built, true); !ignored[named] {
     t.Error("a source behind the new link is not judged at its place")
   }
-  if membership.moved(nil) {
+  if membership.moved(&diskWitness{}) {
     t.Error("an unmoved link was judged differently")
   }
   successor := ignoredMembership{git: membership.git, read: membership.read}
@@ -95,7 +95,7 @@ func TestIgnoredMembershipFollowsAFolderReplacedByALink(t *testing.T) {
   if err := os.Symlink(shared+"-next", folder); err != nil {
     t.Fatal(err)
   }
-  if !membership.moved(nil) {
+  if !membership.moved(&diskWitness{}) {
     t.Error("a source kept its old path because Git answers the same for the new one")
   }
   if successor.confirm(membership.files, membership.folders) {

@@ -92,7 +92,9 @@ export namespace SourcePackageArtifacts {
     goBinary: string;
     key: string;
     pluginName: string;
-    projectRoot?: string;
+
+    /** The project that asked for the build. No output of Go lands in it. */
+    projectRoot: string;
     ttscVersion: string;
 
     /** The largest package listing to accept; 256 MiB by default. */
@@ -327,6 +329,9 @@ export namespace SourcePackageArtifacts {
     env: NodeJS.ProcessEnv;
     goBinary: string;
     pluginName: string;
+
+    /** The project that asked for the build. No output of Go lands in it. */
+    projectRoot: string;
     quiet?: boolean;
     ttscVersion: string;
 
@@ -452,7 +457,13 @@ export namespace SourcePackageArtifacts {
         "{{.ImportPath}}|{{if .Module}}{{.Module.Path}}|{{if .Module.Replace}}{{.Module.Replace.Version}}{{else}}{{.Module.Version}}{{end}}|{{.Module.Main}}{{else}}std||false{{end}}",
         opts.entry,
       ],
-      { cwd: opts.cwd, encoding: "utf8", env: opts.env, windowsHide: true },
+      {
+        cwd: opts.cwd,
+        projectRoot: opts.projectRoot,
+        encoding: "utf8",
+        env: opts.env,
+        windowsHide: true,
+      },
     );
     opts.validatePlacement?.();
     if (listed.status !== 0) return ordinary("package-graph-unavailable");

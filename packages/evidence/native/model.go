@@ -55,9 +55,6 @@ const (
 )
 
 type graphConfig struct {
-  bridge evidenceBridgeEdge
-  memory evidenceMemory
-  inputs evidenceInputReader
   Claims []claimSpec
 }
 
@@ -180,10 +177,6 @@ type evidenceReview struct {
   Description string
   Path        string
   Line        int
-}
-
-func (review *evidenceReview) location() string {
-  return review.Path + ":" + decimal(review.Line)
 }
 
 // entrySelected reports whether this reference materializes by traversal.
@@ -339,6 +332,57 @@ func (declaration *evidenceDeclaration) valid() bool {
   return declaration.Target != "" && declaration.Reason != ""
 }
 
+// tagCarrier is one documentation text that may carry tags: where it opens and
+// what it is written on. Every artifact kind binds what the grammar parsed to its
+// host here, so no kind can leave out a field that the others record.
+type tagCarrier struct {
+  Type artifactKind
+  // Address names the artifact inside a declaration ID, and Path inside a
+  // diagnostic.
+  Address string
+  Path    string
+  // Line is the line on which the text opens.
+  Line             int
+  HostID           string
+  SemanticHostIDs  []string
+  Hosts            symbolSet
+  ExclusionCarrier bool
+}
+
+// declaration binds one parsed acknowledgement. sequence counts those of the
+// artifact, so two on one line stay two identities.
+func (carrier tagCarrier) declaration(parsed parsedDeclaration, sequence int) *evidenceDeclaration {
+  line := carrier.Line + parsed.LineOffset
+  return &evidenceDeclaration{
+    ID:               string(carrier.Type) + ":" + carrier.Address + ":" + decimal(line) + ":" + decimal(sequence),
+    HostID:           carrier.HostID,
+    SemanticHostIDs:  carrier.SemanticHostIDs,
+    Type:             carrier.Type,
+    Tag:              parsed.Tag,
+    Target:           parsed.Target,
+    Reason:           parsed.Reason,
+    Hosts:            carrier.Hosts,
+    ExclusionCarrier: carrier.ExclusionCarrier,
+    Path:             carrier.Path,
+    Line:             line,
+    Sequence:         sequence,
+  }
+}
+
+// review binds one parsed verification statement.
+func (carrier tagCarrier) review(parsed parsedReview) *evidenceReview {
+  return &evidenceReview{
+    SemanticHostIDs: carrier.SemanticHostIDs,
+    Reviews:         parsed.Reviews,
+    Type:            carrier.Type,
+    Target:          parsed.Target,
+    Fingerprint:     parsed.Fingerprint,
+    Description:     parsed.Description,
+    Path:            carrier.Path,
+    Line:            carrier.Line + parsed.LineOffset,
+  }
+}
+
 type artifactInventory struct {
   // Source supplies declaration diagnostics and the active editor snapshot.
   Source *shimast.SourceFile
@@ -398,7 +442,7 @@ type artifactInventory struct {
   // about is the rule's own business — this records only that they belong to
   // one identity. The graph scanner uses the association transiently to bind a
   // physical JSDoc declaration to semantic claim-host identities, then releases
-  // it; callers with no such use leave it nil.
+  // it.
   UnitNodes map[string][]*shimast.Node
   // UnitContent maps a unit ID to the nodes whose text is that identity's
   // content, and is a subset of UnitNodes.
@@ -410,7 +454,8 @@ type artifactInventory struct {
   // are declared, and their text is not this identity's content. Answering the
   // second question with the first makes one declarator's edit move another
   // declarator's fingerprint. Each declaration site states which of its nodes
-  // is which; nothing here is derived from spans.
+  // is which; nothing here is derived from spans. A caller that derives no
+  // digest leaves it nil.
   UnitContent map[string][]*shimast.Node
   // SemanticHash is the precomputed SHA-256 digest of this inventory's
   // evaluation-relevant surface (units, declarations, reviews, problems,
@@ -420,10 +465,30 @@ type artifactInventory struct {
   HasSemanticHash bool
 }
 
-func (inventory *artifactInventory) recordUnitNode(id string, node *shimast.Node) {
-  if inventory == nil || inventory.UnitNodes == nil || node == nil {
-    return
+// graphInventories holds the artifacts of each kind by their address. A kind
+// that nothing loaded is nil.
+type graphInventories struct {
+  Markdown   map[string]*artifactInventory
+  Prisma     map[string]*artifactInventory
+  Swagger    map[string]*artifactInventory
+  TypeScript map[string]*artifactInventory
+}
+
+// of returns the artifacts of one kind.
+func (inventories graphInventories) of(kind artifactKind) map[string]*artifactInventory {
+  switch kind {
+  case artifactMarkdown:
+    return inventories.Markdown
+  case artifactPrisma:
+    return inventories.Prisma
+  case artifactSwagger:
+    return inventories.Swagger
+  default:
+    return inventories.TypeScript
   }
+}
+
+func (inventory *artifactInventory) recordUnitNode(id string, node *shimast.Node) {
   inventory.UnitNodes[id] = append(inventory.UnitNodes[id], node)
 }
 
@@ -434,11 +499,8 @@ func (inventory *artifactInventory) recordUnitNode(id string, node *shimast.Node
 // subset the field documents holds by construction instead of by two callers
 // agreeing.
 func (inventory *artifactInventory) recordUnitContent(id string, node *shimast.Node) {
-  if inventory == nil || node == nil {
-    return
-  }
   inventory.recordUnitNode(id, node)
-  if inventory.UnitNodes == nil || inventory.UnitContent == nil {
+  if inventory.UnitContent == nil {
     return
   }
   inventory.UnitContent[id] = append(inventory.UnitContent[id], node)
@@ -476,10 +538,9 @@ type referenceState struct {
   // fingerprint has to be a property of the cited address rather than of the
   // reference that asked for it.
   Population []*evidenceUnit
-  // Published names the module-and-address pairs a citation may use, for a
-  // population selected by walking module exports. Left empty when the
-  // population's addresses belong to the files that declare them.
-  Published []publishedAddress
+  // Entries are the modules whose exports address the units of a TypeScript
+  // population. Code answers each address.
+  Entries []string
   // Hidden are the units this reference would have selected had their
   // declarations not withdrawn themselves from the public surface. They carry
   // no obligation; they exist so a citation of one names its cause.

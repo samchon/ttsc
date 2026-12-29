@@ -64,7 +64,7 @@ function assertContributorNamespacesDoNotCollide(
   const collisions = [...namespacesByGoName]
     .map(([goName, namespaces]) => [goName, [...namespaces].sort()] as const)
     .filter(([, namespaces]) => namespaces.length > 1)
-    .sort(([left], [right]) => left.localeCompare(right));
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   if (collisions.length === 0) return;
 
   const details = collisions

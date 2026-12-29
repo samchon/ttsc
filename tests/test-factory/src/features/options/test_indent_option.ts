@@ -4,19 +4,18 @@ import factory, { TsPrinter } from "../../../../../packages/factory/src/index";
 import { num } from "../../internal/helpers";
 
 /**
- * Verifies the `indent` option controls the indentation unit.
+ * Verifies the `indent` option replaces the text of one indentation step.
  *
- * With `indent: " "` (four spaces) a broken array indents four spaces per level
- * instead of the default two.
+ * With an option of four spaces, each element of a broken array stands four
+ * spaces deep instead of the default two.
  *
- * 1. A forced broken array uses four spaces for each configured indentation step.
- * 2. Explicit multiline array lines contain four spaces rather than the default
- *    two.
+ * 1. Print an array that a width of one column breaks.
+ * 2. Compare the whole text with lines indented by four spaces.
  *
- * @evidence contracts/testing.md#behavioral-verification A forced broken array uses four spaces for each configured indentation step.
- * @evidence contracts/testing.md#independent-expectations Explicit multiline array lines contain four spaces rather than the default two.
- * @evidence contracts/testing.md#distinguishing-cases The printWidth 1 case forces indentation to be observable; default two-space layout is covered by deep_nesting.
- * @evidence contracts/testing.md#execution-ownership Factory unit TestExecutor discovers test_indent_option. Constructs TsPrinter with indent four spaces and prints a two-element array directly.
+ * @evidence contracts/testing.md#behavioral-verification The case prints an array with the option and compares the whole text.
+ * @evidence contracts/testing.md#independent-expectations The expected lines are written out with four spaces each.
+ * @evidence contracts/testing.md#distinguishing-cases A width of one column forces a line for each element, so the indentation shows. The default of two spaces belongs to the test of deep nesting.
+ * @evidence contracts/testing.md#execution-ownership The factory unit runner prints the array in its own process.
  */
 export const test_indent_option = (): void => {
   const four = new TsPrinter({ printWidth: 1, indent: "    " });

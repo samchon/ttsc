@@ -58,6 +58,12 @@ func TestLSPPositionColumnsCountUTF16AcrossPlanes(t *testing.T) {
       wantCharacter: 8,
     },
     {
+      name:          "an astral letter of a name is two units",
+      text:          "x\U00010437var",
+      offset:        5,
+      wantCharacter: 3,
+    },
+    {
       name:          "a combining mark costs its own unit",
       text:          "const e\u0301 = 1;",
       offset:        9,

@@ -17,12 +17,11 @@ import (
 )
 
 // pluginEmitHost implements printer.EmitHost (and, structurally,
-// SourceFileMayBeEmittedHost, OutputPathsHost and, on TypeScript 7.1,
-// SourceMapHost — their methods are a subset) by delegating to the driver
+// SourceFileMayBeEmittedHost, OutputPathsHost and SourceMapHost — their methods are a subset) by delegating to the driver
 // Program, exactly like tsgo's internal emitHost. Its emit resolver comes from
 // the program's single checker, guarded to the program's original member
-// accesses. The methods whose names or types differ between compiler targets
-// live in target_ts70.go and target_ts71.go.
+// accesses. The methods that name compiler types of the
+// pinned line live in target.go.
 type pluginEmitHost struct {
   program         *shimcompiler.Program
   checker         *shimchecker.Checker
@@ -61,9 +60,6 @@ func newOriginalMemberIndex(files []*shimast.SourceFile) *originalMemberIndex {
     declFiles: make(map[*shimast.SourceFile]struct{}),
   }
   for _, sf := range files {
-    if sf == nil {
-      continue
-    }
     if sf.IsDeclarationFile {
       index.declFiles[sf] = struct{}{}
       continue
@@ -224,14 +220,8 @@ func (p *Program) EmitLinkedTransforms(writeFile shimcompiler.WriteFile) ([]Diag
 // unaffected either way: it walks MostOriginal before testing the predicate, so
 // it always lands on the genuine parse node.
 func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, root *shimast.Node) {
-  if root == nil {
-    return
-  }
   var visit func(*shimast.Node) bool
   visit = func(node *shimast.Node) bool {
-    if node == nil {
-      return false
-    }
     if data := node.DeclarationData(); data != nil && data.Symbol == nil {
       if original := ec.MostOriginal(node); original != nil {
         if originalData := original.DeclarationData(); originalData != nil {
@@ -465,9 +455,8 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
         }
       }
       // The emitter hands its writeFile callback a WriteFileData for the
-      // JavaScript and, for the map, nil on TypeScript 7.0 or one carrying only
-      // the emitted source file on 7.1 (printSourceFile's `writeText` call), so
-      // this lane does the same. See writePluginEmitOutput for what the struct
+      // JavaScript and, for the map, one carrying only the emitted source file
+      // (printSourceFile's `writeText` call), so this lane does the same. See writePluginEmitOutput for what the struct
       // carries here and why the remaining fields stay zero.
       if err := p.writePluginEmitOutput(paths.JsFilePath(), printed.JS, scriptWriteFileData(sf, printed.SourceMapUrlPos), output.write); err != nil {
         return nil, fmt.Errorf("driver: native plugin JavaScript emit failed: %w", err)
@@ -555,10 +544,10 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
 //     when none was written. PrintFileWithSourceMap records it exactly where
 //     printSourceFile does, so a consumer that relocates or rewrites the trailer
 //     works the same on both lanes.
-//   - SourceFile, on TypeScript 7.1: the program source file the artifact was
+//   - SourceFile: the program source file the artifact was
 //     emitted from, the file as parsed rather than the transformed tree,
 //     exactly as the emitter's own field names its input file. The map carries
-//     only this; on 7.0, where the field does not exist, the map gets nil.
+//     only this.
 //   - Diagnostics: always empty. The emitter's field carries its accumulated
 //     emitterDiagnostics, which on the JavaScript lane are its own write
 //     failures; here a write failure is returned as an `error` from

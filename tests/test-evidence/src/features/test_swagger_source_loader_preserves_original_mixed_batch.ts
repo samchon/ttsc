@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -61,15 +62,14 @@ export async function test_swagger_source_loader_preserves_original_mixed_batch(
     "after.json": document("number"),
   };
   const root = TestProject.tmpdir("swagger-original-mixed-batch-");
-  const failures: Error[] = [];
+  const failures = new TestFailureLedger();
   const check = (label: string, operation: () => void): boolean => {
-    try {
+    let passed = false;
+    failures.row(label, () => {
       operation();
-      return true;
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-      return false;
-    }
+      passed = true;
+    });
+    return passed;
   };
   try {
     TestProject.writeFiles(root, bytes);
@@ -188,13 +188,12 @@ export async function test_swagger_source_loader_preserves_original_mixed_batch(
       );
     }
   } catch (cause) {
-    failures.push(new Error("mixed source request", { cause }));
+    failures.add(new Error("mixed source request", { cause }));
   } finally {
     check("cleanup:remove", () =>
       fs.rmSync(root, { recursive: true, force: true }),
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(failures, "Original mixed Swagger batch failed.");
+  failures.throwIfFailed("Original mixed Swagger batch failed.");
 }

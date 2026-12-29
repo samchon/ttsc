@@ -240,7 +240,8 @@ export namespace runSingleFileEmit {
       throw error;
     } finally {
       try {
-        fs.rmSync(outDir, { recursive: true, force: true });
+        if (options.edges?.remove !== undefined) options.edges.remove(outDir);
+        else fs.rmSync(outDir, { recursive: true, force: true });
       } catch (cleanupError) {
         if (failed) {
           throw new AggregateError(

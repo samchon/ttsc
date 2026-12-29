@@ -2,16 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
 import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
 import { cleanCompilerCaches } from "../../../../../packages/ttsc/src/internal/cleanCompilerCaches";
-import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
-import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
-import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/reclaimDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
 import { withRuntimeDirectoryLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/withRuntimeDirectoryLock";
+import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/system/process/HeldTerminationSignals";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies the runtime directory lock excludes others while its work runs, and
@@ -42,14 +40,15 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
     TestProject.tmpdir("ttsc-runtime-lock-"),
   );
   const runtime = path.join(root, "ttsx");
-  const lock = `${runtime}.lock`;
+  const directory = `${runtime}.lock`;
+  const lock = ttsxLock(directory);
   // An empty parent would make Windows ask a program how it compares names.
   fs.mkdirSync(runtime);
 
   // 1. The lock spans the work, however the work ends.
   assert.equal(
-    withRuntimeDirectoryLock(runtime, () => acquireDependencyBuildLock(lock)),
-    null,
+    withRuntimeDirectoryLock(runtime, () => lock.acquire()),
+    "held",
   );
   const failure = new Error("authored work failure");
   assert.throws(
@@ -59,15 +58,12 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
       }),
     (error) => error === failure,
   );
-  const left = acquireDependencyBuildLock(lock);
-  assert.ok(left !== null);
 
-  // 2. The owner of that acquisition ends without a release.
-  const absent = 2_147_483_646;
-  assert.throws(() => process.kill(absent, 0), { code: "ESRCH" });
-  const file = path.join(lock, "current", "owner.json");
-  const owner = JSON.parse(fs.readFileSync(file, "utf8"));
-  fs.writeFileSync(file, JSON.stringify({ ...owner, pid: absent }));
+  // 2. The lock is free again, and its next owner ends without a release.
+  assert.throws(() => process.kill(AuthoredLock.ABSENT_PID, 0), {
+    code: "ESRCH",
+  });
+  AuthoredLock.abandon(lock);
   const listener = (): void => undefined;
   const listening = (): boolean =>
     process.listeners("SIGINT").includes(listener);
@@ -87,18 +83,16 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
     if (warning.code === "TTSC_RUNTIME_DIRECTORY_LOCK_RELEASE")
       warnings.push(warning.message);
   };
-  const held = (): { generation: string } => {
-    const observed = inspectDependencyBuildLock(lock, Date.now());
-    assert.ok(observed.state === "active", observed.state);
-    return observed.fence;
+  const held = (): string => {
+    const generation = AuthoredLock.holder(lock);
+    assert.ok(generation);
+    return generation;
   };
   process.on("warning", warned);
   try {
     assert.equal(
-      withRuntimeDirectoryLock(runtime, () =>
-        reclaimDependencyBuildLock(lock, held()),
-      ),
-      true,
+      withRuntimeDirectoryLock(runtime, () => lock.reclaim(held())),
+      "retired",
     );
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(warnings.length, 1);
@@ -107,16 +101,16 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
     // In managed storage the release must not follow a link that appeared.
     const project = path.join(root, "project");
     const outside = path.join(root, "outside");
-    const retired = path.join(lock, "retired");
+    const retired = path.join(directory, "retired");
     fs.mkdirSync(project);
     fs.mkdirSync(outside);
     let stops = 0;
     const kept = withRuntimeDirectoryLock(runtime, () => {
-      const lease = held();
-      LockHolder.sustain(lock, lease.generation, () => () => ++stops);
+      const generation = held();
+      LockHolder.sustain(directory, generation, () => () => ++stops);
       fs.rmSync(retired, { force: true, recursive: true });
       fs.symlinkSync(outside, retired, "junction");
-      return lease;
+      return generation;
     }, [project]);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(warnings.length, 2);
@@ -124,15 +118,15 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
     try {
       assert.equal(stops, 1, "a refused directory release must stop renewal");
       assert.equal(
-        LockRecord.generation(path.join(lock, "current")),
-        kept.generation,
+        LockRecord.generation(path.join(directory, "current")),
+        kept,
       );
-      assert.ok(fs.existsSync(path.join(lock, `holder-${kept.generation}`)));
+      assert.ok(fs.existsSync(path.join(directory, `holder-${kept}`)));
       assert.deepEqual(fs.readdirSync(outside), []);
     } finally {
       if (process.platform === "win32") fs.rmdirSync(retired);
       else fs.unlinkSync(retired);
-      assert.equal(releaseDependencyBuildLock(lock, kept), true);
+      assert.equal(lock.release({ generation: kept }), true);
     }
   } finally {
     process.off("warning", warned);

@@ -1,5 +1,5 @@
 import type { ITtscLintDaemonAnswer } from "./ITtscLintDaemonAnswer";
-import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
+import type { TtscGraphPeer } from "./TtscGraphPeer";
 
 /**
  * FIFO reply correlation and direct-command fallback for one lint daemon.
@@ -16,11 +16,12 @@ import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
  * @evidenceExclude contracts/performance.md#efficient-algorithms ask/close own admission, frame processing and retirement; this declaration groups their retained state.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work ask/close establish continued peer/model reuse, not the class descriptor independently.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ask/close control acquisition and release; the class declaration adds no separate lifecycle transition.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation queues requests and parses reply lines in memory; the process is reached only through the injected opener's Connection.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation queues requests and parses reply lines in memory; the process is reached only through the peer of the injected opener.
  */
 export class TtscLintDaemonState {
-  private child: TtscGraphLinePeer.Connection | undefined;
+  private child: TtscGraphPeer | undefined;
   private readonly pending: ((reply: IReply | null) => void)[] = [];
+  /** Settles once every earlier request is answered. It never rejects. */
   private queue: Promise<unknown> = Promise.resolve();
   /** No sidecar is started any more. */
   private failed = false;
@@ -31,9 +32,7 @@ export class TtscLintDaemonState {
   private closing: Promise<void> | undefined;
 
   public constructor(
-    private readonly open: (
-      events: TtscGraphLinePeer.Events,
-    ) => TtscGraphLinePeer.Connection,
+    private readonly open: (events: TtscGraphPeer.Events) => TtscGraphPeer,
   ) {}
 
   /**
@@ -55,15 +54,15 @@ export class TtscLintDaemonState {
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain null meaning and why requests must be serialized.
    * @evidence contracts/performance.md#efficient-algorithms Each request writes and decodes one JSON frame; queue work is linear in serialized frame bytes with one active reply.
    * @evidence contracts/performance.md#reuse-equivalent-work The same target/project sidecar retains process, plugin load and configuration across verbs; invalidate explicitly retires warm Program facts when input generations change.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The daemon owns one child and reader; close settles pending replies and delegates joined EOF shutdown to the actual adapter, while queued promises remain proportional to submitted caller demand.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation queues one request and parses one reply line; the process is reached only through the injected Connection.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The daemon owns one peer; close settles pending replies and leaves the joined end to the peer, while queued promises remain proportional to submitted caller demand.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation queues one request and parses one reply line; the process is reached only through the injected peer.
    */
   public ask(
     verb: string,
     invalidate: boolean,
   ): Promise<ITtscLintDaemonAnswer | null> {
     const run = this.queue.then(() => this.send(verb, invalidate));
-    this.queue = run.catch(() => undefined);
+    this.queue = run;
     return run;
   }
 
@@ -83,7 +82,7 @@ export class TtscLintDaemonState {
    * @evidence contracts/performance.md#efficient-algorithms One line is written and one read; no Program is built.
    * @evidence contracts/performance.md#reuse-equivalent-work Process, plugin load and configuration stay for the next publication, which rebuilds the Program with or without this request.
    * @evidence contracts/performance.md#bound-retention-and-release-resources An idle sidecar holds no Program of the project.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation queues one line; the process is reached only through the injected Connection.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation queues one line; the process is reached only through the injected peer.
    */
   public release(): Promise<void> {
     const run = this.queue.then(async () => {
@@ -91,8 +90,8 @@ export class TtscLintDaemonState {
       if (child === undefined) return;
       if ((await this.exchange(child, "", true)) === null) this.decline(child);
     });
-    this.queue = run.catch(() => undefined);
-    return this.queue.then(() => undefined);
+    this.queue = run;
+    return run;
   }
 
   /**
@@ -101,14 +100,14 @@ export class TtscLintDaemonState {
    * Reply callbacks settle null. Their asks switch to the direct command after
    * retirement; a shutdown failure belongs to the caller of this method.
    *
-   * @evidence contracts/common.md#principled-implementation Marking failed before settling requests prevents new daemon work while reader and child ownership are cleared.
+   * @evidence contracts/common.md#principled-implementation Marking failed before settling requests prevents new daemon work while the peer is given up.
    * @evidence contracts/common.md#clear-and-simple-design One shutdown operation is shared by explicit disposal and transport failure.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Shutdown does not invent a successful reply to unblock a request.
    * @evidence contracts/common.md#meaningful-documentation Native prose states idempotence, failure safety and the meaning of settled null replies.
-   * @evidence contracts/performance.md#efficient-algorithms Closing visits outstanding reply callbacks once and clears the reader/child references.
+   * @evidence contracts/performance.md#efficient-algorithms Closing visits outstanding reply callbacks once and clears the reference to the peer.
    * @evidence contracts/performance.md#reuse-equivalent-work Closure retires this target's reusable process permanently; later calls return the supported direct-fallback indication.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Both normal and failed shutdown settle pending callbacks, close readline and end/kill the owned process; the returned completion still joins stdio after process exit and rejects unknown or forced termination.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation settles pending replies and closes the injected Connection; the process work lives there.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Both normal and failed shutdown settle pending callbacks and close the peer; the returned completion still joins stdio after process exit and rejects unknown or forced termination.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation settles pending replies and closes the injected peer; the process work lives there.
    */
   public close(): Promise<void> {
     if (this.closing !== undefined) return this.closing;
@@ -138,16 +137,14 @@ export class TtscLintDaemonState {
 
   /** Write one request line and take its reply; null when none can be read. */
   private exchange(
-    child: TtscGraphLinePeer.Connection,
+    child: TtscGraphPeer,
     verb: string,
     invalidate: boolean,
   ): Promise<IReply | null> {
     return new Promise((resolve) => {
       this.pending.push(resolve);
-      child.write(`${JSON.stringify({ invalidate, verb })}\n`, (error) => {
-        if (error === null || error === undefined) return;
-        this.lose(child);
-      });
+      // A failed write is a loss, which settles every open request.
+      child.write(JSON.stringify({ invalidate, verb }));
     });
   }
 
@@ -161,13 +158,13 @@ export class TtscLintDaemonState {
     const child = this.child;
     this.child = undefined;
     this.answered = false;
-    const ending = Promise.resolve(child?.close(true));
+    const ending = Promise.resolve(child?.close());
     this.ended = ending.catch(() => undefined);
     return ending;
   }
 
   /** Retire a sidecar that does not speak the protocol, for good. */
-  private decline(child: TtscGraphLinePeer.Connection): void {
+  private decline(child: TtscGraphPeer): void {
     if (this.child !== child) return;
     this.failed = true;
     void this.end();
@@ -178,13 +175,13 @@ export class TtscLintDaemonState {
    * own, so the next question starts another (samchon/ttsc#2605). One that had
    * not would end again.
    */
-  private lose(child: TtscGraphLinePeer.Connection): void {
+  private lose(child: TtscGraphPeer): void {
     if (this.child !== child) return;
     this.failed = !this.answered;
     void this.end();
   }
 
-  private start(): TtscGraphLinePeer.Connection | undefined {
+  private start(): TtscGraphPeer | undefined {
     if (this.child !== undefined) return this.child;
     if (this.failed) return undefined;
     try {
@@ -192,8 +189,7 @@ export class TtscLintDaemonState {
         line: (line) => {
           if (this.child === child) this.onLine(line);
         },
-        error: () => this.lose(child),
-        exit: () => this.lose(child),
+        failed: () => this.lose(child),
       });
       this.child = child;
       return child;

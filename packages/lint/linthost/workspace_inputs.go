@@ -3,10 +3,15 @@ package linthost
 import (
   "crypto/sha256"
   "encoding/hex"
+  "errors"
   "os"
   "path/filepath"
   "strings"
   "sync"
+  "syscall"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // consultedWorkspaceInputs records what workspace ownership consulted, so a
@@ -91,7 +96,7 @@ func (c *consultedWorkspaceInputs) recordWithPhysical(name, observation string, 
   }
   key := filepath.Clean(absolute)
   if read && physical == "" && strings.HasPrefix(observation, "sha256:") {
-    physical = realProjectPath(key)
+    physical = pathidentity.Location(key)
   }
   c.mu.Lock()
   defer c.mu.Unlock()
@@ -114,9 +119,7 @@ func (c *consultedWorkspaceInputs) recordWithPhysical(name, observation string, 
 // a different target from the one that decided ownership.
 func (c *consultedWorkspaceInputs) recordAlias(name, physical string) {
   if c.next != nil {
-    c.next.observe(name, observedInput{proof: transformInputObservation{
-      Realpath: &transformInputRealpathObservation{OK: true, Path: physical},
-    }})
+    c.next.observe(name, inputledger.Observation{Realpath: &inputledger.Realpath{OK: true, Path: physical}})
   }
   c.record(name, "realpath:"+physical, false)
 }
@@ -145,12 +148,30 @@ func (c *consultedWorkspaceInputs) snapshot() map[string]string {
   return c.observed
 }
 
+// unreadWorkspaceFile is a file that the system refused while the owner of a
+// source was looked up. The lookup went on as if the file were missing.
+type unreadWorkspaceFile struct {
+  folder string
+  err    error
+  // owner is the sibling config that the source went to, or "" for none. A
+  // source without one is linted by the consumer unless it is skipped.
+  owner   string
+  skipped bool
+}
+
 func workspaceInputFailure(err error) string {
   if err == nil {
     return ""
   }
-  if os.IsNotExist(err) {
+  if absentInput(err) {
     return "missing"
   }
   return "unavailable"
+}
+
+// absentInput reports a failure that proves nothing stands at a path. A path
+// below a regular file fails with ENOTDIR on POSIX, where Windows says that the
+// path was not found. ttsc's own observers read both as missing.
+func absentInput(err error) bool {
+  return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }

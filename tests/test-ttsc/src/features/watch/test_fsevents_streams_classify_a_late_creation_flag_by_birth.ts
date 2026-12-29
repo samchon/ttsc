@@ -27,7 +27,7 @@ import { FakeFseventsBinding } from "../../internal/FakeFseventsBinding";
  * @evidence contracts/testing.md#behavioral-verification FseventsStreams dispatches injected native flags for real files whose birth times the actual lstat reads.
  * @evidence contracts/testing.md#independent-expectations Creation order around the stream's opening, which the clocks of Node and of the volume both confirm, sets which file was born before it; literal flag values and event names set the expectations.
  * @evidence contracts/testing.md#distinguishing-cases An older file's edit, the same with a removal flag, a removal and a rename without a creation flag, and a newer file's creation are separate rows.
- * @evidence contracts/testing.md#execution-ownership This source unit opens an injected FakeFseventsBinding stream over a real temporary directory; it loads no fsevents binding and opens no OS watch. A volume reporting no birth time skips only the newer-file row.
+ * @evidence contracts/testing.md#execution-ownership This source unit opens an injected FakeFseventsBinding stream over a real temporary directory; it loads no fsevents binding and opens no OS watch. A volume reporting no birth time skips only the newer-file row, and the run says so.
  */
 export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
   async (): Promise<void> => {
@@ -65,7 +65,10 @@ export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
         events.length = 0;
         binding.emit(0, newer, 0x100 | 0x1000);
         assert.deepEqual(events, [["rename", "newer.ts"]]);
-      }
+      } else
+        console.log(
+          "birth times unavailable; the creation of a newer file is not judged",
+        );
     } finally {
       watch.close();
     }

@@ -49,14 +49,6 @@ import (
 // never emits a header it cannot reproduce exactly.
 type formatDeclarationHeader struct{ optionsRule }
 
-type formatDeclarationHeaderOptions struct {
-  PrintWidth    *int    `json:"printWidth"`
-  TabWidth      *int    `json:"tabWidth"`
-  UseTabs       *bool   `json:"useTabs"`
-  EndOfLine     *string `json:"endOfLine"`
-  TrailingComma string  `json:"trailingComma"`
-}
-
 func (formatDeclarationHeader) Name() string   { return "format/declaration-header" }
 func (formatDeclarationHeader) IsFormat() bool { return true }
 
@@ -106,13 +98,13 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     // A type-parameter NodeList ends at the last parameter, before the
     // closing `>`. Advance past that `>` so the body-brace search does
     // not stop on it (the heritage case is already past it).
-    scanFrom = maxInt(scanFrom, typeParams.End())
+    scanFrom = max(scanFrom, typeParams.End())
     if gt := findTokenAfter(src, typeParams.End(), '>'); gt >= 0 {
-      scanFrom = maxInt(scanFrom, gt+1)
+      scanFrom = max(scanFrom, gt+1)
     }
   }
   if hasHeritage {
-    scanFrom = maxInt(scanFrom, heritage[len(heritage)-1].End())
+    scanFrom = max(scanFrom, heritage[len(heritage)-1].End())
   }
   bracePos := findTokenAfter(src, scanFrom, '{')
   if bracePos < 0 {
@@ -124,20 +116,20 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   // anywhere in that span would be lost, including one between the name
   // and `extends`, or between `extends` and its first type. Read the whole
   // [nameEnd, brace) region and abstain on any comment.
-  gaps := commentGaps{src: src, cursor: nameEnd}
+  gaps := commentGaps{file: ctx.File, cursor: nameEnd}
   if hasTypeParams && slices.ContainsFunc(typeParams.Nodes, gaps.commentAround) ||
     slices.ContainsFunc(heritage, gaps.commentAround) ||
     gapHasComment(src, gaps.cursor, bracePos) {
     return
   }
 
-  layout := loadDeclarationHeaderLayout(ctx)
+  layout := loadFormatLayout(ctx)
   // The prefix is the modifiers + keyword + name, which live between the
   // header line's first token and the name's end. Type parameters and
   // heritage are rebuilt separately, so anything after the name (incl.
   // newlines an already-broken header introduced) is not part of it.
   prefix := strings.TrimRight(src[headerStart:nameEnd], " \t")
-  if strings.ContainsRune(prefix, '\n') {
+  if hasLineBreak(prefix) {
     return // modifiers split across lines: abstain
   }
 
@@ -156,7 +148,6 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   }
 
   base := src[lineStartOffset(ctx.File, headerStart):headerStart]
-  startCol := visualWidth(base, layout.tabWidth)
   flat := prefix + flatTypeParams(paramTexts) + flatHeritage(clauses) + " {"
   region := src[headerStart : bracePos+1]
 
@@ -172,7 +163,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   }
 
   var target string
-  if startCol+visualWidth(flat, layout.tabWidth)+flatExtra <= layout.printWidth {
+  if displayWidthFromColumn(base+flat, layout.TabWidth, 0)+flatExtra <= layout.PrintWidth {
     target = flat
   } else if t, ok2 := singleGenericHeritageHeader(src, base, prefix, typeParams, heritage, layout); ok2 {
     // A lone heritage clause whose single generic type has two or more type
@@ -198,49 +189,6 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     "Reflow class/interface header to match Prettier.",
     TextEdit{Pos: headerStart, End: bracePos + 1, Text: target},
   )
-}
-
-// declarationHeaderLayout bundles the resolved width/indent settings.
-type declarationHeaderLayout struct {
-  printWidth int
-  tabWidth   int
-  oneLevel   string
-  // eol is the newline the reflow builders synthesize. It mirrors
-  // loadFormatLayout: `"\n"` by default, `"\r\n"` under endOfLine:"crlf",
-  // so a reflowed CRLF header stays consistently CRLF instead of gaining
-  // lone LFs.
-  eol string
-  // typeParamComma puts a comma behind the last type parameter of a broken list.
-  typeParamComma bool
-}
-
-func (l declarationHeaderLayout) indent(base string, depth int) string {
-  return base + strings.Repeat(l.oneLevel, depth)
-}
-
-var formatDeclarationHeaderOptionsCache = newJSONOptionsCache[formatDeclarationHeaderOptions](nil)
-
-func loadDeclarationHeaderLayout(ctx *Context) declarationHeaderLayout {
-  opts, _ := formatDeclarationHeaderOptionsCache.getForContext(ctx)
-  l := declarationHeaderLayout{
-    printWidth: 80, tabWidth: 2, oneLevel: "  ", eol: "\n",
-    typeParamComma: opts.TrailingComma != "none",
-  }
-  if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
-    l.printWidth = *opts.PrintWidth
-  }
-  if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    l.tabWidth = *opts.TabWidth
-  }
-  if opts.UseTabs != nil && *opts.UseTabs {
-    l.oneLevel = "\t"
-  } else if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    l.oneLevel = strings.Repeat(" ", *opts.TabWidth)
-  }
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    l.eol = "\r\n"
-  }
-  return l
 }
 
 // heritageClauseText pairs a clause keyword with its type texts.
@@ -292,7 +240,7 @@ func nodeTexts(src string, nodes []*shimast.Node) ([]string, bool) {
       return nil, false
     }
     text := strings.TrimRight(src[s:e], " \t")
-    if strings.ContainsRune(text, '\n') {
+    if hasLineBreak(text) {
       return nil, false
     }
     out = append(out, text)
@@ -312,15 +260,11 @@ func heritageClauseInfos(src string, clauses []*shimast.Node) ([]heritageClauseT
     if clause == nil || clause.Types == nil {
       return nil, false
     }
-    keyword := "implements"
-    if clause.Token == shimast.KindExtendsKeyword {
-      keyword = "extends"
-    }
     types, ok := nodeTexts(src, authoredNodes(clause.Types.Nodes))
     if !ok || len(types) == 0 {
       return nil, false
     }
-    out = append(out, heritageClauseText{keyword: keyword, types: types})
+    out = append(out, heritageClauseText{keyword: shimscanner.TokenToString(clause.Token), types: types})
   }
   return out, true
 }
@@ -355,23 +299,18 @@ func brokenDeclarationHeader(
   typeParams *shimast.NodeList,
   paramTexts []string,
   clauses []heritageClauseText,
-  layout declarationHeaderLayout,
+  layout formatLayout,
   brace string,
   emptyBody bool,
   isClass bool,
 ) (string, bool) {
   hasTypeParams := len(paramTexts) > 0
+  breaksClauses := len(clauses) >= 2 || len(clauses) == 1 && len(clauses[0].types) >= 2
   switch {
-  case len(clauses) >= 2:
-    if hasTypeParams {
-      return "", false
-    }
-    return multiClauseHeader(prefix, clauses, layout, base, brace), true
-  case len(clauses) == 1 && len(clauses[0].types) >= 2:
-    if hasTypeParams {
-      return "", false
-    }
-    return multiTypeHeader(prefix, clauses[0], layout, base, brace, emptyBody), true
+  case hasTypeParams && breaksClauses:
+    return "", false
+  case breaksClauses:
+    return clausesHeader(prefix, clauses, layout, base, brace, emptyBody), true
   case hasTypeParams:
     return typeParamExplodeHeader(src, base, prefix, typeParams, clauses, layout, isClass), true
   }
@@ -398,88 +337,39 @@ func interfaceHeritageOnOwnLine(isClass bool, clauses []heritageClauseText) bool
   return strings.Contains(c.types[0], ".") && !strings.Contains(c.types[0], "<")
 }
 
-// multiClauseHeader: break before each keyword. Per clause, the types stay
-// inline (`implements A, B`) when they fit, and break onto their own line(s) at
-// the next indent level when the inline clause overflows. A single-type clause
-// is no exception inside a multi-clause header: Prettier breaks after the
-// keyword and drops the lone type to the next line when `keyword Type<…>` would
-// overflow (`implements\n    ITreeRenderer<…>`), generic or not. (A lone
-// single-clause header behaves differently and never reaches here, a single
-// generic type breaks its argument list, a single bare name stays inline.) Only
-// a class carries multiple clauses (`extends` + `implements`), so `brace` is the
-// class brace placement decided by the caller; when it is glued (` {`, an empty
-// class body) it shares the final clause's line and is charged against that
-// clause's fit check.
-func multiClauseHeader(prefix string, clauses []heritageClauseText, layout declarationHeaderLayout, base, brace string) string {
+// clausesHeader breaks before each keyword. The types of a clause stay behind it
+// (`implements A, B`) when they fit, and otherwise stand each on a line of its
+// own, two levels below the declaration. Beside another clause a single type is
+// no exception: Prettier drops it to the next line when `keyword Type<…>` would
+// overflow, generic or not. (A header with one clause of one type never reaches
+// here: a generic type breaks its argument list, and a bare name stays inline.)
+//
+// A brace on the line of the last clause counts against the width of that
+// clause, and so does the `}` that follows it when the body is empty.
+func clausesHeader(prefix string, clauses []heritageClauseText, layout formatLayout, base, brace string, emptyBody bool) string {
   var b strings.Builder
   b.WriteString(prefix)
-  indent1 := layout.indent(base, 1)
-  indent2 := layout.indent(base, 2)
   for ci, c := range clauses {
+    line := base + layout.indent(1) + c.keyword
     b.WriteString(layout.eol)
-    b.WriteString(indent1)
-    b.WriteString(c.keyword)
-    inlineWidth := visualWidth(indent1+c.keyword+" "+strings.Join(c.types, ", "), layout.tabWidth)
+    b.WriteString(line)
+    inline := " " + strings.Join(c.types, ", ")
+    whole := line + inline
     if ci == len(clauses)-1 && !strings.HasPrefix(brace, layout.eol) {
-      // A class glues its brace only above an empty body, whose `}` follows.
-      inlineWidth += visualWidth(brace, layout.tabWidth) + 1
-    }
-    if inlineWidth <= layout.printWidth {
-      b.WriteString(" ")
-      b.WriteString(strings.Join(c.types, ", "))
-      continue
-    }
-    for i, t := range c.types {
-      b.WriteString(layout.eol)
-      b.WriteString(indent2)
-      b.WriteString(t)
-      if i < len(c.types)-1 {
-        b.WriteString(",")
+      whole += brace
+      if emptyBody {
+        whole += "}"
       }
     }
+    if displayWidthFromColumn(whole, layout.TabWidth, 0) <= layout.PrintWidth {
+      b.WriteString(inline)
+      continue
+    }
+    separator := layout.eol + base + layout.indent(2)
+    b.WriteString(separator)
+    b.WriteString(strings.Join(c.types, ","+separator))
   }
   b.WriteString(brace)
-  return b.String()
-}
-
-// multiTypeHeader renders a single heritage clause with two or more types.
-// Prettier breaks before the keyword and first tries to keep the types
-// inline on that continuation line (`extends A, B, C`); it only explodes
-// them one-per-line when the inline line itself still overflows. `brace`
-// carries the caller's brace placement; when glued it shares the final
-// line, so it is charged against the width budget for the tier decision.
-func multiTypeHeader(prefix string, clause heritageClauseText, layout declarationHeaderLayout, base, brace string, emptyBody bool) string {
-  indent1 := layout.indent(base, 1)
-  inline := indent1 + clause.keyword + " " + strings.Join(clause.types, ", ")
-  inlineWidth := visualWidth(inline, layout.tabWidth)
-  if !strings.HasPrefix(brace, layout.eol) {
-    inlineWidth += visualWidth(brace, layout.tabWidth)
-  }
-  if emptyBody {
-    // An empty body renders its `}` on the inline line (`… {}`), one column
-    // past the `{` in `brace`; charge it so the fit check matches Prettier at
-    // the width boundary instead of keeping a 1-over header inline.
-    inlineWidth++
-  }
-  if inlineWidth <= layout.printWidth {
-    return prefix + layout.eol + inline + brace
-  }
-
-  var b strings.Builder
-  b.WriteString(prefix)
-  b.WriteString(layout.eol)
-  b.WriteString(indent1)
-  b.WriteString(clause.keyword)
-  for i, t := range clause.types {
-    b.WriteString(layout.eol)
-    b.WriteString(layout.indent(base, 2))
-    b.WriteString(t)
-    if i < len(clause.types)-1 {
-      b.WriteString(",")
-    } else {
-      b.WriteString(brace)
-    }
-  }
   return b.String()
 }
 
@@ -506,7 +396,7 @@ func multiTypeHeader(prefix string, clause heritageClauseText, layout declaratio
 // On a second pass the rewritten type spans multiple lines, so
 // heritageClauseInfos abstains before this point and the broken form is a
 // stable fixed point.
-func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.NodeList, heritage []*shimast.Node, layout declarationHeaderLayout) (string, bool) {
+func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.NodeList, heritage []*shimast.Node, layout formatLayout) (string, bool) {
   if typeParams != nil && len(typeParams.Nodes) > 0 {
     return "", false
   }
@@ -544,30 +434,15 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.N
   if !ok {
     return "", false
   }
-  keyword := "implements"
-  if clause.Token == shimast.KindExtendsKeyword {
-    keyword = "extends"
-  }
 
-  var b strings.Builder
-  b.WriteString(prefix)
-  b.WriteString(" ")
-  b.WriteString(keyword)
-  b.WriteString(" ")
-  b.WriteString(typeName)
-  b.WriteString("<")
-  b.WriteString(layout.eol)
-  for i, a := range args {
-    b.WriteString(layout.indent(base, 1))
-    b.WriteString(a)
-    if i < len(args)-1 {
-      b.WriteString(",")
-    }
-    b.WriteString(layout.eol)
-  }
-  b.WriteString(base)
-  b.WriteString("> {")
-  return b.String(), true
+  indent := base + layout.indent(1)
+  list := indent + strings.Join(args, ","+layout.eol+indent)
+  return prefix + " " + shimscanner.TokenToString(clause.Token) + " " + typeName + anglesAround(list, base, layout.eol) + " {", true
+}
+
+// anglesAround puts the complete lines of a broken list between `<` and `>`.
+func anglesAround(lines, base, eol string) string {
+  return "<" + eol + lines + eol + base + ">"
 }
 
 // headerBrace returns the opening-brace fragment that closes a broken
@@ -587,17 +462,7 @@ func headerBrace(isClass, emptyBody bool, base, eol string) string {
 // a comment counts as non-empty (conservative: the comment keeps the
 // brace where the source had it rather than forcing a glue).
 func headerBodyIsEmpty(src string, bracePos int) bool {
-  for i := bracePos + 1; i < len(src); i++ {
-    switch src[i] {
-    case ' ', '\t', '\r', '\n':
-      continue
-    case '}':
-      return true
-    default:
-      return false
-    }
-  }
-  return false
+  return strings.HasPrefix(strings.TrimLeft(src[bracePos+1:], " \t\r\n\u2028\u2029"), "}")
 }
 
 // typeParamExplodeHeader: explode the `<...>` list, heritage inline after `>`.
@@ -607,47 +472,34 @@ func typeParamExplodeHeader(
   prefix string,
   typeParams *shimast.NodeList,
   clauses []heritageClauseText,
-  layout declarationHeaderLayout,
+  layout formatLayout,
   isClass bool,
 ) string {
-  var b strings.Builder
-  b.WriteString(prefix)
-  b.WriteString("<")
-  b.WriteString(layout.eol)
-  paramIndent := layout.indent(base, 1)
+  indent := base + layout.indent(1)
+  params := make([]string, len(typeParams.Nodes))
   for i, p := range typeParams.Nodes {
     comma := ""
-    if layout.typeParamComma || i < len(typeParams.Nodes)-1 {
+    if layout.TrailingComma != "none" || i < len(typeParams.Nodes)-1 {
       comma = ","
     }
-    b.WriteString(renderExplodedTypeParam(src, p, layout, paramIndent, comma))
-    b.WriteString(layout.eol)
+    params[i] = renderExplodedTypeParam(src, p, layout, indent, comma)
   }
-  b.WriteString(base)
-  b.WriteString(">")
+  clausesText := flatHeritage(clauses)
   if interfaceHeritageOnOwnLine(isClass, clauses) {
     // Interface with a qualified heritage type: Prettier breaks before the
     // `extends`, indented one level past the `>`:
     //
     //   >
     //     extends IPage.IRequest {
-    c := clauses[0]
-    b.WriteString(layout.eol)
-    b.WriteString(layout.indent(base, 1))
-    b.WriteString(c.keyword)
-    b.WriteString(" ")
-    b.WriteString(c.types[0])
-  } else {
-    b.WriteString(flatHeritage(clauses))
+    clausesText = layout.eol + indent + strings.TrimPrefix(clausesText, " ")
   }
-  b.WriteString(" {")
-  return b.String()
+  return prefix + anglesAround(strings.Join(params, layout.eol), base, layout.eol) + clausesText + " {"
 }
 
 // renderExplodedTypeParam renders one type parameter and the comma behind it on
 // its indented line, breaking after `=` when `name extends C = Default`
 // overflows.
-func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHeaderLayout, paramIndent, comma string) string {
+func renderExplodedTypeParam(src string, p *shimast.Node, layout formatLayout, paramIndent, comma string) string {
   start := shimscanner.SkipTrivia(src, p.Pos())
   end := p.End()
   if start < 0 || end < start || end > len(src) {
@@ -658,8 +510,7 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHead
   // Break after `=` only when the flat parameter line overflows and the
   // parameter has a default; Prettier hangs the default one level deeper.
   if decl != nil && decl.DefaultType != nil {
-    flatWidth := visualWidth(paramIndent, layout.tabWidth) + visualWidth(full, layout.tabWidth)
-    if flatWidth > layout.printWidth {
+    if displayWidthFromColumn(paramIndent+full, layout.TabWidth, 0) > layout.PrintWidth {
       defStart := shimscanner.SkipTrivia(src, decl.DefaultType.Pos())
       // Guard the slice: defStart must sit strictly inside the parameter
       // (between its name and end) for the head/default split to be sound.
@@ -667,7 +518,7 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHead
         head := strings.TrimRight(src[start:defStart], " \t") // ends in `=`
         def := strings.TrimSpace(src[defStart:end])
         if head != "" && def != "" {
-          return paramIndent + head + layout.eol + paramIndent + layout.oneLevel + def + comma
+          return paramIndent + head + layout.eol + paramIndent + layout.indent(1) + def + comma
         }
       }
     }
@@ -684,13 +535,6 @@ func lineFirstNonSpace(file *shimast.SourceFile, pos int) int {
     i++
   }
   return i
-}
-
-func maxInt(a, b int) int {
-  if a > b {
-    return a
-  }
-  return b
 }
 
 func init() {

@@ -204,14 +204,14 @@ holder.Class = replacement;
     want := expected[index]
     if finding.Rule != "no-class-assign" || finding.Severity != SeverityError ||
       finding.Pos != want[0] || finding.End != want[1] {
-      t.Fatalf("finding %d range mismatch: got=%+v want=%v", index, finding, want)
+      t.Errorf("finding %d range mismatch: got=%+v want=%v", index, finding, want)
     }
     name := source[want[0]:want[1]]
     if expectedMessage := fmt.Sprintf("'%s' is a class.", name); finding.Message != expectedMessage {
-      t.Fatalf("finding %d message mismatch: got=%q want=%q", index, finding.Message, expectedMessage)
+      t.Errorf("finding %d message mismatch: got=%q want=%q", index, finding.Message, expectedMessage)
     }
     if len(finding.Fix) != 0 || len(finding.Suggestions) != 0 {
-      t.Fatalf("finding %d unexpectedly offered edits: %+v", index, finding)
+      t.Errorf("finding %d unexpectedly offered edits: %+v", index, finding)
     }
   }
 }

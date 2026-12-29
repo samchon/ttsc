@@ -1,0 +1,351 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+
+import { nativeEnvironmentName } from "../../../../../packages/ttsc/src/compiler/internal/input/nativeEnvironmentName";
+import { CONFIG_DIR_TEMPLATE_LIST_OPTIONS } from "../../../../../packages/ttsc/src/compiler/internal/project/CONFIG_DIR_TEMPLATE_LIST_OPTIONS";
+import { CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS } from "../../../../../packages/ttsc/src/compiler/internal/project/CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS";
+import { nearestPackageType } from "../../../../../packages/ttsc/src/compiler/internal/project/nearestPackageType";
+import { startsWithConfigDirTemplate } from "../../../../../packages/ttsc/src/compiler/internal/project/startsWithConfigDirTemplate";
+import { SharedE2ETrace } from "../../../../../packages/ttsc/src/internal/SharedE2ETrace";
+import {
+  DIRECTORY_INPUT_HASH,
+  discoverConfigInputs,
+  observeConfigCandidate,
+} from "../../../../../packages/ttsc/src/internal/configInput";
+import { traceNativeIncarnation } from "../../../../../packages/ttsc/src/internal/traceNativeIncarnation";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies the shared config-input observer, trace writer, package-type lookup,
+ * configDir template helpers and environment-name canonicalizer.
+ *
+ * 1. Observe absent, directory, regular, and directory-marker-colliding files and
+ *    discover configs upward and by explicit `configFile`.
+ * 2. Write trace events under two different roots, verify root switching never
+ *    writes to the prior root, verify byte budgets record integrity failures,
+ *    and verify spawn/spawnSync observers forward return values and throws.
+ * 3. Verify `traceNativeIncarnation` parses a valid proc view and rejects
+ *    non-Linux, unstable, or malformed proc fixtures.
+ * 4. Verify `nearestPackageType`, `startsWithConfigDirTemplate`, template option
+ *    lists, and `nativeEnvironmentName` across platforms.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Exercises each shared owner directly over real temporary files, authored proc fixtures, and injected spawn stubs.
+ * @evidence contracts/testing.md#independent-expectations Expected SHA-256 digests, directory markers, JSONL event sequences, and platform names are independently authored literals.
+ * @evidence contracts/testing.md#distinguishing-cases Absent, directory, regular, and marker-colliding candidates contrast; root switching contrasts with stale singletons; Linux proc success contrasts with non-Linux and unstable views; win32 contrasts with linux env names.
+ * @evidence contracts/testing.md#execution-ownership Pure in-process unit using private temporary folders and stubbed spawn edges; starts no process.
+ */
+export function test_shared_config_input_and_e2e_trace_helpers(): void {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-shared-foundation-"),
+  );
+  const ledger = new TestFailureLedger();
+
+  ledger.row("observeConfigCandidate & discoverConfigInputs", () => {
+    const dir = path.join(root, "cfg");
+    const nested = path.join(dir, "packages", "app");
+    fs.mkdirSync(nested, { recursive: true });
+    const dirCandidate = path.join(nested, "demo.config.json");
+    fs.mkdirSync(dirCandidate);
+    const parentConfig = path.join(dir, "demo.config.json");
+    fs.writeFileSync(parentConfig, '{"ok":true}');
+    const expectedHash = crypto
+      .createHash("sha256")
+      .update('{"ok":true}')
+      .digest("hex");
+
+    const absent = observeConfigCandidate(path.join(nested, "missing.json"));
+    assert.deepEqual(absent, { kind: "absent", hash: null, realpath: null });
+
+    const observedDir = observeConfigCandidate(dirCandidate);
+    assert.equal(observedDir.kind, "directory");
+    assert.equal(observedDir.hash, DIRECTORY_INPUT_HASH);
+    assert.equal(observedDir.realpath, dirCandidate);
+
+    const observedFile = observeConfigCandidate(parentConfig);
+    assert.equal(observedFile.kind, "file");
+    assert.equal(observedFile.hash, expectedHash);
+    assert.equal(
+      Buffer.from(observedFile.content!).toString("utf8"),
+      '{"ok":true}',
+    );
+
+    // File whose bytes hash to DIRECTORY_INPUT_HASH cannot publish hash.
+    const forged = observeConfigCandidate(parentConfig, () =>
+      Buffer.from("ttsc:host-input:directory\0"),
+    );
+    assert.equal(forged.kind, "file");
+    assert.equal(forged.hash, undefined);
+    assert.ok(forged.content !== undefined);
+
+    // TOCTOU disappearance during realpath returns absent instead of throwing.
+    const vanished = observeConfigCandidate(parentConfig, undefined, () => {
+      throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    });
+    assert.deepEqual(vanished, { kind: "absent", hash: null, realpath: null });
+
+    // Non-missing error during realpath returns unreadable.
+    const deniedError = Object.assign(new Error("denied"), { code: "EACCES" });
+    const denied = observeConfigCandidate(parentConfig, undefined, () => {
+      throw deniedError;
+    });
+    assert.equal(denied.kind, "unreadable");
+    assert.equal(denied.error, deniedError);
+    assert.equal(denied.realpath, null);
+
+    // Upward discovery skips directory candidate and finds parent regular file.
+    const found = discoverConfigInputs({
+      base: nested,
+      names: ["demo.config.json", "demo.config.ts"],
+    });
+    assert.equal(found.matches.length, 1);
+    assert.equal(found.matches[0]!.file, parentConfig);
+    assert.equal(found.hashes[dirCandidate], DIRECTORY_INPUT_HASH);
+    assert.equal(found.hashes[parentConfig], expectedHash);
+    assert.equal(found.hashes[path.join(nested, "demo.config.ts")], null);
+    assert.equal("unreadable" in found, false);
+
+    // Explicit configFile observes only that file without walking upward.
+    const explicit = discoverConfigInputs({
+      base: nested,
+      names: ["demo.config.json"],
+      configFile: "../../demo.config.json",
+    });
+    assert.deepEqual(explicit.inputs, [parentConfig]);
+    assert.equal(explicit.matches[0]!.file, parentConfig);
+    assert.equal("unreadable" in explicit, false);
+
+    // Upward discovery stops at the first unreadable candidate when stopOnUnreadable is true.
+    const unreadableErr = Object.assign(new Error("blocked"), {
+      code: "EACCES",
+    });
+    const blocked = discoverConfigInputs({
+      base: nested,
+      names: ["demo.config.json"],
+      stopOnUnreadable: true,
+      resolveRealpath: (candidate) => {
+        if (candidate === dirCandidate) throw unreadableErr;
+        return candidate;
+      },
+    });
+    assert.deepEqual(blocked.matches, []);
+    assert.deepEqual(blocked.unreadable, {
+      file: dirCandidate,
+      error: unreadableErr,
+    });
+    assert.equal(
+      blocked.inputs.includes(parentConfig),
+      false,
+      "stopOnUnreadable must halt before walking to parent directory",
+    );
+
+    // Upward discovery terminates cleanly at the filesystem root when no config exists.
+    const none = discoverConfigInputs({
+      base: nested,
+      names: ["ttsc-nonexistent-sentinel-config-9f4e2a.json"],
+    });
+    assert.deepEqual(none.matches, []);
+    assert.equal("unreadable" in none, false);
+    assert.ok(
+      none.inputs.some(
+        (candidate) =>
+          path.dirname(path.dirname(candidate)) === path.dirname(candidate),
+      ),
+      "walk reaches filesystem root before terminating",
+    );
+  });
+
+  ledger.row(
+    "SharedE2ETrace switches roots, enforces budgets and wraps spawns",
+    () => {
+      const traceA = path.join(root, "trace-a");
+      const traceB = path.join(root, "trace-b");
+      fs.mkdirSync(traceA);
+      fs.mkdirSync(traceB);
+
+      assert.equal(SharedE2ETrace.open(undefined), undefined);
+      assert.equal(SharedE2ETrace.open("relative/path"), undefined);
+      assert.equal(
+        SharedE2ETrace.open(path.join(root, "no-such-dir"), {
+          requireDirectory: true,
+        }),
+        undefined,
+      );
+
+      const recA = SharedE2ETrace.open(traceA, { requireDirectory: true })!;
+      recA("first", { pid: 10, data: { k: "a" } });
+      const recB = SharedE2ETrace.open(traceB, { requireDirectory: true })!;
+      recB("second", { pid: 20, data: { k: "b" } });
+
+      const filesA = fs.readdirSync(traceA).filter((f) => f.endsWith(".jsonl"));
+      const filesB = fs.readdirSync(traceB).filter((f) => f.endsWith(".jsonl"));
+      assert.equal(filesA.length, 1);
+      assert.equal(filesB.length, 1);
+      const linesA = fs
+        .readFileSync(path.join(traceA, filesA[0]!), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { event: string });
+      const linesB = fs
+        .readFileSync(path.join(traceB, filesB[0]!), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { event: string });
+      assert.deepEqual(
+        linesA.map((e) => e.event),
+        ["first"],
+      );
+      assert.deepEqual(
+        linesB.map((e) => e.event),
+        ["second"],
+      );
+
+      // Budget overflow writes integrity failure marker.
+      const traceTiny = path.join(root, "trace-tiny");
+      fs.mkdirSync(traceTiny);
+      const recTiny = SharedE2ETrace.open(traceTiny, {
+        limits: { event: 10, writer: 20 },
+      })!;
+      recTiny("oversized", { data: { payload: "0123456789abcdef" } });
+      assert.ok(
+        fs.readdirSync(traceTiny).some((f) => f.endsWith(".integrity")),
+        "budget overflow must leave integrity marker",
+      );
+
+      // observeSpawns forwards disabled & enabled spawn/spawnSync.
+      const traceSpawn = path.join(root, "trace-spawn");
+      fs.mkdirSync(traceSpawn);
+      const fakeChild = Object.assign(new EventEmitter(), { pid: 4242 });
+      let activeRoot: string | undefined = undefined;
+      const wrapped = SharedE2ETrace.observeSpawns({
+        root: () => activeRoot,
+        sampleIncarnation: () => ({ outcome: "unavailable", pid: 4242 }),
+        spawn: (() => fakeChild) as never,
+        spawnSync: (() => ({
+          pid: 4243,
+          output: [],
+          stdout: "",
+          stderr: "",
+          status: 0,
+          signal: null,
+        })) as never,
+      });
+      assert.equal(wrapped.spawn("echo", ["hi"]), fakeChild);
+      assert.equal(fs.readdirSync(traceSpawn).length, 0);
+
+      activeRoot = traceSpawn;
+      const child = wrapped.spawn("echo", ["hi"], { cwd: root });
+      child.emit("spawn");
+      child.emit("exit", 0, null);
+      child.emit("close", 0, null);
+      const syncRes = wrapped.spawnSync("echo", ["sync"], { cwd: root });
+      assert.equal(syncRes.status, 0);
+
+      const spawnFile = fs
+        .readdirSync(traceSpawn)
+        .find((f) => f.endsWith(".jsonl"))!;
+      const spawnEvents = fs
+        .readFileSync(path.join(traceSpawn, spawnFile), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => (JSON.parse(l) as { event: string }).event);
+      assert.deepEqual(spawnEvents, [
+        "process-attempt",
+        "process-start",
+        "process-exit",
+        "process-close",
+        "process-attempt",
+        "process-result",
+      ]);
+    },
+  );
+
+  ledger.row(
+    "traceNativeIncarnation observes valid proc view and rejects invalid ones",
+    () => {
+      assert.deepEqual(
+        traceNativeIncarnation(100, {
+          platform: "win32",
+          pid: 1,
+          proc: root,
+          readlink: () => "",
+        }),
+        { outcome: "unavailable", pid: 100 },
+      );
+      const proc = path.join(root, "proc");
+      fs.mkdirSync(path.join(proc, "sys", "kernel", "random"), {
+        recursive: true,
+      });
+      fs.mkdirSync(path.join(proc, "777"), { recursive: true });
+      fs.writeFileSync(
+        path.join(proc, "sys", "kernel", "random", "boot_id"),
+        "boot-1234\n",
+      );
+      // 22 fields after ") ": state=S, ppid=555, ..., field[19]=startTicks=98765
+      const fields = [
+        "S",
+        "555",
+        ...Array.from({ length: 17 }, () => "0"),
+        "98765",
+      ];
+      fs.writeFileSync(
+        path.join(proc, "777", "stat"),
+        `777 (node) ${fields.join(" ")}\n`,
+      );
+      const observed = traceNativeIncarnation(777, {
+        platform: "linux",
+        pid: 555,
+        proc,
+        readlink: (f) => (f.endsWith("/pid") ? "pid:[10]" : "mnt:[20]"),
+      });
+      assert.equal(observed.outcome, "observed");
+      assert.equal(observed.startTicks, "98765");
+      assert.equal(observed.state, "S");
+
+      const mismatchedParent = traceNativeIncarnation(777, {
+        platform: "linux",
+        pid: 999,
+        proc,
+        readlink: (f) => (f.endsWith("/pid") ? "pid:[10]" : "mnt:[20]"),
+      });
+      assert.deepEqual(mismatchedParent, { outcome: "unstable", pid: 777 });
+    },
+  );
+
+  ledger.row(
+    "nearestPackageType, configDir template helpers and nativeEnvironmentName",
+    () => {
+      const pkgRoot = path.join(root, "pkg");
+      const esmDir = path.join(pkgRoot, "esm", "sub");
+      const brokenDir = path.join(pkgRoot, "esm", "broken");
+      fs.mkdirSync(esmDir, { recursive: true });
+      fs.mkdirSync(brokenDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(pkgRoot, "esm", "package.json"),
+        '{"type":"module"}',
+      );
+      fs.writeFileSync(path.join(brokenDir, "package.json"), "{invalid");
+
+      assert.equal(nearestPackageType(path.join(esmDir, "a.ts")), "module");
+      // Malformed nearest package.json stops walk and defaults to commonjs.
+      assert.equal(
+        nearestPackageType(path.join(brokenDir, "a.ts")),
+        "commonjs",
+      );
+
+      assert.equal(startsWithConfigDirTemplate("${configDir}/src"), true);
+      assert.equal(startsWithConfigDirTemplate("${CONFIGDIR}\\out"), true);
+      assert.equal(startsWithConfigDirTemplate("./src"), false);
+      assert.ok(CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS.includes("outDir"));
+      assert.ok(CONFIG_DIR_TEMPLATE_LIST_OPTIONS.includes("rootDirs"));
+
+      assert.equal(nativeEnvironmentName("Path", "win32"), "PATH");
+      assert.equal(nativeEnvironmentName("Path", "linux"), "Path");
+    },
+  );
+
+  ledger.throwIfFailed("Shared foundation helper failures");
+}

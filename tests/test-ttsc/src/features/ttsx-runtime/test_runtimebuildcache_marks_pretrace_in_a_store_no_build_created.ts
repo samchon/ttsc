@@ -19,8 +19,8 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
  *    mark keeps the existing marker.
  * 2. Prepare a store under a guard that admits it, one that refuses it and one
  *    that is a link, and observe the guard's argument and each answer.
- * 3. Mark a refused store, a linked one and one below a file: none is written, and
- *    each refusal names its reason.
+ * 3. Mark a refused store, a linked one, one below a file and one under a name too
+ *    long: none is written, and each refusal names its reason.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production markPretrace and prepareDirectory on owned stores and asserts the created entries, the answers and the reported reasons.
  * @evidence contracts/testing.md#independent-expectations The documented store layout, the fixture's own guard and link, and the documented reason codes define every expectation.
@@ -86,6 +86,15 @@ export function test_runtimebuildcache_marks_pretrace_in_a_store_no_build_create
         ),
         reason,
       );
+    // A name no filesystem takes fails in the write, not in the preparation.
+    assert.equal(
+      RuntimeBuildCache.markPretrace(
+        path.join(store, "p".repeat(300)),
+        undefined,
+        project,
+      ),
+      "pretrace-marker-unwritable",
+    );
     assert.equal(fs.existsSync(path.dirname(refused)), false);
     assert.deepEqual(fs.readdirSync(target), []);
   } finally {

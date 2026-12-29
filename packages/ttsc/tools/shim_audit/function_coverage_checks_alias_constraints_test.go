@@ -4,10 +4,7 @@ import (
   "go/ast"
   "go/parser"
   "go/token"
-  "go/types"
   "testing"
-
-  "golang.org/x/tools/go/packages"
 )
 
 // Verifies that a restricted bridge alias cannot hide an escaping
@@ -22,16 +19,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Strict covers Narrow but leaves List exposed through Chain. An additional alias accepts every element and closes that gap.
 // @evidence contracts/testing.md#execution-ownership The Go unit checks source strings in memory and needs no compiler checkout or external process.
 func TestFunctionCoverageChecksAliasConstraints(t *testing.T) {
-  fset := token.NewFileSet()
-  parse := func(source string) *ast.File {
-    t.Helper()
-    file, err := parser.ParseFile(fset, "core.go", source, 0)
-    if err != nil {
-      t.Fatal(err)
-    }
-    return file
-  }
-  upstream := parse(`package core
+  upstream := upstreamPackages{}
+  upstream.check(t, "core", `package core
 type List[T any] []T
 type Chain[T any] = List[T]
 type Narrow[T comparable] = List[T]
@@ -40,10 +29,6 @@ func Keys() Narrow[int]
 func Numbers() Chain[[]int]
 func Read() Rows[int, []int]
 `)
-  pkg, err := (&types.Config{}).Check(internalPrefix+"core", fset, []*ast.File{upstream}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
   const declarations = `package core
 import original "github.com/microsoft/TypeScript/tsc/internal/core"
 type List[T comparable] = original.Chain[T]
@@ -55,13 +40,17 @@ var Read = original.Read
 `
   audit := func(extra string) []finding {
     t.Helper()
-    file := parse(declarations + extra)
+    fset := token.NewFileSet()
+    file, err := parser.ParseFile(fset, "bridge.go", declarations+extra, 0)
+    if err != nil {
+      t.Fatal(err)
+    }
     surface := shimSurface{
       fset: fset, files: map[string][]*ast.File{"core": {file}},
       functions: reachable{}, candidates: map[*ast.Ident]flowType{},
     }
     surface.collectFunctions(file, "core", map[string]string{"original": "core"})
-    findings, _ := analyze(surface, map[string]*packages.Package{"core": {Types: pkg}}, nil, nil)
+    findings, _ := analyze(surface, upstream, nil, nil)
     return findings
   }
   if got := audit(""); len(got) != 1 || findingKey(got[0]) != "ESCAPE|core|List" {

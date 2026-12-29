@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation";
 import { derivationIdentity } from "../envelope/derivationIdentity";
@@ -76,7 +77,7 @@ export function notifyWatchInputs(
     hooks.project !== undefined &&
     // Common delivery already withdrew this host cache. Incomplete local
     // output cannot write a record, so avoid a second withdrawal callback.
-    cached.freshDeliveryOnly !== true &&
+    !GenerationAuthority.isFreshOnly(cached) &&
     !notifyProjectRecord(
       hooks.project,
       cached,

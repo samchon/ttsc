@@ -1,6 +1,8 @@
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -22,16 +24,12 @@ func (noEmpty) Visits() []shimast.Kind {
 }
 func (noEmpty) Check(ctx *Context, node *shimast.Node) {
   if node.Kind == shimast.KindSwitchStatement {
-    statement := node.AsSwitchStatement()
-    if statement == nil || statement.CaseBlock == nil {
+    caseBlock := node.AsSwitchStatement().CaseBlock
+    if len(caseBlock.AsCaseBlock().Clauses.Nodes) != 0 {
       return
     }
-    caseBlock := statement.CaseBlock.AsCaseBlock()
-    if caseBlock == nil || caseBlock.Clauses != nil && len(caseBlock.Clauses.Nodes) != 0 {
-      return
-    }
-    if !emptyBracedBodyHasComment(ctx.File, statement.CaseBlock) {
-      ctx.Report(statement.CaseBlock, "Empty switch statement.")
+    if !emptyBracedBodyHasComment(ctx.File, caseBlock) {
+      ctx.Report(caseBlock, "Empty switch statement.")
     }
     return
   }
@@ -89,16 +87,15 @@ func (noEmptyFunction) Check(ctx *Context, node *shimast.Node) {
   }
   options, _ := noEmptyFunctionOptionsCache.getForContext(ctx)
   kind := noEmptyFunctionKind(node)
-  if kind == "" || noEmptyFunctionAllowed(node, kind, options.Allow) || emptyBracedBodyHasComment(ctx.File, body) {
+  if noEmptyFunctionAllowed(node, kind, options.Allow) || emptyBracedBodyHasComment(ctx.File, body) {
     return
   }
   ctx.Report(body, "Unexpected empty "+noEmptyFunctionLabel(kind)+".")
 }
 
+// noEmptyFunctionKind returns the name that `allow` has for a node the rule
+// visits.
 func noEmptyFunctionKind(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
   switch node.Kind {
   case shimast.KindArrowFunction:
     return "arrowFunctions"
@@ -109,44 +106,26 @@ func noEmptyFunctionKind(node *shimast.Node) string {
   case shimast.KindSetAccessor:
     return "setters"
   case shimast.KindMethodDeclaration:
-    if noEmptyFunctionIsGenerator(node) {
+    if isGeneratorFunction(node) {
       return "generatorMethods"
     }
-    if node.ModifierFlags()&shimast.ModifierFlagsAsync != 0 {
+    if hasAsyncModifier(node) {
       return "asyncMethods"
     }
     return "methods"
-  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression:
-    if noEmptyFunctionIsGenerator(node) {
-      return "generatorFunctions"
-    }
-    if node.ModifierFlags()&shimast.ModifierFlagsAsync != 0 {
-      return "asyncFunctions"
-    }
-    return "functions"
-  default:
-    return ""
   }
-}
-
-func noEmptyFunctionIsGenerator(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    declaration := node.AsFunctionDeclaration()
-    return declaration != nil && declaration.AsteriskToken != nil
-  case shimast.KindFunctionExpression:
-    expression := node.AsFunctionExpression()
-    return expression != nil && expression.AsteriskToken != nil
-  case shimast.KindMethodDeclaration:
-    declaration := node.AsMethodDeclaration()
-    return declaration != nil && declaration.AsteriskToken != nil
-  default:
-    return false
+  // A function declaration or a function expression is left.
+  if isGeneratorFunction(node) {
+    return "generatorFunctions"
   }
+  if hasAsyncModifier(node) {
+    return "asyncFunctions"
+  }
+  return "functions"
 }
 
 func noEmptyFunctionAllowed(node *shimast.Node, kind string, allow []string) bool {
-  if noEmptyFunctionOptionIncludes(allow, kind) {
+  if slices.Contains(allow, kind) {
     return true
   }
   if kind == "constructors" {
@@ -154,28 +133,19 @@ func noEmptyFunctionAllowed(node *shimast.Node, kind string, allow []string) boo
       return true
     }
     modifiers := node.ModifierFlags()
-    if modifiers&shimast.ModifierFlagsPrivate != 0 && noEmptyFunctionOptionIncludes(allow, "privateConstructors") {
+    if modifiers&shimast.ModifierFlagsPrivate != 0 && slices.Contains(allow, "privateConstructors") {
       return true
     }
-    if modifiers&shimast.ModifierFlagsProtected != 0 && noEmptyFunctionOptionIncludes(allow, "protectedConstructors") {
+    if modifiers&shimast.ModifierFlagsProtected != 0 && slices.Contains(allow, "protectedConstructors") {
       return true
     }
   }
   switch kind {
   case "methods", "generatorMethods", "asyncMethods", "getters", "setters":
-    if len(node.Decorators()) != 0 && noEmptyFunctionOptionIncludes(allow, "decoratedFunctions") {
+    if len(node.Decorators()) != 0 && slices.Contains(allow, "decoratedFunctions") {
       return true
     }
-    if node.ModifierFlags()&shimast.ModifierFlagsOverride != 0 && noEmptyFunctionOptionIncludes(allow, "overrideMethods") {
-      return true
-    }
-  }
-  return false
-}
-
-func noEmptyFunctionOptionIncludes(allow []string, candidate string) bool {
-  for _, option := range allow {
-    if option == candidate {
+    if node.ModifierFlags()&shimast.ModifierFlagsOverride != 0 && slices.Contains(allow, "overrideMethods") {
       return true
     }
   }
@@ -212,9 +182,6 @@ func noEmptyFunctionLabel(kind string) string {
 // comments cannot enter this range, and context-sensitive expression tokens
 // cannot occur because the body has no statements or switch clauses.
 func emptyBracedBodyHasComment(file *shimast.SourceFile, body *shimast.Node) bool {
-  if file == nil || body == nil {
-    return false
-  }
   opening := shimscanner.GetScannerForSourceFile(file, body.Pos())
   if opening.Token() != shimast.KindOpenBraceToken || opening.TokenEnd() > body.End() {
     return false
@@ -270,27 +237,6 @@ func (noEmptyPattern) Check(ctx *Context, node *shimast.Node) {
     }
   }
   ctx.Report(node, "Unexpected empty "+shape+" pattern.")
-}
-
-// isFunctionLikeKind reports whether n represents a function-like AST node
-// (declaration, expression, arrow, method, accessor, or constructor). Used
-// to detect scope boundaries by rules_empty, rules_finally, and others.
-func isFunctionLikeKind(n *shimast.Node) bool {
-  if n == nil {
-    return false
-  }
-  switch n.Kind {
-  case
-    shimast.KindFunctionDeclaration,
-    shimast.KindFunctionExpression,
-    shimast.KindArrowFunction,
-    shimast.KindMethodDeclaration,
-    shimast.KindGetAccessor,
-    shimast.KindSetAccessor,
-    shimast.KindConstructor:
-    return true
-  }
-  return false
 }
 
 func init() {

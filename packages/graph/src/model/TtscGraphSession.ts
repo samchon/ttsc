@@ -6,20 +6,17 @@ import type { IGraphHost } from "../internal/IGraphHost";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { ensureExecutable } from "../nativeExecutable";
 import { resolveGraphBinary } from "../resolveGraphBinary";
+import { ArtifactFreshness } from "./ArtifactFreshness";
+import { ArtifactPublication } from "./ArtifactPublication";
 import type { IPublishedArtifactsResident } from "./IPublishedArtifactsResident";
-import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
 import { TtscGraphMemory } from "./TtscGraphMemory";
 import { TtscGraphNativeArguments } from "./TtscGraphNativeArguments";
+import { TtscGraphPeer } from "./TtscGraphPeer";
 import { TtscGraphProtocol } from "./TtscGraphProtocol";
 import type { TtscGraphRequestOptions } from "./TtscGraphRequestOptions";
 import type { TtscGraphSessionOptions } from "./TtscGraphSessionOptions";
 import { TtscGraphSessionState } from "./TtscGraphSessionState";
 import { TtscLintDaemon } from "./TtscLintDaemon";
-import {
-  artifactsAreStaleResident,
-  artifactsMayGrow,
-  publishArtifactsResident,
-} from "./publishedArtifacts";
 
 /**
  * Resident bridge to `ttscgraph serve`.
@@ -35,7 +32,7 @@ import {
  * shutdown join those producers before a later admission can publish.
  *
  * @evidence contracts/common.md#principled-implementation Validated versioned responses and atomic shard transactions preserve generation consistency while serialized requests correlate native replies by id.
- * @evidence contracts/common.md#clear-and-simple-design This facade owns project/binary and artifact sidecars; the state owns queue/model/shards, the protocol owns generated decoding and the line adapter owns the native child.
+ * @evidence contracts/common.md#clear-and-simple-design This facade owns project/binary and artifact sidecars; the state owns queue/model/shards, the protocol owns generated decoding and the peer owns the native child.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Compatible full dumps remain an explicit protocol fallback; malformed or mismatched responses retire the child rather than producing partial trusted facts.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain resident reuse, reload boundaries and artifact ownership, while public methods describe request and shutdown behavior.
  * @evidenceExclude contracts/performance.md#efficient-algorithms graph delegates admission and refresh to the state owner; this facade describes project, binary and artifact sidecar identity.
@@ -61,6 +58,7 @@ export class TtscGraphSession {
 
   /** Names the files only this session writes, and only its server reads. */
   private readonly exchange = randomUUID();
+  private exchangeGeneration = 0;
   private readonly resolver: ReturnType<IGraphHost["resolver"]>;
 
   /**
@@ -164,9 +162,9 @@ export class TtscGraphSession {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Disposing a session cannot trigger a compensating respawn or pretend outstanding requests succeeded.
    * @evidence contracts/common.md#meaningful-documentation Native prose documents idempotence, pending rejection and queued-request behavior.
    * @evidence contracts/portability.md#os-neutral-implementation Node child termination ends stdin, signals the process and escalates after a grace period without platform shell commands.
-   * @evidence contracts/performance.md#efficient-algorithms Shutdown visits sidecars and pending replies once; a delayed force-kill timer is cancelled when the child exits.
+   * @evidence contracts/performance.md#efficient-algorithms Shutdown visits sidecars and pending replies once; the peer bounds the wait for the child.
    * @evidence contracts/performance.md#reuse-equivalent-work Closure ends this owner's permission to reuse native Program, model and sidecars; subsequent graph calls reject.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Shutdown aborts discovery and publisher commands, joins the resolver and sidecars, and drops opaque proofs. Native readers and reply listeners are removed, model/shards are released with child retirement, and graph-peer termination owns its finite grace timer.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Shutdown aborts discovery and publisher commands, joins the resolver and sidecars, and drops opaque proofs. Reply listeners are removed, model/shards are released with child retirement, and the peer ends its child in bounded steps.
    */
   public close(): Promise<void> {
     this.shutdown.abort(new Error("@ttsc/graph: native session closed"));
@@ -197,7 +195,9 @@ export class TtscGraphSession {
     const active = this.admitPublication(signal);
     if (
       this.artifacts !== undefined &&
-      !(await artifactsAreStaleResident(this.artifacts, { signal: active }))
+      !(await ArtifactFreshness.isStaleResident(this.artifacts, {
+        signal: active,
+      }))
     )
       return;
     await this.publish(active);
@@ -216,7 +216,7 @@ export class TtscGraphSession {
   ): Promise<boolean> {
     if (
       this.artifacts === undefined ||
-      !artifactsMayGrow(this.artifacts, changes)
+      !ArtifactFreshness.mayGrow(this.artifacts, changes)
     )
       return false;
     const partial = this.artifacts.file !== null;
@@ -244,12 +244,12 @@ export class TtscGraphSession {
     let next: IPublishedArtifactsResident | undefined;
     let failure: unknown;
     try {
-      next = await publishArtifactsResident(
+      next = await ArtifactPublication.publishResident(
         {
           cwd: this.cwd,
           tsconfig: this.tsconfig,
           runExternalCode: this.runExternalCode,
-          exchange: this.exchange,
+          exchange: `${this.exchange}-${String(++this.exchangeGeneration)}`,
           signal: active,
         },
         (plugin, environment) => {
@@ -260,7 +260,9 @@ export class TtscGraphSession {
         this.host,
       );
       for (const [binary, daemon] of this.daemons) {
-        if (publishers.has(binary)) continue;
+        // One that could not read its configuration is closed for good. The
+        // next publication follows a change of it and opens another.
+        if (publishers.has(binary) && !next.broken.includes(binary)) continue;
         this.daemons.delete(binary);
         this.daemonIdentities.delete(binary);
         await Promise.allSettled([this.retireDaemon(daemon)]);
@@ -365,21 +367,22 @@ export class TtscGraphSession {
     return closing;
   }
 
-  private open(events: TtscGraphLinePeer.Events): TtscGraphLinePeer.Connection {
+  private open(events: TtscGraphPeer.Events): TtscGraphPeer {
     this.shutdown.signal.throwIfAborted();
-    const artifacts = this.artifacts;
-    if (artifacts === undefined)
-      throw new Error("@ttsc/graph: artifact publication was not admitted");
-    return TtscGraphLinePeer.open(
-      this.binary,
-      TtscGraphNativeArguments.serve(
-        this.cwd,
-        this.tsconfig,
-        artifacts.file,
-        this.runExternalCode,
-      ),
+    return TtscGraphPeer.open(
+      {
+        binary: this.binary,
+        args: TtscGraphNativeArguments.serve(
+          this.cwd,
+          this.tsconfig,
+          // Every request publishes before it opens a peer.
+          this.artifacts!.file,
+          this.runExternalCode,
+        ),
+        name: "ttscgraph",
+        stderr: "tail",
+      },
       events,
-      { stderr: "capture" },
       this.host,
     );
   }

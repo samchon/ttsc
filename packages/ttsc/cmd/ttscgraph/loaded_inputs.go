@@ -12,6 +12,8 @@ import (
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // loadedInputs holds the filesystem answers one Program was built from, to
@@ -51,7 +53,7 @@ func newLoadedInputs(program *driver.Program) *loadedInputs {
 }
 
 func (l *loadedInputs) key(path string) string {
-  return shimtspath.Canonicalize(l.caseSensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, l.caseSensitivity)
 }
 
 // configQuestions lists the JSON files and directories the load asked about
@@ -81,18 +83,14 @@ func (l *loadedInputs) configQuestions(known []auxiliaryInput, sources map[strin
 // hash is the content hash of path to compare later requests with: captured,
 // unless the compiler read other text, whose hash no longer matches the disk.
 func (l *loadedInputs) hash(path string, captured [sha256.Size]byte) [sha256.Size]byte {
-  answer, observed := l.answers[l.key(path)]
-  if !observed || answer.ReadFile == nil || !answer.ReadFile.OK {
-    return captured
-  }
+  answer := l.answers[l.key(path)].ReadFile
   file, ok := shimtspath.TryRootedFilePathFromAbsolute(shimtspath.NormalizePath(path))
-  if !ok || l.readsAs(file, captured, *answer.ReadFile) {
+  if answer == nil || !answer.OK || !ok || l.readsAs(file, captured, *answer) {
     return captured
   }
+  // An answer whose hash cannot be told matches nothing on the disk either.
   var loaded [sha256.Size]byte
-  if _, err := hex.Decode(loaded[:], []byte(answer.ReadFile.Hash)); err != nil {
-    return captured
-  }
+  _, _ = hex.Decode(loaded[:], []byte(answer.Hash))
   return loaded
 }
 
@@ -137,9 +135,14 @@ func (l *loadedInputs) contradicts(path string, state diskState) bool {
     return true
   }
   if answer.AccessibleEntries != nil && state.DirectoryEntries {
-    entries := l.fs.GetAccessibleEntries(directory)
-    if !slices.Equal(entries.Files, answer.AccessibleEntries.Files) ||
-      !slices.Equal(entries.Directories, answer.AccessibleEntries.Directories) {
+    now := inputledger.ObserveListing(l.fs.GetAccessibleEntries(directory))
+    if !slices.Equal(now.AccessibleEntries.Files, answer.AccessibleEntries.Files) ||
+      !slices.Equal(now.AccessibleEntries.Directories, answer.AccessibleEntries.Directories) {
+      return true
+    }
+    // An answer without links says nothing about them. A directory that became
+    // a link keeps its name but moves what the compiler visits (#4007).
+    if answer.DirectoryLinks != nil && !slices.Equal(now.DirectoryLinks, answer.DirectoryLinks) {
       return true
     }
   }

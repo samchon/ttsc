@@ -7,6 +7,8 @@ import (
   "os"
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // TestLSPReloadDirectoriesCountNamedEntries verifies an editor change in a
@@ -80,7 +82,7 @@ func TestLSPReloadDirectoriesCountNamedEntries(t *testing.T) {
       t.Fatal(err)
     }
     accepted := snapshot(t, root, "present.ts", "folder", "absent.ts")
-    key := projectInputPathKey(accepted.ReloadDirectories[0])
+    key := pathidentity.Key(accepted.ReloadDirectories[0])
     want := digest("directory\x00" + projectInputPhysicalPathKey(root) + "\x00" + digest("folder\x00directory\x00\x00present.ts\x00file\x00"))
     if got := accepted.ReloadDirectoryDigests[key]; got != want {
       t.Fatalf("digest = %s, want %s", got, want)

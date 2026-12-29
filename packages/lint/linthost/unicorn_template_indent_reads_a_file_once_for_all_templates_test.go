@@ -45,7 +45,7 @@ func TestUnicornTemplateIndentReadsAFileOnceForAllTemplates(t *testing.T) {
       }
     })
     if len(source.templates) != templates {
-      t.Fatalf("%s: %d templates, want %d", row.name, len(source.templates), templates)
+      t.Errorf("%s: %d templates, want %d", row.name, len(source.templates), templates)
     }
     changes := 0
     for _, template := range source.templates {
@@ -55,7 +55,7 @@ func TestUnicornTemplateIndentReadsAFileOnceForAllTemplates(t *testing.T) {
       }
       changes++
       if len(edits) != 1 || edits[0].Text != row.edit {
-        t.Fatalf("%s: edits %+v, want the text %q", row.name, edits, row.edit)
+        t.Errorf("%s: edits %+v, want the text %q", row.name, edits, row.edit)
       }
     }
     if changes != row.edits || source.passes != row.passes {

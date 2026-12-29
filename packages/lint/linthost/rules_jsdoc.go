@@ -13,6 +13,8 @@ import (
 type jsdocLintRule struct {
   name  string
   check func(*Context, string, parsedJSDocBlock)
+  // typeScriptOnly keeps the rule out of JavaScript files.
+  typeScriptOnly bool
 }
 
 type jsdocCheckTagNamesHintRule struct{}
@@ -25,13 +27,7 @@ func (jsdocCheckTagNamesHintRule) Check(ctx *publicrule.ProjectContext) {
 }
 func (jsdocCheckTagNamesHintRule) AcceptsTtscLintOptions() bool { return false }
 func (jsdocCheckTagNamesHintRule) NeedsTypeChecker() bool       { return false }
-func (jsdocCheckTagNamesHintRule) Hints(ctx *publicrule.HintContext) []publicrule.Hint {
-  if ctx == nil {
-    return nil
-  }
-  if _, ok := ctx.State.(jsdocCheckTagNamesHintState); !ok {
-    return nil
-  }
+func (jsdocCheckTagNamesHintRule) Hints(*publicrule.HintContext) []publicrule.Hint {
   tags := make([]string, 0, len(knownJSDocTags))
   for tag := range knownJSDocTags {
     tags = append(tags, tag)
@@ -71,7 +67,8 @@ func (r jsdocLintRule) Visits() []shimast.Kind {
 }
 
 func (r jsdocLintRule) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || r.check == nil || !isTypeScriptSourceName(string(ctx.File.FileName())) {
+  if ctx == nil || ctx.File == nil || r.check == nil ||
+    r.typeScriptOnly && !isTypeScriptSourceName(string(ctx.File.FileName())) {
     return
   }
   src := ctx.File.Text()
@@ -375,54 +372,6 @@ func parseJSDocBlock(src string, block jsdocBlock) parsedJSDocBlock {
   return parsed
 }
 
-// walkJSDocLines calls visit with the text of every line of a block that has
-// any: from the first character after the indentation and its `*` to the last
-// one. inCode tells the lines of a Markdown fence, whose text means nothing to
-// JSDoc.
-func walkJSDocLines(src string, block jsdocBlock, visit func(start, end int, inCode bool)) {
-  codeEnd := block.bodyStart
-  for lineStart := block.bodyStart; lineStart < block.bodyEnd; {
-    lineEnd := block.bodyEnd
-    if length := strings.IndexByte(src[lineStart:lineEnd], '\n'); length >= 0 {
-      lineEnd = lineStart + length
-    }
-    start, end := jsdocLineText(src, lineStart, lineEnd, lineEnd == block.bodyEnd)
-    inCode := lineStart < codeEnd
-    if text := src[start:end]; !inCode && (strings.HasPrefix(text, "```") || strings.HasPrefix(text, "~~~")) {
-      codeEnd = endOfMarkdownCode(src, block.bodyStart, start, block.bodyEnd)
-      inCode = true
-    }
-    if start < end {
-      visit(start, end, inCode)
-    }
-    lineStart = lineEnd + 1
-  }
-}
-
-// jsdocLineText returns the span of a line's text. The asterisks before the
-// slash that ends the comment are not part of its last line.
-func jsdocLineText(src string, start, end int, last bool) (int, int) {
-  const space = " \t\r"
-  skip := func() {
-    for start < end && strings.IndexByte(space, src[start]) >= 0 {
-      start++
-    }
-  }
-  skip()
-  if start < end && src[start] == '*' {
-    start++
-    skip()
-  }
-  text := strings.TrimRight(src[start:end], space)
-  if last {
-    open := strings.TrimRight(text, "*")
-    if trimmed := strings.TrimRight(open, space); open == "" || trimmed != open {
-      text = trimmed
-    }
-  }
-  return start, start + len(text)
-}
-
 func isJSDocTagNamePart(b byte) bool {
   return isJSDocTagByte(b) ||
     (b >= '0' && b <= '9') ||
@@ -680,8 +629,12 @@ func checkJSDocRequireDescription(ctx *Context, _ string, block parsedJSDocBlock
     return
   }
   for _, tag := range block.tags {
+    switch tag.lowerName {
     // The description is the one of the declaration it inherits from.
-    if tag.lowerName == "inheritdoc" {
+    case "inheritdoc":
+      return
+    // The block speaks to the compiler and documents nothing.
+    case "type", "satisfies", "import", "jsx", "jsxfrag", "jsximportsource", "jsxruntime":
       return
     }
   }
@@ -748,7 +701,8 @@ func init() {
   registerBuiltInProjectCompanion(jsdocCheckTagNamesHintRule{})
   Register(jsdocLintRule{name: "jsdoc/check-values", check: checkJSDocCheckValues})
   Register(jsdocLintRule{name: "jsdoc/empty-tags", check: checkJSDocEmptyTags})
-  Register(jsdocLintRule{name: "jsdoc/no-types", check: checkJSDocNoTypes})
+  // The braces of a JavaScript file are the only place of its types.
+  Register(jsdocLintRule{name: "jsdoc/no-types", check: checkJSDocNoTypes, typeScriptOnly: true})
   Register(jsdocLintRule{name: "jsdoc/reject-any-type", check: checkJSDocRejectAnyType})
   Register(jsdocLintRule{name: "jsdoc/reject-function-type", check: checkJSDocRejectFunctionType})
   Register(jsdocLintRule{name: "jsdoc/require-description", check: checkJSDocRequireDescription})

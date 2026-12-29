@@ -1,21 +1,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { Worker } from "node:worker_threads";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
-import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
-import type { PluginBuildLockLease } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockLease";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
 import { buildUnderPluginLock } from "../../../../../packages/ttsc/src/plugin/internal/source/buildUnderPluginLock";
-import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
-import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
+import type { DirectoryLock } from "../../../../../packages/ttsc/src/system/lock/DirectoryLock";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a build that found its key locked continues from exactly what the
@@ -38,7 +34,7 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  *
  * @evidence contracts/testing.md#behavioral-verification buildUnderPluginLock runs whole with the production acquisition, wait, reclamation and release on real directories; the holder's step runs inside the wait it is given.
  * @evidence contracts/testing.md#independent-expectations The holder and the waiter write different literal bytes, so the binary shows who built it; the reports are literal patterns, and Node itself reports each thread.
- * @evidence contracts/testing.md#distinguishing-cases A release without and with a binary, and a binary published before the wait, during it and after it answered; a holder that lives after its publication against one that ended; an ended owner of the old layout against a released one, the same with a quiet caller, and one another waiter reclaimed first; a registered reader alone against one beside a holder; a failed build with and without a failed release.
+ * @evidence contracts/testing.md#distinguishing-cases A release without and with a binary, and a binary published before the wait, during it and after it answered; a holder that lives after its publication against one that ended; an owner that ended before the wait against a released one, the same with a quiet caller, and one another waiter reclaimed first; a registered reader alone against one beside a holder; a failed build with and without a failed release.
  * @evidence contracts/testing.md#execution-ownership One thread plays both builds, so every order is fixed; no process starts and each holder is released by its row.
  */
 export async function test_a_waiting_build_continues_from_what_its_holder_left(): Promise<void> {
@@ -58,18 +54,19 @@ export async function test_a_waiting_build_continues_from_what_its_holder_left()
     );
 
     // 4. The unit guard lets no time pass between two renewals of the thread.
-    const lock = path.join(TestProject.tmpdir("ttsc-renewed-lock-"), "lock");
-    const lease = acquireDependencyBuildLock(lock);
-    assert.ok(lease);
-    const signs = path.join(lock, `holder-${lease.generation}`);
+    const lock = ttsxLock(
+      path.join(TestProject.tmpdir("ttsc-renewed-lock-"), "lock"),
+    );
+    const lease = AuthoredLock.acquire(lock);
+    const signs = path.join(lock.directory, `holder-${lease.generation}`);
     fs.utimesSync(signs, new Date(0), new Date(0));
-    LockHolder.sustain(lock, lease.generation);
+    lease.sustain();
     await waitFor(() => fs.statSync(signs).mtimeMs > 1_000, "a renewal");
     const thread = threads.at(-1)!;
     const exited = new Promise((resolve) => thread.once("exit", resolve));
     // The thread of a lock keeps no process alive, and the case waits for it.
     thread.ref();
-    assert.equal(releaseDependencyBuildLock(lock, lease), true);
+    assert.equal(lock.release(lease), true);
     // Nothing but the release wakes the thread, so the case hangs without it.
     await exited;
   } finally {
@@ -85,23 +82,22 @@ function playBuilds(): number {
   );
   interface IStep {
     binary: string;
-    lockDir: string;
+    generation: string;
+    lock: DirectoryLock;
     release: () => void;
   }
   const publish = ({ binary }: IStep): void =>
     fs.writeFileSync(binary, "holder");
   /** Leave the lock as a killed holder does: its record names no process. */
-  const end = ({ lockDir }: IStep): void => {
-    const record = path.join(`${lockDir}.v3`, "current", "owner.json");
-    const owner = JSON.parse(fs.readFileSync(record, "utf8"));
-    LockHolder.drop(`${lockDir}.v3`, owner.generation);
-    fs.writeFileSync(record, JSON.stringify({ ...owner, pid: 2_147_483_646 }));
+  const end = ({ generation, lock }: IStep): void => {
+    LockHolder.drop(lock.directory, generation);
+    AuthoredLock.rewriteOwner(lock, { pid: AuthoredLock.ABSENT_PID });
   };
   const report =
     /^ttsc: reclaiming abandoned plugin "unit" cache lock at .*2147483646.* is no longer running\)\n$/;
   for (const [name, row] of Object.entries<{
-    /** The holder's lock is of the old layout and its owner ended. */
-    legacy?: boolean;
+    /** The holder ended before the build asked for the key. */
+    ended?: boolean;
     quiet?: boolean;
     /** What the holder does before the wait reads the lock. */
     before?: (step: IStep) => void;
@@ -136,51 +132,34 @@ function playBuilds(): number {
       after: publish,
       binary: "holder",
     },
-    "an ended owner of the old layout": {
-      legacy: true,
-      binary: "waiter",
-      reported: true,
-    },
+    "an ended owner": { ended: true, binary: "waiter", reported: true },
     "an ended owner and a quiet caller": {
-      legacy: true,
+      ended: true,
       quiet: true,
       binary: "waiter",
     },
     "an ended owner another waiter reclaimed": {
-      legacy: true,
-      after: ({ lockDir }) => {
-        const seen = inspectPluginBuildLock(lockDir);
+      ended: true,
+      after: ({ lock }) => {
+        const seen = lock.inspect();
         assert.ok(seen.state === "abandoned");
-        assert.equal(reclaimPluginBuildLock(lockDir, seen.fence), true);
+        assert.equal(lock.reclaim(seen.generation), "retired");
       },
       binary: "waiter",
     },
   })) {
     const cacheDir = path.join(root, name.replaceAll(" ", "-"));
-    const lockDir = `${cacheDir}.lock`;
+    const lock = pluginBuildLock(cacheDir);
     const binary = path.join(cacheDir, "plugin");
     fs.mkdirSync(cacheDir);
-    let lease: PluginBuildLockLease | null = null;
-    if (row.legacy) {
-      fs.mkdirSync(lockDir);
-      fs.writeFileSync(
-        path.join(lockDir, "owner.json"),
-        JSON.stringify({
-          hostname: os.hostname(),
-          pid: 2_147_483_646,
-          startedAt: new Date().toISOString(),
-        }),
-      );
-    } else {
-      lease = acquirePluginBuildLock(lockDir);
-      assert.ok(lease, name);
-    }
+    const lease = AuthoredLock.acquire(lock);
     const step: IStep = {
       binary,
-      lockDir,
-      release: () =>
-        assert.equal(releasePluginBuildLock(lockDir, lease!), true, name),
+      generation: lease.generation,
+      lock,
+      release: () => assert.equal(lock.release(lease), true, name),
     };
+    if (row.ended) end(step);
     let waits = 0;
     let builds = 0;
     let adoptions = 0;
@@ -200,7 +179,7 @@ function playBuilds(): number {
       build: () => {
         ++started;
         ++builds;
-        assert.equal(acquirePluginBuildLock(lockDir), null, name);
+        assert.equal(lock.acquire(), "held", name);
         fs.writeFileSync(binary, "waiter");
         return binary;
       },
@@ -230,12 +209,12 @@ function playBuilds(): number {
     );
     assert.equal(reports.length, row.reported ? 1 : 0, name);
     if (row.reported) assert.match(reports[0]!, report, name);
-    assert.deepEqual(inspectPluginBuildLock(lockDir), { state: "released" });
+    assert.deepEqual(lock.inspect(), { state: "released" }, name);
   }
 
   // 2. The first adoption registers this process as a reader.
   const cacheDir = path.join(root, "registered");
-  const lockDir = `${cacheDir}.lock`;
+  const lock = pluginBuildLock(cacheDir);
   const binary = path.join(cacheDir, "plugin");
   fs.mkdirSync(cacheDir);
   fs.writeFileSync(binary, "published");
@@ -261,10 +240,9 @@ function playBuilds(): number {
     return events;
   };
   assert.deepEqual(adopt(), ["validate", "touch"]);
-  const other = acquirePluginBuildLock(lockDir);
-  assert.ok(other);
+  const other = AuthoredLock.acquire(lock);
   assert.deepEqual(adopt(), ["validate", "touch"]);
-  assert.equal(releasePluginBuildLock(lockDir, other), true);
+  assert.equal(lock.release(other), true);
   const refusal = new Error("authored refusal");
   assert.throws(
     () =>
@@ -277,11 +255,11 @@ function playBuilds(): number {
     (error) => error === refusal,
   );
 
-  // 3. A failed build, and one whose release fails after it: a directory stands
-  // where the end of the build is recorded.
+  // 3. A failed build, and one whose release fails after it: the place of its
+  // generation in the history is taken, so the key stays held.
   for (const stuck of [false, true]) {
     const cacheDir = path.join(root, stuck ? "stuck" : "failing");
-    const obstacle = path.join(`${cacheDir}.lock.v3`, "current/task-complete");
+    const lock = pluginBuildLock(cacheDir);
     fs.mkdirSync(cacheDir);
     const failure = new Error("authored build failure");
     const unreleased: unknown[] = [];
@@ -297,7 +275,15 @@ function playBuilds(): number {
           onReleaseFailure: (error) => unreleased.push(error),
           build: () => {
             ++started;
-            if (stuck) TestProject.writeFiles(obstacle, { file: "" });
+            if (stuck)
+              TestProject.writeFiles(
+                path.join(
+                  lock.directory,
+                  "retired",
+                  AuthoredLock.holder(lock)!,
+                ),
+                { file: "" },
+              );
             throw failure;
           },
           wait: () => assert.fail("nobody holds the key"),
@@ -305,19 +291,18 @@ function playBuilds(): number {
         }),
       (error) => error === failure,
     );
-    assert.deepEqual(inspectPluginBuildLock(`${cacheDir}.lock`), {
-      state: "released",
-    });
     if (!stuck) {
+      assert.deepEqual(lock.inspect(), { state: "released" });
       assert.deepEqual([unreleased, reports], [[], []]);
       continue;
     }
+    assert.equal(lock.acquire(), "held");
     assert.equal(unreleased.length, 1);
     assert.equal(unreleased[0], failure);
     assert.equal(reports.length, 1);
     assert.match(
       reports[0]!,
-      /^ttsc: could not finish cleanup for the plugin "unit" cache lock at .*task-complete/,
+      /^ttsc: could not finish cleanup for the plugin "unit" cache lock at .*remains held: /,
     );
   }
   return started;

@@ -2,6 +2,7 @@ package lspserver
 
 import (
   "encoding/json"
+  "slices"
   "testing"
 )
 
@@ -62,7 +63,7 @@ func TestLSPCompletionRefusesHintsInsideAStringLiteral(t *testing.T) {
     t.Fatalf("encode completion params: %v", err)
   }
   pending := proxy.completionItemsFor(Envelope{Params: blockParams})
-  if got := inserts(pending.items); !equalStrings(got, []string{"param"}) {
+  if got := inserts(pending.items); !slices.Equal(got, []string{"param"}) {
     t.Fatalf("a real doc comment was offered %v, want [param]", got)
   }
   // The admitted comment also has the literal replacement range.

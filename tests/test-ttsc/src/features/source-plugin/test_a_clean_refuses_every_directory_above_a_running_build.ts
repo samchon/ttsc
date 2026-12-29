@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { cleanCompilerCaches } from "../../../../../packages/ttsc/src/internal/cleanCompilerCaches";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a clean removes no directory that holds the cache of a running
@@ -47,9 +47,8 @@ export function test_a_clean_refuses_every_directory_above_a_running_build(): vo
       userDirectory: () => path.join(root, "sessions"),
     }).removed;
 
-  const lock = `${entry}.lock`;
-  const held = acquirePluginBuildLock(lock);
-  assert.ok(held);
+  const lock = pluginBuildLock(entry);
+  const held = AuthoredLock.acquire(lock);
   try {
     // 1.
     for (const directory of [cache, team, shared]) {
@@ -66,7 +65,7 @@ export function test_a_clean_refuses_every_directory_above_a_running_build(): vo
     assert.equal(fs.existsSync(neighbour), false);
     assert.equal(fs.existsSync(entry), true);
   } finally {
-    assert.equal(releasePluginBuildLock(lock, held), true);
+    assert.equal(lock.release(held), true);
   }
 
   // 3.

@@ -9,7 +9,6 @@ import (
   "encoding/json"
   "fmt"
   "path/filepath"
-  "strings"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -29,7 +28,7 @@ import (
 // @evidence contracts/common.md#clear-and-simple-design One emit pipeline owns project acquisition, supported WriteFile capture and diagnostics; shared projection helpers centralize path and diagnostic policy.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Emit uses supported compiler hooks, without patching foreign emitters or synthesizing expected outputs.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain paths, ownership and failure stages under the documentation skill's rationale guidance.
-// @evidence contracts/portability.md#os-neutral-implementation LoadProgram owns filesystem access through the driver's supported host. Native filepath.Rel identifies inside/outside destinations, including volume differences, and ToSlash changes JSON spelling without lowercasing identity.
+// @evidence contracts/portability.md#os-neutral-implementation LoadProgram owns filesystem access through the driver's supported host. driver.TransformOutputKey tells inside from outside destinations, including volume differences, and writes slashes without lowercasing identity.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Build closes its Program before returning and transfers the output to the caller, so it retains nothing.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Build delegates parsing, checking and emit to the driver and adds one pass over the diagnostics and the emitted output map.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A direct call stands alone. The build endpoint of an API runs the same code over the API's parsed files.
@@ -53,7 +52,7 @@ func build(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
     rewrites := driver.NewRewriteSet()
     writeFile := shimcompiler.WriteFile(
       func(fileName shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
-        output[apiOutputKey(cwd, string(fileName))] = text
+        output[driver.TransformOutputKey(cwd, string(fileName))] = text
         return nil
       },
     )
@@ -155,7 +154,7 @@ func transform(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error
   if prog != nil {
     defer prog.Close()
     for _, file := range prog.SourceFiles() {
-      typescript[apiOutputKey(cwd, string(file.FileName()))] = file.Text()
+      typescript[driver.TransformOutputKey(cwd, string(file.FileName()))] = file.Text()
     }
     diags = append(diags, prog.Diagnostics()...)
   }
@@ -212,22 +211,4 @@ func NewCompileDiagnostic(diag driver.Diagnostic) CompileDiagnostic {
     Character:   diag.Column,
     MessageText: diag.Message,
   }
-}
-
-// apiOutputKey returns the map key used in CompileResult.Output and
-// TransformResult.TypeScript. Paths inside cwd are made project-relative;
-// paths outside cwd (e.g. lib files) are returned as absolute slash paths.
-func apiOutputKey(cwd, fileName string) string {
-  rel, err := filepath.Rel(cwd, fileName)
-  if err != nil || isOutsideRelativePath(rel) {
-    return filepath.ToSlash(fileName)
-  }
-  return filepath.ToSlash(rel)
-}
-
-// isOutsideRelativePath reports whether rel escapes the base directory (i.e.
-// starts with ".."). Such paths should not be presented as project-relative
-// keys to the JS caller.
-func isOutsideRelativePath(rel string) bool {
-  return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -30,16 +30,7 @@ func TestUnicornConsistentExistenceIndexCheckFixIsIdempotent(t *testing.T) {
     "declare const array: number[];\nconst index = array.indexOf(1);\nvoid (index >= 0);\n",
     "declare const array: number[];\nconst index = array.indexOf(1);\nvoid (index > -1);\n",
   } {
-    fixed, applied := runFixSnapshot(t, ruleName, source)
-    if applied == 0 {
-      t.Fatalf("expected a fix for %q", source)
-    }
-    if fixed != expected[index] {
-      t.Fatalf("fixed source mismatch for %q:\nwant %q\ngot %q", source, expected[index], fixed)
-    }
-    _, _, findings := runRuleFindingsSnapshot(t, ruleName, fixed, nil)
-    if len(findings) != 0 {
-      t.Fatalf("fixed source %q still reports %d findings: %+v", fixed, len(findings), findings)
-    }
+    assertFixSnapshot(t, ruleName, source, expected[index])
+    assertRuleSkipsSource(t, ruleName, expected[index])
   }
 }

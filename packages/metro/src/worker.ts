@@ -9,10 +9,43 @@ import {
 } from "./core/transformEvidence";
 
 const nodeRequire = createRequire(import.meta.url);
+const MAX_PROJECT_REQUIRES = 16;
+const MAX_RESOLVED_WORKERS = 64;
+const projectRequires = new Map<string, NodeJS.Require>();
+const resolvedWorkers = new Map<
+  string,
+  { load: NodeJS.Require; target: string }
+>();
 
 interface OriginalWorkerTransformer {
   transform: (...args: unknown[]) => Promise<unknown>;
   getCacheKey?: (config: unknown, options?: unknown) => string;
+}
+
+function projectRequireFor(resolvedRoot: string): NodeJS.Require {
+  const existing = projectRequires.get(resolvedRoot);
+  if (existing !== undefined) {
+    projectRequires.delete(resolvedRoot);
+    projectRequires.set(resolvedRoot, existing);
+    return existing;
+  }
+  const created = createRequire(path.join(resolvedRoot, "package.json"));
+  if (projectRequires.size >= MAX_PROJECT_REQUIRES) {
+    projectRequires.delete(projectRequires.keys().next().value!);
+  }
+  projectRequires.set(resolvedRoot, created);
+  return created;
+}
+
+function rememberResolvedWorker(
+  key: string,
+  entry: { load: NodeJS.Require; target: string },
+): void {
+  resolvedWorkers.delete(key);
+  if (resolvedWorkers.size >= MAX_RESOLVED_WORKERS) {
+    resolvedWorkers.delete(resolvedWorkers.keys().next().value!);
+  }
+  resolvedWorkers.set(key, entry);
 }
 
 function loadOriginalTransformer(
@@ -30,18 +63,39 @@ function loadOriginalTransformer(
   if (path.isAbsolute(specifier)) {
     return nodeRequire(specifier) as OriginalWorkerTransformer;
   }
-  const project =
+  const resolvedRoot =
     typeof projectRoot === "string" && projectRoot.length !== 0
-      ? createRequire(path.join(path.resolve(projectRoot), "package.json"))
-      : undefined;
+      ? path.resolve(projectRoot)
+      : "";
+  const cacheKey = `${specifier}\0${resolvedRoot}`;
+  const cached = resolvedWorkers.get(cacheKey);
+  if (cached !== undefined) {
+    resolvedWorkers.delete(cacheKey);
+    resolvedWorkers.set(cacheKey, cached);
+    return cached.load(cached.target) as OriginalWorkerTransformer;
+  }
+  const project =
+    resolvedRoot.length !== 0 ? projectRequireFor(resolvedRoot) : undefined;
+  let failure: unknown;
   if (project !== undefined) {
     try {
-      return project(project.resolve(specifier)) as OriginalWorkerTransformer;
-    } catch {
-      // Fall through to the adapter's own resolution below.
+      const target = project.resolve(specifier);
+      rememberResolvedWorker(cacheKey, { load: project, target });
+      return project(target) as OriginalWorkerTransformer;
+    } catch (error) {
+      // The adapter's own copy runs instead, if there is one.
+      failure = error;
     }
   }
-  return nodeRequire(specifier) as OriginalWorkerTransformer;
+  let own: string;
+  try {
+    own = nodeRequire.resolve(specifier);
+  } catch (error) {
+    // Without a copy, the user reads why the project's worker failed (#3628).
+    throw failure ?? error;
+  }
+  rememberResolvedWorker(cacheKey, { load: nodeRequire, target: own });
+  return nodeRequire(own) as OriginalWorkerTransformer;
 }
 
 /**
@@ -58,9 +112,9 @@ function loadOriginalTransformer(
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing transformation evidence receives a default empty evidence record; no cached result is fabricated or trusted here.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains delegation, per-call evidence attachment and cache-store handoff.
  * @evidence contracts/portability.md#os-neutral-implementation Absolute original paths load directly and bare specifiers resolve through Node's project-root createRequire on every supported OS.
- * @evidence contracts/performance.md#efficient-algorithms Resolution uses Node's module cache and each transform performs constant evidence attachment work beyond the original worker.
- * @evidence contracts/performance.md#reuse-equivalent-work The wrapper carries the module's exact input evidence so cache reuse can later be validated per result.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Evidence lives only in the transform response and its async call context until Metro stores or discards it.
+ * @evidence contracts/performance.md#efficient-algorithms Bounded LRU caches memoize per-root require instances and bare-specifier resolutions so repeated transforms hit Node's module cache directly with constant evidence attachment work.
+ * @evidence contracts/performance.md#reuse-equivalent-work Repeated calls for the same worker specifier and project root reuse the resolved target path without re-running createRequire or module-path walks, while carrying the module's exact input evidence for cache validation.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Evidence lives only in the transform response and its async call context until Metro stores or discards it. Worker-resolution memos are capped at 16 project roots and 64 specifier targets.
  */
 export async function transform(
   config: Record<string, unknown>,

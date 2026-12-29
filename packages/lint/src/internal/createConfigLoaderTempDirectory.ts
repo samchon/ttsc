@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
+import { nativeRealpath } from "ttsc/path-identity";
 
 import { findNearestNodeModules } from "./findNearestNodeModules";
 
@@ -40,7 +41,7 @@ export function createConfigLoaderTempDirectory(
   systemTemp: string = os.tmpdir(),
   recordRoot: string | undefined = process.env.TTSC_PLUGIN_RECORD_ROOT,
   projectRoot?: string,
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
   volume: createConfigLoaderTempDirectory.IVolume = NATIVE,
 ): string {
   const create = (parent: string): string =>
@@ -270,7 +271,16 @@ export namespace createConfigLoaderTempDirectory {
   /** What the allocator asks of the volumes it chooses between. */
   export interface IVolume {
     /** The path rules of the system the volumes belong to. */
-    path: typeof path;
+    path: {
+      readonly sep: string;
+      basename(p: string): string;
+      dirname(p: string): string;
+      isAbsolute(p: string): boolean;
+      join(...paths: string[]): string;
+      parse(p: string): { root: string };
+      relative(from: string, to: string): string;
+      resolve(...paths: string[]): string;
+    };
     /** The physical path. Throws with the system's code when it has none. */
     realpath: (location: string) => string;
     /** Whether the entry itself is a directory. A link to one is not. */
@@ -294,7 +304,8 @@ export namespace createConfigLoaderTempDirectory {
 
 const NATIVE: createConfigLoaderTempDirectory.IVolume = {
   path,
-  realpath: (location) => fs.realpathSync.native(location),
+  // TypeScript-Go opens no network path, so a mapped drive keeps its name.
+  realpath: (location) => nativeRealpath(location),
   isDirectory: (location) => fs.lstatSync(location).isDirectory(),
   leadsToDirectory: findNearestNodeModules.leadsToDirectory,
   create: (location, mode) => {

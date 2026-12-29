@@ -53,7 +53,7 @@ func (preferPromiseRejectErrors) Check(ctx *Context, node *shimast.Node) {
 //
 // `node` is the AST node form of `call`, used for the parent walk.
 func preferPromiseRejectErrorsIsRejectCall(ctx *Context, call *shimast.CallExpression, node *shimast.Node) bool {
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if ok && method == "reject" {
     if readsGlobal(ctx, receiver, "Promise") != "" {
       return true
@@ -67,7 +67,7 @@ func preferPromiseRejectErrorsIsRejectCall(ctx *Context, call *shimast.CallExpre
     return false
   }
   // Bare identifier call — check Promise executor binding.
-  name := callCalleeName(call)
+  name := identifierText(call.Expression)
   if name == "" {
     return false
   }
@@ -85,7 +85,7 @@ func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shima
     return false
   }
   declaration := shimast.SymbolValueDeclarationOf(symbol)
-  for fn := nearestFunctionLike(node); fn != nil; fn = nearestFunctionLike(fn) {
+  for fn := nearestFunction(node); fn != nil; fn = nearestFunction(fn) {
     if !preferPromiseRejectErrorsIsPromiseExecutorFn(ctx, fn) {
       continue
     }
@@ -93,7 +93,7 @@ func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shima
     if len(params) < 2 {
       continue
     }
-    if parameterIdentifierName(params[1]) == name && params[1] == declaration {
+    if identifierText(params[1].Name()) == name && params[1] == declaration {
       return true
     }
   }
@@ -101,19 +101,13 @@ func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shima
 }
 
 // preferPromiseRejectErrorsIsPromiseExecutorFn reports whether `fn` is
-// the first argument of an enclosing `new Promise(...)` expression. The
-// walk strips parentheses the same way `isPromiseCallbackFunctionFor`
-// does in rules_promise.go so `new Promise(((_, reject) => …))` still
-// matches.
+// the first argument of an enclosing `new Promise(...)` expression, also in
+// parentheses: `new Promise(((_, reject) => …))`.
 func preferPromiseRejectErrorsIsPromiseExecutorFn(ctx *Context, fn *shimast.Node) bool {
   if fn == nil || !isFunctionLikeKind(fn) {
     return false
   }
-  cur := fn
-  for parent := cur.Parent; parent != nil && parent.Kind == shimast.KindParenthesizedExpression; parent = parent.Parent {
-    cur = parent
-  }
-  newExpr := cur.Parent
+  newExpr := skipParents(fn).Parent
   if newExpr == nil || newExpr.Kind != shimast.KindNewExpression {
     return false
   }

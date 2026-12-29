@@ -24,10 +24,7 @@ func (unicornNoUselessIteratorToArray) Check(ctx *Context, node *shimast.Node) {
   if !ok || method != "toArray" || len(node.Arguments()) != 0 {
     return
   }
-  value := node
-  for value.Parent.Kind == shimast.KindParenthesizedExpression {
-    value = value.Parent
-  }
+  value := skipParents(node)
   if value.Parent.Kind == shimast.KindSpreadElement || unicornIsLooped(value) || unicornTakesIterable(ctx, value) || unicornCallsIteratorMethod(value) {
     ctx.Report(node, "Don't turn an iterator into an array when iterating it directly works.")
   }

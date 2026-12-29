@@ -4,6 +4,7 @@ import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 import type { collectProjectInputSnapshot } from "../project/collectProjectInputSnapshot";
 import { toProjectKey } from "../project/toProjectKey";
 import type { TtscProjectMutationTracker } from "../tracker/TtscProjectMutationTracker";
+import type { TtscGenerationProofFailure } from "./TtscGenerationProofFailure";
 import type { TtscGenerationProofFailures } from "./TtscGenerationProofFailures";
 import { recordGenerationProofFailure } from "./recordGenerationProofFailure";
 
@@ -133,7 +134,7 @@ export function recordProjectSnapshotFailures(
   /** Record membership events and preserve the tracker overflow indication. */
   const recordTracker = (
     tracker: TtscProjectMutationTracker | undefined,
-    kind: string,
+    kind: TtscGenerationProofFailure["kind"],
   ): void => {
     if (tracker?.membershipChanged !== true) return;
     if (tracker.changes.size === 0) {

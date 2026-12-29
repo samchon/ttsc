@@ -18,8 +18,10 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *    replies.
  * 2. End or break the host while two requests wait, with its output ending before
  *    and after its cause is known, and require the cause in both errors and in
- *    the error of a later request.
- * 3. Cancel before and after a request is written.
+ *    the error of a later request. Do the same for a stdin that was closed
+ *    before, and for one that refuses a write.
+ * 3. Cancel before and after a request is written, with a reason that has text and
+ *    with one that has none.
  * 4. Stop hosts that obey, ignore a cooperative signal or already ended.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against a host that lives in this process behind the start function the client takes; its start request, written lines, results, signals and listeners are observed.
@@ -197,6 +199,32 @@ export async function test_resident_transform_process_settles_every_request_when
       await refused;
     });
   ledger.throwIfFailed("an end of the host lost its cause or a request");
+  // The input closed with no request waiting. A crash explains it better.
+  for (const [cause, status] of [
+    [/host stdin is closed$/, undefined],
+    [/exited \(code 9\)$/, 9],
+  ] as const)
+    await ledger.rowAsync(`a closed input: ${cause}`, async () => {
+      const closed = open({});
+      closed.host.stdin.destroy();
+      if (status !== undefined) closed.host.exit(status);
+      await refuses(closed, cause);
+    });
+  // A write that throws destroys no stream, so nothing else ends that host.
+  const unwritten = /could not write a request: write EIO$/;
+  await ledger.rowAsync("a refused write", () =>
+    refuses(open({ refuse: () => new Error("write EIO") }), unwritten),
+  );
+  await ledger.rowAsync("a write that throws", async () => {
+    const refuse = (): never => {
+      throw new Error("write EIO");
+    };
+    await Promise.all([
+      refuses(open({ refuse }, 5), unwritten),
+      expireTimer(5),
+    ]);
+  });
+  ledger.throwIfFailed("a request that was never sent lost its cause");
   const verbose = open({
     line: (_, host) => {
       host.stderr.write("first");
@@ -234,6 +262,12 @@ export async function test_resident_transform_process_settles_every_request_when
       signal: early.signal,
     }),
     { name: "AbortError", message: /cancelled: closed$/ },
+  );
+  await assert.rejects(
+    echo.client.request({ file: "x.ts" }, "transform", {
+      signal: AbortSignal.abort(Object.create(null)),
+    }),
+    { name: "AbortError", message: /request cancelled$/ },
   );
   assert.equal(lines.includes('{"file":"x.ts"}'), false);
   const slow = open({});

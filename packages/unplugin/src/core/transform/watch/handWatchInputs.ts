@@ -27,7 +27,8 @@ import type { TtscWatchInput } from "./TtscWatchInput";
  * watching. It gets the membership beside the strongest other registration of
  * the root, because neither proves the other.
  *
- * @param hooks The host's hooks; nothing is handed when it takes no inputs.
+ * @param hooks The host's hooks, of which its caller found at least one that
+ *   takes inputs.
  * @param inputs The inputs in the order they were derived.
  * @param failed Whether they are a failed generation's, for a batching host.
  * @param environmentInputs Generation-time environment reads for a batching
@@ -37,25 +38,23 @@ import type { TtscWatchInput } from "./TtscWatchInput";
  * @evidence contracts/common.md#clear-and-simple-design One precedence pass feeds either the batch callback or individual callbacks, leaving evidence derivation and bundler policy with their owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Contract-defined precedence keeps the strongest available input meaning without inventing facts, and batch preference follows the supported callback contract. Undefined recovery means no attachment; null preserves a registered but unavailable source.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains callback preference, deduplication and precedence, with separated tags following documentation guidance.
- * @evidence contracts/performance.md#efficient-algorithms One pass performs N keyed selection operations with fixed rank checks, followed by a U-entry array copy, avoiding pairwise duplicate searches. Duplicate registrations query the weak attachment and copy the selected input only to carry over a missing recovery digest. Map hashing/comparison pays exact spelling text costs, and temporary storage retains U entries/keys. One batch or U individual callback effects add their host-owned work; no-hook delivery returns before selection/allocation.
+ * @evidence contracts/performance.md#efficient-algorithms One pass performs N keyed selection operations with fixed rank checks, followed by a U-entry array copy, avoiding pairwise duplicate searches. Duplicate registrations query the weak attachment and copy the selected input only to carry over a missing recovery digest. Map hashing/comparison pays exact spelling text costs, and temporary storage retains U entries/keys. One batch or U individual callback effects add their host-owned work, and a caller whose host takes no inputs does not call it.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Callback delivery is an effect for each module; matching input values do not authorize suppressing another host notification.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The chosen map and batch are call-local; the weak attachment follows its input's lifetime, and host callbacks own retained registrations after delivery.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Deduplicates inputs by their exact spelling and hands them to host callbacks; no path is parsed.
  */
 export function handWatchInputs(
-  hooks: TtscTransformHooks | undefined,
+  hooks: TtscTransformHooks,
   inputs: readonly TtscWatchInput[],
   failed?: boolean,
   environmentInputs?: Readonly<Record<string, string | null>>,
   wholeEnvironment?: string,
 ): void {
-  const addWatchFile = hooks?.addWatchFile;
-  const addWatchFiles = hooks?.addWatchFiles;
-  if (addWatchFile === undefined && addWatchFiles === undefined) return;
+  const { addWatchFile, addWatchFiles } = hooks;
   const chosen = new Map<string, TtscWatchInput>();
   for (const input of inputs) {
     const key =
-      hooks?.membership === "apart" && rank(input) === 2
+      hooks.membership === "apart" && rank(input) === 2
         ? `${input.file}\0membership`
         : input.file;
     const kept = chosen.get(key);
@@ -86,7 +85,7 @@ export function handWatchInputs(
     else addWatchFiles(distinct, failed, environmentInputs);
     return;
   }
-  for (const input of distinct) addWatchFile!(input.file, input.evidence);
+  for (const input of distinct) addWatchFile?.(input.file, input.evidence);
 }
 
 /** How much a registration says about its path: membership, evidence, nothing. */

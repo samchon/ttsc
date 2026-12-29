@@ -3,8 +3,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -73,9 +73,9 @@ export async function test_shared_compile_keeps_replaced_live_payloads(): Promis
   const otherOwner = (pid: number) => {
     const current = fs
       .readdirSync(uses)
-      .filter((entry) => entry.split(/[._]/).at(-1) === ProcessOwner.name());
+      .filter((entry) => entry.split(/[._]/).at(-1) === ProcessIdentity.name());
     assert.equal(current.length, 1);
-    const owner = ProcessOwner.format({
+    const owner = ProcessIdentity.name({
       pid,
       hostname: "elsewhere",
       scope: "another table",

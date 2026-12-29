@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { resolvePhysicalPath } from "../../../internal/pathIdentity/resolvePhysicalPath";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { GoToolResolution } from "./GoToolResolution";
 import type { IPluginModuleReplaceDirectory } from "./IPluginModuleReplaceDirectory";
 import type { PluginContentIdentities } from "./PluginContentIdentities";
@@ -41,9 +42,9 @@ import { selectPluginModuleReplaceDirectories } from "./selectPluginModuleReplac
  *   rewrite, sorted by module path. Each record carries the replaced module
  *   path and version, the target as `go.mod` spells it, and the target's
  *   absolute path.
- * @throws On non-ENOENT manifest reads, unusable Go query results, or a local
- *   replacement whose physical path cannot be represented as UTF-8. A no-marker
- *   manifest skips Go parsing here.
+ * @throws When an existing manifest cannot be read, on unusable Go query
+ *   results, or on a local replacement whose physical path cannot be
+ *   represented as UTF-8. A no-marker manifest skips Go parsing here.
  * @evidence contracts/common.md#principled-implementation When the replace marker triggers a query, Go parses its grammar. Unversioned local targets selected outside best-effort root/target spellings are reported, resolving relative paths from the original module; unavailable identity resolution does not certify complete physical containment.
  * @evidence contracts/common.md#clear-and-simple-design A cheap no-replace scan avoids unnecessary parsing; the common selected-tool/load reader owns Go syntax, and this operation owns current physical containment.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The implementation uses Go's supported mod-edit interface instead of a handwritten grammar or special-casing particular dependency names.
@@ -72,7 +73,7 @@ export function pluginModuleReplaceDirectories(
   try {
     text = fs.readFileSync(path.join(manifest, "go.mod"), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if (isMissingPathError(error)) return [];
     throw error;
   }
   // Every `replace` directive spells the word, so a file without it has none,

@@ -100,9 +100,7 @@ type unicornConsistentDestructuringState struct {
   memberWrites map[unicornConsistentDestructuringMember][]unicornConsistentDestructuringWrite
   // rootWrites are the writes to an identifier binding (assignment, update,
   // for-in/of target, declarator init).
-  rootWrites      map[*shimast.Symbol][]unicornConsistentDestructuringWrite
-  memberWriteSeen map[*shimast.Node]struct{}
-  rootWriteSeen   map[*shimast.Node]struct{}
+  rootWrites map[*shimast.Symbol][]unicornConsistentDestructuringWrite
 }
 
 func (unicornConsistentDestructuring) Check(ctx *Context, root *shimast.Node) {
@@ -118,12 +116,10 @@ func (unicornConsistentDestructuring) Check(ctx *Context, root *shimast.Node) {
 // newUnicornConsistentDestructuringState collects the file of ctx.
 func newUnicornConsistentDestructuringState(ctx *Context) *unicornConsistentDestructuringState {
   state := &unicornConsistentDestructuringState{
-    ctx:             ctx,
-    declarations:    make(map[string]map[unicornConsistentDestructuringRoot][]*unicornConsistentDestructuringDeclaration),
-    memberWrites:    make(map[unicornConsistentDestructuringMember][]unicornConsistentDestructuringWrite),
-    rootWrites:      make(map[*shimast.Symbol][]unicornConsistentDestructuringWrite),
-    memberWriteSeen: make(map[*shimast.Node]struct{}),
-    rootWriteSeen:   make(map[*shimast.Node]struct{}),
+    ctx:          ctx,
+    declarations: make(map[string]map[unicornConsistentDestructuringRoot][]*unicornConsistentDestructuringDeclaration),
+    memberWrites: make(map[unicornConsistentDestructuringMember][]unicornConsistentDestructuringWrite),
+    rootWrites:   make(map[*shimast.Symbol][]unicornConsistentDestructuringWrite),
   }
   forEachFileNodeOf(ctx, unicornConsistentDestructuringKinds, state.collect)
   return state
@@ -143,46 +139,20 @@ func (s *unicornConsistentDestructuringState) collect(node *shimast.Node) {
   case shimast.KindVariableDeclaration:
     s.collectDeclaration(node)
     s.collectDeclaratorRootWrites(node)
-  case shimast.KindBinaryExpression:
-    expression := node.AsBinaryExpression()
-    if expression != nil && expression.OperatorToken != nil &&
-      isAssignmentOperator(expression.OperatorToken.Kind) {
-      forEachAssignmentTarget(expression.Left, s.addDirectMemberWrite)
-      s.collectRootWrites(node)
-    }
-  case shimast.KindPrefixUnaryExpression:
-    expression := node.AsPrefixUnaryExpression()
-    if expression != nil &&
-      (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken) {
-      s.addDirectMemberWrite(unwrapReferenceExpression(expression.Operand))
-      s.collectRootWrites(node)
-    }
-  case shimast.KindPostfixUnaryExpression:
-    expression := node.AsPostfixUnaryExpression()
-    if expression != nil &&
-      (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken) {
-      s.addDirectMemberWrite(unwrapReferenceExpression(expression.Operand))
-      s.collectRootWrites(node)
-    }
   case shimast.KindDeleteExpression:
-    expression := node.AsDeleteExpression()
-    if expression != nil {
-      s.addDirectMemberWrite(unwrapReferenceExpression(expression.Expression))
-    }
-  case shimast.KindForInStatement, shimast.KindForOfStatement:
-    statement := node.AsForInOrOfStatement()
-    if statement == nil || statement.Initializer == nil {
-      return
-    }
-    if statement.Initializer.Kind == shimast.KindVariableDeclarationList {
-      s.collectForHeadDeclarationRootWrites(statement.Initializer)
-      return
-    }
-    forEachAssignmentTarget(statement.Initializer, s.addDirectMemberWrite)
-    s.collectRootWrites(node)
+    s.addDirectMemberWrite(unwrapReferenceExpression(node.AsDeleteExpression().Expression))
   case shimast.KindPropertyAccessExpression:
     if !unicornConsistentDestructuringIsJsxTagName(node) {
       s.members = append(s.members, node)
+    }
+  default:
+    if target := writtenTarget(node); target != nil {
+      forEachAssignmentTarget(target, func(written *shimast.Node) {
+        s.addDirectMemberWrite(written)
+        s.addRootWrite(written)
+      })
+    } else if node.Kind == shimast.KindForInStatement || node.Kind == shimast.KindForOfStatement {
+      s.collectForHeadDeclarationRootWrites(node.AsForInOrOfStatement().Initializer)
     }
   }
 }
@@ -272,10 +242,6 @@ func (s *unicornConsistentDestructuringState) addDirectMemberWrite(node *shimast
   if name == nil || name.Kind != shimast.KindIdentifier {
     return
   }
-  if _, duplicate := s.memberWriteSeen[node]; duplicate {
-    return
-  }
-  s.memberWriteSeen[node] = struct{}{}
   root, ok := s.rootOf(unwrapReferenceExpression(access.Expression))
   if !ok {
     return
@@ -285,15 +251,6 @@ func (s *unicornConsistentDestructuringState) addDirectMemberWrite(node *shimast
     start:         shimscanner.SkipTrivia(s.ctx.File.Text(), node.Pos()),
     variableScope: unicornConsistentDestructuringVariableScope(node),
   })
-}
-
-// collectRootWrites records identifier write targets of one assignment,
-// update, or for-in/of head — the same references eslint-scope marks
-// isWrite() on the root variable.
-func (s *unicornConsistentDestructuringState) collectRootWrites(node *shimast.Node) {
-  for _, identifier := range writeTargetIdentifiers(node) {
-    s.addRootWrite(identifier)
-  }
 }
 
 // collectDeclaratorRootWrites records the initialized bindings of one
@@ -344,14 +301,12 @@ func (s *unicornConsistentDestructuringState) addBindingNameWrites(name *shimast
   }
 }
 
+// addRootWrite records a write to an identifier, which eslint-scope marks
+// isWrite() on the root variable, and passes over any other target.
 func (s *unicornConsistentDestructuringState) addRootWrite(identifier *shimast.Node) {
   if identifier == nil || identifier.Kind != shimast.KindIdentifier {
     return
   }
-  if _, duplicate := s.rootWriteSeen[identifier]; duplicate {
-    return
-  }
-  s.rootWriteSeen[identifier] = struct{}{}
   symbol := canonicalValueSymbol(s.ctx, identifier)
   if symbol == nil {
     return
@@ -649,12 +604,7 @@ func unicornConsistentDestructuringIsGuardBoundary(node *shimast.Node) bool {
 // optional chain is capped by a ChainExpression wrapper upstream and
 // therefore does get a suggestion.
 func unicornConsistentDestructuringHasMemberParent(node *shimast.Node) bool {
-  wrapped := node
-  passedParens := false
-  for wrapped.Parent != nil && wrapped.Parent.Kind == shimast.KindParenthesizedExpression {
-    wrapped = wrapped.Parent
-    passedParens = true
-  }
+  wrapped := skipParents(node)
   parent := wrapped.Parent
   if parent == nil {
     return false
@@ -682,7 +632,7 @@ func unicornConsistentDestructuringHasMemberParent(node *shimast.Node) bool {
   if node.Flags&shimast.NodeFlagsOptionalChain != 0 {
     // A ChainExpression caps the optional chain unless the outer access
     // continues the same chain in object position.
-    if passedParens || !objectPosition {
+    if wrapped != node || !objectPosition {
       return false
     }
     return parent.Flags&shimast.NodeFlagsOptionalChain != 0

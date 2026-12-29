@@ -198,7 +198,7 @@ function resolveWithinProject(
     authority,
     cacheHit: cached !== null,
   });
-  if (cached !== null)
+  if (authority !== null && cached !== null)
     return resolved(
       cached,
       options.capability,
@@ -317,7 +317,7 @@ function resolveWithinProject(
         loaded.workspaceReplayRequired !== true,
       recorded: recorded !== null,
     });
-    return recorded === null
+    return authority === null || recorded === null
       ? {
           isCurrent: () => false,
           plugins: CapabilityPluginResult.select(answer, options.capability),
@@ -461,7 +461,7 @@ function resolved(
   capability: string,
   cwd: string,
   tsconfig: string,
-  authority: string | null,
+  authority: string,
   identities: () => PluginContentIdentities.Store | undefined,
   env: NodeJS.ProcessEnv,
 ): ITtscCapabilityPluginResolution {
@@ -469,7 +469,6 @@ function resolved(
   return {
     isCurrent: () => {
       try {
-        if (authority === null) return false;
         const roots = capabilityConsumerRoots(cwd, tsconfig);
         if (roots === undefined) return false;
         return OwnedSynchronousProcess.withProjectRoots(roots, () => {

@@ -56,14 +56,27 @@ func makesTestFunction(chain []string, call *shimast.Node) bool {
   return slices.Contains(testFunctionMakers, chain[len(chain)-1])
 }
 
-// outsideWrappers climbs the parentheses and type assertions around node. It
-// returns the outermost of them, or node, with its parent.
-func outsideWrappers(node *shimast.Node) (*shimast.Node, *shimast.Node) {
-  child, parent := node, node.Parent
-  for parent != nil && unwrapReferenceExpression(parent) != parent {
-    child, parent = parent, parent.Parent
+// callArgument returns the argument at index without its parentheses, or nil when
+// the call has none there.
+func callArgument(call *shimast.CallExpression, index int) *shimast.Node {
+  if call == nil || call.Arguments == nil || index < 0 || index >= len(call.Arguments.Nodes) {
+    return nil
   }
-  return child, parent
+  return stripParens(call.Arguments.Nodes[index])
+}
+
+// callbackArgument returns the first argument that is a function where it stands,
+// or nil.
+func callbackArgument(call *shimast.CallExpression) *shimast.Node {
+  if call == nil || call.Arguments == nil {
+    return nil
+  }
+  for _, argument := range call.Arguments.Nodes {
+    if argument = stripParens(argument); isFunctionLikeKind(argument) {
+      return argument
+    }
+  }
+  return nil
 }
 
 // enclosingTestBlock returns the block that runs node. The callback of another
@@ -117,11 +130,8 @@ func runsConditionally(ctx *Context, node *shimast.Node, blockOf testBlockOf, ki
       return true
     case shimast.KindBinaryExpression:
       binary := parent.AsBinaryExpression()
-      if binary.Right == child && binary.OperatorToken != nil {
-        switch binary.OperatorToken.Kind {
-        case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-          return true
-        }
+      if binary.Right == child && isLogicalOperator(binary.OperatorToken.Kind) {
+        return true
       }
     }
     for _, kind := range kinds {
@@ -165,7 +175,7 @@ func decidesBranch(child, parent *shimast.Node) bool {
 // template or a concatenation with a text, so the source tells nothing about it.
 func reportTestTitle(ctx *Context, call, title *shimast.Node, runner, block string) {
   title = stripParens(title)
-  if !isPlainText(title) {
+  if !isStringLikeLiteral(title) {
     if !spellsText(title) {
       ctx.Report(title, runner+" title must be a string.")
     }
@@ -186,12 +196,6 @@ func reportTestTitle(ctx *Context, call, title *shimast.Node, runner, block stri
   if first, _, _ := strings.Cut(text, " "); strings.ToLower(first) == block {
     ctx.Report(title, runner+" title must not repeat `"+block+"`.")
   }
-}
-
-// isPlainText reports whether node is a string or a template without a value in
-// it.
-func isPlainText(node *shimast.Node) bool {
-  return node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral
 }
 
 // spellsText reports whether node is a string literal, a template or a
@@ -221,7 +225,7 @@ func reportDescribeCallback(ctx *Context, callback *shimast.Node, takesRow bool,
   if !takesRow {
     for _, parameter := range callback.Parameters() {
       // `this` only types the function.
-      if jestParameterName(parameter) != "this" {
+      if identifierText(parameter.Name()) != "this" {
         ctx.Report(parameter, runner+" describe callback must not take parameters.")
         break
       }

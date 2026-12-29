@@ -49,27 +49,12 @@ func (noEmptyInterface) Check(ctx *Context, node *shimast.Node) {
   if len(decl.Members.Nodes) != 0 {
     return
   }
-  switch len(interfaceBases(node)) {
+  switch len(heritageTypes(node)) {
   case 0:
     ctx.Report(node, "An empty interface is equivalent to '{}'.")
   case 1:
     ctx.Report(node, "An interface that adds no member is equivalent to its supertype.")
   }
-}
-
-// interfaceBases returns the types an interface declaration extends.
-func interfaceBases(node *shimast.Node) []*shimast.Node {
-  decl := node.AsInterfaceDeclaration()
-  if decl.HeritageClauses == nil {
-    return nil
-  }
-  var bases []*shimast.Node
-  for _, clause := range decl.HeritageClauses.Nodes {
-    if types := clause.AsHeritageClause().Types; types != nil {
-      bases = append(bases, types.Nodes...)
-    }
-  }
-  return bases
 }
 
 // noInferrableTypes: `let x: number = 0` — the annotation is what TS
@@ -128,8 +113,7 @@ func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
   init = stripParens(init)
   switch typeNode.Kind {
   case shimast.KindStringKeyword:
-    return init.Kind == shimast.KindStringLiteral || init.Kind == shimast.KindNoSubstitutionTemplateLiteral ||
-      init.Kind == shimast.KindTemplateExpression || callsGlobal(ctx, init, "String")
+    return isStringLikeLiteral(init) || init.Kind == shimast.KindTemplateExpression || callsGlobal(ctx, init, "String")
   case shimast.KindNumberKeyword:
     init = unsignedOperand(init, shimast.KindPlusToken, shimast.KindMinusToken)
     return init.Kind == shimast.KindNumericLiteral || callsGlobal(ctx, init, "Number") ||
@@ -145,7 +129,7 @@ func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
   case shimast.KindSymbolKeyword:
     return callsGlobal(ctx, init, "Symbol")
   case shimast.KindTypeReference:
-    if readsGlobalType(typeNode, "RegExp") == "" {
+    if readsGlobalType(ctx, typeNode, "RegExp") == "" {
       return false
     }
     return init.Kind == shimast.KindRegularExpressionLiteral || callsGlobal(ctx, init, "RegExp") ||
@@ -162,21 +146,6 @@ func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
 // callsGlobal reports whether node calls the global function name.
 func callsGlobal(ctx *Context, node *shimast.Node, name string) bool {
   return node.Kind == shimast.KindCallExpression && readsGlobal(ctx, node.Expression(), name) != ""
-}
-
-// unsignedOperand returns the operand of a unary expression with one of the
-// operators, and every other node itself.
-func unsignedOperand(node *shimast.Node, operators ...shimast.Kind) *shimast.Node {
-  if node.Kind != shimast.KindPrefixUnaryExpression {
-    return node
-  }
-  prefix := node.AsPrefixUnaryExpression()
-  for _, operator := range operators {
-    if prefix.Operator == operator {
-      return stripParens(prefix.Operand)
-    }
-  }
-  return node
 }
 
 // noNamespace: TypeScript-only `namespace`/`module` declarations. They
@@ -394,14 +363,9 @@ func preferAsConstPreservedAnnotationComments(file *shimast.SourceFile, start, e
       preserved.WriteString(scanner.TokenText())
       lineEnded = false
       if kind == shimast.KindSingleLineCommentTrivia {
-        switch tokenEnd := scanner.TokenEnd(); {
-        case tokenEnd+1 < len(src) && src[tokenEnd:tokenEnd+2] == "\r\n":
-          preserved.WriteString("\r\n")
-        case tokenEnd < len(src) && (src[tokenEnd] == '\r' || src[tokenEnd] == '\n'):
-          preserved.WriteByte(src[tokenEnd])
-        default:
-          preserved.WriteByte('\n')
-        }
+        // The type stands behind the comment, so a line break ends it.
+        tokenEnd := scanner.TokenEnd()
+        preserved.WriteString(src[tokenEnd : tokenEnd+sourceLineBreakSize(src, tokenEnd)])
         lineEnded = true
       }
     }
@@ -446,7 +410,7 @@ func preferAsConstLiteralsMatch(file *shimast.SourceFile, expr, typeNode *shimas
   }
   // typescript-estree erases both expression and type parentheses, so tsgo's
   // ParenthesizedType wrappers must not affect the upstream raw-literal check.
-  typeNode = preferAsConstUnwrapType(typeNode)
+  typeNode = withoutTypeParens(typeNode)
   if typeNode == nil || typeNode.Kind != shimast.KindLiteralType {
     return false
   }
@@ -462,17 +426,6 @@ func preferAsConstLiteralsMatch(file *shimast.SourceFile, expr, typeNode *shimas
     return false
   }
   return nodeText(file, expr) == nodeText(file, literalType.Literal)
-}
-
-func preferAsConstUnwrapType(typeNode *shimast.Node) *shimast.Node {
-  for typeNode != nil && typeNode.Kind == shimast.KindParenthesizedType {
-    parenthesized := typeNode.AsParenthesizedTypeNode()
-    if parenthesized == nil || parenthesized.Type == nil {
-      return nil
-    }
-    typeNode = parenthesized.Type
-  }
-  return typeNode
 }
 
 // isPreferAsConstLiteral reports whether node is one of the literal token

@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAppliesImportModeToExternalImportEquals verifies that the fixer checks the relative require-based import-equals rename and the disabled-mode clean counterpart.
+// TestUnicornPreventAbbreviationsAppliesImportModeToExternalImportEquals
+// verifies that `import x = require("…")` follows the option for default and
+// namespace imports.
 //
-// TypeScript external-module-reference syntax (import alias = require(...)) follows the default/namespace import control; this fixture uses the relative module ./local, not an external package.
+// This form binds the whole module as a namespace import does, so the same
+// option has to decide it.
+//
+//  1. Fix such an import of `./local` under the defaults.
+//  2. Compare the output with the authored rename.
+//  3. Turn `checkDefaultAndNamespaceImports` off and require silence.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer checks the relative require-based import-equals rename and the disabled-mode clean counterpart.
 // @evidence contracts/testing.md#independent-expectations TypeScript external-module-reference syntax (import alias = require(...)) follows the default/namespace import control; this fixture uses the relative module ./local, not an external package.

@@ -11,6 +11,7 @@ import { FactPackFixture } from "../../internal/FactPackFixture";
  * 1. Write two inputs and read the first and last positions together.
  * 2. Reject malformed names and positions before any store request.
  * 3. Check an absent position and a result with no inputs.
+ * 4. Read from a store that refuses, and from one whose pack holds no list.
  *
  * @evidence contracts/testing.md#behavioral-verification Reads stored references through TransformFactStore and counts calls to the backing store.
  * @evidence contracts/testing.md#independent-expectations Two authored facts occupy positions zero and one. A named pack contributes at least one fact.
@@ -58,5 +59,23 @@ export async function test_fact_pack_references(): Promise<void> {
     await reader.read({ ...stored, facts: { [digest]: [0, 2] } }),
     undefined,
   );
+  for (const [label, get] of [
+    ["refused", () => assert.fail("the disk is gone")],
+    ["no key", () => ({})],
+    ["no list", () => ({ unstable_ttscMetroFacts: { length: 0 } })],
+    [
+      "non-array with map",
+      () => ({
+        unstable_ttscMetroFacts: {
+          map: (fn: (entry: unknown) => unknown) => pair.inputs.map(fn),
+        },
+      }),
+    ],
+    ["no record", () => "facts"],
+  ] as const)
+    await ledger.rowAsync(label, async () => {
+      const damaged = new TransformFactStore({ ...raw, get });
+      assert.equal(await damaged.read(stored), undefined);
+    });
   ledger.throwIfFailed("fact pack reference decoding");
 }

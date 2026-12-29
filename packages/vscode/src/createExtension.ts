@@ -185,9 +185,10 @@ export function createExtension<C extends EditorClient>(props: {
   ): ServerLaunchSpec[] {
     const specs: ServerLaunchSpec[] = [];
     const seen = new Set<string>();
+    const identities = createServerRootPathIdentityContext();
 
     for (const candidate of candidates) {
-      const key = rootKey(candidate.cwd);
+      const key = rootKey(candidate.cwd, process.platform, identities);
       if (seen.has(key)) {
         continue;
       }
@@ -211,7 +212,11 @@ export function createExtension<C extends EditorClient>(props: {
         id: key,
         ...server,
         name: `ttsc (${path.basename(candidate.cwd)})`,
-        workspaceFolder: workspaceFolderFor(candidate.cwd, specs.length),
+        workspaceFolder: workspaceFolderFor(
+          candidate.cwd,
+          specs.length,
+          identities,
+        ),
       });
     }
     return specs;
@@ -276,11 +281,19 @@ export function createExtension<C extends EditorClient>(props: {
     return createServerExecutable(launcher, candidate);
   }
 
-  function workspaceFolderFor(root: string, index: number): WorkspaceFolder {
+  function workspaceFolderFor(
+    root: string,
+    index: number,
+    identities: ReturnType<
+      typeof createServerRootPathIdentityContext
+    > = createServerRootPathIdentityContext(),
+  ): WorkspaceFolder {
+    const targetKey = rootKey(root, process.platform, identities);
     const folder = workspace.workspaceFolders?.find(
       (candidate) =>
         candidate.uri.scheme === "file" &&
-        path.resolve(candidate.uri.fsPath) === path.resolve(root),
+        rootKey(candidate.uri.fsPath, process.platform, identities) ===
+          targetKey,
     );
     if (folder) {
       return folder;
@@ -580,7 +593,13 @@ export function createExtension<C extends EditorClient>(props: {
     const orderedDocuments = documents
       .filter(isSupportedDocument)
       .filter((document) => document.uri.toString() !== activeUri?.toString())
-      .sort((left, right) => left.uri.fsPath.localeCompare(right.uri.fsPath));
+      .sort((left, right) =>
+        left.uri.fsPath < right.uri.fsPath
+          ? -1
+          : left.uri.fsPath > right.uri.fsPath
+            ? 1
+            : 0,
+      );
     const specs = new Map<string, ServerLaunchSpec>();
     const pushSpec = (spec: ServerLaunchSpec | undefined) => {
       if (spec && !specs.has(spec.id)) {
@@ -714,7 +733,13 @@ export function createExtension<C extends EditorClient>(props: {
   ): Promise<void> {
     await registry?.open({
       id: spec.id,
-      launcher: `${spec.launcher}\0${spec.version}`,
+      // The config is an argument of the server. Its directory is the root, so
+      // the name tells one from another under every spelling of the path.
+      launcher: [
+        spec.launcher,
+        spec.version,
+        path.basename(spec.candidate.tsconfig ?? ""),
+      ].join("\0"),
       root: spec.cwd,
       retry,
       create: () => {
@@ -829,12 +854,16 @@ export function createExtension<C extends EditorClient>(props: {
           const removedFolders = event.removed
             .filter((folder) => folder.uri.scheme === "file")
             .map((folder) => folder.uri.fsPath);
+          const identities = createServerRootPathIdentityContext();
+          const currentRoots = clientRoots();
           const removedRoots: string[] = [];
           for (const folder of event.removed) {
             if (folder.uri.scheme !== "file") continue;
             for (const root of rootsInsideRemovedWorkspace(
-              clientRoots(),
+              currentRoots,
               folder.uri.fsPath,
+              process.platform,
+              identities,
             )) {
               removedRoots.push(root);
             }

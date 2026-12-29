@@ -7,26 +7,21 @@ import (
   "path/filepath"
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestIdentityTempBaseAcceptsAProjectRootStore verifies the record-store
 // layouts the lint host's former copy of this selector covered: a store whose
-// root is the project itself, a blocked identity child, and a store root that
-// is a junction to another volume.
+// root is the project itself, and a blocked identity child.
 //
 //  1. Select the identities child of a store rooted at the project, then
 //     create and remove a loader there without changing the project
 //     directory's timestamp.
 //  2. Refuse an identities entry that is a file.
-//  3. Refuse a store root that is a junction to another volume, when the
-//     checkout supplies one.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls IdentityTempBase on authored stores and performs a real MkdirTemp and RemoveAll below the selected base.
 // @evidence contracts/testing.md#independent-expectations The authored identities directory resolved by filepath.EvalSymlinks and the project's stat before allocation give the expectations.
-// @evidence contracts/testing.md#distinguishing-cases A project-root store is accepted, while a blocked identities file and a cross-volume store junction are refused.
-// @evidence contracts/testing.md#execution-ownership This Windows Go unit calls the selector in-process on its own tree and creates its junction fixture in process, and the cross-volume step runs only when the checkout lies on another volume.
+// @evidence contracts/testing.md#distinguishing-cases A project-root store is accepted, while a blocked identities file is refused.
+// @evidence contracts/testing.md#execution-ownership This Windows Go unit calls the selector in-process on its own temporary tree.
 func TestIdentityTempBaseAcceptsAProjectRootStore(t *testing.T) {
   root := t.TempDir()
   project := filepath.Join(root, "project")
@@ -74,32 +69,5 @@ func TestIdentityTempBaseAcceptsAProjectRootStore(t *testing.T) {
   }
   if got := IdentityTempBase(config, otherTemp, blocked); got != "" {
     t.Fatalf("blocked identities selected %q", got)
-  }
-
-  checkout, err := os.Getwd()
-  if err != nil {
-    t.Fatal(err)
-  }
-  if strings.EqualFold(filepath.VolumeName(checkout), filepath.VolumeName(root)) {
-    return
-  }
-  otherPhysical, err := os.MkdirTemp(filepath.Clean(filepath.Join(checkout, "..", "..")), "ttsc-identity-junction-test-")
-  if err != nil {
-    t.Fatal(err)
-  }
-  t.Cleanup(func() {
-    if err := os.RemoveAll(otherPhysical); err != nil {
-      t.Errorf("remove cross-volume fixture: %v", err)
-    }
-  })
-  if err := os.Mkdir(filepath.Join(otherPhysical, "identities"), 0o755); err != nil {
-    t.Fatal(err)
-  }
-  alias := filepath.Join(root, "linked-cache-root")
-  if err := windowsjunction.Create(alias, otherPhysical); err != nil {
-    t.Fatalf("cross-volume junction failed: %v", err)
-  }
-  if got := IdentityTempBase(config, otherTemp, alias); got != "" {
-    t.Fatalf("cross-volume store junction selected %q", got)
   }
 }

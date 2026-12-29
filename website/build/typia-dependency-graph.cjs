@@ -1,6 +1,7 @@
 const fs = require("fs");
 const moduleApi = require("module");
 const path = require("path");
+const ts = require("typescript");
 
 const DEFAULT_WEBSITE_ROOT = path.resolve(__dirname, "..");
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".d.ts"];
@@ -88,7 +89,7 @@ function collectClosure({ kind, root, manifest, expectedVersion }) {
     files.set(key, real);
 
     const text = fs.readFileSync(real, "utf8");
-    for (const specifier of parseModuleSpecifiers(text)) {
+    for (const specifier of parseModuleSpecifiers(text, real)) {
       if (BUILTINS.has(specifier) || specifier.startsWith("node:")) continue;
       if (specifier.startsWith(".") || specifier.startsWith("/")) {
         const target = resolveFile(
@@ -286,14 +287,18 @@ function resolveFile(base, kind) {
   for (const extension of extensions) candidates.push(`${base}${extension}`);
   for (const extension of extensions)
     candidates.push(path.join(base, `index${extension}`));
-  for (const candidate of candidates) {
-    try {
-      if (fs.statSync(candidate).isFile()) return fs.realpathSync(candidate);
-    } catch {
-      // Continue through the deterministic extension list.
-    }
+  const found = candidates.find(isFile);
+  return found === undefined ? null : fs.realpathSync(found);
+}
+
+/** Only absence is a no. A file that cannot be looked at is an error. */
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
   }
-  return null;
 }
 
 function extensionAllowed(file, kind) {
@@ -302,24 +307,29 @@ function extensionAllowed(file, kind) {
   return /(?:\.d)?\.(?:ts|tsx|mts|cts)$/.test(file);
 }
 
-function parseModuleSpecifiers(text) {
-  const stripped = stripComments(text);
+// The parser of TypeScript knows strings, comments and regular expressions, so a
+// `/*` in a string hides no import, and an import in a string is none.
+function parseModuleSpecifiers(text, file = "module.ts") {
   const found = new Set();
-  const patterns = [
-    /\b(?:import|export)\s+(?:type\s+)?(?:[^"']*?\s+from\s*)?["']([^"']+)["']/g,
-    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
-    /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
-  ];
-  for (const pattern of patterns) {
-    for (const match of stripped.matchAll(pattern)) found.add(match[1]);
-  }
+  const add = (node) => {
+    if (node && ts.isStringLiteralLike(node)) found.add(node.text);
+  };
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+      add(node.moduleSpecifier);
+    else if (ts.isExternalModuleReference(node)) add(node.expression);
+    else if (ts.isImportTypeNode(node)) add(node.argument.literal);
+    else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) &&
+          node.expression.text === "require"))
+    )
+      add(node.arguments[0]);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
   return [...found];
-}
-
-function stripComments(text) {
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
 function registerPackage(packages, name, root, manifest, expectedVersion) {
@@ -346,11 +356,10 @@ function findDependencyRoot(fromPackageRoot, packageName) {
       "node_modules",
       ...packageName.split("/"),
     );
-    try {
+    // Node takes the nearest package and looks no further, also when it is
+    // broken. Without one the walk goes on through the virtual store of pnpm.
+    if (isFile(path.join(candidate, "package.json")))
       return realPackageRoot(candidate, packageName);
-    } catch {
-      // Keep walking through the pnpm virtual-store ancestry.
-    }
     const parent = path.dirname(current);
     if (parent === current) return null;
     current = parent;
@@ -370,10 +379,16 @@ function realPackageRoot(candidate, expectedName) {
 
 function readManifest(root) {
   const file = path.join(root, "package.json");
-  if (!fs.existsSync(file)) {
+  if (!isFile(file)) {
     throw new Error(`[typia-graph] missing package.json: ${file}`);
   }
-  return JSON.parse(fs.readFileSync(file, "utf8"));
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (cause) {
+    throw new Error(`[typia-graph] unreadable package.json: ${file}`, {
+      cause,
+    });
+  }
 }
 
 function splitPackageSpecifier(specifier) {
@@ -436,8 +451,55 @@ function slash(value) {
   return value.split(path.sep).join("/");
 }
 
+/**
+ * Serialize one Typia dependency closure into a deterministic JSON pack file.
+ *
+ * Accepts an already constructed `graph` so callers that emit multiple packs
+ * reuse the resolved Typia root and manifest without repeating discovery.
+ */
+function writeTypiaPack({
+  graph,
+  websiteRoot = DEFAULT_WEBSITE_ROOT,
+  kind,
+  outFile,
+  label,
+  keyPrefix = "",
+  transformManifest = (pkg) => pkg.manifest,
+  log = console.log,
+}) {
+  const resolved = graph ?? createTypiaDependencyGraph({ websiteRoot });
+  const closure = resolved.collect(kind);
+  const pack = {};
+  for (const [key, file] of [...closure.files].sort(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    pack[`${keyPrefix}${key}`] = fs.readFileSync(file, "utf8");
+  }
+  for (const [name, pkg] of [...closure.packages].sort(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    pack[`${keyPrefix}${name}/package.json`] = JSON.stringify(
+      transformManifest(pkg),
+      null,
+      2,
+    );
+  }
+  const serialized = JSON.stringify(pack);
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  fs.writeFileSync(outFile, serialized);
+  const bytes = Buffer.byteLength(serialized, "utf8");
+  const files = Object.keys(pack).length;
+  if (log) {
+    log(
+      `[${label}] typia@${resolved.version}: ${closure.packages.size} packages, ${files} files (${(bytes / 1024).toFixed(1)} KB)`,
+    );
+  }
+  return { outFile, packages: closure.packages.size, files, bytes };
+}
+
 module.exports = {
   createTypiaDependencyGraph,
   parseModuleSpecifiers,
   rewriteSourceManifest,
+  writeTypiaPack,
 };

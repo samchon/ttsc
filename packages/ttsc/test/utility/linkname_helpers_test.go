@@ -37,9 +37,6 @@ func runUtility(command utilityCommand, args []string, linked ...any) (int, stri
   return code, stdout.String(), stderr.String()
 }
 
-//go:linkname utilityFilterHostArgs github.com/samchon/ttsc/packages/ttsc/utility.filterHostArgs
-func utilityFilterHostArgs(args []string) []string
-
 //go:linkname utilityParsePluginEntries github.com/samchon/ttsc/packages/ttsc/utility.parsePluginEntries
 func utilityParsePluginEntries(input string) ([]driver.PluginEntry, error)
 

@@ -80,7 +80,12 @@ func listSuppliedPackages(root string, manifest []byte) (*pnpmPackageDiscovery, 
   for _, directory := range directories {
     candidate := inputs.Candidates[directory]
     for _, name := range result.ManifestNames {
-      if info, err := os.Stat(filepath.Join(directory, name)); err == nil && info.Mode().IsRegular() {
+      info, err := os.Stat(filepath.Join(directory, name))
+      if err != nil && !absentInput(err) {
+        // The helper gives no observations beside a manifest it is refused.
+        result.Inputs = nil
+      }
+      if err == nil && info.Mode().IsRegular() {
         candidate.Manifest, candidate.Physical = name, realProjectPath(directory)
         break
       }

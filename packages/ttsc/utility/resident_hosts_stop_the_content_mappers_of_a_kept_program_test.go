@@ -36,31 +36,12 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The first generation separates a kept Program whose mappers stopped from one that kept them; the edited second generation separates a host whose next load reopened mappers from one that reused stopped ones, and the kept Program separates releasing mappers from dropping the lender.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project built only on the TypeScript 7.1 target, which alone has content mappers; it answers for the mapper in process and closes both host states.
 func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
-  root := t.TempDir()
+  root := contentmapper.WriteProject(t)
   write := func(name, text string) {
     t.Helper()
     writeCheckServeFile(t, filepath.Join(root, name), text)
   }
-  write("tsconfig.json", `{
-  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "esnext", "moduleResolution": "bundler", "target": "es2020", "strict": true },
-  "files": ["index.ts"],
-  "contentMappers": [{ "package": "sql-mapper", "extensions": [".sql"] }]
-}
-`)
-  write("index.ts", "import { query } from \"./query.sql\";\nexport const value: string = query.name;\n")
-  write("query.sql", "name\n")
-  write("node_modules/sql-mapper/package.json", `{
-  "name": "sql-mapper",
-  "version": "1.0.0",
-  "typescript": { "contentMapper": { "exec": ["mapper"] } }
-}
-`)
-  serveMapper := func() *contentmapper.Log {
-    return contentmapper.Serve(contentmapper.Mapper{Transform: func(_, content string) string {
-      return contentmapper.Query(content, "string")
-    }})
-  }
-  log := serveMapper()
+  log := contentmapper.ServeColumn()
   args := []string{"--cwd", root, "--tsconfig", "tsconfig.json", "--tsgo-args", `["--runExternalCode"]`}
   requireClosed := func(label string, opened int) {
     t.Helper()
@@ -86,7 +67,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
   }
   state.close()
 
-  log = serveMapper()
+  log = contentmapper.ServeColumn()
   opts, ok := parseHostOptions("serve", args, io.Discard, io.Discard)
   if !ok {
     t.Fatal("serve options were refused")
@@ -111,7 +92,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
 
   // A check host keeps its mappers with its Program, which follows edits. The
   // Program it drops for a load that fails waits for the repair without them.
-  log = serveMapper()
+  log = contentmapper.ServeColumn()
   base, ok := parseHostOptions("check-serve", args, nil, nil)
   if !ok {
     t.Fatal("check-serve options were refused")

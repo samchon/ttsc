@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
 import { RuntimeFilesystem } from "../../launcher/internal/runtime/RuntimeFilesystem";
 import { CapabilityResolutionFormat } from "./CapabilityResolutionFormat";
 import type { ITtscCapabilityPluginSource } from "./ITtscCapabilityPluginSource";
@@ -13,13 +14,12 @@ import { realpathHostInputPaths } from "./load/realpathHostInputPaths";
 import { PluginBinaryUse } from "./source/PluginBinaryUse";
 import { PluginContentIdentities } from "./source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./source/SourceBuildCacheLayout";
-import { acquirePluginBuildLock } from "./source/acquirePluginBuildLock";
+import { pluginBuildLock } from "./source/pluginBuildLock";
 import { pluginSourceCacheConflict } from "./source/pluginSourceCacheConflict";
 import { pluginSourceFilesSignature } from "./source/pluginSourceFilesSignature";
 import { pluginSourceStateHolds } from "./source/pluginSourceStateHolds";
 import type { processPluginBuildEnvironment } from "./source/processPluginBuildEnvironment";
 import { recordCacheFileUse } from "./source/recordCacheFileUse";
-import { releasePluginBuildLock } from "./source/releasePluginBuildLock";
 
 /**
  * Read the recorded answer for a project, or `null` when there is none that is
@@ -150,7 +150,7 @@ export function readCapabilityResolution(options: {
         pluginSourceCacheConflict([root], directories) !== undefined
       )
         return null;
-      const physical = fs.realpathSync.native(root);
+      const physical = nativeRealpath(root);
       for (const binary of binaries)
         if (!reserveBinary(binary, root, physical)) return null;
     } else
@@ -181,21 +181,21 @@ function reserveBinary(
     return false;
   const admitted = (): boolean =>
     fs.lstatSync(directory).isDirectory() &&
-    fs.realpathSync.native(directory) === path.join(physical, key) &&
+    nativeRealpath(directory) === path.join(physical, key) &&
     PluginBinaryUse.published(binary);
   if (!admitted()) return false;
   if (PluginBinaryUse.holds(directory)) return true;
   // Collection can win between validation and acquisition. Never recreate
   // an entry on this path or register a reader through a redirected key.
-  const lock = `${directory}.lock`;
-  const lease = acquirePluginBuildLock(lock);
-  if (lease === null) return false;
+  const lock = pluginBuildLock(directory);
+  const lease = lock.acquire();
+  if (typeof lease === "string") return false;
   try {
     if (!admitted()) return false;
     PluginBinaryUse.retain(directory);
     return true;
   } finally {
-    releasePluginBuildLock(lock, lease);
+    pluginBuildLock.release(lock, lease);
   }
 }
 

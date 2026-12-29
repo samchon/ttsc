@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { reclaimPluginBuildLock } from "../../../../packages/ttsc/lib/plugin/internal/source/reclaimPluginBuildLock";
+import { pluginBuildLock } from "../../../../packages/ttsc/lib/plugin/internal/source/pluginBuildLock";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import type { createLoaderPoolWorker } from "./LoaderPoolWorker";
 
@@ -12,14 +12,14 @@ import type { createLoaderPoolWorker } from "./LoaderPoolWorker";
  * replace file gates, and the caller joins the residents at their normal
  * close.
  *
- * @evidence contracts/testing.md#behavioral-verification A real legacy owner releases its pathname, an exited seed establishes an abandoned generation, and two resident observers capture the same fence before one reclaims it. Publication/reuse and delayed release distinguish competing owners.
- * @evidence contracts/testing.md#independent-expectations Literal acquire/reclaim/release results, exact fences, one build-log line, artifact bytes and retained tombstones distinguish generations. Positive seed PID and ESRCH after ordinary close establish actual process absence.
- * @evidence contracts/testing.md#distinguishing-cases Dead seed, winning observer, losing observer, live owner retirement, stale legacy fence, delayed finalizer and normal successor release use one namespace.
+ * @evidence contracts/testing.md#behavioral-verification An exited seed establishes an abandoned generation, and two resident observers capture the same generation before one reclaims it. Publication/reuse and delayed release distinguish competing owners.
+ * @evidence contracts/testing.md#independent-expectations Literal acquire/reclaim/release results, exact generations, one build-log line, artifact bytes and the tombstone that stands until its holder is done distinguish generations. Positive seed PID and ESRCH after ordinary close establish actual process absence.
+ * @evidence contracts/testing.md#distinguishing-cases Dead seed, winning observer, losing observer, live owner retirement, delayed finalizer and normal successor release use one namespace.
  * @evidence contracts/testing.md#execution-ownership Two existing adapter processes retain their actual state across command/reply barriers; one added seed exits. The caller owns final resident close. Literal plugin bytes are lock-publication inputs, not a compiled Go binary or SDK certificate. PID reuse and arbitrary descendant closure are not certified.
- * @evidence contracts/e2e.md#necessary-boundary Actual process liveness, independent captured fences, persistent lease state and cross-process publication cannot be owned by same-process token policy alone.
+ * @evidence contracts/e2e.md#necessary-boundary Actual process liveness, independently captured generations, persistent lease state and cross-process publication cannot be owned by same-process token policy alone.
  * @evidence contracts/e2e.md#shared-execution Existing Metro and Turbopack residents share this lock state graph without another observer host or per-original preparation.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One caller-owned cache subtree isolates coordination outputs from semantic project inputs; residents release held leases in finally before their joined closes.
- * @evidence contracts/e2e.md#preserved-coverage The old finalizer, legacy observer and two stale observers retain actual abandoned admission, competing claim, one publication/reuse, successor fencing, tombstone and close ownership.
+ * @evidence contracts/e2e.md#preserved-coverage The old finalizer and two stale observers retain actual abandoned admission, competing claim, one publication/reuse, successor fencing, tombstone and close ownership.
  */
 export async function observePluginLockGraph(props: {
   root: string;
@@ -38,10 +38,6 @@ export async function observePluginLockGraph(props: {
     assert.equal(reply.error, undefined, action + ": " + reply.error);
     return reply.value;
   };
-  const legacy = await command(0, "legacy");
-  assert.equal(legacy.state, "active");
-  assert.equal(legacy.fence.protocol, "legacy");
-  assert.deepEqual(await command(0, "legacy-release"), { state: "released" });
   E2eProcessTrace.fixturePaths(path.dirname(props.fixture), [
     path.basename(props.fixture),
   ]);
@@ -60,32 +56,27 @@ export async function observePluginLockGraph(props: {
   assert.ok(Number.isInteger(seed.pid) && seed.pid > 0);
   assert.throws(() => process.kill(seed.pid, 0), { code: "ESRCH" });
   const seedLease = JSON.parse(seed.stdout);
-  assert.equal(seedLease.protocol, "v3");
   assert.equal(typeof seedLease.generation, "string");
-  const fence = { protocol: "v3", generation: seedLease.generation };
   const captured = await Promise.all([
     command(0, "capture"),
     command(1, "capture"),
   ]);
   for (const observed of captured) {
     assert.equal(observed.state, "abandoned");
-    assert.deepEqual(observed.fence, fence);
+    assert.equal(observed.generation, seedLease.generation);
   }
   const first = await command(0, "reclaim-acquire");
-  assert.equal(first.reclaimed, true);
-  assert.notEqual(first.lease, null);
-  const activeA = {
-    state: "active",
-    fence: { protocol: "v3" as const, generation: first.lease.generation },
-  };
-  // Inspect includes owner metadata; compare its state/fence independently.
-  assert.equal(first.current.state, activeA.state);
-  assert.deepEqual(first.current.fence, activeA.fence);
+  assert.equal(first.reclaimed, "retired");
+  const { generation } = first.lease;
+  assert.equal(typeof generation, "string");
+  // Inspect includes owner metadata; compare its state/generation alone.
+  assert.equal(first.current.state, "active");
+  assert.equal(first.current.generation, generation);
   const second = await command(1, "reclaim-acquire");
-  assert.equal(second.reclaimed, false);
-  assert.equal(second.lease, null);
+  assert.equal(second.reclaimed, "changed");
+  assert.equal(second.lease, "held");
   assert.equal(second.current.state, "active");
-  assert.deepEqual(second.current.fence, activeA.fence);
+  assert.equal(second.current.generation, generation);
   assert.deepEqual(await command(0, "publish"), {
     bytes: "plugin\n",
     log: "a\n",
@@ -94,24 +85,18 @@ export async function observePluginLockGraph(props: {
     built: false,
     bytes: "plugin\n",
   });
-  assert.equal(
-    reclaimPluginBuildLock(path.join(props.root, "entry.lock"), activeA.fence),
-    true,
-  );
+  const lock = pluginBuildLock(path.join(props.root, "entry"));
+  const history = path.join(lock.directory, "retired");
+  assert.equal(lock.reclaim(generation), "retired");
   const successor = await command(1, "successor");
-  assert.notEqual(successor.lease, null);
-  assert.notEqual(successor.lease.generation, first.lease.generation);
+  assert.equal(typeof successor.lease.generation, "string");
+  assert.notEqual(successor.lease.generation, generation);
+  // The first holder still lives, so its late release must find its place taken.
+  assert.equal(fs.existsSync(path.join(history, generation)), true);
   const finalizer = await command(0, "finalize");
   assert.equal(finalizer.released, false);
   assert.equal(finalizer.current.state, "active");
-  assert.deepEqual(finalizer.current.fence, {
-    protocol: "v3",
-    generation: successor.lease.generation,
-  });
-  const staleLegacy = await command(0, "stale-legacy");
-  assert.equal(staleLegacy.reclaimed, false);
-  assert.equal(staleLegacy.current.state, "active");
-  assert.deepEqual(staleLegacy.current.fence, finalizer.current.fence);
+  assert.equal(finalizer.current.generation, successor.lease.generation);
   assert.deepEqual(await command(1, "finalize"), {
     released: true,
     current: { state: "released" },
@@ -120,15 +105,6 @@ export async function observePluginLockGraph(props: {
     fs.readFileSync(path.join(props.root, "build.log"), "utf8"),
     "a\n",
   );
-  for (const generation of [
-    seedLease.generation,
-    first.lease.generation,
-    successor.lease.generation,
-  ])
-    assert.equal(
-      fs.existsSync(
-        path.join(props.root, "entry.lock.v3", "retired", generation),
-      ),
-      true,
-    );
+  // The seed ended and both residents are done, so nobody needs the history.
+  assert.deepEqual(fs.readdirSync(history), []);
 }

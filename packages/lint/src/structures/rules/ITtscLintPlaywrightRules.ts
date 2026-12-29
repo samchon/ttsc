@@ -27,8 +27,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/expect-expect"?: TtscLintRuleSetting;
 
   /**
-   * Report more than five recognized expect calls in a test callback's source
-   * subtree; nested function declarations are included in this count.
+   * Reject more than five `expect(...)` calls inside a single Playwright test
+   * body. The limit is fixed.
    *
    * A test packed with assertions usually verifies several user flows at once,
    * making failures ambiguous — splitting per scenario keeps each case
@@ -81,8 +81,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/no-duplicate-slow"?: TtscLintRuleSetting;
 
   /**
-   * Reject the legacy `ElementHandle`-style Playwright API (`page.$`,
-   * `page.$$`).
+   * Reject the legacy `ElementHandle`-style Playwright API: `page.$`,
+   * `page.$$`, `elementHandle()` and `elementHandles()`.
    *
    * Handles snapshot the DOM at query time and bypass Playwright's
    * auto-waiting; locators are the modern retry-aware replacement.
@@ -258,6 +258,12 @@ export interface ITtscLintPlaywrightRules {
    * Prefer locator-based Playwright APIs (`page.locator(sel).click()`) over
    * page-level convenience methods (`page.click(selector)`).
    *
+   * The rule covers `check`, `click`, `dblclick`, `dispatchEvent`, `fill`,
+   * `focus`, `getAttribute`, `hover`, `innerHTML`, `innerText`, `inputValue`,
+   * `isChecked`, `isDisabled`, `isEditable`, `isEnabled`, `isHidden`,
+   * `isVisible`, `press`, `selectOption`, `setChecked`, `setInputFiles`, `tap`,
+   * `textContent` and `uncheck`.
+   *
    * Page methods re-resolve the selector each call and skip the retry semantics
    * that make locators robust under animation.
    *
@@ -310,7 +316,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/require-to-pass-timeout"?: TtscLintRuleSetting;
 
   /**
-   * Require a message argument on `expect(...).toThrow(...)`.
+   * Require a message argument on `expect(...).toThrow(...)` and its alias
+   * `toThrowError`. `.not.toThrow()` expects no error and needs none.
    *
    * Without a message the assertion only confirms that something threw, so a
    * regression that throws a different error still looks green.

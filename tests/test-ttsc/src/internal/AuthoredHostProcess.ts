@@ -1,6 +1,7 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 
 /**
  * A resident host that lives in this process.
@@ -31,13 +32,20 @@ export class AuthoredHostProcess extends EventEmitter {
     public readonly command: AuthoredHostProcess.ICommand,
   ) {
     super();
+    // Keeps the bytes of a character that two writes share.
+    const decoder = new StringDecoder("utf8");
     let text = "";
     const ended = (): void => {
       if (this.program.deaf !== true) this.exit(0);
     };
     this.stdin = new Writable({
       write: (chunk: Buffer, _encoding, done) => {
-        text += chunk.toString("utf8");
+        const refusal = this.program.refuse?.();
+        if (refusal !== undefined) {
+          done(refusal);
+          return;
+        }
+        text += decoder.write(chunk);
         const lines = text.split("\n");
         text = lines.pop()!;
         setImmediate(() => {
@@ -135,6 +143,9 @@ export namespace AuthoredHostProcess {
 
     /** Handle one request line. */
     line?(line: string, host: AuthoredHostProcess): void;
+
+    /** Refuse one write: throw at once, or return what its callback gets. */
+    refuse?(): Error | undefined;
   }
 
   /** What the client asked to start. */

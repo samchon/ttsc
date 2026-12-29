@@ -238,7 +238,7 @@ These bite first-time check-plugin authors and are not visible from the AST page
 
 ## Bad Text Ranges
 
-Diagnostic ranges anchored at `node.Pos()` start before leading trivia; use `shimscanner.SkipTrivia(file.Text(), node.Pos())`. See [AST & Checker → Text Ranges and Trivia](/docs/development/concepts/tsgo#text-ranges-and-trivia).
+Diagnostic ranges anchored at `node.Pos()` start before leading trivia; use `shimscanner.GetTokenPosOfNode(node, file, false)`. See [AST & Checker → Text Ranges and Trivia](/docs/development/concepts/tsgo#text-ranges-and-trivia).
 
 ## Windows Path Failures
 

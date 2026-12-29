@@ -1,6 +1,8 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { nativeRealpath } from "ttsc/path-identity";
 import { ConfigJsonText } from "ttsc/tsconfig";
 
 import { fallbackToolDirectoryLocation } from "../bridge/fallbackToolDirectoryLocation";
@@ -95,6 +97,7 @@ export function next(
   options?: TtscUnpluginOptions,
 ): NextLikeConfig {
   return wrapNextConfig(nextConfig, options, {
+    cwd: process.cwd,
     fallbackDirectory: fallbackToolDirectoryLocation,
     notice: (text) => void process.stderr.write(text),
     openSession: openTtscTransformSession,
@@ -104,6 +107,13 @@ export function next(
 /**
  * Wrap a Next.js config on the given system. `next` documents the result and
  * supplies this process's own system, which its signature does not mention.
+ *
+ * A stale record that cannot be moved, in the project's own directory or in the
+ * user's fallback, leaves Turbopack's cache valid. This runs for `next start`
+ * as well, which reads no such cache and may run where nothing can be written,
+ * so it does not fail here. The loader's options change instead, and Turbopack
+ * runs every module whose rule this wrapper wrote. The webpack plugin proves
+ * the records of both places again and stops its own build.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The caller names the three effects outside the project: the workers' session,
@@ -132,6 +142,8 @@ export function wrapNextConfig(
   nextConfig: NextLikeConfig,
   options: TtscUnpluginOptions | undefined,
   system: {
+    /** The directory Next was started in. */
+    cwd: () => string;
     /** Names where a root's records live when its own directory refuses them. */
     fallbackDirectory: (root: string) => string | undefined;
     /** Receives the warning about an ignored webpack hook. */
@@ -151,26 +163,33 @@ export function wrapNextConfig(
   const compilerArguments = captureCompilerArguments(
     resolveCompilerEnvironment(options?.runExternalCode),
   ).identity;
-  refreshProjectRecordFiles(
-    hostToolDirectory(process.cwd()),
-    undefined,
-    undefined,
-    compilerArguments,
-  );
-  // And where webpack's records live when that directory cannot be written
-  // (samchon/ttsc#1480); Turbopack's loader proves its own.
-  const fallback = system.fallbackDirectory(process.cwd());
-  if (fallback !== undefined)
-    refreshProjectRecordFiles(
-      fallback,
-      undefined,
-      undefined,
-      compilerArguments,
-      true,
-    );
+  let refusedRecords: string | undefined;
+  // The second place holds webpack's records when the first cannot be written
+  // (samchon/ttsc#1480).
+  for (const [toolDirectory, privateStorage] of [
+    [hostToolDirectory(system.cwd()), false],
+    [system.fallbackDirectory(system.cwd()), true],
+  ] as const) {
+    if (toolDirectory === undefined) continue;
+    try {
+      refreshProjectRecordFiles(
+        toolDirectory,
+        undefined,
+        undefined,
+        compilerArguments,
+        privateStorage,
+        true,
+      );
+    } catch {
+      refusedRecords ??= crypto.randomUUID();
+    }
+  }
   return {
     ...nextConfig,
-    turbopack: withTtscTurbopackRules(nextConfig.turbopack, options),
+    turbopack: withTtscTurbopackRules(nextConfig.turbopack, {
+      ...options,
+      ...(refusedRecords === undefined ? {} : { refusedRecords }),
+    }),
     webpack(config: WebpackLikeConfig, webpackOptions: unknown) {
       config.plugins = Array.isArray(config.plugins) ? config.plugins : [];
       // Prepend so ttsc runs before any user-added plugins.
@@ -242,7 +261,7 @@ function warnAboutSuppressedWebpackConfig(
  */
 function withTtscTurbopackRules(
   existing: TurbopackLikeConfig | undefined,
-  options: TtscUnpluginOptions | undefined,
+  options: TtscTurbopackLoaderOptions,
 ): TurbopackLikeConfig {
   const rules: Record<string, unknown> = { ...(existing?.rules ?? {}) };
   // Package ownership is stable only for this configuration snapshot. A later
@@ -264,7 +283,7 @@ function withTtscTurbopackRules(
     }
     const entry = {
       loader: TURBOPACK_LOADER,
-      options: { ...(options ?? {}) },
+      options: { ...options },
     };
     // Loader shorthand runs right to left, so ttsc is appended there to see
     // the original source. Rule collections run matching items in order, so
@@ -374,10 +393,7 @@ function addUnconditionalTtscLoader(
 }
 
 /** Read the direct loader list from one Turbopack rule configuration item. */
-function selectTurbopackConfigLoaders(rule: unknown): unknown[] {
-  if (typeof rule !== "object" || rule === null || Array.isArray(rule)) {
-    return [];
-  }
+function selectTurbopackConfigLoaders(rule: object): unknown[] {
   const loaders = (rule as { loaders?: unknown }).loaders;
   return Array.isArray(loaders) ? loaders : [];
 }
@@ -462,7 +478,7 @@ function isResolvedTtscLoader(
   }
   let resolvedFile: string;
   try {
-    resolvedFile = fs.realpathSync.native(file);
+    resolvedFile = nativeRealpath(file);
     if (!fs.statSync(resolvedFile).isFile()) {
       resolvedLoaderResults.set(identity, false);
       return false;

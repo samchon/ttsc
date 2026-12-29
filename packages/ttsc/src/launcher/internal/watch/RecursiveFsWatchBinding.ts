@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { abortWatch } from "./abortWatch";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Serve `FseventsStreams` through Node's recursive `fs.watch`, for a macOS
@@ -121,7 +121,7 @@ export class RecursiveFsWatchBinding {
     if (this.notices.size === 0) return;
     this.notice = setTimeout(() => {
       this.notice = undefined;
-      visitWatchGroup([...this.notices], (notice) => {
+      attemptEach([...this.notices], (notice) => {
         if (this.notices.has(notice)) notice();
       });
     }, REBUILD_MS);

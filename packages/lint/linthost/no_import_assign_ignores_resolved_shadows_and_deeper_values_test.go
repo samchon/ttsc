@@ -4,10 +4,16 @@ import (
   "testing"
 )
 
-// TestNoImportAssignIgnoresResolvedShadowsAndDeeperValues guards the authored
-// local-shadow cases while keeping namespace protection shallow, as the
-// official rule requires. Local Object/Reflect declarations also prove the
-// mutation-function recognition follows the global binding.
+// TestNoImportAssignIgnoresResolvedShadowsAndDeeperValues verifies the rule
+// leaves a local name that shadows an import alone, and a value behind a member
+// of a namespace.
+//
+// ESLint protects the binding of an import and the members of a namespace, not
+// the objects behind them. A local `Object` or `Reflect` is no mutator.
+//
+//  1. Write to members of imports, to deeper members of a namespace, and to
+//     names that a parameter, a block or a declaration shadows.
+//  2. Require no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification The checker-backed engine leaves resolved local shadows, imported ordinary-object members and deeper namespace values clean.
 // @evidence contracts/testing.md#independent-expectations Read-only import binding semantics do not freeze referenced object values or unrelated same-spelled local bindings; an authored zero result follows this identity and depth distinction.

@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsUsesFunctionScopeForDestructuredVarCollisions verifies that actual fix execution compares two destructured var renames with authored full source.
+// TestUnicornPreventAbbreviationsUsesFunctionScopeForDestructuredVarCollisions
+// verifies that destructured `var` bindings of separate blocks get different
+// names.
 //
-// Destructured var declarations share function scope, independently requiring index and index_ rather than duplicate names.
+// A `var` belongs to the whole function. One name for both would join two
+// variables into one.
+//
+//  1. Fix `var { first: idx }` and `var { second: i }` in two blocks of a
+//     function.
+//  2. Require `index` and `index_` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution compares two destructured var renames with authored full source.
 // @evidence contracts/testing.md#independent-expectations Destructured var declarations share function scope, independently requiring index and index_ rather than duplicate names.

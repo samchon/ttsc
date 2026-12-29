@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsKeepsTypeScriptSignatureScopesIndependent verifies that the actual fixer compares all authored signature parameter renames.
+// TestUnicornPreventAbbreviationsKeepsTypeScriptSignatureScopesIndependent
+// verifies that every function type, constructor type and interface signature
+// may use the same expanded name.
 //
-// Separate TypeScript call/construct/interface-method parameter scopes independently permit context in each signature without false collisions.
+// A parameter of a signature is visible in that signature alone, so the
+// signatures cannot collide.
+//
+//  1. Fix `ctx` in two type aliases, a call signature and a method signature.
+//  2. Require a plain `context` in all four in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual fixer compares all authored signature parameter renames.
 // @evidence contracts/testing.md#independent-expectations Separate TypeScript call/construct/interface-method parameter scopes independently permit context in each signature without false collisions.

@@ -155,6 +155,7 @@ export function createEsbuildOptions(
                   exactPath: true,
                   project: {
                     register,
+                    session: activeBridge,
                     toolDirectory: hostToolDirectory(root),
                     // esbuild takes a record anywhere, and cannot say whether
                     // it watches (samchon/ttsc#1480).

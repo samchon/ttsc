@@ -35,7 +35,7 @@ export async function test_ttscgraph_shared_check_keeps_individual_cancellation(
     one.abort();
     await assert.rejects(first, /cancelled/);
     assert.equal(port.live, true);
-    assert.deepEqual(port.retirement, []);
+    assert.equal(port.closed, 0);
     session.receive(port.peer, emptyResponse(Number(port.writes[0]!.id)));
     assert.deepEqual((await second).nodes, []);
     const left = new AbortController();
@@ -75,7 +75,7 @@ export async function test_ttscgraph_shared_check_keeps_individual_cancellation(
     await head;
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(next.writes.length, 2);
-    assert.deepEqual(next.retirement, []);
+    assert.equal(next.closed, 0);
     const alreadyAborted = new AbortController();
     alreadyAborted.abort();
     await assert.rejects(

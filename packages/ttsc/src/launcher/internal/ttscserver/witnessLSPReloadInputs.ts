@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { realPath } from "../../../internal/pathIdentity/realPath";
+import { LocalEntryTimes } from "../watch/LocalEntryTimes";
 import { WatchFileSnapshot } from "../watch/WatchFileSnapshot";
 import { changedBeforeRead } from "../watch/planCompilerDirectoryWatchEvent";
 
@@ -17,7 +18,9 @@ import { changedBeforeRead } from "../watch/planCompilerDirectoryWatchEvent";
  * entries come and go in a home or temporary folder, and their identity was
  * recorded before the load.
  *
- * Every doubt answers no, which costs the caller a confirming load.
+ * Every doubt answers no, which costs the caller a confirming load. A network
+ * drive whose server does not tell its clock is one: what changed there within
+ * a day is not proven to have stood (`LocalEntryTimes`).
  *
  * @param project The project directory, known before the load.
  * @returns A predicate over the exact files and the directories of a selection.
@@ -39,8 +42,9 @@ export function witnessLSPReloadInputs(project: string): (inputs: {
   files: Iterable<string>;
 }) => boolean {
   const since = Date.now();
-  const known = new Map<string, string>();
   const start = path.resolve(project);
+  const times = LocalEntryTimes.ofProject(start);
+  const known = new Map<string, string>();
   for (const spelling of [start, realPath(start)])
     for (let location = spelling; ; ) {
       const stats = inspect(location);
@@ -61,12 +65,15 @@ export function witnessLSPReloadInputs(project: string): (inputs: {
       answers.set(key, decided);
       return decided;
     };
-    const predates = (stats: fs.BigIntStats): boolean =>
+    const predates = (location: string, stats: fs.BigIntStats): boolean =>
       stats.ctimeNs > 0n &&
-      changedBeforeRead(WatchFileSnapshot.changedAt(stats), since);
+      changedBeforeRead(
+        times.changedAt(location, WatchFileSnapshot.changedAt(stats)),
+        since,
+      );
     /** Whether the link at `location` and what it leads to stood. */
     const link = (location: string, stats: fs.BigIntStats): boolean => {
-      if (!predates(stats)) return false;
+      if (!predates(location, stats)) return false;
       try {
         return entry(
           path.resolve(path.dirname(location), fs.readlinkSync(location)),
@@ -83,13 +90,15 @@ export function witnessLSPReloadInputs(project: string): (inputs: {
         const stats = inspect(location);
         if (stats === undefined) return false;
         if (stats.isSymbolicLink()) return link(location, stats);
-        return known.get(location) === identity(stats) || predates(stats);
+        return (
+          known.get(location) === identity(stats) || predates(location, stats)
+        );
       });
     /** Whether the entries of `location` are those it had. */
     const entries = (location: string): boolean => {
       if (!directory(location)) return false;
       const stats = follow(location);
-      return stats !== undefined && predates(stats);
+      return stats !== undefined && predates(location, stats);
     };
     /** Whether `location` stood, present or absent. */
     const entry = (location: string): boolean =>
@@ -103,7 +112,9 @@ export function witnessLSPReloadInputs(project: string): (inputs: {
           );
         if (stats.isDirectory()) return directory(location);
         if (!directory(parent)) return false;
-        return stats.isSymbolicLink() ? link(location, stats) : predates(stats);
+        return stats.isSymbolicLink()
+          ? link(location, stats)
+          : predates(location, stats);
       });
 
     for (const file of files) if (!entry(path.resolve(file))) return false;

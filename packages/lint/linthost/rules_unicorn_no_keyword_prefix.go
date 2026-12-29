@@ -6,7 +6,9 @@
 //
 // AST-only: visit every `Identifier` and fire only on declaration
 // positions (parameter, variable, function, class, method, accessor,
-// property, binding-element names). Reads of an already-named binding
+// property, binding-element, import, enum, interface, type alias and
+// namespace names). An import counts by its local name: `{ newFoo as bar }`
+// is the choice of the other module. Reads of an already-named binding
 // are NOT flagged — the diagnostic is anchored on the declaration so
 // the rename happens once.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-keyword-prefix.md
@@ -85,7 +87,15 @@ func isUnicornDeclarationPositionIdentifier(node *shimast.Node) bool {
   case shimast.KindClassExpression:
     cls := parent.AsClassExpression()
     return cls != nil && cls.Name() == node
-  case shimast.KindMethodDeclaration,
+  case shimast.KindImportClause,
+    shimast.KindNamespaceImport,
+    shimast.KindImportSpecifier,
+    shimast.KindImportEqualsDeclaration,
+    shimast.KindEnumDeclaration,
+    shimast.KindInterfaceDeclaration,
+    shimast.KindTypeAliasDeclaration,
+    shimast.KindModuleDeclaration,
+    shimast.KindMethodDeclaration,
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
     shimast.KindPropertyDeclaration:

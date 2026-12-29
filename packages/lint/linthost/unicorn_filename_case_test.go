@@ -10,7 +10,7 @@ const unicornFilenameCaseRuleName = "unicorn/filename-case"
 
 // unicornFilenameCaseTestRoot is the virtual project directory every
 // engine-level scenario resolves path segments against. A rooted, driveless
-// spelling works on both Windows and POSIX `filepath.Rel` and mirrors how the
+// spelling works for `pathidentity` on both Windows and POSIX and mirrors how the
 // tsgo host hands normalized forward-slash paths to the rule.
 const unicornFilenameCaseTestRoot = "/project"
 

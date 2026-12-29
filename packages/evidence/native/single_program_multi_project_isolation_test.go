@@ -81,6 +81,7 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
     }]
   }`)
 
+  memory := newEvidenceMemory()
   runProject := func(name string) *capturedProjectReporter {
     root := roots[name]
     reporter := &capturedProjectReporter{}
@@ -96,7 +97,7 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
       reporter,
     )
     ctx.Inputs = workspace.inputs
-    graphRule{}.Check(ctx)
+    graphRule{memory: memory}.Check(ctx)
     return reporter
   }
 
@@ -123,11 +124,10 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
 
   // Cycle 2: edit a private helper in human without changing exported units or tags.
   humanPath := filepath.Join(roots["human"], "src", "index.ts")
-  beforeDigest := func() [32]byte {
-    graphEvaluations.mutex.Lock()
-    defer graphEvaluations.mutex.Unlock()
-    return graphEvaluations.entries[roots["human"]].Value.(*graphEvalCacheEntry).digest
-  }()
+  beforeEntry, ok := memory.evaluations.get(roots["human"])
+  if !ok {
+    t.Fatal("expected cycle 1 to populate human's graph evaluation cache")
+  }
   sharedSources[sourceIndex["human"]] = parseAt(
     humanPath,
     "/**\n * @evidence docs/spec.md#human-req Implements human.\n */\nexport function run(): void {}\nfunction helper(): number { return 42; }\n",
@@ -138,13 +138,9 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
       t.Fatalf("cycle 2 %s reported unexpected diagnostics after private helper edit: %v", name, reporter.messages)
     }
   }
-  afterDigest := func() [32]byte {
-    graphEvaluations.mutex.Lock()
-    defer graphEvaluations.mutex.Unlock()
-    return graphEvaluations.entries[roots["human"]].Value.(*graphEvalCacheEntry).digest
-  }()
-  if afterDigest != beforeDigest {
-    t.Fatal("private helper edit changed human's graph evaluation digest")
+  afterEntry, ok := memory.evaluations.get(roots["human"])
+  if !ok || afterEntry.digest != beforeEntry.digest || afterEntry != beforeEntry {
+    t.Fatal("private helper edit changed or re-evaluated human's graph evaluation cache entry")
   }
 
   // Cycle 3: remove human's @evidence tag -> ONLY human fails; all four siblings stay clean.

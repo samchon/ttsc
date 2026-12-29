@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { PluginBuildLockProtocol } from "../../../../../../packages/ttsc/lib/plugin/internal/source/PluginBuildLockProtocol.js";
+import { pluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/pluginBuildLock.js";
+import { DirectoryLock } from "../../../../../../packages/ttsc/lib/system/lock/DirectoryLock.js";
 import {
   type ObservedProcessReading as ProcessReading,
   updateObservedProcessTree,
@@ -169,8 +170,8 @@ export class ColdArtifactObservation {
         }
       }
     });
-    this.child.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
+    this.child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr += text;
     });
     this.closed = new Promise((resolve, reject) => {
       this.child.once("error", reject);
@@ -266,9 +267,9 @@ export class ColdArtifactObservation {
         );
         const work = compilerWork(
           path.join(
-            PluginBuildLockProtocol.pluginBuildLockProtocolDir(`${entry}.lock`),
-            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
-            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CAPTURE_DIR,
+            pluginBuildLock(entry).directory,
+            DirectoryLock.CURRENT,
+            pluginBuildLock.CAPTURE,
           ),
         );
         if (!go || !work) continue;

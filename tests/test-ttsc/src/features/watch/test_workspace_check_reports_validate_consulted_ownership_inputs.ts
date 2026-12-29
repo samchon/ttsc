@@ -12,7 +12,8 @@ import { parseWorkspaceCheckConfigs } from "../../../../../packages/ttsc/src/com
  * delegation unwatched (samchon/ttsc#1994).
  *
  * 1. Decode inputs beside delegated configs, and inputs without configs.
- * 2. Reject a relative key, an unknown observation and a non-record field.
+ * 2. Reject configs and an owner that are no absolute paths.
+ * 3. Reject a relative key, an unknown observation and a non-record field.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production decoder shared by the one-shot observation reader and the resident reply reader, and compares its returned record.
  * @evidence contracts/testing.md#independent-expectations Literal sha256, kind and absence spellings from the Go recorder and absolute paths built from the test's own root fix every expected record.
@@ -48,6 +49,17 @@ export function test_workspace_check_reports_validate_consulted_ownership_inputs
     "a project that delegates nothing still reports what ownership consulted",
   );
   assert.deepEqual(parseWorkspaceCheckConfigs(undefined, undefined), {});
+
+  for (const configs of [["packages/source/tsconfig.json"], [1], sibling])
+    assert.throws(
+      () => parseWorkspaceCheckConfigs(configs, owner),
+      /absolute workspace project config paths/,
+    );
+  for (const invalid of ["tsconfig.json", null])
+    assert.throws(
+      () => parseWorkspaceCheckConfigs([sibling], invalid),
+      /absolute workspace owner config path/,
+    );
 
   for (const [label, invalid] of [
     ["relative key", { "pnpm-workspace.yaml": digest }],

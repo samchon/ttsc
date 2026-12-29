@@ -59,6 +59,12 @@ func TestLSPInitializeMergesPluginCapabilities(t *testing.T) {
       `{"serverInfo":{"name":"tsgo"},"capabilities":{"hoverProvider":true,"diagnosticProvider":{"interFileDependencies":true},"codeActionProvider":{"resolveProvider":true,"codeActionKinds":["quickfix","refactor","source.fixAll.ttsc"]},"completionProvider":{"resolveProvider":true,"triggerCharacters":[".","@"]},"executeCommandProvider":{"workDoneProgress":true,"commands":["typescript.command","ttsc.lint.fixAll","ttsc.format.document"]},"documentFormattingProvider":true}}`,
     },
     {
+      "names that are empty", ProxyOptions{},
+      capabilityProducer{commands: []string{"", "ttsc.lint.fixAll"}, kinds: []string{"", "quickfix"}, triggers: []string{"", "@"}},
+      `{"capabilities":{}}`,
+      `{"capabilities":{"codeActionProvider":{"codeActionKinds":["quickfix"]},"executeCommandProvider":{"commands":["ttsc.lint.fixAll"]},"completionProvider":{"triggerCharacters":["@"]}}}`,
+    },
+    {
       "no code actions of the server", ProxyOptions{}, capabilityProducer{commands: lint},
       `{"capabilities":{"codeActionProvider":false}}`,
       `{"capabilities":{"codeActionProvider":true,"executeCommandProvider":{"commands":["ttsc.lint.fixAll"]}}}`,

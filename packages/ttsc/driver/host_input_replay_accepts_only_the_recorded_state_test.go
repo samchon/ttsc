@@ -9,6 +9,9 @@ import (
   "testing"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
@@ -44,7 +47,7 @@ func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
     value := hex.EncodeToString(sum[:])
     return &value
   }
-  physicalRoot, directory := filepath.Dir(physical), observedDirectoryDigest
+  physicalRoot, directory := filepath.Dir(physical), configevaluations.DirectoryDigest
   elsewhere := filepath.Join(physicalRoot, "other.txt")
   link := filepath.Join(t.TempDir(), "link")
   linkFolder := os.Symlink
@@ -125,7 +128,7 @@ func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
     t.Setenv(variable, "recorded")
     disk := newLinkedDisk(base)
     program := &Program{
-      inputObserver: newInputObservationFS(disk),
+      inputObserver: inputledger.New(disk),
       plugins:       linkedPluginState{cwd: root, inputs: newPluginHostInputScopes(), declarations: newPluginFileDeclarations()},
     }
     program.inputObserver.ReadFile(asked("a.ts"))

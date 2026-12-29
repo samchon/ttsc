@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
@@ -80,11 +81,12 @@ export namespace PluginDescriptorInputObserver {
   }
 
   /**
-   * One input observation request carried into NDJSON reporting.
+   * One observed input, as a line of the report holds it. An input without
+   * proof is unstable and has no signature.
    *
-   * @evidence contracts/common.md#principled-implementation Carries the resolved path plus any caller-supplied prior proof fields for contradiction checks.
+   * @evidence contracts/common.md#principled-implementation Holds the path with its content, its place and the metadata both were read under.
    * @evidence contracts/common.md#clear-and-simple-design Matches the exact JSON wire shape consumed by readTtsxDescriptorInputs.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Optional proof fields preserve contradictions rather than overwriting them.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An input that lacks proof says so instead of holding a guessed signature.
    * @evidence contracts/common.md#meaningful-documentation Field names match the parent loader's protocol directly.
    * @evidence contracts/portability.md#os-neutral-implementation Paths remain native resolved strings.
    *
@@ -93,8 +95,8 @@ export namespace PluginDescriptorInputObserver {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A record type retains no resources.
    */
   export interface InputRecord {
-    hash?: string | null;
-    realpath?: string | null;
+    hash: string | null;
+    realpath: string | null;
     resolved: string;
     signature?: string;
     unstable?: boolean;
@@ -103,7 +105,7 @@ export namespace PluginDescriptorInputObserver {
   const DEFAULT_FS: FilesystemOperations = {
     lstatSync: fs.lstatSync,
     statSync: fs.statSync,
-    realpathSyncNative: RuntimeFilesystem.realpathWitness,
+    realpathSyncNative: RuntimeFilesystem.hostInputRealpath,
     readFileSync: RuntimeFilesystem.readObservedRegularFile,
   };
 
@@ -129,15 +131,14 @@ export namespace PluginDescriptorInputObserver {
   /**
    * Observe one path and every symbolic link among its lexical ancestors.
    *
-   * @param record The path, with whatever the caller already observed of it. A
-   *   contradiction with that makes the record unstable.
-   * @param onInvalid Called when a path could not be observed at all.
+   * @param input The path. One the caller knows to have moved is `unstable`
+   *   whatever it holds now.
    * @param operations Filesystem operations that replace `node:fs`.
    * @returns The NDJSON lines, the requested path's own first.
-   * @evidence contracts/common.md#principled-implementation Takes metadata, content and realpath observations for the requested path and any symbolic-link ancestors, marking unstable on any contradiction or read-window movement.
+   * @evidence contracts/common.md#principled-implementation Takes metadata, content and realpath observations for the requested path and any symbolic-link ancestors, marking unstable what moved between its two readings.
    * @evidence contracts/common.md#clear-and-simple-design One operation inspects, brackets and serializes a path, and repeats that for each linked ancestor.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A path that moved between the two readings is reported without proof instead of being read again.
-   * @evidence contracts/common.md#meaningful-documentation States the contradiction rule, the failure callback and the order of the lines.
+   * @evidence contracts/common.md#meaningful-documentation States what the caller can declare and the order of the lines.
    * @evidence contracts/portability.md#os-neutral-implementation Uses native path resolution, bigint lstat/stat and native realpath.
    * @evidence contracts/performance.md#efficient-algorithms An absent path is inspected once and not read; an existing one is inspected twice around one read and one realpath, and one linear walk covers the lexical ancestors.
    *
@@ -145,29 +146,22 @@ export namespace PluginDescriptorInputObserver {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a caller-owned array and retains no state or handles.
    */
   export function observe(
-    record: InputRecord,
-    onInvalid?: () => void,
+    input: Pick<InputRecord, "resolved" | "unstable">,
     operations: Partial<FilesystemOperations> = {},
   ): string[] {
     const ops: FilesystemOperations = { ...DEFAULT_FS, ...operations };
     const lines: string[] = [];
-    const push = (input: InputRecord, before?: Inspection): void => {
-      const line = observeOnce(ops, input, before);
-      if (line === undefined) onInvalid?.();
-      else lines.push(line);
-    };
-    const resolved = path.resolve(record.resolved);
-    push(record);
+    const resolved = path.resolve(input.resolved);
+    lines.push(observeOnce(ops, resolved, input.unstable));
     let current = path.parse(resolved).root;
     for (const segment of path
       .relative(current, resolved)
       .split(path.sep)
       .slice(0, -1)) {
-      if (segment === "") continue;
       current = path.join(current, segment);
       const ancestor = inspect(ops, current);
       if (ancestor.kind === "missing") break;
-      if (ancestor.link) push({ resolved: current }, ancestor);
+      if (ancestor.link) lines.push(observeOnce(ops, current, false, ancestor));
     }
     return lines;
   }
@@ -191,7 +185,7 @@ export namespace PluginDescriptorInputObserver {
           .join(":"),
       };
     } catch (error) {
-      return link === undefined && RuntimeFilesystem.isMissingPathError(error)
+      return link === undefined && isMissingPathError(error)
         ? { kind: "missing" }
         : { kind: "other", link: link !== undefined };
     }
@@ -216,59 +210,47 @@ export namespace PluginDescriptorInputObserver {
 
   function observeOnce(
     ops: FilesystemOperations,
-    record: InputRecord,
-    before?: Inspection,
-  ): string | undefined {
-    try {
-      const requested = path.resolve(record.resolved);
-      const seen = before ?? inspect(ops, requested);
-      let hash: string | null = null;
-      let realpath: string | null = null;
-      let signature: string | undefined;
-      if (seen.kind === "missing") signature = absenceSignature(ops, requested);
-      else {
-        if (seen.metadata !== undefined)
-          hash =
-            seen.kind === "directory"
-              ? DIRECTORY_HASH
-              : seen.kind === "file"
-                ? contentHash(ops, requested)
-                : null;
-        realpath = realpathOf(ops, requested);
-        if (seen.metadata !== undefined) {
-          const after = inspect(ops, requested);
-          if (after.kind !== "missing" && after.metadata === seen.metadata)
-            signature = `:${seen.metadata}`;
-        }
+    resolved: string,
+    moved: boolean = false,
+    seen: Inspection = inspect(ops, resolved),
+  ): string {
+    let hash: string | null = null;
+    let realpath: string | null = null;
+    let signature: string | undefined;
+    if (seen.kind === "missing") signature = absenceSignature(ops, resolved);
+    else {
+      if (seen.metadata !== undefined)
+        hash =
+          seen.kind === "directory"
+            ? DIRECTORY_HASH
+            : seen.kind === "file"
+              ? contentHash(ops, resolved)
+              : null;
+      realpath = realpathOf(ops, resolved);
+      if (seen.metadata !== undefined) {
+        const after = inspect(ops, resolved);
+        if (after.kind !== "missing" && after.metadata === seen.metadata)
+          signature = `:${seen.metadata}`;
       }
-      const unstable =
-        record.unstable === true ||
-        (seen.kind === "file" && hash === DIRECTORY_HASH) ||
-        signature === undefined ||
-        (record.hash !== undefined && record.hash !== hash) ||
-        (record.realpath !== undefined && record.realpath !== realpath) ||
-        (record.signature !== undefined && record.signature !== signature);
-      // An input without proof withholds reuse of the whole evaluation; the
-      // trace names which observation moved.
-      if (unstable)
-        E2ETrace.capabilityResolution("plugin-descriptor-input-unstable", {
-          resolved: record.resolved,
-          recordedSignature: record.signature,
-          observedSignature: signature,
-          hashChanged: record.hash !== undefined && record.hash !== hash,
-        });
-      return `${JSON.stringify({
-        ...record,
-        hash,
-        realpath,
-        signature: unstable ? undefined : signature,
-        unstable: unstable ? true : undefined,
-      })}\n`;
-    } catch {
-      // Dependency reporting is advisory to cache reuse; the selected entry is
-      // still retained by the parent if this side channel cannot observe it.
-      return undefined;
     }
+    const unstable =
+      moved ||
+      (seen.kind === "file" && hash === DIRECTORY_HASH) ||
+      signature === undefined;
+    // An input without proof withholds reuse of the whole evaluation; the
+    // trace names it.
+    if (unstable)
+      E2ETrace.capabilityResolution("plugin-descriptor-input-unstable", {
+        resolved,
+        observedSignature: signature,
+      });
+    return `${JSON.stringify({
+      resolved,
+      hash,
+      realpath,
+      signature: unstable ? undefined : signature,
+      unstable: unstable ? true : undefined,
+    })}\n`;
   }
 
   function contentHash(ops: FilesystemOperations, file: string): string | null {

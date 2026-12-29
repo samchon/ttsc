@@ -8,6 +8,7 @@ import type {
   ViewerHighlight,
   ViewerSlice,
 } from "./TtscWebsiteGraphViewerModel";
+import disposeTtscWebsiteGraphObjects from "./disposeTtscWebsiteGraphObjects";
 
 type ViewerLink = ITtscWebsiteGraphViewer.Link;
 type ViewerNode = ITtscWebsiteGraphViewer.Node;
@@ -294,6 +295,8 @@ export async function createGraphScene(
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
       controls.dispose();
       scene.remove(graph);
+      // The renderer hears of each release, so it goes last.
+      disposeTtscWebsiteGraphObjects(graph);
       renderer.dispose();
       renderer.domElement.remove();
       tooltip.remove();

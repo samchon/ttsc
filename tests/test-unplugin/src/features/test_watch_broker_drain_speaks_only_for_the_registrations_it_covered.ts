@@ -32,6 +32,7 @@ import { routeWatchBrokerMessage } from "../../../../packages/unplugin/src/core/
 export async function test_watch_broker_drain_speaks_only_for_the_registrations_it_covered(): Promise<void> {
   const sent: number[] = [];
   const child = {
+    connected: true,
     ref: () => undefined,
     send: (message: { id: number }) => {
       sent.push(message.id);
@@ -85,4 +86,17 @@ export async function test_watch_broker_drain_speaks_only_for_the_registrations_
   assert.equal(await shared, true);
   assert.deepEqual(verdicts.sort(), ["1:proven", "1:proven", "2:proven"]);
   assert.equal(broker.drainScopes?.size ?? 0, 0, "every scope is released");
+
+  // The helper can be lost while the request is written. The loss releases the
+  // drain, and the refused request must not release it again.
+  broker.transport = {
+    close: () => undefined,
+    reference: () => undefined,
+    send: () => {
+      for (const release of [...broker.drains.values()]) release(false);
+      return false;
+    },
+  };
+  assert.equal(await drainWatchBroker(broker, 10_000, 1), false);
+  assert.equal(broker.pendingDrains, 0, "one drain is released once");
 }

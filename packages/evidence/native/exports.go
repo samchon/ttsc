@@ -1,6 +1,8 @@
 package evidence
 
 import (
+  "cmp"
+  "slices"
   "sort"
   "strings"
 
@@ -47,21 +49,26 @@ type moduleExport struct {
 // untouched here: this table records reachability, and identity is resolved
 // separately by following the specifier to the file that declares the symbol.
 func collectModuleExports(file *shimast.SourceFile) []moduleExport {
-  exports := []moduleExport{}
-  if file == nil || file.Statements == nil {
-    return exports
-  }
-  locals := collectLocalExportNames(file.Statements)
+  imports := collectImportBindings(file)
   defaults := collectDefaultExportBindings(file.Statements)
+  locals := collectLocalExportNamesWithDefaults(file.Statements, defaults)
+  return collectModuleExportsWith(file, imports, locals, defaults, exportsUnmarkedDeclarations(file))
+}
+
+func collectModuleExportsWith(
+  file *shimast.SourceFile,
+  imports map[string]importBinding,
+  locals map[string][]exportedName,
+  defaults map[string]exportedName,
+  unmarked bool,
+) []moduleExport {
+  exports := []moduleExport{}
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
     if statement.Kind == shimast.KindExportDeclaration {
-      exports = append(exports, exportDeclarationEntries(statement, locals)...)
+      exports = append(exports, exportDeclarationEntries(statement)...)
       continue
     }
-    if !isSyntacticallyExported(statement) {
+    if !isExportedFrom(statement, unmarked) {
       continue
     }
     if isDefaultExported(statement) {
@@ -112,7 +119,6 @@ func collectModuleExports(file *shimast.SourceFile) []moduleExport {
     }
     exports = append(exports, moduleExport{Public: "default", Local: local, Identity: identity, TypeOnly: binding.TypeOnly})
   }
-  imports := collectImportBindings(file)
   for index := range exports {
     export := &exports[index]
     if export.Specifier != "" {
@@ -129,12 +135,8 @@ func collectModuleExports(file *shimast.SourceFile) []moduleExport {
 
 func exportDeclarationEntries(
   statement *shimast.Node,
-  locals map[string][]exportedName,
 ) []moduleExport {
   declaration := statement.AsExportDeclaration()
-  if declaration == nil {
-    return nil
-  }
   specifier := stringLiteralText(declaration.ModuleSpecifier)
   if specifier == "" {
     // A local export list is already covered by the locals table, which the
@@ -149,8 +151,7 @@ func exportDeclarationEntries(
       TypeOnly:  declaration.IsTypeOnly,
     }}
   }
-  switch declaration.ExportClause.Kind {
-  case shimast.KindNamespaceExport:
+  if declaration.ExportClause.Kind == shimast.KindNamespaceExport {
     name := declarationName(declaration.ExportClause.Name())
     if name == "" {
       return nil
@@ -161,43 +162,31 @@ func exportDeclarationEntries(
       Namespace: true,
       TypeOnly:  declaration.IsTypeOnly,
     }}
-  case shimast.KindNamedExports:
-    named := declaration.ExportClause.AsNamedExports()
-    if named == nil || named.Elements == nil {
-      return nil
-    }
-    entries := []moduleExport{}
-    for _, element := range named.Elements.Nodes {
-      if element == nil || element.Kind != shimast.KindExportSpecifier {
-        continue
-      }
-      exportSpecifier := element.AsExportSpecifier()
-      if exportSpecifier == nil {
-        continue
-      }
-      public := declarationName(element.Name())
-      imported := public
-      if exportSpecifier.PropertyName != nil {
-        imported = declarationName(exportSpecifier.PropertyName)
-      }
-      if public == "" || imported == "" {
-        continue
-      }
-      entries = append(entries, moduleExport{
-        Public:    public,
-        Specifier: specifier,
-        Imported:  imported,
-        // Either spelling marks it. The declaration carries the mark for
-        // `export type { A, B } from`, the specifier for
-        // `export { type A, B } from`, and the second is per name.
-        TypeOnly: declaration.IsTypeOnly || exportSpecifier.IsTypeOnly,
-      })
-    }
-    return entries
   }
-  return nil
+  entries := []moduleExport{}
+  for _, element := range declaration.ExportClause.AsNamedExports().Elements.Nodes {
+    public := declarationName(element.Name())
+    imported := declarationName(element.PropertyNameOrName())
+    if public == "" || imported == "" {
+      continue
+    }
+    entries = append(entries, moduleExport{
+      Public:    public,
+      Specifier: specifier,
+      Imported:  imported,
+      // Either spelling marks it. The declaration carries the mark for
+      // `export type { A, B } from`, the specifier for
+      // `export { type A, B } from`, and the second is per name.
+      TypeOnly: declaration.IsTypeOnly || element.AsExportSpecifier().IsTypeOnly,
+    })
+  }
+  return entries
 }
 
+// dedupeModuleExports drops repeated exports and orders the rest by public and
+// local name. Two bindings under one public name are an error of TypeScript, and
+// a message about them must still not change between runs. The stars keep the
+// order of the source.
 func dedupeModuleExports(exports []moduleExport) []moduleExport {
   seen := map[moduleExport]bool{}
   unique := make([]moduleExport, 0, len(exports))
@@ -208,8 +197,8 @@ func dedupeModuleExports(exports []moduleExport) []moduleExport {
     seen[export] = true
     unique = append(unique, export)
   }
-  sort.SliceStable(unique, func(left int, right int) bool {
-    return unique[left].Public < unique[right].Public
+  slices.SortStableFunc(unique, func(left moduleExport, right moduleExport) int {
+    return cmp.Or(strings.Compare(left.Public, right.Public), strings.Compare(left.Local, right.Local))
   })
   return unique
 }
@@ -225,21 +214,11 @@ type traversedPopulation struct {
   // public surface with an `@internal`, `@hidden`, or `@ignore` documentation
   // tag. They are addressed like any other reached unit and selected as none,
   // so a citation of one is answered with its cause.
-  Hidden    []*evidenceUnit
-  Published []publishedAddress
-}
-
-// publishedAddress is one module publishing one unit under one address.
-//
-// A symbol is citable from every module that exposes it, under the name that
-// module gives it. Recording the pair keeps import-scope resolution honest when
-// several selected modules publish the same declaration: each address is legal
-// exactly where it is written, and none of them is legal everywhere.
-type publishedAddress struct {
-  Module   string
-  Address  string
-  Segments []string
-  Unit     *evidenceUnit
+  Hidden []*evidenceUnit
+  // Entries are the modules whose exports address these units. A symbol is
+  // citable from every module that exposes it, under the name that module
+  // gives it.
+  Entries []string
 }
 
 // reachedSymbol is one public address an entry traversal arrived at.
@@ -276,7 +255,7 @@ type reachedSymbol struct {
 //
 // Units are the selected obligation set, Reached is everything the traversal
 // saw — which keeps an unselected ancestor addressable as the aggregate scope
-// of the units below it — and Published records where each address is legal.
+// of the units below it — and Entries are the modules that address them.
 //
 // The selector only filters, so references that select the same entries share
 // one traversal and its units.
@@ -306,7 +285,6 @@ func traverseEntryUnits(
 ) traversedPopulation {
   byID := map[string]*evidenceUnit{}
   order := []string{}
-  published := []publishedAddress{}
   candidates := newOwnedUnitIndex(loader)
   exports := newTypeScriptExportResolver(loader, entries)
   for _, entry := range entries {
@@ -315,10 +293,8 @@ func traverseEntryUnits(
         continue
       }
       for _, unit := range candidates.of(symbol.Path, symbol.Local) {
-        suffix, owned := identitySuffix(unit.Identity, symbol.Local)
-        if !owned {
-          continue
-        }
+        // Local is one module export, including a quoted name containing a dot.
+        suffix := unit.Identity[1:]
         // A type-only edge exposes no value, so nothing reached only through
         // one comes with it. The name itself still arrives, because a type is
         // exactly what such an export carries.
@@ -337,7 +313,7 @@ func traverseEntryUnits(
           byID[unit.ID] = current
           order = append(order, unit.ID)
         } else if current.Target != target &&
-          !containsString(current.Aliases, target) {
+          !slices.Contains(current.Aliases, target) {
           // Two addresses for one declaration. The shorter one reads as
           // the canonical path, and the rest resolve to the same unit so
           // the obligation is still counted once.
@@ -349,16 +325,10 @@ func traverseEntryUnits(
             current.Aliases = append(current.Aliases, target)
           }
         }
-        published = append(published, publishedAddress{
-          Module:   entry,
-          Address:  target,
-          Segments: append([]string{}, address...),
-          Unit:     current,
-        })
       }
     }
   }
-  population := traversedPopulation{Published: published, Code: exports}
+  population := traversedPopulation{Entries: entries, Code: exports}
   for _, id := range order {
     unit := byID[id]
     sort.Strings(unit.Aliases)
@@ -387,10 +357,10 @@ func traverseEntryUnits(
 // never identity — the same declaration carries the same unit ID however it was
 // reached.
 //
-// Reached and Published stay whole. Reached is read only to walk the parent
+// Reached and Entries stay whole. Reached is read only to walk the parent
 // chain above a selected unit, and an ancestor is addressable because it is an
 // ancestor rather than because it was selected, so narrowing it would be work
-// with nothing to change. Published is what a citation resolves against, and it
+// with nothing to change. Entries is what a citation resolves against, and it
 // is the entry's addresses that a consumer can write.
 func narrowTraversedPopulation(
   published traversedPopulation,
@@ -405,9 +375,9 @@ func narrowTraversedPopulation(
     withdrawn[unit.ID] = true
   }
   narrowed := traversedPopulation{
-    Code:      published.Code,
-    Reached:   published.Reached,
-    Published: published.Published,
+    Code:    published.Code,
+    Reached: published.Reached,
+    Entries: published.Entries,
   }
   for _, unit := range published.Units {
     if selected[unit.ID] {
@@ -447,32 +417,10 @@ func (index *ownedUnitIndex) of(path string, local string) []*evidenceUnit {
     roots = map[string][]*evidenceUnit{}
     if inventory := index.loader.inventory(path); inventory != nil {
       for _, unit := range inventory.Units {
-        if len(unit.Identity) == 0 {
-          continue
-        }
         roots[unit.Identity[0]] = append(roots[unit.Identity[0]], unit)
       }
     }
     index.byPath[path] = roots
   }
   return roots[local]
-}
-
-// identitySuffix reports the segments below a reached declaration, and whether
-// the unit belongs to it at all.
-func identitySuffix(identity []string, local string) ([]string, bool) {
-  // Local is one module export, including a quoted name containing a dot.
-  if len(identity) == 0 || identity[0] != local {
-    return nil, false
-  }
-  return identity[1:], true
-}
-
-func containsString(values []string, wanted string) bool {
-  for _, value := range values {
-    if value == wanted {
-      return true
-    }
-  }
-  return false
 }

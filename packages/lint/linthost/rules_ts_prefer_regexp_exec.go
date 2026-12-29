@@ -18,11 +18,7 @@
 // skipped because static flag tracking would explode in scope.
 package linthost
 
-import (
-  "strings"
-
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-)
+import shimast "github.com/microsoft/typescript-go/shim/ast"
 
 type preferRegexpExec struct{}
 
@@ -38,7 +34,7 @@ func (preferRegexpExec) Check(ctx *Context, node *shimast.Node) {
     return
   }
   call := node.AsCallExpression()
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || method != "match" {
     return
   }
@@ -52,7 +48,7 @@ func (preferRegexpExec) Check(ctx *Context, node *shimast.Node) {
   // Skip when the regex literal carries the `g` flag — `String#match`
   // returns every match in that mode, which `RegExp#exec` cannot
   // replicate in a single call.
-  if preferRegexpExecHasGlobalFlag(ctx.File, arg) {
+  if regexpLiteralIsGlobal(ctx.File, arg) {
     return
   }
   if !typeIsString(ctx.Checker, ctx.Checker.GetTypeAtLocation(receiver)) {
@@ -62,16 +58,6 @@ func (preferRegexpExec) Check(ctx *Context, node *shimast.Node) {
 }
 
 const preferRegexpExecMessage = "Prefer `RegExp#exec(str)` over `String#match(re)` when the regex has no `g` flag — `exec` returns the same first-match shape and avoids the `g`-flag fallthrough that silently changes the return type of `match`."
-
-// preferRegexpExecHasGlobalFlag reports whether the regex literal at
-// `node` carries the `g` flag. The flag string follows the closing `/`
-// of the literal (e.g. `/foo/gi` has flags `"gi"`); the scanner has
-// already validated the token, so a textual scan of the trailing
-// suffix is sufficient.
-func preferRegexpExecHasGlobalFlag(file *shimast.SourceFile, node *shimast.Node) bool {
-  raw := nodeText(file, node)
-  return strings.Contains(raw[strings.LastIndexByte(raw, '/')+1:], "g")
-}
 
 func init() {
   Register(preferRegexpExec{})

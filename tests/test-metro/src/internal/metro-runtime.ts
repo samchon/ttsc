@@ -72,17 +72,6 @@ export namespace TestMetroRuntime {
     return import(runtimeUrl("worker"));
   }
 
-  let freshCounter = 0;
-
-  /**
-   * Load a fresh instance of the fingerprint module, without the snapshot
-   * failures the shared instance remembers.
-   */
-  export async function loadFreshFingerprint(): Promise<any> {
-    freshCounter += 1;
-    return import(`${runtimeUrl("core/fingerprint")}?case=${freshCounter}`);
-  }
-
   /**
    * Write a worker module that Metro would name in `transformerPath`, and hand
    * its callbacks to `bridge`.

@@ -1,7 +1,6 @@
-import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+
+import { reportGoTests } from "../../internal/reportGoTests";
 
 /**
  * Verifies the Go units name every skipped test with its reason and fail on a
@@ -13,8 +12,6 @@ import { pathToFileURL } from "node:url";
  * 1. Report a planned skip, one without a word and two unplanned ones, one of them
  *    a subtest whose parent passed.
  * 2. Let a planned skip run, and repeat the same events on a system without plan.
- * 3. Keep the console as plain `go test` writes it: a failed test's output, that
- *    of a test that never ended, and lines that are no events.
  *
  * @evidence contracts/testing.md#behavioral-verification The report that `config/test-go.mjs` prints and fails by reads event lines in the form of `go test -json`.
  * @evidence contracts/testing.md#independent-expectations The events, the whole console text and the verdicts are literals.
@@ -22,54 +19,7 @@ import { pathToFileURL } from "node:url";
  * @evidence contracts/testing.md#execution-ownership An in-process unit over authored lines; no Go command runs.
  */
 export async function test_go_report_requires_a_plan_for_every_skip(): Promise<void> {
-  const { createGoTestReport } = (await import(
-    pathToFileURL(
-      path.join(TestProject.WORKSPACE_ROOT, "config/go-test-report.mjs"),
-    ).href
-  )) as {
-    createGoTestReport: (options: {
-      platform: NodeJS.Platform;
-      print: (text: string) => void;
-      skips: Record<string, readonly NodeJS.Platform[]>;
-    }) => {
-      finish: () => string[];
-      open: () => { end: () => void; line: (line: string) => void };
-    };
-  };
-  const report = (
-    platform: NodeJS.Platform,
-    streams: (object | string)[][],
-  ) => {
-    let printed = "";
-    const { finish, open } = createGoTestReport({
-      platform,
-      print: (text) => void (printed += text),
-      skips: { TestPlanned: ["linux"], TestSilent: ["linux"] },
-    });
-    for (const events of streams) {
-      const stream = open();
-      for (const event of events)
-        stream.line(typeof event === "string" ? event : JSON.stringify(event));
-      stream.end();
-    }
-    return { failures: finish(), printed };
-  };
-  /** The events of one test: its output, then how it ended. */
-  const ended = (
-    Test: string,
-    Action: "fail" | "pass" | "skip",
-    said: string[] = [],
-    Package = "one",
-  ): object[] => [
-    { Action: "run", Package, Test },
-    ...[
-      `=== RUN   ${Test}\n`,
-      ...said,
-      `--- ${Action.toUpperCase()}: ${Test}\n`,
-    ].map((Output) => ({ Action: "output", Output, Package, Test })),
-    { Action, Elapsed: 0.5, Package, Test },
-  ];
-
+  const { ended } = reportGoTests;
   const events = [
     [
       ...ended("TestPlanned", "skip", ["    a_test.go:9: no junction\n"]),
@@ -100,11 +50,11 @@ export async function test_go_report_requires_a_plan_for_every_skip(): Promise<v
   ].join("\n");
   const unplanned = (platform: string, ...names: string[]): string[] =>
     names.map((name) => `${name} skipped on ${platform}, where it must run`);
-  assert.deepEqual(report("linux", events), {
+  assert.deepEqual(await reportGoTests("linux", events), {
     failures: unplanned("linux", "TestParent/child", "TestOther"),
     printed: skipped,
   });
-  assert.deepEqual(report("win32", events), {
+  assert.deepEqual(await reportGoTests("win32", events), {
     failures: unplanned(
       "win32",
       "TestPlanned",
@@ -119,34 +69,8 @@ export async function test_go_report_requires_a_plan_for_every_skip(): Promise<v
   const ran = [
     [...ended("TestPlanned", "pass"), ...ended("TestSilent", "fail")],
   ];
-  assert.deepEqual(report("linux", ran).failures, [
+  assert.deepEqual((await reportGoTests("linux", ran)).failures, [
     "TestPlanned ran on linux, where unitPopulation expects it to skip",
   ]);
-  assert.deepEqual(report("darwin", ran).failures, []);
-
-  const { failures, printed } = report("linux", [
-    [
-      "# one",
-      ...ended("TestBroken", "fail", ["    d_test.go:3: wrong\n"]),
-      { Action: "output", Output: "panic\n", Package: "one", Test: "TestDied" },
-      { Action: "output", Output: "FAIL\tone\n", Package: "one" },
-      { Action: "output", Output: "cut\n", Package: "one", Test: "TestCut" },
-    ],
-  ]);
-  assert.deepEqual(failures, []);
-  assert.equal(
-    printed,
-    [
-      "# one",
-      "=== RUN   TestBroken",
-      "    d_test.go:3: wrong",
-      "--- FAIL: TestBroken",
-      "panic",
-      "FAIL\tone",
-      "cut",
-      "Slowest Go tests",
-      "  0.50s one TestBroken",
-      "",
-    ].join("\n"),
-  );
+  assert.deepEqual((await reportGoTests("darwin", ran)).failures, []);
 }

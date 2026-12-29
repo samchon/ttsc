@@ -19,8 +19,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the build info was written in: nothing.
  * 3. Open two check sessions at once: separate directories, and the next session
  *    of the identity starts with the persisted state.
- * 4. Publish under another key and read it as a candidate, and refuse a store that
- *    may not change.
+ * 4. Publish under another key and read it as a candidate.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store writes, reads and relocates real files, and the test reads the seeded documents.
  * @evidence contracts/testing.md#independent-expectations The relocated paths are resolved from the new directory and compared with the authored files; library names are bare by upstream's grammar.
@@ -195,43 +194,32 @@ export function test_runtime_check_state_reaches_only_its_own_next_check(): void
   assert.equal(damaged.state, undefined, "a damaged session state is not read");
   damaged.cleanup();
 
-  // Both documents of a check travel under the key they are published for, a
-  // later request finds them among its candidates, and a store that may not
-  // change is neither read nor written.
-  const share = (
-    keys: { key: string; candidateKeys?: string[] },
-    allowed: boolean,
-  ) =>
+  // Both documents of a check travel under the key they are published for, and
+  // a later request finds them among its candidates.
+  const share = (keys: { key: string; candidateKeys?: string[] }) =>
     RuntimeIncrementalState.prepareCheckSession({
       ...keys,
       directory,
       identity: "same",
       projectRoot: root,
       runDir: root,
-      canChange: (location) => allowed || location !== directory,
     })!;
-  const documents = (session: { dir: string }): string[] =>
-    fs
-      .readdirSync(session.dir)
-      .sort()
-      .map((name) => fs.readFileSync(path.join(session.dir, name), "utf8"));
-  const refused = share({ key: "refused" }, false);
-  fs.writeFileSync(path.join(refused.dir, "lint-state.json"), "lost");
-  refused.persist();
-  const producer = share({ key: "c" }, true);
+  const producer = share({ key: "c" });
   fs.writeFileSync(path.join(producer.dir, "check.tsbuildinfo"), "checked");
   fs.writeFileSync(path.join(producer.dir, "lint-state.json"), "linted");
   producer.persist("published");
   assert.deepEqual(
-    fs.readdirSync(directory).filter((name) => /^(?:refused|c)\./.test(name)),
+    fs.readdirSync(directory).filter((name) => name.startsWith("c.")),
     [],
   );
-  const candidates = { key: "d", candidateKeys: ["absent", "published"] };
-  const reader = share(candidates, true);
-  const unread = share(candidates, false);
+  const reader = share({ key: "d", candidateKeys: ["absent", "published"] });
   assert.deepEqual(
-    [documents(reader), documents(unread)],
-    [["checked", "linted"], []],
+    fs
+      .readdirSync(reader.dir)
+      .sort()
+      .map((name) => fs.readFileSync(path.join(reader.dir, name), "utf8")),
+    ["checked", "linted"],
   );
-  for (const session of [refused, producer, reader, unread]) session.cleanup();
+  producer.cleanup();
+  reader.cleanup();
 }

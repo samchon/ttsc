@@ -5,12 +5,14 @@ import (
   "context"
   "errors"
   "io"
+  "os"
   "os/exec"
   "path/filepath"
   "reflect"
   "strconv"
   "strings"
   "testing"
+  "time"
 )
 
 // TestNativeUpstreamRunsTsgoOverStdio verifies the command that serves a session
@@ -23,8 +25,12 @@ import (
 //     and require the literal command, its directory and its three streams.
 //  2. End the process with a failure, with a cancelled session, and after the
 //     editor's exit, and require the error each one means.
+//     Require an input of the process that os/exec does not copy, because its
+//     wait would join that copy until an idle editor writes.
 //  3. Require the default options to select this runner, and a missing and a
 //     relative binary to be rejected before it.
+//  4. Give the native start a command that cannot start, and require its error
+//     and the bound of the wait for its streams.
 //
 // @evidence contracts/testing.md#behavioral-verification RunLSPServer and the real runner carry the frames and choose the error; only the start of the process is supplied.
 // @evidence contracts/testing.md#independent-expectations The arguments are tsgo's documented LSP command line and the frames are authored bytes.
@@ -71,6 +77,18 @@ func TestNativeUpstreamRunsTsgoOverStdio(t *testing.T) {
     t.Fatalf("editor received %q and %q", out, stderr)
   }
 
+  // The editor of an idle session writes nothing and leaves its end open.
+  silent, silentWriter := io.Pipe()
+  defer silentWriter.Close()
+  if _, _, err := serve(t.Context(), silent, func(cmd *exec.Cmd) error {
+    if _, handed := cmd.Stdin.(*os.File); !handed {
+      t.Errorf("the wait for tsgo joins the copy of its input from a %T", cmd.Stdin)
+    }
+    return crashed
+  }); !errors.Is(err, crashed) {
+    t.Fatalf("a server that crashed in an idle session returned %v", err)
+  }
+
   ctx, cancel := context.WithCancel(t.Context())
   idle, idleWriter := io.Pipe()
   defer idleWriter.Close()
@@ -78,8 +96,13 @@ func TestNativeUpstreamRunsTsgoOverStdio(t *testing.T) {
     t.Fatalf("a cancelled session returned %v", err)
   }
   runner := nativeUpstreamRunner(func(*exec.Cmd) error { return errors.New("signal: killed") })
-  if err := runner(ctx, nil, nil, LSPServerOptions{TsgoBinary: binary}); err != context.Canceled {
+  if err := runner(ctx, strings.NewReader(""), nil, LSPServerOptions{TsgoBinary: binary}); err != context.Canceled {
     t.Fatalf("a cancelled runner returned %v", err)
+  }
+
+  runner = nativeUpstreamRunner(func(*exec.Cmd) error { return nil })
+  if err := runner(t.Context(), strings.NewReader(""), nil, LSPServerOptions{TsgoBinary: binary}); err != nil {
+    t.Fatalf("a runner that ended well returned %v", err)
   }
 
   goodbye := strings.NewReader(frame(`{"jsonrpc":"2.0","id":8,"method":"shutdown"}`) + frame(`{"jsonrpc":"2.0","method":"exit"}`))
@@ -102,5 +125,15 @@ func TestNativeUpstreamRunsTsgoOverStdio(t *testing.T) {
     if err == nil || (refused == "") != errors.Is(err, ErrLSPTsgoBinaryRequired) {
       t.Fatalf("binary %q returned %v", refused, err)
     }
+  }
+
+  // The error of the command keeps os/exec from starting anything.
+  absent := errors.New("no such program")
+  unstarted := &exec.Cmd{Path: "absent", Err: absent}
+  if err := runUpstreamProcess(unstarted); err != absent {
+    t.Errorf("a program that cannot start returned %v", err)
+  }
+  if unstarted.WaitDelay != time.Second {
+    t.Errorf("a server that has ended is waited for %v, want one second", unstarted.WaitDelay)
   }
 }

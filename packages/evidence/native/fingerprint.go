@@ -3,6 +3,7 @@ package evidence
 import (
   "crypto/sha256"
   "encoding/hex"
+  "slices"
   "sort"
   "strings"
 
@@ -123,9 +124,6 @@ func newScopeIndex(units []*evidenceUnit) *scopeIndex {
     cache:    map[string]string{},
   }
   for _, unit := range units {
-    if unit == nil || index.byID[unit.ID] != nil {
-      continue
-    }
     index.byID[unit.ID] = unit
     if unit.ParentID != "" {
       index.children[unit.ParentID] = append(index.children[unit.ParentID], unit)
@@ -139,9 +137,6 @@ func newScopeIndex(units []*evidenceUnit) *scopeIndex {
 // Several citations of one scope are ordinary — a reference may be acknowledged
 // by many hosts — so the memo matters as much as the shared index.
 func (index *scopeIndex) fingerprint(rootID string) string {
-  if index == nil || rootID == "" {
-    return ""
-  }
   if remembered, seen := index.cache[rootID]; seen {
     return remembered
   }
@@ -152,9 +147,6 @@ func (index *scopeIndex) fingerprint(rootID string) string {
 
 func (index *scopeIndex) compute(rootID string) string {
   scope := index.collect(rootID)
-  if len(scope) == 0 {
-    return ""
-  }
   // Ordered by identity rather than by walk order, so the value does not depend
   // on which file the loader happened to read first, and by symbol as well
   // because two same-titled Markdown headings answer to one anchor.
@@ -228,23 +220,19 @@ func scopeContribution(unit *evidenceUnit) string {
   return unit.Digest
 }
 
-// collect gathers one unit and every structural descendant.
+// collect gathers one unit of the population and every structural descendant.
 func (index *scopeIndex) collect(rootID string) []*evidenceUnit {
   children := index.children
-  root := index.byID[rootID]
-  if root == nil {
-    return nil
-  }
   scope := []*evidenceUnit{}
   // Iterative rather than recursive, and guarded by a visited set: parent
   // identities are stored while materializing, and a cycle there would
   // otherwise hang the compiler instead of reporting anything.
   visited := map[string]bool{}
-  queue := []*evidenceUnit{root}
+  queue := []*evidenceUnit{index.byID[rootID]}
   for len(queue) != 0 {
     current := queue[0]
     queue = queue[1:]
-    if current == nil || visited[current.ID] {
+    if visited[current.ID] {
       continue
     }
     visited[current.ID] = true
@@ -256,9 +244,6 @@ func (index *scopeIndex) collect(rootID string) []*evidenceUnit {
 
 // presentedFingerprint shortens a digest to what a tag carries.
 func presentedFingerprint(digest string) string {
-  if len(digest) <= reviewFingerprintLength {
-    return digest
-  }
   return digest[:reviewFingerprintLength]
 }
 
@@ -272,10 +257,11 @@ func presentedFingerprint(digest string) string {
 // the interface containing it, so writing a review on one property would change
 // the digest of every citation of the enclosing type.
 //
-// Blocks are collected from the whole subtree rather than from the declaration
-// alone, for that same reason. An ordinary comment interior to the declaration
-// stays in the digest, and that is correct: the graph reads tags only from the
-// blocks a node reports, so no citation can hide in one.
+// documentation holds the blocks of the whole file in source order, so a block
+// on any part of the declaration is removed for that same reason. An ordinary
+// comment interior to the declaration stays in the digest, and that is correct:
+// the graph reads tags only from the blocks a node reports, so no citation can
+// hide in one.
 //
 // Leading text is the other case and reaches the digest in some forms only.
 // Text outside the declaration's span was never in it, which for a variable is
@@ -291,118 +277,42 @@ func presentedFingerprint(digest string) string {
 func typeScriptUnitDigest(
   file *shimast.SourceFile,
   nodes []*shimast.Node,
+  documentation []sourceSpan,
 ) string {
-  return typeScriptUnitDigestWithDocs(file, nodes, nil, false)
-}
-
-func typeScriptUnitDigestWithDocs(
-  file *shimast.SourceFile,
-  nodes []*shimast.Node,
-  fileDocSpans []sourceSpan,
-  hasFileDocSpans bool,
-) string {
-  if file == nil || len(nodes) == 0 {
-    return ""
-  }
   content := file.Text()
-  ordered := make([]*shimast.Node, 0, len(nodes))
-  for _, node := range nodes {
-    if node == nil || node.Pos() < 0 || node.End() > len(content) || node.Pos() >= node.End() {
-      continue
-    }
-    ordered = append(ordered, node)
-  }
-  if len(ordered) == 0 {
-    return ""
-  }
-  if len(ordered) > 1 {
-    sort.SliceStable(ordered, func(left int, right int) bool {
-      return ordered[left].Pos() < ordered[right].Pos()
-    })
-  }
+  ordered := slices.Clone(nodes)
+  sort.SliceStable(ordered, func(left int, right int) bool {
+    return ordered[left].Pos() < ordered[right].Pos()
+  })
   builder := strings.Builder{}
   for _, node := range ordered {
-    var text string
-    if hasFileDocSpans && !hasDocSpanWithin(fileDocSpans, node.Pos(), node.End()) {
-      text = content[node.Pos():node.End()]
-    } else {
-      text = withoutDocumentationSpans(content, node, file)
-    }
-    builder.WriteString(withoutLeadingTrivia(text))
+    builder.WriteString(withoutLeadingTrivia(withoutSpans(content, node.Pos(), node.End(), documentation)))
     builder.WriteByte(0)
   }
   return contentDigest(builder.String())
 }
 
-// hasDocSpanWithin reports whether sorted fileDocSpans contains any span
-// [pos, end] contained within [nodePos, nodeEnd]. Because fileDocSpans is a
-// superset of every JSDoc span in node's subtree, a false answer guarantees
-// withoutDocumentationSpans finds no spans to remove without walking node.
-func hasDocSpanWithin(spans []sourceSpan, nodePos int, nodeEnd int) bool {
-  if len(spans) == 0 {
-    return false
-  }
-  idx := sort.Search(len(spans), func(i int) bool {
-    return spans[i].pos >= nodePos
-  })
-  for i := idx; i < len(spans) && spans[i].pos < nodeEnd; i++ {
-    if spans[i].end <= nodeEnd {
-      return true
-    }
-  }
-  return false
-}
-
-// withoutDocumentationSpans renders one declaration's text with its subtree's
-// documentation blocks cut out.
-func withoutDocumentationSpans(
-  content string,
-  node *shimast.Node,
-  file *shimast.SourceFile,
-) string {
-  type span struct {
-    start int
-    end   int
-  }
-  excluded := []span{}
-  walkTypeScriptNode(node, func(current *shimast.Node) {
-    for _, doc := range current.JSDoc(file) {
-      if doc == nil {
-        continue
-      }
-      start, end := doc.Pos(), doc.End()
-      if start < node.Pos() || end > node.End() || start >= end {
-        continue
-      }
-      excluded = append(excluded, span{start: start, end: end})
-    }
-  })
-  if len(excluded) == 0 {
-    return content[node.Pos():node.End()]
-  }
-  sort.Slice(excluded, func(left int, right int) bool {
-    if excluded[left].start != excluded[right].start {
-      return excluded[left].start < excluded[right].start
-    }
-    return excluded[left].end < excluded[right].end
-  })
+// withoutSpans returns the content between two positions without the given
+// spans, which are in source order.
+//
+// Two spans can overlap. A statement and the arrow function that opens it
+// report the same comments, and only the function counts one behind the
+// previous statement on its line. No span crosses the end, in a broken source
+// either: a node ends with a token, and the parser gives no node a comment that
+// ends behind it.
+func withoutSpans(content string, start int, end int, spans []sourceSpan) string {
+  first := sort.Search(len(spans), func(index int) bool { return spans[index].pos >= start })
   builder := strings.Builder{}
-  cursor := node.Pos()
-  for _, current := range excluded {
-    // Overlapping and duplicate spans are expected: TypeScript cascades one
-    // leading block onto nested nodes, so several nodes report the same
-    // comment. Advancing the cursor monotonically collapses them instead of
-    // emitting text twice or slicing backwards.
-    if current.end <= cursor {
-      continue
+  cursor := start
+  for _, span := range spans[first:] {
+    if span.pos >= end {
+      break
     }
-    if current.start > cursor {
-      builder.WriteString(content[cursor:current.start])
+    if span.pos > cursor {
+      builder.WriteString(content[cursor:span.pos])
     }
-    cursor = current.end
+    cursor = max(cursor, span.end)
   }
-  if cursor < node.End() {
-    builder.WriteString(content[cursor:node.End()])
-  }
+  builder.WriteString(content[cursor:end])
   return builder.String()
 }

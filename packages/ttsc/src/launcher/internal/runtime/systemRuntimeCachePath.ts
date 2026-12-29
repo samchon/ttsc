@@ -5,7 +5,7 @@ import path from "node:path";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
-import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
+import { DirectoryLock } from "../../../system/lock/DirectoryLock";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
@@ -36,10 +36,7 @@ export function systemRuntimeCachePath(
     .slice(0, 16);
   const fallback = path.join(parent, key);
   const lock = `${fallback}.lock`;
-  const retired = path.join(
-    lock,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
-  );
+  const retired = path.join(lock, DirectoryLock.RETIRED);
   for (const candidate of [
     parent,
     fallback,
@@ -90,10 +87,7 @@ export function pinSystemRuntimeCachePath(
     fallback,
     SourceBuildCacheLayout.RUNTIME_PROJECT_DIRNAME,
   );
-  const retired = path.join(
-    lock,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
-  );
+  const retired = path.join(lock, DirectoryLock.RETIRED);
   const roots = [root, ...projectRoots];
   const eligible = () =>
     [fallback, index, lock, retired, ...trashPaths(fallback)].every(
@@ -138,7 +132,11 @@ function trashPaths(runtimeRoot: string): string[] {
 /** Check the first existing directory that would receive a claim write. */
 function requireWritableParent(directory: string): void {
   let parent = directory;
-  while (fs.lstatSync(parent, { throwIfNoEntry: false }) === undefined)
+  // A drive that is gone has no existing parent, which the access check tells.
+  while (
+    parent !== path.dirname(parent) &&
+    fs.lstatSync(parent, { throwIfNoEntry: false }) === undefined
+  )
     parent = path.dirname(parent);
   fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
 }

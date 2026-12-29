@@ -32,6 +32,11 @@ export class InstalledNames {
   private readonly texts = new Map<string, Text>();
   private members: ReadonlyMap<string, string> | undefined;
 
+  /** @param detach Copy a name that is kept out of the text it was read from. */
+  public constructor(
+    private readonly detach: (part: string) => string = detachText,
+  ) {}
+
   /**
    * Those of the given packages an installed member can look for.
    *
@@ -107,7 +112,9 @@ export class InstalledNames {
       const fingerprint = fingerprintOf(key);
       const prior = this.texts.get(key);
       const hit = prior !== undefined && prior.fingerprint === fingerprint;
-      const imports = hit ? prior.names : namesIn(file, !!fingerprint);
+      const imports = hit
+        ? prior.names
+        : namesIn(file, fingerprint ? this.detach : undefined);
       if (!hit) {
         if (fingerprint && imports !== undefined)
           this.texts.set(key, { fingerprint, names: imports });
@@ -157,7 +164,10 @@ const DELIMITER = /\\(?:\r\n|[\s\S])|["'`\r\n]/g;
 /** The package at the start of a decoded text, or `#` for a mapped import. */
 const PACKAGE = /^(#|(?:@[\w.~-]+\/)?[\w.~-]+)/;
 
-function namesIn(file: string, keep: boolean): ReadonlySet<string> | undefined {
+function namesIn(
+  file: string,
+  detach?: (part: string) => string,
+): ReadonlySet<string> | undefined {
   let text: string;
   try {
     text = compilerInputTextBytes(fs.readFileSync(file)).toString("utf8");
@@ -169,7 +179,7 @@ function namesIn(file: string, keep: boolean): ReadonlySet<string> | undefined {
     const name = PACKAGE.exec(value)?.[1]?.toLowerCase();
     if (name === undefined) return;
     // Lowercasing an already lowercase match can keep its source (#3069).
-    if (!names.has(name)) names.add(keep ? detachText(name) : name);
+    if (!names.has(name)) names.add(detach ? detach(name) : name);
   };
   const opened = new Map<string, number>();
   for (const match of text.matchAll(DELIMITER)) {
@@ -204,7 +214,7 @@ function manifestNames(
     if (visited.has(directory)) return NONE;
     visited.add(directory);
     const manifest = path.join(directory, "package.json");
-    if (fs.existsSync(manifest)) return namesIn(manifest, false);
+    if (fs.existsSync(manifest)) return namesIn(manifest);
     const parent = path.dirname(directory);
     if (parent === directory) return NONE;
     directory = parent;

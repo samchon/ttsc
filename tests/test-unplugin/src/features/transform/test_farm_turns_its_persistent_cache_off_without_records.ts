@@ -57,8 +57,9 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
       "hosts",
       createHash("sha256").update(root).digest("hex").slice(0, 32),
     );
+  const session = {};
   const configure = <Config extends { root?: string }>(input: Config) =>
-    farmPersistentCacheWithoutRecords(input, "/", (root) =>
+    farmPersistentCacheWithoutRecords(input, "/", session, (root) =>
       farmRecordFallback(root, locate),
     );
   const kept = (root: string) =>

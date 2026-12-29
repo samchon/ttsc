@@ -14,8 +14,8 @@ import (
 //  2. Ask for a blank line between offsets with two breaks, one break and none.
 //  3. Look for a comment and copy a node, with the whole source and with one cut
 //     short of the node.
-//  4. Ask whether nodes span lines, a list misses an entry, type arguments have
-//     brackets, and what holds without a tab width or a print width.
+//  4. Ask whether nodes span lines, type arguments have brackets, and what holds
+//     without a tab width or a print width.
 //
 // @evidence contracts/testing.md#behavioral-verification The values the printers put together are compared, and a missed bound would panic.
 // @evidence contracts/testing.md#independent-expectations The offsets are counted by hand in the literal sources.
@@ -46,7 +46,7 @@ func TestPrintHelpersStayInsideTheSource(t *testing.T) {
   block := firstNodeOfKind(t, file, shimast.KindBlock)
   whole := NewPrintContext(file, PrintOptions{PrintWidth: 80})
   cut := &PrintContext{File: file, Source: src[:9]}
-  if !blockHasNonStatementComment(whole, block, []*shimast.Node{nil}) || blockHasNonStatementComment(cut, block, nil) {
+  if !nodeHasNonItemComment(whole, block, nil) || nodeHasNonItemComment(cut, block, nil) {
     t.Error("a comment counts only in a source that holds the whole block")
   }
   if got := verbatim(whole, block).Text; got != "{ /* c */ }" {
@@ -67,11 +67,6 @@ func TestPrintHelpersStayInsideTheSource(t *testing.T) {
     t.Errorf("indentation: want 4 and the default 2, got %d and %d", ctx.indentUnit(), whole.indentUnit())
   }
 
-  list := &shimast.NodeList{Nodes: []*shimast.Node{block}}
-  damaged := &shimast.NodeList{Nodes: []*shimast.Node{block, nil}}
-  if hasNilEntry(nil) || hasNilEntry(list) || !hasNilEntry(damaged) {
-    t.Error("only the second list misses an entry")
-  }
   if !Join(Text(", "), nil).IsNil() {
     t.Error("joining nothing prints nothing")
   }
@@ -87,7 +82,6 @@ func TestPrintHelpersStayInsideTheSource(t *testing.T) {
     {"brackets", generic, types, 1, 4},
     {"no list", generic, nil, -1, -1},
     {"no entry", generic, &shimast.NodeList{}, -1, 4},
-    {"a missing entry", generic, &shimast.NodeList{Nodes: []*shimast.Node{nil}}, -1, 4},
     {"no bracket", "f(b);\n", &shimast.NodeList{Nodes: []*shimast.Node{{}}}, -1, 0},
   } {
     if start, end := typeArgsStart(c.src, c.list), typeArgsEnd(c.src, c.list); start != c.start || end != c.end {

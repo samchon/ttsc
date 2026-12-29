@@ -2,7 +2,9 @@ package linthost
 
 import (
   "bytes"
+  "os"
   "path/filepath"
+  "slices"
   "strings"
   "testing"
 
@@ -69,11 +71,15 @@ func (r alternatingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node
 //  3. Require the last permitted text and a failure that names each writer. A
 //     format rule that panics in a third file is reported once by the cascade,
 //     and a lint rule that panics there is not.
+//  4. Let a format rule break the syntax of a fourth file in every pass of the
+//     cascade. Require its source and one report.
+//  5. List a folder that is named like a source and a missing file, too. Require
+//     a report of the folder alone.
 //
 // @evidence contracts/testing.md#behavioral-verification Both pass loops of the format command run a public contributor, and the outcome's own report gives the status and the message.
-// @evidence contracts/testing.md#independent-expectations Ten toggles restore zero and ten insertions yield eleven ones. Only the toggle repeats, and its last two passes belong to different rules. The failure must identify each pass's rule, excluding the semicolon rule that settles earlier.
-// @evidence contracts/testing.md#distinguishing-cases A continuing writer reaches the cap even when another rule settles. TestCommandFormatIndexedReflow covers successful convergence.
-// @evidence contracts/testing.md#execution-ownership The cascade reads and writes a project by contract, so two files stand in a folder the test removes. No command, build or process runs.
+// @evidence contracts/testing.md#independent-expectations Ten toggles restore zero and ten insertions yield eleven ones. Only the toggle repeats, and its last two passes belong to different rules. The failure must identify each pass's rule, excluding the semicolon rule that settles earlier. An unclosed parenthesis is a syntax error by the grammar.
+// @evidence contracts/testing.md#distinguishing-cases A continuing writer reaches the cap even when another rule settles, and the refused file stands beside files that the same passes write. TestCommandFormatIndexedReflow covers successful convergence.
+// @evidence contracts/testing.md#execution-ownership The cascade reads and writes a project by contract, so four files stand in a folder the test removes. No command, build or process runs.
 func TestCommandFormatPassLimit(t *testing.T) {
   root := t.TempDir()
   forth, back := alternatingForth.name, alternatingBack.name
@@ -143,8 +149,14 @@ func TestCommandFormatPassLimit(t *testing.T) {
   for _, file := range files {
     writeFile(t, file.path, file.src)
   }
+  const brokenText = "const broken = 1;\n"
+  broken := filepath.Join(root, "broken.ts")
+  writeFile(t, broken, brokenText)
   writeFile(t, filepath.Join(root, "panics.ts"), "const panics = 1;\n")
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"files":["growing.ts","main.ts","panics.ts"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"files":["broken.ts","folder.ts","growing.ts","main.ts","missing.ts","panics.ts"]}`)
+  if err := os.Mkdir(filepath.Join(root, "folder.ts"), 0o755); err != nil {
+    t.Fatal(err)
+  }
   var stderr bytes.Buffer
   outcome, code := formatCascade(&subcommandOpts{cwd: root, tsconfig: "tsconfig.json", process: fixtureProcess}, engine, &stderr)
   if code != 0 {
@@ -153,7 +165,20 @@ func TestCommandFormatPassLimit(t *testing.T) {
   if len(outcome.failures) != 1 || outcome.failures[0].Rule != (breakingFormatRule{}).Name() {
     t.Errorf("the cascade reports the failures %q, want the one of the rule that panics", ruleFailureReport(outcome.failures))
   }
-  outcome.failures = nil
+  if len(outcome.corrupted) != 1 || filepath.Base(outcome.corrupted[0].path) != "broken.ts" ||
+    outcome.corrupted[0].damage != brokenSyntax || !slices.Equal(outcome.corrupted[0].rules, []string{breakingFormatRule{}.Name()}) {
+    t.Errorf("the cascade refuses %+v, want the file that a rule breaks", outcome.corrupted)
+  }
+  if len(outcome.unparsed) != 0 {
+    t.Errorf("the cascade left %d syntax errors", len(outcome.unparsed))
+  }
+  if text, err := os.ReadFile(broken); err != nil || string(text) != brokenText {
+    t.Errorf("the refused file holds %q (%v), want %q", text, err, brokenText)
+  }
+  if len(outcome.unreadable) != 1 || !strings.Contains(outcome.unreadable[0].Error(), "folder.ts") {
+    t.Errorf("the cascade cannot read %v, want the folder and not the missing file", outcome.unreadable)
+  }
+  outcome.failures, outcome.corrupted, outcome.unreadable = nil, nil, nil
   report(outcome)
   for _, file := range files {
     assertFileText(t, file.path, file.want)

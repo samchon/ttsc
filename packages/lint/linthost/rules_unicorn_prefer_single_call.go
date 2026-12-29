@@ -12,9 +12,11 @@
 // list for any pair of consecutive `ExpressionStatement`s whose
 // expressions are `CallExpression`s targeting
 // `PropertyAccess(<sameReceiverText>, <sameMethod>)` where the method
-// is one of the variadic appenders. Receivers match when they are the same
+// is one of the variadic appenders: `push`, `unshift`, and `add` and `remove` of
+// a `classList`. Receivers match when they are the same
 // chain of names (e.g. `obj.list`); a receiver that is a call may be another
-// array each time. `push` on a stream takes one chunk and is left alone.
+// array each time. `push` on a stream takes one chunk and is left alone. The
+// global `importScripts` takes several scripts as well.
 // Report on the second statement so the diagnostic anchors to the redundant
 // call.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-single-call.md
@@ -52,7 +54,8 @@ func (unicornPreferSingleCall) Check(ctx *Context, node *shimast.Node) {
 
 // unicornPreferSingleCallExtract returns the receiver and the method of a
 // statement of the shape `<receiver>.<method>(…);` where `method` is one of the
-// variadic appenders the rule targets, or nil for any other shape.
+// variadic appenders the rule targets, or nil for any other shape. The receiver
+// of `importScripts(…);` is that name.
 func unicornPreferSingleCallExtract(ctx *Context, stmt *shimast.Node) (*shimast.Node, string) {
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
     return nil, ""
@@ -63,13 +66,26 @@ func unicornPreferSingleCallExtract(ctx *Context, stmt *shimast.Node) (*shimast.
   }
   callee := stripParens(call.Expression())
   if callee.Kind != shimast.KindPropertyAccessExpression {
+    if readsBareGlobal(ctx, callee, "importScripts") {
+      return callee, "importScripts"
+    }
     return nil, ""
   }
-  method := identifierText(callee.Name())
-  if method != "unshift" && (method != "push" || unicornPushesOneChunk(ctx, callee.Expression())) {
+  receiver, method := callee.Expression(), identifierText(callee.Name())
+  switch method {
+  case "unshift":
+  case "push":
+    if unicornPushesOneChunk(ctx, receiver) {
+      return nil, ""
+    }
+  case "add", "remove":
+    if _, list, ok := propertyAccessParts(receiver); !ok || list != "classList" || hasQuestionDot(callee) || hasQuestionDot(call) {
+      return nil, ""
+    }
+  default:
     return nil, ""
   }
-  return callee.Expression(), method
+  return receiver, method
 }
 
 // unicornPushesOneChunk reports whether receiver is a stream by its name. The

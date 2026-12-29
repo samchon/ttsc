@@ -42,7 +42,7 @@ The first run packs the local `ttsc` workspace into tarballs, clones each fixtur
 
 ## Comparison with the last release
 
-`release` measures time and memory. Every pull request runs two Linux x64 jobs in `.github/workflows/benchmark.yml`. One installs npm `0.41.2` and the other packs the PR head. Both run `watch` and `launch` on the same revision of the fixture. Each uploads its own samples. The job that finishes later compares both results and warns on regressions. The earlier one logs that it has nothing to compare yet. Different runners can affect the result even when their processor counts match.
+`release` measures time and memory. Every pull request runs two Linux x64 jobs in `.github/workflows/benchmark.yml`, one for `watch` and one for `launch`. Each job installs npm `0.41.2` and the packed PR head, and both versions take turns on its machine. It prints the comparison, uploads its samples and warns about each measure that became worse. The maintainer chose this division by workload in place of one job per version (#3056, #3598). Never compare a time with one from another job: two CPU models once reversed the verdicts on one tree.
 
 ```bash
 pnpm run build --host                                      # what the checkout variant packs
@@ -65,11 +65,11 @@ The watch session first edits one file. It then writes ten different files at 25
 
 Each group runs first with valid edits, then with a distinct type error per file and revision. The final diagnostic report must contain exactly the final revisions together. The benchmark restores the files after each group and requires a clean build. It reports time from the first write, time after the last write and the clean rebuild separately. For the ten timed writes it also records the delay from each write to its first diagnostic. The settlement count tells the reader how many build markers to drain. The reported duration ends at the last marker and excludes the wait for the settlement message.
 
-The report lists the CPU model of each runner. In each burst total and clean rebuild, `writes` gives the median elapsed time from the start of the group through the last file write. It includes scheduled pauses and any contention with the watcher. The report keeps each turn's write span alongside its total. Verdicts still compare the full durations.
+The report lists the CPU model that measured each version. In each burst total and clean rebuild, `writes` gives the median elapsed time from the start of the group through the last file write. It includes scheduled pauses and any contention with the watcher. The report keeps each turn's write span alongside its total. Verdicts still compare the full durations.
 
 Each timing turn logs completed builds, marker arrival times and the final write time in milliseconds from the start of each group. A missing start appears as `?`. Markers arriving in one stdout chunk share a timestamp. Synchronous bursts delay stdout processing until the last write. A build reported then may have begun or finished earlier.
 
-Each Linux job clears its private Go objects and plugin cache before the one lint preparation between the two watch workloads. The log shows elapsed milliseconds for that preparation and each synchronous `go build` call. The call bounds include process startup and waiting. Other work includes Go metadata queries and trace collection. Module downloads can be cached. This single observation has no verdict. Use `plugin-lint` for repeated measurements without tracing.
+Each version clears its private Go objects and plugin cache before its one lint preparation, which runs between the two watch workloads. The log shows elapsed milliseconds for that preparation and each synchronous `go build` call. The call bounds include process startup and waiting. Other work includes Go metadata queries and trace collection. Module downloads can be cached. This single observation has no verdict. The published version prepares first, so the other can find the files of the Go SDK in the system's page cache. Use `plugin-lint` for repeated measurements without tracing.
 
 Watch memory logs split the five-second and one-minute readings after edits by process in MiB. These details do not affect verdicts.
 
@@ -85,11 +85,11 @@ Each descendant at the peak also shows its memory in the last sample before edit
 - On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit.
 - On macOS, both variants must load the optional `fsevents` package, and the run stops without it. `ttsc --watch` would otherwise fall back to `fs.watch`, which hears an edit earlier and costs other memory. The installation runs no install script, because npm drops the package over one that its tarball does not have.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
-- With no variant argument, both versions run on one machine in the order A B B A. The matrix passes `release` or `candidate` to measure just that version. Both modes discard the first timing turn.
+- Both versions run on one machine in the order A B B A. For `launch` and `watch`, the further argument `release` or `candidate` measures just that version. Both modes discard the first timing turn.
 - Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time: as many as for the time in `launch` and `lint`, one in `plugin-strip` and `plugin-lint`, and three in the other lanes. Two equal variants with three samples each lie fully apart in one comparison of ten, so repeat such a row before you explain it. Windows answers more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
 - On macOS, the memory is the physical footprint instead. There the resident memory counts pages that a process has already returned: a resting compiler host had 206 to 220 MiB of it and a footprint of 137 to 144. The run compiles a small reader for it with `cc`, which the command line tools of Xcode bring.
 - A bundler or Metro that has nothing to do is measured in two parts. Its JavaScript counts by what the heaps and buffers of all threads still hold after a forced collection, because the resident memory of an idle Node process depends on when it last collected. In one version that moved from 698 to 1242 MiB. The native processes count by their resident memory.
-- A measure is `worse` or `better` when the middle halves of both sample lists lie apart. A time that two CPU models measured is marked `(other CPU)` and raises no warning. Compare it with an earlier run on the same model.
+- A measure is `worse` or `better` when the middle halves of both sample lists lie apart. `release compare` joins two Linux x64 reports of one version each from `.work/results/benchmark-release` and `.work/results/benchmark-candidate`. There a time that two CPU models measured is marked `(other CPU)` and raises no warning.
 
 ## The matrix
 
@@ -147,11 +147,13 @@ Per-project commands, install/prepare overrides, and prerequisites live in `src/
 
 ## Environment overrides
 
+A relative path resolves against the working directory of the command. `pnpm --dir` makes that the package folder.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TTSC_BENCH_WORK` | `benchmarks/performance/.work` | Working directory for this run: clones, report, and checkpoint. `<WORK>` below is its resolved value. Each benchmark package resolves its own root, so this package never writes into a sibling's. |
 | `TTSC_BENCH_TGZ` | `<tmpdir>/ttsc-tgz-<pid>` (`<tmpdir>/ttsc-tgz` with `--no-pack`) | Tarball staging directory. |
-| `TTSC_BENCH_OUT` | `<WORK>/report.md` | Report destination; sibling `.json` is written alongside. |
+| `TTSC_BENCH_OUT` | `<WORK>/report.md` | Markdown report destination. The JSON report is written beside it, with `.json` in place of `.md`. |
 | `TTSC_BENCH_CHECKPOINT` | `<WORK>/benchmark.checkpoint.json` | Intermediate snapshot rewritten after each cell so an interrupted run is resumable. |
 | `TTSC_BENCH_RUNS` | `5` | Measured runs per cell. |
 | `TTSC_BENCH_WARMUP` | `1` | Warmup runs per cell (excluded from reported samples). |
@@ -169,7 +171,7 @@ Per-project commands, install/prepare overrides, and prerequisites live in `src/
 - Non-zero exits are classified from captured output. A `race` (TypeScript-Go data-race markers, `concurrent map`, `fatal error`, `panic:`, `DATA RACE`) is retried up to `RETRIES` times and the clean timing kept; a deterministic `error` is recorded as failed without retry.
 - Cells are measured **sequentially** so they do not compete for CPU.
 - `--sequential` is a separate, disk-cheap top-level mode: instead of cloning all fixtures up front, it clones one `(project, branch)`, measures its cells, deletes the clone, and moves to the next. The tarball pack runs once at the start. Per-project metadata (file count, legacy `typescript` version, host spec) is captured while each clone exists and reused for the final report. The published `website/public/benchmark/performance.json` is merged in place after every cycle, so an interrupted sequential run leaves a resumable snapshot just like batch mode. Verify-only runs skip the per-cycle website write to avoid noisy host-metadata-only commits.
-- Publication sweeps run on an external quiet host, not in the repository's GitHub Actions workflows. `pnpm --dir benchmarks/performance run merge -- <partials-dir> <website-benchmark.json>` can still fold partial `report.json` files into `website/public/benchmark/performance.json` by id: missing partials keep their previous cells intact, fresh partials replace by id, and only the freshest partial that _carries measurements_ rotates the top-level `date` / `host` block.
+- Publication sweeps run on an external quiet host, not in the repository's GitHub Actions workflows. `pnpm --dir benchmarks/performance run merge -- <partials-dir> <website-benchmark.json>` can still fold partial `report.json` files into `website/public/benchmark/performance.json` by id: cells without a newer measurement stay, and a newer cell replaces the older one by its `measuredAt`. Partial reports also hold the cells they started from, which change nothing. The latest report that contributed a cell sets the top-level `date` / `host` block.
 - At startup the runner checks `loadavg[0] / cpus()` and warns when the ratio exceeds 0.5, the fastest cells (`ttsc:build:single`, ~2 to 8 s) drift 20 to 60 % on a busy host. Override with `TTSC_BENCH_REQUIRE_QUIET=1` to error instead, or `TTSC_BENCH_SKIP_LOAD_CHECK=1` to silence.
 
 ## Output
@@ -177,7 +179,7 @@ Per-project commands, install/prepare overrides, and prerequisites live in `src/
 | File | Contents |
 | --- | --- |
 | `<WORK>/report.md` | Per-project Markdown table (`Branch \| Op \| Threading \| Min \| lint timings \| Samples \| Failure`) preceded by a `Host` block (OS, kernel, CPU, RAM, `node` / `ttsc` / `typescript` / `tsgo` versions). |
-| `<WORK>/report.json` | Same content plus per-sample timings, retry counts, and exit statuses. |
+| `<WORK>/report.json` | Same content plus per-sample timings, retry counts, exit statuses, and the time each cell was measured. |
 | `<WORK>/benchmark.checkpoint.json` | Same shape as `report.json`, rewritten after every cell so a Ctrl-C run leaves a resumable snapshot. |
 | `website/public/benchmark/performance.json` | Dashboard view consumed by https://ttsc.dev/benchmark. Merged in place, cells not re-measured in this run keep their previous values. Skip with `--no-website`, wipe and replace with `--reset`. |
 

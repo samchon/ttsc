@@ -3,6 +3,8 @@ package linthost
 import (
   "encoding/json"
   "fmt"
+  "maps"
+  "slices"
   "strings"
 )
 
@@ -34,7 +36,7 @@ import (
 //   - `format/ternary-nullish-parens`, always on, parenthesizes a `??` operand of a conditional expression.
 //   - `format/orphan-semi`, always on; under semi:false, merges a leading-semicolon ASI guard onto its statement.
 //   - `format/parameter-properties`, always on, breaks a constructor's parameter list when it has parameter properties.
-//   - `format/statement-split`, always on, driven by tabWidth/useTabs/endOfLine.
+//   - `format/statement-split`, always on, driven by printWidth/tabWidth/useTabs/endOfLine.
 //   - `format/indent`, always on, driven by tabWidth/useTabs/endOfLine.
 //   - `format/whitespace`, always on, driven by endOfLine.
 //   - `format/sort-imports`, opt-in by setting `sortImports`.
@@ -208,10 +210,15 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
   // and indent strings. Only the keys the user actually set are mirrored
   // in (same conditional shape as print-width's pwOpts), so defaults are
   // applied rule-side. The two rules share the same option surface
-  // collected once into layoutOpts above.
+  // collected once into layoutOpts above. Splitting also reads the width,
+  // because declarators without a value share a line while they fit.
   //
   // Distinct map instances so the two rule entries don't alias one blob.
-  out["format/statement-split"] = ruleEntry(cloneStringAnyMap(layoutOpts))
+  splitOpts := cloneStringAnyMap(layoutOpts)
+  if width, ok := pwOpts["printWidth"]; ok {
+    splitOpts["printWidth"] = width
+  }
+  out["format/statement-split"] = ruleEntry(splitOpts)
   out["format/indent"] = ruleEntry(cloneStringAnyMap(layoutOpts))
 
   // formatParameterProperties, always on. Force-breaks a constructor's
@@ -272,10 +279,9 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
   // camelCased (jsDoc) to match the other multi-word keys; the emitted rule id
   // stays `format/jsdoc`.
   //
-  // Today the rule only rewrites tag synonyms (@return → @returns, ...); tag
-  // sorting, column alignment, and wrapping are on the roadmap. It is on by
-  // default so JSDoc tag names normalize without opt-in, matching the rest of
-  // the always-on format set.
+  // The rule only rewrites tag synonyms (@return → @returns, ...), and `sortTags`
+  // has no effect. It is on by default so JSDoc tag names normalize without
+  // opt-in, matching the rest of the always-on format set.
   jdOpts := map[string]any{}
   jdEnabled := true
   if v, ok := raw["jsDoc"]; ok && v != nil {
@@ -283,7 +289,8 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
     case bool:
       jdEnabled = j
     case map[string]any:
-      for key, val := range j {
+      for _, key := range slices.Sorted(maps.Keys(j)) {
+        val := j[key]
         switch key {
         case "tagSynonyms":
           ts, ok := val.(map[string]any)
@@ -293,9 +300,9 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
           // Element values must be strings; surface
           // typos early instead of after a downstream
           // JSON-decode failure.
-          for k, v := range ts {
-            if _, ok := v.(string); !ok {
-              return nil, fmt.Errorf("@ttsc/lint: format.jsDoc.tagSynonyms[%q] must be a string, got %T", k, v)
+          for _, k := range slices.Sorted(maps.Keys(ts)) {
+            if _, ok := ts[k].(string); !ok {
+              return nil, fmt.Errorf("@ttsc/lint: format.jsDoc.tagSynonyms[%q] must be a string, got %T", k, ts[k])
             }
           }
           jdOpts["tagSynonyms"] = ts
@@ -560,24 +567,13 @@ func asStringSlice(field string, v any) ([]string, error) {
 // keys at the boundary rather than silently ignoring them. The
 // key set mirrors `ITtscLintFormat` exactly.
 func rejectUnknownFormatKeys(raw map[string]any) error {
-  allowed := map[string]struct{}{
-    "severity":       {},
-    "semi":           {},
-    "singleQuote":    {},
-    "arrowParens":    {},
-    "bracketSpacing": {},
-    "quoteProps":     {},
-    "trailingComma":  {},
-    "printWidth":     {},
-    "tabWidth":       {},
-    "useTabs":        {},
-    "endOfLine":      {},
-    "sortImports":    {},
-    "sortExports":    {},
-    "jsDoc":          {},
-  }
-  for key := range raw {
-    if _, ok := allowed[key]; !ok {
+  for _, key := range slices.Sorted(maps.Keys(raw)) {
+    switch key {
+    case "severity", "semi", "singleQuote", "arrowParens", "bracketSpacing",
+      "quoteProps", "trailingComma", "printWidth", "tabWidth", "useTabs",
+      "endOfLine", "sortImports", "sortExports", "jsDoc":
+      continue
+    default:
       return fmt.Errorf("@ttsc/lint: format unknown key %q; see ITtscLintFormat for the allowed surface", key)
     }
   }

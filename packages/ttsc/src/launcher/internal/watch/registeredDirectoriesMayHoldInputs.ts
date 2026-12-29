@@ -70,7 +70,15 @@ export function registeredDirectoriesMayHoldInputs(input: {
    * it is inspected itself, or nothing there is a compiler input.
    */
   settled: (directory: string) => boolean;
-  /** Whether `file` is a member, a config or an output the program emits. */
+  /**
+   * Whether `directory` holds members under another letter case of its name.
+   * One renamed after the read gives them other names (samchon/ttsc#3689).
+   */
+  respelled?: (directory: string) => boolean;
+  /**
+   * Whether `file` is a member, a config or an output the program emits, under
+   * this very name.
+   */
   known: (file: string) => boolean;
   /** Whether a file of this name may join the Program (`compilerMayReadName`). */
   readable: (file: string) => boolean;
@@ -110,6 +118,8 @@ export function registeredDirectoriesMayHoldInputs(input: {
     for (const entry of entries) {
       const location = path.join(current.directory, entry.name);
       if (entry.isDirectory()) {
+        if (input.respelled?.(location) === true && changedSinceRead(location))
+          return true;
         if (input.settled(location)) continue;
         if (current.unwatched && ++walked > MAX_UNWATCHED_ENTRIES) return true;
         if (input.recursive || changedSinceRead(location))

@@ -29,7 +29,8 @@ export function test_inherited_manifest_keeps_its_parsed_owners(): void {
   };
   const first = path.join(root, "first.js");
   const second = path.join(root, "second.js");
-  assert.equal(decode(parse({ ...metadata, outputs: [1] })), null);
+  for (const malformed of [null, "text", [], { ...metadata, outputs: [1] }])
+    assert.equal(decode(parse<unknown>(malformed)), null);
   for (const emittedSources of [
     undefined,
     { [first]: ["relative.ts"] },

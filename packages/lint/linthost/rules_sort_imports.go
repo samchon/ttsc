@@ -55,7 +55,7 @@ func (sortImports) Check(ctx *Context, node *shimast.Node) {
     if name == "" {
       return
     }
-    if i > 0 && regexUTF16Less(name, previous) {
+    if i > 0 && compareUTF16(name, previous) < 0 {
       ctx.Report(spec, "Member '"+name+"' of the import declaration should be sorted alphabetically.")
       return
     }

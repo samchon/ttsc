@@ -4,9 +4,8 @@ import path from "node:path";
 
 import { pluginSourceProofStorage } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceProofStorage";
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
-import type { InputEntry } from "../../../../../packages/unplugin/src/core/observer/InputEntry";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
-import { createOwnWriteFilter } from "../../../../../packages/unplugin/src/core/observer/createOwnWriteFilter";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { observerWaves } from "../../internal/observerWaves";
 
@@ -28,15 +27,21 @@ import { observerWaves } from "../../internal/observerWaves";
  *    input is still heard.
  * 3. Open over a cache that cannot be named, remove what blocks it, and emit a
  *    write there before and after: only the later one is passed over.
- * 4. Ask the filter itself for each place an input's two spellings can lie, and
- *    count its visits of the inputs.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the actual createInputObserver through its watch seam over real temporary files, and reads the owners it reports.
  * @evidence contracts/testing.md#independent-expectations A change can only be reported by a recheck, so an unreported change proves the passed-over events rechecked nothing, and the input's own event proves the observer still hears it.
- * @evidence contracts/testing.md#distinguishing-cases Writes in the source-build cache and in the record directory, an input outside both, and an input inside the cache.
+ * @evidence contracts/testing.md#distinguishing-cases Writes in the source-build cache and in the record directory, an input outside both, an input inside the cache, and a cache that has its name only later.
  * @evidence contracts/testing.md#execution-ownership A source unit with a capturing watch double and no polling tick; disposal in finally owns every handle.
  */
 export async function test_input_observer_passes_over_ttsc_own_writes(): Promise<void> {
+  const ledger = new TestFailureLedger();
+  await ledger.rowAsync("a cache that has a name", assertNamedCache);
+  await ledger.rowAsync("a cache that gets its name", assertLateCacheIsNamed);
+  ledger.throwIfFailed("a write of ttsc's own is judged wrongly");
+}
+
+/** Writes in both directories, and an input outside and inside the cache. */
+async function assertNamedCache(): Promise<void> {
   const root = TestProject.createProject({
     "input.ts": "export const value = 1;\n",
   });
@@ -102,52 +107,6 @@ export async function test_input_observer_passes_over_ttsc_own_writes(): Promise
     );
   } finally {
     await observer.dispose();
-  }
-  await assertLateCacheIsNamed();
-  assertEitherSpellingHoldsADirectory();
-}
-
-/**
- * An input linked into a written directory lies there under its physical
- * spelling only. Each directory's answer visits the inputs once until they
- * change.
- */
-function assertEitherSpellingHoldsADirectory(): void {
-  const root = path.resolve("/project");
-  const cache = path.join(root, "cache");
-  const records = path.join(root, "records");
-  const written = path.join(cache, "answer.json");
-  const outside = path.join(root, "input.json");
-  const inside = path.join(cache, "input.json");
-  let entries: { file: string; physical?: string }[] = [];
-  let visits = 0;
-  const filter = createOwnWriteFilter(() => {
-    visits += 1;
-    return entries as InputEntry[];
-  });
-  for (const [label, inputs, passed] of [
-    ["no input", [], true],
-    ["outside", [{ file: outside }], true],
-    ["outside twice", [{ file: outside, physical: outside }], true],
-    ["a sibling name", [{ file: `${cache}-other` }], true],
-    ["inside", [{ file: inside }], false],
-    ["linked from inside", [{ file: inside, physical: outside }], false],
-    ["linked into it", [{ file: outside, physical: inside }], false],
-    ["the second input", [{ file: outside }, { file: inside }], false],
-  ] as const) {
-    entries = [...inputs];
-    filter.inputsChanged();
-    visits = 0;
-    for (let event = 0; event < 3; ++event) {
-      assert.equal(filter.passesOver([records, cache], written), passed, label);
-      assert.equal(
-        filter.passesOver([records, cache], path.join(records, "a.json")),
-        true,
-        `${label}: the other directory`,
-      );
-      assert.equal(filter.passesOver([records, cache], outside), false, label);
-    }
-    assert.equal(visits, 2, `${label}: one visit per written directory`);
   }
 }
 

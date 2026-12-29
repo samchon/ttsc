@@ -15,6 +15,7 @@ import (
   "github.com/samchon/ttsc/packages/lint/internal/inputpath"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // projectInputReader records what one check read outside the Program. For an
@@ -23,12 +24,12 @@ import (
 // Unsupported native link predicates withdraw completeness; they never become
 // guessed file content or an assumed successful enumeration.
 type projectInputReader struct {
-  compiler        *inputObservationFS
+  compiler        *inputledger.Ledger
   mu              sync.Mutex
   inputs          map[string]*string
   realpaths       map[string]*string
-  nativeInputs    map[string]nativeInputPredicate
-  directoryInputs map[string]nativeInputPredicate
+  nativeInputs    map[string]inputledger.NativePredicate
+  directoryInputs map[string]inputledger.NativePredicate
   incomplete      bool
   // clock marks an answer that depends on the time. No later process can repeat
   // it, so nothing may be reused on the strength of this reader. A check that
@@ -41,8 +42,8 @@ type projectInputReader struct {
 
 // newProjectInputReader starts empty raw-byte and native-entry maps for one
 // compiler observer. It neither shares prior generations nor acquires handles.
-func newProjectInputReader(compiler *inputObservationFS) *projectInputReader {
-  return &projectInputReader{compiler: compiler, inputs: map[string]*string{}, realpaths: map[string]*string{}, nativeInputs: map[string]nativeInputPredicate{}, directoryInputs: map[string]nativeInputPredicate{}, physicalPath: configevaluations.PhysicalPath}
+func newProjectInputReader(compiler *inputledger.Ledger) *projectInputReader {
+  return &projectInputReader{compiler: compiler, inputs: map[string]*string{}, realpaths: map[string]*string{}, nativeInputs: map[string]inputledger.NativePredicate{}, directoryInputs: map[string]inputledger.NativePredicate{}, physicalPath: configevaluations.PhysicalPath}
 }
 
 // Unavailable is a locked, sticky withdrawal; no successful later read resets it.
@@ -81,7 +82,7 @@ func (r *projectInputReader) mergeFrom(other *projectInputReader) {
   }
   other.mu.Lock()
   defer other.mu.Unlock()
-  r.compiler.mergeFrom(other.compiler)
+  r.compiler.Merge(other.compiler)
   r.mu.Lock()
   defer r.mu.Unlock()
   r.incomplete = r.incomplete || other.incomplete
@@ -97,7 +98,7 @@ func (r *projectInputReader) mergeFrom(other *projectInputReader) {
   r.mergePredicates(r.directoryInputs, other.directoryInputs)
 }
 
-func (r *projectInputReader) mergePredicates(into, from map[string]nativeInputPredicate) {
+func (r *projectInputReader) mergePredicates(into, from map[string]inputledger.NativePredicate) {
   for name, predicate := range from {
     if prior, seen := into[name]; seen &&
       (prior.Digest != predicate.Digest || !equalObservedString(prior.Realpath, predicate.Realpath)) {
@@ -147,7 +148,7 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
     return os.ReadFile(name)
   }
   content, physical, settled, err := readSettledFile(name, r.physicalPath)
-  if os.IsNotExist(err) {
+  if absentInput(err) {
     r.record(key, nil, nil)
     return nil, err
   }
@@ -184,8 +185,9 @@ func (r *projectInputReader) entry(name string, follow bool) (os.FileInfo, error
   }
   physical, info, err := r.settledEntry(name, stat)
   if err != nil {
-    if os.IsNotExist(err) {
-      r.compiler.observe(key, observedInput{proof: transformInputObservation{Stat: stringPointer("missing")}})
+    if absentInput(err) {
+      kind := "missing"
+      r.compiler.Observe(key, inputledger.Observation{Stat: &kind})
       if !follow {
         // A new dangling link still has a missing target. Also prove that
         // the entry itself was absent, using this call's answer (#3571).
@@ -238,11 +240,8 @@ func (r *projectInputReader) observeEntry(name string, kind, physical *string) {
     r.Unavailable()
     return
   }
-  r.compiler.observe(name, observedInput{proof: transformInputObservation{Stat: kind, Realpath: &transformInputRealpathObservation{OK: true, Path: *physical}}})
+  r.compiler.Observe(name, inputledger.Observation{Stat: kind, Realpath: &inputledger.Realpath{OK: true, Path: *physical}})
 }
-
-// stringPointer preserves a present string predicate independently of absence.
-func stringPointer(value string) *string { return &value }
 
 // ReadDir returns the native caller's listing unchanged and records its proof.
 // A listing without one, as of a missing directory, withdraws this cycle.
@@ -259,7 +258,7 @@ func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
 
 // recordDirectory records the proof of a directory's listing, or withdraws the
 // cycle without one. Two different proofs of one directory withdraw it too.
-func (r *projectInputReader) recordDirectory(name string, proof *nativeInputPredicate) {
+func (r *projectInputReader) recordDirectory(name string, proof *inputledger.NativePredicate) {
   key, ok := inputpath.Absolute(name)
   if !ok {
     r.Unavailable()
@@ -268,7 +267,7 @@ func (r *projectInputReader) recordDirectory(name string, proof *nativeInputPred
   r.recordPredicate(r.directoryInputs, key, proof)
 }
 
-func (r *projectInputReader) recordPredicate(inputs map[string]nativeInputPredicate, key string, proof *nativeInputPredicate) {
+func (r *projectInputReader) recordPredicate(inputs map[string]inputledger.NativePredicate, key string, proof *inputledger.NativePredicate) {
   r.mu.Lock()
   defer r.mu.Unlock()
   if proof == nil {
@@ -289,7 +288,7 @@ func (r *projectInputReader) recordPredicate(inputs map[string]nativeInputPredic
 // Metadata and physical spelling bracket the actual listing and supplemental
 // entry/link reads. No child content is read. A missing directory has no path to
 // name, as in settledEntry.
-func (r *projectInputReader) readDirectory(name string) ([]os.DirEntry, *nativeInputPredicate, error) {
+func (r *projectInputReader) readDirectory(name string) ([]os.DirEntry, *inputledger.NativePredicate, error) {
   before, beforeErr := os.Stat(name)
   var physicalBefore *string
   if beforeErr == nil {
@@ -320,7 +319,7 @@ func (r *projectInputReader) readDirectory(name string) ([]os.DirEntry, *nativeI
   }
   sort.Slice(records, func(i, j int) bool { return bytes.Compare(records[i], records[j]) < 0 })
   sum := sha256.Sum256(bytes.Join(records, []byte{0}))
-  return entries, &nativeInputPredicate{Version: 1, Kind: "directory", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"}, nil
+  return entries, &inputledger.NativePredicate{Version: 1, Kind: "directory", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"}, nil
 }
 
 // Readlink records the selected entry's kind or link bytes alongside its native
@@ -352,13 +351,13 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
     } else {
       stable = false
     }
-  } else if os.IsNotExist(beforeErr) && os.IsNotExist(afterErr) && os.IsNotExist(err) {
+  } else if absentInput(beforeErr) && absentInput(afterErr) && absentInput(err) {
     stable = true
     encoded = "missing\x00"
   }
   if physical == nil {
     // A dangling link has no physical path; any other failure is unexplained.
-    if _, targetErr := os.Stat(name); !os.IsNotExist(targetErr) {
+    if _, targetErr := os.Stat(name); !absentInput(targetErr) {
       stable = false
     }
   }
@@ -373,7 +372,7 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
 // recordEntry shares the native entry encoding between Readlink and Lstat.
 func (r *projectInputReader) recordEntry(key, encoded string, physical *string) {
   sum := sha256.Sum256([]byte(encoded))
-  r.recordPredicate(r.nativeInputs, key, &nativeInputPredicate{Version: 1, Kind: "entry", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"})
+  r.recordPredicate(r.nativeInputs, key, &inputledger.NativePredicate{Version: 1, Kind: "entry", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"})
 }
 
 // EvalSymlinks returns the caller's native result spelling while recording the
@@ -401,11 +400,11 @@ func (r *projectInputReader) WalkDir(root string, visit fs.WalkDirFunc) error {
 }
 
 // observe records a native predicate only with an absolute call address.
-func (r *projectInputReader) observe(name string, value observedInput) {
+func (r *projectInputReader) observe(name string, answer inputledger.Observation) {
   absolute, ok := inputpath.Absolute(name)
   if !ok {
     r.Unavailable()
     return
   }
-  r.compiler.observe(absolute, value)
+  r.compiler.Observe(absolute, answer)
 }

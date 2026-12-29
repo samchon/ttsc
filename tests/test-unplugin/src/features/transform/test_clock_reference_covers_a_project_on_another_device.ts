@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { ClockProbe } from "../../../../../packages/unplugin/src/core/transform/clock/ClockProbe";
 import { filesystemListingDevices } from "../../../../../packages/unplugin/src/core/transform/clock/filesystemListingDevices";
-import { isClockProbePath } from "../../../../../packages/unplugin/src/core/transform/clock/isClockProbePath";
 import { projectClockDirectory } from "../../../../../packages/unplugin/src/core/transform/clock/projectClockDirectory";
 import { refreshFilesystemClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/refreshFilesystemClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
@@ -12,7 +13,6 @@ import type { TtscTransformFilesystemOperations } from "../../../../../packages/
 import { inputMetadataEvidence } from "../../../../../packages/unplugin/src/core/transform/inputs/inputMetadataEvidence";
 import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
 import { brokeredTrackerSink } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/brokeredTrackerSink";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { observerWaves } from "../../internal/observerWaves";
@@ -57,7 +57,7 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   );
   const temporary = TestProject.tmpdir("ttsc-clock-temporary-");
   const clocks = path.join(modules, ".cache", "ttsc", "temp");
-  const owned = `ttsc-clock-${ProcessOwner.name()}`;
+  const owned = `ttsc-clock-${ProcessIdentity.name()}`;
   const directory = path.join(clocks, owned);
 
   let rootReads = 0;
@@ -137,14 +137,14 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   const probe = path.join(directory, "clock-reference-0");
   const earlier = path.join(clocks, "ttsc-clock-41", "clock-reference-0");
   for (const file of [directory, probe, earlier])
-    assert.ok(isClockProbePath(file), file);
+    assert.ok(ClockProbe.isPath(file), file);
   for (const file of [
     clocks,
     path.join(clocks, "ttsc-unplugin-a", "clock-reference"),
     path.join(directory, "other.ts"),
     path.join(root, "ttsc-clock-1", "clock-reference-0"),
   ])
-    assert.equal(isClockProbePath(file), false, file);
+    assert.equal(ClockProbe.isPath(file), false, file);
   let classified = 0;
   const tracker: TtscProjectMutationTracker = {
     changes: new Set(),

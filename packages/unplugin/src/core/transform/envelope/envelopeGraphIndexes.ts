@@ -5,6 +5,7 @@ import { resolveFilesystemPath } from "ttsc/path-identity";
 import { TRANSFORM_RESULT_MEMBERSHIP } from "../cache/TRANSFORM_RESULT_MEMBERSHIP";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
+import { WireSchema } from "../utils/WireSchema";
 import { isDeclarationFile } from "../utils/isDeclarationFile";
 import type { TtscEnvelopeDerivation } from "./TtscEnvelopeDerivation";
 import type { TtscEnvelopeGraphIndexes } from "./TtscEnvelopeGraphIndexes";
@@ -263,10 +264,7 @@ export function envelopeGraphIndexes(
       }
     }
     for (const [input, hash] of Object.entries(graph.inputHashes ?? {})) {
-      if (
-        hash !== null &&
-        (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash))
-      ) {
+      if (!WireSchema.isContentWitness(hash)) {
         continue;
       }
       if (
@@ -319,7 +317,7 @@ export function envelopeGraphIndexes(
     for (const [input, reason] of Object.entries(
       graph.inputProofFailures ?? {},
     )) {
-      if (typeof reason !== "string" || !/^[a-z0-9-]{1,64}$/.test(reason)) {
+      if (!WireSchema.isProofFailureReason(reason)) {
         continue;
       }
       const absolute = path.resolve(props.projectRoot, input);

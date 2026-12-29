@@ -17,7 +17,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Resolve configured separate outputs and create actual private artifacts.
  * 2. Read translated JavaScript, maps and state and check original coordinates.
- * 3. Contrast bundled output, omitted outDir and deep inferred incremental state.
+ * 3. Read the same artifacts for a project that names a place for its maps, and
+ *    state that names an output the project does not.
+ * 4. Contrast bundled output, omitted outDir and deep inferred incremental state.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual PrivateCompilerOutput.create/read and shared TsgoArguments direct/native phase composers, asserting returned artifact keys, map source resolution, translated incremental paths and recovery-only state exclusion. A selected __proto__ metadata key must survive as an enumerable own property while the returned record retains its ordinary object prototype.
  * @evidence contracts/testing.md#independent-expectations Authored project paths establish output identities independently of the destination helper. Resolving returned map sources from the original map directory must recover the authored source; literal bundled sibling and inferred state names follow the pinned native compiler's output contract, including preserved unknown/uppercase suffixes and removed compound declaration suffixes.
@@ -238,6 +240,52 @@ export function test_api_output_destinations_preserve_artifact_identity(): void 
       TsgoArguments.isolatedTsgoOutputArgs(privateOptions, true).slice(-2),
       ["--tsBuildInfoFile", destinations.diagnosticsTsBuildInfoFile],
     );
+    // The maps lie at their own place, which no private directory replaces.
+    const mapped = {
+      ...project,
+      compilerOptions: {
+        ...project.compilerOptions,
+        mapRoot: path.join(root, "maps"),
+      },
+    };
+    const trailer = (url: string): string => {
+      fs.writeFileSync(js, `export {};\n//# sourceMappingURL=${url}\n`);
+      return PrivateCompilerOutput.read(
+        mapped,
+        directory,
+        layout.originalPath,
+        destinations.tsBuildInfoFile,
+        destinations.diagnosticsTsBuildInfoFile,
+      )["lib/main.js"]!;
+    };
+    const place = path.join(root, "maps", "main 1.js.map");
+    assert.equal(
+      trailer(encodeURI(key(path.relative(path.dirname(js), place)))),
+      "export {};\n//# sourceMappingURL=../maps/main%201.js.map\n",
+    );
+    for (const url of ["https://maps.test/main.js.map", "/maps/main.js.map"])
+      assert.equal(trailer(url), `export {};\n//# sourceMappingURL=${url}\n`);
+    const stateText = fs.readFileSync(destinations.tsBuildInfoFile, "utf8");
+    fs.writeFileSync(
+      destinations.tsBuildInfoFile,
+      JSON.stringify({
+        options: { outFile: "../private.js", strict: true },
+      }),
+    );
+    assert.deepEqual(
+      JSON.parse(
+        PrivateCompilerOutput.read(
+          project,
+          directory,
+          layout.originalPath,
+          destinations.tsBuildInfoFile,
+          destinations.diagnosticsTsBuildInfoFile,
+        )["cache/state.map"]!,
+      ),
+      { options: { strict: true } },
+      "an output of the private run alone leaves the state",
+    );
+    fs.writeFileSync(destinations.tsBuildInfoFile, stateText);
     const literal =
       "const literal = `sourceMappingURL=data:application/json;base64,not-a-map\n//# sourceMappingURL=data:application/json;base64,not-a-map\n`;\n";
     fs.writeFileSync(

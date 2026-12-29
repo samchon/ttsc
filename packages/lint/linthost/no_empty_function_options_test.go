@@ -5,8 +5,15 @@ import (
   "testing"
 )
 
-// TestNoEmptyFunctionAllowCategories verifies the fourteen allow values accept
-// their authored function or modifier shapes instead of the default report.
+// TestNoEmptyFunctionAllowCategories verifies that each value of `allow`
+// accepts the kind of function it names.
+//
+// A value that matched nothing would leave its kind reported although the
+// author allowed it.
+//
+//  1. Lint the source of each value without options and require one finding.
+//  2. Lint it again with that value in `allow`.
+//  3. Require no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification Fourteen named cases compare default one-finding behavior with zero findings under the matching allow category.
 // @evidence contracts/testing.md#independent-expectations Fixed category-to-source pairs independently specify the public option semantics; marshaling constructs inputs rather than expected findings.

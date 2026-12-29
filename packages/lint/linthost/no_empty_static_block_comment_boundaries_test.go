@@ -4,8 +4,17 @@ import (
   "testing"
 )
 
-// TestNoEmptyStaticBlockCommentBoundaries ensures only comments between the
-// static block's own braces make the empty block intentional.
+// TestNoEmptyStaticBlockCommentBoundaries verifies that only a comment
+// between the braces excuses an empty static block.
+//
+// A comment before or behind the block documents the class and says nothing
+// about the empty body.
+//
+//  1. Lint an empty block with a comment inside, before, behind and in front
+//     of the brace.
+//  2. Require silence for the comments inside and for a block with a
+//     statement.
+//  3. Require one finding for every other row.
 //
 // @evidence contracts/testing.md#behavioral-verification Reports empty static blocks and ignores only comments inside the static braces or actual statements.
 // @evidence contracts/testing.md#independent-expectations Authored seven counts follow the supported intentional-empty policy; surrounding class comments are not interior evidence.

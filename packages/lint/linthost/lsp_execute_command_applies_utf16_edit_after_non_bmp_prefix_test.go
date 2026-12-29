@@ -2,46 +2,46 @@ package linthost
 
 import (
   "path/filepath"
+  "slices"
   "testing"
 )
 
-// TestLSPExecuteCommandAppliesUTF16EditAfterNonBMPPrefix verifies test-side
-// WorkspaceEdit application follows LSP UTF-16 positions.
+// TestLSPExecuteCommandAppliesUTF16EditAfterNonBMPPrefix verifies that the edits
+// of the commands are right for an editor when a character of two UTF-16 units
+// stands before them.
 //
-// Production LSP ranges count non-BMP characters as two UTF-16 code units. The
-// command tests apply returned edits in memory to model VSCode; if that helper
-// counts Go runes instead, edits after an emoji are asserted at the wrong byte.
+// LSP counts columns in UTF-16 units. A host that counted runes or bytes would
+// make the editor replace the text beside the one it means.
 //
-// 1. Seed a project whose `var` keyword appears after a non-BMP character.
-// 2. Execute `ttsc.lint.fixAll` through the LSP command path.
-// 3. Apply the returned WorkspaceEdit with the test helper and assert the rewrite preserves every other source byte.
-// 4. Apply a literal partial keyword range after the emoji with the test helper.
+//  1. Seed a project with a `var` and a needless `await` behind an emoji.
+//  2. Fix the document and require every other character to stay.
+//  3. Take the suggestion on the `await`, which edits that word alone, and
+//     require its columns.
 //
-// @evidence contracts/testing.md#behavioral-verification Fix-all preserves the authored astral-prefix source while changing var to let. A separate literal UTF-16 keyword range on that same source makes the test applier replace var rather than adjacent bytes.
-// @evidence contracts/testing.md#independent-expectations The authored full source with only var changed to let is the independent answer key. Literal line-zero columns 19 through 22 count the emoji as two UTF-16 units; byte and scalar columns differ.
-// @evidence contracts/testing.md#distinguishing-cases The directly authored partial keyword edit after the non-BMP prefix separates UTF-16 units from scalar and byte offsets. The command itself returns a full-document edit ending after the final newline, so that command result alone does not exercise a non-BMP end column.
-// @evidence contracts/testing.md#execution-ownership The source-only no-var LSP command and two test-side edit applications run in one Go unit process without a requested checker or editor subprocess. The authored partial range verifies the applier; it does not certify a production partial edit returned by fix-all.
+// @evidence contracts/testing.md#behavioral-verification Fix-all changes only var, and the suggestion answers with one edit whose range covers the await keyword behind the emoji.
+// @evidence contracts/testing.md#independent-expectations The fixed text is authored. The columns 11 to 16 are counted by hand, with two units for the emoji; runes give 10 to 15 and bytes 13 to 18.
+// @evidence contracts/testing.md#distinguishing-cases Fix-all replaces the whole document, so its range ends in no column that an emoji can move. The suggestion returns a part of a line.
+// @evidence contracts/testing.md#execution-ownership Real command dispatch runs in the Go unit process over a temporary project, without an editor.
 func TestLSPExecuteCommandAppliesUTF16EditAfterNonBMPPrefix(t *testing.T) {
-  source := "const face = \"😀\"; var legacy = 1;\nJSON.stringify(face, legacy);\nexport {};\n"
+  source := "async function run(): Promise<void> {\n  /* 😀 */ await 0; var legacy = 1;\n  JSON.stringify(legacy);\n}\nvoid run();\n"
   root := seedLintProject(t, source)
-  seedLintRules(t, root, map[string]string{"no-var": "error"})
+  seedLintRules(t, root, map[string]string{"no-var": "error", "typescript/await-thenable": "error"})
   uri := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
 
-  got := executeLSPCommandAppliedTextForTest(t, root, uri, commandLintFixAll, source)
-  want := "const face = \"😀\"; let legacy = 1;\nJSON.stringify(face, legacy);\nexport {};\n"
-  if got != want {
-    t.Fatalf("UTF-16 LSP edit text mismatch:\nwant %q\ngot  %q", want, got)
+  want := "async function run(): Promise<void> {\n  /* 😀 */ await 0; let legacy = 1;\n  JSON.stringify(legacy);\n}\nvoid run();\n"
+  if got := executeLSPCommandAppliedTextForTest(t, root, uri, commandLintFixAll, source); got != want {
+    t.Errorf("fix-all behind an emoji:\nwant %q\ngot  %q", want, got)
   }
-  // Fourteen ASCII units precede the emoji, then two emoji units and
-  // the closing quote, semicolon and space put var at UTF-16 column 19.
-  keyword := []lspTextEdit{{
-    Range: lspRange{
-      Start: lspPosition{Line: 0, Character: 19},
-      End:   lspPosition{Line: 0, Character: 22},
-    },
-    NewText: "let",
-  }}
-  if got := applyLSPWorkspaceEditForTest(t, source, keyword); got != want {
-    t.Fatalf("authored partial UTF-16 edit mismatch:\nwant %q\ngot  %q", want, got)
+
+  actions := runLSPCodeActionsForRangeForTest(t, root, uri,
+    `{"start":{"line":1,"character":11},"end":{"line":1,"character":16}}`, `{"only":["quickfix"]}`)
+  if len(actions) != 1 || actions[0].Command == nil {
+    t.Fatalf("quick-fix actions = %#v", actions)
+  }
+  command := actions[0].Command
+  edit := executeLSPCommandEditWithArgumentsForTest(t, root, command.Command, command.Arguments, lintManifest(t))
+  keyword := []lspTextEdit{{Range: lspRange{Start: lspPosition{Line: 1, Character: 11}, End: lspPosition{Line: 1, Character: 16}}}}
+  if edit == nil || !slices.Equal(edit.Changes[uri], keyword) {
+    t.Errorf("the suggestion behind an emoji edits %#v, want %#v", edit, keyword)
   }
 }

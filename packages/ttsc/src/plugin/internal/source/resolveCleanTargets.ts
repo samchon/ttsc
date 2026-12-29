@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
@@ -73,7 +74,11 @@ export function resolveCleanTargets(
   targets.push(path.join(projectRoot, ".ttsc"));
   const externalGoCache = SidecarEnvironment.read(env, "GOCACHE");
   if (!externalGoCache) return targets;
-  const identities = createFilesystemPathIdentityContext();
+  // The name of the share tells that two drives lead to one cache, which stays
+  // (samchon/ttsc#3717).
+  const identities = createFilesystemPathIdentityContext({
+    realpath: fs.realpathSync.native,
+  });
   const external = identities.resolve(externalGoCache);
   return targets.filter((target) => {
     const candidate = identities.resolve(target);

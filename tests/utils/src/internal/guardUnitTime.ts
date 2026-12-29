@@ -60,7 +60,7 @@ export function guardUnitTime(
   const { clearTimeout: stop, setInterval: repeat, setTimeout: start } = timers;
   const { setTimeout: pause } = promises;
   const { timeout: abortAfter } = signals;
-  const { wait } = atomics;
+  const { wait, waitAsync } = atomics;
 
   const held = new Map<NodeJS.Timeout, IPeriod>();
   /** Refuse a deed later, with the stack of the code that asks for it now. */
@@ -157,12 +157,48 @@ export function guardUnitTime(
     value: number,
     milliseconds?: number,
   ) => {
-    if (!lasts(milliseconds)) return wait(cell, index, value, milliseconds);
-    if (milliseconds! <= LOOK_MS) return wait(cell, index, value, 1);
+    if (!waitsLong(milliseconds)) return wait(cell, index, value, milliseconds);
+    if (Number(milliseconds) <= LOOK_MS) return wait(cell, index, value, 1);
     const tell = waiting(milliseconds);
     const outcome = wait(cell, index, value, mainThread ? HANG_MS : undefined);
     return outcome === "timed-out" ? tell() : outcome;
   }) as unknown as typeof wait;
+  if (waitAsync !== undefined)
+    atomics.waitAsync = ((
+      cell: Int32Array,
+      index: number,
+      value: number,
+      milliseconds?: number,
+    ) => {
+      if (!waitsLong(milliseconds))
+        return waitAsync(cell, index, value, milliseconds);
+      const pending = waitAsync(cell, index, value, undefined);
+      if (!pending.async) return pending;
+      const { promise, reject, resolve } = Promise.withResolvers<
+        "ok" | "timed-out"
+      >();
+      let settled = false;
+      const timer = hold(milliseconds, false, () => {
+        if (settled) return;
+        settled = true;
+        resolve("timed-out");
+      });
+      pending.value.then(
+        (outcome) => {
+          clear(timer);
+          if (settled) return;
+          settled = true;
+          resolve(outcome);
+        },
+        (error: unknown) => {
+          clear(timer);
+          if (settled) return;
+          settled = true;
+          reject(error);
+        },
+      );
+      return { async: true, value: promise };
+    }) as unknown as typeof waitAsync;
 
   return {
     expire: async (milliseconds) => {
@@ -201,6 +237,12 @@ function lasts(milliseconds: unknown): boolean {
   return period > 1 && period <= 0x7fffffff;
 }
 
+/** Whether a finite Atomics wait lasts longer than a turn. */
+function waitsLong(milliseconds: unknown): boolean {
+  const period = Number(milliseconds);
+  return Number.isFinite(period) && period > 1;
+}
+
 /** Far longer than a unit case takes, and shorter than the pool lets one hang. */
 const HANG_MS = 30_000;
 
@@ -228,7 +270,8 @@ interface IRuntime {
     typeof timersPromises,
     "scheduler" | "setInterval" | "setTimeout"
   >;
-  atomics: Pick<typeof Atomics, "wait">;
+  atomics: Pick<typeof Atomics, "wait"> &
+    Partial<Pick<typeof Atomics, "waitAsync">>;
   signals: Pick<typeof AbortSignal, "timeout">;
   /** A worker thread can wait without a limit, since its owner ends it. */
   mainThread: boolean;

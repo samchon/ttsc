@@ -1,49 +1,37 @@
-// Sample source for the lint-violations smoke fixture.
+// Sample source that breaks the rules of lint.config.json beside it.
 //
-// Each `// expect: <rule> <severity>` line pins the diagnostic the
-// lint pass MUST emit on the *next* non-comment, non-blank line. The
-// plugin corpus feature in tests/test-ttsc parses these
-// annotations and asserts the diagnostic set is exact — every
-// annotated site fires, no extra sites fire, and the rendered
-// line:column matches what the engine reports.
+// The unit TestCommandCheckCorpusReportsEachConfiguredViolation compares every
+// finding of this source with its line and severity.
 
-// expect: no-var error
 var legacy = 1;
 
 function takesAnyArg(
-  // expect: typescript/no-explicit-any warn
   x: any,
 ): number {
   return Number(x);
 }
 
-// expect: typescript/no-explicit-any warn
 function returnsAny(): any {
   return null;
 }
 
 function debugMe(): void {
-  // expect: no-debugger error
   debugger;
 }
 
 function loose(x: number, y: number): boolean {
-  // expect: eqeqeq error
   return x == y;
 }
 
-// expect: typescript/no-empty-interface warn
 interface Empty {}
 
 function suspect(arr: number[]): void {
-  // expect: prefer-for-of warn
   for (let i = 0; i < arr.length; i++) {
     console.log(arr[i]);
   }
 }
 
 function nullably(x: number | null, y: number): boolean {
-  // expect: typescript/no-confusing-non-null-assertion error
   return x! === y;
 }
 

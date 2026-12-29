@@ -60,7 +60,8 @@ func TestCoreRulesFindEveryNameKeyAndPair(t *testing.T) {
     // What `this` a member's name and decorators see.
     {"no-invalid-this", "class A { [this.a]() {} [this.b] = 1; get [this.c]() { return 1; } } ({ [this.d]() {} });", []string{"this", "this", "this", "this"}},
     {"no-invalid-this", "class A { @f(this) a() {} @f(this) b; c(@f(this) d) {} constructor(@f(this) e) {} }", []string{"this", "this", "this", "this"}},
-    {"no-invalid-this", "function f() { class A { [this.a]() {} @g(this) b; c(@g(this) d) {} } }", nil},
+    {"no-invalid-this", "function F() { class A { [this.a]() {} @g(this) b; c(@g(this) d) {} } }", nil},
+    {"no-invalid-this", "function f() { class A { [this.a]() {} @g(this) b; c(@g(this) d) {} } }", []string{"this", "this", "this"}},
     {"no-invalid-this", "class A { a({ [this.b]: c }) {} d = { [this.e]: 1 }; f(g = this) {} }", nil},
 
     // Two assignments side by side.
@@ -71,6 +72,14 @@ func TestCoreRulesFindEveryNameKeyAndPair(t *testing.T) {
     {"no-useless-assignment", "function f(x) { x = 1; x = x.a; } function g(x) { x = 2; x = { x }; }", nil},
     {"no-useless-assignment", "function f() { let x; x = 1; x = g(); return () => a.x; }", []string{"x = 1;"}},
     {"no-useless-assignment", "function f() { let x; x = 1; x = g(); return () => x; } let y; y = 1; y = g();", nil},
+    // Another variable of the name, or a key, is not the one that the pair writes.
+    {"no-useless-assignment", "function f() { let x; x = 1; x = g(({ x: y }) => y); return x; }", []string{"x = 1;"}},
+    {"no-useless-assignment", "function f() { let x; x = 1; x = g((x) => x); return x; }", []string{"x = 1;"}},
+    {"no-useless-assignment", "let x; function f() { x = 1; x = g(); { let x; } }", nil},
+    // Every instance runs the value of a field anew, the class a static one once.
+    {"no-useless-assignment", "function f() { let x; class A { y = x; } x = 1; x = new A(); return x; }", nil},
+    {"no-useless-assignment", "function f() { let x; class A { static y = x; static { x; } [x] = 1; } x = 1; x = new A(); return x; }", []string{"x = 1;"}},
+    {"no-useless-assignment", "function f() { let x; x = 1; x = g() as typeof x; }", nil},
   } {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
     if err != nil {

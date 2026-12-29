@@ -7,56 +7,44 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestReactJSXNoUndefDeclarationsCollectedOncePerFile verifies the file's set
-// of declared names is built once per file, not once per capitalized JSX tag.
+// TestReactJSXNoUndefDeclarationsCollectedOncePerFile verifies the declarations
+// of a file are collected once, whatever the number of its tags.
 //
-// react/jsx-no-undef called `reactExtrasFileHasDeclaration(ctx.File, name)` —
-// a full-file walk — for every uppercase tag, so a file with E component
-// elements required E full-file walks. Collected once into
-// a set on the shared per-file table, the walk must run exactly once per file
-// and each tag uses the cached name set. This count oracle distinguishes collection from element
-// population; it does not measure lookup time.
+// react/jsx-no-undef once walked the whole file for every component, so a file
+// with E elements needed E walks. It now asks the scopes that the rules of a file
+// share. The count tells the collections from the tags. It measures no time.
 //
-//  1. Build three files with wildly different undeclared-tag counts (50/500/2000).
-//  2. Run react/jsx-no-undef over them and read the walk counter around it.
-//  3. Assert the collector ran once per file (== file count), never per tag.
+//  1. Build three files with 50, 500 and 2000 undeclared tags.
+//  2. Run react/jsx-no-undef over them and read the counter of the collections.
+//  3. Require one finding for each tag and one collection for each file.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual React rule engine operations verify 2550 undeclared JSX tags across three files are reported while the declaration collector runs exactly three times; complete finding counts/identities, message assertions or authored ranges distinguish the defect owned here.
-// @evidence contracts/testing.md#independent-expectations Each authored Missing tag lacks a declaration, establishing exact finding count independently; one per-file shared collection is the expected reuse boundary.
-// @evidence contracts/testing.md#distinguishing-cases 50, 500 and 2000 tags vary element population without varying the per-file collection count; declared-component tests own binding forms.
-// @evidence contracts/testing.md#execution-ownership TestReactJSXNoUndefDeclarationsCollectedOncePerFile is a named Go unit entry operating on TypeScript/TSX ASTs in the shared engine process without a React installation or product child host.
+// @evidence contracts/testing.md#behavioral-verification The engine runs the registered rule on three parsed files, and its findings and the counter of the real collection are read.
+// @evidence contracts/testing.md#independent-expectations Each authored tag lacks a declaration, which fixes the number of findings, and one collection for a file is the cost the rule promises.
+// @evidence contracts/testing.md#distinguishing-cases The files hold 50, 500 and 2000 tags, so a collection for each tag would give 2550 and not 3.
+// @evidence contracts/testing.md#execution-ownership The test runs without others beside it, because every rule that reads a scope adds to the counter.
 func TestReactJSXNoUndefDeclarationsCollectedOncePerFile(t *testing.T) {
+  runAlone(t)
   makeFile := func(name string, tags int) *shimast.SourceFile {
-    var sb strings.Builder
-    sb.WriteString("const App = () => (\n  <div>\n")
-    for i := 0; i < tags; i++ {
-      sb.WriteString("    <Missing />\n")
-    }
-    sb.WriteString("  </div>\n);\nJSON.stringify(App);\n")
-    return parseTSXFile(t, name, sb.String())
+    return parseTSXFile(t, name, "const App = () => (\n  <div>\n"+strings.Repeat("    <Missing />\n", tags)+"  </div>\n);\nJSON.stringify(App);\n")
   }
   files := []*shimast.SourceFile{
     makeFile("/virtual/jsx-scale-a.tsx", 50),
     makeFile("/virtual/jsx-scale-b.tsx", 500),
     makeFile("/virtual/jsx-scale-c.tsx", 2000),
   }
-  totalTags := 50 + 500 + 2000
 
   engine := NewEngine(RuleConfig{"react/jsx-no-undef": SeverityError})
   engine.SetSerial(true)
 
-  before := reactDeclaredNamesCollectCount.Load()
+  before := lexicalScopesCollectCount.Load()
   findings := engine.Run(files, nil)
   if err := validateSemanticRuleFindings(RuleConfig{"react/jsx-no-undef": SeverityError}, findings); err != nil {
     t.Fatalf("invalid undeclared-component findings: %v", err)
   }
-  if len(findings) != totalTags {
-    t.Fatalf("expected react/jsx-no-undef to report the undeclared <Missing /> tags")
+  if want := 50 + 500 + 2000; len(findings) != want {
+    t.Errorf("react/jsx-no-undef reports %d tags, want %d", len(findings), want)
   }
-  if got := reactDeclaredNamesCollectCount.Load() - before; got != int64(len(files)) {
-    t.Fatalf(
-      "reactExtrasFileDeclaredNames ran %d times over %d files (%d total JSX tags); want %d — the declaration walk must be O(files), not O(JSX-elements)",
-      got, len(files), totalTags, len(files),
-    )
+  if got := lexicalScopesCollectCount.Load() - before; got != int64(len(files)) {
+    t.Errorf("the scopes were collected %d times for %d files", got, len(files))
   }
 }

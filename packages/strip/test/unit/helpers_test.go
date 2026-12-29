@@ -3,7 +3,6 @@ package strip_test
 import (
   "bytes"
   "os"
-  "path/filepath"
   "runtime"
   "strings"
   "testing"
@@ -25,7 +24,7 @@ func runPlugin(t *testing.T, args ...string) (int, string, string) {
   t.Helper()
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
   var stdout, stderr bytes.Buffer
-  code := utility.RunCommandWithIO("@ttsc/strip", "0.0.1", args, &stdout, &stderr)
+  code := utility.RunCommandWithIO("@ttsc/strip", "", args, &stdout, &stderr)
   return code, stdout.String(), stderr.String()
 }
 
@@ -73,24 +72,6 @@ func seedStripProject(t *testing.T, withOutDir bool) string {
   })
 }
 
-// requireNoAmbientInstall skips the case when a real install of pkg answers
-// above the fixture.
-//
-// The negative resolutions assert that a project answers with nothing, and the
-// walk they exercise climbs to the filesystem root by design, exactly as Node's
-// does. A stray install above the system temp directory would answer for the
-// project the case deliberately left empty, and the failure would read as a
-// defect in the resolution rather than as pollution outside the tree. The probe
-// anchors one level above `root`, so it inspects the ambient ancestry only and
-// never the fixture.
-func requireNoAmbientInstall(t *testing.T, root, pkg string) {
-  t.Helper()
-  probe := filepath.Join(filepath.Dir(root), "ambient-probe-anchor")
-  if found := stripNodePackageManifestFrom(probe, pkg); found != "" {
-    t.Skipf("an ambient %s install at %s answers above the fixture", pkg, found)
-  }
-}
-
 // linkDirectory makes link name the directory target: a junction on Windows,
 // where a symbolic link needs a privilege, and a symbolic link elsewhere.
 func linkDirectory(t *testing.T, target, link string) {
@@ -102,15 +83,4 @@ func linkDirectory(t *testing.T, target, link string) {
   if err := create(target, link); err != nil {
     t.Fatal(err)
   }
-}
-
-// seedProjectTtsc materializes the `ttsc` install a project-anchored launcher
-// resolution walks to, under `root`'s node_modules, and returns the launcher
-// path it should produce. Only the manifest and `lib/launcher/ttsx.js` matter;
-// nothing spawns the file, so its contents are irrelevant.
-func seedProjectTtsc(t *testing.T, root string) string {
-  t.Helper()
-  launcher := shared.SeedProjectTtscWithoutLauncher(t, root)
-  shared.WriteFile(t, launcher, "")
-  return launcher
 }

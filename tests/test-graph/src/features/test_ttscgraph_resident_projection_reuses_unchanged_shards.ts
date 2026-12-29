@@ -720,7 +720,7 @@ function transaction(
   };
   return {
     protocolVersion: 1,
-    schemaVersion: 8,
+    schemaVersion: 9,
     project: "/fixture",
     ...fields,
     sequence,

@@ -4,9 +4,14 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAvoidsCompilerProvidedGlobalBindings verifies that the fixer compares the Err class transform with the authored Error_ output.
+// TestUnicornPreventAbbreviationsAvoidsCompilerProvidedGlobalBindings
+// verifies that a rename does not take the name of a global of the library.
 //
-// The independently known compiler-provided Error global occupies that candidate; the supported collision policy preserves it.
+// `Err` expands to `Error`. A class of that name would hide the built-in
+// constructor from the rest of the file.
+//
+//  1. Fix a class named `Err`.
+//  2. Require `Error_` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer compares the Err class transform with the authored Error_ output.
 // @evidence contracts/testing.md#independent-expectations The independently known compiler-provided Error global occupies that candidate; the supported collision policy preserves it.

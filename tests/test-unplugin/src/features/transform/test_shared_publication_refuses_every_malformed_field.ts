@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { TtscSharedPayloadError } from "../../../../../packages/unplugin/src/core/transform/errors/TtscSharedPayloadError";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -76,7 +77,7 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     environment: "publisher",
     externalInputHashes: { "/lib": "x" },
     externalInputRealpaths: { "/gone": null, "/lib": "/real" },
-    format: 2,
+    format: 3,
     programGeneration: "host-1",
     result: {
       dependencies: { main: ["lib"] },
@@ -176,7 +177,7 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
   const required: Record<string, readonly unknown[]> = {
     externalInputHashes: dictionary,
     externalInputRealpaths: dictionary,
-    format: [1, "2", null],
+    format: [1, 2, "3", null],
     result: dictionary,
     "result.diagnostics.0.category": [...text, "unknown"],
     "result.diagnostics.0.code": [null, {}, false],
@@ -215,51 +216,69 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     "result.workspaceReplayRequired": [true, false],
   };
 
+  const ledger = new TestFailureLedger();
+
   // 1. The complete manifest, its optional fields, and a failed compile.
-  assert.equal((await claim(complete))?.kind, "adopt");
-  assert.equal(
-    (await claim(changed(complete, "result.graph.edges", undefined)))?.kind,
-    "compile",
-    "missing graph edges require a fresh compile",
-  );
-  const projected = await claim({
-    ...complete,
-    extra: "outside",
-    result: { ...complete.result, extra: "inside" },
+  await ledger.rowAsync("complete manifest", async () => {
+    assert.equal((await claim(complete))?.kind, "adopt");
   });
-  assert.ok(projected?.kind === "adopt");
-  assert.equal("extra" in projected.publication, false);
-  const projectedResult = projected.publication.result;
-  assert.equal("extra" in projectedResult, false);
-  assert.ok(projectedResult.type === "success");
-  assert.deepEqual(projectedResult.graph, complete.result.graph);
-  assert.deepEqual(
-    projectedResult.hostInputHashes,
-    complete.result.hostInputHashes,
-  );
-  for (const at of Object.keys(optional))
+  await ledger.rowAsync("missing graph edges", async () => {
     assert.equal(
-      (await claim(changed(complete, at, undefined)))?.kind,
-      "adopt",
-      `without ${at}`,
+      (await claim(changed(complete, "result.graph.edges", undefined)))?.kind,
+      "compile",
+      "missing graph edges require a fresh compile",
     );
+  });
+  await ledger.rowAsync("projected fields", async () => {
+    const projected = await claim({
+      ...complete,
+      extra: "outside",
+      result: { ...complete.result, extra: "inside" },
+    });
+    assert.ok(projected?.kind === "adopt");
+    assert.equal("extra" in projected.publication, false);
+    const projectedResult = projected.publication.result;
+    assert.equal("extra" in projectedResult, false);
+    assert.ok(projectedResult.type === "success");
+    assert.deepEqual(projectedResult.graph, complete.result.graph);
+    assert.deepEqual(
+      projectedResult.hostInputHashes,
+      complete.result.hostInputHashes,
+    );
+  });
+  for (const at of Object.keys(optional))
+    await ledger.rowAsync(`without ${at}`, async () => {
+      assert.equal(
+        (await claim(changed(complete, at, undefined)))?.kind,
+        "adopt",
+        `without ${at}`,
+      );
+    });
   const failure = changed(complete, "result.type", "failure") as object;
-  assert.equal((await claim(failure))?.kind, "adopt");
-  assert.equal(
-    (await claim(changed(failure, "result.diagnostics.0.file", null)))?.kind,
-    "adopt",
-    "global diagnostics have no source file",
-  );
-  assert.equal(
-    (await claim(changed(failure, "result.hostInputs", {})))?.kind,
-    "compile",
-    "diagnostics require the same evidence as successful output",
-  );
-  assert.equal(
-    (await claim(changed(failure, "result.diagnostics", undefined)))?.kind,
-    "compile",
-    "a failure without its diagnostics",
-  );
+  await ledger.rowAsync("failure manifest", async () => {
+    assert.equal((await claim(failure))?.kind, "adopt");
+  });
+  await ledger.rowAsync("global diagnostics", async () => {
+    assert.equal(
+      (await claim(changed(failure, "result.diagnostics.0.file", null)))?.kind,
+      "adopt",
+      "global diagnostics have no source file",
+    );
+  });
+  await ledger.rowAsync("failure hostInputs shape", async () => {
+    assert.equal(
+      (await claim(changed(failure, "result.hostInputs", {})))?.kind,
+      "compile",
+      "diagnostics require the same evidence as successful output",
+    );
+  });
+  await ledger.rowAsync("failure without diagnostics", async () => {
+    assert.equal(
+      (await claim(changed(failure, "result.diagnostics", undefined)))?.kind,
+      "compile",
+      "a failure without its diagnostics",
+    );
+  });
 
   // 2. Everything else is compiled again.
   const rows: [string, unknown][] = [
@@ -271,13 +290,17 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     ),
   ];
   for (const [at, value] of rows)
-    assert.equal(
-      (await claim(changed(complete, at, value)))?.kind,
-      "compile",
-      `${at}: ${JSON.stringify(value)}`,
-    );
+    await ledger.rowAsync(`${at}: ${JSON.stringify(value)}`, async () => {
+      assert.equal(
+        (await claim(changed(complete, at, value)))?.kind,
+        "compile",
+        `${at}: ${JSON.stringify(value)}`,
+      );
+    });
   for (const whole of [null, [], "x"])
-    assert.equal((await claim(whole))?.kind, "compile");
+    await ledger.rowAsync(`whole: ${JSON.stringify(whole)}`, async () => {
+      assert.equal((await claim(whole))?.kind, "compile");
+    });
 
   // 3. A source map is judged when it is read, once per publication.
   const readMap = async (stored: string): Promise<unknown> => {
@@ -297,10 +320,14 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     }
   };
   for (const at of ["sourceRoot", "sourcesContent"]) {
-    const smaller = changed(map, at, undefined);
-    assert.deepEqual(await readMap(JSON.stringify(smaller)), smaller, at);
+    await ledger.rowAsync(`map without ${at}`, async () => {
+      const smaller = changed(map, at, undefined);
+      assert.deepEqual(await readMap(JSON.stringify(smaller)), smaller, at);
+    });
   }
-  assert.deepEqual(await readMap(JSON.stringify(map)), map);
+  await ledger.rowAsync("complete map", async () => {
+    assert.deepEqual(await readMap(JSON.stringify(map)), map);
+  });
   for (const [at, values] of Object.entries({
     mappings: [...text, undefined],
     names: ["x", [1], null, undefined],
@@ -310,11 +337,16 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     version: [2, "3", undefined],
   }))
     for (const value of values)
-      assert.equal(
-        await readMap(JSON.stringify(changed(map, at, value))),
-        undefined,
-        `${at}: ${JSON.stringify(value)}`,
-      );
+      await ledger.rowAsync(`map ${at}: ${JSON.stringify(value)}`, async () => {
+        assert.equal(
+          await readMap(JSON.stringify(changed(map, at, value))),
+          undefined,
+          `${at}: ${JSON.stringify(value)}`,
+        );
+      });
   for (const stored of ["null", "[]", "1", "{"])
-    assert.equal(await readMap(stored), undefined, stored);
+    await ledger.rowAsync(`map damaged ${stored}`, async () => {
+      assert.equal(await readMap(stored), undefined, stored);
+    });
+  ledger.throwIfFailed("Shared publication schema checks failed");
 }

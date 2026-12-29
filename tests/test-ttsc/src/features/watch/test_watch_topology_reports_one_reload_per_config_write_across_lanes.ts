@@ -7,6 +7,7 @@ import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/interna
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   type IRecordedWatcher,
+  deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -77,26 +78,11 @@ export async function test_watch_topology_reports_one_reload_per_config_write_ac
     const projectInputLane = watchers.slice(compilerLane.length);
     await topology.whenIdle();
     assert.deepEqual(changes, []);
+    /** Fails when the lane has no subscription for the config. */
     const deliver = (
       lane: readonly IRecordedWatcher[],
       event = "change",
-    ): void => {
-      let delivered = 0;
-      for (const watcher of lane) {
-        if (!watcher.active) continue;
-        const relative = path.relative(watcher.location, tsconfig);
-        if (relative === "") watcher.listener(event, path.basename(tsconfig));
-        else if (
-          !relative.startsWith("..") &&
-          !path.isAbsolute(relative) &&
-          (watcher.recursive || path.dirname(relative) === ".")
-        )
-          watcher.listener(event, relative);
-        else continue;
-        delivered++;
-      }
-      assert.ok(delivered > 0, "the lane has no subscription for the config");
-    };
+    ): void => deliverWatchEvent(lane, tsconfig, event);
     const reload = [{ kind: "config", path: tsconfig }];
 
     fs.writeFileSync(tsconfig, config(true));

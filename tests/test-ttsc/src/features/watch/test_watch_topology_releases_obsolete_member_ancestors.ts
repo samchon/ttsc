@@ -10,19 +10,21 @@ import {
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { collectWatchReferences } from "../../internal/collectWatchReferences";
+import { referencePath } from "../../../../utils/src/internal/referencePath";
 
 /**
  * Verifies a membership change releases obsolete ancestor keys (#3527).
  *
  * 1. Announce a manifest above a member to build the index.
  * 2. Add a sibling source. The same directories still hold all members.
- * 3. Drop both sources and collect the previous map before any new event.
+ * 3. Drop both sources and require, before any new event, that the topology and
+ *    its watchers reach neither the previous map nor its index. Both are found
+ *    while they are in use.
  *
- * @evidence contracts/testing.md#behavioral-verification A recorded manifest change exercises ancestor lookup. Weak references probe the published map and index while the same topology stays open.
+ * @evidence contracts/testing.md#behavioral-verification A recorded manifest change exercises ancestor lookup. The references of the open topology and its watchers are followed to the published map and index.
  * @evidence contracts/testing.md#independent-expectations Only the last report removes the directory from membership. No pending work needs that directory or its members.
  * @evidence contracts/testing.md#distinguishing-cases An adjacent member preserves the index. Losing the whole directory expires it even if there is no next lookup.
- * @evidence contracts/testing.md#execution-ownership This unit supplies watch and membership operations over a temporary tree and collects in process.
+ * @evidence contracts/testing.md#execution-ownership This unit supplies watch and membership operations over a temporary tree.
  */
 export async function test_watch_topology_releases_obsolete_member_ancestors(): Promise<void> {
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-ancestors-"));
@@ -68,17 +70,29 @@ export async function test_watch_topology_releases_obsolete_member_ancestors(): 
       { invalidate: true, kind: "compiler", path: manifest },
     ]);
     assert.ok(topology["memberAncestorKeys"]);
-    const index = new WeakRef(topology["memberAncestorKeys"]);
-    const members = new WeakRef(topology["files"]);
+    const index = topology["memberAncestorKeys"];
+    const members = topology["files"];
+    // The class stands for the state of its module.
+    const owners = [topology, WatchTopology, ...recorder.watchers];
+    assert.ok(referencePath(owners, [index]));
+    assert.ok(referencePath(owners, [members]));
     fs.writeFileSync(two, "export {};");
     topology.refresh(false, [main, one, two]);
     await topology.whenIdle();
-    assert.equal(topology["memberAncestorKeys"], index.deref());
+    assert.equal(topology["memberAncestorKeys"], index);
     topology.refresh(false, [main]);
     await topology.whenIdle();
-    await collectWatchReferences();
-    assert.equal(members.deref(), undefined, "retained departed member map");
-    assert.equal(index.deref(), undefined, "retained obsolete ancestor keys");
+    const open = [topology, WatchTopology, ...recorder.watchers];
+    assert.equal(
+      referencePath(open, [members]),
+      undefined,
+      "retained departed member map",
+    );
+    assert.equal(
+      referencePath(open, [index]),
+      undefined,
+      "retained obsolete ancestor keys",
+    );
     assert.deepEqual(
       new Set(topology["files"].values()),
       new Set([main, tsconfig]),

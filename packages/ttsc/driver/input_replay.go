@@ -8,6 +8,7 @@ import (
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // InputsAreCurrent checks every recorded input against fs. A false result
@@ -52,21 +53,24 @@ func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
   if p == nil || p.mapped || p.inputObserver == nil || p.PluginObservationsIncomplete() {
     return false
   }
-  // A fresh observer answers in the recorded form, so equality is the proof.
-  current := newInputObservationFS(fs)
-  // The observer keeps one spelling per key. A change can split a recorded
+  // A fresh ledger answers in the recorded form, so equality is the proof.
+  current := inputledger.New(fs)
+  // The ledger keeps one spelling per key. A change can split a recorded
   // key into several files or make distinct compiler paths aliases.
-  if current.caseSensitivity != p.inputObserver.caseSensitivity {
+  if current.CaseSensitivity() != p.inputObserver.CaseSensitivity() {
     return false
   }
   replayed := map[string]struct{}{}
   for _, name := range edited {
-    spelling, recorded := p.editedObservation(name, replayed)
-    if spelling == "" {
+    // A hint selects a compiler question. A different case can change the
+    // adapter's realpath answer, and a target indexed only for a link's read
+    // has no question of its own (#3507). Full replay rejects conflicts.
+    spelling, recorded, failure := inputledger.Recall(p.inputObserver, p.sourceInputs, name)
+    if _, asked := replayed[spelling]; spelling == "" || failure != "" || asked {
       continue
     }
     path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(spelling))
-    if !ok || !current.replay(path, recorded) {
+    if !ok || !replayInput(current, path, recorded) {
       return false
     }
     replayed[spelling] = struct{}{}
@@ -80,7 +84,7 @@ func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
       continue
     }
     path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(name))
-    if !ok || !current.replay(path, recorded) {
+    if !ok || !replayInput(current, path, recorded) {
       return false
     }
   }
@@ -91,27 +95,6 @@ func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
     }
   }
   return p.plugins.inputs.environmentIsCurrent()
-}
-
-// A hint selects a compiler question. A different case can change the
-// adapter's realpath answer, and a target indexed only for a link's read
-// has no question of its own (#3507). Full replay rejects conflicts.
-func (p *Program) editedObservation(name string, replayed map[string]struct{}) (string, TransformInputObservation) {
-  key := p.inputObserver.observationKey(name)
-  inputs := p.lockCompilerInputs()
-  defer inputs.unlock()
-  spelling := inputs.observationSpellings[key]
-  if spelling == "" && inputs.sources != nil {
-    spelling = inputs.sources.observationSpellings[key]
-  }
-  if _, asked := replayed[spelling]; spelling == "" || asked {
-    return "", TransformInputObservation{}
-  }
-  proof, failure, _ := inputs.proofAt(key)
-  if failure != "" {
-    return "", TransformInputObservation{}
-  }
-  return spelling, proof
 }
 
 // The first read fixes a variable for all hooks in the generation, even
@@ -131,14 +114,11 @@ func (inputs *pluginHostInputScopes) environmentIsCurrent() bool {
   return true
 }
 
-// replay asks path each recorded predicate and compares the answers. It asks no
-// native predicate, so an observation that holds one differs.
-func (fs *inputObservationFS) replay(path tspath.RootedPath, recorded TransformInputObservation) bool {
+// replayInput asks fs each recorded predicate of path and compares the answers.
+// It asks no native predicate, so an observation that holds one differs.
+func replayInput(fs *inputledger.Ledger, path tspath.RootedPath, recorded TransformInputObservation) bool {
   if recorded.FileExists != nil || recorded.ReadFile != nil {
-    file, ok := tspath.TryRootedFilePathFromAbsolute(string(path))
-    if !ok {
-      return false
-    }
+    file := tspath.RootedFilePathFromPath(path)
     if recorded.FileExists != nil {
       fs.FileExists(file)
     }
@@ -161,7 +141,7 @@ func (fs *inputObservationFS) replay(path tspath.RootedPath, recorded TransformI
   if recorded.Realpath != nil {
     fs.Realpath(path)
   }
-  answer, failure := fs.predicateProof(filepath.FromSlash(string(path)))
+  answer, failure := fs.Prove(filepath.FromSlash(string(path)))
   return failure == "" && answer.Equal(recorded)
 }
 

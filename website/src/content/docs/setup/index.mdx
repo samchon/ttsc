@@ -38,7 +38,7 @@ Every surface starts from the same two packages:
 If your tooling needs the JavaScript TypeScript 6 compiler API, keep it under `typescript` and install native TypeScript 7 under `@typescript/native`:
 
 ```bash
-npm install -D ttsc typescript@npm:@typescript/typescript6@6.0.2 @typescript/native@npm:typescript@7.0.2
+npm install -D ttsc typescript@npm:@typescript/typescript6@6.0.2 @typescript/native@npm:typescript@7.1.2
 ```
 
 `ttsc`, its plugin builders, and its VS Code extension use the nearest ancestor `package.json` declaring TypeScript or its aliases. They discover npm aliases by their `npm:typescript@...` declaration and verify the installed package's name and native version. The alias name is yours to choose; `@typescript/native` above is an example. Declared native aliases take precedence over `typescript`. If that manifest exposes multiple distinct native alias installations, select one with `--binary` or `TTSC_TSGO_BINARY`.

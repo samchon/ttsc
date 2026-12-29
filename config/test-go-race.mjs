@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { judgeRaceTests } from "./judgeRaceTests.ts";
+
 // Runs the Go tests whose code shares state between goroutines under the race
 // detector. Arguments replace the list:
 //   node config/test-go-race.mjs <package>[=<test pattern>]...
@@ -16,6 +18,25 @@ const LANE = [
   "./packages/ttsc/driver/residentmemory",
   // A session prints declaration signatures in parallel.
   "./packages/ttsc/driver=^TestSessionDiagnosticsFollowDeclarationChanges$",
+  // The rule engine walks the files of a Program in parallel. Its other tests
+  // run on one goroutine and would take minutes under the detector.
+  "./packages/lint/linthost=^TestLintPackagesRunFilesBesideBlockedOnes$",
+  "./packages/lint/linthost=^TestLintWorkersJoinBeforeRecovery$",
+  "./packages/lint/linthost=^TestImportTargetsShareOverlappingQuestions$",
+  "./packages/lint/linthost=^TestConfigProofsEvaluateASharedConfigOnce$",
+  "./packages/lint/linthost=^TestOptionsCacheReusesAndBoundsEntries$",
+  "./packages/lint/linthost=^TestUserPatternCacheParallelReusesResults$",
+  "./packages/lint/linthost=^TestRunWithIOIsolatesConcurrentCommandStreams$",
+  // The disk witness of the graph and the printer of a transform have workers.
+  "./packages/ttsc/cmd/ttscgraph",
+  "./packages/ttsc/utility",
+  "./packages/ttsc/test/utility",
+  // Each reads or ends another process, or a request, beside its own work.
+  "./packages/ttsc/internal/compileserve",
+  "./packages/ttsc/internal/sourceprocess",
+  "./packages/ttsc/internal/watchhelper",
+  "./packages/lint/internal/heapprofile",
+  "./packages/wasm/test/host",
 ];
 
 // Each Go command links its packages' test binaries again. The packages tested
@@ -25,7 +46,7 @@ for (const entry of process.argv.length > 2 ? process.argv.slice(2) : LANE) {
   const [population, pattern] = entry.split("=");
   const key = pattern ? population : "";
   if (!commands.has(key)) commands.set(key, []);
-  commands.get(key).push({ entry, population, pattern, passed: 0 });
+  commands.get(key).push({ entry, population, pattern });
 }
 
 const failures = [];
@@ -52,28 +73,12 @@ for (const entries of commands.values()) {
   );
   if (result.error) throw result.error;
 
+  const verdict = judgeRaceTests(entries, result.status, result.stdout);
+  for (const { entry, tests } of verdict.passed)
+    console.log(`${entry}: ${tests} passed`);
   // A pass has nothing to say, and a failure needs everything.
-  const output = [];
-  for (const line of result.stdout.split("\n")) {
-    if (!line.startsWith("{")) {
-      if (line) output.push(`${line}\n`);
-      continue;
-    }
-    const { Action, Output, Package, Test } = JSON.parse(line);
-    if (Output) output.push(Output);
-    if (Action !== "pass" || !Test || Test.includes("/")) continue;
-    for (const item of entries)
-      if (
-        Package.endsWith(item.population.replace(/^\.|\/$/g, "")) &&
-        (!item.pattern || new RegExp(item.pattern).test(Test))
-      )
-        ++item.passed;
-  }
-  for (const { entry, passed } of entries)
-    if (result.status === 0 && passed) console.log(`${entry}: ${passed} passed`);
-    else failures.push(`${entry}: ${passed ? "failed" : "no test passed"}`);
-  if (result.status !== 0 || entries.some(({ passed }) => !passed))
-    process.stdout.write(output.join(""));
+  if (verdict.failures.length) process.stdout.write(verdict.output);
+  failures.push(...verdict.failures);
 }
 for (const failure of failures) console.error(failure);
 process.exitCode = failures.length ? 1 : 0;

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { describeLintPlugin } from "../../../../../packages/lint/src/createTtscPlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
 /**
@@ -25,7 +26,7 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *    chain, the native record of the base alone, and one record of a directory
  *    both evaluations read.
  * 4. Withhold the directory marker for raw files and require the exact refusal for
- *    each malformed answer.
+ *    each malformed answer, with the files whose repair can end it.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the factory's validation, merge, cache and freshness checks over real files and counts the evaluations it asks for.
  * @evidence contracts/testing.md#independent-expectations SHA-256 of the authored bytes proves the inputs. The documented version, kind, path and content key locates a cache record, and literal messages define each refusal.
@@ -40,12 +41,17 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     "helper.cjs": "// v1\n",
     "first/entry.txt": "",
     "second/entry.txt": "",
+    "listed/a.txt": "",
+    "listed/sub/entry.txt": "",
   });
   const config = path.join(root, "lint.config.json");
   const base = path.join(root, "base.ts");
   const helper = path.join(root, "helper.cjs");
   const first = path.join(root, "first");
   const second = path.join(root, "second");
+  const listed = path.join(root, "listed");
+  const linked = path.join(listed, "link");
+  fs.symlinkSync(first, linked, "junction");
   const cachePath = (version: string, kind: string, file: string): string =>
     path.join(
       os.tmpdir(),
@@ -74,103 +80,125 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   const answer = (source: string, ...files: string[]) => ({
     dependencies: [config, helper, ...files].map(LintConfigCase.fileRecord),
     entries: [{ namespace: "demo", source }],
+    environment: { reads: [] },
   });
-
-  // An entry of another version is never read.
-  const outdated = cachePath("v9", "plugins", config);
-  fs.mkdirSync(path.dirname(outdated), { recursive: true });
-  fs.writeFileSync(outdated, JSON.stringify(answer(second)));
-  const initial = load(() => ({
-    ...answer(first),
-    dependencies: [
-      ...answer(first).dependencies,
-      { ...LintConfigCase.fileRecord(base), scope: "cache" },
-      {
-        digest: LintConfigCase.sha256("listing"),
-        entries: {
-          "level.js": LintConfigCase.sha256("missing\0"),
-        },
-        identityStable: true,
-        kind: "directory",
-        path: root,
-        realpath: root,
-        scope: "watch",
-      },
-    ],
-  }));
-  assert.deepEqual(asked, [[config]]);
-  assert.deepEqual(initial.contributors, [{ name: "demo", source: first }]);
-  const probed = path.join(root, "level.js");
-  assert.deepEqual(
-    [...initial.hostInputs!].sort(),
-    [config, helper, probed].sort(),
-  );
-  assert.deepEqual(initial.hostInputHashes, {
-    [config]: LintConfigCase.sha256(fs.readFileSync(config)),
-    [helper]: LintConfigCase.sha256(fs.readFileSync(helper)),
-    [probed]: null,
-  });
-
-  // Reuse, and what ends it.
+  const demo = (source: string) => [{ name: "demo", source }];
   const unexpected = () => assert.fail("an unneeded evaluation");
-  for (const project of [root, first, second])
+  const failures = new TestFailureLedger();
+
+  failures.row("the first load", () => {
+    // An entry of another version is never read.
+    const outdated = cachePath("v9", "plugins", config);
+    fs.mkdirSync(path.dirname(outdated), { recursive: true });
+    fs.writeFileSync(outdated, JSON.stringify(answer(second)));
+    const initial = load(() => ({
+      ...answer(first),
+      dependencies: [
+        ...answer(first).dependencies,
+        { ...LintConfigCase.fileRecord(base), scope: "cache" },
+        {
+          digest: LintConfigCase.sha256("listing"),
+          entries: {
+            "level.js": LintConfigCase.sha256("missing\0"),
+          },
+          identityStable: true,
+          kind: "directory",
+          path: root,
+          realpath: root,
+          scope: "watch",
+        },
+      ],
+    }));
+    const probed = path.join(root, "level.js");
+    assert.deepEqual(asked, [[config]]);
+    assert.deepEqual(initial.contributors, demo(first));
     assert.deepEqual(
-      load(unexpected, true, project).contributors,
-      initial.contributors,
-      "packages that share a config share its evaluation",
+      [...initial.hostInputs!].sort(),
+      [config, helper, probed].sort(),
     );
-  load(() => answer(second), false);
-  assert.equal(asked.length, 1, "a disabled cache supplied an answer");
-  assert.deepEqual(load(unexpected).contributors, initial.contributors);
-  fs.writeFileSync(probed, "");
-  assert.deepEqual(load(() => answer(second)).contributors, [
-    { name: "demo", source: second },
-  ]);
-  assert.equal(asked.length, 1, "a created candidate was no input");
-  fs.writeFileSync(helper, "// v2\n");
-  load(() => answer(second));
-  assert.equal(asked.length, 1, "an edited helper was no input");
-  fs.renameSync(second, `${second}-moved`);
-  load(() => answer(first));
-  assert.equal(asked.length, 1, "a missing contributor was reused");
-  fs.renameSync(`${second}-moved`, second);
+    assert.deepEqual(initial.hostInputHashes, {
+      [config]: LintConfigCase.sha256(fs.readFileSync(config)),
+      [helper]: LintConfigCase.sha256(fs.readFileSync(helper)),
+      [probed]: null,
+    });
+
+    // Reuse, and what ends it.
+    for (const project of [root, first, second])
+      assert.deepEqual(
+        load(unexpected, true, project).contributors,
+        demo(first),
+        "packages that share a config share its evaluation",
+      );
+    load(() => answer(second), false);
+    assert.equal(asked.length, 1, "a disabled cache supplied an answer");
+    assert.deepEqual(load(unexpected).contributors, demo(first));
+    fs.writeFileSync(probed, "");
+    assert.deepEqual(load(() => answer(second)).contributors, demo(second));
+    assert.equal(asked.length, 1, "a created candidate was no input");
+  });
+
+  failures.row("an edited helper", () => {
+    load(() => answer(second));
+    fs.writeFileSync(helper, "// v2\n");
+    load(() => answer(second));
+    assert.equal(asked.length, 1, "an edited helper was no input");
+  });
+
+  failures.row("a missing contributor", () => {
+    load(() => answer(second));
+    fs.renameSync(second, `${second}-moved`);
+    try {
+      load(() => answer(first));
+      assert.equal(asked.length, 1, "a missing contributor was reused");
+    } finally {
+      fs.renameSync(`${second}-moved`, second);
+    }
+  });
 
   // A record of this version that says less, or something else, is a miss.
-  const current = cachePath("v14", "plugins", config);
-  const kept = fs.readFileSync(current, "utf8");
-  load(unexpected);
-  const { dependencies, entries } = JSON.parse(kept);
-  for (const [name, text] of [
-    ["truncated", kept.slice(0, -1)],
-    ["empty", ""],
-    ["null", "null"],
-    ["entries alone", JSON.stringify({ entries })],
-    ["proof alone", JSON.stringify({ dependencies })],
-    ["no proof", JSON.stringify({ dependencies: [], entries })],
-    [
-      "a malformed proof",
-      JSON.stringify({
-        dependencies: [{ ...dependencies[0], digest: "abc" }],
-        entries,
-      }),
-    ],
-    [
-      "entries of another shape",
-      JSON.stringify({ dependencies, entries: { 0: entries[0] } }),
-    ],
-    [
-      "a base request as an entry",
-      JSON.stringify({ dependencies, entries: [{ configFile: base }] }),
-    ],
-  ] as const) {
-    fs.writeFileSync(current, text);
-    assert.deepEqual(
-      load(() => answer(first)).contributors,
-      initial.contributors,
-      name,
-    );
-    assert.equal(asked.length, 1, name);
-  }
+  failures.row("a record of this version", () => {
+    load(() => answer(first));
+    const current = cachePath("v16", "plugins", config);
+    const kept = fs.readFileSync(current, "utf8");
+    load(unexpected);
+    const { dependencies, entries, environment } = JSON.parse(kept);
+    const edited = (edit: object): string =>
+      JSON.stringify({ dependencies, entries, environment, ...edit });
+    fs.writeFileSync(current, edited({}));
+    load(unexpected);
+    for (const [name, text] of [
+      ["truncated", kept.slice(0, -1)],
+      ["empty", ""],
+      ["null", "null"],
+      ["no proof at all", edited({ dependencies: undefined })],
+      ["no entries", edited({ entries: undefined })],
+      ["no proof", edited({ dependencies: [] })],
+      [
+        "a malformed proof",
+        edited({ dependencies: [{ ...dependencies[0], digest: "abc" }] }),
+      ],
+      ["entries of another shape", edited({ entries: { 0: entries[0] } })],
+      [
+        "a base request as an entry",
+        edited({ entries: [{ configFile: base }] }),
+      ],
+      ["no environment", edited({ environment: undefined })],
+      [
+        "an environment without an answer",
+        edited({ environment: { reads: [] } }),
+      ],
+      [
+        "an environment without a question",
+        edited({ environment: { digest: environment.digest } }),
+      ],
+    ] as const)
+      failures.row(`a kept record: ${name}`, () => {
+        fs.writeFileSync(current, text);
+        const { contributors } = load(() => answer(first));
+        assert.deepEqual(contributors, demo(first));
+        assert.equal(asked.length, 1);
+      });
+  });
 
   // A save during the evaluation.
   let saves = 0;
@@ -179,59 +207,71 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     if (saves++ < limit) fs.writeFileSync(helper, `// save ${saves}\n`);
     return result;
   };
-  fs.writeFileSync(helper, "// v3\n");
-  load(saving(1));
-  assert.equal(asked.length, 2, "a stale evaluation was accepted");
-  load(unexpected);
-  fs.writeFileSync(helper, "// v4\n");
-  saves = 0;
-  const unsettled = load(saving(Infinity));
-  assert.equal(asked.length, 3, "the attempts are bounded");
-  assert.deepEqual(unsettled.contributors, initial.contributors);
-  load(() => answer(first));
-  assert.equal(asked.length, 1, "an unsettled evaluation was kept");
+  failures.row("one save during the evaluation", () => {
+    fs.writeFileSync(helper, "// v3\n");
+    load(saving(1));
+    assert.equal(asked.length, 2, "a stale evaluation was accepted");
+    load(unexpected);
+  });
+  failures.row("saves without an end", () => {
+    fs.writeFileSync(helper, "// v4\n");
+    saves = 0;
+    const unsettled = load(saving(Infinity));
+    assert.equal(asked.length, 3, "the attempts are bounded");
+    assert.deepEqual(unsettled.contributors, demo(first));
+    load(() => answer(first));
+    assert.equal(asked.length, 1, "an unsettled evaluation was kept");
+  });
 
   // An answer that no process could hold still proves nothing.
-  fs.writeFileSync(helper, "// v5\n");
-  const unproven = load(() => ({
-    ...answer(first),
-    dependencies: [
-      LintConfigCase.fileRecord(config),
-      { ...LintConfigCase.fileRecord(helper), identityStable: false },
-    ],
-  }));
-  assert.ok(unproven.hostInputs!.includes(helper));
-  assert.equal(helper in unproven.hostInputHashes!, false);
-  assert.equal(helper in unproven.hostInputRealpaths!, false);
+  failures.row("a record that did not hold still", () => {
+    fs.writeFileSync(helper, "// v5\n");
+    const unproven = load(() => ({
+      ...answer(first),
+      dependencies: [
+        LintConfigCase.fileRecord(config),
+        { ...LintConfigCase.fileRecord(helper), identityStable: false },
+      ],
+    }));
+    assert.ok(unproven.hostInputs!.includes(helper));
+    assert.equal(helper in unproven.hostInputHashes!, false);
+    assert.equal(helper in unproven.hostInputRealpaths!, false);
+  });
 
-  fs.writeFileSync(helper, "ttsc:host-input:directory\0");
-  const marker = load(() => answer(first), false);
-  assert.ok(marker.hostInputs!.includes(helper));
-  assert.equal(marker.hostInputRealpaths?.[helper], helper);
-  assert.equal(
-    Object.hasOwn(marker.hostInputHashes!, helper),
-    false,
-    "lint published the directory marker for a file",
-  );
+  failures.row("a dependency that holds the directory marker", () => {
+    fs.writeFileSync(helper, "ttsc:host-input:directory\0");
+    const marker = load(() => answer(first), false);
+    assert.ok(marker.hostInputs!.includes(helper));
+    assert.equal(marker.hostInputRealpaths?.[helper], helper);
+    assert.equal(
+      Object.hasOwn(marker.hostInputHashes!, helper),
+      false,
+      "lint published the directory marker for a file",
+    );
+  });
   fs.writeFileSync(helper, "// v5\n");
 
   // A later evaluator read cannot replace a withheld discovery proof.
-  for (const explicit of [true, false]) {
-    fs.writeFileSync(config, "ttsc:host-input:directory\0");
-    const context = LintConfigCase.context(config);
-    const plugin = explicit ? context.plugin : { transform: "@ttsc/lint" };
-    const input = { ...context, plugin };
-    const observed = describeLintPlugin(input, {
-      cached: false,
-      evaluate: () => {
-        fs.writeFileSync(config, '{"extends":"./base.ts"}');
-        return answer(first);
+  for (const explicit of [true, false])
+    failures.row(
+      `${explicit ? "a named" : "a discovered"} config that holds the marker`,
+      () => {
+        fs.writeFileSync(config, "ttsc:host-input:directory\0");
+        const context = LintConfigCase.context(config);
+        const plugin = explicit ? context.plugin : { transform: "@ttsc/lint" };
+        const input = { ...context, plugin };
+        const observed = describeLintPlugin(input, {
+          cached: false,
+          evaluate: () => {
+            fs.writeFileSync(config, '{"extends":"./base.ts"}');
+            return answer(first);
+          },
+        });
+        assert.ok(observed.hostInputs!.includes(config));
+        assert.equal(observed.hostInputRealpaths?.[config], config);
+        assert.equal(Object.hasOwn(observed.hostInputHashes!, config), false);
       },
-    });
-    assert.ok(observed.hostInputs!.includes(config));
-    assert.equal(observed.hostInputRealpaths?.[config], config);
-    assert.equal(Object.hasOwn(observed.hostInputHashes!, config), false);
-  }
+    );
 
   // A path keeps no proof when one of two records of it proves nothing, in
   // either order, nor when its recorded state is gone.
@@ -256,18 +296,19 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     ["file alone", [helperFile, { ...helperEntry, identityStable: false }]],
     ["entry alone", [helperEntry, { ...helperFile, identityStable: false }]],
     ["a created name", [vanished]],
-  ] as const) {
-    const { hostInputHashes, hostInputRealpaths, hostInputs } = load(
-      () => ({
-        ...answer(first),
-        dependencies: [LintConfigCase.fileRecord(config), ...records],
-      }),
-      false,
-    );
-    assert.ok(hostInputs!.includes(helper), name);
-    assert.equal(helper in hostInputHashes!, false, name);
-    assert.equal(helper in hostInputRealpaths!, false, name);
-  }
+  ] as const)
+    failures.row(`a path without proof: ${name}`, () => {
+      const { hostInputHashes, hostInputRealpaths, hostInputs } = load(
+        () => ({
+          ...answer(first),
+          dependencies: [LintConfigCase.fileRecord(config), ...records],
+        }),
+        false,
+      );
+      assert.ok(hostInputs!.includes(helper));
+      assert.equal(helper in hostInputHashes!, false);
+      assert.equal(helper in hostInputRealpaths!, false);
+    });
 
   // A typed base is evaluated by itself, and answers the native host too.
   const typedAnswer = (file: string) =>
@@ -278,46 +319,47 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
             { configFile: base, chain: [config, base] },
             { namespace: "own", source: second },
           ],
+          environment: { reads: [] },
           value: { extends: "./base.ts" },
         }
       : {
           dependencies: [LintConfigCase.fileRecord(base)],
           entries: [{ namespace: "typed", source: first }],
+          environment: { reads: [] },
           value: { rules: { "no-var": "error" } },
         };
-  fs.writeFileSync(config, '{"extends":"./base.ts","rules":{}}');
-  load(typedAnswer, false);
-  const native = cachePath("v14", "config-graph", base);
-  assert.equal(fs.existsSync(native), false, "a disabled cache was written");
-  const typed = load(typedAnswer);
-  assert.deepEqual(asked, [[config], [config, base]]);
-  assert.deepEqual(typed.contributors, [
-    { name: "typed", source: first },
-    { name: "own", source: second },
-  ]);
-  assert.ok(typed.hostInputs!.includes(base));
-  assert.deepEqual(JSON.parse(fs.readFileSync(native, "utf8")), {
-    value: { rules: { "no-var": "error" } },
-    dependencies: [LintConfigCase.fileRecord(base)],
-    dependenciesTracked: true,
+  failures.row("a typed base", () => {
+    fs.writeFileSync(config, '{"extends":"./base.ts","rules":{}}');
+    load(typedAnswer, false);
+    const native = cachePath("v16", "config-graph", base);
+    assert.equal(fs.existsSync(native), false, "a disabled cache was written");
+    const typed = load(typedAnswer);
+    assert.deepEqual(asked, [[config], [config, base]]);
+    assert.deepEqual(typed.contributors, [
+      { name: "typed", source: first },
+      { name: "own", source: second },
+    ]);
+    assert.ok(typed.hostInputs!.includes(base));
+    assert.deepEqual(JSON.parse(fs.readFileSync(native, "utf8")), {
+      value: { rules: { "no-var": "error" } },
+      dependencies: [LintConfigCase.fileRecord(base)],
+      dependenciesTracked: true,
+      // Nothing was asked, so the answer is the digest of no byte.
+      environment: { reads: [], digest: LintConfigCase.sha256("") },
+    });
+    assert.equal(
+      fs.existsSync(cachePath("v16", "config-graph", config)),
+      false,
+      "the native host reads a JSON config itself",
+    );
+    assert.deepEqual(load(unexpected).contributors, typed.contributors);
+    fs.writeFileSync(base, "export default {}; // v2\n");
+    load(typedAnswer);
+    assert.equal(asked.length, 2, "an edited base was no input");
   });
-  assert.equal(
-    fs.existsSync(cachePath("v14", "config-graph", config)),
-    false,
-    "the native host reads a JSON config itself",
-  );
-  assert.deepEqual(load(unexpected).contributors, typed.contributors);
-  fs.writeFileSync(base, "export default {}; // v2\n");
-  load(typedAnswer);
-  assert.equal(asked.length, 2, "an edited base was no input");
 
   // Both evaluations can read one directory. Names add up, and a whole listing
   // decides for both.
-  const listed = path.join(root, "listed");
-  const linked = path.join(listed, "link");
-  fs.mkdirSync(path.join(listed, "sub"), { recursive: true });
-  fs.writeFileSync(path.join(listed, "a.txt"), "");
-  fs.symlinkSync(first, linked, "junction");
   const listing = {
     digest: LintConfigCase.sha256(
       [
@@ -350,63 +392,102 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     };
   const elsewhere = LintConfigCase.sha256("another listing");
   const cached = { digest: elsewhere, scope: "cache" } as const;
-  for (const [index, [outer, inner, inputs, reads]] of (
+  for (const [title, outer, inner, inputs, reads] of [
     [
-      [named("1.js", cached), named("2.js"), true, ["1.js", "2.js"]],
-      [named("1.js"), named("2.js", cached), true, ["1.js", "2.js"]],
-      [listing, named("1.js"), false, ["other.txt", "1.js"]],
-      [named("1.js"), listing, false, ["other.txt", "1.js"]],
-    ] as [
-      LintConfigCase.Dependency,
-      LintConfigCase.Dependency,
-      boolean,
-      string[],
-    ][]
-  ).entries()) {
-    fs.writeFileSync(
-      config,
-      `{"extends":"./base.ts"}${"\n".repeat(index + 1)}`,
-    );
-    const merged = load(sharing(outer, inner));
-    assert.equal(asked.length, 2);
-    load(unexpected);
-    for (const name of reads) {
-      const file = path.join(listed, name);
-      if (inputs)
-        assert.ok(merged.hostInputs!.includes(file), `${index}: ${name}`);
-      fs.writeFileSync(file, "");
-      load(sharing(outer, inner));
-      assert.notEqual(asked.length, 0, `${index}: a created ${name}`);
-      fs.rmSync(file);
+      "two names, the first for the cache",
+      named("1.js", cached),
+      named("2.js"),
+      true,
+      ["1.js", "2.js"],
+    ],
+    [
+      "two names, the second for the cache",
+      named("1.js"),
+      named("2.js", cached),
+      true,
+      ["1.js", "2.js"],
+    ],
+    [
+      "a listing and a name",
+      listing,
+      named("1.js"),
+      false,
+      ["other.txt", "1.js"],
+    ],
+    [
+      "a name and a listing",
+      named("1.js"),
+      listing,
+      false,
+      ["other.txt", "1.js"],
+    ],
+  ] as [
+    string,
+    LintConfigCase.Dependency,
+    LintConfigCase.Dependency,
+    boolean,
+    string[],
+  ][])
+    failures.row(`one directory read twice: ${title}`, () => {
+      fs.writeFileSync(config, `{"extends":"./base.ts","name":"${title}"}`);
+      const merged = load(sharing(outer, inner));
+      assert.equal(asked.length, 2);
       load(unexpected);
-    }
-  }
+      for (const name of reads) {
+        const file = path.join(listed, name);
+        if (inputs) assert.ok(merged.hostInputs!.includes(file), name);
+        fs.writeFileSync(file, "");
+        try {
+          load(sharing(outer, inner));
+          assert.notEqual(asked.length, 0, `a created ${name}`);
+        } finally {
+          fs.rmSync(file);
+        }
+        load(unexpected);
+      }
+    });
   // A path that one evaluation could not hold proves nothing for both.
   const loose = { ...LintConfigCase.fileRecord(helper), identityStable: false };
   const held = LintConfigCase.fileRecord(helper);
   for (const [name, outer, inner] of [
     ["held by the base", loose, held],
     ["held by the config", held, loose],
-  ] as const) {
-    fs.writeFileSync(config, `{"extends":"./base.ts","name":"${name}"}`);
-    for (const again of ["first", "again"]) {
-      const { hostInputHashes } = load(sharing(outer, inner));
-      assert.notEqual(asked.length, 0, `${name}: an unproven answer was kept`);
-      assert.equal(helper in hostInputHashes!, false, `${name}, ${again}`);
-    }
-  }
-  for (const [outer, inner] of [
+  ] as const)
+    failures.row(`one file read twice: ${name}`, () => {
+      fs.writeFileSync(config, `{"extends":"./base.ts","name":"${name}"}`);
+      for (const again of ["first", "again"]) {
+        const { hostInputHashes } = load(sharing(outer, inner));
+        assert.notEqual(asked.length, 0, `${again}: an unproven answer stood`);
+        assert.equal(helper in hostInputHashes!, false, again);
+      }
+    });
+  for (const [name, outer, inner] of [
     [
+      "a name in two states",
       named("1.js"),
       named("1.js", { entries: { "1.js": LintConfigCase.sha256("file\0") } }),
     ],
-    [listing, named("1.js", { digest: elsewhere })],
-    [named("1.js", { digest: elsewhere }), listing],
-    [named("1.js"), named("2.js", { realpath: root })],
+    [
+      "a listing and a name of another",
+      listing,
+      named("1.js", { digest: elsewhere }),
+    ],
+    [
+      "a name of another listing and a listing",
+      named("1.js", { digest: elsewhere }),
+      listing,
+    ],
+    [
+      "two names under two targets",
+      named("1.js"),
+      named("2.js", { realpath: root }),
+    ],
   ] as const)
-    assert.throws(
-      () => load(sharing(outer, inner), false),
-      /config dependency changed between base evaluations: .*listed$/,
+    failures.row(`one directory changed between: ${name}`, () =>
+      assert.throws(
+        () => load(sharing(outer, inner), false),
+        /config dependency changed between base evaluations: .*listed$/,
+      ),
     );
 
   // Refusals. The cache is off, so none is answered by an earlier load.
@@ -460,7 +541,8 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     ],
     [
       "one Go name twice",
-      plugins("a-b", "a_b"),
+      // The names are compared once the whole evaluation was accepted.
+      { ...plugins("a-b", "a_b"), environment: { reads: [] } },
       /contributor namespaces collide after Go normalization: "a-b", "a_b" all normalize to "a_b"/,
     ],
     ["a relative base", request([config, "base.ts"], "base.ts"), malformedBase],
@@ -518,19 +600,81 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
       { dependencies: [proof[0], { ...proof[0], ...edit }], entries: [] },
       malformedProof,
     ]),
+    ...[
+      undefined,
+      null,
+      {},
+      { reads: "CI" },
+      { reads: [""] },
+      { reads: [1] },
+      { reads: [], listing: null },
+      { reads: [], listing: { values: true } },
+      { reads: [], listing: { unlisted: "^_$" } },
+      { reads: [], listing: { unlisted: "", values: true } },
+      { reads: [], listing: { unlisted: "(", values: true } },
+    ].map((environment): [string, unknown, RegExp] => [
+      `the environment ${JSON.stringify(environment)}`,
+      { dependencies: proof, entries: [], environment },
+      /returned a malformed environment record/,
+    ]),
   ] as [string, unknown, RegExp][])
-    assert.throws(
-      () => load(() => value, false),
-      (error: Error) => {
-        assert.match(error.message, reason, name);
-        assert.ok(error.message.includes(config), name);
-        return true;
-      },
-      name,
+    failures.row(`refused: ${name}`, () =>
+      assert.throws(
+        () => load(() => value, false),
+        (error: Failure) => {
+          assert.match(error.message, reason);
+          assert.ok(error.message.includes(config));
+          // A source that is missing can also come after the config.
+          const [, source] =
+            /existing directory: (.*)$/.exec(error.message) ?? [];
+          assert.deepEqual(
+            error.hostInputs?.sort(),
+            [config, ...(source === undefined ? [] : [source])].sort(),
+          );
+          return true;
+        },
+      ),
     );
-  assert.throws(
-    () =>
-      load((file) => {
+
+  // A refusal names what a repair may touch: the config, what an evaluation
+  // read, and what the failed one names itself (samchon/ttsc#3903).
+  const unread = path.join(root, "unread.ts");
+  for (const [name, evaluate, reason, inputs] of [
+    [
+      "an entry made by the helper",
+      () => ({
+        dependencies: [
+          ...proof,
+          LintConfigCase.fileRecord(helper),
+          { ...LintConfigCase.fileRecord(base), scope: "cache" },
+          named("level.js"),
+        ],
+        entries: [{ namespace: "Demo", source: first }],
+      }),
+      /namespace "Demo" must match/,
+      [config, helper, path.join(listed, "level.js")],
+    ],
+    [
+      "a base that fails after its config",
+      (file: string) => {
+        if (file === config) return typedAnswer(file);
+        throw Object.assign(new Error("not ready"), { hostInputs: [unread] });
+      },
+      /^not ready$/,
+      [config, unread],
+    ],
+    [
+      "a base that fails without a word on its inputs",
+      (file: string) => {
+        if (file === config) return typedAnswer(file);
+        throw new Error("no interpreter");
+      },
+      /^no interpreter$/,
+      [config],
+    ],
+    [
+      "a base that read another config",
+      (file: string) => {
         const result = typedAnswer(file);
         if (file === base)
           result.dependencies.push({
@@ -538,7 +682,23 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
             digest: LintConfigCase.sha256("another"),
           });
         return result;
-      }, false),
-    /config dependency changed between base evaluations: .*lint\.config\.json$/,
-  );
+      },
+      /config dependency changed between base evaluations: .*lint\.config\.json$/,
+      [base, config],
+    ],
+  ] as [string, (file: string) => unknown, RegExp, string[]][])
+    failures.row(`the files of a repair: ${name}`, () =>
+      assert.throws(
+        () => load(evaluate, false),
+        (error: Failure) => {
+          assert.match(error.message, reason);
+          assert.deepEqual(error.hostInputs?.sort(), inputs.sort());
+          return true;
+        },
+      ),
+    );
+  failures.throwIfFailed("the descriptor factory decided otherwise");
 }
+
+/** What the launcher adds to the files of a watch when the factory throws. */
+type Failure = Error & { hostInputs?: string[] };

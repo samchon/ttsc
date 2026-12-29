@@ -30,8 +30,8 @@ export interface ILedger {}
  * 2. Remove its citation and require a report.
  * 3. Require the modeled gate to withhold the failing graph corpus.
  *
- * @evidence contracts/testing.md#behavioral-verification runGraphHints produces a nonempty corpus for a satisfied graph, then reports an uncited graph and suppresses its corpus through the helper gate.
- * @evidence contracts/testing.md#independent-expectations The modeled host gate permits hints only after Check reports no failure and supplies state. Presence of a report and absence of hints specify the failing half; the test does not invoke the production LSP gate.
+ * @evidence contracts/testing.md#behavioral-verification runGraphHints produces a nonempty corpus for a satisfied graph. Without the citation it reports the file and its section as owed, and the helper gate suppresses the corpus.
+ * @evidence contracts/testing.md#independent-expectations The modeled host gate permits hints only after Check reports no failure and supplies state. The two owed targets are the units the authored document holds; the test does not invoke the production LSP gate.
  * @evidence contracts/testing.md#distinguishing-cases Two otherwise equivalent document graphs differ only by the source acknowledgement. The passing half rejects unconditional withholding, and the reporting half rejects unconditional publication.
  * @evidence contracts/testing.md#execution-ownership TestHintsFollowThePassingGate is the Go unit entry discovered beside the native package. Its runGraphHints fixture executes Check and the simulated passing gate before Hints in the same process; it does not launch an editor, LSP host or native artifact.
  */
@@ -40,7 +40,7 @@ func TestHintsFollowThePassingGate(t *testing.T) {
     "docs/pricing.md": "## Sale Price {#sale-price}\n",
     "src/sale.ts":     hintsSatisfiedSource,
   }, hintsMarkdownConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if len(satisfied) == 0 {
     t.Fatal("a passing graph must publish a corpus")
   }
@@ -49,9 +49,7 @@ func TestHintsFollowThePassingGate(t *testing.T) {
     "docs/pricing.md": "## Sale Price {#sale-price}\n",
     "src/sale.ts":     "export interface ISale {\n  price: number;\n}\n",
   }, hintsMarkdownConfig)
-  if len(failures) == 0 {
-    t.Fatal("expected the unacknowledged document to be reported")
-  }
+  assertOwed(t, failures, "docs/pricing.md", "docs/pricing.md#sale-price")
   if len(withdrawn) != 0 {
     t.Fatalf(
       "a reporting graph publishes no corpus; got %d hints:\n%s",

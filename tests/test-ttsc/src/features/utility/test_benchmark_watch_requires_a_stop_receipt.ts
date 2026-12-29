@@ -223,6 +223,7 @@ function launch(kind: "plain" | "automovie" = "plain", failed = false) {
     "candidate",
     kind,
     () => child as unknown as ChildProcess,
+    (launcher) => launcher.kill("SIGKILL"),
   );
   child.stdout.write(`[ttsc] watch build ${failed ? "failed" : "complete"}\n`);
   return { session, child, requests, kills, end, ack };

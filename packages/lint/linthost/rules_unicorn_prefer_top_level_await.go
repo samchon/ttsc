@@ -2,13 +2,14 @@
 // produces a flat sequence and surfaces rejections through the host. Outside
 // functions, classes and namespaces the rule reports
 //
-//   - a promise chain, `load().then(use)`;
+//   - a promise chain, a call of `.then`, `.catch` or `.finally`;
 //   - an async function called where it is written, `(async () => { … })()`;
 //   - a call of an async function that the file declares, `main()`.
 //
-// AST-only. A chain is reported once, at its outermost `.then`. A promise that
+// AST-only. A chain is reported once, at its outermost call. A promise that
 // is awaited already, kept in a variable, discarded by `void`, or handed to
-// `Promise.all` and its siblings, is left alone, and so are generators and the
+// `Promise.all` and its siblings, also as a branch of `?:`, `&&`, `||` or `??`,
+// is left alone, and so are generators and the
 // `.cjs` and `.cts` files, which cannot await at the top level.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-top-level-await.md
 package linthost
@@ -31,10 +32,10 @@ func (unicornPreferTopLevelAwait) Check(ctx *Context, node *shimast.Node) {
   message := ""
   switch {
   case callee.Kind == shimast.KindPropertyAccessExpression:
-    if identifierText(callee.Name()) != "then" {
+    if !unicornContinuesPromise(callee) {
       return
     }
-    message = "Prefer top-level `await` over `.then` chains in ES modules."
+    message = "Prefer top-level `await` over promise chains in ES modules."
   case isPlainAsyncFunction(callee):
     message = "Prefer top-level `await` over an async function called where it is written."
   case callee.Kind == shimast.KindIdentifier:
@@ -69,38 +70,33 @@ func unicornMayAwaitAt(node *shimast.Node) bool {
   return true
 }
 
+// unicornContinuesPromise reports whether access is a method of a promise that
+// takes a callback.
+func unicornContinuesPromise(access *shimast.Node) bool {
+  switch identifierText(access.Name()) {
+  case "then", "catch", "finally":
+    return true
+  }
+  return false
+}
+
 // unicornPromiseIsHandled reports whether the promise of call is awaited, kept
 // in a variable, discarded by `void`, collected by a method of `Promise`, or
-// continued by a later `.then`, which is the one to report.
+// continued by a later call of its chain, which is the one to report.
 func unicornPromiseIsHandled(ctx *Context, call *shimast.Node) bool {
-  promise := call
-  for {
-    for promise.Parent.Kind == shimast.KindParenthesizedExpression {
-      promise = promise.Parent
-    }
-    access := promise.Parent
-    if access.Kind != shimast.KindPropertyAccessExpression || access.Parent.Kind != shimast.KindCallExpression ||
-      access.Parent.Expression() != access {
-      break
-    }
-    switch identifierText(access.Name()) {
-    case "then":
-      return true
-    case "catch", "finally":
-    default:
-      return false
-    }
-    promise = access.Parent
-  }
+  promise := skipParents(call)
   parent := promise.Parent
   switch parent.Kind {
+  case shimast.KindPropertyAccessExpression:
+    return unicornContinuesPromise(parent) && parent.Parent.Kind == shimast.KindCallExpression && parent.Parent.Expression() == parent
   case shimast.KindAwaitExpression, shimast.KindVoidExpression, shimast.KindVariableDeclaration:
     return true
   case shimast.KindBinaryExpression:
-    assignment := parent.AsBinaryExpression()
-    return assignment.Right == promise && isAssignmentOperator(assignment.OperatorToken.Kind)
+    if assignment := parent.AsBinaryExpression(); isAssignmentOperator(assignment.OperatorToken.Kind) {
+      return assignment.Right == promise
+    }
   }
-  if parent.Kind != shimast.KindArrayLiteralExpression || parent.Parent.Kind != shimast.KindCallExpression {
+  if parent = unicornValueParent(promise); parent.Kind != shimast.KindArrayLiteralExpression || parent.Parent.Kind != shimast.KindCallExpression {
     return false
   }
   for _, method := range []string{"all", "allSettled", "any", "race"} {
@@ -109,6 +105,31 @@ func unicornPromiseIsHandled(ctx *Context, call *shimast.Node) bool {
     }
   }
   return false
+}
+
+// unicornValueParent returns the node that receives promise, past parentheses
+// and past each `?:`, `&&`, `||` and `??` that may give it as its value.
+func unicornValueParent(promise *shimast.Node) *shimast.Node {
+  for child, parent := promise, promise.Parent; ; child, parent = parent, parent.Parent {
+    switch parent.Kind {
+    case shimast.KindParenthesizedExpression:
+      continue
+    case shimast.KindConditionalExpression:
+      if parent.AsConditionalExpression().Condition != child {
+        continue
+      }
+    case shimast.KindBinaryExpression:
+      switch binary := parent.AsBinaryExpression(); binary.OperatorToken.Kind {
+      case shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+        continue
+      case shimast.KindAmpersandAmpersandToken:
+        if binary.Right == child {
+          continue
+        }
+      }
+    }
+    return parent
+  }
 }
 
 // unicornNamesAsyncFunction reports whether name reads an async function that

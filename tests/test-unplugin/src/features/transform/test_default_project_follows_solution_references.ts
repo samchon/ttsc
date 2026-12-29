@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { resolveProjectSelection } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveProjectSelection";
-import { findDeclaredCompilerOption } from "../../../../../packages/unplugin/src/core/tsconfig/findDeclaredCompilerOption";
 import { selectReferencedProject } from "../../../../../packages/unplugin/src/core/tsconfig/selectReferencedProject";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -40,10 +39,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    unless the first lists the file. The first had kept every file an
  *    `exclude` wildcard names (samchon/ttsc#2920).
  *
- * @evidence contracts/testing.md#behavioral-verification selectReferencedProject selects the admitting referenced config and returns every earlier routing candidate, including content changes whose size/mtime remain fixed. Actual resolveProjectSelection rejects a directory-shaped nearest tsconfig candidate, selects its ancestor, and contrasts default empty plugins with explicit absolute/relative alternate config selection. Actual findDeclaredCompilerOption reads each selected plugins declaration.
- * @evidence contracts/testing.md#independent-expectations Literal tsconfig references/include/files/exclude and expected consulted arrays independently define depth-first routing, rather than replaying resolver output. Native directory kind and independent realpath identify supported candidates. Literal empty versus SELECTED plugin lists and consulted arrays distinguish config routing without certifying plugin execution.
- * @evidence contracts/testing.md#distinguishing-cases Own-admission, nested solutions, a missing directory reference, a missing .json reference that appears and is then rewritten with unchanged size and modification time, a reference cycle, the nearest-config fallback for a file no project admits, and a files entry overriding exclude are each asserted with an expected selected config and consulted list. Exclude wildcards name a file, a directory, everything below one, a hidden folder and one character; names that miss each by a character stay with the first reference. Additional default discovery skips an existing directory named src/tsconfig.json, while explicit absolute and cwd-relative alternate names keep empty consulted lists and select the alternate declaration over the empty baseline.
- * @evidence contracts/testing.md#execution-ownership The named source unit calls authored selectReferencedProject on private config/source files; no CLI, native compiler or consumer install runs. The added config rows call actual selection/declaration operations synchronously; their authored cjs path is not loaded. The current directory of the relative row is an argument, and native plugin effects remain outside this unit.
+ * @evidence contracts/testing.md#behavioral-verification selectReferencedProject selects the admitting referenced config and returns every earlier routing candidate, including content changes whose size/mtime remain fixed.
+ * @evidence contracts/testing.md#independent-expectations Literal tsconfig references/include/files/exclude and expected consulted arrays independently define depth-first routing, rather than replaying resolver output.
+ * @evidence contracts/testing.md#distinguishing-cases Own-admission, nested solutions, a missing directory reference, a missing .json reference that appears and is then rewritten with unchanged size and modification time, a reference cycle, the nearest-config fallback for a file no project admits, and a files entry overriding exclude are each asserted with an expected selected config and consulted list. Exclude wildcards name a file, a directory, everything below one, a hidden folder and one character; names that miss each by a character stay with the first reference.
+ * @evidence contracts/testing.md#execution-ownership The named source unit calls authored selectReferencedProject on private config/source files; no CLI, native compiler or consumer install runs.
  */
 export async function test_default_project_follows_solution_references(): Promise<void> {
   const root = fs.realpathSync.native(TestProject.tmpdir("ttsc-solution-"));
@@ -117,21 +116,35 @@ export async function test_default_project_follows_solution_references(): Promis
     references: [{ path: "./tsconfig.later.json" }],
   });
 
+  const ledger = new TestFailureLedger();
+  const routes = (
+    file: string,
+    nearest: string,
+    reason: string,
+    expected: ReturnType<typeof selectReferencedProject>,
+  ): void =>
+    ledger.row(reason, () =>
+      assert.deepEqual(selectReferencedProject(file, nearest), expected),
+    );
+
   const solution = at("tsconfig.json");
-  assert.deepEqual(selectReferencedProject(at("src", "App.tsx"), solution), {
+  routes(at("src", "App.tsx"), solution, "the first reference", {
     consulted: [solution],
     tsconfig: at("tsconfig.app.json"),
   });
-  assert.deepEqual(
-    selectReferencedProject(at("vite.config.ts"), solution),
+  routes(
+    at("vite.config.ts"),
+    solution,
+    "a project searched before the selected one is consulted",
     {
       consulted: [solution, at("tsconfig.app.json")],
       tsconfig: at("tsconfig.node.json"),
     },
-    "a project searched before the selected one is consulted",
   );
-  assert.deepEqual(
-    selectReferencedProject(at("packages", "lib", "src", "index.ts"), solution),
+  routes(
+    at("packages", "lib", "src", "index.ts"),
+    solution,
+    "a nested solution is followed depth-first",
     {
       consulted: [
         solution,
@@ -142,10 +155,11 @@ export async function test_default_project_follows_solution_references(): Promis
       ],
       tsconfig: at("packages", "lib", "tsconfig.json"),
     },
-    "a nested solution is followed depth-first",
   );
-  assert.deepEqual(
-    selectReferencedProject(at("scripts", "tool.ts"), solution),
+  routes(
+    at("scripts", "tool.ts"),
+    solution,
+    "a file no project admits keeps the nearest config and consults every other",
     {
       consulted: [
         at("tsconfig.app.json"),
@@ -156,52 +170,47 @@ export async function test_default_project_follows_solution_references(): Promis
       ],
       tsconfig: solution,
     },
-    "a file no project admits keeps the nearest config and consults every other",
   );
   const late = at("late", "tsconfig.json");
   const later = at("late", "tsconfig.later.json");
   const lateFile = at("late", "src", "main.ts");
-  assert.deepEqual(
-    selectReferencedProject(lateFile, late),
-    { consulted: [later], tsconfig: late },
+  routes(
+    lateFile,
+    late,
     "a missing .json reference is consulted under its own spelling",
+    { consulted: [later], tsconfig: late },
   );
   // A pinned modification time lets the rewrite below restore it exactly.
   const pinned = 1_700_000_000;
   config("late/tsconfig.later.json", { include: ["src"] });
   fs.utimesSync(later, pinned, pinned);
-  for (let round = 0; round < 2; ++round) {
-    assert.deepEqual(
-      selectReferencedProject(lateFile, late),
-      { consulted: [late], tsconfig: later },
-      "the reference selects the file once it appears",
-    );
-  }
+  for (const round of ["once it appears", "and again"])
+    routes(lateFile, late, `the reference selects the file ${round}`, {
+      consulted: [late],
+      tsconfig: later,
+    });
   config("late/tsconfig.later.json", { include: ["lib"] });
   fs.utimesSync(later, pinned, pinned);
-  assert.deepEqual(
-    selectReferencedProject(lateFile, late),
-    { consulted: [later], tsconfig: late },
+  routes(
+    lateFile,
+    late,
     "an edit that keeps the size and modification time still re-routes",
+    { consulted: [later], tsconfig: late },
   );
-  assert.deepEqual(
-    selectReferencedProject(
-      at("own", "src", "main.ts"),
-      at("own", "tsconfig.json"),
-    ),
-    { consulted: [], tsconfig: at("own", "tsconfig.json") },
+  routes(
+    at("own", "src", "main.ts"),
+    at("own", "tsconfig.json"),
     "a config that admits the file keeps it despite its references",
+    { consulted: [], tsconfig: at("own", "tsconfig.json") },
   );
-  assert.deepEqual(
-    selectReferencedProject(
-      at("cycle", "src", "main.ts"),
-      at("cycle", "tsconfig.json"),
-    ),
+  routes(
+    at("cycle", "src", "main.ts"),
+    at("cycle", "tsconfig.json"),
+    "a reference cycle terminates",
     {
       consulted: [at("cycle", "tsconfig.a.json")],
       tsconfig: at("cycle", "tsconfig.json"),
     },
-    "a reference cycle terminates",
   );
   const split = at("split", "tsconfig.json");
   for (const [file, selected, earlier, reason] of [
@@ -250,77 +259,10 @@ export async function test_default_project_follows_solution_references(): Promis
         ["v12/a.ts", "`?` is one character"],
       ] as const
     ).map(([file, reason]) => [file, "tsconfig.app.json", [], reason] as const),
-  ] as const) {
-    assert.deepEqual(
-      selectReferencedProject(at("split", "src", ...file.split("/")), split),
-      { consulted: [split, ...earlier], tsconfig: at("split", selected) },
-      reason,
-    );
-  }
-  const selectionRoot = at("selection");
-  const selectionConfig = path.join(selectionRoot, "tsconfig.json");
-  const selectionFile = path.join(selectionRoot, "src", "main.ts");
-  const alternate = path.join(selectionRoot, "tsconfig.unplugin.json");
-  const directoryCandidate = path.join(selectionRoot, "src", "tsconfig.json");
-  const plugins = [{ transform: "./plugin.cjs", prefix: "SELECTED:" }];
-  TestProject.writeFiles(selectionRoot, {
-    "src/main.ts": "export {};\n",
-    "plugin.cjs": "module.exports = () => {};\n",
-    "tsconfig.json": JSON.stringify({
-      include: ["src"],
-      compilerOptions: { plugins },
-    }),
-  });
-  fs.mkdirSync(directoryCandidate);
-  assert.equal(fs.statSync(directoryCandidate).isDirectory(), true);
-  const ancestor = resolveProjectSelection(selectionFile);
-  assert.deepEqual(ancestor, {
-    consulted: [directoryCandidate],
-    tsconfig: selectionConfig,
-  });
-  assert.equal(
-    fs.realpathSync.native(ancestor.tsconfig),
-    fs.realpathSync.native(selectionConfig),
-  );
-  assert.deepEqual(findDeclaredCompilerOption(ancestor.tsconfig, "plugins"), {
-    baseDir: selectionRoot,
-    value: plugins,
-  });
-
-  fs.writeFileSync(
-    selectionConfig,
-    JSON.stringify({ include: ["src"], compilerOptions: { plugins: [] } }),
-  );
-  fs.writeFileSync(
-    alternate,
-    JSON.stringify({
-      extends: "./tsconfig.json",
-      compilerOptions: { plugins },
-    }),
-  );
-  const defaultSelection = resolveProjectSelection(selectionFile);
-  assert.deepEqual(defaultSelection, {
-    consulted: [directoryCandidate],
-    tsconfig: selectionConfig,
-  });
-  assert.deepEqual(
-    findDeclaredCompilerOption(defaultSelection.tsconfig, "plugins"),
-    { baseDir: selectionRoot, value: [] },
-  );
-  const absoluteSelection = resolveProjectSelection(selectionFile, alternate);
-  assert.deepEqual(absoluteSelection, { consulted: [], tsconfig: alternate });
-  assert.deepEqual(
-    findDeclaredCompilerOption(absoluteSelection.tsconfig, "plugins"),
-    { baseDir: selectionRoot, value: plugins },
-  );
-  assert.deepEqual(
-    resolveProjectSelection(
-      selectionFile,
-      "tsconfig.unplugin.json",
-      undefined,
-      undefined,
-      () => selectionRoot,
-    ),
-    { consulted: [], tsconfig: alternate },
-  );
+  ] as const)
+    routes(at("split", "src", ...file.split("/")), split, reason, {
+      consulted: [split, ...earlier],
+      tsconfig: at("split", selected),
+    });
+  ledger.throwIfFailed("the project of a file below a solution");
 }

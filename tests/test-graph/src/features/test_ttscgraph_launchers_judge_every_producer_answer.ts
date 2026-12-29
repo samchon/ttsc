@@ -6,9 +6,9 @@ import vm from "node:vm";
 import type { ITtscCapabilityPlugin } from "ttsc";
 
 import { launchGraph } from "../../../../packages/graph/src/internal/launchGraph";
+import { ArtifactPublication } from "../../../../packages/graph/src/model/ArtifactPublication";
 import { TtscGraphSession } from "../../../../packages/graph/src/model/TtscGraphSession";
 import { loadGraph } from "../../../../packages/graph/src/model/loadGraph";
-import { publishArtifactsResident } from "../../../../packages/graph/src/model/publishedArtifacts";
 import { captureProcessOutput } from "../../../../packages/graph/src/nativeExecutable";
 import { TestProject } from "../../../utils/src/TestProject";
 import { abandonTempDirectory } from "../../../utils/src/abandonTempDirectory";
@@ -232,7 +232,7 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
       while (viewer.statuses.length === 0) await settle(1);
       assert.match(viewer.written.stderr, /bundled viewer is missing/u, name);
       const resident = machine(run, [publisher], environment);
-      const result = await publishArtifactsResident(
+      const result = await ArtifactPublication.publishResident(
         { cwd, tsconfig: "tsconfig.json", runExternalCode: false },
         () => undefined,
         resident.host.resolver(),

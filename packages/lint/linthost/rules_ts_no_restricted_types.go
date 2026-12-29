@@ -7,11 +7,9 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "errors"
   "fmt"
-  "io"
   "strings"
   "unicode"
 
@@ -25,12 +23,6 @@ type noRestrictedTypeConfig struct {
   message     string
   fixWith     string
   suggestions []string
-}
-
-type noRestrictedTypeObjectConfig struct {
-  Message json.RawMessage `json:"message"`
-  FixWith json.RawMessage `json:"fixWith"`
-  Suggest json.RawMessage `json:"suggest"`
 }
 
 func (noRestrictedTypes) Name() string { return "typescript/no-restricted-types" }
@@ -91,7 +83,8 @@ func checkNoRestrictedTypeNode(
       reportRestrictedType(ctx, node, configured)
     }
   case shimast.KindExpressionWithTypeArguments:
-    if !isRestrictedTypeHeritage(node) {
+    // The base of a class is a value, which upstream does not check either.
+    if !isTypeOnlyHeritage(node) {
       return
     }
     heritage := node.AsExpressionWithTypeArguments()
@@ -133,18 +126,6 @@ func checkNoRestrictedTypeNode(
   }
 }
 
-// isRestrictedTypeHeritage mirrors the two upstream listener surfaces:
-// TSClassImplements and TSInterfaceHeritage. A class `extends` expression is a
-// runtime value expression and is deliberately excluded, although type
-// references nested in its type arguments are still visited independently.
-func isRestrictedTypeHeritage(node *shimast.Node) bool {
-  clauseNode := node.Parent
-  // An instantiation such as `f<string>` is one outside a heritage clause.
-  return clauseNode.Kind == shimast.KindHeritageClause &&
-    (clauseNode.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
-      clauseNode.Parent.Kind == shimast.KindInterfaceDeclaration)
-}
-
 func reportRestrictedType(
   ctx *Context,
   node *shimast.Node,
@@ -181,168 +162,65 @@ func reportRestrictedType(
   ctx.ReportFixSuggestions(node, message, fix, suggestions...)
 }
 
-// decodeNoRestrictedTypesOptions validates the complete public option shape
-// and preserves object declaration order. Whitespace-equivalent keys collapse
-// exactly as they do in the upstream Map constructor, with the later entry
-// winning deterministically.
+// decodeNoRestrictedTypesOptions reads the names of types in their written order.
+// Names that differ in whitespace only are one name, and the later entry wins, as
+// in the Map of upstream.
 func decodeNoRestrictedTypesOptions(raw json.RawMessage) (map[string]noRestrictedTypeConfig, error) {
-  configured := map[string]noRestrictedTypeConfig{}
-  if len(bytes.TrimSpace(raw)) == 0 {
-    return configured, nil
-  }
-
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  token, err := decoder.Token()
-  if err != nil {
-    return nil, fmt.Errorf("options must be an object: %w", err)
-  }
-  if token != json.Delim('{') {
-    return nil, errors.New("options must be an object")
-  }
-
-  var types json.RawMessage
-  for decoder.More() {
-    token, err = decoder.Token()
-    if err != nil {
-      return nil, err
+  var types []ruleOptionMember
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "types": memberListOption(&types),
+  }); err != nil {
+    refused := err.(*ruleOptionError)
+    switch {
+    case !json.Valid(raw):
+      return nil, fmt.Errorf("decode options.types: %w", refused.cause)
+    case refused.name == "types":
+      return nil, errors.New("options.types must be an object")
     }
-    key, ok := token.(string)
-    if !ok {
-      return nil, errors.New("option keys must be strings")
-    }
-    if key != "types" {
-      return nil, fmt.Errorf("unknown option %q", key)
-    }
-    if err := decoder.Decode(&types); err != nil {
-      return nil, fmt.Errorf("decode options.types: %w", err)
-    }
-  }
-  if err := closeRestrictedTypesObject(decoder, "options"); err != nil {
     return nil, err
   }
-  if len(types) == 0 {
-    return configured, nil
-  }
-  return decodeRestrictedTypesMap(types)
-}
-
-func decodeRestrictedTypesMap(raw json.RawMessage) (map[string]noRestrictedTypeConfig, error) {
-  configured := map[string]noRestrictedTypeConfig{}
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  token, err := decoder.Token()
-  if err != nil {
-    return nil, fmt.Errorf("options.types must be an object: %w", err)
-  }
-  if token != json.Delim('{') {
-    return nil, errors.New("options.types must be an object")
-  }
-  for decoder.More() {
-    token, err = decoder.Token()
+  configured := make(map[string]noRestrictedTypeConfig, len(types))
+  for _, entry := range types {
+    restriction, err := decodeRestrictedTypeConfig(entry.value)
     if err != nil {
-      return nil, err
+      return nil, fmt.Errorf("options.types[%q]: %w", entry.name, err)
     }
-    key, ok := token.(string)
-    if !ok {
-      return nil, errors.New("options.types keys must be strings")
-    }
-    var value json.RawMessage
-    if err := decoder.Decode(&value); err != nil {
-      return nil, fmt.Errorf("decode options.types[%q]: %w", key, err)
-    }
-    restriction, err := decodeRestrictedTypeConfig(value)
-    if err != nil {
-      return nil, fmt.Errorf("options.types[%q]: %w", key, err)
-    }
-    configured[normalizeRestrictedTypeName(key)] = restriction
-  }
-  if err := closeRestrictedTypesObject(decoder, "options.types"); err != nil {
-    return nil, err
+    configured[normalizeRestrictedTypeName(entry.name)] = restriction
   }
   return configured, nil
 }
 
 func decodeRestrictedTypeConfig(raw json.RawMessage) (noRestrictedTypeConfig, error) {
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 {
-    return noRestrictedTypeConfig{}, errors.New("restriction must not be empty")
-  }
-  if bytes.Equal(trimmed, []byte("null")) {
+  if string(raw) == "null" {
     return noRestrictedTypeConfig{}, nil
   }
-  if bytes.Equal(trimmed, []byte("true")) || bytes.Equal(trimmed, []byte("false")) {
-    return noRestrictedTypeConfig{enabled: bytes.Equal(trimmed, []byte("true"))}, nil
+  restriction := noRestrictedTypeConfig{enabled: true}
+  if booleanOption(&restriction.enabled)(raw) == nil || textOption(&restriction.message)(raw) == nil {
+    return restriction, nil
   }
-  if trimmed[0] == '"' {
-    var message string
-    if err := json.Unmarshal(trimmed, &message); err != nil {
-      return noRestrictedTypeConfig{}, errors.New("restriction must be a boolean, string, object, or null")
-    }
-    return noRestrictedTypeConfig{enabled: true, message: message}, nil
-  }
-  if trimmed[0] != '{' {
+  if raw[0] != '{' {
     return noRestrictedTypeConfig{}, errors.New("restriction must be a boolean, string, object, or null")
-  }
-
-  decoder := json.NewDecoder(bytes.NewReader(trimmed))
-  decoder.DisallowUnknownFields()
-  var object noRestrictedTypeObjectConfig
-  if err := decoder.Decode(&object); err != nil {
-    return noRestrictedTypeConfig{}, fmt.Errorf("invalid restriction object: %w", err)
   }
   // The official runtime schema keeps message optional even though its
   // exported TypeScript object type requires one. Empty, fix-only, and
   // suggest-only objects therefore ban with the standard diagnostic.
-  var restriction noRestrictedTypeConfig
-  if len(object.Message) != 0 {
-    if !isRestrictedTypeJSONString(object.Message) ||
-      json.Unmarshal(object.Message, &restriction.message) != nil {
-      return noRestrictedTypeConfig{}, errors.New("restriction object message must be a string")
+  if err := readRuleObjectInAnyCase(raw, map[string]func(json.RawMessage) error{
+    "message": textOption(&restriction.message),
+    "fixWith": textOption(&restriction.fixWith),
+    "suggest": textListOption(&restriction.suggestions),
+  }); err != nil {
+    refused := err.(*ruleOptionError)
+    switch {
+    case refused.unknown:
+      err = fmt.Errorf("invalid restriction object: json: unknown field %q", refused.name)
+    case refused.name == "suggest":
+      err = errors.New("restriction object suggest must be a string array")
+    default:
+      err = fmt.Errorf("restriction object %s must be a string", refused.name)
     }
+    return noRestrictedTypeConfig{}, err
   }
-  if len(object.FixWith) != 0 {
-    if !isRestrictedTypeJSONString(object.FixWith) ||
-      json.Unmarshal(object.FixWith, &restriction.fixWith) != nil {
-      return noRestrictedTypeConfig{}, errors.New("restriction object fixWith must be a string")
-    }
-  }
-  if len(object.Suggest) != 0 {
-    var suggestions []json.RawMessage
-    if bytes.Equal(bytes.TrimSpace(object.Suggest), []byte("null")) ||
-      json.Unmarshal(object.Suggest, &suggestions) != nil {
-      return noRestrictedTypeConfig{}, errors.New("restriction object suggest must be a string array")
-    }
-    restriction.suggestions = make([]string, len(suggestions))
-    for index, replacement := range suggestions {
-      if !isRestrictedTypeJSONString(replacement) ||
-        json.Unmarshal(replacement, &restriction.suggestions[index]) != nil {
-        return noRestrictedTypeConfig{}, errors.New("restriction object suggest must be a string array")
-      }
-    }
-  }
-  restriction.enabled = true
   return restriction, nil
-}
-
-func isRestrictedTypeJSONString(raw json.RawMessage) bool {
-  trimmed := bytes.TrimSpace(raw)
-  return len(trimmed) >= 2 && trimmed[0] == '"'
-}
-
-func closeRestrictedTypesObject(decoder *json.Decoder, label string) error {
-  token, err := decoder.Token()
-  if err != nil {
-    return err
-  }
-  if token != json.Delim('}') {
-    return fmt.Errorf("%s object is not closed", label)
-  }
-  if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-    if err != nil {
-      return err
-    }
-    return fmt.Errorf("%s contains trailing JSON", label)
-  }
-  return nil
 }
 
 func normalizeRestrictedTypeName(name string) string {

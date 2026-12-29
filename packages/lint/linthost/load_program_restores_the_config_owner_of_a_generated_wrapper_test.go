@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "os"
   "path/filepath"
   "testing"
 
@@ -59,12 +60,12 @@ func TestLoadProgramRestoresTheConfigOwnerOfAGeneratedWrapper(t *testing.T) {
   }
   check("direct load", direct, len(diags), err, owner)
 
-  options, ok := parseLSPCommandOptions("lsp-diagnostics", []string{
+  options, ok := parseLSPCommandOptionsWithIO("lsp-diagnostics", []string{
     "--cwd", root,
     "--tsconfig", wrapper,
-  })
+  }, os.Stderr)
   if !ok {
-    t.Fatal("parseLSPCommandOptions rejected the wrapper invocation")
+    t.Fatal("parseLSPCommandOptionsWithIO rejected the wrapper invocation")
   }
   cold, diags, closeCold, err := acquireProgram(options, false)
   if closeCold != nil {
@@ -87,7 +88,7 @@ func TestLoadProgramRestoresTheConfigOwnerOfAGeneratedWrapper(t *testing.T) {
   if refused != nil {
     defer refused.close()
   }
-  if err == nil || err.Error() != "linthost: semantic config path must be absolute: relative.json" {
+  if err == nil || err.Error() != `linthost: semantic config path must be absolute: no absolute path: "relative.json"` {
     t.Fatalf("relative owner gives error %v", err)
   }
 }

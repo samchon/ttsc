@@ -22,7 +22,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "fmt"
   "strings"
@@ -62,7 +61,13 @@ func (unicornPreferNumberProperties) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindIdentifier}
 }
 
-var unicornPreferNumberPropertiesOptionsCache = newRuleOptionsCache(decodeUnicornPreferNumberPropertiesOptions)
+var unicornPreferNumberPropertiesOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (options unicornPreferNumberPropertiesOptions, err error) {
+  err = readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "checkInfinity": booleanOption(&options.checkInfinity),
+    "checkNaN":      booleanOption(&options.checkNaN),
+  })
+  return options, err
+})
 
 func (unicornPreferNumberProperties) ValidateOptions(raw json.RawMessage) error {
   _, err := unicornPreferNumberPropertiesOptionsCache.get(raw)
@@ -129,7 +134,7 @@ func unicornPreferNumberPropertiesReport(ctx *Context, node *shimast.Node, name 
       unary := node.Parent
       message := unicornPreferNumberPropertiesMessage("NEGATIVE_INFINITY", "-Infinity")
       if edits, ok := unicornPreferNumberPropertiesNegativeInfinityFix(ctx, unary); ok && rewritable {
-        if hasCommentBetween(ctx.File.Text(), edits[0].Pos, edits[0].End) {
+        if hasCommentBetween(ctx, edits[0].Pos, edits[0].End) {
           ctx.ReportSuggestion(unary, message,
             "Replace `-Infinity` with `Number.NEGATIVE_INFINITY`, discarding the comment inside it.", edits...)
           return
@@ -190,43 +195,6 @@ func unicornPreferNumberPropertiesNegativeInfinityFix(ctx *Context, unary *shima
   }
   replacement := spliceText(ctx.File.Text(), pos, end, "Number.NEGATIVE_INFINITY")
   return []TextEdit{{Pos: pos, End: end, Text: replacement}}, true
-}
-
-// isWrittenReference reports whether an identifier or a member is written rather
-// than only read: an assignment/compound-assignment target, an update operand, a
-// `delete` argument, or a destructuring-assignment target (upstream's
-// isLeftHandSide).
-func isWrittenReference(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return false
-  }
-  switch parent.Kind {
-  case shimast.KindBinaryExpression:
-    binary := parent.AsBinaryExpression()
-    if binary != nil && binary.Left == node && binary.OperatorToken != nil &&
-      isAssignmentOperator(binary.OperatorToken.Kind) {
-      return true
-    }
-  case shimast.KindPrefixUnaryExpression:
-    unary := parent.AsPrefixUnaryExpression()
-    if unary != nil && unary.Operand == node &&
-      (unary.Operator == shimast.KindPlusPlusToken || unary.Operator == shimast.KindMinusMinusToken) {
-      return true
-    }
-  case shimast.KindPostfixUnaryExpression:
-    unary := parent.AsPostfixUnaryExpression()
-    if unary != nil && unary.Operand == node &&
-      (unary.Operator == shimast.KindPlusPlusToken || unary.Operator == shimast.KindMinusMinusToken) {
-      return true
-    }
-  case shimast.KindDeleteExpression:
-    del := parent.AsDeleteExpression()
-    if del != nil && del.Expression == node {
-      return true
-    }
-  }
-  return isDestructuringAssignmentTarget(node)
 }
 
 // unicornPreferNumberPropertiesIsNegative reports whether the identifier is the
@@ -330,45 +298,6 @@ func unicornPreferNumberPropertiesTypeIsNumber(t *shimchecker.Type) bool {
     return true
   }
   return false
-}
-
-// decodeUnicornPreferNumberPropertiesOptions enforces the upstream schema: an
-// optional object whose only keys are the boolean `checkInfinity` and `checkNaN`
-// (both default false).
-func decodeUnicornPreferNumberPropertiesOptions(raw json.RawMessage) (unicornPreferNumberPropertiesOptions, error) {
-  options := unicornPreferNumberPropertiesOptions{}
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, fmt.Errorf("options must be an object")
-  }
-  var fields map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &fields); err != nil || fields == nil {
-    if err == nil {
-      err = fmt.Errorf("null object")
-    }
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  for name := range fields {
-    if name != "checkInfinity" && name != "checkNaN" {
-      return options, fmt.Errorf("unknown option %q", name)
-    }
-  }
-  if value, exists := fields["checkInfinity"]; exists {
-    if bytes.Equal(bytes.TrimSpace(value), []byte("null")) ||
-      json.Unmarshal(value, &options.checkInfinity) != nil {
-      return options, fmt.Errorf("option %q must be a boolean", "checkInfinity")
-    }
-  }
-  if value, exists := fields["checkNaN"]; exists {
-    if bytes.Equal(bytes.TrimSpace(value), []byte("null")) ||
-      json.Unmarshal(value, &options.checkNaN) != nil {
-      return options, fmt.Errorf("option %q must be a boolean", "checkNaN")
-    }
-  }
-  return options, nil
 }
 
 func init() {

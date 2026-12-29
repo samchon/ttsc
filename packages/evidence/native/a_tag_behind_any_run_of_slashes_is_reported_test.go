@@ -33,6 +33,6 @@ export const other = 2;
 //// @evidence docs/spec.md#pricing Four slashes read nothing either.
 export const third = 3;
 `)
-  assertReportedAmong(t, messages, "Unreadable @evidence at src/contracts.ts:4")
-  assertReportedAmong(t, messages, "Unreadable @evidence at src/contracts.ts:7")
+  assertProblemContains(t, messages, "Unreadable @evidence at src/contracts.ts:4")
+  assertProblemContains(t, messages, "Unreadable @evidence at src/contracts.ts:7")
 }

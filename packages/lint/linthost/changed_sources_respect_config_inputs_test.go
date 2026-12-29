@@ -31,36 +31,37 @@ func TestChangedSourcesRespectConfigInputs(t *testing.T) {
     "src/extra.ts":  "export {};",
   }
   data, base := path("src/data.ts"), path("base.json")
-  for _, reverse := range []bool{false, true} {
-    p, diags, err := loadMemoryProgram(t, root, files, loadProgramOptions{forceNoEmit: true, tsgoArgs: []string{"@outer.args"}})
-    if err != nil || p == nil || len(diags) != 0 {
-      t.Fatalf("load: %v %+v", err, diags)
-    }
-    t.Cleanup(p.close)
-    link, target := data, base
-    if reverse {
-      link, target = base, data
-    }
-    disk := configAliasDisk{p.sourceDisk().(memoryProjectFS), tspath.RootedPath(link), tspath.RootedPath(target)}
-    p.sourceFS = disk
-    main := path("src/main.ts")
-    disk.Set(main, "import './extra';")
-    if _, loads, ok := p.applyChangedSources([]string{main}, nil); !ok || loads != 1 {
-      t.Fatal("expected a graph-only rebuild")
-    }
-    generation := p.tsProgram
-    if _, _, ok := p.applyChangedSources([]string{data}, nil); !ok || p.tsProgram != generation {
-      t.Fatal("unchanged source forced a reload")
-    }
-    disk.Set(data, "{ }")
-    disk.Set(base, "{ }")
-    if updates, loads, ok := p.applyChangedSources([]string{data}, nil); ok || updates != 0 || loads != 0 || p.tsProgram != generation {
-      t.Errorf("lint replaced a config alias %s", link)
-    }
-    response := path("src/args.ts")
-    disk.Set(response, "--strictNullChecks")
-    if _, _, ok := p.applyChangedSources([]string{response}, nil); ok || p.tsProgram != generation {
-      t.Error("lint replaced a nested response file")
-    }
+  for _, row := range []struct{ name, link, target string }{
+    {"a source links to the config", data, base},
+    {"the config links to a source", base, data},
+  } {
+    t.Run(row.name, func(t *testing.T) {
+      p, diags, err := loadMemoryProgram(t, root, files, loadProgramOptions{forceNoEmit: true, tsgoArgs: []string{"@outer.args"}})
+      if err != nil || p == nil || len(diags) != 0 {
+        t.Fatalf("load: %v %+v", err, diags)
+      }
+      t.Cleanup(p.close)
+      disk := configAliasDisk{p.sourceDisk().(memoryProjectFS), tspath.RootedPath(row.link), tspath.RootedPath(row.target)}
+      p.sourceFS = disk
+      main := path("src/main.ts")
+      disk.Set(main, "import './extra';")
+      if _, loads, ok := p.applyChangedSources([]string{main}, nil); !ok || loads != 1 {
+        t.Fatal("expected a graph-only rebuild")
+      }
+      generation := p.tsProgram
+      if _, _, ok := p.applyChangedSources([]string{data}, nil); !ok || p.tsProgram != generation {
+        t.Fatal("unchanged source forced a reload")
+      }
+      disk.Set(data, "{ }")
+      disk.Set(base, "{ }")
+      if updates, loads, ok := p.applyChangedSources([]string{data}, nil); ok || updates != 0 || loads != 0 || p.tsProgram != generation {
+        t.Errorf("lint replaced a config alias %s", row.link)
+      }
+      response := path("src/args.ts")
+      disk.Set(response, "--strictNullChecks")
+      if _, _, ok := p.applyChangedSources([]string{response}, nil); ok || p.tsProgram != generation {
+        t.Error("lint replaced a nested response file")
+      }
+    })
   }
 }

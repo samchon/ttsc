@@ -199,6 +199,7 @@ const NODE = record<ITtscGraphDump.INode>({
     list(record<ITtscGraphDocTag>({ name: TEXT, text: optional(TEXT) })),
   ),
   signature: optional(TEXT),
+  doc: optional(TEXT),
   evidence: optional(SPAN),
   implementation: optional(SPAN),
 });

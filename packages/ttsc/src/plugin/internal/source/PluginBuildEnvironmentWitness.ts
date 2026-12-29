@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { EnvironmentInputDigests } from "../../../compiler/internal/input/EnvironmentInputDigests";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import { GoToolRuns } from "./GoToolRuns";
@@ -128,19 +129,10 @@ export namespace PluginBuildEnvironmentWitness {
         const recursive = raw !== undefined;
         let anchor = projectRoot;
         if (raw !== undefined) {
-          while (raw.length !== 0) {
-            const spelling = raw.toString();
-            if (Buffer.from(spelling).equals(raw)) {
-              anchor = spelling;
-              break;
-            }
-            const separator = raw.lastIndexOf(47);
-            if (separator <= 0) {
-              anchor = "/";
-              break;
-            }
-            raw = raw.subarray(0, separator);
-          }
+          // The root itself always has a spelling.
+          while (!Buffer.from(raw.toString()).equals(raw))
+            raw = raw.subarray(0, Math.max(raw.lastIndexOf(47), 1));
+          anchor = raw.toString();
         } else if (path.isAbsolute(location)) {
           anchor = path.resolve(location);
         }
@@ -163,7 +155,7 @@ export namespace PluginBuildEnvironmentWitness {
       try {
         return RuntimeFilesystem.realpathWitness(location);
       } catch {
-        if (location === "/") return location;
+        // Its parent may resolve, and the root always does.
       }
     }
   }
@@ -327,13 +319,18 @@ export namespace PluginBuildEnvironmentWitness {
    * Replace verified fallback listings with their now settled stamps. Call only
    * after validating the record under this store's clock.
    *
-   * @evidence contracts/common.md#principled-implementation Validation checked the entries after a stat that matches the recorded stamp. The same stamp must still hold and precede the current device reference.
+   * The names are read once more. An entry that arrived between the listing and
+   * the reference can share the stamp of the listing, because the clock of a
+   * filesystem is coarse (samchon/ttsc#3838). Once the reference is later, no
+   * further entry can.
+   *
+   * @evidence contracts/common.md#principled-implementation The names read after the reference must equal the listing, and the same stamp must hold before and after that read. Any later entry gets a later stamp.
    * @evidence contracts/common.md#clear-and-simple-design The record owner can persist an upgrade without running the Go command again. The return value reports whether any row changed.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing device proof, changed directory or conflicting ordinary row keeps the listing.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing device proof, a changed directory, another set of names or a conflicting ordinary row keeps the listing.
    * @evidence contracts/common.md#meaningful-documentation States the validation precondition and upgrade rule.
    * @evidence contracts/portability.md#os-neutral-implementation Native metadata including raw POSIX paths and the measured device capability decide eligibility.
-   * @evidence contracts/performance.md#efficient-algorithms A key scan adds a stat only for each retained fallback listing.
-   * @evidence contracts/performance.md#reuse-equivalent-work The prior validation already checked the entries. No second enumeration or byte read is required.
+   * @evidence contracts/performance.md#efficient-algorithms A key scan adds a stat for each retained fallback listing. Only one whose stamp settled is enumerated and asked for its stamp again.
+   * @evidence contracts/performance.md#reuse-equivalent-work One last enumeration replaces those of every later use, which compares the stamp alone.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Updates the caller's record in place and owns no resource.
    */
   export function promoteListings(
@@ -352,9 +349,13 @@ export namespace PluginBuildEnvironmentWitness {
         )
           continue;
         const current = signature(directory, stat);
+        const listing = witness.get(key)!;
         if (
-          !witness.get(key)!.startsWith(current + "\0") ||
-          (witness.has(directory) && witness.get(directory) !== current)
+          !listing.startsWith(current + "\0") ||
+          (witness.has(directory) && witness.get(directory) !== current) ||
+          // Read after the reference was taken, between two equal stamps.
+          listing !== listingSignature(current, readEntries(directory)) ||
+          signature(directory, directoryStat(directory)) !== current
         )
           continue;
         witness.set(directory, current);
@@ -417,12 +418,16 @@ export namespace PluginBuildEnvironmentWitness {
    * value can reveal an ABA interval hidden by initial/final snapshots; a value
    * never observed here is not detected by this record.
    *
-   * @evidence contracts/common.md#principled-implementation First observed native lookup inputs remain paired with the digest and are compared with current host inputs before publication and reuse.
-   * @evidence contracts/common.md#clear-and-simple-design Disjoint environment keys share the existing caller-owned witness and validation boundary.
+   * The plugin cache stores these records, so the record holds a digest of the
+   * value (samchon/ttsc#3916). A stored row that holds a plain value matches no
+   * digest, and the answer of the next reading replaces its file.
+   *
+   * @evidence contracts/common.md#principled-implementation First observed native lookup inputs remain paired with the digest and are compared with current host inputs before publication and reuse. The digest of an unset variable differs from the one of an empty value.
+   * @evidence contracts/common.md#clear-and-simple-design Disjoint environment keys share the existing caller-owned witness and validation boundary. `EnvironmentInputDigests` owns the stored form of a value.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual observed variables qualify native selection without writing the parent's shared environment or inventing a tool identity.
    * @evidence contracts/common.md#meaningful-documentation The prose distinguishes lookup-time authority from request and final snapshots.
    * @evidence contracts/portability.md#os-neutral-implementation Native executable selection supplies the variable value it observed; holds uses lowercase-name matching on Windows and direct name lookup elsewhere, without writing host variables.
-   * @evidence contracts/performance.md#efficient-algorithms Name qualification/map indexing and JSON serialization process supplied name/value bytes on every observation, including repeats. Equal observations keep the first value; a different value sets the refusal sentinel, with no native subprocess or file-content read here.
+   * @evidence contracts/performance.md#efficient-algorithms Name qualification/map indexing and one hash process supplied name/value bytes on every observation, including repeats. Equal observations keep the first value; a different value sets the refusal sentinel, with no native subprocess or file-content read here.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated equal observations reuse the first signature; a different observation refuses the complete reading.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns and releases the record; this operation retains no process or environment handle.
    */
@@ -433,7 +438,7 @@ export namespace PluginBuildEnvironmentWitness {
   ): void {
     if (witness === undefined) return;
     const key = ENVIRONMENT_PREFIX + name;
-    const recorded = JSON.stringify([value ?? null]);
+    const recorded = EnvironmentInputDigests.digest(value ?? null);
     if (witness.has(key) && witness.get(key) !== recorded)
       witness.set(key, UNWITNESSABLE);
     else if (!witness.has(key)) witness.set(key, recorded);
@@ -921,7 +926,7 @@ export namespace PluginBuildEnvironmentWitness {
     if (file.startsWith(ENVIRONMENT_PREFIX)) {
       const name = file.slice(ENVIRONMENT_PREFIX.length);
       const value = (read ?? environmentReader(process))(name);
-      return JSON.stringify([value ?? null]);
+      return EnvironmentInputDigests.digest(value ?? null);
     }
     if (file.startsWith(LINK_PREFIX))
       return linkSignature(file.slice(LINK_PREFIX.length));

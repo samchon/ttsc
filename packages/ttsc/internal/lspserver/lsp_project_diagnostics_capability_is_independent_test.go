@@ -20,7 +20,7 @@ import (
 //  4. Assert one retained diagnostic still carries its last-good code.
 //
 // @evidence contracts/testing.md#behavioral-verification The failed refresh logs the diagnostics-only descriptor's name but not the topology-only name; its aggregate still contains one diagnostic with literal last-good code. These error-name observations distinguish selection here, not a successful protocol response or every retained field.
-// @evidence contracts/testing.md#independent-expectations Descriptor names, one diagnostic and last-good code are literal expectations. Both binaries are independently required to be absent from executable lookup before the actual failed start paths are reached; absence of a log alone would not establish selection without the positive capable-producer observation.
+// @evidence contracts/testing.md#independent-expectations Descriptor names, one diagnostic and last-good code are literal expectations. refusingPluginProcesses refuses both programs with exec.ErrNotFound, so any selected producer is logged; absence of a log alone would not establish selection without the positive capable-producer observation.
 // @evidence contracts/testing.md#distinguishing-cases A topology-only and a diagnostics-only plugin expose the two capability combinations.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit; refusingPluginProcesses stands for a system without the plugin programs, so it starts no process.
 func TestLSPProjectDiagnosticsCapabilityIsIndependent(t *testing.T) {

@@ -5,9 +5,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAllowsReservedWordsInPropertySuggestions verifies that the actual rule checks two literal suggestion titles and each exact property-key edit, without an automatic fix.
+// TestUnicornPreventAbbreviationsAllowsReservedWordsInPropertySuggestions
+// verifies that a property key may be renamed to a reserved word.
 //
-// Property keys may use reserved words even when lexical bindings cannot; the supported property grammar independently permits class/function.
+// `{ class: 1 }` is valid while a binding named `class` is not, so the filter
+// for bindings must not reach property keys.
+//
+//  1. Lint the key `e` with `class` and `function` as its replacements.
+//  2. Compare the two suggestion titles and require no automatic fix.
+//  3. Compare the range and the text of each edit.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual rule checks two literal suggestion titles and each exact property-key edit, without an automatic fix.
 // @evidence contracts/testing.md#independent-expectations Property keys may use reserved words even when lexical bindings cannot; the supported property grammar independently permits class/function.
@@ -32,12 +38,12 @@ func TestUnicornPreventAbbreviationsAllowsReservedWordsInPropertySuggestions(t *
     t.Fatalf("unexpected reserved-word property suggestions: %+v", findings)
   }
   if len(findings[0].Fix) != 0 {
-    t.Fatalf("property replacements must remain opt-in: %+v", findings[0])
+    t.Errorf("property replacements must remain opt-in: %+v", findings[0])
   }
   for index, replacement := range []string{"class", "function"} {
     edits := findings[0].Suggestions[index].Edits
     if len(edits) != 1 || edits[0].Pos != 2 || edits[0].End != 3 || edits[0].Text != replacement {
-      t.Fatalf("suggestion %d must replace only the authored e property key with %q: %+v", index, replacement, edits)
+      t.Errorf("suggestion %d must replace only the authored e property key with %q: %+v", index, replacement, edits)
     }
   }
 }

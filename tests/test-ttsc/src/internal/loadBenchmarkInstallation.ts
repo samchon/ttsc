@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -44,6 +45,12 @@ export function loadBenchmarkInstallation() {
       if (id === "./TtscBenchmarkPerformanceReleaseMemory.ts")
         return {
           TtscBenchmarkPerformanceReleaseMemory: { ready: options.ready },
+        };
+      if (id === "./TtscBenchmarkPerformanceReleaseTree.ts")
+        return {
+          TtscBenchmarkPerformanceReleaseTree: {
+            end: (child: ChildProcess) => child.kill("SIGKILL"),
+          },
         };
       // The constructor's installer and package helpers are never used.
       if (id.startsWith("./")) return {};

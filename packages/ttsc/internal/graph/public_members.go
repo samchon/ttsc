@@ -40,7 +40,14 @@ const maxPublicMemberTypes = 20000
 // @evidence contracts/performance.md#bound-retention-and-release-resources The visited set and the text live for one call, and the returned string holds no compiler object.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Compiler file names are used as opaque identities; no path is built or opened.
 func PublicMemberIdentities(prog *driver.Program, file *shimast.SourceFile) string {
+  return publicMemberIdentities(prog, file, maxPublicMemberTypes)
+}
+
+// publicMemberIdentities is PublicMemberIdentities for a surface of at most
+// limit types.
+func publicMemberIdentities(prog *driver.Program, file *shimast.SourceFile, limit int) string {
   walk := &publicMemberWalk{
+    limit:   limit,
     checker: prog.Checker,
     file:    file,
     seen:    map[*shimchecker.Type]int{},
@@ -49,11 +56,9 @@ func PublicMemberIdentities(prog *driver.Program, file *shimast.SourceFile) stri
   if module := walk.checker.GetSymbolAtLocation(file.AsNode()); module != nil {
     walk.exports(module)
   }
-  if file.Statements != nil {
-    // Other files see every top-level name of a script and every name of an
-    // augmentation without an export.
-    walk.statements(file.Statements.Nodes, globalinputs.AffectsProgramWideTypes(file))
-  }
+  // Other files see every top-level name of a script and every name of an
+  // augmentation without an export.
+  walk.statements(file.Statements.Nodes, globalinputs.AffectsProgramWideTypes(file))
   if walk.exceeded {
     return file.Text()
   }
@@ -61,6 +66,7 @@ func PublicMemberIdentities(prog *driver.Program, file *shimast.SourceFile) stri
 }
 
 type publicMemberWalk struct {
+  limit    int
   checker  *shimchecker.Checker
   file     *shimast.SourceFile
   seen     map[*shimchecker.Type]int
@@ -99,8 +105,7 @@ func (w *publicMemberWalk) statements(statements []*shimast.Node, all bool) {
     case statement.Kind == shimast.KindModuleDeclaration:
       w.statements(moduleStatements(statement), true)
     case statement.Kind == shimast.KindVariableStatement:
-      list := statement.AsVariableStatement().DeclarationList
-      for _, declaration := range list.AsVariableDeclarationList().Declarations.Nodes {
+      for _, declaration := range variableBindings(statement) {
         w.visit(w.checker.GetTypeAtLocation(declaration.Name()))
       }
     case statement.Symbol() != nil:
@@ -137,7 +142,7 @@ func (w *publicMemberWalk) visit(t *shimchecker.Type) {
     w.out.WriteString("^" + strconv.Itoa(index))
     return
   }
-  if len(w.seen) == maxPublicMemberTypes {
+  if len(w.seen) == w.limit {
     w.exceeded = true
     return
   }
@@ -229,11 +234,7 @@ func memberIdentity(property *shimast.Symbol) string {
       return ""
     }
   }
-  file := shimast.GetSourceFileOfNode(declaration)
-  if file == nil {
-    return ""
-  }
-  return nodeID(string(file.FileName()), qualifiedName(property), symbolNodeKind(property))
+  return nodeID(string(shimast.GetSourceFileOfNode(declaration).FileName()), qualifiedName(property), symbolNodeKind(property))
 }
 
 // sortSymbols orders symbols by the name the source gives them.

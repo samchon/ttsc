@@ -12,10 +12,14 @@ import { collectProjectInputSnapshot } from "./collectProjectInputSnapshot";
  * selected file was observed coherently. Cache-key hosts must reject an
  * incomplete set; this walk does not replace separate out-of-walk input proof.
  *
+ * `@ttsc/metro` 0.41.2 and older import this helper and accept every later 0.41
+ * release of this package, so it stays although only
+ * `collectProjectInputHashes` calls it here.
+ *
  * @evidence contracts/common.md#principled-implementation File-read and directory-enumeration completeness are jointly required before the hashes represent a reusable snapshot.
  * @evidence contracts/common.md#clear-and-simple-design The wrapper projects the detailed snapshot into the hash-plus-completeness shape needed by cache-key consumers rather than implementing another walk.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A readable subset cannot count as a complete program when enumeration or attribution failed.
- * @evidence contracts/common.md#meaningful-documentation The native comment explicitly requires cache-key hosts to reject incomplete observations, distinguishing this API from the hash-only convenience wrapper.
+ * @evidence contracts/common.md#meaningful-documentation The native comment requires cache-key hosts to reject incomplete observations and names the released package that keeps this helper public.
  * @evidence contracts/portability.md#os-neutral-implementation
  *   The selected root, membership policy, observing operations and native
  *   identity context pass unchanged to the snapshot producer. Omitted context

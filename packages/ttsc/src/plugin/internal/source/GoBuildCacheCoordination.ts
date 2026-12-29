@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { startGoBuildCacheHeartbeat } from "./startGoBuildCacheHeartbeat";
 
@@ -70,12 +71,12 @@ export namespace GoBuildCacheCoordination {
    */
   export function canonicalGoBuildCacheRoot(root: string): string {
     fs.mkdirSync(root, { recursive: true });
-    const physicalParent = fs.realpathSync.native(path.dirname(root));
+    const physicalParent = nativeRealpath(path.dirname(root));
     // A link is no directory here, whatever it points at.
     if (!fs.lstatSync(root).isDirectory()) {
       throw new Error(`ttsc: unsafe Go build cache root: ${root}`);
     }
-    const physicalRoot = fs.realpathSync.native(root);
+    const physicalRoot = nativeRealpath(root);
     if (path.dirname(physicalRoot) !== physicalParent) {
       throw new Error(`ttsc: Go build cache root escaped its parent: ${root}`);
     }
@@ -323,8 +324,8 @@ export namespace GoBuildCacheCoordination {
         `ttsc: unsafe Go build cache coordination directory: ${directory}`,
       );
     }
-    const physicalRoot = fs.realpathSync.native(root);
-    const physicalDirectory = fs.realpathSync.native(directory);
+    const physicalRoot = nativeRealpath(root);
+    const physicalDirectory = nativeRealpath(directory);
     if (path.dirname(physicalDirectory) !== physicalRoot) {
       throw new Error(
         `ttsc: Go build cache coordination directory escaped its root: ${directory}`,

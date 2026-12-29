@@ -19,14 +19,15 @@ import (
  *  1. One host cites one target and excludes another, each answered by its own
  *     review tag.
  *  2. Assert nothing is reported.
+ *  3. Take both reviews away and assert that both tags are unreviewed.
  *
- * @evidence contracts/testing.md#behavioral-verification runReviewRule sees a Pricing citation with evidenceReview and tax exclusion with evidenceExcludeReview; assertSilent requires valid pairing.
+ * @evidence contracts/testing.md#behavioral-verification runReviewRule sees a Pricing citation with evidenceReview and tax exclusion with evidenceExcludeReview; assertReviewed requires silence, and one unreviewed citation and one unreviewed exclusion once the review tags are taken away.
  * @evidence contracts/testing.md#independent-expectations Citation verification and exclusion verification use distinct markers, each answering its corresponding acknowledgement kind.
  * @evidence contracts/testing.md#distinguishing-cases Both kinds coexist on one host and different targets; swapped-kind refusal is owned by ReviewReportsAMismatchedReviewTag.
  * @evidence contracts/testing.md#execution-ownership TestReviewSeparatesTheTwoReviewTags is a selectable native Go unit entry. runReviewRule parses one supplied source and calls reviewRule.Check in-process with a captured reporter; no target artifact, installed consumer or real compiler host is needed.
  */
 func TestReviewSeparatesTheTwoReviewTags(t *testing.T) {
-  assertSilent(t, runReviewRule(t, "src/ISale.ts", `
+  assertReviewed(t, "src/ISale.ts", `
 /**
  * @evidence docs/spec.md#pricing Derives the sale price from this section.
  * @evidenceReview docs/spec.md#pricing Section caps the rate at 30%; price clamps to 30.
@@ -36,5 +37,5 @@ func TestReviewSeparatesTheTwoReviewTags(t *testing.T) {
 export interface ISale {
   price: number;
 }
-`))
+`, "@evidence for 'docs/spec.md#pricing'", "@evidenceExclude for 'docs/spec.md#tax'")
 }

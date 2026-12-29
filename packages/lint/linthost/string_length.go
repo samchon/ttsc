@@ -12,14 +12,11 @@ package linthost
 //go:generate go run ../tools/graphemegen -root ..
 
 // stringLength returns the number of Unicode extended grapheme clusters in s.
+//
+// It applies UAX #29's ordered boundary rules in one pass. The segmenter carries
+// only the left contexts required by GB9c, GB11, and GB12/GB13, keeping long
+// combining and regional-indicator runs linear.
 func stringLength(s string) int {
-  return graphemeCount(s)
-}
-
-// graphemeCount applies UAX #29's ordered boundary rules in one pass. The
-// segmenter carries only the left contexts required by GB9c, GB11, and
-// GB12/GB13, keeping long combining and regional-indicator runs linear.
-func graphemeCount(s string) int {
   count := 0
   var segmenter graphemeSegmenter
   for _, current := range s {

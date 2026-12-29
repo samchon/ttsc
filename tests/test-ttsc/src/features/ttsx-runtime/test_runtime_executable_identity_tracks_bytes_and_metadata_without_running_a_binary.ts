@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { runtimeExecutableIdentity } from "../../../../../packages/ttsc/src/internal/runtimeExecutableIdentity";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -25,15 +26,8 @@ export function test_runtime_executable_identity_tracks_bytes_and_metadata_witho
   const root = TestProject.createProject({ candidate: "abc", empty: "" });
   const file = path.join(root, "candidate");
   const original = runtimeExecutableIdentity(file);
-  const failures: unknown[] = [];
-  const check = (label: string, work: () => void): void => {
-    try {
-      work();
-    } catch (error) {
-      failures.push(new Error(label, { cause: error }));
-    }
-  };
-  check("stable content", () => {
+  const ledger = new TestFailureLedger();
+  ledger.row("stable content", () => {
     assert.ok(original);
     assert.ok(
       original.includes(
@@ -47,7 +41,7 @@ export function test_runtime_executable_identity_tracks_bytes_and_metadata_witho
   fs.writeFileSync(file, fs.readFileSync(file));
   fs.utimesSync(file, later, later);
   const changedMetadata = runtimeExecutableIdentity(file);
-  check("same-path metadata", () => {
+  ledger.row("same-path metadata", () => {
     assert.equal(fs.readFileSync(file, "utf8"), "abc");
     assert.equal(fs.statSync(file, { bigint: true }).size, before.size);
     assert.notEqual(
@@ -59,7 +53,7 @@ export function test_runtime_executable_identity_tracks_bytes_and_metadata_witho
   });
   fs.writeFileSync(file, "abd");
   fs.utimesSync(file, later, later);
-  check("same-size content", () => {
+  ledger.row("same-size content", () => {
     const changed = runtimeExecutableIdentity(file);
     assert.ok(changed);
     assert.notEqual(changed, changedMetadata);
@@ -70,32 +64,31 @@ export function test_runtime_executable_identity_tracks_bytes_and_metadata_witho
   const large = Buffer.alloc(64 * 1024 + 17, 0x61);
   large.fill(0x62, 64 * 1024);
   fs.writeFileSync(path.join(root, "large"), large);
-  check("multi-buffer content", () =>
+  ledger.row("multi-buffer content", () =>
     assert.ok(
       runtimeExecutableIdentity(path.join(root, "large"))?.includes(
         createHash("sha256").update(large).digest("hex"),
       ),
     ),
   );
-  check("empty regular file", () =>
+  ledger.row("empty regular file", () =>
     assert.ok(
       runtimeExecutableIdentity(path.join(root, "empty"))?.includes(
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       ),
     ),
   );
-  check("relative path", () =>
+  ledger.row("relative path", () =>
     assert.equal(runtimeExecutableIdentity("candidate"), undefined),
   );
-  check("missing path", () =>
+  ledger.row("missing path", () =>
     assert.equal(
       runtimeExecutableIdentity(path.join(root, "missing")),
       undefined,
     ),
   );
-  check("directory", () =>
+  ledger.row("directory", () =>
     assert.equal(runtimeExecutableIdentity(root), undefined),
   );
-  if (failures.length)
-    throw new AggregateError(failures, "executable identity controls failed");
+  ledger.throwIfFailed("executable identity controls failed");
 }

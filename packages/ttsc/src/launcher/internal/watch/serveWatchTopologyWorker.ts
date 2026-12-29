@@ -80,8 +80,16 @@ export function serveWatchTopologyWorker(
             answerLookups,
           )
     ).then(
-      () => {
-        if (!disconnected) port.postMessage({ id: request.id, ok: true });
+      (compared) => {
+        if (disconnected) return;
+        // Asked now, after every error posted before this answer.
+        const covered = request.method === "refresh" && topology.covered;
+        port.postMessage({
+          id: request.id,
+          ok: true,
+          ...(covered ? { covered } : {}),
+          ...(compared === undefined ? {} : { compared }),
+        });
       },
       (error: unknown) => {
         if (disconnected) return;
@@ -102,7 +110,11 @@ export function serveWatchTopologyWorker(
   });
 }
 
-/** Dispatch one operation. Only the two delivery barriers yield. */
+/**
+ * Dispatch one operation. Only the two delivery barriers yield.
+ *
+ * @returns The answer of a comparison that was asked for.
+ */
 async function execute(
   topology: WatchTopology,
   request: WatchTopologyWorkerProtocol.Request,
@@ -113,7 +125,7 @@ async function execute(
     question: number,
     answer: ResidentCheckLookups | undefined,
   ) => void,
-): Promise<void> {
+): Promise<boolean | undefined> {
   switch (request.method) {
     case "refresh": {
       // The revision guards a build's report; a listing reads the current
@@ -145,6 +157,9 @@ async function execute(
         request.repairedWorkspaceAnchors,
       );
       break;
+    case "setDescriptorInputs":
+      topology.setDescriptorInputs(request.inputs, request.since);
+      break;
     case "setProjectInputs":
       topology.setProjectInputs(request.inputs);
       break;
@@ -161,7 +176,7 @@ async function execute(
       // Run after decisions already queued by deferNotification. Waiting for
       // idle here could starve the build during continuous edits (#3261).
       await new Promise<void>((resolve) => setImmediate(resolve));
-      break;
+      return request.compare === true ? topology.compareInputs() : undefined;
     case "whenIdle":
       await topology.whenIdle();
       break;
@@ -169,4 +184,5 @@ async function execute(
       topology.close();
       break;
   }
+  return undefined;
 }

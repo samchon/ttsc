@@ -4,6 +4,7 @@ import { PluginFailureDiagnostics } from "../../../../../packages/ttsc/src/compi
 import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
 import { appendBuildOutput } from "../../../../../packages/ttsc/src/compiler/internal/build/appendBuildOutput";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies phase merging preserves failures and cannot restore lost witnesses.
@@ -25,14 +26,7 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
  * @evidence contracts/testing.md#execution-ownership The feature export directly calls production-used source operations in process. Supplied records do not certify native diagnostic acquisition, plugin dispatch, check-failure early return, emission branches or transport; no compiler, host or child process is invoked by this body.
  */
 export function test_append_build_output_preserves_phase_results_and_sticky_witness_loss(): void {
-  const failures: Error[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
   const phase = (fields: Partial<TtscBuildResult> = {}): TtscBuildResult => ({
     diagnostics: [],
     status: 0,
@@ -41,7 +35,7 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
     ...fields,
   });
 
-  check("status, diagnostics and streams", () => {
+  ledger.row("status, diagnostics and streams", () => {
     const leftDiagnostic = {
       file: null,
       category: "error" as const,
@@ -87,7 +81,7 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
     assert.equal(success.stderr, "");
   });
 
-  check("later emission ownership", () => {
+  ledger.row("later emission ownership", () => {
     const earlier = phase({
       emittedFiles: ["early.js"],
       emittedSources: { "early.js": ["source.ts"] },
@@ -178,7 +172,7 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
     },
     observationsComplete: false,
   });
-  check("each phase supplies its inputs once", () => {
+  ledger.row("each phase supplies its inputs once", () => {
     class Inputs extends Array<string> {
       visits = 0;
       override [Symbol.iterator]() {
@@ -195,7 +189,7 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
     assert.deepEqual(result.hostInputs, ["a", "b", "c"]);
     assert.deepEqual([first.visits, second.visits], [1, 1]);
   });
-  check("union and independent witnesses", () => {
+  ledger.row("union and independent witnesses", () => {
     const merged = appendBuildOutput(left, right);
     assert.deepEqual(merged.hostInputs, [
       "equal",
@@ -230,7 +224,7 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
     assert.equal(Object.hasOwn(merged.hostInputHashes!, "missing"), false);
     assert.equal(merged.observationsComplete, false);
   });
-  check("third phase cannot restore loss", () => {
+  ledger.row("third phase cannot restore loss", () => {
     const merged = appendBuildOutput(left, right);
     const third = appendBuildOutput(
       merged,
@@ -262,7 +256,7 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
     assert.equal(third.hostInputRealpaths!["content-conflict"], "/same");
     assert.equal(third.observationsComplete, false);
   });
-  check("undeclared and empty phases", () => {
+  ledger.row("undeclared and empty phases", () => {
     const unchanged = appendBuildOutput(left, phase());
     assert.deepEqual({ ...unchanged.hostInputHashes }, left.hostInputHashes);
     assert.deepEqual(
@@ -289,12 +283,12 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
     ["no emit", { emit: false }, true],
   ];
   for (const [name, options, expected] of recoveryModes)
-    check(`recovery gate/${name}`, () => {
+    ledger.row(`recovery gate/${name}`, () => {
       const before = structuredClone(options);
       assert.equal(PluginFailureDiagnostics.shouldCollect(options), expected);
       assert.deepEqual(options, before);
     });
-  check("null recovery retains exact failure", () => {
+  ledger.row("null recovery retains exact failure", () => {
     const failure = phase({ status: 3, stderr: "plugin failure" });
     assert.equal(PluginFailureDiagnostics.append(failure, null), failure);
     assert.deepEqual(failure.diagnostics, []);
@@ -345,7 +339,7 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
       "fallback-error",
     ],
   ] as const)
-    check(`recovery seed/${name}`, () => {
+    ledger.row(`recovery seed/${name}`, () => {
       const failure = phase({ status: 3, stdout, stderr });
       const before = structuredClone({ failure, fallback });
       const result = PluginFailureDiagnostics.append(failure, fallback);
@@ -364,49 +358,55 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
       assert.equal(result.stderr, expectedError);
       assert.deepEqual({ failure, fallback }, before);
     });
-  check("existing reports need no seed and retain recovery witnesses", () => {
-    const original = {
-      file: null,
-      category: "error" as const,
-      code: 2322,
-      messageText: "original type error",
-    };
-    const failure = phase({
-      status: 3,
-      diagnostics: [original],
-      stderr: "first-error/",
-      hostInputs: ["policy-input"],
-      hostInputHashes: { "policy-input": "old" },
-      hostInputRealpaths: { "policy-input": "/same" },
-    });
-    const batch = phase({
-      status: 7,
-      diagnostics: [recovered],
-      stderr: "second-error",
-      hostInputs: ["policy-input"],
-      hostInputHashes: { "policy-input": "new" },
-      hostInputRealpaths: { "policy-input": "/same" },
-      observationsComplete: false,
-      emittedFiles: ["recovered.js"],
-      emittedSources: { "recovered.js": [] },
-    });
-    const before = structuredClone({ failure, batch });
-    const result = PluginFailureDiagnostics.append(failure, batch);
-    assert.deepEqual(result.diagnostics, [original, recovered]);
-    assert.equal(result.diagnostics[0], original);
-    assert.equal(result.diagnostics[1], recovered);
-    assert.equal(result.status, 3);
-    assert.equal(result.stdout, "");
-    assert.equal(result.stderr, "first-error/second-error");
-    assert.deepEqual(result.hostInputs, ["policy-input"]);
-    assert.equal(Object.hasOwn(result.hostInputHashes!, "policy-input"), false);
-    assert.equal(result.hostInputRealpaths!["policy-input"], "/same");
-    assert.equal(result.observationsComplete, false);
-    assert.deepEqual(result.emittedFiles, ["recovered.js"]);
-    assert.deepEqual(result.emittedSources, { "recovered.js": [] });
-    assert.deepEqual({ failure, batch }, before);
-  });
-  check(
+  ledger.row(
+    "existing reports need no seed and retain recovery witnesses",
+    () => {
+      const original = {
+        file: null,
+        category: "error" as const,
+        code: 2322,
+        messageText: "original type error",
+      };
+      const failure = phase({
+        status: 3,
+        diagnostics: [original],
+        stderr: "first-error/",
+        hostInputs: ["policy-input"],
+        hostInputHashes: { "policy-input": "old" },
+        hostInputRealpaths: { "policy-input": "/same" },
+      });
+      const batch = phase({
+        status: 7,
+        diagnostics: [recovered],
+        stderr: "second-error",
+        hostInputs: ["policy-input"],
+        hostInputHashes: { "policy-input": "new" },
+        hostInputRealpaths: { "policy-input": "/same" },
+        observationsComplete: false,
+        emittedFiles: ["recovered.js"],
+        emittedSources: { "recovered.js": [] },
+      });
+      const before = structuredClone({ failure, batch });
+      const result = PluginFailureDiagnostics.append(failure, batch);
+      assert.deepEqual(result.diagnostics, [original, recovered]);
+      assert.equal(result.diagnostics[0], original);
+      assert.equal(result.diagnostics[1], recovered);
+      assert.equal(result.status, 3);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, "first-error/second-error");
+      assert.deepEqual(result.hostInputs, ["policy-input"]);
+      assert.equal(
+        Object.hasOwn(result.hostInputHashes!, "policy-input"),
+        false,
+      );
+      assert.equal(result.hostInputRealpaths!["policy-input"], "/same");
+      assert.equal(result.observationsComplete, false);
+      assert.deepEqual(result.emittedFiles, ["recovered.js"]);
+      assert.deepEqual(result.emittedSources, { "recovered.js": [] });
+      assert.deepEqual({ failure, batch }, before);
+    },
+  );
+  ledger.row(
     "typed config witnesses retain scopes and sticky phase conflicts",
     () => {
       const predicate = {
@@ -458,6 +458,74 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
       );
     },
   );
-  if (failures.length)
-    throw new AggregateError(failures, "Build phase merge distinctions failed");
+  ledger.row(
+    "checks of another case policy or generation prove nothing",
+    () => {
+      const graph = (
+        input: string,
+        sensitive: boolean,
+        hash: string,
+        target: string,
+      ): NonNullable<TtscBuildResult["graph"]> => ({
+        configs: [],
+        edges: { [input]: [] },
+        globals: [],
+        inputHashes: { shared: hash, [input]: "own" },
+        inputRealpaths: { shared: target },
+        useCaseSensitiveFileNames: sensitive,
+      });
+      const merge = (
+        ...graphs: [ReturnType<typeof graph>, ReturnType<typeof graph>]
+      ) => {
+        const [before, after] = graphs.map((value) => phase({ graph: value }));
+        return appendBuildOutput(before!, after!).graph!;
+      };
+
+      const equal = merge(
+        graph("a.ts", true, "same", "/same"),
+        graph("b.ts", true, "same", "/same"),
+      );
+      assert.deepEqual({ ...equal.inputProofFailures }, {});
+      assert.equal(equal.useCaseSensitiveFileNames, true);
+      assert.deepEqual(
+        { ...equal.inputHashes },
+        { "a.ts": "own", "b.ts": "own", shared: "same" },
+      );
+
+      const policy = merge(
+        graph("a.ts", true, "same", "/same"),
+        graph("b.ts", false, "same", "/same"),
+      );
+      assert.deepEqual(
+        { ...policy.inputProofFailures },
+        {
+          "a.ts": "conflicting-check-case-policy",
+          "b.ts": "conflicting-check-case-policy",
+        },
+      );
+
+      for (const [hash, target] of [
+        ["other", "/same"],
+        ["same", "/other"],
+      ] as const) {
+        const moved = merge(
+          graph("a.ts", true, "same", "/same"),
+          graph("b.ts", true, hash, target),
+        );
+        assert.deepEqual(
+          { ...moved.inputProofFailures },
+          { shared: "conflicting-check-generations" },
+        );
+        assert.equal(
+          moved.inputHashes!.shared,
+          hash === "same" ? "same" : undefined,
+        );
+        assert.equal(
+          moved.inputRealpaths!.shared,
+          target === "/same" ? "/same" : undefined,
+        );
+      }
+    },
+  );
+  ledger.throwIfFailed("Build phase merge distinctions failed");
 }

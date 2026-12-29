@@ -1,6 +1,11 @@
 package linthost
 
-import shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+import (
+  "io"
+
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtsoptions "github.com/microsoft/typescript-go/shim/tsoptions"
+)
 
 // lintProcess is what the commands of one process take from that process, and
 // where they report their work. The exported commands use theProcess. A nil
@@ -12,6 +17,9 @@ type lintProcess struct {
   // wrapHost sees the host of every Program below its parse cache. Nil leaves
   // the host as it is.
   wrapHost func(shimcompiler.CompilerHost) shimcompiler.CompilerHost
+  // startMapper opens the connection to each content mapper of a Program, as
+  // ProjectHosts.StartMappersWith describes. Nil starts the mapper's process.
+  startMapper func(command []string, dir string, stderr io.Writer) (io.ReadWriteCloser, error)
   // formatWork receives the work of the last format command that ran without a
   // type graph, cascadeWork one entry per refresh of a CLI fix or format, and
   // commandWork the copies and parses of the LSP commands. Each may be nil.
@@ -37,6 +45,16 @@ func (p *lintProcess) wrapCompilerHost(host shimcompiler.CompilerHost) shimcompi
     return host
   }
   return p.wrapHost(host)
+}
+
+// openProjectHosts returns the hosts of the Programs built from parsed, whose
+// content mappers the process starts.
+func (p *lintProcess) openProjectHosts(parsed *shimtsoptions.ParsedCommandLine) *shimcompiler.ProjectHosts {
+  hosts := shimcompiler.NewProjectHosts(parsed)
+  if p != nil && p.startMapper != nil {
+    hosts.StartMappersWith(p.startMapper)
+  }
+  return hosts
 }
 
 func (p *lintProcess) reportFormat(work formatWork) {

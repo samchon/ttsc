@@ -29,7 +29,7 @@ import (
 //     names, and containment.
 //  4. Ask for the node kind of every symbol of every artifact.
 //
-// @evidence contracts/testing.md#behavioral-verification runGraphNodes runs the graph rule over docs/pricing.md (an H1 and an H2 with anchor sale-price) and a cited TypeScript interface, requires a silent graph, and then requires GraphNodes to publish docs/pricing.md as a Markdown document with a file, and docs/pricing.md#sale-price as a Markdown section whose readable name contains `Sale Price`, whose line is positive and whose parent is the document or its H1. A new heading text at the same anchor keeps the addresses and changes the name.
+// @evidence contracts/testing.md#behavioral-verification runGraphNodes runs the graph rule over docs/pricing.md (an H1 and an H2 with anchor sale-price) and a cited TypeScript interface, requires a silent graph, and then requires GraphNodes to publish docs/pricing.md as a Markdown document of that file, and docs/pricing.md#sale-price as a Markdown section whose readable name contains `Sale Price`, whose file is docs/pricing.md, whose line is 3 and whose parent is the H1. A new heading text at the same anchor keeps the addresses and changes the name.
 // @evidence contracts/testing.md#independent-expectations The graph reports; the linter judges. What crosses this boundary is what an artifact IS — its address, what kind of thing it is, its readable name, where it lives, and what contains it. What must never cross is what this rule concluded about it: coverage, exclusions, cardinality, a diagnostic. A consumer holding any of those would hold a second answer to a question this rule already answers as a compile error, and only one of the two would be maintained. Literal document and heading addresses, heading text, kinds, and allowed parents independently constrain the published nodes. The negative guard checks verdict words in addresses; it does not prove the absence of every possible verdict encoding.
 // @evidence contracts/testing.md#distinguishing-cases The document node and the heading node are asserted separately (kind, file or readable name, line, containment), and the final loop checks that no published address spells a verdict word (covered, uncovered, excluded, missing); withdrawn units are owned by TestGraphNodesOmitAWithdrawnUnit.
 // @evidence contracts/testing.md#execution-ownership TestGraphNodesPublishWhatACitationCanName is the selectable Go test entry; its local loops and closures remain owned by this entry. It calls runGraphNodes within the native Go test process. Authored fixture files are rule inputs, not a consumer build or product host.
@@ -50,7 +50,7 @@ export interface ISale {
   "reference":{"type":"markdown","files":["docs/**"],"symbol":["file","h1","h2"]}
 }]}`
   nodes, messages := runGraphNodes(t, files, config)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
 
   byAddress := map[string]rule.GraphNode{}
   for _, node := range nodes {
@@ -64,8 +64,8 @@ export interface ISale {
   if document.Kind != rule.GraphNodeMarkdownDocument {
     t.Fatalf("the document is published as %q", document.Kind)
   }
-  if document.File == "" {
-    t.Fatal("the document was published without the file it lives in")
+  if document.File != "docs/pricing.md" {
+    t.Fatalf("the document is published from %q", document.File)
   }
 
   section, published := byAddress["docs/pricing.md#sale-price"]
@@ -81,17 +81,17 @@ export interface ISale {
       section.Readable,
     )
   }
-  if section.Line <= 0 {
-    t.Fatalf("the heading arrived at line %d, so it carries no span", section.Line)
+  if section.File != "docs/pricing.md" || section.Line != 3 {
+    t.Fatalf("the heading arrived at %s:%d, want docs/pricing.md:3", section.File, section.Line)
   }
-  if section.Parent != "docs/pricing.md#pricing" && section.Parent != "docs/pricing.md" {
-    t.Fatalf("the heading is contained by %q, which is neither its document nor its H1", section.Parent)
+  if section.Parent != "docs/pricing.md#pricing" {
+    t.Fatalf("the heading is contained by %q, not by its H1", section.Parent)
   }
 
   // A heading that changes its text keeps the address and gives a new name.
   files["docs/pricing.md"] = "# Pricing\n\n## Offered Price {#sale-price}\n"
   renamed, messages := runGraphNodes(t, files, config)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if !slices.Equal(sortedAddresses(renamed), sortedAddresses(nodes)) {
     t.Fatalf("a renamed heading changed the addresses: %v", sortedAddresses(renamed))
   }

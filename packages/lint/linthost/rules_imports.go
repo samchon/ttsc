@@ -22,9 +22,6 @@ func (noImportTypeSideEffects) Check(ctx *Context, node *shimast.Node) {
     return
   }
   clause := decl.ImportClause.AsImportClause()
-  if clause == nil {
-    return
-  }
   // `import type { … }` already hoists the modifier; nothing to do.
   if clause.PhaseModifier == shimast.KindTypeKeyword {
     return
@@ -51,6 +48,10 @@ func (noImportTypeSideEffects) Check(ctx *Context, node *shimast.Node) {
     }
   }
   message := "Use top-level `import type` instead of marking every specifier individually."
+  if !admitsTypeOnlyClause(decl.Attributes) {
+    ctx.Report(node, message)
+    return
+  }
   // Compute edits: insert ` type` after the leading `import` keyword,
   // then delete each specifier's `type ` prefix. All edits must be
   // non-overlapping; the keyword insertion is at offset 6 (after
@@ -100,6 +101,17 @@ func (noImportTypeSideEffects) Check(ctx *Context, node *shimast.Node) {
     edits = append(edits, TextEdit{Pos: typePos, End: deleteEnd, Text: ""})
   }
   ctx.ReportFix(node, message, edits...)
+}
+
+// admitsTypeOnlyClause reports whether `import type` can stand before these
+// import attributes. The compiler refuses it beside any but a lone
+// `resolution-mode`, such as `with { type: "json" }`.
+func admitsTypeOnlyClause(attributes *shimast.Node) bool {
+  if attributes == nil {
+    return true
+  }
+  entries := attributes.AsImportAttributes().Attributes.Nodes
+  return len(entries) == 1 && entries[0].Name().Text() == "resolution-mode"
 }
 
 // noUselessEmptyExport: `export {}` is only useful as a module marker.

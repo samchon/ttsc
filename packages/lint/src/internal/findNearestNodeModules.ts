@@ -16,7 +16,11 @@ import path from "node:path";
 export function findNearestNodeModules(
   start: string,
   edges: {
-    path: Pick<typeof path, "dirname" | "join" | "resolve">;
+    path: {
+      dirname(p: string): string;
+      join(...paths: string[]): string;
+      resolve(...paths: string[]): string;
+    };
     leadsToDirectory(location: string): boolean;
   } = { path, leadsToDirectory: findNearestNodeModules.leadsToDirectory },
 ): string | undefined {
@@ -43,9 +47,15 @@ export namespace findNearestNodeModules {
    * Whether a location of this system leads to a directory.
    *
    * @param location The path to test.
-   * @returns False for a missing location and for a file.
+   * @returns False for a missing, unreadable, or non-directory location.
    */
   export function leadsToDirectory(location: string): boolean {
-    return fs.existsSync(location) && fs.statSync(location).isDirectory();
+    try {
+      return (
+        fs.statSync(location, { throwIfNoEntry: false })?.isDirectory() === true
+      );
+    } catch {
+      return false;
+    }
   }
 }

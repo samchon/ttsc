@@ -1,147 +1,122 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import ts from "ts-legacy";
 
-import { privateRuntimeRootDir } from "../../../../../packages/ttsc/src/compiler/internal/build/privateRuntimeRootDir";
-import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
-import { readEffectiveCompilerOptions } from "../../../../../packages/ttsc/src/compiler/internal/readEffectiveCompilerOptions";
+import { prepareExecution } from "../../../../../packages/ttsc/src/launcher/internal/prepareExecution";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies runtime source-root metadata before any project build executes.
+ * Verifies a run builds against the source root that the forwarded options
+ * leave in force, because `ttsx` finds each output by its path below that
+ * root.
  *
- * The private authored operation is extracted as an AST declaration and bound
- * to its actual private layout owner and receives the prepared option reader. A
- * separate null value exercises the documented rejected-response outcome; it
- * does not manufacture a compiler rejection or certify emitted artifacts.
+ * A forwarded reset must not bring back the root of the config. Only options
+ * that the compiler refuses to show keep it, until the build itself fails.
  *
- * 1. Resolve configured, explicit-reset, overridden and absent roots with the real
- *    reader.
- * 2. Verify the unreadable-reader fallback separately from a readable missing
- *    value.
- * 3. Preserve selected directory coordinates and the project's config metadata.
+ * 1. Prepare a run for configs and flags that select, reset, replace or omit the
+ *    root, and read the first root its build hands to the compiler.
+ * 2. Name the flags in a response file, and let the compiler show options without
+ *    a root or refuse to show any.
+ * 3. Require the bytes of the config to be the authored ones.
  *
- * @evidence contracts/testing.md#behavioral-verification Executes the exact private resolveRuntimeSourceRoot declaration from prepareExecution with actual readProjectConfig, readEffectiveCompilerOptions and privateRuntimeRootDir; supplying null verifies the rejected-reader branch only, without a compiler build.
- * @evidence contracts/testing.md#independent-expectations Literal rootDir null clears the configured root and selects the physical native volume root for ordinary projects; explicit path values select their physical directories, absent ordinary rootDir selects the volume root while composite true retains the project directory, and a wholly unreadable reader retains declared config. Expectations use independently named native realpath directories, not the option projection or extracted function.
- * @evidence contracts/testing.md#distinguishing-cases Configured src, CLI null reset, CLI other override, CLI normalized other/../src spelling, absent config root and an explicitly unreadable reader distinguish valid null/missing values from whole-reader failure. A readable reader returning undefined against a declared root verifies that missing effective metadata cannot revive stale config; config bytes and project metadata remain unchanged.
- * @evidence contracts/testing.md#execution-ownership Source unit discovered under ttsx-runtime extracts one authored private declaration with ts-legacy and executes it through a call-local binding; TestProject owns temporary real directories and process-exit cleanup. No prepareExecution build, launcher, native compiler, response-file expansion or emitted-artifact success is claimed.
+ * @evidence contracts/testing.md#behavioral-verification The production preparation reads the config, asks for the options and starts its build. The case records the arguments of that build, whose first root is the selected one, and ends it there.
+ * @evidence contracts/testing.md#independent-expectations Each root is a directory that the case wrote or the volume it lies on. The compiler resolves a root against the project, a reset leaves no declared root, and a composite project keeps its own directory.
+ * @evidence contracts/testing.md#distinguishing-cases A declared root alone, under a reset, under another root and under a second spelling of itself; none declared, with and without composite; and one response file whose options the compiler shows without a root or refuses to show.
+ * @evidence contracts/testing.md#execution-ownership In-process over one temporary project. The case answers every command, and no compiler starts.
  */
 export function test_runtime_source_root_preserves_explicit_compiler_resets(): void {
-  const source = fs.readFileSync(
-    path.join(
-      TestProject.WORKSPACE_ROOT,
-      "packages/ttsc/src/launcher/internal/prepareExecution.ts",
-    ),
-    "utf8",
-  );
-  const parsed = ts.createSourceFile(
-    "prepareExecution.ts",
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-  );
-  const declaration = parsed.statements.find(
-    (node): node is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(node) &&
-      node.name?.text === "resolveRuntimeSourceRoot",
-  );
-  assert.ok(declaration, "authored runtime source-root operation must exist");
-  const javascript = ts.transpileModule(declaration.getText(parsed), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  type RootOperation = (
-    project: ReturnType<typeof readProjectConfig>,
-    effective: ReturnType<typeof readEffectiveCompilerOptions>,
-  ) => string;
-  const resolvePreparedRoot = new Function(
-    "privateRuntimeRootDir",
-    javascript + "\nreturn resolveRuntimeSourceRoot;",
-  )(privateRuntimeRootDir) as RootOperation;
-  const resolveRoot = (
-    project: ReturnType<typeof readProjectConfig>,
-    options: { passthrough: readonly string[] },
-  ): string =>
-    resolvePreparedRoot(
-      project,
-      readEffectiveCompilerOptions(project, options.passthrough),
-    );
-  const root = fs.realpathSync.native(
+  const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-runtime-root-reset-"),
   );
-  for (const directory of ["src", "other"])
-    fs.mkdirSync(path.join(root, directory));
-  fs.writeFileSync(path.join(root, "src/main.ts"), "export const value = 1;\n");
-  const config = path.join(root, "tsconfig.json");
-  const bytes = JSON.stringify({
-    compilerOptions: { rootDir: "src" },
-    files: ["src/main.ts"],
-  });
-  fs.writeFileSync(config, bytes);
-  const project = readProjectConfig({ cwd: root, tsconfig: config });
-  const metadata = JSON.stringify(project.compilerOptions);
-  const volumeRoot = fs.realpathSync.native(path.parse(root).root);
-  const failures: Error[] = [];
-  const check = (name: string, operation: () => void) => {
-    try {
-      operation();
-    } catch (error) {
-      failures.push(new Error(name, { cause: error }));
-    }
+  const at = (name: string): string => path.join(root, name);
+  const config = (compilerOptions: object): string =>
+    JSON.stringify({ compilerOptions, files: ["src/main.ts"] });
+  const configs = {
+    "declared.json": config({ rootDir: "src" }),
+    "absent.json": config({}),
+    "composite.json": config({ composite: true }),
   };
-  for (const [flags, expected] of [
-    [[], fs.realpathSync.native(path.join(root, "src"))],
-    [["--rootDir", "null"], volumeRoot],
-    [["--rootDir", "other"], fs.realpathSync.native(path.join(root, "other"))],
-    [
-      ["--rootDir", "other/../src"],
-      fs.realpathSync.native(path.join(root, "src")),
-    ],
-  ] as [string[], string][])
-    check(flags.join(" ") || "configured", () =>
-      assert.equal(resolveRoot(project, { passthrough: flags }), expected),
-    );
-  check("unreadable reader preserves provisional config", () =>
-    assert.equal(
-      resolvePreparedRoot(project, null),
-      fs.realpathSync.native(path.join(root, "src")),
-    ),
-  );
-  check("readable missing effective value does not revive config", () =>
-    assert.equal(
-      resolvePreparedRoot(project, () => undefined),
-      volumeRoot,
-    ),
-  );
-  check("absent configured root", () => {
-    const absentConfig = path.join(root, "absent.json");
-    fs.writeFileSync(
-      absentConfig,
-      JSON.stringify({ compilerOptions: {}, files: ["src/main.ts"] }),
-    );
-    const absent = readProjectConfig({ cwd: root, tsconfig: absentConfig });
-    assert.equal(resolveRoot(absent, { passthrough: [] }), volumeRoot);
+  TestProject.writeFiles(root, {
+    ...configs,
+    compiler: "",
+    "other/keep.txt": "",
+    "reset.rsp": "--rootDir null",
+    "src/main.ts": "export const value = 1;\n",
   });
-  check("composite absent root retains project coordinate", () => {
-    const config = path.join(root, "composite.json");
-    fs.writeFileSync(
-      config,
-      JSON.stringify({
-        compilerOptions: { composite: true },
-        files: ["src/main.ts"],
+  const volume = path.parse(root).root;
+
+  /** The root of the build, whose compiler shows `shown` for a response file. */
+  const rootOf = (
+    project: keyof typeof configs,
+    passthrough: string[],
+    shown?: answerCommands.IReply,
+  ): string => {
+    const builds: string[] = [];
+    answerCommands(
+      ({ args }) => {
+        const pinned = args.indexOf("--rootDir");
+        if (args.includes("--showConfig")) {
+          // The build asks again with its own arguments, after the preparation.
+          if (pinned !== -1) return { status: 1 };
+          assert.ok(shown, "only a response file needs the compiler");
+          return shown;
+        }
+        assert.notEqual(pinned, -1, args.join(" "));
+        builds.push(args[pinned + 1]!);
+        return { status: 1, stderr: "stopped by the case\n" };
+      },
+      () =>
+        assert.throws(
+          () =>
+            prepareExecution("src/main.ts", {
+              binary: at("compiler"),
+              cacheDir: at(".cache"),
+              cwd: root,
+              env: { TTSC_TSGO_BINARY: undefined },
+              passthrough,
+              project,
+              runtimeCache: false,
+              runtimeCacheKey: "run",
+            }),
+          /ttsx: project check failed for .+\n[^]*stopped by the case/,
+        ),
+    );
+    assert.equal(new Set(builds).size, 1, builds.join());
+    return builds[0]!;
+  };
+
+  const ledger = new TestFailureLedger();
+  for (const [project, flags, expected] of [
+    ["declared.json", [], at("src")],
+    ["declared.json", ["--rootDir", "null"], volume],
+    ["declared.json", ["--rootDir", "other"], at("other")],
+    ["declared.json", ["--rootDir", "other/../src"], at("src")],
+    ["absent.json", [], volume],
+    ["composite.json", [], root],
+    ["composite.json", ["--rootDir", "other"], at("other")],
+  ] as [keyof typeof configs, string[], string][])
+    ledger.row([project, ...flags].join(" "), () =>
+      assert.equal(rootOf(project, flags), expected),
+    );
+  ledger.row("options shown without a root", () =>
+    assert.equal(
+      rootOf("declared.json", ["@reset.rsp"], {
+        stdout: '{"compilerOptions":{}}',
       }),
-    );
-    const composite = readProjectConfig({ cwd: root, tsconfig: config });
-    assert.equal(resolveRoot(composite, { passthrough: [] }), root);
+      volume,
+    ),
+  );
+  ledger.row("options that the compiler refuses to show", () =>
     assert.equal(
-      resolveRoot(composite, { passthrough: ["--rootDir", "other"] }),
-      fs.realpathSync.native(path.join(root, "other")),
+      rootOf("declared.json", ["@reset.rsp"], { status: 1 }),
+      at("src"),
+    ),
+  );
+  for (const [name, text] of Object.entries(configs))
+    ledger.row(`the bytes of ${name}`, () =>
+      assert.equal(fs.readFileSync(at(name), "utf8"), text),
     );
-  });
-  check("nonmutation", () => {
-    assert.equal(fs.readFileSync(config, "utf8"), bytes);
-    assert.equal(JSON.stringify(project.compilerOptions), metadata);
-  });
-  if (failures.length)
-    throw new AggregateError(failures, "runtime source-root metadata failed");
+  ledger.throwIfFailed("A run was built against the wrong source root");
 }

@@ -15,4 +15,8 @@ const d = `value=${maybe}`;
 // String / number / boolean / bigint interpolations are fine.
 const e = `${label}-${count}-${true}-${1n}`;
 
-JSON.stringify({ a, b, c, d, e });
+// These library objects print their content.
+declare const error: Error;
+const f = `${error}: ${/a/}, ${new URL("https://a.b")}`;
+
+JSON.stringify({ a, b, c, d, e, f });

@@ -1,5 +1,6 @@
 import { TRANSFORM_CLOCK_REFERENCE_DIRECTORIES } from "../clock/TRANSFORM_CLOCK_REFERENCE_DIRECTORIES";
 import { disposeFilesystemClockReference } from "../clock/disposeFilesystemClockReference";
+import { GenerationTrackers } from "../tracker/GenerationTrackers";
 import { TransformOutputSpill } from "./TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 
@@ -28,26 +29,10 @@ export function disposeCachedTransform(
   /** Generation whose retained resource fields transfer to cleanup attempts. */
   cached: TtscCachedProjectTransform,
 ): void {
-  const trackers = [
-    cached.projectMutationTracker,
-    cached.hostInputMutationTracker,
-    cached.candidateMutationTracker,
-  ];
-  cached.projectMutationTracker = undefined;
-  cached.hostInputMutationTracker = undefined;
-  cached.candidateMutationTracker = undefined;
   const clockReferenceDirectory =
     TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.get(cached);
   TRANSFORM_CLOCK_REFERENCE_DIRECTORIES.delete(cached);
-  for (const tracker of trackers) {
-    try {
-      tracker?.close();
-    } catch {
-      // Disposal is scheduled behind fulfilled generation Promises, so it has
-      // no caller that can recover from a close failure. Keep releasing every
-      // independent resource and leave no rejected cleanup Promise behind.
-    }
-  }
+  GenerationTrackers.detachAndClose(cached);
   if (clockReferenceDirectory !== undefined)
     disposeFilesystemClockReference(clockReferenceDirectory);
   TransformOutputSpill.release(cached.result);

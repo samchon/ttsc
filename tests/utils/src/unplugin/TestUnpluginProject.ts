@@ -55,7 +55,7 @@ export namespace TestUnpluginProject {
   // environment, to the workspace compiler line. A case that owns another line,
   // such as an installed TypeScript 7.1 project, must set or delete the
   // variable in its child environment; an earlier override is kept.
-  process.env.TTSC_TSGO_BINARY ??= resolveTsgoBinary();
+  process.env.TTSC_TSGO_BINARY ??= TestProject.TSGO_BINARY;
   let sharedCacheDir: string | undefined;
 
   /**
@@ -457,33 +457,5 @@ export namespace TestUnpluginProject {
         ),
     );
     return sharedGoPluginRoot;
-  }
-
-  /**
-   * Resolve the native TypeScript `tsc` binary for unplugin tests that call
-   * transform APIs directly.
-   *
-   * @evidence contracts/common.md#principled-implementation The actual typescript manifest scopes resolution of its matching platform package before selecting the native executable.
-   * @evidence contracts/common.md#clear-and-simple-design One resolver supplies the direct transform APIs' compiler override.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing native packages fail actual resolution rather than selecting an arbitrary toolchain fallback.
-   * @evidence contracts/common.md#meaningful-documentation The paragraph identifies native compiler resolution for in-process transform calls.
-   * @evidence contracts/portability.md#os-neutral-implementation Platform package naming and the win32 .exe suffix follow the dependency contract; native joins preserve paths.
-   * @evidence contracts/performance.md#efficient-algorithms Two package resolutions and fixed path operations avoid any workspace tree scan.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work This operation caches no resolution; the module's environment initialization chooses its process lifetime separately.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No process, handle or retained mutable state is acquired by package resolution.
-   */
-  export function resolveTsgoBinary() {
-    const packageJson = TestProject.REQUIRE_FROM_TEST.resolve(
-      "typescript/package.json",
-    );
-    const requireFromTypeScript = createRequire(packageJson);
-    const platformPackageJson = requireFromTypeScript.resolve(
-      `@typescript/typescript-${process.platform}-${process.arch}/package.json`,
-    );
-    return path.join(
-      path.dirname(platformPackageJson),
-      "lib",
-      process.platform === "win32" ? "tsc.exe" : "tsc",
-    );
   }
 }

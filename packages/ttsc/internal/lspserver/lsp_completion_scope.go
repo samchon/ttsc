@@ -20,25 +20,6 @@ const (
   lexicalScopeRegex
 )
 
-func (scope lexicalScope) String() string {
-  switch scope {
-  case lexicalScopeLineComment:
-    return "line comment"
-  case lexicalScopeBlockComment:
-    return "block comment"
-  case lexicalScopeJSDoc:
-    return "jsdoc"
-  case lexicalScopeString:
-    return "string"
-  case lexicalScopeTemplate:
-    return "template"
-  case lexicalScopeRegex:
-    return "regex"
-  default:
-    return "code"
-  }
-}
-
 // cursorInJSDoc reports whether an offset sits inside a `/** */` block.
 //
 // Line comments are not considered: `// @evidence` is not a doc comment and a
@@ -57,7 +38,9 @@ type regexContext struct {
   kind regexPredecessor
   last byte
 
-  lastAdjacent       bool
+  lastAdjacent bool
+  // lineBroken says that a line break follows the last token.
+  lineBroken         bool
   word               strings.Builder
   previousWord       string
   beforePreviousWord string
@@ -108,11 +91,15 @@ func (context *regexContext) writeValue(symbol byte) {
   context.kind = regexPredecessorValue
   context.last = symbol
   context.lastAdjacent = true
+  context.lineBroken = false
 }
 
-func (context *regexContext) separator() {
+func (context *regexContext) separator(symbol byte) {
   context.finishWord()
   context.lastAdjacent = false
+  if symbol == '\n' || symbol == '\r' {
+    context.lineBroken = true
+  }
 }
 
 func (context *regexContext) writeCode(symbol byte) {
@@ -125,6 +112,7 @@ func (context *regexContext) writeCode(symbol byte) {
     context.kind = regexPredecessorWord
     context.last = symbol
     context.lastAdjacent = true
+    context.lineBroken = false
     return
   }
   context.finishWord()
@@ -183,11 +171,20 @@ func (context *regexContext) writeCode(symbol byte) {
     } else {
       context.kind = regexPredecessorOperator
     }
+  case '!':
+    // Behind a value on its line it asserts that value. `!==` goes on with an
+    // operator, and a new line starts a negation.
+    if context.lineBroken || context.allowedAfter() {
+      context.kind = regexPredecessorOperator
+    } else {
+      context.kind = regexPredecessorValue
+    }
   default:
     context.kind = regexPredecessorOperator
   }
   context.last = symbol
   context.lastAdjacent = true
+  context.lineBroken = false
 }
 
 func (context *regexContext) blockPrecedes() bool {
@@ -250,6 +247,10 @@ func (context *regexContext) expressionPosition() bool {
     word, member := context.lastWord()
     if word == "async" {
       return context.previousExpression
+    }
+    if word == "default" {
+      // `export default function` and `export default class` are declarations.
+      return false
     }
     return regexKeywordPrecedes(word, member)
   default:
@@ -342,7 +343,7 @@ func lexicalScopeAt(text string, offset int) lexicalScope {
         }
         switch {
         case next == '*':
-          regex.separator()
+          regex.separator(symbol)
           // `/**/` is an empty block comment, not a JSDoc block; TypeScript
           // reads the third `*` as part of the terminator.
           if index+2 < len(text) && text[index+2] == '*' &&
@@ -353,7 +354,7 @@ func lexicalScopeAt(text string, offset int) lexicalScope {
           }
           index += 2
         case next == '/':
-          regex.separator()
+          regex.separator(symbol)
           scope = lexicalScopeLineComment
           index += 2
         default:
@@ -406,7 +407,7 @@ func lexicalScopeAt(text string, offset int) lexicalScope {
         if symbol > ' ' {
           regex.writeCode(symbol)
         } else {
-          regex.separator()
+          regex.separator(symbol)
         }
         index++
       }
@@ -415,7 +416,7 @@ func lexicalScopeAt(text string, offset int) lexicalScope {
       // rest of the file inside one `//`.
       if symbol == '\n' || symbol == '\r' {
         scope = lexicalScopeCode
-        regex.separator()
+        regex.separator(symbol)
       }
       index++
     case lexicalScopeBlockComment, lexicalScopeJSDoc:
@@ -428,6 +429,9 @@ func lexicalScopeAt(text string, offset int) lexicalScope {
         index += 2
         break
       }
+      if symbol == '\n' || symbol == '\r' {
+        regex.lineBroken = true
+      }
       index++
     case lexicalScopeString:
       switch {
@@ -439,7 +443,7 @@ func lexicalScopeAt(text string, offset int) lexicalScope {
         index++
       case symbol == '\n' || symbol == '\r':
         scope = lexicalScopeCode
-        regex.separator()
+        regex.separator(symbol)
         index++
       default:
         index++
@@ -483,7 +487,7 @@ func regexKeywordPrecedes(word string, member bool) bool {
     return false
   }
   switch word {
-  case "await", "case", "delete", "do", "else", "extends", "in", "instanceof", "new",
+  case "await", "case", "default", "delete", "do", "else", "extends", "in", "instanceof", "new",
     "of", "return", "throw", "typeof", "void", "yield":
     return true
   default:

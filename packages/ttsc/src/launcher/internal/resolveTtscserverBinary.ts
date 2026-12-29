@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
+import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
 
 /**
  * Resolve the platform-specific ttscserver binary path. Looks first at the
@@ -58,5 +59,5 @@ export function resolveTtscserverBinary(
 }
 
 function packageRootDir(): string {
-  return fs.realpathSync.native(path.resolve(__dirname, "..", ".."));
+  return nativeRealpath(path.resolve(__dirname, "..", ".."));
 }

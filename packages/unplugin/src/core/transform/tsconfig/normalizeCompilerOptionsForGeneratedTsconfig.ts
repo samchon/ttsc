@@ -1,10 +1,12 @@
 import path from "node:path";
-import { isRelativePluginSpecifier } from "ttsc/tsconfig";
+import {
+  CONFIG_DIR_TEMPLATE_LIST_OPTIONS,
+  CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS,
+  isRelativePluginSpecifier,
+  resolveCompilerOptionPath,
+} from "ttsc/tsconfig";
 
-import { CONFIG_DIR_TEMPLATE_LIST_OPTIONS } from "../../tsconfig/CONFIG_DIR_TEMPLATE_LIST_OPTIONS";
-import { CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS } from "../../tsconfig/CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS";
 import { absolutizePathsTarget } from "../../tsconfig/absolutizePathsTarget";
-import { resolveConfigDirTemplatePath } from "../../tsconfig/resolveConfigDirTemplatePath";
 import { readPaths } from "../alias/readPaths";
 
 /**
@@ -51,7 +53,7 @@ export function normalizeCompilerOptionsForGeneratedTsconfig(
   for (const key of CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS) {
     if (typeof output[key] === "string") {
       output[key] = spell(
-        resolveConfigDirTemplatePath(tsconfigDir, output[key]),
+        resolveCompilerOptionPath(tsconfigDir, tsconfigDir, output[key]),
       );
     }
   }
@@ -60,7 +62,7 @@ export function normalizeCompilerOptionsForGeneratedTsconfig(
     if (Array.isArray(output[key])) {
       output[key] = output[key].map((entry) =>
         typeof entry === "string"
-          ? spell(resolveConfigDirTemplatePath(tsconfigDir, entry))
+          ? spell(resolveCompilerOptionPath(tsconfigDir, tsconfigDir, entry))
           : entry,
       );
     }

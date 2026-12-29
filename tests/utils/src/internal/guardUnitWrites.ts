@@ -82,13 +82,13 @@ export function guardUnitWrites(
     }
   };
 
-  const spell = (folders: readonly string[]): string[] =>
+  const spell = (folders: readonly string[], follow: boolean): string[] =>
     folders
-      .flatMap((folder) => [path.resolve(folder), locate(folder, false)])
+      .flatMap((folder) => [path.resolve(folder), locate(folder, follow)])
       .map((folder) => folder.toLowerCase());
-  const guarded = spell(places.guarded);
-  const open = spell(places.open);
-  const prefixes = spell(places.prefixes);
+  const guarded = spell(places.guarded, true);
+  const open = spell(places.open, true);
+  const prefixes = spell(places.prefixes, false);
   const isGuarded = (place: string): boolean => {
     const normalized = place.toLowerCase();
     const lies = (folder: string): boolean =>
@@ -170,6 +170,7 @@ const TARGETS: Record<string, ITarget> = {
   chown: file(0),
   copyFile: file(1),
   cp: file(1),
+  lchmod: entry(0),
   lchown: entry(0),
   // A second name of a file opens it for writing, so both ends count.
   link: file(0, 1),

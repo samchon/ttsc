@@ -37,10 +37,11 @@ func TestUnicornNoUnnecessaryPolyfillsPatternTableOracle(t *testing.T) {
   for index, want := range fixture.Polyfills {
     got := tables.polyfills[index]
     if got.feature != want.Feature {
-      t.Fatalf("polyfill[%d] feature: want %q, got %q", index, want.Feature, got.feature)
+      t.Errorf("polyfill[%d] feature: want %q, got %q", index, want.Feature, got.feature)
+      continue
     }
     if got.patternSource != want.Pattern {
-      t.Fatalf("polyfill[%d] %q pattern:\nwant %s\ngot  %s", index, want.Feature, want.Pattern, got.patternSource)
+      t.Errorf("polyfill[%d] %q pattern:\nwant %s\ngot  %s", index, want.Feature, want.Pattern, got.patternSource)
     }
     assertPolyfillStringSlice(t, "polyfill "+want.Feature+" tokens", got.tokens, want.Tokens)
   }

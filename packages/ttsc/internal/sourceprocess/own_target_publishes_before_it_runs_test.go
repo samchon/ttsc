@@ -18,8 +18,9 @@ import (
 // was published while it could not run yet.
 //
 //  1. Deliver START and RUN, and require at each read what the helper has done.
-//  2. End the control stream early or send another byte, and refuse each
-//     native operation, comparing what ran, the exit code and the record.
+//  2. End the control stream early or send another byte, refuse each native
+//     operation and block each file, comparing what ran, the exit code and the
+//     record, and requiring that no unpublished identity stays behind.
 //  3. Tell a publication that is still pending from one that cannot be read.
 //  4. Admit only the published process inside the owned job.
 //
@@ -29,7 +30,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership In-package Go unit for every system; it starts no process.
 func TestOwnTargetPublishesBeforeItRuns(t *testing.T) {
   refused := errors.New("refused")
-  body := `{"version":1,"command":"tool","args":["a"],"cwd":"/","env":{},"inputBase64":"AP8K"}`
+  body := `{"version":1,"command":"tool","args":["a"],"cwd":"/","env":null,"inputBase64":"AP8K"}`
   failed := func(message string) string {
     return `{"version":1,"pid":9,"status":null,"signal":null,"error":{"code":"EPROCESS","message":"` + message + `"},"cancelled":false,"cleanup":{"directChildJoined":false,"boundaryEmpty":false,"orphanReaping":""}}`
   }
@@ -40,12 +41,20 @@ func TestOwnTargetPublishesBeforeItRuns(t *testing.T) {
     steps                                     string
     exit                                      int
     record                                    string
+    // blocked names a file that the helper cannot write.
+    blocked string
   }{
     {name: "success", request: body, control: "\x01\x02", suspended: 1, steps: "join start resume wait close",
       record: `{"version":1,"pid":9,"status":7,"signal":null,"cancelled":false,"cleanup":{"directChildJoined":true,"boundaryEmpty":false,"orphanReaping":""}}`},
     {name: "foreign job", request: body, control: "\x01\x02", join: refused, steps: "join", exit: 2},
     {name: "missing request", control: "\x01\x02", steps: "join", exit: 2},
     {name: "malformed request", request: "{", control: "\x01\x02", steps: "join", exit: 2},
+    {name: "unreadable input", request: strings.Replace(body, "AP8K", "%", 1), control: "\x01\x02", steps: "join", exit: 2,
+      record: `{"version":1,"pid":0,"status":null,"signal":null,"error":{"code":"EINVAL","message":"illegal base64 data at input byte 0"},"cancelled":false,"cleanup":{"directChildJoined":false,"boundaryEmpty":false,"orphanReaping":""}}`},
+    {name: "no place to report readiness", request: body, control: "\x01\x02", blocked: "ready", steps: "join", exit: 2},
+    {name: "no place to publish", request: body, control: "\x01\x02", blocked: "started.pending", steps: "join start close", exit: 2},
+    {name: "a folder in place of the publication", request: body, control: "\x01\x02", blocked: "started.json", steps: "join start close", exit: 2},
+    {name: "no place for the record", request: body, control: "\x01\x02", suspended: 1, blocked: "result.json", steps: "join start resume wait close", exit: 2},
     {name: "cancelled before START", request: body, steps: "join", exit: 2},
     {name: "RUN in place of START", request: body, control: "\x02\x02", steps: "join", exit: 2},
     {name: "missing program", request: body, control: "\x01\x02", start: os.ErrNotExist, steps: "join start",
@@ -63,6 +72,11 @@ func TestOwnTargetPublishesBeforeItRuns(t *testing.T) {
       dir := t.TempDir()
       if row.request != "" {
         if err := os.WriteFile(filepath.Join(dir, "request.json"), []byte(row.request), 0600); err != nil {
+          t.Fatal(err)
+        }
+      }
+      if row.blocked != "" {
+        if err := os.Mkdir(filepath.Join(dir, row.blocked), 0o755); err != nil {
           t.Fatal(err)
         }
       }
@@ -102,7 +116,7 @@ func TestOwnTargetPublishesBeforeItRuns(t *testing.T) {
           }
           return row.join
         },
-        start: func(req request, input *os.File) (*suspendedTarget, error) {
+        start: func(req request, _ []string, input *os.File) (*suspendedTarget, error) {
           step("start")
           if data, err := io.ReadAll(input); err != nil || string(data) != "\x00\xff\n" || req.Command != "tool" {
             t.Errorf("started %q with %q, %v", req.Command, data, err)
@@ -126,6 +140,9 @@ func TestOwnTargetPublishesBeforeItRuns(t *testing.T) {
       }
       if exit != row.exit || strings.Join(steps, " ") != row.steps || holds("result.json") != want {
         t.Errorf("exit=%d steps=%v record=%s\nwant exit=%d steps=%s record=%s", exit, steps, holds("result.json"), row.exit, row.steps, want)
+      }
+      if pending := holds("started.pending"); pending != "missing" {
+        t.Errorf("an unpublished identity stayed behind: %s", pending)
       }
     })
   }

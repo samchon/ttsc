@@ -44,6 +44,7 @@ export async function test_brokered_watch_probes_only_where_its_backend_proves_o
     const broker: WatchBroker = {
       child: {
         channel: { ref: () => undefined, unref: () => undefined },
+        connected: true,
         disconnect: () => undefined,
         kill: () => true,
         ref: () => undefined,
@@ -129,6 +130,11 @@ export async function test_brokered_watch_probes_only_where_its_backend_proves_o
           path.join(macos, "node_modules", ".cache", "ttsc"),
         ),
       JSON.stringify(probe),
+    );
+    assert.deepEqual(
+      await open(true, macos),
+      probe,
+      "every watch of a project shares its probe directory",
     );
   } finally {
     WATCH_BROKER.current = previous;

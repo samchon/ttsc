@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { firstInSession } from "../bridge/firstInSession";
 import { prepareProjectRecordDirectory } from "../bridge/prepareProjectRecordDirectory";
 import { farmRecordFallback } from "./farmRecordFallback";
 
@@ -19,7 +20,7 @@ import { farmRecordFallback } from "./farmRecordFallback";
  * @evidence contracts/portability.md#os-neutral-implementation Native path resolution and filesystem access checks observe the candidate under the host's selected root and platform permissions.
  * @evidence contracts/performance.md#efficient-algorithms The default location's bounded component walk runs first, and the fallback's ancestor walk only when it refuses; the disabled case copies the configuration's own properties.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Writability is observed afresh on each configuration pass.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The warning set retains one spelling per refused root for the process lifetime, with no fixed cap. No probe file or handle is retained.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One root spelling stays with the session that was warned. No probe file or handle is retained.
  */
 export function farmPersistentCacheWithoutRecords<
   Config extends {
@@ -29,6 +30,8 @@ export function farmPersistentCacheWithoutRecords<
 >(
   config: Config,
   cwd: string,
+  /** What the warning is given once for (`firstInSession`). */
+  session: object,
   /** Qualifies the fallback record storage of a Farm root. */
   recordFallback: (root: string) => string | undefined = farmRecordFallback,
 ): Config {
@@ -39,19 +42,14 @@ export function farmPersistentCacheWithoutRecords<
     recordFallback(root) !== undefined
   )
     return config;
-  if (!WARNED.has(root)) {
-    WARNED.add(root);
+  if (firstInSession(session, root))
     process.emitWarning(
       `@ttsc/unplugin: Farm's persistent cache is off for ${root}. ` +
         "Neither its node_modules/.cache nor a writable same-volume directory can hold its project records.",
       { code: "TTSC_PROJECT_RECORD_UNWRITABLE" },
     );
-  }
   return {
     ...config,
     compilation: { ...config.compilation, persistentCache: false },
   };
 }
-
-/** The host roots this process already warned about. */
-const WARNED = new Set<string>();

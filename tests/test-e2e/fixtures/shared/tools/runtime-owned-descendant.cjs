@@ -56,9 +56,9 @@ function connect(role, details, ready, release) {
   socket.on("error", fail);
   socket.on("end", () => { if (phase !== "completed") fail(new Error("controller ended before completion")); });
   socket.on("connect", () => socket.write(JSON.stringify(frame({ event: "announce", parentPid: process.ppid, ...details })) + "\n"));
-  socket.on("data", (chunk) => {
+  socket.setEncoding("utf8").on("data", (text) => {
     try {
-      input += chunk.toString("utf8");
+      input += text;
         if (Buffer.byteLength(input) > 65536) throw new Error("controller frame exceeds 64KiB");
       let end;
       while ((end = input.indexOf("\n")) >= 0) {
@@ -294,8 +294,8 @@ module.exports = async function observeOwnedDescendant() {
     facts.actors[name].pid = child.pid;
     save();
     const output = { stdout: "", stderr: "" };
-    child.stdout?.on("data", (chunk) => { output.stdout += chunk; });
-    child.stderr?.on("data", (chunk) => { output.stderr += chunk; });
+    child.stdout?.setEncoding("utf8").on("data", (text) => { output.stdout += text; });
+    child.stderr?.setEncoding("utf8").on("data", (text) => { output.stderr += text; });
     const closed = new Promise((resolve) => {
       child.once("error", (error) => { output.error = error; });
       child.once("close", (status, signal) => {

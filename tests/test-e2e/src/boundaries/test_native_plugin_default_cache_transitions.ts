@@ -1,6 +1,6 @@
 import { TestProject } from "@ttsc/testing";
 
-import { test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e } from "../features/ttsc/native-plugins/source-plugin/test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e";
+import { test_ttsc_reclaims_dead_source_plugin_lock_e2e } from "../features/ttsc/native-plugins/source-plugin/test_ttsc_reclaims_dead_source_plugin_lock_e2e";
 import { ProjectFixtures } from "../internal/ttsc/internal/ProjectFixtures";
 import { SHARED_GO_BUILD_CACHE_DIR } from "../internal/ttsc/internal/plugin-cache";
 import {
@@ -187,7 +187,7 @@ export async function test_native_plugin_default_cache_transitions(): Promise<vo
 
   const binary = prepared.find((file) => !afterEdit.includes(file));
   assert.ok(binary);
-  test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e({
+  test_ttsc_reclaims_dead_source_plugin_lock_e2e({
     root,
     binary,
     env,

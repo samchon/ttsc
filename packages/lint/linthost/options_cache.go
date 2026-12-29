@@ -7,10 +7,27 @@ import (
 
 const defaultRuleOptionsCacheLimit = 256
 
-// boundedMap is a concurrency-safe bounded cache keyed by K. When inserting a
-// new entry would reach limit, the map is cleared so long-lived resident
-// processes cannot retain unbounded memory. Computations passed to getOrCompute
-// run outside the write lock.
+// makeRoom removes one entry of a full map before key joins it, so a long-lived
+// resident process cannot retain unbounded memory.
+//
+// Go starts a range at a random entry. A command asks for the same keys in the
+// same order on every pass, so once their number exceeds the limit, emptying the
+// map or removing the oldest entry would leave no later request a hit.
+func makeRoom[K comparable, V any](entries map[K]V, key K, limit int) {
+  if len(entries) < limit {
+    return
+  }
+  if _, held := entries[key]; held {
+    return
+  }
+  for victim := range entries {
+    delete(entries, victim)
+    return
+  }
+}
+
+// boundedMap is a concurrency-safe cache keyed by K that holds at most limit
+// entries. Computations passed to getOrCompute run outside the write lock.
 type boundedMap[K comparable, V any] struct {
   limit   int
   mu      sync.RWMutex
@@ -35,9 +52,8 @@ func (m *boundedMap[K, V]) set(key K, value V) {
   m.mu.Lock()
   if m.entries == nil {
     m.entries = make(map[K]V)
-  } else if len(m.entries) >= m.limit {
-    clear(m.entries)
   }
+  makeRoom(m.entries, key, m.limit)
   m.entries[key] = value
   m.mu.Unlock()
 }
@@ -79,23 +95,26 @@ func newRuleOptionsCache[T any](parse func(json.RawMessage) (T, error)) *ruleOpt
 }
 
 func newJSONOptionsCache[T any](defaults func() T) *ruleOptionsCache[T] {
+  if defaults == nil {
+    defaults = func() (zero T) { return zero }
+  }
   return newRuleOptionsCache(func(raw json.RawMessage) (T, error) {
-    var out T
-    if defaults != nil {
-      out = defaults()
-    }
-    if len(raw) == 0 {
-      return out, nil
-    }
-    if err := json.Unmarshal(raw, &out); err != nil {
-      var fallback T
-      if defaults != nil {
-        fallback = defaults()
-      }
-      return fallback, err
+    out := defaults()
+    if err := decodeRuleOptions(raw, &out); err != nil {
+      return defaults(), err
     }
     return out, nil
   })
+}
+
+// decodeRuleOptions writes a payload over the defaults that out holds. An empty
+// payload leaves them. As encoding/json does, it ignores a member that out does
+// not have and takes a null for an absent value; readRuleObject refuses both.
+func decodeRuleOptions(raw json.RawMessage, out any) error {
+  if len(raw) == 0 {
+    return nil
+  }
+  return json.Unmarshal(raw, out)
 }
 
 func (c *ruleOptionsCache[T]) get(raw json.RawMessage) (T, error) {
@@ -115,9 +134,8 @@ func (c *ruleOptionsCache[T]) get(raw json.RawMessage) (T, error) {
   c.mu.Lock()
   if c.entries == nil {
     c.entries = make(map[string]ruleOptionsCacheEntry[T])
-  } else if len(c.entries) >= c.limit {
-    clear(c.entries)
   }
+  makeRoom(c.entries, string(raw), c.limit)
   c.entries[string(raw)] = ruleOptionsCacheEntry[T]{value: value, err: err}
   c.mu.Unlock()
   return value, err

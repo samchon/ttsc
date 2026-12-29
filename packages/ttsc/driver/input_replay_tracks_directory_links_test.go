@@ -7,6 +7,8 @@ import (
 
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 type directoryLinkDisk struct {
@@ -35,7 +37,7 @@ func TestInputReplayTracksDirectoryLinks(t *testing.T) {
   root := tspath.NormalizePath(t.TempDir())
   folder := tspath.RootedDirectoryPath(root)
   disk := &directoryLinkDisk{linkedDisk: newLinkedDisk(root), children: map[string]struct{}{}}
-  program := &Program{inputObserver: newInputObservationFS(disk), sourceInputs: newInputObservationFS(disk)}
+  program := &Program{inputObserver: inputledger.New(disk), sourceInputs: inputledger.New(disk)}
   listing := program.inputObserver.GetAccessibleEntries(folder)
   if !program.InputsAreCurrent(disk) {
     t.Fatal("an unchanged directory listing refused reuse")
@@ -68,7 +70,7 @@ func TestInputReplayTracksDirectoryLinks(t *testing.T) {
   }
   disk.children = map[string]struct{}{"a": {}}
   disk.links[root+"/a"] = root + "/b"
-  program = &Program{inputObserver: newInputObservationFS(disk)}
+  program = &Program{inputObserver: inputledger.New(disk)}
   program.inputObserver.GetAccessibleEntries(folder)
   program.inputObserver.Realpath(tspath.RootedPath(root + "/a"))
   if !program.InputsAreCurrent(disk) {

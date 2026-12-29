@@ -3,9 +3,7 @@
 // below mirrors one module under regexp-tree/src/optimizer/transforms, and
 // the pipeline reproduces the upstream driver: run every transform once per
 // round, accept a transform's whole-tree mutation only when the regenerated
-// literal is not longer (measured in UTF-16 units, the way JavaScript's
-// String#length measures it), and repeat rounds until a full round changes
-// nothing.
+// literal is not longer, and repeat rounds until a full round changes nothing.
 //
 // Fidelity notes:
 //   - The accept/rollback bookkeeping intentionally replicates the upstream
@@ -28,29 +26,33 @@ import (
   "sort"
   "strings"
   "unicode"
+  "unicode/utf8"
 )
 
 // regexOptimizeLiteral runs the full optimizer over a `/pattern/flags`
 // literal string and returns the optimized literal.
 //
-// Two kinds of literal come back as they are, because the tree holds one node
-// where the engine sees two characters. Without the `u` or `v` flag a character
-// beyond U+FFFF is a pair of code units, which `[...]` takes apart and a
-// quantifier does not take together. And a `\c` without its letter is a `\` and a
-// `c`, which are two members of a class.
+// A literal with the `u` or `v` flag comes back as it is, as the rule reports
+// none, and so does one with modifiers, because the transforms ask the flags of
+// the whole literal. So do two kinds whose tree holds one node where the engine
+// sees two characters. A character beyond U+FFFF is a pair of code units, which
+// `[...]` takes apart and a quantifier does not take together. And a `\c`
+// without its letter is a `\` and a `c`, which are two members of a class.
 func regexOptimizeLiteral(literal string, blacklist map[string]bool) (string, error) {
   ast, err := regexParseLiteral(literal)
   if err != nil {
     return "", err
   }
-  inseparable := !strings.ContainsAny(ast.Flags, "uv") &&
-    strings.ContainsFunc(literal, func(r rune) bool { return r > 0xffff })
+  if strings.ContainsAny(ast.Flags, "uv") {
+    return literal, nil
+  }
+  inseparable := strings.ContainsFunc(literal, func(r rune) bool { return r > 0xffff })
   regexWalk(ast, func(node regexNode, _ *regexSlot) {
     if ch, ok := node.(*regexCharNode); ok && ch.Kind == "control" && ch.Value == "\\c" {
       inseparable = true
     }
   })
-  if inseparable || !regexTextMeans(regexGenerate(ast), ast) {
+  if inseparable || regexHasModifiers(ast) || !regexTextMeans(regexGenerate(ast), ast) {
     return literal, nil
   }
   return regexOptimize(ast, blacklist), nil
@@ -62,12 +64,9 @@ type regexTransform struct {
   run       func(*regexRegExpNode)
 }
 
+// regexTransformList leaves out charSurrogatePairToSingleUnicode, which needs the
+// `u` flag.
 var regexTransformList = []regexTransform{
-  {
-    name:      "charSurrogatePairToSingleUnicode",
-    shouldRun: func(re *regexRegExpNode) bool { return strings.ContainsRune(re.Flags, 'u') },
-    run:       regexTransformSurrogatePairs,
-  },
   {name: "charCodeToSimpleChar", run: regexTransformCharCodeToSimple},
   {
     name:      "charCaseInsensitiveLowerCaseTransform",
@@ -100,6 +99,11 @@ var regexTransformList = []regexTransform{
 // mean the tree. When it does not, the transform runs again on the tree of the
 // last accepted text without the steps that caused it, so one bad neighbourhood
 // does not hold back the rest of the pattern.
+//
+// Upstream carries its tree from round to round, and a node that a transform
+// built never equals the same node of the parser: `[\d0-9]` ends as `[\d\d]`.
+// Here every round reads the text of the one before, so the result is a text the
+// rule has nothing left to say about.
 func regexOptimize(parsed *regexRegExpNode, blacklist map[string]bool) string {
   result := parsed
   resultStr := regexGenerate(result)
@@ -119,13 +123,12 @@ func regexOptimize(parsed *regexRegExpNode, blacklist map[string]bool) string {
         continue
       }
       if !regexTextMeans(newStr, ast) {
-        // Both parse a text that was accepted, so they cannot fail.
-        judged, _ := regexRunJudged(resultStr, t.run)
+        ast = regexRunJudged(resultStr, t.run)
+        // An accepted text parses.
         result, _ = regexParseLiteral(resultStr)
-        ast = judged
         newStr = regexGenerate(ast)
       }
-      if newStr != resultStr && regexUTF16Length(newStr) <= regexUTF16Length(resultStr) {
+      if newStr != resultStr && utf8.RuneCountInString(newStr) <= utf8.RuneCountInString(resultStr) {
         result = ast
         resultStr = newStr
       } else {
@@ -133,10 +136,10 @@ func regexOptimize(parsed *regexRegExpNode, blacklist map[string]bool) string {
       }
     }
     if resultStr == prev {
-      break
+      return resultStr
     }
+    result, _ = regexParseLiteral(resultStr)
   }
-  return resultStr
 }
 
 // ---------------------------------------------------------------------------
@@ -162,44 +165,30 @@ type regexSlot struct {
   rangeTo   **regexCharNode
 }
 
-func (s *regexSlot) parentType() string {
+// inClass reports whether the node is a member of a class or the end of a range.
+func (s *regexSlot) inClass() bool {
   switch s.parent.(type) {
-  case *regexRegExpNode:
-    return "RegExp"
-  case *regexAlternativeNode:
-    return "Alternative"
-  case *regexDisjunctionNode:
-    return "Disjunction"
-  case *regexGroupNode:
-    return "Group"
-  case *regexRepetitionNode:
-    return "Repetition"
-  case *regexAssertionNode:
-    return "Assertion"
-  case *regexClassNode:
-    return "CharacterClass"
-  case *regexClassRangeNode:
-    return "ClassRange"
+  case *regexClassNode, *regexClassRangeNode:
+    return true
   }
-  return ""
+  return false
 }
 
 // get re-reads the node currently in the slot (replacement-aware).
 func (s *regexSlot) get() regexNode {
   switch {
   case s.list != nil:
-    if s.index < 0 || s.index >= len(*s.list) {
-      return nil
+    if s.index >= len(*s.list) {
+      return nil // The visitor removed the last element.
     }
     return (*s.list)[s.index]
   case s.single != nil:
     return *s.single
   case s.rangeFrom != nil:
     return *s.rangeFrom
-  case s.rangeTo != nil:
+  default:
     return *s.rangeTo
   }
-  return nil
 }
 
 // set replaces the node in the slot.
@@ -210,13 +199,9 @@ func (s *regexSlot) set(node regexNode) {
   case s.single != nil:
     *s.single = node
   case s.rangeFrom != nil:
-    if ch, ok := node.(*regexCharNode); ok {
-      *s.rangeFrom = ch
-    }
-  case s.rangeTo != nil:
-    if ch, ok := node.(*regexCharNode); ok {
-      *s.rangeTo = ch
-    }
+    *s.rangeFrom = node.(*regexCharNode)
+  default:
+    *s.rangeTo = node.(*regexCharNode)
   }
 }
 
@@ -227,28 +212,13 @@ func (s *regexSlot) remove() {
     regexListRemove(s.list, s.iter, s.index)
     return
   }
-  if s.single != nil {
-    *s.single = nil
-  }
+  *s.single = nil
 }
 
+// regexListRemove removes the visited element or the one before it.
 func regexListRemove(list *[]regexNode, iter *regexIterState, idx int) {
-  if idx < 0 || idx >= len(*list) {
-    return
-  }
   *list = append((*list)[:idx], (*list)[idx+1:]...)
-  if iter != nil && idx <= iter.i {
-    iter.i--
-  }
-}
-
-func regexListInsert(list *[]regexNode, iter *regexIterState, idx int, node regexNode) {
-  *list = append(*list, nil)
-  copy((*list)[idx+1:], (*list)[idx:])
-  (*list)[idx] = node
-  if iter != nil && idx <= iter.i {
-    iter.i++
-  }
+  iter.i--
 }
 
 // regexWalk visits every node pre-order; children are visited in the same
@@ -281,9 +251,7 @@ func regexWalkSlot(slot *regexSlot, visit func(node regexNode, slot *regexSlot))
     regexWalkSlot(&regexSlot{parent: n, single: &n.Expression, index: -1}, visit)
   case *regexRepetitionNode:
     regexWalkSlot(&regexSlot{parent: n, single: &n.Expression, index: -1}, visit)
-    if n.Quantifier != nil {
-      visit(n.Quantifier, &regexSlot{parent: n, index: -1})
-    }
+    visit(n.Quantifier, &regexSlot{parent: n, index: -1})
   case *regexAssertionNode:
     regexWalkSlot(&regexSlot{parent: n, single: &n.Assertion, index: -1}, visit)
   case *regexClassRangeNode:
@@ -301,23 +269,6 @@ func regexWalkList(parent regexNode, list *[]regexNode, visit func(node regexNod
 }
 
 // ---------------------------------------------------------------------------
-// charSurrogatePairToSingleUnicode
-// ---------------------------------------------------------------------------
-
-// 🚀 -> \u{1f680} (u flag only; the rule skips u-flag literals, so
-// this stays for constructor-path completeness and pipeline parity).
-func regexTransformSurrogatePairs(re *regexRegExpNode) {
-  regexWalk(re, func(node regexNode, _ *regexSlot) {
-    ch, ok := node.(*regexCharNode)
-    if !ok || ch.Kind != "unicode" || !ch.SurrogatePair || ch.codePointIsNaN() {
-      return
-    }
-    ch.Value = fmt.Sprintf("\\u{%x}", ch.CodePoint)
-    ch.SurrogatePair = false
-  })
-}
-
-// ---------------------------------------------------------------------------
 // charCodeToSimpleChar
 // ---------------------------------------------------------------------------
 
@@ -328,7 +279,6 @@ func regexTransformCharCodeToSimple(re *regexRegExpNode) {
     if !ok || ch.codePointIsNaN() || ch.Kind == "simple" {
       return
     }
-    parentType := slot.parentType()
     if cr, isRange := slot.parent.(*regexClassRangeNode); isRange {
       if !regexIsSimpleRange(cr) {
         return
@@ -344,7 +294,7 @@ func regexTransformCharCodeToSimple(re *regexRegExpNode) {
       CodePoint: ch.CodePoint, CodePointState: regexFieldValue,
       AltKeyOrder: true,
     }
-    if regexNeedsEscape(symbol, parentType) {
+    if regexNeedsEscape(symbol, slot.inClass()) {
       newChar.Escaped = true
       newChar.EscapedState = regexFieldValue
     }
@@ -362,8 +312,8 @@ func regexIsSimpleRange(cr *regexClassRangeNode) bool {
   return within('0', '9') || within('A', 'Z') || within('a', 'z')
 }
 
-func regexNeedsEscape(symbol, parentType string) bool {
-  if parentType == "ClassRange" || parentType == "CharacterClass" {
+func regexNeedsEscape(symbol string, inClass bool) bool {
+  if inClass {
     return strings.ContainsAny(symbol, "]\\^-")
   }
   return strings.ContainsAny(symbol, "*[()+?^$./\\|{}")
@@ -375,48 +325,37 @@ func regexNeedsEscape(symbol, parentType string) bool {
 
 // /AaBb/i -> /aabb/i
 func regexTransformCaseInsensitiveLower(re *regexRegExpNode) {
-  hasUFlag := strings.ContainsRune(re.Flags, 'u')
   regexWalk(re, func(node regexNode, slot *regexSlot) {
     switch n := node.(type) {
     case *regexClassRangeNode:
       // Both ends change in one step, as a range with one of them
       // changed holds other characters.
       if regexIsAZClassRange(n) {
-        regexLowerChar(n.From, hasUFlag)
-        regexLowerChar(n.To, hasUFlag)
+        regexLowerChar(n.From)
+        regexLowerChar(n.To)
       }
     case *regexCharNode:
       if _, inRange := slot.parent.(*regexClassRangeNode); !inRange {
-        regexLowerChar(n, hasUFlag)
+        regexLowerChar(n)
       }
     }
   })
 }
 
-func regexLowerChar(ch *regexCharNode, hasUFlag bool) {
+func regexLowerChar(ch *regexCharNode) {
   if ch.codePointIsNaN() {
     return
   }
-  if !hasUFlag && ch.CodePoint >= 0x1000 {
+  if ch.CodePoint >= 0x1000 {
     // Case-insensitive matching without the u flag is unreliable
     // above က in engines; upstream skips those too.
     return
   }
   r := rune(ch.CodePoint)
-  // SAFETY: U+0130 (İ) is the one uppercase letter whose full lowercase
-  // mapping is multi-character ("i" + combining dot). Upstream lowercases
-  // it through String#toLowerCase and then truncates to the first code
-  // point, silently dropping the combining mark; skip it instead.
-  if r == 0x130 {
-    return
-  }
   lower := unicode.ToLower(r)
-  if lower == r {
-    return
-  }
-  // SAFETY: without the u flag two characters are equal when their upper
-  // cases are. U+03F4 (ϴ) lowers to θ, whose upper case is another letter.
-  if !hasUFlag && unicode.ToUpper(lower) != unicode.ToUpper(r) {
+  // SAFETY: two characters are equal when their upper cases are. U+0130 (İ)
+  // lowers to i and U+03F4 (ϴ) to θ, whose upper cases are other letters.
+  if lower == r || unicode.ToUpper(lower) != unicode.ToUpper(r) {
     return
   }
   ch.Value = regexDisplaySymbolAsValue(lower, ch)
@@ -439,8 +378,6 @@ func regexIsAZClassRange(cr *regexClassRangeNode) bool {
 func regexDisplaySymbolAsValue(r rune, node *regexCharNode) string {
   cp := int(r)
   switch node.Kind {
-  case "decimal":
-    return fmt.Sprintf("\\%d", cp)
   case "oct":
     // SAFETY: upstream prints "\0" + octal digits, which misparses for
     // values above 0o77 (the leading 0 caps the legacy octal at three
@@ -449,14 +386,6 @@ func regexDisplaySymbolAsValue(r rune, node *regexCharNode) string {
   case "hex":
     return fmt.Sprintf("\\x%x", cp)
   case "unicode":
-    if node.SurrogatePair {
-      lead := 0xd800 + (cp-0x10000)/0x400
-      trail := 0xdc00 + (cp-0x10000)%0x400
-      return fmt.Sprintf("\\u%04x\\u%04x", lead, trail)
-    }
-    if strings.Contains(node.Value, "{") {
-      return fmt.Sprintf("\\u{%x}", cp)
-    }
     return fmt.Sprintf("\\u%04x", cp)
   }
   return string(r)
@@ -497,7 +426,7 @@ func regexTransformQuantifiersMerge(re *regexRegExpNode) {
     if !ok {
       return
     }
-    if _, inAlt := slot.parent.(*regexAlternativeNode); !inAlt || slot.list == nil || slot.index == 0 {
+    if _, inAlt := slot.parent.(*regexAlternativeNode); !inAlt || slot.index == 0 {
       return
     }
     prev := (*slot.list)[slot.index-1]
@@ -561,10 +490,6 @@ func (q *regexQuantifierNode) deleteFrom() {
   q.FieldOrder = strings.ReplaceAll(q.FieldOrder, "f", "")
 }
 
-func (q *regexQuantifierNode) hasFrom() bool {
-  return strings.ContainsRune(q.FieldOrder, 'f')
-}
-
 // regexExtractFromTo preserves upper-bound presence independently of its value.
 // SAFETY: unlike upstream's truthiness check, an explicit zero is a finite bound.
 func regexExtractFromTo(q *regexQuantifierNode) (int, int, bool) {
@@ -620,24 +545,24 @@ func regexIncreaseQuantifierByOne(q *regexQuantifierNode) {
 func regexTransformQuantifierRangeToSymbol(re *regexRegExpNode) {
   regexWalk(re, func(node regexNode, slot *regexSlot) {
     rep, ok := node.(*regexRepetitionNode)
-    if !ok || rep.Quantifier == nil || rep.Quantifier.Kind != "Range" {
+    if !ok || rep.Quantifier.Kind != "Range" {
       return
     }
     q := rep.Quantifier
     // a{0,} -> a*
-    if q.hasFrom() && q.From == 0 && !q.HasTo {
+    if q.From == 0 && !q.HasTo {
       q.Kind = "*"
       q.deleteFrom()
       return
     }
     // a{1,} -> a+
-    if q.hasFrom() && q.From == 1 && !q.HasTo {
+    if q.From == 1 && !q.HasTo {
       q.Kind = "+"
       q.deleteFrom()
       return
     }
     // a{1} -> a
-    if q.hasFrom() && q.From == 1 && q.HasTo && q.To == 1 {
+    if q.From == 1 && q.HasTo && q.To == 1 {
       slot.set(rep.Expression)
     }
   })
@@ -651,7 +576,7 @@ func regexTransformQuantifierRangeToSymbol(re *regexRegExpNode) {
 func regexTransformClassRangesToChars(re *regexRegExpNode) {
   regexWalk(re, func(node regexNode, slot *regexSlot) {
     cr, ok := node.(*regexClassRangeNode)
-    if !ok || slot.list == nil {
+    if !ok {
       return
     }
     if cr.From.codePointIsNaN() || cr.To.codePointIsNaN() {
@@ -662,8 +587,8 @@ func regexTransformClassRangesToChars(re *regexRegExpNode) {
       return
     }
     if cr.From.CodePoint == cr.To.CodePoint-1 {
-      regexListInsert(slot.list, slot.iter, slot.index+1, cr.To)
       slot.set(cr.From)
+      *slot.list = slices.Insert(*slot.list, slot.index+1, regexNode(cr.To))
     }
   })
 }
@@ -675,14 +600,13 @@ func regexTransformClassRangesToChars(re *regexRegExpNode) {
 // [0-9] -> [\d], [a-zA-Z_0-9] -> [\w], whitespace batch -> [\s]
 func regexTransformClassToMeta(re *regexRegExpNode) {
   hasIFlag := strings.ContainsRune(re.Flags, 'i')
-  hasUFlag := strings.ContainsRune(re.Flags, 'u')
   regexWalk(re, func(node regexNode, _ *regexSlot) {
     class, ok := node.(*regexClassNode)
     if !ok {
       return
     }
     regexRewriteNumberRanges(class)
-    regexRewriteWordRanges(class, hasIFlag, hasUFlag)
+    regexRewriteWordRanges(class, hasIFlag)
     regexRewriteWhitespaceRanges(class)
   })
 }
@@ -696,8 +620,8 @@ func regexRewriteNumberRanges(class *regexClassNode) {
   }
 }
 
-func regexRewriteWordRanges(class *regexClassNode, hasIFlag, hasUFlag bool) {
-  numberIdx, lowerIdx, upperIdx, underscoreIdx, u017fIdx, u212aIdx := -1, -1, -1, -1, -1, -1
+func regexRewriteWordRanges(class *regexClassNode, hasIFlag bool) {
+  numberIdx, lowerIdx, upperIdx, underscoreIdx := -1, -1, -1, -1
   for i, expr := range class.Expressions {
     switch {
     case regexIsMetaCharValue(expr, "\\d"):
@@ -708,10 +632,6 @@ func regexRewriteWordRanges(class *regexClassNode, hasIFlag, hasUFlag bool) {
       upperIdx = i
     case regexIsSimpleCharValue(expr, "_"):
       underscoreIdx = i
-    case hasIFlag && hasUFlag && regexIsUnicodeCodePoint(expr, 0x017f):
-      u017fIdx = i
-    case hasIFlag && hasUFlag && regexIsUnicodeCodePoint(expr, 0x212a):
-      u212aIdx = i
     }
   }
   if numberIdx < 0 || underscoreIdx < 0 {
@@ -720,17 +640,10 @@ func regexRewriteWordRanges(class *regexClassNode, hasIFlag, hasUFlag bool) {
   if !((lowerIdx >= 0 && upperIdx >= 0) || (hasIFlag && (lowerIdx >= 0 || upperIdx >= 0))) {
     return
   }
-  if hasUFlag && hasIFlag && (u017fIdx < 0 || u212aIdx < 0) {
-    return
-  }
-  removed := map[int]bool{
-    lowerIdx: true, upperIdx: true, underscoreIdx: true, u017fIdx: true, u212aIdx: true,
-  }
-  delete(removed, -1)
   class.Expressions[numberIdx] = &regexCharNode{Value: "\\w", Kind: "meta"}
   kept := class.Expressions[:0]
   for i, expr := range class.Expressions {
-    if !removed[i] {
+    if i != lowerIdx && i != upperIdx && i != underscoreIdx {
       kept = append(kept, expr)
     }
   }
@@ -760,18 +673,8 @@ var regexWhitespaceClassTests = []func(regexNode) bool{
 }
 
 func regexRewriteWhitespaceRanges(class *regexClassNode) {
-  if len(class.Expressions) < len(regexWhitespaceClassTests) {
-    return
-  }
   for _, test := range regexWhitespaceClassTests {
-    matched := false
-    for _, expr := range class.Expressions {
-      if test(expr) {
-        matched = true
-        break
-      }
-    }
-    if !matched {
+    if !slices.ContainsFunc(class.Expressions, test) {
       return
     }
   }
@@ -785,20 +688,9 @@ func regexRewriteWhitespaceRanges(class *regexClassNode) {
       break
     }
   }
-  kept := class.Expressions[:0]
-  for _, expr := range class.Expressions {
-    remove := false
-    for _, test := range regexWhitespaceClassTests {
-      if test(expr) {
-        remove = true
-        break
-      }
-    }
-    if !remove {
-      kept = append(kept, expr)
-    }
-  }
-  class.Expressions = kept
+  class.Expressions = slices.DeleteFunc(class.Expressions, func(expr regexNode) bool {
+    return slices.ContainsFunc(regexWhitespaceClassTests, func(test func(regexNode) bool) bool { return test(expr) })
+  })
 }
 
 func regexIsSimpleCharValue(n regexNode, value string) bool {
@@ -859,7 +751,7 @@ func regexTransformClassToSingleChar(re *regexRegExpNode) {
 // the previous Alternative sibling ends in a decimal spelling that a bare
 // digit would extend: \1[0] must not become \10.
 func regexHasSafeExtractionSiblings(slot *regexSlot) bool {
-  if _, inAlt := slot.parent.(*regexAlternativeNode); !inAlt || slot.list == nil || slot.index == 0 {
+  if _, inAlt := slot.parent.(*regexAlternativeNode); !inAlt || slot.index == 0 {
     return true
   }
   switch prev := (*slot.list)[slot.index-1].(type) {
@@ -917,8 +809,7 @@ func regexTransformEscapeUnescape(re *regexRegExpNode) {
 }
 
 func regexShouldUnescape(ch *regexCharNode, slot *regexSlot) bool {
-  parentType := slot.parentType()
-  if parentType != "CharacterClass" && parentType != "ClassRange" {
+  if !slot.inClass() {
     return !regexPreservesEscape(ch, slot)
   }
   return !regexPreservesInCharClass(ch, slot)
@@ -931,9 +822,7 @@ func regexPreservesInCharClass(ch *regexCharNode, slot *regexSlot) bool {
   case "^":
     class, ok := slot.parent.(*regexClassNode)
     return ok && slot.index == 0 && !class.Negative
-  case "-":
-    return true
-  case "]", "\\":
+  case "-", "]", "\\":
     return true
   }
   return false
@@ -951,29 +840,18 @@ func regexPreservesEscape(ch *regexCharNode, slot *regexSlot) bool {
 }
 
 // regexConsumeNumbers counts adjacent plain digit chars starting at
-// startIndex, walking right (or left when rtl).
-func regexConsumeNumbers(list []regexNode, startIndex int, rtl bool) int {
-  i := startIndex
+// startIndex and walking by step, which is 1 or -1.
+func regexConsumeNumbers(list []regexNode, startIndex, step int) int {
   count := 0
-  for {
-    inBounds := i >= 0 && i < len(list)
-    if !inBounds {
-      break
-    }
-    ch, ok := list[i].(*regexCharNode)
-    if !ok || ch.Kind != "simple" ||
-      (ch.EscapedState == regexFieldValue && ch.Escaped) ||
-      len(ch.Value) != 1 || ch.Value[0] < '0' || ch.Value[0] > '9' {
-      break
-    }
+  for i := startIndex; i >= 0 && i < len(list) && regexIsPlainDigit(list[i]); i += step {
     count++
-    if rtl {
-      i--
-    } else {
-      i++
-    }
   }
   return count
+}
+
+func regexIsPlainDigit(n regexNode) bool {
+  ch, ok := n.(*regexCharNode)
+  return ok && len(ch.Value) == 1 && isAsciiDigit(ch.Value[0]) && regexIsPlainSimpleChar(n, ch.Value)
 }
 
 func regexIsPlainSimpleChar(n regexNode, value string) bool {
@@ -985,45 +863,34 @@ func regexIsPlainSimpleChar(n regexNode, value string) bool {
 
 // Avoid \{3} or \{3,} or \{3,4} turning into a quantifier.
 func regexPreservesOpeningCurlyBraceEscape(slot *regexSlot) bool {
-  if slot.list == nil || slot.index < 0 {
+  if slot.list == nil {
     return false
   }
   list := *slot.list
-  index := slot.index
-  nbFollowing := regexConsumeNumbers(list, index+1, false)
-  i := index + nbFollowing + 1
-  if nbFollowing == 0 {
+  digits := regexConsumeNumbers(list, slot.index+1, 1)
+  i := slot.index + digits + 1
+  if digits == 0 || i >= len(list) {
     return false
   }
-  if i < len(list) && regexIsPlainSimpleChar(list[i], "}") {
-    return true
+  if regexIsPlainSimpleChar(list[i], ",") {
+    i += regexConsumeNumbers(list, i+1, 1) + 1
   }
-  if i < len(list) && regexIsPlainSimpleChar(list[i], ",") {
-    nbFollowing = regexConsumeNumbers(list, i+1, false)
-    i = i + nbFollowing + 1
-    return i < len(list) && regexIsPlainSimpleChar(list[i], "}")
-  }
-  return false
+  return i < len(list) && regexIsPlainSimpleChar(list[i], "}")
 }
 
 // Avoid {3\} or {3,\} turning into a quantifier.
 func regexPreservesClosingCurlyBraceEscape(slot *regexSlot) bool {
-  if slot.list == nil || slot.index < 0 {
+  if slot.list == nil {
     return false
   }
   list := *slot.list
-  index := slot.index
-  nbPreceding := regexConsumeNumbers(list, index-1, true)
-  i := index - nbPreceding - 1
-  if nbPreceding > 0 && i >= 0 && i < len(list) && regexIsPlainSimpleChar(list[i], "{") {
-    return true
+  digits := regexConsumeNumbers(list, slot.index-1, -1)
+  i := slot.index - digits - 1
+  if i >= 0 && regexIsPlainSimpleChar(list[i], ",") {
+    digits = regexConsumeNumbers(list, i-1, -1)
+    i -= digits + 1
   }
-  if i >= 0 && i < len(list) && regexIsPlainSimpleChar(list[i], ",") {
-    nbPreceding = regexConsumeNumbers(list, i-1, true)
-    i = i - nbPreceding - 1
-    return nbPreceding > 0 && i >= 0 && i < len(list) && regexIsPlainSimpleChar(list[i], "{")
-  }
-  return false
+  return digits > 0 && i >= 0 && regexIsPlainSimpleChar(list[i], "{")
 }
 
 // ---------------------------------------------------------------------------
@@ -1032,7 +899,6 @@ func regexPreservesClosingCurlyBraceEscape(slot *regexSlot) bool {
 
 // [a-ec] -> [a-e], [\w\da-f] -> [\w], [abcdef] -> [a-f]
 func regexTransformClassRangesMerge(re *regexRegExpNode) {
-  hasIUFlags := strings.ContainsRune(re.Flags, 'i') && strings.ContainsRune(re.Flags, 'u')
   regexWalk(re, func(node regexNode, _ *regexSlot) {
     class, ok := node.(*regexClassNode)
     if !ok {
@@ -1040,7 +906,7 @@ func regexTransformClassRangesMerge(re *regexRegExpNode) {
     }
     var metas []string
     for _, expr := range class.Expressions {
-      if regexIsMergeMeta(expr, "") {
+      if regexIsMergeMeta(expr) {
         metas = append(metas, expr.(*regexCharNode).Value)
       }
     }
@@ -1057,7 +923,7 @@ func regexTransformClassRangesMerge(re *regexRegExpNode) {
       if i+1 < len(*exprs) {
         nextExpr = (*exprs)[i+1]
       }
-      if regexFitsInMetas(expr, metas, hasIUFlags) ||
+      if regexFitsInMetas(expr, metas) ||
         regexCombinesWithPrecedingClassRange(expr, prevExpr) ||
         regexCombinesWithFollowingClassRange(expr, nextExpr) {
         *exprs = append((*exprs)[:i], (*exprs)[i+1:]...)
@@ -1077,30 +943,19 @@ func regexTransformClassRangesMerge(re *regexRegExpNode) {
 // mapped to 0 (JavaScript's engines treat a NaN comparator result as "keep
 // order" in their stable sorts).
 func regexSortCharClassCompare(a, b regexNode) float64 {
-  av := regexClassSortValue(a)
-  bv := regexClassSortValue(b)
+  av, bv := regexClassSortValue(a), regexClassSortValue(b)
   if av == bv {
-    _, aIsRange := a.(*regexClassRangeNode)
-    _, bIsRange := b.(*regexClassRangeNode)
-    if aIsRange && !bIsRange {
+    aRange, aIsRange := a.(*regexClassRangeNode)
+    bRange, bIsRange := b.(*regexClassRangeNode)
+    switch {
+    case aIsRange && bIsRange:
+      av, bv = regexClassSortValue(aRange.To), regexClassSortValue(bRange.To)
+    case aIsRange:
       return -1
-    }
-    if bIsRange && !aIsRange {
+    case bIsRange:
       return 1
-    }
-    if aIsRange && bIsRange {
-      diff := regexClassSortValue(a.(*regexClassRangeNode).To) - regexClassSortValue(b.(*regexClassRangeNode).To)
-      if math.IsNaN(diff) {
-        return 0
-      }
-      return diff
-    }
-    if (regexIsMergeMeta(a, "") && regexIsMergeMeta(b, "")) ||
-      (regexIsControlChar(a) && regexIsControlChar(b)) {
-      if a.(*regexCharNode).Value < b.(*regexCharNode).Value {
-        return -1
-      }
-      return 1
+    case regexIsMergeMeta(a) && regexIsMergeMeta(b), regexIsControlChar(a) && regexIsControlChar(b):
+      return float64(strings.Compare(a.(*regexCharNode).Value, b.(*regexCharNode).Value))
     }
   }
   diff := av - bv
@@ -1110,47 +965,31 @@ func regexSortCharClassCompare(a, b regexNode) float64 {
   return diff
 }
 
+// regexClassSortValue returns the place of a class member, which is a char or a
+// range.
 func regexClassSortValue(n regexNode) float64 {
-  switch expr := n.(type) {
-  case *regexCharNode:
-    if expr.Value == "-" {
-      return math.Inf(1)
-    }
-    if expr.Kind == "control" {
-      return math.Inf(1)
-    }
-    if expr.Kind == "meta" && expr.codePointIsNaN() {
-      return -1
-    }
-    if expr.codePointIsNaN() {
-      return math.NaN()
-    }
-    return float64(expr.CodePoint)
-  case *regexUnicodePropertyNode:
+  ch, ok := n.(*regexCharNode)
+  switch {
+  case !ok:
+    // Upstream reads the raw from.codePoint here (no special cases), so a
+    // range with a meta endpoint sorts as NaN — order preserved.
+    ch = n.(*regexClassRangeNode).From
+  case ch.Value == "-", ch.Kind == "control":
+    return math.Inf(1)
+  case ch.Kind == "meta" && ch.codePointIsNaN():
     return -1
-  case *regexClassRangeNode:
-    // Upstream reads the raw from.codePoint here (no meta special case),
-    // so a range with a meta endpoint sorts as NaN — order preserved.
-    if expr.From.codePointIsNaN() {
-      return math.NaN()
-    }
-    return float64(expr.From.CodePoint)
   }
-  return math.NaN()
+  if ch.codePointIsNaN() {
+    return math.NaN()
+  }
+  return float64(ch.CodePoint)
 }
 
 // regexIsMergeMeta reports a Char of kind meta whose value is one of
-// \d \w \s \D \W \S (or the specific value when given).
-func regexIsMergeMeta(n regexNode, value string) bool {
+// \d \w \s \D \W \S.
+func regexIsMergeMeta(n regexNode) bool {
   ch, ok := n.(*regexCharNode)
-  if !ok || ch.Kind != "meta" {
-    return false
-  }
-  if value != "" {
-    return ch.Value == value
-  }
-  return len(ch.Value) == 2 && ch.Value[0] == '\\' &&
-    strings.ContainsRune("dwsDWS", rune(ch.Value[1]))
+  return ok && ch.Kind == "meta" && regexIsInvertibleMeta(ch.Value)
 }
 
 func regexIsControlChar(n regexNode) bool {
@@ -1158,147 +997,96 @@ func regexIsControlChar(n regexNode) bool {
   return ok && ch.Kind == "control"
 }
 
-func regexFitsInMetas(n regexNode, metas []string, hasIUFlags bool) bool {
-  for _, meta := range metas {
-    if regexFitsInMeta(n, meta, hasIUFlags) {
+func regexFitsInMetas(n regexNode, metas []string) bool {
+  return slices.ContainsFunc(metas, func(meta string) bool { return regexFitsInMeta(n, meta) })
+}
+
+// regexFitsInMeta reports whether one of the predefined classes holds every
+// character of a class member.
+func regexFitsInMeta(n regexNode, meta string) bool {
+  if regexIsMergeMeta(n) {
+    switch meta {
+    case "\\S":
+      return regexIsMetaCharValue(n, "\\w") || regexIsMetaCharValue(n, "\\d")
+    case "\\D":
+      return regexIsMetaCharValue(n, "\\W") || regexIsMetaCharValue(n, "\\s")
+    case "\\w":
+      return regexIsMetaCharValue(n, "\\d")
+    case "\\W":
+      return regexIsMetaCharValue(n, "\\s")
+    }
+    return false
+  }
+  from, to, ok := regexCodePoints(n)
+  if !ok {
+    return false
+  }
+  // SAFETY: endpoint membership proves containment only for convex sets.
+  // Word, whitespace and complement sets have gaps, so compare the entire
+  // interval with their constituent ranges rather than dropping its interior.
+  complement := meta == "\\D" || meta == "\\W" || meta == "\\S"
+  for _, interval := range regexMetaIntervals[strings.ToLower(meta)] {
+    if complement {
+      if from <= interval[1] && to >= interval[0] {
+        return false
+      }
+    } else if from >= interval[0] && to <= interval[1] {
       return true
     }
   }
-  return false
+  return complement
 }
 
-func regexFitsInMeta(n regexNode, meta string, hasIUFlags bool) bool {
-  if cr, ok := n.(*regexClassRangeNode); ok {
-    // SAFETY: endpoint membership proves containment only for convex sets.
-    // Word, whitespace and complement sets have gaps, so compare the entire
-    // interval with their constituent ranges rather than dropping its interior.
-    if cr.From.codePointIsNaN() || cr.To.codePointIsNaN() {
-      return false
-    }
-    from, to := cr.From.CodePoint, cr.To.CodePoint
-    if from > to {
-      return false
-    }
-    ranges := regexMetaIntervals(meta, hasIUFlags)
-    if len(ranges) == 0 {
-      return false
-    }
-    complement := meta == "\\D" || meta == "\\W" || meta == "\\S"
-    for _, interval := range ranges {
-      if complement {
-        if from <= interval[1] && to >= interval[0] {
-          return false
-        }
-      } else if from >= interval[0] && to <= interval[1] {
-        return true
-      }
-    }
-    return complement
+// regexCodePoints returns the first and the last code point of a class member. A
+// range that starts or ends with a class such as `\d` has none.
+func regexCodePoints(n regexNode) (int, int, bool) {
+  from, _ := n.(*regexCharNode)
+  to := from
+  if span, ok := n.(*regexClassRangeNode); ok {
+    from, to = span.From, span.To
   }
-  // Special containments between meta chars.
-  if meta == "\\S" && (regexIsMergeMeta(n, "\\w") || regexIsMergeMeta(n, "\\d")) {
-    return true
-  }
-  if meta == "\\D" && (regexIsMergeMeta(n, "\\W") || regexIsMergeMeta(n, "\\s")) {
-    return true
-  }
-  if meta == "\\w" && regexIsMergeMeta(n, "\\d") {
-    return true
-  }
-  if meta == "\\W" && regexIsMergeMeta(n, "\\s") {
-    return true
-  }
-  ch, ok := n.(*regexCharNode)
-  if !ok || ch.codePointIsNaN() {
-    return false
-  }
-  switch meta {
-  case "\\s":
-    return regexFitsInMetaS(ch)
-  case "\\S":
-    return !regexFitsInMetaS(ch)
-  case "\\d":
-    return regexFitsInMetaD(ch)
-  case "\\D":
-    return !regexFitsInMetaD(ch)
-  case "\\w":
-    return regexFitsInMetaW(ch, hasIUFlags)
-  case "\\W":
-    return !regexFitsInMetaW(ch, hasIUFlags)
-  }
-  return false
+  return from.CodePoint, to.CodePoint, !from.codePointIsNaN() && !to.codePointIsNaN()
 }
 
-// regexMetaIntervals describes the disjoint positive code-point intervals for
-// an ECMAScript predefined class. Uppercase classes complement the same set;
-// Unicode case folding adds the two non-ASCII word characters only under iu.
-func regexMetaIntervals(meta string, hasIUFlags bool) [][2]int {
-  switch meta {
-  case "\\d", "\\D":
-    return [][2]int{{0x30, 0x39}}
-  case "\\w", "\\W":
-    intervals := [][2]int{{0x30, 0x39}, {0x41, 0x5a}, {0x5f, 0x5f}, {0x61, 0x7a}}
-    if hasIUFlags {
-      intervals = append(intervals, [2]int{0x017f, 0x017f}, [2]int{0x212a, 0x212a})
-    }
-    return intervals
-  case "\\s", "\\S":
-    return [][2]int{{0x9, 0xd}, {0x20, 0x20}, {0xa0, 0xa0}, {0x1680, 0x1680},
-      {0x2000, 0x200a}, {0x2028, 0x2029}, {0x202f, 0x202f}, {0x205f, 0x205f},
-      {0x3000, 0x3000}, {0xfeff, 0xfeff}}
-  }
-  return nil
+// regexMetaIntervals holds the disjoint code-point intervals of the predefined
+// ECMAScript classes. Uppercase classes complement the same sets.
+var regexMetaIntervals = map[string][][2]int{
+  "\\d": {{0x30, 0x39}},
+  "\\w": {{0x30, 0x39}, {0x41, 0x5a}, {0x5f, 0x5f}, {0x61, 0x7a}},
+  "\\s": {{0x9, 0xd}, {0x20, 0x20}, {0xa0, 0xa0}, {0x1680, 0x1680},
+    {0x2000, 0x200a}, {0x2028, 0x2029}, {0x202f, 0x202f}, {0x205f, 0x205f},
+    {0x3000, 0x3000}, {0xfeff, 0xfeff}},
 }
 
-func regexFitsInMetaS(ch *regexCharNode) bool {
-  cp := ch.CodePoint
-  return cp == 0x0009 || cp == 0x000a || cp == 0x000b || cp == 0x000c ||
-    cp == 0x000d || cp == 0x0020 || cp == 0x00a0 || cp == 0x1680 ||
-    (cp >= 0x2000 && cp <= 0x200a) ||
-    cp == 0x2028 || cp == 0x2029 || cp == 0x202f || cp == 0x205f ||
-    cp == 0x3000 || cp == 0xfeff
-}
-
-func regexFitsInMetaD(ch *regexCharNode) bool {
-  return ch.CodePoint >= 0x30 && ch.CodePoint <= 0x39
-}
-
-func regexFitsInMetaW(ch *regexCharNode, hasIUFlags bool) bool {
-  cp := ch.CodePoint
-  return regexFitsInMetaD(ch) ||
-    (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a) ||
-    cp == 0x5f ||
-    (hasIUFlags && (cp == 0x017f || cp == 0x212a))
-}
-
+// regexCombinesWithPrecedingClassRange merges a member into the range before it,
+// which starts no later, as the members are sorted.
 func regexCombinesWithPrecedingClassRange(expr, preceding regexNode) bool {
   cr, ok := preceding.(*regexClassRangeNode)
   if !ok {
     return false
   }
-  if regexFitsInClassRange(expr, cr) {
+  low, high, known := regexCodePoints(cr)
+  from, to, ok := regexCodePoints(expr)
+  if !known || !ok {
+    return false
+  }
+  if from >= low && to <= high {
     // [a-gc] -> [a-g]
     return true
   }
-  if ch, isChar := expr.(*regexCharNode); isChar && regexIsMetaWCharOrCode(ch) &&
-    !cr.To.codePointIsNaN() && cr.To.CodePoint == ch.CodePoint-1 {
-    // [a-de] -> [a-e]
-    cr.To = ch
-    return true
-  }
-  if exprRange, isRange := expr.(*regexClassRangeNode); isRange &&
-    !exprRange.From.codePointIsNaN() && !exprRange.To.codePointIsNaN() &&
-    !cr.From.codePointIsNaN() && !cr.To.codePointIsNaN() &&
-    exprRange.From.CodePoint <= cr.To.CodePoint+1 &&
-    exprRange.To.CodePoint >= cr.From.CodePoint-1 {
-    // [a-db-f] -> [a-f]
-    if exprRange.From.CodePoint < cr.From.CodePoint {
-      cr.From = exprRange.From
+  switch n := expr.(type) {
+  case *regexCharNode:
+    if regexIsMetaWCharOrCode(n) && from == high+1 {
+      // [a-de] -> [a-e]
+      cr.To = n
+      return true
     }
-    if exprRange.To.CodePoint > cr.To.CodePoint {
-      cr.To = exprRange.To
+  case *regexClassRangeNode:
+    if from >= low && from <= high+1 {
+      // [a-db-f] -> [a-f]
+      cr.To = n.To
+      return true
     }
-    return true
   }
   return false
 }
@@ -1313,22 +1101,6 @@ func regexCombinesWithFollowingClassRange(expr, following regexNode) bool {
     !cr.From.codePointIsNaN() && cr.From.CodePoint == ch.CodePoint+1 {
     cr.From = ch
     return true
-  }
-  return false
-}
-
-func regexFitsInClassRange(expr regexNode, cr *regexClassRangeNode) bool {
-  if cr.From.codePointIsNaN() || cr.To.codePointIsNaN() {
-    return false
-  }
-  switch n := expr.(type) {
-  case *regexCharNode:
-    if n.codePointIsNaN() {
-      return false
-    }
-    return n.CodePoint >= cr.From.CodePoint && n.CodePoint <= cr.To.CodePoint
-  case *regexClassRangeNode:
-    return regexFitsInClassRange(n.From, cr) && regexFitsInClassRange(n.To, cr)
   }
   return false
 }
@@ -1360,13 +1132,9 @@ func regexCharCombinesWithPrecedingChars(expr regexNode, index int, exprs *[]reg
   return 0
 }
 
-func regexIsMetaWCharOrCode(n regexNode) bool {
-  ch, ok := n.(*regexCharNode)
-  if !ok || ch.codePointIsNaN() {
-    return false
-  }
-  return regexFitsInMetaW(ch, false) ||
-    ch.Kind == "unicode" || ch.Kind == "hex" || ch.Kind == "oct" || ch.Kind == "decimal"
+func regexIsMetaWCharOrCode(ch *regexCharNode) bool {
+  return !ch.codePointIsNaN() && (regexFitsInMeta(ch, "\\w") ||
+    ch.Kind == "unicode" || ch.Kind == "hex" || ch.Kind == "oct" || ch.Kind == "decimal")
 }
 
 // ---------------------------------------------------------------------------
@@ -1413,9 +1181,6 @@ func regexDisjunctionToList(node *regexDisjunctionNode) []regexNode {
 }
 
 func regexListToDisjunction(list []regexNode) regexNode {
-  if len(list) == 0 {
-    return nil
-  }
   node := list[0]
   for _, right := range list[1:] {
     node = &regexDisjunctionNode{Left: node, Right: right}
@@ -1469,7 +1234,7 @@ func regexTransformGroupSingleCharsToClass(re *regexRegExpNode) {
 func regexSingleCharsClass(disjunction *regexDisjunctionNode) *regexClassNode {
   charset := map[string]*regexCharNode{}
   var order []string
-  if !regexCollectSingleChars(disjunction, charset, &order) || len(charset) == 0 {
+  if !regexCollectSingleChars(disjunction, charset, &order) {
     return nil
   }
   sort.SliceStable(order, func(i, j int) bool {
@@ -1477,7 +1242,7 @@ func regexSingleCharsClass(disjunction *regexDisjunctionNode) *regexClassNode {
     if order[i] == "-" || order[j] == "-" {
       return order[i] != "-"
     }
-    return regexUTF16Less(order[i], order[j])
+    return order[i] < order[j]
   })
   members := make([]regexNode, 0, len(order))
   for _, key := range order {
@@ -1490,8 +1255,6 @@ func regexSingleCharsClass(disjunction *regexDisjunctionNode) *regexClassNode {
 // parts are single chars or positive flat classes of chars.
 func regexCollectSingleChars(expr regexNode, charset map[string]*regexCharNode, order *[]string) bool {
   switch n := expr.(type) {
-  case nil:
-    return false
   case *regexDisjunctionNode:
     return regexCollectSingleChars(n.Left, charset, order) &&
       regexCollectSingleChars(n.Right, charset, order)
@@ -1516,34 +1279,6 @@ func regexCollectSingleChars(expr regexNode, charset map[string]*regexCharNode, 
     return true
   }
   return false
-}
-
-// regexUTF16Less compares strings by UTF-16 code units, matching the
-// JavaScript default Array#sort string ordering upstream relies on.
-func regexUTF16Less(a, b string) bool {
-  ar := []rune(a)
-  br := []rune(b)
-  for i := 0; i < len(ar) && i < len(br); i++ {
-    au := regexUTF16Units(ar[i])
-    bu := regexUTF16Units(br[i])
-    for j := 0; j < len(au) && j < len(bu); j++ {
-      if au[j] != bu[j] {
-        return au[j] < bu[j]
-      }
-    }
-    if len(au) != len(bu) {
-      return len(au) < len(bu)
-    }
-  }
-  return len(ar) < len(br)
-}
-
-func regexUTF16Units(r rune) []uint16 {
-  if r < 0x10000 {
-    return []uint16{uint16(r)}
-  }
-  r -= 0x10000
-  return []uint16{uint16(0xd800 + r/0x400), uint16(0xdc00 + r%0x400)}
 }
 
 // ---------------------------------------------------------------------------
@@ -1630,13 +1365,9 @@ func regexTransformUngroup(re *regexRegExpNode) {
     if alt, childIsAlt := child.(*regexAlternativeNode); childIsAlt {
       // A multi-term group body merges only into a surrounding
       // Alternative; under any other parent it stays grouped.
-      if parentIsAlt && slot.list != nil {
-        list := slot.list
-        idx := slot.index
-        *list = append((*list)[:idx], append(append([]regexNode{}, alt.Expressions...), (*list)[idx+1:]...)...)
-        if slot.iter != nil {
-          slot.iter.i += len(alt.Expressions) - 1
-        }
+      if parentIsAlt {
+        *slot.list = slices.Replace(*slot.list, slot.index, slot.index+1, alt.Expressions...)
+        slot.iter.i += len(alt.Expressions) - 1
         dirty[parentAlt] = true
       }
       return
@@ -1659,15 +1390,15 @@ func regexTransformCombineRepeating(re *regexRegExpNode) {
     same := regexIdentities{ids: map[regexNode]int{}, keys: map[string]int{}}
     index := 1
     for index < len(alt.Expressions) {
-      index = maxInt(1, regexCombineRepeatingPatternLeft(alt, index, same))
+      index = max(1, regexCombineRepeatingPatternLeft(alt, index, same))
       if index >= len(alt.Expressions) {
         break
       }
-      index = maxInt(1, regexCombineWithPreviousRepetition(alt, index, same))
+      index = max(1, regexCombineWithPreviousRepetition(alt, index, same))
       if index >= len(alt.Expressions) {
         break
       }
-      index = maxInt(1, regexCombineRepetitionWithPrevious(alt, index, same))
+      index = max(1, regexCombineRepetitionWithPrevious(alt, index, same))
       index++
     }
   })

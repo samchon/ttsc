@@ -42,7 +42,7 @@ func TestRootedPrismaPopulationsCollectAcrossBasesWithoutDuplicating(t *testing.
       {"type":"prisma","root":"prisma","files":["**/*.prisma"]}
     ]
   }]}`)
-  addresses, problems := configuredPrismaAddresses(config)
+  addresses, _, problems := configuredPrismaAddresses(config, newPrismaCapture(project.session()))
   if len(problems) != 0 {
     t.Fatalf("configured roots must be readable, got %v", problems)
   }
@@ -57,7 +57,7 @@ func TestRootedPrismaPopulationsCollectAcrossBasesWithoutDuplicating(t *testing.
   if strings.Join(displays, "\n") != want {
     t.Fatalf("addressed schemas:\n%s\nwant:\n%s", strings.Join(displays, "\n"), want)
   }
-  set := distinctPrismaSources(project.root, addresses)
+  set := distinctPrismaSources(project.root, addresses, project.inputReader())
   if strings.Join(set.Sources, "\n") != "../schema/main.prisma\nprisma/local.prisma" {
     t.Fatalf("parser set = %v; a file reached twice must be parsed once", set.Sources)
   }

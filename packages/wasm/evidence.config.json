@@ -20,7 +20,7 @@
     {
       "name": "Go production declarations",
       "type": "go",
-      "files": ["cmd/**/*.go", "host/**/*.go"],
+      "files": ["cmd/**/*.go", "host/**/*.go", "!**/*_test.go"],
       "symbol": ["type", "function"],
       "reference": {
         "type": "markdown",
@@ -35,9 +35,9 @@
       }
     },
     {
-      "name": "Go host tests",
+      "name": "Go tests",
       "type": "go",
-      "files": ["test/host/**/*_test.go"],
+      "files": ["**/*_test.go"],
       "symbol": "function",
       "reference": {
         "type": "markdown",

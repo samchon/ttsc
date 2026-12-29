@@ -40,11 +40,12 @@ export async function test_graph_session_waits_for_retirement_before_recovery_an
       },
       open: (events) => {
         opens++;
-        fail = () => events.error(new Error("authored transport failure"));
+        fail = () => events.failed(new Error("authored transport failure"));
         return {
+          exit: undefined,
           stderr: "",
-          write: (_line, done) => done(),
-          close: (terminate) => (terminate ? retirement : undefined),
+          write: () => undefined,
+          close: () => retirement,
         };
       },
     });

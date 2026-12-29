@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -16,11 +17,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Place the cache for each form of a workspace declaration. Name the cache and
  *    the Go cache in the options and the environment.
- * 2. Make each level of the default location a link, a file or nothing.
+ * 2. Make each level of the default location a link, a file or nothing. On Linux,
+ *    give it a path that is no UTF-8 text.
  * 3. Tell a refused place from a failed write, and fail a write.
  * 4. Read the timestamps a cache entry can carry. Mark a cache as chosen, twice
- *    and over a folder in the marker's place. Offer linked folders to each
- *    owner that writes, and require the target untouched.
+ *    over a folder in the marker's place, and in a cache nobody may write.
+ *    Offer linked folders to each owner that writes, and require the target
+ *    untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification The production placement, layout check and metadata writer act on real folders, links and files.
  * @evidence contracts/testing.md#independent-expectations The owner of each layout, the refusal of each location and each timestamp are literals.
@@ -31,16 +34,13 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-cache-placement-"),
   );
-  const failures: Error[] = [];
-  const check = (name: string, run: (directory: string) => void): void => {
-    try {
+  const ledger = new TestFailureLedger();
+  const check = (name: string, run: (directory: string) => void): void =>
+    ledger.row(name, () => {
       const directory = path.join(root, name.replace(/\W+/g, "-"));
       fs.mkdirSync(directory);
       run(directory);
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+    });
   const cacheOf = (owner: string): string =>
     path.join(owner, "node_modules", ".cache", "ttsc");
   const link = (target: string, at: string): void =>
@@ -265,6 +265,46 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
       if (expected === undefined) assert.throws(place, unsafe);
       else assert.equal(place(), cacheOf(at(expected)));
     });
+  // Windows needs a privilege to create such a link.
+  if (process.platform !== "win32")
+    check("an installation that names itself", (directory) => {
+      fs.symlinkSync("node_modules", path.join(directory, "node_modules"));
+      assert.throws(
+        () =>
+          SourceBuildCacheLayout.defaultWorkspaceCachePath(cacheOf(directory)),
+        { code: "ELOOP" },
+        "an error of the file system is not a refused place",
+      );
+    });
+  // Only Linux stores a name that is no text. Its lossy decoding is the name of
+  // another folder, which gets no cache either.
+  if (process.platform === "linux")
+    check("a path without a UTF-8 spelling", (directory) => {
+      const raw = Buffer.concat([
+        Buffer.from(`${directory}/native-`),
+        Buffer.from([0xff]),
+      ]);
+      const lookalike = path.join(directory, "native-\ufffd");
+      const alias = path.join(directory, "alias");
+      fs.mkdirSync(raw);
+      try {
+        fs.mkdirSync(lookalike);
+        fs.symlinkSync(raw, alias);
+        for (const place of [
+          SourceBuildCacheLayout.defaultWorkspaceCachePath,
+          SourceBuildCacheLayout.canonicalPluginCacheRoot,
+        ])
+          assert.throws(
+            () => place(cacheOf(alias)),
+            /cache path has no UTF-8 spelling/,
+            place.name,
+          );
+        assert.deepEqual(fs.readdirSync(raw), []);
+        assert.deepEqual(fs.readdirSync(lookalike), []);
+      } finally {
+        fs.rmdirSync(raw);
+      }
+    });
   for (const other of ["cache/ttsc", "node_modules/.cache/other"])
     assert.throws(
       () =>
@@ -355,6 +395,16 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
     fs.mkdirSync(marker);
     assert.equal(chosen(), false, "a folder is no marker");
     assert.throws(mark, /unsafe workspace cache marker/);
+    // Root may write into every folder, and Windows ignores the mode.
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      fs.rmdirSync(marker);
+      fs.chmodSync(cache, 0o500);
+      try {
+        assert.throws(mark, { code: "EACCES" });
+      } finally {
+        fs.chmodSync(cache, 0o700);
+      }
+    }
   });
   check("linked places", (directory) => {
     const outside = path.join(directory, "outside");
@@ -387,6 +437,5 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
     fs.unlinkSync(plugins);
     assert.equal(pin(), plugins, "an ordinary folder is created");
   });
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Cache placement");
+  ledger.throwIfFailed("Cache placement");
 }

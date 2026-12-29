@@ -29,35 +29,5 @@ func bannerTsconfigBaseDir(cwd, tsconfigPath string) string
 //go:linkname bannerIsBannerConfigFileName github.com/samchon/ttsc/packages/banner/driver.isBannerConfigFileName
 func bannerIsBannerConfigFileName(name string) bool
 
-//go:linkname bannerResolveTtsxLauncher github.com/samchon/ttsc/packages/banner/driver.resolveTtsxLauncher
-func bannerResolveTtsxLauncher(anchors []string) string
-
-//go:linkname bannerNodePackageManifestFrom github.com/samchon/ttsc/packages/banner/driver.nodePackageManifestFrom
-func bannerNodePackageManifestFrom(anchor, pkg string) string
-
-//go:linkname bannerNodePlatformPairFor github.com/samchon/ttsc/packages/banner/driver.nodePlatformPairFor
-func bannerNodePlatformPairFor(goos, goarch string) (string, string)
-
-//go:linkname bannerPlatformCompilerFrom github.com/samchon/ttsc/packages/banner/driver.platformCompilerFrom
-func bannerPlatformCompilerFrom(packageDir, platform, arch string) string
-
-//go:linkname bannerLinkNodeModules github.com/samchon/ttsc/packages/banner/driver.linkNodeModules
-func bannerLinkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error
-
-//go:linkname bannerNodeConfigLoaderEnv github.com/samchon/ttsc/packages/banner/driver.nodeConfigLoaderEnv
-func bannerNodeConfigLoaderEnv(location string) []string
-
-//go:linkname bannerLinkNearestNodeModules github.com/samchon/ttsc/packages/banner/driver.linkNearestNodeModules
-func bannerLinkNearestNodeModules(tempDir, sourceDir string) error
-
-//go:linkname bannerSetEnv github.com/samchon/ttsc/packages/banner/driver.setEnv
-func bannerSetEnv(env []string, key, value string) []string
-
 //go:linkname bannerSanitizeJSDocLine github.com/samchon/ttsc/packages/banner/driver.sanitizeJSDocLine
 func bannerSanitizeJSDocLine(line string) string
-
-//go:linkname bannerRelativeImportSpecifier github.com/samchon/ttsc/packages/banner/driver.relativeImportSpecifier
-func bannerRelativeImportSpecifier(fromDir, location string) (string, error)
-
-//go:linkname bannerShouldRunTtsxThroughNode github.com/samchon/ttsc/packages/banner/driver.shouldRunTtsxThroughNode
-func bannerShouldRunTtsxThroughNode(binary string) bool

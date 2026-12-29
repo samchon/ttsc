@@ -32,7 +32,7 @@ Lines 4940–5582 retain the joint workers through relevant declaration, candida
 
 Lines 5583–5788 join both residents, compare joined stderr, restore authored bytes and verify equivalent selected membership before reusing installation. Native descriptor and lint markers belong to attested operations. A failed close or uncertain restoration blocks reassignment of inputs. Keep these distinct failure and cleanup outcomes when reducing the joint fixture.
 
-Lines 5790–6368 start the final real Metro worker with an implicit solution and distinct native compiler cwd. Five configured reporters and the automatic marker preserve ordering, absolute and relative spellings, duplicates and aliases. The worker must emit the offline future marker, retain excluded-source pass-through and reject a genuine type error. One accepted generation publishes after at most the allowed missing-alias retry. The actual lint dependency outside the walk reaches the directory evidence of the published result, compared with independent raw directory bytes. A Metro worker keeps no module input in its snapshot, so membership changes and immutable baselines belong to the units. Direct owners include `test_project_view_follows_solution_references`, `test_native_predicates_survive_snapshot_compaction` and `test_cache_key_tracks_compacted_worker_inputs`. The actual compiler-cwd, native producer predicate and installed reporter handoff still run in this legacy phase.
+Lines 5790–6368 start the final real Metro worker with an implicit solution and distinct native compiler cwd. Five configured reporters and the automatic marker preserve ordering, absolute and relative spellings, duplicates and aliases. The worker must emit the offline future marker, retain excluded-source pass-through and reject a genuine type error. One accepted generation publishes after at most the allowed missing-alias retry. The actual lint dependency outside the walk reaches the directory evidence of the published result, compared with independent raw directory bytes. A Metro worker keeps no module input in its snapshot, so membership changes and immutable baselines belong to the units. Direct owners include `test_project_view_follows_solution_references`, `test_evidence_cache_follows_native_predicates` and `test_cache_key_tracks_compacted_worker_projects`. The actual compiler-cwd, native producer predicate and installed reporter handoff still run in this legacy phase.
 
 Lines 6369–6674 run two sequential worker lifetimes against one sibling project. `metro.compiler-project-roots` preserves the default backend cwd and absolute source/map key, and the explicit ancestor cwd and relative source/map key. A third worker discovers the source's referenced project after an offline edit, using a separate compiler cwd. The workers publish distinct identities and join before fixture cleanup. The focused Windows boundary passed in 175 seconds; hosted timing and receipts are pending.
 
@@ -42,19 +42,19 @@ Every `case_metro_*` name below denotes a dormant file removed from `src/feature
 
 ### `case_metro_cache_key_changes_when_a_recorded_external_input_changes`
 
-Separate external bytes must yield FIRST then SECOND, and unchanged bytes must retain a reusable key. `metro.worker-session-records` covers real output and a static key that neither the workers nor an external edit moves. `test_cache_key_tracks_compacted_worker_inputs` checks the exact union and suppresses statically proved source entries. The dormant fixture also expected exact package/config fallback names and tree kind. `test_recorder_guards_implicit_dependency_transitions` owns discovery predicates and `test_snapshot_compacts_plugin_trees_and_linked_inputs` owns the tree codec. Metro workers record no module input, which `test_snapshot_records_only_the_projects_its_key_reads` decides, so no producer-to-recorder population remains to check.
+Separate external bytes must yield FIRST then SECOND, and unchanged bytes must retain a reusable key. `metro.worker-session-records` covers real output and a static key that neither the workers nor an external edit moves. `test_evidence_cache_follows_native_predicates` checks that a changed input misses only the results that read it. The dormant fixture also expected exact package/config fallback names and tree kind. `test_recorder_guards_implicit_dependency_transitions` owns discovery predicates. Metro workers record no module input, which `test_snapshot_records_only_the_projects_its_key_reads` decides, so no producer-to-recorder population remains to check.
 
 ### `case_metro_cache_key_changes_when_a_recorded_plugin_source_changes`
 
-The recorded source remains a tree after compaction. A pruned `node_modules` edit must retain its source proof and a selected `main.go` edit must move it. `test_snapshot_compacts_plugin_trees_and_linked_inputs` covers the two source-state outcomes and exact persisted tree kind without two Go builds. The active source/descriptor phases still own admission of fresh native binaries after real source changes.
+The recorded source remains a tree after compaction. A pruned `node_modules` edit must retain its source proof and a selected `main.go` edit must move it. Since #3627 the snapshot holds no input, so the evidence of each result decides both edits. The active source/descriptor phases still own admission of fresh native binaries after real source changes.
 
 ### `case_metro_cache_key_changes_when_the_plugin_build_environment_changes`
 
-Fixed GOFLAGS retains the key and a changed value rekeys. `test_cache_key_tracks_compacted_worker_inputs` supplies both environments to the real fingerprint. `test_snapshot_compacts_plugin_trees_and_linked_inputs` separately checks durable tree kind. New loader-selected Go binary and SDK identity are active native boundary obligations.
+Fixed GOFLAGS retains the key and a changed value rekeys. `test_evidence_cache_follows_native_predicates` stores a result that read a variable and changes it. New loader-selected Go binary and SDK identity are active native boundary obligations.
 
 ### `case_metro_cache_key_changes_when_the_tsconfig_changes`
 
-The selected config and target participate in the static project key. ES2022 and ES2021 key differently under fixed external inputs. `test_cache_key_tracks_compacted_worker_inputs` checks this policy directly. The dormant scene's literal config worker path is not required when the static baseline already proves its bytes. `test_recorder_guards_implicit_dependency_transitions` checks conditional retention of config candidates.
+The selected config and target participate in the static project key. ES2022 and ES2021 key differently under fixed external inputs. `test_cache_reuses_unaffected_modules_across_restarts` edits the config and requires another key. The dormant scene's literal config worker path is not required when the static baseline already proves its bytes. `test_recorder_guards_implicit_dependency_transitions` checks conditional retention of config candidates.
 
 ### `case_metro_cache_key_rekeys_a_dependent_transform_when_its_input_file_changes`
 
@@ -62,7 +62,7 @@ An unchanged epoch reuses a stable key. An edit changes both the key and deliver
 
 ### `case_metro_prepare_snapshot_compacts_worker_files_into_the_main_snapshot`
 
-The live lock cannot replace main or delete its worker document. A completed native child PID and ESRCH permit retirement of its exact owner token. The discovering run keeps a nonce and the later run compacts under the original clean epoch. `test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_owner` and `test_cache_key_tracks_compacted_worker_inputs` own these obligations.
+The live lock cannot replace main or delete its worker document. An owner whose pid the system reports absent loses the lock at once, and the run that finds it compacts under the original clean epoch. `test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_owner` and `test_cache_key_tracks_compacted_worker_projects` own these obligations.
 
 ### `case_metro_snapshot_reader_keeps_inputs_across_concurrent_compaction`
 
@@ -78,15 +78,15 @@ The dormant generic producer's invalid stimulus must surface its `goUpper` failu
 
 ### `case_metro_transformer_records_implicit_dependency_guards_in_the_worker_snapshot`
 
-First discovery retains missing and out-of-walk inputs, omits statically proved source and rotates the tainted epoch. An unchanged complete proof retains a stable key. `test_cache_key_tracks_compacted_worker_inputs` and `test_recorder_guards_implicit_dependency_transitions` exercise those states of the full mode, which no Metro worker uses.
+First discovery retains missing and out-of-walk inputs, omits statically proved source and rotates the tainted epoch. An unchanged complete proof retains a stable key. The full mode that kept these states is gone since #3627. `test_recorder_guards_implicit_dependency_transitions` owns what the key still reads.
 
 ### `case_metro_transformer_records_linked_inputs_in_the_worker_snapshot`
 
-The durable record keeps the lexical declaration path distinct from the physical target, beside an actual plugin tree observation. `test_snapshot_compacts_plugin_trees_and_linked_inputs` proves the exact pending and compacted paths over a real junction or symlink. The active final phase retains the real alias evidence supplied by the native producer.
+The durable record keeps the lexical declaration path distinct from the physical target, beside an actual plugin tree observation. Since #3627 only projects are recorded. `test_cache_key_tracks_compacted_worker_projects` proves the pending and compacted spelling of one behind a directory link. The active final phase retains the real alias evidence supplied by the native producer.
 
 ### `case_metro_transformer_records_volatile_declarations_in_the_worker_snapshot`
 
-Volatile declarations persist in the worker and prohibit reuse of the full fingerprint, and per-result evidence keeps the volatile result out of the cache stores. `test_clean_transform_clears_a_volatile_snapshot`, `test_cache_reuses_unaffected_modules_across_restarts` and the shared unplugin volatility tests own recorder policy and recovery. The dormant adapter callback supplies no live baseline verdict.
+Volatile declarations persist in the worker and prohibit reuse of the full fingerprint, and per-result evidence keeps the volatile result out of the cache stores. `test_cache_reuses_unaffected_modules_across_restarts` and the shared unplugin volatility tests own recorder policy and recovery. The dormant adapter callback supplies no live baseline verdict.
 
 ### `case_metro_transformer_workers_share_one_compile_per_session`
 

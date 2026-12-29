@@ -35,18 +35,6 @@ func (noEval) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "eval can be harmful.")
 }
 
-// callOfFunction returns the call that has function as its callee, or nil.
-func callOfFunction(function *shimast.Node) *shimast.Node {
-  parent := function.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    function, parent = parent, parent.Parent
-  }
-  if parent != nil && parent.Kind == shimast.KindCallExpression && parent.AsCallExpression().Expression == function {
-    return parent
-  }
-  return nil
-}
-
 // noScriptUrl: forbid `"javascript:..."` literals. Often used to inject
 // inline JS via DOM `href`/`src`; legacy and dangerous. The text of a tagged
 // template is what its tag makes of it.

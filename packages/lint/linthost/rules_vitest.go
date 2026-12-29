@@ -86,7 +86,7 @@ func (vitestNoDoneCallback) Check(ctx *Context, node *shimast.Node) {
   }
   // Vitest passes its context object here. Only a parameter that the callback
   // uses as a function, or names `done`, expects a completion callback.
-  name := jestParameterName(fn.Parameters()[0])
+  name := identifierText(fn.Parameters()[0].Name())
   if name == "done" || name != "" && containsCall(fn.Body(), func(inner *shimast.CallExpression) bool {
     return identifierText(stripParens(inner.Expression)) == name
   }) {
@@ -353,12 +353,7 @@ func vitestCallbackFunction(call *shimast.CallExpression) *shimast.Node {
     return nil
   }
   for i := len(call.Arguments.Nodes) - 1; i >= 0; i-- {
-    arg := stripParens(call.Arguments.Nodes[i])
-    if arg == nil {
-      continue
-    }
-    switch arg.Kind {
-    case shimast.KindArrowFunction, shimast.KindFunctionExpression:
+    if arg := stripParens(call.Arguments.Nodes[i]); isFunctionExpression(arg) {
       return arg
     }
   }

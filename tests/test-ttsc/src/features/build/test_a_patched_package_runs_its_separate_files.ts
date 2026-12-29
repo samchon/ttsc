@@ -250,14 +250,12 @@ export function test_a_patched_package_runs_its_separate_files(): void {
 
   // The change time tells an edit that restores both length and time.
   const file = path.join(root, "lib", "inner.js");
-  const { mtime } = fs.statSync(file);
-  // Some file systems count time coarsely, so wait for its next step.
-  const { ctimeMs } = fs.statSync(file);
-  do {
-    fs.writeFileSync(file, inner("edited"));
-    fs.utimesSync(file, mtime, mtime);
-  } while (fs.statSync(file).ctimeMs === ctimeMs);
-  const patched = ask(root, settled);
+  const { mtime, ctimeMs } = fs.statSync(file);
+  fs.writeFileSync(file, inner("edited"));
+  fs.utimesSync(file, mtime, mtime);
+  const bumped = (target: string, current: number): number =>
+    target === file ? ctimeMs + 1_000 : current;
+  const patched = ask(root, settled, undefined, bumped);
   assert.equal(patched.edited("lib/inner.js"), true);
   assert.equal(patched.edited("lib/last.js"), false);
   // `contents.js` tells that the edit is one of the version that runs.
@@ -265,7 +263,7 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   patched.idle();
   const label = patched.label();
   // A kept content that differs from the packed one is still an edit.
-  const known = ask(root, settled);
+  const known = ask(root, settled, undefined, bumped);
   assert.equal(known.label(), label);
   assert.equal(known.edited("lib/inner.js"), true);
   assert.deepEqual(known.read(), ["lib/contents.js"]);
@@ -280,10 +278,10 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     JSON.stringify({ ...kept, root: parent }),
   ]) {
     fs.writeFileSync(record, text);
-    const broken = ask(root, settled);
+    const broken = ask(root, settled, undefined, bumped);
     assert.equal(broken.label(), label, text);
     assert.deepEqual(broken.read(), all, text);
-    assert.deepEqual(ask(root, settled).read(), []);
+    assert.deepEqual(ask(root, settled, undefined, bumped).read(), []);
     assert.deepEqual(JSON.parse(fs.readFileSync(record, "utf8")), kept);
   }
 
@@ -296,8 +294,8 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     ["relative", false, all],
   ] as const) {
     if (exists) fs.mkdirSync(place);
-    assert.equal(ask(root, settled, place).label(), label, place);
-    const second = ask(root, settled, place);
+    assert.equal(ask(root, settled, place, bumped).label(), label, place);
+    const second = ask(root, settled, place, bumped);
     assert.equal(second.label(), label, place);
     assert.deepEqual(second.read(), reads, place);
     assert.equal(fs.existsSync(place), exists, place);
@@ -309,7 +307,7 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   const outside = path.join(parent, "outside");
   fs.mkdirSync(outside);
   fs.symlinkSync(outside, cache, "junction");
-  assert.equal(ask(root, settled).label(), label);
+  assert.equal(ask(root, settled, undefined, bumped).label(), label);
   assert.deepEqual(fs.readdirSync(outside), []);
 }
 
@@ -383,7 +381,7 @@ function ask(
   root: string,
   now: () => number,
   configured?: string,
-  changed?: number,
+  changed?: number | ((file: string, ctimeMs: number) => number),
 ): IContents & {
   buffers(): number;
   idle(): void;
@@ -424,9 +422,12 @@ function ask(
     statSync: (file: string, options: fs.StatSyncOptions) => {
       ++stats;
       const stat = fs.statSync(file, options);
-      return stat !== undefined && changed !== undefined
-        ? { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: changed }
-        : stat;
+      if (stat === undefined || changed === undefined) return stat;
+      const ctimeMs =
+        typeof changed === "function"
+          ? changed(file, Number(stat.ctimeMs))
+          : changed;
+      return { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs };
     },
   };
   const filename = path.join(root, "lib", "contents.js");

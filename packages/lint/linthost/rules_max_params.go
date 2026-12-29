@@ -1,11 +1,11 @@
-// maxParams: long parameter lists are almost always a code smell —
-// readers cannot tell at the call site which argument means what, and
-// the function usually wants to receive an options object instead.
-// ESLint's default is `{ max: 3 }`, which @ttsc/lint mirrors as the
-// only built-in threshold (option-decoding is deferred). Every
+// maxParams: long parameter lists are almost always a code smell — readers
+// cannot tell at the call site which argument means what, and the function
+// usually wants to receive an options object instead. ESLint's default is
+// `{ max: 3 }`. The limit is fixed there: the rule takes no options. Every
 // function-like declaration counts: function declarations, function
-// expressions, arrow functions, methods, accessors, and constructors. So does
-// a function type, whose calls read the same. `this: void` is no argument.
+// expressions, arrow functions, methods, accessors, and constructors. So
+// does a function type, whose calls read the same. `this: void` is no
+// argument.
 // https://eslint.org/docs/latest/rules/max-params
 package linthost
 
@@ -36,9 +36,6 @@ func (maxParams) Visits() []shimast.Kind {
   }
 }
 func (maxParams) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   params := node.Parameters()
   if len(params) <= maxParamsLimit {
     return

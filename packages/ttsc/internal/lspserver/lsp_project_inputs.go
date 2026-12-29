@@ -15,6 +15,7 @@ import (
   "strings"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // LSPProjectInputSnapshot carries contributor-declared dependencies and host
@@ -106,9 +107,6 @@ type projectInputRecord struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Callers share the ready aggregate of per-producer retained records. Successful stores can publish individually and failed producers keep prior records; sharing does not certify one capture, complete current declarations or latest native topology.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned slices and maps belong to the caller; source stores own retained aggregates.
 func (s *NativePluginSource) ProjectInputs() LSPProjectInputSnapshot {
-  if s == nil {
-    return LSPProjectInputSnapshot{}
-  }
   s.projectInputsMu.RLock()
   defer s.projectInputsMu.RUnlock()
   return copyProjectInputSnapshot(s.projectInputs)
@@ -138,9 +136,6 @@ func (s *NativePluginSource) reloadInputs() (LSPProjectInputSnapshot, pluginSele
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Current native state must be observed without a filesystem generation token that could validate an earlier observation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Borrowed snapshot references, listing copies and hashing state are invocation-local without a separate population budget. File reads and Windows identity probes acquire deferred-closed handles with close errors ignored; the method adds no read deadline or cancellation. It retains no query history and does not advance the source baseline on equality.
 func (s *NativePluginSource) ProjectInputReloadFingerprintsAreCurrent() bool {
-  if s == nil {
-    return true
-  }
   snapshot, selection := s.reloadInputs()
   return projectInputReloadFingerprintsAreCurrent(snapshot) && selection.current()
 }
@@ -191,7 +186,8 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
 
 // ProjectInputMatchesURI tests a watched URI against retained dependency/glob
 // declarations for invalidation routing. Native resolution can fall back to
-// lexical spelling; unknown Windows glob case capability admits both spellings.
+// lexical spelling; a folder whose letter case is unknown admits both spellings
+// in a glob.
 // A match is not proof of physical dependency ownership or current declaration
 // completeness, and the operation does not query the producer again.
 //
@@ -199,12 +195,12 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
 // @evidence contracts/common.md#clear-and-simple-design Shared URI decoding precedes the snapshot owner's path and glob matching.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Membership follows declared populations rather than assumed contributor extensions.
 // @evidence contracts/common.md#meaningful-documentation Native prose states declared dependency membership, following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation Exact keys use native realpath/ancestor fallback and preserve unobserved Windows case distinctions. Glob routing uses owning-directory flags when known and broadens unknown sensitivity; that policy is separate from permission to merge physical identities. Non-Windows globs use case-sensitive normalized spelling without certifying mount-specific case behavior.
+// @evidence contracts/portability.md#os-neutral-implementation Exact keys use native realpath/ancestor fallback and preserve unobserved case distinctions. On every system a glob compares each name by the letter case of the candidate's folder and broadens an unknown one; that policy is separate from permission to merge physical identities.
 // @evidence contracts/performance.md#efficient-algorithms Exact entries precede globs, and each native identity is asked once after the snapshot read lock is released. A batch shares one projectInputView, so its URIs share the declarations' identities. Component recursion memoizes up to pattern-by-candidate index pairs and consumes recursive depth; each segment allocates rune arrays plus an O(N) DP row for O(MN) rune comparisons. There is no independent input/DP budget, and native IO can block beyond those processing counts.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Native identity may change across calls without an immutable filesystem epoch.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Query path/rune/DP/memo state grows with declaration and path dimensions without an independent cap, then becomes reclaimable. Windows identity helpers acquire read-attribute handles and defer CloseHandle with errors ignored. The method keeps no queried-URI history, owns no producer process and adds no native-query deadline.
 func (s *NativePluginSource) ProjectInputMatchesURI(uri string) bool {
-  return s != nil && s.projectInputView().ProjectInputMatchesURI(uri)
+  return s.projectInputView().ProjectInputMatchesURI(uri)
 }
 
 // ProjectInputReloadMatchesURI reports whether uri names an exact reload file,
@@ -222,11 +218,8 @@ func (s *NativePluginSource) ProjectInputMatchesURI(uri string) bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Physical identities are freshly observed and cannot be cached without native invalidation proof.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Temporary path/key state grows with declared entries and path lengths, with no independent query budget. Windows read-attribute handles are deferred-closed with errors ignored; no query history is stored and no native-query deadline is added.
 func (s *NativePluginSource) ProjectInputReloadMatchesURI(uri string) bool {
-  if s == nil {
-    return false
-  }
-  location, ok := filePathFromURI(uri)
-  if !ok {
+  location, err := pathidentity.FromURI(uri)
+  if err != nil {
     return false
   }
   snapshot, _ := s.reloadInputs()
@@ -277,7 +270,7 @@ func (s *NativePluginSource) ProjectInputReloadMatchesChange(
   uri string,
   changeType *int,
 ) bool {
-  return s != nil && s.projectInputView().ProjectInputReloadMatchesChange(uri, changeType)
+  return s.projectInputView().ProjectInputReloadMatchesChange(uri, changeType)
 }
 
 // ProjectInputOwnersForURI returns the stable plugin keys whose latest
@@ -295,9 +288,6 @@ func (s *NativePluginSource) ProjectInputReloadMatchesChange(
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Native membership has no immutable epoch permitting cross-call memoization.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Local transport/routing/path/DP state and returned key storage grow with descriptors and declaration dimensions without a separate cap. Windows read-attribute handles are deferred-closed with errors ignored; no query deadline or producer process is owned here. Returned strings transfer to callers and no queried-URI history is retained by this method.
 func (s *NativePluginSource) ProjectInputOwnersForURI(uri string) []string {
-  if s == nil {
-    return nil
-  }
   return s.projectInputView().ProjectInputOwnersForURI(uri)
 }
 
@@ -313,9 +303,6 @@ func (s *NativePluginSource) ProjectInputOwnersForURI(uri string) []string {
 // @evidence contracts/performance.md#reuse-equivalent-work Notifications share one active cycle and one rerun. Each publication checks shared directory links once for all declarations and retains them in the snapshot for matching and registration.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One active worker and one queued rerun bound simultaneous scheduling, not total cycles or native runtime. Per-command response caps do not independently bound normalized/retained aggregate entries, path bytes or last-good age. File/Windows normalization probes are deferred-closed with errors ignored; Close requests process cancellation and rejects schedules without joining the running refresh/observer or clearing retained snapshots, and no computation deadline is imposed here.
 func (s *NativePluginSource) RefreshProjectInputs() {
-  if s == nil {
-    return
-  }
   s.projectInputsRefresh.schedule(s.discoverProjectInputs)
 }
 
@@ -335,9 +322,6 @@ func (s *NativePluginSource) RefreshProjectInputs() {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The source scheduler owns shared refresh work.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One callback reference is replaced or cleared under projectInputsMu, but its reachable captures have no imposed byte budget. Previously copied callbacks can still begin or finish after replacement; the setter does not join execution, cancel effects or release source-owned retained snapshots.
 func (s *NativePluginSource) SetProjectInputsObserver(observer func()) {
-  if s == nil {
-    return
-  }
   s.projectInputsMu.Lock()
   s.projectInputsObserver = observer
   s.projectInputsMu.Unlock()
@@ -454,18 +438,18 @@ func (s *NativePluginSource) flattenProjectInputsLocked() LSPProjectInputSnapsho
       root = snapshot.Root
     }
     for _, file := range snapshot.Files {
-      files[projectInputPathKey(file)] = file
+      files[pathidentity.Key(file)] = file
     }
     for _, pattern := range snapshot.Globs {
-      globs[projectInputPathKey(pattern)] = pattern
+      globs[pathidentity.Key(pattern)] = pattern
     }
     for _, file := range snapshot.ReloadFiles {
-      fileKey := projectInputPathKey(file)
+      fileKey := pathidentity.Key(file)
       reloadFiles[fileKey] = file
       reloadFileDigests[fileKey] = snapshot.ReloadFileDigests[fileKey]
     }
     for _, directory := range snapshot.ReloadDirectories {
-      directoryKey := projectInputPathKey(directory)
+      directoryKey := pathidentity.Key(directory)
       digest := snapshot.ReloadDirectoryDigests[directoryKey]
       names := snapshot.ReloadDirectoryEntries[directoryKey]
       if known, claimed := reloadDirectoryDigests[directoryKey]; claimed &&
@@ -529,14 +513,14 @@ func normalizeLSPProjectInputSnapshot(
       snapshot.Root,
     )
   }
-  root := filepath.ToSlash(realProjectInputPath(snapshot.Root))
+  root := filepath.ToSlash(pathidentity.Real(snapshot.Root))
   if strings.TrimSpace(expectedRoot) != "" &&
-    projectInputPathKey(root) !=
-      projectInputPathKey(realProjectInputPath(expectedRoot)) {
+    pathidentity.Key(root) !=
+      pathidentity.Key(pathidentity.Real(expectedRoot)) {
     return LSPProjectInputSnapshot{}, fmt.Errorf(
       "root %q differs from selected project root %q",
       root,
-      filepath.ToSlash(realProjectInputPath(expectedRoot)),
+      filepath.ToSlash(pathidentity.Real(expectedRoot)),
     )
   }
   // A dangling parent can leave the physical and declared paths identical.
@@ -560,7 +544,7 @@ func normalizeLSPProjectInputSnapshot(
         key, known := entries[location]
         if !known {
           entry := filepath.ToSlash(realProjectInputEntryPath(location))
-          key = projectInputPathKey(entry)
+          key = pathidentity.Key(entry)
           entries[location] = key
           if _, held := links[key]; !held {
             links[key] = projectInputLink{entry: entry, target: target}
@@ -576,11 +560,11 @@ func normalizeLSPProjectInputSnapshot(
   }
   add := func(paths map[string]string, declared string, resolved projectInputResolution, glob, reload bool) {
     physical := filepath.ToSlash(resolved.path)
-    paths[projectInputPathKey(physical)] = physical
-    native := filepath.Clean(projectInputFilesystemPath(declared))
+    paths[pathidentity.Key(physical)] = physical
+    native := filepath.Clean(pathidentity.Plain(declared))
     spelling := filepath.ToSlash(native)
     if spelling != physical {
-      paths[projectInputPathKey(spelling)] = spelling
+      paths[pathidentity.Key(spelling)] = spelling
     } else if resolved.complete {
       // A successful physical lookup already ruled out a substitution.
       return
@@ -631,7 +615,7 @@ func normalizeLSPProjectInputSnapshot(
     spellings := map[string]string{}
     add(spellings, directory, resolveProjectInputPath(directory), false, true)
     entry := filepath.ToSlash(realProjectInputEntryPath(directory))
-    spellings[projectInputPathKey(entry)] = entry
+    spellings[pathidentity.Key(entry)] = entry
     for key, normalized := range spellings {
       counted := names
       if _, known := reloadDirectories[key]; known &&
@@ -680,7 +664,7 @@ func normalizeLSPProjectInputSnapshot(
   }
   for _, file := range reloadFiles {
     out.ReloadFiles = append(out.ReloadFiles, file)
-    key := projectInputPathKey(file)
+    key := pathidentity.Key(file)
     digest, ok := projectInputSnapshotDigest(snapshot.ReloadFileDigests, file)
     if !ok {
       if snapshot.ReloadFileDigests != nil {
@@ -701,7 +685,7 @@ func normalizeLSPProjectInputSnapshot(
   }
   for _, directory := range reloadDirectories {
     out.ReloadDirectories = append(out.ReloadDirectories, directory)
-    key := projectInputPathKey(directory)
+    key := pathidentity.Key(directory)
     digest, ok := projectInputSnapshotDigest(
       snapshot.ReloadDirectoryDigests,
       directory,
@@ -829,7 +813,7 @@ func projectInputSnapshotsEqual(
   left LSPProjectInputSnapshot,
   right LSPProjectInputSnapshot,
 ) bool {
-  if projectInputPathKey(left.Root) != projectInputPathKey(right.Root) ||
+  if pathidentity.Key(left.Root) != pathidentity.Key(right.Root) ||
     !maps.Equal(left.links, right.links) ||
     len(left.Files) != len(right.Files) ||
     len(left.Globs) != len(right.Globs) ||
@@ -838,33 +822,33 @@ func projectInputSnapshotsEqual(
     return false
   }
   for index := range left.Files {
-    if projectInputPathKey(left.Files[index]) !=
-      projectInputPathKey(right.Files[index]) {
+    if pathidentity.Key(left.Files[index]) !=
+      pathidentity.Key(right.Files[index]) {
       return false
     }
   }
   for index := range left.Globs {
-    if projectInputPathKey(left.Globs[index]) !=
-      projectInputPathKey(right.Globs[index]) {
+    if pathidentity.Key(left.Globs[index]) !=
+      pathidentity.Key(right.Globs[index]) {
       return false
     }
   }
   for index := range left.ReloadFiles {
-    if projectInputPathKey(left.ReloadFiles[index]) !=
-      projectInputPathKey(right.ReloadFiles[index]) {
+    if pathidentity.Key(left.ReloadFiles[index]) !=
+      pathidentity.Key(right.ReloadFiles[index]) {
       return false
     }
-    key := projectInputPathKey(left.ReloadFiles[index])
+    key := pathidentity.Key(left.ReloadFiles[index])
     if left.ReloadFileDigests[key] != right.ReloadFileDigests[key] {
       return false
     }
   }
   for index := range left.ReloadDirectories {
-    if projectInputPathKey(left.ReloadDirectories[index]) !=
-      projectInputPathKey(right.ReloadDirectories[index]) {
+    if pathidentity.Key(left.ReloadDirectories[index]) !=
+      pathidentity.Key(right.ReloadDirectories[index]) {
       return false
     }
-    key := projectInputPathKey(left.ReloadDirectories[index])
+    key := pathidentity.Key(left.ReloadDirectories[index])
     if left.ReloadDirectoryDigests[key] != right.ReloadDirectoryDigests[key] ||
       !sameReloadDirectoryEntries(left.ReloadDirectoryEntries[key], right.ReloadDirectoryEntries[key]) {
       return false
@@ -877,9 +861,6 @@ func preserveProjectInputReloadFingerprints(
   baseline LSPProjectInputSnapshot,
   current *LSPProjectInputSnapshot,
 ) {
-  if current == nil {
-    return
-  }
   for key, link := range current.links {
     if previous := baseline.links[key]; link.reload && previous.reload {
       link.target = previous.target
@@ -887,13 +868,13 @@ func preserveProjectInputReloadFingerprints(
     }
   }
   for _, file := range current.ReloadFiles {
-    key := projectInputPathKey(file)
+    key := pathidentity.Key(file)
     if digest := baseline.ReloadFileDigests[key]; digest != "" {
       current.ReloadFileDigests[key] = digest
     }
   }
   for _, directory := range current.ReloadDirectories {
-    key := projectInputPathKey(directory)
+    key := pathidentity.Key(directory)
     digest, held := baseline.ReloadDirectoryDigests[key]
     if !held {
       continue
@@ -924,13 +905,13 @@ func projectInputReloadFingerprintsAreCurrent(
     }
   }
   for _, file := range snapshot.ReloadFiles {
-    key := projectInputPathKey(file)
+    key := pathidentity.Key(file)
     if snapshot.ReloadFileDigests[key] != projectInputReloadFileDigest(file) {
       return false
     }
   }
   for _, directory := range snapshot.ReloadDirectories {
-    key := projectInputPathKey(directory)
+    key := pathidentity.Key(directory)
     if snapshot.ReloadDirectoryDigests[key] !=
       projectInputReloadDirectoryDigest(directory, snapshot.ReloadDirectoryEntries[key]) {
       return false
@@ -949,11 +930,11 @@ func projectInputSnapshotDigest(
   if digest, ok := fingerprints[location]; ok {
     return digest, true
   }
-  wanted := projectInputPathKey(location)
+  wanted := pathidentity.Key(location)
   for candidate, digest := range fingerprints {
-    if projectInputPathKey(candidate) == wanted ||
-      projectInputPathKey(realProjectInputPath(candidate)) == wanted ||
-      projectInputPathKey(realProjectInputEntryPath(candidate)) == wanted {
+    if pathidentity.Key(candidate) == wanted ||
+      pathidentity.Key(pathidentity.Real(candidate)) == wanted ||
+      pathidentity.Key(realProjectInputEntryPath(candidate)) == wanted {
       return digest, true
     }
   }
@@ -1026,28 +1007,26 @@ func projectInputReloadDirectoryDigest(directory string, names []string) string 
 
 // projectInputReloadDirectoryTopologyDigest hashes the entries that count in a
 // directory: the names given, in order and without the missing ones, or all of
-// them when names is nil. The launcher computes the same digest.
+// them when names is nil. The launcher computes the same digest, so the kinds of
+// a listing come from the listing: a folder may be listed whose entries cannot
+// be reached.
 func projectInputReloadDirectoryTopologyDigest(directory string, names []string) string {
-  native := projectInputFilesystemPath(directory)
-  missing := func() string {
-    digest := sha256.Sum256([]byte("missing\x00"))
-    return fmt.Sprintf("%x", digest[:])
-  }
+  native := pathidentity.Plain(directory)
   digest := sha256.New()
   written := false
-  write := func(name string, info os.FileInfo) {
+  write := func(name string, mode os.FileMode) {
     location := filepath.Join(native, name)
     kind, target := "other", ""
     switch {
-    case projectInputEntryIsLink(location, info.Mode()):
+    case projectInputEntryIsLink(location, mode):
       kind = "symlink"
       var err error
       if target, err = os.Readlink(location); err != nil {
         target = "<unreadable>"
       }
-    case info.IsDir():
+    case mode.IsDir():
       kind = "directory"
-    case info.Mode().IsRegular():
+    case mode.IsRegular():
       kind = "file"
     }
     if written {
@@ -1059,27 +1038,24 @@ func projectInputReloadDirectoryTopologyDigest(directory string, names []string)
   if names != nil {
     for _, name := range names {
       if info, err := os.Lstat(filepath.Join(native, name)); err == nil {
-        write(name, info)
+        write(name, info.Mode())
       }
     }
     return fmt.Sprintf("%x", digest.Sum(nil))
   }
   entries, err := os.ReadDir(native)
   if err != nil {
-    return missing()
+    missing := sha256.Sum256([]byte("missing\x00"))
+    return fmt.Sprintf("%x", missing[:])
   }
   for _, entry := range entries {
-    info, err := entry.Info()
-    if err != nil {
-      return missing()
-    }
-    write(entry.Name(), info)
+    write(entry.Name(), entry.Type())
   }
   return fmt.Sprintf("%x", digest.Sum(nil))
 }
 
 func projectInputReloadFileDigest(location string) string {
-  native := projectInputFilesystemPath(location)
+  native := pathidentity.Plain(location)
   info, err := os.Lstat(native)
   if err != nil {
     missing := sha256.Sum256([]byte("missing\x00"))
@@ -1140,8 +1116,32 @@ func projectInputEntryIsLink(location string, mode os.FileMode) bool {
   return err == nil
 }
 
-func realProjectInputPath(location string) string {
-  return resolveProjectInputPath(location).path
+// projectInputPhysicalPathKey is the path of a reload directory as its digest
+// holds it. The launcher writes the same text in LSPProjectInputDigest.ts, which
+// folds the names of a missing directory on Windows alone.
+func projectInputPhysicalPathKey(location string) string {
+  physical, below, _ := pathidentity.NearestExisting(location)
+  missing := filepath.Join(below...)
+  if runtime.GOOS == "windows" && missing != "" && pathidentity.CaseIn(physical) == pathidentity.CaseIgnored {
+    missing = foldMissingDirectoryName(missing)
+  }
+  key := filepath.ToSlash(filepath.Join(physical, missing))
+  if key == filepath.ToSlash(filepath.VolumeName(physical)) {
+    return key + "/"
+  }
+  return key
+}
+
+// foldMissingDirectoryName lowers the letters A to Z alone, as foldAsciiCase of
+// the launcher does. Volumes differ about the case of other letters, and both
+// sides must give a missing directory one name (samchon/ttsc#3851).
+func foldMissingDirectoryName(name string) string {
+  return strings.Map(func(letter rune) rune {
+    if 'A' <= letter && letter <= 'Z' {
+      return letter + 'a' - 'A'
+    }
+    return letter
+  }, name)
 }
 
 // A suffix restored after an ancestor lookup can include a dangling link.
@@ -1152,50 +1152,25 @@ type projectInputResolution struct {
 }
 
 func resolveProjectInputPath(location string) projectInputResolution {
-  absolute, err := filepath.Abs(projectInputFilesystemPath(location))
-  if err != nil {
-    return projectInputResolution{path: filepath.Clean(filepath.FromSlash(location))}
-  }
-  probe := absolute
-  suffix := []string{}
-  for {
-    resolved, err := physicalProjectInputPath(probe)
-    if err == nil {
-      for index := len(suffix) - 1; index >= 0; index-- {
-        resolved = filepath.Join(resolved, suffix[index])
-      }
-      return projectInputResolution{path: filepath.Clean(resolved), complete: len(suffix) == 0}
-    }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      return projectInputResolution{path: filepath.Clean(absolute)}
-    }
-    suffix = append(suffix, filepath.Base(probe))
-    probe = parent
+  physical, below, found := pathidentity.NearestExisting(location)
+  return projectInputResolution{
+    path:     filepath.Join(physical, filepath.Join(below...)),
+    complete: found && len(below) == 0,
   }
 }
 
 func realProjectInputEntryPath(location string) string {
-  native := projectInputFilesystemPath(location)
-  return filepath.Join(
-    realProjectInputPath(filepath.Dir(native)),
-    filepath.Base(native),
-  )
+  directory, name := splitProjectInputEntryPath(location)
+  return filepath.Join(pathidentity.Real(directory), name)
 }
 
-func projectInputFilesystemPath(location string) string {
-  if runtime.GOOS != "windows" {
-    return filepath.FromSlash(location)
-  }
-  normalized := strings.ReplaceAll(location, "/", `\`)
-  if strings.HasPrefix(strings.ToLower(normalized), `\\?\unc\`) {
-    return `\\` + normalized[8:]
-  }
-  if strings.HasPrefix(normalized, `\\?\`) &&
-    isWindowsDrivePath(normalized[4:]) {
-    return normalized[4:]
-  }
-  return normalized
+// splitProjectInputEntryPath returns the directory that holds the entry and the
+// entry's own name. It cleans the path first, because filepath.Dir ends at a
+// trailing separator, which would name the directory as an entry of itself
+// (#3814).
+func splitProjectInputEntryPath(location string) (directory, name string) {
+  native := filepath.Clean(pathidentity.Plain(location))
+  return filepath.Dir(native), filepath.Base(native)
 }
 
 func matchProjectInputGlob(

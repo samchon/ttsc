@@ -63,33 +63,12 @@ jobs:
           # The commit the asserted counts were measured on.
           ref: ${{ env.AUTOMOVIE_FIXTURE }}
           path: experimental/automovie
-      - name: Locate Go caches
-        id: go-cache
-        run: |
-          $moduleCache = go env GOMODCACHE
-          $objectCache = go env GOCACHE
-          $runnerImage = $env:ImageOS ?? 'default'
-          $cacheEpoch = [Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 604800)
-          "modules=$moduleCache" >> $env:GITHUB_OUTPUT
-          "objects=$objectCache" >> $env:GITHUB_OUTPUT
-          "GOCACHE=$objectCache" >> $env:GITHUB_ENV
-          "image=$runnerImage" >> $env:GITHUB_OUTPUT
-          "epoch=$cacheEpoch" >> $env:GITHUB_OUTPUT
-      # A host-only build restores the shared snapshot; only a full build saves it.
+      # website.yml saves this snapshot on master.
       - name: Restore Go modules and objects
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/prepare-test-caches
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modules }}
-            ${{ steps.go-cache.outputs.objects }}
-          # Go validates each object's source, compiler and flags; share only object/module caches.
-          # A weekly snapshot admits new objects without creating a copy for every source edit/workflow.
-          key: ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-${{ steps.go-cache.outputs.epoch }}
-          restore-keys: |
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('packages/**/go.mod', 'packages/**/go.sum', 'go.work') }}-
-            ttsc-go-shared-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
-            ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
+          go-version: ${{ steps.go.outputs.go-version }}
+          snapshot: ttsc-go-shared-v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
       - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"

@@ -7,7 +7,7 @@
 /**
  * Identifies a type or value declared in a project file.
  *
- * @evidence contracts/common.md#principled-implementation The file discriminant, declared names and optional path distinguish a project-file declaration from library and package declarations in safe-Promise matching.
+ * @evidence contracts/common.md#principled-implementation The file discriminant, declared names and optional path distinguish a project-file declaration from library and package declarations of the same name.
  * @evidence contracts/common.md#clear-and-simple-design Source-specific path selection stays in the file variant instead of making every origin carry irrelevant fields.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Declaration matching uses configured names and source identity, without hardcoded safe-call lists for consumers.
  * @evidence contracts/common.md#meaningful-documentation Members explain origin, name-list matching and project-relative file restriction, with blank lines between documented properties.
@@ -16,13 +16,17 @@ export interface ITtscLintFileTypeOrValueSpecifier {
   /** Select project-file declarations. */
   from: "file";
 
-  /** Match one or more declared names. */
+  /**
+   * One or more declared names. A name between slashes, such as `"/^Safe/i"`,
+   * is a regular expression in the RE2 syntax of Go.
+   */
   name: string | readonly string[];
 
   /**
    * Restrict the declaration file by path. Relative paths are resolved from the
-   * rule's current directory; absolute paths are also accepted. Omission
-   * selects non-library declarations within that directory when it is known.
+   * rule's current directory; absolute paths are also accepted. Without it,
+   * every file below that directory counts, also one of an installed package,
+   * except those of a library.
    */
   path?: string;
 }
@@ -39,13 +43,16 @@ export interface ITtscLintLibTypeOrValueSpecifier {
   /** Select TypeScript default-library declarations. */
   from: "lib";
 
-  /** Match one or more declared names. */
+  /**
+   * One or more declared names. A name between slashes, such as `"/^Safe/i"`,
+   * is a regular expression in the RE2 syntax of Go.
+   */
   name: string | readonly string[];
 }
 
 /**
- * Identifies a type or value by package source-path or ambient-module
- * ownership.
+ * Identifies a type or value by the package or the `declare module` block that
+ * declares it.
  *
  * @evidence contracts/common.md#principled-implementation A required package name joins declaration-name selection under the package discriminant, distinguishing same-named declarations with different owners.
  * @evidence contracts/common.md#clear-and-simple-design Package ownership lives only in its source variant rather than an ambiguous generic path/name object.
@@ -56,18 +63,27 @@ export interface ITtscLintPackageTypeOrValueSpecifier {
   /** Select package declarations. */
   from: "package";
 
-  /** Match one or more declared names. */
+  /**
+   * One or more declared names. A name between slashes, such as `"/^Safe/i"`,
+   * is a regular expression in the RE2 syntax of Go.
+   */
   name: string | readonly string[];
 
-  /** Require declarations from this package or ambient module. */
+  /**
+   * The name of the package or of the `declare module` block, or a regular
+   * expression between slashes for either. A package has the `name` of the
+   * nearest `package.json` that holds one, whatever folder it is installed in.
+   * For `@types/semver`, `semver` counts too.
+   */
   package: string;
 }
 
 /**
- * Identifies a type or value by name and, preferably, declaration source.
+ * Identifies a type or value by name and, preferably, declaration source. A
+ * string alone is a name, or a regular expression between slashes.
  *
  * @evidence contracts/common.md#principled-implementation The union preserves name-only shorthand and three discriminated source variants, matching the native declaration-origin selector alternatives.
- * @evidence contracts/common.md#clear-and-simple-design Named source variants keep each origin's required data visible and share one reusable safe-call/safe-Promise selector.
+ * @evidence contracts/common.md#clear-and-simple-design Named source variants keep each origin's required data visible and share one reusable selector.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Source-aware matching is supported configuration rather than a custom bypass for particular call sites.
  * @evidence contracts/common.md#meaningful-documentation The owning sentence distinguishes name-only from source-qualified matching; each named variant documents its own source requirements.
  */
@@ -137,7 +153,11 @@ export interface ITtscLintTypeScriptNoRestrictedTypesRuleOptions {
  * @evidence contracts/common.md#meaningful-documentation Members explain structural-thenable opt-in and safe-discard categories, including IIFE/void defaults with separate paragraphs.
  */
 export interface ITtscLintTypeScriptNoFloatingPromisesRuleOptions {
-  /** Functions whose returned Promises may be discarded safely. */
+  /**
+   * Functions whose returned Promises may be discarded safely. A function goes
+   * by the name it is called by, also as a member, and by that of its
+   * declaration.
+   */
   allowForKnownSafeCalls?: readonly TtscLintTypeOrValueSpecifier[];
 
   /** Promise types whose values may be discarded safely. */

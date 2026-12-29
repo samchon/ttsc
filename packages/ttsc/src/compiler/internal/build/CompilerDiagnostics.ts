@@ -93,8 +93,7 @@ export namespace CompilerDiagnostics {
    * Index pairwise diagnostic matches without treating them as an equivalence
    * relation: an offset-bearing report can match an offset-free report by
    * rendered position, even when two offset-bearing reports do not match.
-   * Separate fallback positions preserve that distinction. NaN never equals
-   * itself under the original strict numeric comparison.
+   * Separate fallback positions preserve that distinction.
    */
   function indexCompilerDiagnostics(
     diagnostics: readonly ITtscCompilerDiagnostic[],
@@ -109,7 +108,6 @@ export namespace CompilerDiagnostics {
     >();
     for (const diagnostic of diagnostics) {
       const identity = diagnosticIdentity(diagnostic);
-      if (identity === undefined) continue;
       let positions = indexed.get(identity);
       if (positions === undefined) {
         positions = {
@@ -120,36 +118,26 @@ export namespace CompilerDiagnostics {
         indexed.set(identity, positions);
       }
       const rendered = diagnosticRenderedPosition(diagnostic);
-      if (rendered !== undefined) {
-        positions.positions.add(rendered);
-        if (diagnostic.start === undefined)
-          positions.fallbackPositions.add(rendered);
-      }
-      if (diagnostic.start !== undefined && !Number.isNaN(diagnostic.start))
-        positions.starts.add(diagnostic.start);
+      positions.positions.add(rendered);
+      if (diagnostic.start === undefined)
+        positions.fallbackPositions.add(rendered);
+      else positions.starts.add(diagnostic.start);
     }
     return (diagnostic) => {
-      const identity = diagnosticIdentity(diagnostic);
-      if (identity === undefined) return false;
-      const positions = indexed.get(identity);
+      const positions = indexed.get(diagnosticIdentity(diagnostic));
       if (positions === undefined) return false;
       const rendered = diagnosticRenderedPosition(diagnostic);
       if (diagnostic.start === undefined)
-        return rendered !== undefined && positions.positions.has(rendered);
+        return positions.positions.has(rendered);
       return (
-        (!Number.isNaN(diagnostic.start) &&
-          positions.starts.has(diagnostic.start)) ||
-        (rendered !== undefined && positions.fallbackPositions.has(rendered))
+        positions.starts.has(diagnostic.start) ||
+        positions.fallbackPositions.has(rendered)
       );
     };
   }
 
   /** Preserve numeric versus plugin-string codes in an unambiguous tuple. */
-  function diagnosticIdentity(
-    diagnostic: ITtscCompilerDiagnostic,
-  ): string | undefined {
-    if (typeof diagnostic.code === "number" && Number.isNaN(diagnostic.code))
-      return undefined;
+  function diagnosticIdentity(diagnostic: ITtscCompilerDiagnostic): string {
     return JSON.stringify([
       diagnostic.category,
       typeof diagnostic.code,
@@ -159,12 +147,10 @@ export namespace CompilerDiagnostics {
     ]);
   }
 
-  /** Missing positions match missing positions, but NaN coordinates never do. */
+  /** Missing positions match missing positions. */
   function diagnosticRenderedPosition(
     diagnostic: ITtscCompilerDiagnostic,
-  ): string | undefined {
-    if (Number.isNaN(diagnostic.line) || Number.isNaN(diagnostic.character))
-      return undefined;
+  ): string {
     return JSON.stringify([
       diagnostic.line === undefined ? null : String(diagnostic.line),
       diagnostic.character === undefined ? null : String(diagnostic.character),

@@ -4,11 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestLintPlugin } from "../internal/TestLintPlugin";
 
 /**
  * Verifies the lint descriptor tracks a wrapper config through edits and
  * recovery.
+ *
+ * The wrapper that names a project decides before the project's own folder. An
+ * answer kept from an earlier state would lint by a config that is gone, or
+ * pass over one that appeared.
  *
  * 1. Resolve a config in cwd while the disjoint wrapper has no config.
  * 2. Create a wrapper config and verify its precedence and exact fingerprint.
@@ -104,11 +109,15 @@ export function test_lint_descriptor_tracks_wrapper_config_appearance_and_recove
       factory({ ...name("./named.json"), pluginConfigDir: cwd }).hostInputs,
       [path.join(cwd, "named.json")],
     );
+    const failures = new TestFailureLedger();
     for (const configFile of ["", 1, null])
-      assert.throws(
-        () => factory(name(configFile)),
-        /"configFile" must be a non-empty string path/,
+      failures.row(JSON.stringify(configFile), () =>
+        assert.throws(
+          () => factory(name(configFile)),
+          /"configFile" must be a non-empty string path/,
+        ),
       );
+    failures.throwIfFailed("A name that is no path was accepted.");
   } finally {
     fs.rmSync(root, { recursive: true });
   }

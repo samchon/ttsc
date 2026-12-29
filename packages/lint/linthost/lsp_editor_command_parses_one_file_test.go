@@ -2,6 +2,7 @@ package linthost
 
 import (
   "encoding/json"
+  "fmt"
   "path/filepath"
   "strings"
   "testing"
@@ -41,7 +42,7 @@ var editorCommandRules = struct{ looping, breaking, typed, saving *fixtureFileRu
 func TestLSPEditorCommandParsesOneFile(t *testing.T) {
   files := map[string]string{"main.ts": "var legacy = 1;\nexport {};\n"}
   for i := range 20 {
-    files[filepath.Join("extra"+itoa(i)+".ts")] = "export const extra = " + itoa(i) + ";\n"
+    files[fmt.Sprintf("extra%d.ts", i)] = fmt.Sprintf("export const extra = %d;\n", i)
   }
   root := writeIncludedProject(t, files)
   seedLintRules(t, root, map[string]string{"no-var": "error", "prefer-const": "error"})
@@ -182,20 +183,6 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
   if text := sourceText(saving.findSourceFile(main)); text != saved {
     t.Fatalf("a save during the command left the resident text %q", text)
   }
-}
-
-func itoa(n int) string {
-  if n == 0 {
-    return "0"
-  }
-  var digits [4]byte
-  i := len(digits)
-  for n > 0 {
-    i--
-    digits[i] = byte('0' + n%10)
-    n /= 10
-  }
-  return string(digits[i:])
 }
 
 func sourceText(file *shimast.SourceFile) string {

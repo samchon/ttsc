@@ -16,9 +16,9 @@ import (
 // 2. Reject malformed call, statement, and array values.
 // 3. Assert exact, wildcard, empty, and mismatched call patterns.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls strip parsers, pattern/array/slice helpers and nil AST adapters to assert defaults, explicit trace options, invalid inputs and safe nil guards.
+// @evidence contracts/testing.md#behavioral-verification Calls strip parsers, pattern/array helpers and nil AST adapters to assert defaults, explicit trace options, invalid inputs and safe nil guards.
 // @evidence contracts/testing.md#independent-expectations The default policy strips console.log, assert.* and debugger statements but not console.info, which the literal default assertions check; literal exact/wildcard expectations distinguish segment matching, and the explicit trace config proves an empty statements list disables the debugger default.
-// @evidence contracts/testing.md#distinguishing-cases Owns default/explicit options, missing/nil/wrong-type/blank/non-string arrays, malformed call parts/middle wildcard, unsupported return statement, exact/wildcard matching, unequal slices and nil guards. Nonnil AST transforms stay in boundary cases.
+// @evidence contracts/testing.md#distinguishing-cases Owns default/explicit options, missing/nil/wrong-type/blank/non-string arrays, malformed call parts/middle wildcard, unsupported return statement, exact/wildcard matching and nil guards. Nonnil AST transforms stay in boundary cases.
 // @evidence contracts/testing.md#execution-ownership Unit entry TestConfigAndPatternHelpers is discovered in test/unit by `go test ./packages/strip/...`, the root `test:go` command. Runs stripParseStrip, stripParseCallPattern, the config helpers, the nil traversal adapters and the driver's own statement predicate over factory-built call statements in the Go process; no Program, parser session or subprocess is prepared.
 func TestConfigAndPatternHelpers(t *testing.T) {
   defaults, err := stripParseStrip(map[string]any{})
@@ -93,9 +93,6 @@ func TestConfigAndPatternHelpers(t *testing.T) {
     t.Fatal("expected non-array config error")
   }
 
-  if !stripEqualStringSlices([]string{"a"}, []string{"a"}) || stripEqualStringSlices([]string{"a"}, []string{"a", "b"}) || stripEqualStringSlices([]string{"a"}, []string{"b"}) {
-    t.Fatal("equal string slice helper mismatch")
-  }
   stripApply(nil, nil)
   stripApply(&stripRewriter{}, nil)
   if stripShouldStripStatement(nil, defaults) {

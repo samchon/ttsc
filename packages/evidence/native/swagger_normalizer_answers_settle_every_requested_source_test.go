@@ -26,7 +26,7 @@ import (
 func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
   pending := []string{"good.json", "refused.json", "unread.json", "forgotten.json"}
   config := swaggerCacheConfig(t, pending...)
-  config.memory = newEvidenceMemory()
+  memory := newEvidenceMemory()
   inventories := map[string]*artifactInventory{}
   for _, source := range pending {
     inventories[source] = &artifactInventory{Path: source, Type: artifactSwagger}
@@ -44,7 +44,7 @@ func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
     t.Fatal(err)
   }
 
-  problems := problemMessages(settleSwaggerAnswer("", config, inventories, pending, result))
+  problems := problemMessages(settleSwaggerAnswer("", config, evidenceSession{memory: memory}, inventories, pending, result))
   for _, expected := range []string{
     "returned source 'good.json' more than once",
     "returned an unconfigured source 'foreign.json'",
@@ -71,7 +71,7 @@ func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
     }
   }
 
-  documents := config.memory.documents
+  documents := memory.documents
   if outcome, hit := documents.lookup("good"); !hit ||
     !reflect.DeepEqual(outcome.Operations, []swaggerOperation{{Method: "post", Path: "/members", Digest: "operation"}}) {
     t.Errorf("the good answer was remembered as %#v, %v", outcome, hit)

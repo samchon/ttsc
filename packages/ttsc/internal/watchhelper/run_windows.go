@@ -115,6 +115,7 @@ func run(stdin io.Reader, stdout io.Writer, stderr io.Writer) int {
   out := bufio.NewWriter(stdout)
   h := &windowsBroker{port: port, nextKey: 1, watches: map[uintptr]*windowsDirectoryWatch{}, locations: map[windowsWatchLocation]uintptr{}, registrations: map[int64]map[uintptr]struct{}{}, out: out, encoder: json.NewEncoder(out)}
   requests := make(chan windowsBrokerRequest, 256)
+  scanErr := make(chan error, 1)
   done := make(chan struct{})
   var wakeMu sync.Mutex
   wake := func() {
@@ -158,6 +159,9 @@ func run(stdin io.Reader, stdout io.Writer, stderr io.Writer) int {
         return
       }
     }
+    if err := scanner.Err(); err != nil {
+      scanErr <- err
+    }
   }()
   for {
     if err := h.drain(); err != nil {
@@ -168,6 +172,14 @@ func run(stdin io.Reader, stdout io.Writer, stderr io.Writer) int {
     case request, open := <-requests:
       if !open {
         _ = out.Flush()
+        select {
+        case err := <-scanErr:
+          if err != nil {
+            fmt.Fprintln(stderr, err)
+            return 1
+          }
+        default:
+        }
         return 0
       }
       if err := h.request(request); err != nil {
@@ -306,11 +318,30 @@ func (h *windowsBroker) retire(key uintptr, watch *windowsDirectoryWatch) {
   }
   watch.retiring = true
   delete(h.locations, watch.location)
+  for id := range watch.subscribers {
+    if keys := h.registrations[id]; keys != nil {
+      delete(keys, key)
+      if len(keys) == 0 {
+        delete(h.registrations, id)
+      }
+    }
+  }
   _ = windows.CancelIoEx(watch.handle, &watch.overlapped)
   _ = windows.CloseHandle(watch.handle)
   if !watch.pending {
     delete(h.watches, key)
   }
+}
+
+func (watch *windowsDirectoryWatch) orderedIDs() []int64 {
+  if watch.ordered == nil {
+    watch.ordered = make([]int64, 0, len(watch.subscribers))
+    for id := range watch.subscribers {
+      watch.ordered = append(watch.ordered, id)
+    }
+    sort.Slice(watch.ordered, func(i, j int) bool { return watch.ordered[i] < watch.ordered[j] })
+  }
+  return watch.ordered
 }
 
 // drain consumes currently available native completions and wake packets until
@@ -358,7 +389,7 @@ func (h *windowsBroker) completion(timeout uint32) (bool, error) {
     return true, nil
   }
   if err != nil {
-    for id := range watch.subscribers {
+    for _, id := range watch.orderedIDs() {
       if encodeErr := h.encoder.Encode(map[string]any{"id": id, "failed": true}); encodeErr != nil {
         return true, encodeErr
       }
@@ -374,7 +405,7 @@ func (h *windowsBroker) completion(timeout uint32) (bool, error) {
   // The handle's native buffer retains changes between requests. Rearm before
   // output can block, keeping caller backpressure out of the subscription gap.
   if err := watch.arm(); err != nil {
-    for id := range watch.subscribers {
+    for _, id := range watch.orderedIDs() {
       if encodeErr := h.encoder.Encode(map[string]any{"id": id, "failed": true}); encodeErr != nil {
         return true, encodeErr
       }
@@ -382,14 +413,7 @@ func (h *windowsBroker) completion(timeout uint32) (bool, error) {
     h.retire(key, watch)
     return true, nil
   }
-  if watch.ordered == nil {
-    watch.ordered = make([]int64, 0, len(watch.subscribers))
-    for id := range watch.subscribers {
-      watch.ordered = append(watch.ordered, id)
-    }
-    sort.Slice(watch.ordered, func(i, j int) bool { return watch.ordered[i] < watch.ordered[j] })
-  }
-  for _, id := range watch.ordered {
+  for _, id := range watch.orderedIDs() {
     if !complete {
       if err := h.encoder.Encode(map[string]any{"id": id, "gap": true}); err != nil {
         return true, err

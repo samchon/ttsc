@@ -74,7 +74,7 @@ export namespace CompilationSnapshot {
       projectRoot,
       additionalProjectRoots,
     );
-    const ownership = fs.lstatSync(directory);
+    const ownership = fs.lstatSync(directory, { bigint: true });
     let completed: T | undefined;
     let failed = false;
     let failure: unknown;
@@ -104,7 +104,7 @@ export namespace CompilationSnapshot {
       throw error;
     } finally {
       try {
-        const current = fs.lstatSync(directory);
+        const current = fs.lstatSync(directory, { bigint: true });
         if (
           !current.isDirectory() ||
           current.isSymbolicLink() ||

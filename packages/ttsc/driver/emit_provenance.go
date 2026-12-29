@@ -12,6 +12,9 @@ import (
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // NewEmitProvenanceRecorder wraps a writer and returns a build-owned snapshot
@@ -58,7 +61,7 @@ func (p *Program) NewEmitProvenanceRecorder(writeFile shimcompiler.WriteFile) (s
     return filepath.FromSlash(shimtspath.GetNormalizedAbsolutePath(name, cwd))
   }
   coordinateKey := func(name string) string {
-    return shimtspath.Canonicalize(caseSensitivity, shimtspath.NormalizePath(nativePath(name)))
+    return pathidentity.CompilerKey(nativePath(name), caseSensitivity)
   }
   trackedOutput := func(name string) bool {
     switch strings.ToLower(filepath.Ext(name)) {
@@ -110,7 +113,7 @@ func (p *Program) NewEmitProvenanceRecorder(writeFile shimcompiler.WriteFile) (s
       known := observer != nil && len(candidates[key]) != 0
       if known {
         for _, source := range candidates[key] {
-          proof, failure := observer.predicateProof(source)
+          proof, failure := observer.Prove(source)
           if failure != "" || proof.ReadFile == nil || !proof.ReadFile.OK ||
             proof.Realpath == nil || !proof.Realpath.OK || !filepath.IsAbs(proof.Realpath.Path) {
             known = false
@@ -161,5 +164,5 @@ func WriteEmitProvenanceJSON(fileName string, emittedSources map[string][]string
   if err != nil {
     return err
   }
-  return writePrivateResult(fileName, data)
+  return atomicfile.Write(fileName, data)
 }

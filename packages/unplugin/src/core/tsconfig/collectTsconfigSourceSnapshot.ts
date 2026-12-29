@@ -1,7 +1,7 @@
 import path from "node:path";
+import { extendsSpecifiers } from "ttsc/tsconfig";
 
 import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
-import { extendsSpecifiers } from "./extendsSpecifiers";
 
 /**
  * Capture every config source independently of which option declares a value.

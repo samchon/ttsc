@@ -19,8 +19,10 @@ import (
 //   - ObjectLiteralExpression          `{ a: 1 }`
 //   - CallExpression / NewExpression   `foo(a, b)` / `new Foo(a, b)`
 //   - NamedImports / NamedExports      `import { a, b } from "x"`
+//   - ImportAttributes                 `with { a: "1", b: "2" }`
 //   - TupleType                        `[A, B]` at the type level
 //   - EnumDeclaration                  `enum E { A, B }`
+//   - Destructuring binding patterns   `const { a, b } = x`
 //   - Function parameter lists         `function foo(a, b) {}` etc.,
 //     including interface call/construct/method signatures and
 //     `(a, b) => …` / `new (a, b) => …` function/constructor type
@@ -31,16 +33,14 @@ import (
 //
 // Out of scope on purpose:
 //
-//   - Destructuring binding patterns. The last element may be a rest
-//     pattern, where a trailing comma is a syntax error.
 //   - JSX attribute lists. Prettier does not apply trailing commas there
 //     either.
 //
 // Rest parameters (`...rest`) are explicitly skipped only when adding a
 // comma: ECMAScript forbids a trailing comma after a rest element (TS1013).
 // A legacy comma is not syntactically valid, so there is nothing for the
-// removal path to preserve. The same restriction applies to rest binding
-// patterns, which the rule does not visit at all.
+// removal path to preserve. The same restriction applies to a rest element of a
+// binding pattern (`const { a, ...rest } = x`).
 //
 // Destructuring assignment TARGETS are the one array/object-literal shape
 // where the same rest restriction bites: `({ a, ...rest } = obj)` and
@@ -73,10 +73,13 @@ func (formatTrailingComma) Visits() []shimast.Kind {
   return []shimast.Kind{
     shimast.KindArrayLiteralExpression,
     shimast.KindObjectLiteralExpression,
+    shimast.KindArrayBindingPattern,
+    shimast.KindObjectBindingPattern,
     shimast.KindCallExpression,
     shimast.KindNewExpression,
     shimast.KindNamedImports,
     shimast.KindNamedExports,
+    shimast.KindImportAttributes,
     shimast.KindTupleType,
     shimast.KindEnumDeclaration,
     shimast.KindFunctionDeclaration,
@@ -123,6 +126,18 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
       return
     }
     normalizeTrailingComma(ctx, obj.Properties, node.End()-1, mode != "none")
+  case shimast.KindArrayBindingPattern, shimast.KindObjectBindingPattern:
+    elements := node.AsBindingPattern().Elements
+    if elements == nil || len(elements.Nodes) == 0 {
+      return
+    }
+    // A hole of an array pattern is an element without a name, and the comma
+    // behind it makes the hole.
+    last := elements.Nodes[len(elements.Nodes)-1]
+    if last.Kind != shimast.KindBindingElement || last.Name() == nil || last.AsBindingElement().DotDotDotToken != nil {
+      return
+    }
+    normalizeTrailingComma(ctx, elements, node.End()-1, mode != "none")
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
     if call == nil {
@@ -155,6 +170,12 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
       return
     }
     normalizeTrailingComma(ctx, named.Elements, node.End()-1, mode != "none")
+  case shimast.KindImportAttributes:
+    // Prettier keeps a lone `type` attribute on one line, without a comma.
+    if !endsDeclaration(node) {
+      return
+    }
+    normalizeTrailingComma(ctx, node.AsImportAttributes().Attributes, node.End()-1, mode != "none" && !isLoneTypeAttribute(node))
   case shimast.KindTupleType:
     tup := node.AsTupleTypeNode()
     if tup == nil {
@@ -167,78 +188,19 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
       return
     }
     normalizeTrailingComma(ctx, decl.Members, node.End()-1, mode != "none")
-  case shimast.KindFunctionDeclaration:
-    fn := node.AsFunctionDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindFunctionExpression:
-    fn := node.AsFunctionExpression()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindArrowFunction:
-    fn := node.AsArrowFunction()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindMethodDeclaration:
-    fn := node.AsMethodDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindConstructor:
-    fn := node.AsConstructorDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindGetAccessor:
-    fn := node.AsGetAccessorDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindSetAccessor:
-    fn := node.AsSetAccessorDeclaration()
-    if fn == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, fn.Parameters, mode == "all")
-  case shimast.KindMethodSignature:
-    sig := node.AsMethodSignatureDeclaration()
-    if sig == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, sig.Parameters, mode == "all")
-  case shimast.KindCallSignature:
-    sig := node.AsCallSignatureDeclaration()
-    if sig == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, sig.Parameters, mode == "all")
-  case shimast.KindConstructSignature:
-    sig := node.AsConstructSignatureDeclaration()
-    if sig == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, sig.Parameters, mode == "all")
-  case shimast.KindFunctionType:
-    ft := node.AsFunctionTypeNode()
-    if ft == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, ft.Parameters, mode == "all")
-  case shimast.KindConstructorType:
-    ct := node.AsConstructorTypeNode()
-    if ct == nil {
-      return
-    }
-    normalizeFunctionParameterComma(ctx, ct.Parameters, mode == "all")
+  case shimast.KindFunctionDeclaration,
+    shimast.KindFunctionExpression,
+    shimast.KindArrowFunction,
+    shimast.KindMethodDeclaration,
+    shimast.KindConstructor,
+    shimast.KindGetAccessor,
+    shimast.KindSetAccessor,
+    shimast.KindMethodSignature,
+    shimast.KindCallSignature,
+    shimast.KindConstructSignature,
+    shimast.KindFunctionType,
+    shimast.KindConstructorType:
+    normalizeFunctionParameterComma(ctx, node.ParameterList(), mode == "all")
   case shimast.KindTypeParameter:
     // `infer U` and `[K in T]` hold one type parameter outside a list.
     if node.Parent == nil || node.Parent.Kind == shimast.KindInferType ||

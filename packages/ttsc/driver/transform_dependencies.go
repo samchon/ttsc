@@ -260,9 +260,6 @@ func (declarations *pluginFileDeclarations) lookup(index int) *pluginFileDeclara
 }
 
 func (declaration *pluginFileDeclaration) addDependency(file string, dependency string) {
-  if declaration == nil {
-    return
-  }
   declaration.mu.Lock()
   defer declaration.mu.Unlock()
   entry, ok := declaration.dependencies[file]
@@ -275,27 +272,18 @@ func (declaration *pluginFileDeclaration) addDependency(file string, dependency 
 
 // rejectDependency withdraws this plugin's completeness claim for one file.
 func (declaration *pluginFileDeclaration) rejectDependency(file string) {
-  if declaration == nil {
-    return
-  }
   declaration.mu.Lock()
   defer declaration.mu.Unlock()
   declaration.rejected[file] = struct{}{}
 }
 
 func (declaration *pluginFileDeclaration) addComplete(file string) {
-  if declaration == nil {
-    return
-  }
   declaration.mu.Lock()
   defer declaration.mu.Unlock()
   declaration.complete[file] = struct{}{}
 }
 
 func (declaration *pluginFileDeclaration) completeEveryFile() {
-  if declaration == nil {
-    return
-  }
   declaration.mu.Lock()
   defer declaration.mu.Unlock()
   declaration.completeAll = true
@@ -323,9 +311,6 @@ func (declaration *pluginFileDeclaration) coversEveryFile() bool {
 }
 
 func (declaration *pluginFileDeclaration) dependenciesOf(file string) []string {
-  if declaration == nil {
-    return nil
-  }
   declaration.mu.Lock()
   defer declaration.mu.Unlock()
   entry, ok := declaration.dependencies[file]
@@ -340,9 +325,6 @@ func (declaration *pluginFileDeclaration) dependenciesOf(file string) []string {
 }
 
 func (declaration *pluginFileDeclaration) declaresComplete(file string) bool {
-  if declaration == nil {
-    return false
-  }
   declaration.mu.Lock()
   defer declaration.mu.Unlock()
   if _, rejected := declaration.rejected[file]; rejected {

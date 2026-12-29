@@ -74,7 +74,7 @@ export namespace Outer.Inner {
  * Verifies every host position a declaration form registers belongs to a unit.
  *
  * This is the invariant behind two separate silent failures, rather than one
- * more shape beside them. `supportedHosts` is keyed by node while every
+ * more shape beside them. The host set of a scan is keyed by node while every
  * consumer that matters walks from a unit to its declarations, so a position in
  * the first set and in no unit's node list is invisible to all of them: the
  * withdrawal reconciliation cannot take it away, and a citation on it resolves
@@ -94,12 +94,13 @@ export namespace Outer.Inner {
  *
  *  1. Collect one file holding every declaration form that registers a host.
  *  2. Take the host map and the unit-to-node index the collector filled.
- *  3. Assert no key of the host map is missing from the index.
+ *  3. Assert the map holds at least every tagged position and the index misses
+ *     none of its keys.
  *
- * @evidence contracts/testing.md#behavioral-verification collectTypeScriptStatements is run over a corpus covering interfaces with members, an object alias, a class with fields, a method and a parameter property, a function, variable statements (including a multi-declarator one), a namespace with members and a dotted namespace, and the test fails if any key of the collector's supported-host map is absent from every unit's node list, reporting the node kind, hosted kinds and line of each orphan.
+ * @evidence contracts/testing.md#behavioral-verification typeScriptScan.collect is run over a corpus covering interfaces with members, an object alias, a class with fields, a method and a parameter property, a function, variable statements (including a multi-declarator one), a namespace with members and a dotted namespace, and the test fails if any key of the collector's supported-host map is absent from every unit's node list, reporting the node kind, hosted kinds and line of each orphan.
  * @evidence contracts/testing.md#independent-expectations The expectation is the structural invariant that every host position the collector registers is reachable from a unit: both sets are taken from the collector's own output of one pass, so the test checks consistency between them rather than a hand-written list of expected positions; an orphaned position would be invisible to withdrawal reconciliation and review ledgers.
- * @evidence contracts/testing.md#distinguishing-cases The corpus carries one tagged position per declaration form, including positions that cannot hold a block, so the next declaration form that registers a host without a unit fails here. The comparison is set membership only; it does not assert which units exist.
- * @evidence contracts/testing.md#execution-ownership TestEveryHostPositionBelongsToAUnit is a Go unit entry in the native test process; it parses the corpus with the TypeScript parser and calls collectTypeScriptStatements directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#distinguishing-cases The corpus carries one tagged position per declaration form, and at least that many positions must be registered, so an empty host map fails. Positions that cannot hold a block are compared too. The comparison is set membership only; it does not assert which units exist.
+ * @evidence contracts/testing.md#execution-ownership TestEveryHostPositionBelongsToAUnit is a Go unit entry in the native test process; it parses the corpus with the TypeScript parser and calls typeScriptScan.collect directly, with no consumer install or product host.
  */
 func TestEveryHostPositionBelongsToAUnit(t *testing.T) {
   file := parseTestSourceFile(t, "src/contracts.ts", hostPositionCorpus)
@@ -107,20 +108,12 @@ func TestEveryHostPositionBelongsToAUnit(t *testing.T) {
     Type:      artifactTypeScript,
     UnitNodes: map[string][]*shimast.Node{},
   }
-  supported := map[*shimast.Node]symbolSet{}
-  collectTypeScriptStatements(
-    file,
-    file.Statements,
-    nil,
-    "",
-    inventory,
-    supported,
-    map[string]*evidenceUnit{},
-    file.IsDeclarationFile,
-    false,
-    false,
-    "",
-  )
+  scan := newTypeScriptScan(file, inventory)
+  scan.collect(false)
+  supported := scan.hosts
+  if tagged := strings.Count(hostPositionCorpus, "@evidence docs"); len(supported) < tagged {
+    t.Fatalf("the corpus tags %d positions, but only %d were registered", tagged, len(supported))
+  }
   recorded := map[*shimast.Node]bool{}
   for _, nodes := range inventory.UnitNodes {
     for _, node := range nodes {
@@ -135,7 +128,7 @@ func TestEveryHostPositionBelongsToAUnit(t *testing.T) {
     orphans = append(
       orphans,
       node.Kind.String()+" hosting "+hosts.names()+
-        " at line "+decimal(lineAtNode("src/contracts.ts", node)),
+        " at line "+decimal(lineAtNode(node)),
     )
   }
   sort.Strings(orphans)
