@@ -5,44 +5,44 @@
 package strip_test
 
 import (
-  _ "unsafe"
+	_ "unsafe"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-  _ "github.com/samchon/ttsc/packages/strip/driver"
-  "github.com/samchon/ttsc/packages/ttsc/driver/configloader"
+	shimast "github.com/microsoft/typescript-go/shim/ast"
+	_ "github.com/samchon/ttsc/packages/strip/driver"
+	"github.com/samchon/ttsc/packages/ttsc/driver/configloader"
 )
 
 // hostInputReports is the reporter a case observes. A nil function is a report
 // the case does not look at.
 type hostInputReports struct {
-  input      func(string)
-  hash       func(string, *string)
-  realpath   func(string, *string)
-  incomplete []func()
+	input      func(string)
+	hash       func(string, *string)
+	realpath   func(string, *string)
+	incomplete []func()
 }
 
 func (r hostInputReports) ReportHostInput(file string) {
-  if r.input != nil {
-    r.input(file)
-  }
+	if r.input != nil {
+		r.input(file)
+	}
 }
 
 func (r hostInputReports) ReportHostInputHash(file string, hash *string) {
-  if r.hash != nil {
-    r.hash(file, hash)
-  }
+	if r.hash != nil {
+		r.hash(file, hash)
+	}
 }
 
 func (r hostInputReports) ReportHostInputRealpath(file string, realpath *string) {
-  if r.realpath != nil {
-    r.realpath(file, realpath)
-  }
+	if r.realpath != nil {
+		r.realpath(file, realpath)
+	}
 }
 
 func (r hostInputReports) ReportObservationIncomplete() {
-  for _, report := range r.incomplete {
-    report()
-  }
+	for _, report := range r.incomplete {
+		report()
+	}
 }
 
 //go:linkname stripLoadStripConfigMapReporting github.com/samchon/ttsc/packages/strip/driver.loadStripConfigMap
@@ -51,29 +51,30 @@ func stripLoadStripConfigMapReporting(pluginConfig map[string]any, cwd, tsconfig
 // stripLoadStripConfigMapWithReporters loads the config and hands every report
 // to the function of its kind.
 func stripLoadStripConfigMapWithReporters(pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error) {
-  return stripLoadStripConfigMapReporting(pluginConfig, cwd, tsconfigPath, hostInputReports{
-    input:      reporter,
-    hash:       hashReporter,
-    realpath:   realpathReporter,
-    incomplete: incompleteReporters,
-  })
+	return stripLoadStripConfigMapReporting(pluginConfig, cwd, tsconfigPath, hostInputReports{
+		input:      reporter,
+		hash:       hashReporter,
+		realpath:   realpathReporter,
+		incomplete: incompleteReporters,
+	})
 }
 
 // stripLoadStripConfigMap loads the config without observing its inputs.
 func stripLoadStripConfigMap(pluginConfig map[string]any, cwd, tsconfigPath string) (map[string]any, error) {
-  return stripLoadStripConfigMapWithReporters(pluginConfig, cwd, tsconfigPath, nil, nil, nil)
+	return stripLoadStripConfigMapWithReporters(pluginConfig, cwd, tsconfigPath, nil, nil, nil)
 }
 
 type stripRewriter struct {
-  calls         []stripCallPattern
-  stripDebugger bool
-  check         func()
-  maxParts      int
+	calls         []stripCallPattern
+	stripDebugger bool
+	check         func()
+	maxParts      int
+	factory       *shimast.NodeFactory
 }
 
 type stripCallPattern struct {
-  parts    []string
-  wildcard bool
+	parts    []string
+	wildcard bool
 }
 
 //go:linkname stripParseStrip github.com/samchon/ttsc/packages/strip/driver.parseStrip
@@ -84,7 +85,7 @@ func stripApply(s *stripRewriter, file *shimast.SourceFile)
 
 // stripMatchesCall reports whether the driver removes the statement `name()`.
 func stripMatchesCall(s *stripRewriter, name string) bool {
-  return stripShouldStripStatement(stripCallStatement(name), s)
+	return stripShouldStripStatement(stripCallStatement(name), s)
 }
 
 //go:linkname stripParseCallPattern github.com/samchon/ttsc/packages/strip/driver.parseCallPattern
@@ -107,6 +108,3 @@ func registeredPlugins() []any
 
 //go:linkname stripStringArrayConfig github.com/samchon/ttsc/packages/strip/driver.stringArrayConfig
 func stripStringArrayConfig(config map[string]any, key string) ([]string, error)
-
-//go:linkname stripEqualStringSlices github.com/samchon/ttsc/packages/strip/driver.equalStringSlices
-func stripEqualStringSlices(left, right []string) bool
