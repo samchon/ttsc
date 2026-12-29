@@ -1097,13 +1097,22 @@ func projectInputReloadFileDigest(location string) string {
 // them, so both have to read a junction alike, or every input that is or holds
 // one looks changed from the start.
 func projectInputEntryIsLink(location string, mode os.FileMode) bool {
+  return projectInputEntryIsLinkFor(location, mode, runtime.GOOS, os.Readlink)
+}
+
+func projectInputEntryIsLinkFor(
+  location string,
+  mode os.FileMode,
+  goos string,
+  readlink func(string) (string, error),
+) bool {
   if mode&os.ModeSymlink != 0 {
     return true
   }
-  if runtime.GOOS != "windows" || mode&os.ModeIrregular == 0 {
+  if goos != "windows" || mode&os.ModeIrregular == 0 {
     return false
   }
-  _, err := os.Readlink(location)
+  _, err := readlink(location)
   return err == nil
 }
 
@@ -1111,13 +1120,29 @@ func projectInputEntryIsLink(location string, mode os.FileMode) bool {
 // holds it. The launcher writes the same text in LSPProjectInputDigest.ts, which
 // folds the names of a missing directory on Windows alone.
 func projectInputPhysicalPathKey(location string) string {
-  physical, below, _ := pathidentity.NearestExisting(location)
+  return projectInputPhysicalPathKeyFor(
+    location,
+    runtime.GOOS,
+    pathidentity.NearestExisting,
+    pathidentity.CaseIn,
+    filepath.VolumeName,
+  )
+}
+
+func projectInputPhysicalPathKeyFor(
+  location string,
+  goos string,
+  nearest func(string) (string, []string, bool),
+  caseIn func(string) pathidentity.LetterCase,
+  volumeName func(string) string,
+) string {
+  physical, below, _ := nearest(location)
   missing := filepath.Join(below...)
-  if runtime.GOOS == "windows" && missing != "" && pathidentity.CaseIn(physical) == pathidentity.CaseIgnored {
+  if goos == "windows" && missing != "" && caseIn(physical) == pathidentity.CaseIgnored {
     missing = foldMissingDirectoryName(missing)
   }
   key := filepath.ToSlash(filepath.Join(physical, missing))
-  if key == filepath.ToSlash(filepath.VolumeName(physical)) {
+  if key == filepath.ToSlash(volumeName(physical)) {
     return key + "/"
   }
   return key

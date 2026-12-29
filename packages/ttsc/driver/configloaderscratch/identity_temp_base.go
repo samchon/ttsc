@@ -22,10 +22,14 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Callers observe the current setting and candidate independently.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned string owns no handle, task or storage.
 func PlatformTempDir() string {
-  if runtime.GOOS != "windows" {
+  return platformTempDir(runtime.GOOS, os.UserHomeDir)
+}
+
+func platformTempDir(goos string, userHome func() (string, error)) string {
+  if goos != "windows" {
     return "/tmp"
   }
-  home, err := os.UserHomeDir()
+  home, err := userHome()
   if err != nil {
     return ""
   }
@@ -245,15 +249,25 @@ func thisMachine() tempMachine {
 // database entry of the real uid, without the HOME fallback os/user applies
 // when that entry is missing.
 var accountHome = sync.OnceValue(func() string {
+  return accountHomeFor(runtime.GOOS, user.Current, user.LookupId, os.Getuid, canonicalDirectory)
+})
+
+func accountHomeFor(
+  goos string,
+  currentUser func() (*user.User, error),
+  lookupID func(string) (*user.User, error),
+  getUID func() int,
+  canonical func(string) (string, error),
+) string {
   var home string
-  if runtime.GOOS == "windows" {
-    current, err := user.Current()
+  if goos == "windows" {
+    current, err := currentUser()
     if err != nil {
       return ""
     }
     home = current.HomeDir
   } else {
-    account, err := user.LookupId(strconv.Itoa(os.Getuid()))
+    account, err := lookupID(strconv.Itoa(getUID()))
     if err != nil {
       return ""
     }
@@ -262,19 +276,23 @@ var accountHome = sync.OnceValue(func() string {
   if !filepath.IsAbs(home) {
     return ""
   }
-  physical, err := canonicalDirectory(home)
+  physical, err := canonical(home)
   if err != nil {
     return ""
   }
   return physical
-})
+}
 
 // samePath compares two canonical paths under the platform's spelling rule.
 func samePath(left, right string) bool {
+  return samePathFor(runtime.GOOS, left, right)
+}
+
+func samePathFor(goos, left, right string) bool {
   if left == "" || right == "" {
     return false
   }
-  if runtime.GOOS == "windows" {
+  if goos == "windows" {
     return strings.EqualFold(left, right)
   }
   return left == right
