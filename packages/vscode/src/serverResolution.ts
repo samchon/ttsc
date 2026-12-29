@@ -17,10 +17,13 @@ import type { ResolutionCandidateInput } from "./ResolutionCandidateInput";
 import type { ServerExecutable } from "./ServerExecutable";
 import type { ServerLaunchCommand } from "./ServerLaunchCommand";
 import type { ServerProcessOptions } from "./ServerProcessOptions";
+// Explicit `.ts` extension is required because Node's native `--experimental-strip-types`
+// ESM loader (used by `case_vscode_server_launch_command_spawns_windows_command_shim.ts`)
+// imports `serverResolution.ts` directly without a custom extension resolver.
 import {
   filterCandidatesByPhysicalRoots,
   planRootsByPhysicalIdentity,
-} from "./clientRootPlanning";
+} from "./clientRootPlanning.ts";
 
 /**
  * Create the shared filesystem identity context used for language-client root
