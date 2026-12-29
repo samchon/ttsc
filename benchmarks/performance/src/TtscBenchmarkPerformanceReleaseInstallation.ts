@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
+import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import { TtscBenchmarkPerformancePackage } from "./TtscBenchmarkPerformancePackage.ts";
 import { TtscBenchmarkPerformanceProcess } from "./TtscBenchmarkPerformanceProcess.ts";
 import { TtscBenchmarkPerformanceReleaseMemory } from "./TtscBenchmarkPerformanceReleaseMemory.ts";
@@ -634,7 +635,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       ),
       "config/tsconfig.json",
     );
-    if (!TtscBenchmarkPerformancePackage.isRecord(compilerOptions))
+    if (!TtscBenchmarkObject.isRecord(compilerOptions))
       throw new Error("config/tsconfig.json has no compilerOptions");
     write("tsconfig.json", {
       compilerOptions: {

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
+import { TtscBenchmarkObject } from "../../../../../benchmarks/performance/src/TtscBenchmarkObject.ts";
+import { TtscBenchmarkPerformanceReport } from "../../../../../benchmarks/performance/src/TtscBenchmarkPerformanceReport.ts";
 import { TtscBenchmarkPerformanceWebsiteMerger } from "../../../../../benchmarks/performance/src/TtscBenchmarkPerformanceWebsiteMerger.ts";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { createBenchmarkReport } from "../../internal/createBenchmarkReport";
 
@@ -56,4 +60,94 @@ export async function test_benchmark_carried_cells_lose_to_newer_ones(): Promise
   );
   assert.equal(read(website).date, "2026-02-02T00:00:00.000Z");
   assert.equal(read(website).host.cpu, "CPU of 2026-02-02T00:00:00.000Z");
+
+  // Shared schema validation rejects invalid inputs without interpolating
+  // unvalidated fields, and accepts the merged report.
+  const valid = read(website);
+  const ledger = new TestFailureLedger();
+  ledger.row("valid merged report", () =>
+    assert.equal(TtscBenchmarkPerformanceReport.isReport(valid), true),
+  );
+  ledger.row("isRecord distinguishes plain records", () => {
+    assert.equal(TtscBenchmarkObject.isRecord({}), true);
+    assert.equal(TtscBenchmarkObject.isRecord(null), false);
+    assert.equal(TtscBenchmarkObject.isRecord([]), false);
+    assert.equal(TtscBenchmarkObject.isRecord("text"), false);
+  });
+  const unstringifiable = {
+    toString(): string {
+      throw new Error("must not stringify before validating branch/op/tool");
+    },
+  };
+  for (const [label, candidate] of [
+    ["null root", null],
+    ["array root", []],
+    ["non-ISO date", { ...valid, date: "2026-02-02" }],
+    ["zero runs", { ...valid, runs: 0 }],
+    ["negative warmup", { ...valid, warmup: -1 }],
+    ["non-positive ramGB", { ...valid, host: { ...valid.host, ramGB: 0 } }],
+    [
+      "duplicate project names",
+      { ...valid, projects: [valid.projects[0]!, valid.projects[0]!] },
+    ],
+    [
+      "duplicate measurement IDs",
+      {
+        ...valid,
+        projects: [
+          {
+            ...valid.projects[0]!,
+            measurements: [
+              valid.projects[0]!.measurements[0]!,
+              valid.projects[0]!.measurements[0]!,
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      "unstringifiable branch rejected before expectedId",
+      {
+        ...valid,
+        projects: [
+          {
+            ...valid.projects[0]!,
+            measurements: [
+              {
+                ...valid.projects[0]!.measurements[0]!,
+                branch: unstringifiable,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      "negative sample",
+      {
+        ...valid,
+        projects: [
+          {
+            ...valid.projects[0]!,
+            measurements: [
+              { ...valid.projects[0]!.measurements[0]!, samples: [-1] },
+            ],
+          },
+        ],
+      },
+    ],
+  ] as const)
+    ledger.row(label, () =>
+      assert.equal(TtscBenchmarkPerformanceReport.isReport(candidate), false),
+    );
+  ledger.row("loadJson returns null on missing or invalid file", () => {
+    assert.equal(
+      TtscBenchmarkPerformanceReport.loadJson(path.join(root, "missing.json")),
+      null,
+    );
+    const broken = path.join(root, "broken.json");
+    fs.writeFileSync(broken, "{not json");
+    assert.equal(TtscBenchmarkPerformanceReport.loadJson(broken), null);
+  });
+  ledger.throwIfFailed("performance report validation broke a contract");
 }

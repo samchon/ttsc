@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import { TtscBenchmarkPerformancePackage } from "./TtscBenchmarkPerformancePackage.ts";
 import { TtscBenchmarkPerformanceWorktree } from "./TtscBenchmarkPerformanceWorktree.ts";
 import type { ITtscBenchmarkPerformanceCell } from "./structures/ITtscBenchmarkPerformanceCell.ts";
@@ -309,29 +310,47 @@ export class TtscBenchmarkPerformanceReport {
   }
 
   /**
-   * Validates the complete JSON schema accepted for checkpoint reuse.
+   * Reads and parses a JSON file, returning `null` when missing or unreadable.
+   *
+   * @param file Absolute or relative path to the JSON file.
+   * @returns Parsed JSON value or `null`.
+   */
+  public static loadJson(file: string): unknown {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Validates the complete JSON schema accepted for checkpoint and website
+   * report reuse.
    *
    * @param input Untrusted value parsed from disk.
    * @returns Whether the value is a complete performance report.
    */
-  public isReport(input: unknown): input is ITtscBenchmarkPerformanceReport {
-    if (!TtscBenchmarkPerformancePackage.isRecord(input)) return false;
-    return (
-      this.isIsoDate(input.date) &&
-      this.isPositiveInteger(input.runs) &&
-      this.isNonNegativeInteger(input.warmup) &&
-      this.isHost(input.host) &&
-      Array.isArray(input.projects) &&
-      input.projects.every((project: unknown): boolean =>
-        this.isProject(project),
-      ) &&
-      new Set(
-        input.projects.map(
-          (project: ITtscBenchmarkPerformanceReport.IProject): string =>
-            project.name,
-        ),
-      ).size === input.projects.length
-    );
+  public static isReport(
+    input: unknown,
+  ): input is ITtscBenchmarkPerformanceReport {
+    if (
+      !TtscBenchmarkObject.isRecord(input) ||
+      !this.isIsoDate(input.date) ||
+      !this.isPositiveInteger(input.runs) ||
+      !this.isNonNegativeInteger(input.warmup) ||
+      !this.isHost(input.host) ||
+      !Array.isArray(input.projects)
+    ) {
+      return false;
+    }
+    const projectNames = new Set<string>();
+    for (const project of input.projects) {
+      if (!this.isProject(project) || projectNames.has(project.name)) {
+        return false;
+      }
+      projectNames.add(project.name);
+    }
+    return true;
   }
 
   private cacheProjectMeta(
@@ -431,8 +450,9 @@ export class TtscBenchmarkPerformanceReport {
       this.options.websiteJson,
       this.options.checkpointJson,
     ]) {
-      const input = this.loadJson(file);
-      if (this.isReport(input)) candidates.push(input);
+      const input = TtscBenchmarkPerformanceReport.loadJson(file);
+      if (TtscBenchmarkPerformanceReport.isReport(input))
+        candidates.push(input);
     }
     candidates.sort(
       (
@@ -457,8 +477,10 @@ export class TtscBenchmarkPerformanceReport {
     report: ITtscBenchmarkPerformanceReport,
   ): ITtscBenchmarkPerformanceReport {
     if (this.options.reset) return report;
-    const previous = this.loadJson(this.options.websiteJson);
-    if (!this.isReport(previous)) {
+    const previous = TtscBenchmarkPerformanceReport.loadJson(
+      this.options.websiteJson,
+    );
+    if (!TtscBenchmarkPerformanceReport.isReport(previous)) {
       if (fs.existsSync(this.options.websiteJson))
         throw new TypeError(
           `invalid performance website report: ${this.options.websiteJson}`,
@@ -544,7 +566,7 @@ export class TtscBenchmarkPerformanceReport {
     );
   }
 
-  private isNumberArray(input: unknown): input is number[] {
+  private static isNumberArray(input: unknown): input is number[] {
     return (
       Array.isArray(input) &&
       input.every(
@@ -554,15 +576,25 @@ export class TtscBenchmarkPerformanceReport {
     );
   }
 
-  private isOptionalNumberArray(input: unknown): input is number[] | undefined {
+  private static isOptionalNumberArray(
+    input: unknown,
+  ): input is number[] | undefined {
     return input === undefined || this.isNumberArray(input);
   }
 
-  private isMeasurement(
+  private static isMeasurement(
     input: unknown,
     projectName: string,
   ): input is ITtscBenchmarkPerformanceMeasurement {
-    if (!TtscBenchmarkPerformancePackage.isRecord(input)) return false;
+    if (
+      !TtscBenchmarkObject.isRecord(input) ||
+      !this.isBranch(input.branch) ||
+      !this.isTool(input.tool) ||
+      !this.isOperation(input.op) ||
+      !this.isThreading(input.threading)
+    ) {
+      return false;
+    }
     const expectedId: string = (
       input.tool === "tsgo"
         ? [projectName, input.branch, "tsgo", input.op, input.threading]
@@ -570,10 +602,6 @@ export class TtscBenchmarkPerformanceReport {
     ).join(":");
     return (
       input.id === expectedId &&
-      this.isBranch(input.branch) &&
-      this.isTool(input.tool) &&
-      this.isOperation(input.op) &&
-      this.isThreading(input.threading) &&
       (input.measuredAt === undefined || this.isIsoDate(input.measuredAt)) &&
       this.isNumberArray(input.samples) &&
       this.isOptionalNumberArray(input.lintSamples) &&
@@ -590,35 +618,39 @@ export class TtscBenchmarkPerformanceReport {
     );
   }
 
-  private isProject(
+  private static isProject(
     input: unknown,
   ): input is ITtscBenchmarkPerformanceReport.IProject {
-    if (!TtscBenchmarkPerformancePackage.isRecord(input)) return false;
-    return (
-      this.isNonEmptyString(input.name) &&
-      this.isNonEmptyString(input.repo) &&
-      this.isNonEmptyString(input.kind) &&
-      this.isNonNegativeInteger(input.files) &&
-      this.isNonEmptyString(input.typescript) &&
-      this.isNonEmptyString(input.tsgo) &&
-      Array.isArray(input.measurements) &&
-      input.measurements.every((measurement: unknown): boolean =>
-        this.isMeasurement(measurement, input.name as string),
-      ) &&
-      new Set(
-        input.measurements.map(
-          (measurement: ITtscBenchmarkPerformanceMeasurement): string =>
-            measurement.id,
-        ),
-      ).size === input.measurements.length
-    );
+    if (
+      !TtscBenchmarkObject.isRecord(input) ||
+      !this.isNonEmptyString(input.name) ||
+      !this.isNonEmptyString(input.repo) ||
+      !this.isNonEmptyString(input.kind) ||
+      !this.isNonNegativeInteger(input.files) ||
+      !this.isNonEmptyString(input.typescript) ||
+      !this.isNonEmptyString(input.tsgo) ||
+      !Array.isArray(input.measurements)
+    ) {
+      return false;
+    }
+    const measurementIds = new Set<string>();
+    for (const measurement of input.measurements) {
+      if (
+        !this.isMeasurement(measurement, input.name) ||
+        measurementIds.has(measurement.id)
+      ) {
+        return false;
+      }
+      measurementIds.add(measurement.id);
+    }
+    return true;
   }
 
-  private isHost(
+  private static isHost(
     input: unknown,
   ): input is ITtscBenchmarkPerformanceReport.IHost {
-    if (!TtscBenchmarkPerformancePackage.isRecord(input)) return false;
     return (
+      TtscBenchmarkObject.isRecord(input) &&
       this.isNonEmptyString(input.os) &&
       this.isNonEmptyString(input.kernel) &&
       this.isNonEmptyString(input.cpu) &&
@@ -633,13 +665,13 @@ export class TtscBenchmarkPerformanceReport {
     );
   }
 
-  private isBranch(
+  private static isBranch(
     input: unknown,
   ): input is ITtscBenchmarkPerformanceCell.Branch {
     return input === "legacy" || input === "ttsc" || input === "ttsc-lint";
   }
 
-  private isOperation(
+  private static isOperation(
     input: unknown,
   ): input is ITtscBenchmarkPerformanceCell.Operation {
     return (
@@ -650,7 +682,7 @@ export class TtscBenchmarkPerformanceReport {
     );
   }
 
-  private isThreading(
+  private static isThreading(
     input: unknown,
   ): input is ITtscBenchmarkPerformanceCell.Threading {
     return (
@@ -662,7 +694,7 @@ export class TtscBenchmarkPerformanceReport {
     );
   }
 
-  private isTool(input: unknown): boolean {
+  private static isTool(input: unknown): boolean {
     return (
       input === "tsc" ||
       input === "tsgo" ||
@@ -675,15 +707,15 @@ export class TtscBenchmarkPerformanceReport {
     );
   }
 
-  private isNonEmptyString(input: unknown): input is string {
+  private static isNonEmptyString(input: unknown): input is string {
     return typeof input === "string" && input.length > 0;
   }
 
-  private isPositiveInteger(input: unknown): input is number {
+  private static isPositiveInteger(input: unknown): input is number {
     return this.isNonNegativeInteger(input) && input > 0;
   }
 
-  private isNonNegativeInteger(input: unknown): input is number {
+  private static isNonNegativeInteger(input: unknown): input is number {
     return (
       typeof input === "number" &&
       Number.isFinite(input) &&
@@ -692,21 +724,12 @@ export class TtscBenchmarkPerformanceReport {
     );
   }
 
-  private isIsoDate(input: unknown): input is string {
+  private static isIsoDate(input: unknown): input is string {
     if (!this.isNonEmptyString(input)) return false;
     const timestamp: number = Date.parse(input);
     return (
       Number.isFinite(timestamp) && new Date(timestamp).toISOString() === input
     );
-  }
-
-  private loadJson(file: string): unknown {
-    if (!fs.existsSync(file)) return null;
-    try {
-      return JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {
-      return null;
-    }
   }
 }
 
