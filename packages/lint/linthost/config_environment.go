@@ -34,16 +34,28 @@ type configEnvironmentListing struct {
   Unlisted string `json:"unlisted"`
 }
 
-// valid reports whether a decoded question is complete and can be answered.
-func (e *configEnvironment) valid() bool {
+// validUnlisted validates e and compiles its unlisted-variable regex once.
+func (e *configEnvironment) validUnlisted() (*regexp.Regexp, bool) {
   if e == nil || e.Reads == nil || slices.Contains(e.Reads, "") {
-    return false
+    return nil, false
   }
   if e.Listing == nil {
-    return true
+    return nil, true
   }
-  _, err := regexp.Compile(e.Listing.Unlisted)
-  return e.Listing.Unlisted != "" && err == nil
+  if e.Listing.Unlisted == "" {
+    return nil, false
+  }
+  unlisted, err := regexp.Compile(e.Listing.Unlisted)
+  if err != nil {
+    return nil, false
+  }
+  return unlisted, true
+}
+
+// valid reports whether a decoded question is complete and can be answered.
+func (e *configEnvironment) valid() bool {
+  _, ok := e.validUnlisted()
+  return ok
 }
 
 // recorded returns the question with the digest that this process answers it by.
@@ -58,7 +70,11 @@ func (e configEnvironment) recorded() configEnvironment {
 // current reports whether this process answers a stored question as the one
 // that stored it did.
 func (e *configEnvironment) current() bool {
-  return e.valid() && e.Digest != "" && e.Digest == e.recorded().Digest
+  unlisted, ok := e.validUnlisted()
+  if !ok || e.Digest == "" {
+    return false
+  }
+  return e.Digest == e.digestWith(os.Environ(), runtime.GOOS == "windows", unlisted)
 }
 
 // digest answers a valid question from an environment of `name=value` entries.
@@ -70,6 +86,10 @@ func (e *configEnvironment) current() bool {
 // read adds `=` and the value, when there is one, and a listing that reads
 // values adds the value, both closed by another NUL.
 func (e configEnvironment) digest(environ []string, foldCase bool) string {
+  return e.digestWith(environ, foldCase, nil)
+}
+
+func (e configEnvironment) digestWith(environ []string, foldCase bool, unlisted *regexp.Regexp) string {
   named := func(name string) string {
     if foldCase {
       return strings.ToUpper(name)
@@ -102,7 +122,9 @@ func (e configEnvironment) digest(environ []string, foldCase bool) string {
     hash.Write([]byte{0})
   }
   if e.Listing != nil {
-    unlisted := regexp.MustCompile(e.Listing.Unlisted)
+    if unlisted == nil {
+      unlisted = regexp.MustCompile(e.Listing.Unlisted)
+    }
     var names []string
     for name := range values {
       if !unlisted.MatchString(name) {

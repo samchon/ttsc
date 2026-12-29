@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { hostDeclaresPolling } from "../../../../packages/unplugin/src/core/transform/tracker/hostDeclaresPolling";
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies ttsc reads a polling declaration exactly as the host that owns it
@@ -62,11 +63,12 @@ export async function test_host_polling_declarations_follow_each_host(): Promise
       true,
     ],
   ];
+  const ledger = new TestFailureLedger();
   for (const [env, usePolling, expected] of rows) {
-    assert.equal(
-      hostDeclaresPolling(env, usePolling),
-      expected,
-      `${JSON.stringify(env)} with usePolling ${String(usePolling)}`,
-    );
+    const label = `${JSON.stringify(env)} with usePolling ${String(usePolling)}`;
+    ledger.row(label, () => {
+      assert.equal(hostDeclaresPolling(env, usePolling), expected, label);
+    });
   }
+  ledger.throwIfFailed("host polling declarations diverged from host rules");
 }

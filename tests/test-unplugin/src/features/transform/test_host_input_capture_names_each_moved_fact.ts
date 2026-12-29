@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
@@ -66,6 +67,7 @@ export function test_host_input_capture_names_each_moved_fact(): void {
     );
     const state = envelopeDerivation({ projectRoot: root, result });
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       externalInputHashes: Object.fromEntries(
         Object.entries(props.recorded ?? { [input]: digest }).map(
           ([file, hash]) => [derivationIdentity(state, file), hash],

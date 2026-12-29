@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "reflect"
   "strings"
   "testing"
 
@@ -16,13 +17,15 @@ import (
 // Hooks so read its statements n times.
 //
 //  1. Build files whose component holds 5, 50 and 500 Hooks behind a return.
-//  2. Run the rule with two others of the family and count the collections.
-//  3. Require a finding for every Hook and one collection for every file.
+//  2. Run the rule with two others of the family and require a finding for
+//     every Hook, then verify on each file that one shared fileMemo populates
+//     reactHooksFunctionsKey once and keeps the same map pointer across all
+//     Hooks and rules (and reuses a pre-seeded sentinel map).
 //
-// @evidence contracts/testing.md#behavioral-verification The engine reports each of the 555 Hooks while the collector of the function table runs three times.
-// @evidence contracts/testing.md#independent-expectations Each authored Hook stands behind a conditional return, which the Rules of Hooks forbid, so the number of findings does not come from the table.
-// @evidence contracts/testing.md#distinguishing-cases The number of Hooks grows a hundredfold between the files while the expected count stays at one for each.
-// @evidence contracts/testing.md#execution-ownership TestReactHookFunctionsCollectedOncePerFile parses in memory and needs no Program or React installation.
+// @evidence contracts/testing.md#behavioral-verification The engine reports each of the 555 Hooks and shared fileMemo pointer/sentinel checks prove the function table is collected once per file without production counters.
+// @evidence contracts/testing.md#independent-expectations Each authored Hook stands behind a conditional return, which fixes the finding count, and memoized function tables must retain one map identity across every Hook and family rule.
+// @evidence contracts/testing.md#distinguishing-cases The number of Hooks grows a hundredfold across three files and three rules while the function-table map pointer never changes, and a pre-seeded sentinel distinguishes reuse from recomputation.
+// @evidence contracts/testing.md#execution-ownership TestReactHookFunctionsCollectedOncePerFile parses in memory and needs no Program, global counter, or React installation.
 func TestReactHookFunctionsCollectedOncePerFile(t *testing.T) {
   hooks := 0
   var files []*shimast.SourceFile
@@ -39,11 +42,41 @@ func TestReactHookFunctionsCollectedOncePerFile(t *testing.T) {
   })
   engine.SetSerial(true)
 
-  before := reactHooksCollectCount.Load()
   if findings := engine.Run(files, nil); len(findings) != hooks {
     t.Errorf("%d findings, want one for each of the %d Hooks", len(findings), hooks)
   }
-  if got := reactHooksCollectCount.Load() - before; got != int64(len(files)) {
-    t.Errorf("the functions were collected %d times for %d files", got, len(files))
+
+  rulesOfHooks := LookupRule("react/rules-of-hooks")
+  immutability := LookupRule("react/immutability")
+  setState := LookupRule("react/set-state-in-render")
+  for _, sf := range files {
+    memo := &fileMemo{}
+    ctxHooks := &Context{File: sf, Severity: SeverityError, rule: rulesOfHooks, fileMemo: memo, collect: func(*Finding) {}}
+    ctxImm := &Context{File: sf, Severity: SeverityError, rule: immutability, fileMemo: memo, collect: func(*Finding) {}}
+    ctxSet := &Context{File: sf, Severity: SeverityError, rule: setState, fileMemo: memo, collect: func(*Finding) {}}
+    var firstPtr uintptr
+    forEachFileNode(ctxHooks, shimast.KindCallExpression, func(node *shimast.Node) {
+      rulesOfHooks.Check(ctxHooks, node)
+      cached, ok := ctxHooks.fileValue(reactHooksFunctionsKey{})
+      if !ok {
+        t.Fatalf("%s: reactHooksFunctionsKey not populated", sf.FileName())
+      }
+      ptr := reflect.ValueOf(cached).Pointer()
+      if firstPtr == 0 {
+        firstPtr = ptr
+      } else if ptr != firstPtr {
+        t.Fatalf("%s: reactHooksFunctionsKey map recomputed across Hook calls", sf.FileName())
+      }
+    })
+    immutability.Check(ctxImm, sf.AsNode())
+    setState.Check(ctxSet, sf.AsNode())
+    if cached, _ := ctxImm.fileValue(reactHooksFunctionsKey{}); reflect.ValueOf(cached).Pointer() != firstPtr {
+      t.Fatalf("%s: sibling react-hooks rules recomputed function table", sf.FileName())
+    }
+    sentinel := map[*shimast.Node]*reactHooksFunction{}
+    seeded := &Context{File: sf, fileMemo: &fileMemo{values: map[any]any{reactHooksFunctionsKey{}: sentinel}}}
+    if got := newReactHooksAnalyzer(seeded).functions; reflect.ValueOf(got).Pointer() != reflect.ValueOf(sentinel).Pointer() {
+      t.Fatalf("%s: newReactHooksAnalyzer ignored pre-seeded fileMemo table", sf.FileName())
+    }
   }
 }

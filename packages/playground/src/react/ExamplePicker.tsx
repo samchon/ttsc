@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { IPlaygroundExample } from "../structures/IPlaygroundExample";
+import {
+  ExamplePickerMenu,
+  createExamplePickerDismissHandlers,
+} from "./internal/ExamplePickerMenu";
 import { groupExamples } from "./internal/groupExamples";
 
 interface ExamplePickerProps {
@@ -32,19 +36,15 @@ export function ExamplePicker({
 
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", onKey);
+    const { onMouseDown, onKeyDown } = createExamplePickerDismissHandlers(
+      (target) => !ref.current || ref.current.contains(target as Node),
+      () => setOpen(false),
+    );
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
 
@@ -66,35 +66,13 @@ export function ExamplePicker({
         Examples ▾
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-10 mt-2 w-80 overflow-hidden rounded-xl border border-[#b9d5ee] bg-white shadow-[0_14px_42px_rgba(49,120,198,0.18)]">
-          {groups.map(({ key, label, items }) => (
-            <div
-              key={key}
-              className="border-b border-[#d8e7f4] last:border-b-0"
-            >
-              <div className="bg-[#f7fbff] px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-slate-500">
-                {label}
-              </div>
-              {items.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    onPick(item.id);
-                    setOpen(false);
-                  }}
-                  className="w-full px-3 py-2 text-left transition-colors hover:bg-[#eaf4ff]"
-                >
-                  <div className="font-mono text-[12px] text-[#102a43]">
-                    {item.title}
-                  </div>
-                  <div className="mt-0.5 text-[10px] leading-snug text-slate-500">
-                    {item.description}
-                  </div>
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
+        <ExamplePickerMenu
+          groups={groups}
+          onSelect={(id) => {
+            onPick(id);
+            setOpen(false);
+          }}
+        />
       )}
     </div>
   );

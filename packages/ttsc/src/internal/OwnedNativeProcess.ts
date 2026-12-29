@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { resolveBinary } from "../compiler/internal/resolveBinary";
 import type { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
+import { OwnedTempDirectory } from "./OwnedTempDirectory";
 import { createProjectTempDirectory } from "./createProjectTempDirectory";
 
 /**
@@ -213,7 +214,7 @@ export namespace OwnedNativeProcess {
           stdio: ["pipe", output(1), output(2)],
         });
       } catch (error) {
-        fs.rmSync(directory, { recursive: true, force: true });
+        OwnedTempDirectory.release(directory);
         throw error;
       }
     })();
@@ -408,6 +409,7 @@ export namespace OwnedNativeProcess {
         );
       // A failed proof does not authorize deleting a native reader's protocol
       // inputs. The exact retained path is part of the terminal diagnostic.
+      OwnedTempDirectory.forget(directory);
       if (retirement === "unknown") {
         throw new Error(
           `ttsc: native retirement is unknown; retained protocol ${directory}`,

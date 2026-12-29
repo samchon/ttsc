@@ -810,14 +810,14 @@ func prismaHostSymbols(host *evidenceUnit) symbolSet {
   return symbolSet{host.Symbol: true}
 }
 
-// prismaCommentCarriesTag reports whether a comment body opens a citation on
-// any of its lines.
+// prismaCommentCarriesTag reports whether a comment body opens an evidence or
+// review tag on any of its lines.
 func prismaCommentCarriesTag(body string) bool {
   for _, region := range documentationRegions(body, false) {
     if region.fence {
       continue
     }
-    if opensAcknowledgement(region.text, region.heading, region.title) {
+    if _, opened := openAnnotation(region.text, region.heading, region.title); opened {
       return true
     }
     if prismaBuriedTag(region.text) {
@@ -827,8 +827,8 @@ func prismaCommentCarriesTag(body string) bool {
   return false
 }
 
-// prismaBuriedTagLines lists the offsets of lines whose citation is buried
-// behind extra slashes.
+// prismaBuriedTagLines lists the offsets of lines whose citation or review tag
+// is buried behind extra slashes.
 //
 // A fourth slash is content, not syntax: Prisma's `(!"///") ~ "//"` lookahead
 // makes `//// @evidence ...` a doc comment whose text begins `/ @evidence ...`.
@@ -842,7 +842,7 @@ func prismaBuriedTagLines(body string) []int {
     if region.fence {
       continue
     }
-    if opensAcknowledgement(region.text, region.heading, region.title) {
+    if _, opened := openAnnotation(region.text, region.heading, region.title); opened {
       continue
     }
     if prismaBuriedTag(region.text) {
@@ -852,8 +852,8 @@ func prismaBuriedTagLines(body string) []int {
   return offsets
 }
 
-// prismaBuriedTag reports whether a line would open a citation once its leading
-// comment punctuation is removed.
+// prismaBuriedTag reports whether a line would open a citation or review tag
+// once its leading comment punctuation is removed.
 //
 // An extra slash buries a tag one keystroke from a citation that works.
 // A fourth slash makes `//// @evidence` a doc comment whose text begins with a
@@ -871,7 +871,8 @@ func prismaBuriedTag(trimmed string) bool {
     return false
   }
   heading, title := documentationHeading(stripped)
-  return opensAcknowledgement(stripped, heading, title)
+  _, opened := openAnnotation(stripped, heading, title)
+  return opened
 }
 
 // prismaNormalizationFailure words a rejected schema identically whether the

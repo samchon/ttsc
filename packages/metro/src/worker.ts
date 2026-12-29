@@ -1,6 +1,8 @@
+import { BoundedMap } from "@ttsc/unplugin/api";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { snapshotPathKey } from "./core/snapshotStore";
 import {
   ORIGINAL_WORKER_TRANSFORMER_KEY,
   WORKER_TRANSFORM_EVIDENCE_KEY,
@@ -22,30 +24,15 @@ interface OriginalWorkerTransformer {
   getCacheKey?: (config: unknown, options?: unknown) => string;
 }
 
-function projectRequireFor(resolvedRoot: string): NodeJS.Require {
-  const existing = projectRequires.get(resolvedRoot);
-  if (existing !== undefined) {
-    projectRequires.delete(resolvedRoot);
-    projectRequires.set(resolvedRoot, existing);
-    return existing;
-  }
+function projectRequireFor(
+  rootKey: string,
+  resolvedRoot: string,
+): NodeJS.Require {
+  const existing = BoundedMap.touch(projectRequires, rootKey);
+  if (existing !== undefined) return existing;
   const created = createRequire(path.join(resolvedRoot, "package.json"));
-  if (projectRequires.size >= MAX_PROJECT_REQUIRES) {
-    projectRequires.delete(projectRequires.keys().next().value!);
-  }
-  projectRequires.set(resolvedRoot, created);
+  BoundedMap.set(projectRequires, rootKey, created, MAX_PROJECT_REQUIRES);
   return created;
-}
-
-function rememberResolvedWorker(
-  key: string,
-  entry: { load: NodeJS.Require; target: string },
-): void {
-  resolvedWorkers.delete(key);
-  if (resolvedWorkers.size >= MAX_RESOLVED_WORKERS) {
-    resolvedWorkers.delete(resolvedWorkers.keys().next().value!);
-  }
-  resolvedWorkers.set(key, entry);
 }
 
 function loadOriginalTransformer(
@@ -67,20 +54,27 @@ function loadOriginalTransformer(
     typeof projectRoot === "string" && projectRoot.length !== 0
       ? path.resolve(projectRoot)
       : "";
-  const cacheKey = `${specifier}\0${resolvedRoot}`;
-  const cached = resolvedWorkers.get(cacheKey);
+  const rootKey =
+    resolvedRoot.length !== 0 ? snapshotPathKey(resolvedRoot) : "";
+  const cacheKey = `${specifier}\0${rootKey}`;
+  const cached = BoundedMap.touch(resolvedWorkers, cacheKey);
   if (cached !== undefined) {
-    resolvedWorkers.delete(cacheKey);
-    resolvedWorkers.set(cacheKey, cached);
     return cached.load(cached.target) as OriginalWorkerTransformer;
   }
   const project =
-    resolvedRoot.length !== 0 ? projectRequireFor(resolvedRoot) : undefined;
+    resolvedRoot.length !== 0
+      ? projectRequireFor(rootKey, resolvedRoot)
+      : undefined;
   let failure: unknown;
   if (project !== undefined) {
     try {
       const target = project.resolve(specifier);
-      rememberResolvedWorker(cacheKey, { load: project, target });
+      BoundedMap.set(
+        resolvedWorkers,
+        cacheKey,
+        { load: project, target },
+        MAX_RESOLVED_WORKERS,
+      );
       return project(target) as OriginalWorkerTransformer;
     } catch (error) {
       // The adapter's own copy runs instead, if there is one.
@@ -94,7 +88,12 @@ function loadOriginalTransformer(
     // Without a copy, the user reads why the project's worker failed (#3628).
     throw failure ?? error;
   }
-  rememberResolvedWorker(cacheKey, { load: nodeRequire, target: own });
+  BoundedMap.set(
+    resolvedWorkers,
+    cacheKey,
+    { load: nodeRequire, target: own },
+    MAX_RESOLVED_WORKERS,
+  );
   return nodeRequire(own) as OriginalWorkerTransformer;
 }
 

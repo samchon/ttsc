@@ -75,10 +75,11 @@ func (storybookDefaultExports) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (storybookDefaultExports) Check(ctx *Context, node *shimast.Node) {
-  if storybookHasDefaultExport(ctx.File) || storybookHasStoriesOfImport(ctx.File) || storybookHasCsf4MetaCall(ctx.File) {
+  facts := storybookFileFactsOf(ctx)
+  if facts.hasDefaultExport || facts.hasStoriesOfImport || storybookHasCsf4MetaCallOf(ctx) {
     return
   }
-  ctx.Report(storybookFirstNonImportStatement(ctx.File, node), "The file should have a default export.")
+  ctx.Report(facts.firstStatementOr(node), "The file should have a default export.")
 }
 
 type storybookHierarchySeparator struct{}
@@ -445,7 +446,7 @@ func (storybookPreferPascalCase) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (storybookPreferPascalCase) Check(ctx *Context, node *shimast.Node) {
-  if storybookHasStoriesOfImport(ctx.File) {
+  if storybookFileFactsOf(ctx).hasStoriesOfImport {
     return
   }
   filters := storybookStoryFilters(storybookDefaultMetaOf(ctx))
@@ -472,7 +473,8 @@ func (storybookStoryExports) Visits() []shimast.Kind {
 }
 func (storybookStoryExports) Check(ctx *Context, node *shimast.Node) {
   meta := storybookDefaultMetaOf(ctx)
-  if meta == nil || storybookHasStoriesOfImport(ctx.File) || storybookExportsWholeModule(ctx.File) {
+  facts := storybookFileFactsOf(ctx)
+  if meta == nil || facts.hasStoriesOfImport || facts.exportsWholeModule {
     return
   }
   filters := storybookStoryFilters(meta)
@@ -484,7 +486,7 @@ func (storybookStoryExports) Check(ctx *Context, node *shimast.Node) {
       return
     }
   }
-  ctx.Report(storybookFirstNonImportStatement(ctx.File, node), "The file should have at least one story export.")
+  ctx.Report(facts.firstStatementOr(node), "The file should have at least one story export.")
 }
 
 type storybookUseStorybookExpect struct{}
@@ -494,7 +496,7 @@ func (storybookUseStorybookExpect) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (storybookUseStorybookExpect) Check(ctx *Context, node *shimast.Node) {
-  if storybookHasNamedImport(ctx.File, "expect", "@storybook/test", "storybook/test", "@storybook/jest") {
+  if storybookFileFactsOf(ctx).hasExpectImport {
     return
   }
   forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
@@ -664,30 +666,6 @@ func storybookMetaObjectExpression(expr *shimast.Node) (*shimast.Node, bool) {
   return nil, satisfies
 }
 
-func storybookHasDefaultExport(file *shimast.SourceFile) bool {
-  if file == nil || file.Statements == nil {
-    return false
-  }
-  for _, stmt := range file.Statements.Nodes {
-    if stmt == nil {
-      continue
-    }
-    if stmt.Kind == shimast.KindExportAssignment {
-      assignment := stmt.AsExportAssignment()
-      if assignment != nil && !assignment.IsExportEquals {
-        return true
-      }
-    }
-    if hasModifier(stmt, shimast.KindExportKeyword) && hasModifier(stmt, shimast.KindDefaultKeyword) {
-      return true
-    }
-    if storybookDefaultSpecifier(stmt) != nil {
-      return true
-    }
-  }
-  return false
-}
-
 // storybookDefaultSpecifier returns the name that a statement such as
 // `export { meta as default }` makes the default export, or nil.
 func storybookDefaultSpecifier(stmt *shimast.Node) *shimast.Node {
@@ -695,7 +673,7 @@ func storybookDefaultSpecifier(stmt *shimast.Node) *shimast.Node {
     return nil
   }
   decl := stmt.AsExportDeclaration()
-  if decl == nil || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
+  if decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
     return nil
   }
   for _, item := range decl.ExportClause.Elements() {
@@ -709,18 +687,6 @@ func storybookDefaultSpecifier(stmt *shimast.Node) *shimast.Node {
     return spec.Name()
   }
   return nil
-}
-
-// storybookExportsWholeModule reports whether the file has an `export * from`,
-// whose names only the other module tells.
-func storybookExportsWholeModule(file *shimast.SourceFile) bool {
-  return slices.ContainsFunc(file.Statements.Nodes, func(stmt *shimast.Node) bool {
-    if stmt.Kind != shimast.KindExportDeclaration {
-      return false
-    }
-    decl := stmt.AsExportDeclaration()
-    return decl.ExportClause == nil && !decl.IsTypeOnly
-  })
 }
 
 func storybookTopLevelVariables(file *shimast.SourceFile) map[string]*shimast.Node {
@@ -747,7 +713,7 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
     return nil, nil, false
   }
   obj := object.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
+  if obj.Properties == nil {
     return nil, nil, false
   }
   for _, prop := range obj.Properties.Nodes {
@@ -755,7 +721,7 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
       continue
     }
     assignment := prop.AsPropertyAssignment()
-    if assignment == nil || !namesKey(assignment.Name(), name) {
+    if !namesKey(assignment.Name(), name) {
       continue
     }
     return prop, assignment.Initializer, true
@@ -764,8 +730,7 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
     if prop == nil || prop.Kind != shimast.KindShorthandPropertyAssignment {
       continue
     }
-    assignment := prop.AsShorthandPropertyAssignment()
-    if assignment != nil && namesKey(assignment.Name(), name) {
+    if namesKey(prop.AsShorthandPropertyAssignment().Name(), name) {
       return prop, nil, true
     }
   }
@@ -827,7 +792,7 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
       }
     case shimast.KindExportDeclaration:
       decl := stmt.AsExportDeclaration()
-      if decl == nil || decl.IsTypeOnly || decl.ExportClause == nil {
+      if decl.IsTypeOnly || decl.ExportClause == nil {
         continue
       }
       if decl.ExportClause.Kind != shimast.KindNamedExports {
@@ -959,63 +924,97 @@ func storybookDescriptorsMatch(descriptors []storybookDescriptor, name string) b
   return false
 }
 
-func storybookHasStoriesOfImport(file *shimast.SourceFile) bool {
-  return storybookHasNamedImport(file, "storiesOf", storybookStoriesOfModules...)
+type storybookFileFactsKey struct{}
+
+type storybookFileFacts struct {
+  hasDefaultExport   bool
+  hasStoriesOfImport bool
+  hasExpectImport    bool
+  exportsWholeModule bool
+  firstNonImport     *shimast.Node
+  csf4MetaChecked    bool
+  hasCsf4MetaCall    bool
 }
 
-// storybookHasNamedImport reports whether the file imports the export name of one
-// of the modules.
-func storybookHasNamedImport(file *shimast.SourceFile, name string, modules ...string) bool {
-  if file == nil || file.Statements == nil {
-    return false
-  }
-  return slices.ContainsFunc(file.Statements.Nodes, func(stmt *shimast.Node) bool {
-    if stmt.Kind != shimast.KindImportDeclaration ||
-      !slices.Contains(modules, stringLiteralText(stmt.AsImportDeclaration().ModuleSpecifier)) {
-      return false
-    }
-    names, _ := importedNamesOf(stmt.AsImportDeclaration())
-    return slices.ContainsFunc(names, func(imported importedName) bool { return imported.name == name })
-  })
-}
+var storybookExpectModules = []string{"@storybook/test", "storybook/test", "@storybook/jest"}
 
-func storybookHasCsf4MetaCall(file *shimast.SourceFile) bool {
-  if file == nil || file.Statements == nil {
-    return false
-  }
-  for _, stmt := range file.Statements.Nodes {
-    found := false
-    walkDescendants(stmt, func(node *shimast.Node) {
-      if found || node == nil || node.Kind != shimast.KindCallExpression {
-        return
-      }
-      call := node.AsCallExpression()
-      if call == nil {
-        return
-      }
-      _, prop := storybookPropertyAccessParts(call.Expression)
-      found = prop == "meta"
-    })
-    if found {
-      return true
-    }
-  }
-  return false
-}
-
-func storybookFirstNonImportStatement(file *shimast.SourceFile, fallback *shimast.Node) *shimast.Node {
-  if file == nil || file.Statements == nil {
-    return fallback
-  }
-  for _, stmt := range file.Statements.Nodes {
-    if stmt != nil && stmt.Kind != shimast.KindImportDeclaration {
-      return stmt
-    }
-  }
-  if len(file.Statements.Nodes) > 0 && file.Statements.Nodes[0] != nil {
-    return file.Statements.Nodes[0]
+func (f *storybookFileFacts) firstStatementOr(fallback *shimast.Node) *shimast.Node {
+  if f != nil && f.firstNonImport != nil {
+    return f.firstNonImport
   }
   return fallback
+}
+
+// storybookFileFactsOf scans the file's top-level statements once per file walk
+// and caches import/export facts shared by all Storybook rules.
+func storybookFileFactsOf(ctx *Context) *storybookFileFacts {
+  if cached, ok := ctx.fileValue(storybookFileFactsKey{}); ok {
+    return cached.(*storybookFileFacts)
+  }
+  facts := &storybookFileFacts{}
+  if ctx.File != nil && ctx.File.Statements != nil {
+    for _, stmt := range ctx.File.Statements.Nodes {
+      if stmt == nil {
+        continue
+      }
+      if facts.firstNonImport == nil && stmt.Kind != shimast.KindImportDeclaration {
+        facts.firstNonImport = stmt
+      }
+      switch stmt.Kind {
+      case shimast.KindImportDeclaration:
+        decl := stmt.AsImportDeclaration()
+        module := stringLiteralText(decl.ModuleSpecifier)
+        wantsStoriesOf := !facts.hasStoriesOfImport && slices.Contains(storybookStoriesOfModules, module)
+        wantsExpect := !facts.hasExpectImport && slices.Contains(storybookExpectModules, module)
+        if wantsStoriesOf || wantsExpect {
+          names, _ := importedNamesOf(decl)
+          for _, imported := range names {
+            if wantsStoriesOf && imported.name == "storiesOf" {
+              facts.hasStoriesOfImport = true
+            }
+            if wantsExpect && imported.name == "expect" {
+              facts.hasExpectImport = true
+            }
+          }
+        }
+      case shimast.KindExportAssignment:
+        if assignment := stmt.AsExportAssignment(); assignment != nil && !assignment.IsExportEquals {
+          facts.hasDefaultExport = true
+        }
+      case shimast.KindExportDeclaration:
+        decl := stmt.AsExportDeclaration()
+        if decl.ExportClause == nil && !decl.IsTypeOnly {
+          facts.exportsWholeModule = true
+        }
+        if !facts.hasDefaultExport && storybookDefaultSpecifier(stmt) != nil {
+          facts.hasDefaultExport = true
+        }
+      }
+      if !facts.hasDefaultExport && hasModifier(stmt, shimast.KindExportKeyword) && hasModifier(stmt, shimast.KindDefaultKeyword) {
+        facts.hasDefaultExport = true
+      }
+    }
+    if facts.firstNonImport == nil && len(ctx.File.Statements.Nodes) > 0 {
+      facts.firstNonImport = ctx.File.Statements.Nodes[0]
+    }
+  }
+  ctx.setFileValue(storybookFileFactsKey{}, facts)
+  return facts
+}
+
+func storybookHasCsf4MetaCallOf(ctx *Context) bool {
+  facts := storybookFileFactsOf(ctx)
+  if !facts.csf4MetaChecked {
+    facts.csf4MetaChecked = true
+    forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
+      if facts.hasCsf4MetaCall {
+        return
+      }
+      _, prop := storybookPropertyAccessParts(node.AsCallExpression().Expression)
+      facts.hasCsf4MetaCall = prop == "meta"
+    })
+  }
+  return facts.hasCsf4MetaCall
 }
 
 func storybookPropertyAccessParts(node *shimast.Node) (string, string) {

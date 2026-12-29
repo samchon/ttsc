@@ -73,9 +73,15 @@ export class FseventsStreams {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The selecting owner caches availability; calling this constructor directly does not coordinate caller reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned registry owns no stream until open acquires one; module loading has no independently released watcher here.
    */
-  public static load(): FseventsStreams | null {
+  public static load(
+    loadBinding: () => unknown = () => require("fsevents"),
+    warn: (message: string, options: { code: string }) => void = (
+      message,
+      options,
+    ) => process.emitWarning(message, options),
+  ): FseventsStreams | null {
     try {
-      const loaded: unknown = require("fsevents");
+      const loaded: unknown = loadBinding();
       if (
         typeof loaded !== "object" ||
         loaded === null ||
@@ -90,7 +96,7 @@ export class FseventsStreams {
         watch: (root, handler) => native.watch(root, handler),
       });
     } catch {
-      process.emitWarning(
+      warn(
         "the optional `fsevents` package could not be loaded, so `ttsc --watch` watches through `fs.watch`, which on macOS can lose events without notice. npm can drop the package from a first install. Keep `package-lock.json`, do not omit optional dependencies, and run `npm install` once more.",
         { code: "TTSC_WATCH_FSEVENTS_UNAVAILABLE" },
       );

@@ -1,5 +1,8 @@
 import path from "node:path";
-import { discoverConfigInputs } from "ttsc/internal/config-input";
+import {
+  discoverConfigInputs,
+  validatePluginEntryKeys,
+} from "ttsc/internal/config-input";
 
 /**
  * Register the native strip transform and record its config-discovery inputs.
@@ -60,15 +63,13 @@ export default function createTtscStrip(
   context: TtscStripFactoryContext,
 ): TtscStripDescriptor {
   const plugin = context.plugin ?? {};
-  for (const key of Object.keys(plugin)) {
-    if (!ALLOWED_TSCONFIG_KEYS.has(key)) {
-      throw new Error(
-        `@ttsc/strip: tsconfig plugin entry contains unsupported key ${JSON.stringify(key)}; ` +
-          `strip configuration must be supplied via a strip.config.* file ` +
-          `(use the "configFile" key to point at a custom path)`,
-      );
-    }
-  }
+  validatePluginEntryKeys(
+    "@ttsc/strip",
+    plugin,
+    ALLOWED_TSCONFIG_KEYS,
+    `strip configuration must be supplied via a strip.config.* file ` +
+      `(use the "configFile" key to point at a custom path)`,
+  );
   const configInputs = discoverConfigInputs({
     base: context.pluginConfigDir ?? path.dirname(context.tsconfig),
     configFile: plugin.configFile,

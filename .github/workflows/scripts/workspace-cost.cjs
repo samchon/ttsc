@@ -85,7 +85,7 @@ async function measure(command, args, cwd, env, adapter = false) {
 function emitPlugin(scratch) {
   const source = path.join(scratch, "module/chain");
   fs.mkdirSync(source, { recursive: true });
-  fs.writeFileSync(path.join(scratch, "module/go.mod"), "module example.com/ttscfilechain\n\ngo 1.26\n");
+  fs.writeFileSync(path.join(scratch, "module/go.mod"), "module example.com/ttscfilechain\n\ngo 1.27\n");
   fs.copyFileSync(path.join(__dirname, "workspace-chain/chain.go"), path.join(source, "chain.go"));
   fs.writeFileSync(path.join(scratch, "chain.cjs"), "module.exports = () => " +
     "(" + JSON.stringify({ name: "file-chain", source, stage: "transform" }) + ");\n");

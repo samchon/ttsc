@@ -353,6 +353,9 @@ const held = new Map<
   }
 >();
 
+/** Maximum abandoned lock directories retained in `watched`. */
+const MAX_WATCHED = 256;
+
 /** What this process saw of a holder it judges by silence, by lock. */
 const watched = new Map<
   string,
@@ -414,6 +417,11 @@ function silence(props: {
   }
   const watch = watched.get(lockDir);
   if (watch?.sign !== sign) {
+    watched.delete(lockDir);
+    if (watched.size >= MAX_WATCHED) {
+      const oldest = watched.keys().next().value;
+      if (oldest !== undefined) watched.delete(oldest);
+    }
     watched.set(lockDir, { sign, at: now, silentMs: 0 });
     return undefined;
   }

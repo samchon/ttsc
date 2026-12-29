@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
@@ -66,6 +67,7 @@ export async function test_an_absent_candidate_is_replayed_without_a_watch(): Pr
   const filesystem = transformFilesystem(cache);
   const { membershipPolicy, tsconfig } = fixture.good;
   const cached: TtscCachedProjectTransform = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy,
     projectRoot: root,

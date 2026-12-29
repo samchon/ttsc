@@ -1,5 +1,8 @@
 import path from "node:path";
-import { discoverConfigInputs } from "ttsc/internal/config-input";
+import {
+  discoverConfigInputs,
+  validatePluginEntryKeys,
+} from "ttsc/internal/config-input";
 
 import type { ITtscBannerPluginConfig } from "./structures";
 
@@ -83,12 +86,17 @@ type TtscPluginFactoryContext<TConfig> = {
  * owned by `@ttsc/banner`. The host validates registration; this factory
  * rejects unknown banner options without rejecting those registration keys.
  */
-const FRAMEWORK_KEYS = new Set<string>([
+const ALLOWED_TSCONFIG_KEYS = new Set<string>([
+  "configFile",
   "enabled",
   "name",
   "stage",
   "transform",
 ]);
+
+const UNSUPPORTED_KEY_GUIDANCE =
+  `Banner options must be placed in a banner.config.{ts,cts,mts,js,cjs,mjs,json} file. ` +
+  `The only accepted key in the tsconfig entry is "configFile" (optional path to the config file).`;
 
 /**
  * Plugin factory called by the ttsc host to obtain the `@ttsc/banner`
@@ -135,16 +143,12 @@ const FRAMEWORK_KEYS = new Set<string>([
 export default function createTtscBanner(
   context: TtscPluginFactoryContext<ITtscBannerPluginConfig>,
 ): TtscPluginDescriptor {
-  const entry = context.plugin as Record<string, unknown>;
-  for (const key of Object.keys(entry)) {
-    if (!FRAMEWORK_KEYS.has(key) && key !== "configFile") {
-      throw new Error(
-        `@ttsc/banner: tsconfig plugin entry contains unsupported key ${JSON.stringify(key)}. ` +
-          `Banner options must be placed in a banner.config.{ts,cts,mts,js,cjs,mjs,json} file. ` +
-          `The only accepted key in the tsconfig entry is "configFile" (optional path to the config file).`,
-      );
-    }
-  }
+  validatePluginEntryKeys(
+    "@ttsc/banner",
+    context.plugin as Record<string, unknown>,
+    ALLOWED_TSCONFIG_KEYS,
+    UNSUPPORTED_KEY_GUIDANCE,
+  );
 
   const configInputs = discoverConfigInputs({
     base: context.pluginConfigDir ?? path.dirname(context.tsconfig),

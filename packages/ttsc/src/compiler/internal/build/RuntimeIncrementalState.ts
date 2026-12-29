@@ -244,11 +244,7 @@ export namespace RuntimeIncrementalState {
         }
       },
       cleanup: () => {
-        try {
-          fs.rmSync(dir, { recursive: true, force: true });
-        } catch {
-          /* Best-effort private temp cleanup. */
-        }
+        OwnedTempDirectory.release(dir);
       },
     };
   }

@@ -505,17 +505,17 @@ func (s *unicornConsistentDestructuringState) inPositiveGuardBranch(
   switch parent.Kind {
   case shimast.KindConditionalExpression:
     conditional := parent.AsConditionalExpression()
-    return conditional != nil && conditional.WhenTrue == child &&
+    return conditional.WhenTrue == child &&
       s.hasMatchingInExpression(conditional.Condition, member)
   case shimast.KindBinaryExpression:
     binary := parent.AsBinaryExpression()
-    return binary != nil && binary.OperatorToken != nil &&
+    return binary.OperatorToken != nil &&
       binary.OperatorToken.Kind == shimast.KindAmpersandAmpersandToken &&
       binary.Right == child &&
       s.hasMatchingInExpression(binary.Left, member)
   case shimast.KindIfStatement:
     ifStatement := parent.AsIfStatement()
-    return ifStatement != nil && ifStatement.ThenStatement == child &&
+    return ifStatement.ThenStatement == child &&
       s.hasMatchingInExpression(ifStatement.Expression, member)
   }
   return false
@@ -536,7 +536,7 @@ func (s *unicornConsistentDestructuringState) hasMatchingInExpression(
     return false
   }
   binary := node.AsBinaryExpression()
-  if binary == nil || binary.OperatorToken == nil ||
+  if binary.OperatorToken == nil ||
     binary.OperatorToken.Kind != shimast.KindAmpersandAmpersandToken {
     return false
   }
@@ -556,7 +556,7 @@ func (s *unicornConsistentDestructuringState) matchesInExpression(
     return false
   }
   binary := node.AsBinaryExpression()
-  if binary == nil || binary.OperatorToken == nil ||
+  if binary.OperatorToken == nil ||
     binary.OperatorToken.Kind != shimast.KindInKeyword {
     return false
   }
@@ -565,9 +565,6 @@ func (s *unicornConsistentDestructuringState) matchesInExpression(
     return false
   }
   access := member.AsPropertyAccessExpression()
-  if access == nil {
-    return false
-  }
   property := access.Name()
   if property == nil || property.Kind != shimast.KindIdentifier {
     return false
@@ -612,16 +609,12 @@ func unicornConsistentDestructuringHasMemberParent(node *shimast.Node) bool {
   objectPosition := false
   switch parent.Kind {
   case shimast.KindPropertyAccessExpression:
-    access := parent.AsPropertyAccessExpression()
-    if access == nil || access.Expression != wrapped {
+    if parent.AsPropertyAccessExpression().Expression != wrapped {
       return false
     }
     objectPosition = true
   case shimast.KindElementAccessExpression:
     access := parent.AsElementAccessExpression()
-    if access == nil {
-      return false
-    }
     objectPosition = access.Expression == wrapped
     if !objectPosition && access.ArgumentExpression != wrapped {
       return false
@@ -647,8 +640,7 @@ func unicornConsistentDestructuringHasMemberParent(node *shimast.Node) bool {
 func unicornConsistentDestructuringIsJsxTagName(node *shimast.Node) bool {
   current := node
   for current.Parent != nil && current.Parent.Kind == shimast.KindPropertyAccessExpression {
-    access := current.Parent.AsPropertyAccessExpression()
-    if access == nil || access.Expression != current {
+    if current.Parent.AsPropertyAccessExpression().Expression != current {
       return false
     }
     current = current.Parent

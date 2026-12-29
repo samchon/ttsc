@@ -620,8 +620,7 @@ func unicornPreventAbbreviationsIsFunctionLike(node *shimast.Node) bool {
 func unicornPreventAbbreviationsExportSpecifierHasModuleSource(specifier *shimast.Node) bool {
   for current := specifier; current != nil; current = current.Parent {
     if current.Kind == shimast.KindExportDeclaration {
-      declaration := current.AsExportDeclaration()
-      return declaration != nil && declaration.ModuleSpecifier != nil
+      return current.AsExportDeclaration().ModuleSpecifier != nil
     }
     if current.Kind == shimast.KindSourceFile {
       return false
@@ -657,17 +656,11 @@ func unicornPreventAbbreviationsBindingIdentifier(node *shimast.Node) *shimast.N
   }
   switch node.Kind {
   case shimast.KindVariableDeclaration:
-    if declaration := node.AsVariableDeclaration(); declaration != nil {
-      return unicornPreventAbbreviationsPlainBindingName(declaration.Name())
-    }
+    return unicornPreventAbbreviationsPlainBindingName(node.AsVariableDeclaration().Name())
   case shimast.KindParameter:
-    if declaration := node.AsParameterDeclaration(); declaration != nil {
-      return unicornPreventAbbreviationsPlainBindingName(declaration.Name())
-    }
+    return unicornPreventAbbreviationsPlainBindingName(node.AsParameterDeclaration().Name())
   case shimast.KindBindingElement:
-    if element := node.AsBindingElement(); element != nil {
-      return unicornPreventAbbreviationsPlainBindingName(element.Name())
-    }
+    return unicornPreventAbbreviationsPlainBindingName(node.AsBindingElement().Name())
   case shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
     shimast.KindClassDeclaration,
@@ -902,7 +895,7 @@ func unicornPreventAbbreviationsShouldCheckBinding(
   case shimast.KindVariableDeclaration:
     variable := declaration.AsVariableDeclaration()
     if variable != nil {
-      if _, required := unicornPreventAbbreviationsStaticRequireModule(variable.Initializer); required {
+      if staticRequireStringLiteral(variable.Initializer) != nil {
         return unicornPreventAbbreviationsImportAllowed(
           options.checkDefaultAndNamespaceImports,
           unicornPreventAbbreviationsIsInternalImport(declaration),
@@ -960,33 +953,21 @@ func unicornPreventAbbreviationsImportAllowed(
 
 func unicornPreventAbbreviationsIsInternalImport(declaration *shimast.Node) bool {
   if declaration != nil && declaration.Kind == shimast.KindVariableDeclaration {
-    variable := declaration.AsVariableDeclaration()
-    if variable == nil {
-      return false
-    }
-    source, required := unicornPreventAbbreviationsStaticRequireModule(variable.Initializer)
-    return required && unicornPreventAbbreviationsIsInternalModule(source)
+    literal := staticRequireStringLiteral(declaration.AsVariableDeclaration().Initializer)
+    return literal != nil && unicornPreventAbbreviationsIsInternalModule(literal.AsStringLiteral().Text)
   }
   for ancestor := declaration; ancestor != nil; ancestor = ancestor.Parent {
     if ancestor.Kind == shimast.KindImportDeclaration {
-      imported := ancestor.AsImportDeclaration()
-      if imported == nil {
-        return false
-      }
-      source := stringLiteralText(imported.ModuleSpecifier)
+      source := stringLiteralText(ancestor.AsImportDeclaration().ModuleSpecifier)
       return unicornPreventAbbreviationsIsInternalModule(source)
     }
     if ancestor.Kind == shimast.KindImportEqualsDeclaration {
       imported := ancestor.AsImportEqualsDeclaration()
-      if imported == nil || imported.ModuleReference == nil ||
+      if imported.ModuleReference == nil ||
         imported.ModuleReference.Kind != shimast.KindExternalModuleReference {
         return false
       }
-      external := imported.ModuleReference.AsExternalModuleReference()
-      if external == nil {
-        return false
-      }
-      source := stringLiteralText(external.Expression)
+      source := stringLiteralText(imported.ModuleReference.AsExternalModuleReference().Expression)
       return unicornPreventAbbreviationsIsInternalModule(source)
     }
   }
@@ -998,27 +979,23 @@ func unicornPreventAbbreviationsIsInternalModule(source string) bool {
     (strings.HasPrefix(source, ".") || strings.HasPrefix(source, "/"))
 }
 
-// Import controls apply only to upstream's exact static-require shape: one
-// ordinary string-literal argument on a non-optional bare require call.
-func unicornPreventAbbreviationsStaticRequireModule(node *shimast.Node) (string, bool) {
+// staticRequireStringLiteral returns the sole string-literal argument of a
+// plain, non-optional bare `require("...")` call (unwrapping parentheses), or nil.
+func staticRequireStringLiteral(node *shimast.Node) *shimast.Node {
   node = stripParens(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
-    return "", false
+    return nil
   }
   call := node.AsCallExpression()
-  if call == nil || call.QuestionDotToken != nil || !readsRequire(call.Expression) ||
+  if call.QuestionDotToken != nil || !readsRequire(call.Expression) ||
     call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
-    return "", false
+    return nil
   }
   argument := call.Arguments.Nodes[0]
   if argument == nil || argument.Kind != shimast.KindStringLiteral {
-    return "", false
+    return nil
   }
-  literal := argument.AsStringLiteral()
-  if literal == nil {
-    return "", false
-  }
-  return literal.Text, true
+  return argument
 }
 
 func unicornPreventAbbreviationsIsExternalImportEquals(declaration *shimast.Node) bool {
@@ -1026,7 +1003,7 @@ func unicornPreventAbbreviationsIsExternalImportEquals(declaration *shimast.Node
     return false
   }
   imported := declaration.AsImportEqualsDeclaration()
-  return imported != nil && imported.ModuleReference != nil &&
+  return imported.ModuleReference != nil &&
     imported.ModuleReference.Kind == shimast.KindExternalModuleReference
 }
 
@@ -1272,24 +1249,23 @@ func unicornPreventAbbreviationsReferenceReplacement(node *shimast.Node, oldName
   parent := node.Parent
   switch parent.Kind {
   case shimast.KindShorthandPropertyAssignment:
-    shorthand := parent.AsShorthandPropertyAssignment()
-    if shorthand != nil && shorthand.Name() == node {
+    if parent.AsShorthandPropertyAssignment().Name() == node {
       return oldName + ": " + newName
     }
   case shimast.KindBindingElement:
     element := parent.AsBindingElement()
-    if element != nil && element.Name() == node && element.PropertyName == nil && element.DotDotDotToken == nil &&
+    if element.Name() == node && element.PropertyName == nil && element.DotDotDotToken == nil &&
       parent.Parent != nil && parent.Parent.Kind == shimast.KindObjectBindingPattern {
       return oldName + ": " + newName
     }
   case shimast.KindImportSpecifier:
     specifier := parent.AsImportSpecifier()
-    if specifier != nil && specifier.Name() == node && specifier.PropertyName == nil {
+    if specifier.Name() == node && specifier.PropertyName == nil {
       return oldName + " as " + newName
     }
   case shimast.KindExportSpecifier:
     specifier := parent.AsExportSpecifier()
-    if specifier != nil && specifier.Name() == node && specifier.PropertyName == nil {
+    if specifier.Name() == node && specifier.PropertyName == nil {
       return newName + " as " + oldName
     }
   }
@@ -1542,21 +1518,19 @@ func unicornPreventAbbreviationsIsProperty(node *shimast.Node) bool {
   parent := node.Parent
   switch parent.Kind {
   case shimast.KindPropertyAccessExpression:
-    access := parent.AsPropertyAccessExpression()
-    if access == nil || access.Name() != node || parent.Parent == nil {
+    if parent.AsPropertyAccessExpression().Name() != node || parent.Parent == nil {
       return false
     }
     switch parent.Parent.Kind {
     case shimast.KindBinaryExpression:
       expression := parent.Parent.AsBinaryExpression()
-      return expression != nil && expression.Left == parent && expression.OperatorToken != nil &&
+      return expression.Left == parent && expression.OperatorToken != nil &&
         isAssignmentOperator(expression.OperatorToken.Kind)
     case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
       return updateOperand(parent.Parent) == parent
     }
   case shimast.KindPropertyAssignment:
-    assignment := parent.AsPropertyAssignment()
-    return assignment != nil && assignment.Name() == node &&
+    return parent.AsPropertyAssignment().Name() == node &&
       !isDestructuringAssignmentTarget(parent)
   case shimast.KindMethodDeclaration,
     shimast.KindPropertyDeclaration,
@@ -1567,7 +1541,7 @@ func unicornPreventAbbreviationsIsProperty(node *shimast.Node) bool {
     return parent.Name() == node
   case shimast.KindExportSpecifier:
     specifier := parent.AsExportSpecifier()
-    return specifier != nil && specifier.PropertyName != nil && specifier.Name() == node
+    return specifier.PropertyName != nil && specifier.Name() == node
   }
   return false
 }

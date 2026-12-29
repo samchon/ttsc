@@ -334,34 +334,28 @@ func unicornTemplateIndentNamePath(file *shimast.SourceFile, node *shimast.Node)
 
 func unicornTemplateIndentIsJestInlineSnapshot(template *shimast.Node) bool {
   template = skipParents(template)
-  if template == nil || template.Parent == nil || template.Parent.Kind != shimast.KindCallExpression {
+  if template.Parent == nil || template.Parent.Kind != shimast.KindCallExpression {
     return false
   }
   snapshotCall := template.Parent.AsCallExpression()
-  if snapshotCall == nil || snapshotCall.QuestionDotToken != nil || snapshotCall.Arguments == nil ||
+  if snapshotCall.QuestionDotToken != nil || snapshotCall.Arguments == nil ||
     len(snapshotCall.Arguments.Nodes) != 1 || snapshotCall.Arguments.Nodes[0] != template {
     return false
   }
-  if snapshotCall.Expression == nil {
-    return false
-  }
   memberNode := stripParens(snapshotCall.Expression)
-  if memberNode == nil || memberNode.Kind != shimast.KindPropertyAccessExpression {
+  if memberNode.Kind != shimast.KindPropertyAccessExpression {
     return false
   }
   member := memberNode.AsPropertyAccessExpression()
-  if member == nil || member.QuestionDotToken != nil || identifierText(member.Name()) != "toMatchInlineSnapshot" {
-    return false
-  }
-  if member.Expression == nil {
+  if member.QuestionDotToken != nil || identifierText(member.Name()) != "toMatchInlineSnapshot" {
     return false
   }
   expectNode := stripParens(member.Expression)
-  if expectNode == nil || expectNode.Kind != shimast.KindCallExpression {
+  if expectNode.Kind != shimast.KindCallExpression {
     return false
   }
   expectCall := expectNode.AsCallExpression()
-  return expectCall != nil && expectCall.QuestionDotToken == nil && expectCall.Arguments != nil &&
+  return expectCall.QuestionDotToken == nil && expectCall.Arguments != nil &&
     len(expectCall.Arguments.Nodes) == 1 && identifierText(stripParens(expectCall.Expression)) == "expect"
 }
 
@@ -475,25 +469,19 @@ func unicornTemplateIndentEdits(
 }
 
 func unicornTemplateIndentQuasis(source string, template *shimast.Node) ([]unicornTemplateIndentQuasi, bool) {
-  if template == nil {
-    return nil, false
-  }
   switch template.Kind {
   case shimast.KindNoSubstitutionTemplateLiteral:
     start := shimscanner.SkipTrivia(source, template.Pos())
     end := template.End()
-    if start < 0 || end > len(source) || start+2 > end || source[start] != '`' || source[end-1] != '`' {
+    if start+2 > end || source[start] != '`' || source[end-1] != '`' {
       return nil, false
     }
     return []unicornTemplateIndentQuasi{{pos: start + 1, end: end - 1, text: source[start+1 : end-1]}}, true
   case shimast.KindTemplateExpression:
     expression := template.AsTemplateExpression()
-    if expression == nil || expression.Head == nil || expression.TemplateSpans == nil {
-      return nil, false
-    }
     headStart := shimscanner.SkipTrivia(source, expression.Head.Pos())
     headEnd := expression.Head.End()
-    if headStart < 0 || headEnd > len(source) || headStart+3 > headEnd || source[headStart] != '`' || source[headEnd-2:headEnd] != "${" {
+    if headStart+3 > headEnd || source[headStart] != '`' || source[headEnd-2:headEnd] != "${" {
       return nil, false
     }
     quasis := []unicornTemplateIndentQuasi{{
@@ -502,14 +490,10 @@ func unicornTemplateIndentQuasis(source string, template *shimast.Node) ([]unico
       text: source[headStart+1 : headEnd-2],
     }}
     for _, spanNode := range expression.TemplateSpans.Nodes {
-      span := spanNode.AsTemplateSpan()
-      if span == nil || span.Literal == nil {
-        return nil, false
-      }
-      literal := span.Literal
+      literal := spanNode.AsTemplateSpan().Literal
       start := shimscanner.SkipTrivia(source, literal.Pos())
       end := literal.End()
-      if start < 0 || end > len(source) || start+2 > end || source[start] != '}' {
+      if start+2 > end || source[start] != '}' {
         return nil, false
       }
       suffix := 1

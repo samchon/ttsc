@@ -161,6 +161,7 @@ func (plan *linkedTransformProjects) sourceProjects(program *Program) (map[*shim
   if plan.inactive {
     return owners, fallback, nil
   }
+  claimants := make(map[*shimast.SourceFile]int)
   cwd := program.TSProgram.GetCurrentDirectory()
   for index, project := range plan.Projects {
     if plan.isDefault(index) {
@@ -174,14 +175,16 @@ func (plan *linkedTransformProjects) sourceProjects(program *Program) (map[*shim
       if file == nil {
         continue
       }
-      chain := index + 1
+      claimant := index + 1
+      if previous := claimants[file]; previous != 0 && previous != claimant {
+        return nil, 0, fmt.Errorf("ttsc driver: source %q belongs to multiple file transform projects: %q and %q", file.FileName(), plan.Projects[previous-1].Tsconfig, project.Tsconfig)
+      }
+      claimants[file] = claimant
+      chain := claimant
       // A known whole-project hook keeps the default chain. Its sources
       // have already been classified and must not trigger discovery again.
       if !plan.admitted[index] {
         chain = fallback
-      }
-      if previous := owners[file]; previous != 0 && previous != chain {
-        return nil, 0, fmt.Errorf("ttsc driver: source %q belongs to multiple file transform projects: %q and %q", file.FileName(), plan.Projects[previous-1].Tsconfig, project.Tsconfig)
       }
       owners[file] = chain
     }
@@ -194,8 +197,11 @@ func (plan *linkedTransformProjects) sourceProjects(program *Program) (map[*shim
 func (plan *linkedTransformProjects) validateCoverage(program *Program, owners map[*shimast.SourceFile]int, files []*shimast.SourceFile) error {
   cwd := program.TSProgram.GetCurrentDirectory()
   for _, source := range plan.Unowned {
+    if !filepath.IsAbs(source) {
+      return fmt.Errorf("ttsc driver: file transform unowned source is not absolute: %s", source)
+    }
     if file := program.TSProgram.GetSourceFile(shimtspath.ToRootedFilePath(source, cwd)); file != nil {
-      if _, owned := owners[file]; !owned {
+      if _, owned := owners[file]; !owned && plan.Default != nil {
         owners[file] = *plan.Default + 1
       }
     }

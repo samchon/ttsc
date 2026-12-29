@@ -9,6 +9,7 @@ import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge
 import type { TtscTurbopackLoaderContext } from "../../../../../packages/unplugin/src/core/turbopack/TtscTurbopackLoaderContext";
 import { createTurbopackWatchState } from "../../../../../packages/unplugin/src/core/turbopack/createTurbopackWatchState";
 import { runTurbopackLoader } from "../../../../../packages/unplugin/src/core/turbopack/runTurbopackLoader";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
@@ -129,20 +130,24 @@ function diagnose(project: ReturnType<typeof createSuppliedCompilerProject>) {
 async function assertDevelopment(): Promise<void> {
   const { calls, deliver, project, signals } = createWorker({});
   try {
+    const ledger = new TestFailureLedger();
     for (const [name, opened] of [
       ["a.ts", ["open", "refresh watched", "register 1"]],
       ["b.ts", ["register 2"]],
     ] as const) {
-      const { source, ...delivered } = await deliver(project.file(name));
-      assert.deepEqual(delivered, {
-        cacheable: [],
-        content: `/* compiled */ ${source}`,
-        dependencies: signals(name),
-        emitted: [],
-        error: undefined,
+      await ledger.rowAsync(`deliver ${name}`, async () => {
+        const { source, ...delivered } = await deliver(project.file(name));
+        assert.deepEqual(delivered, {
+          cacheable: [],
+          content: `/* compiled */ ${source}`,
+          dependencies: signals(name),
+          emitted: [],
+          error: undefined,
+        });
+        assert.deepEqual(calls(), opened);
       });
-      assert.deepEqual(calls(), opened);
     }
+    ledger.throwIfFailed("development initial delivery rows failed");
     assert.equal(project.asked().length, 1, "one compile for the worker");
     project.write("a.ts", "export const a = 22;\n");
     const edited = await deliver(project.file("a.ts"), {
@@ -153,12 +158,16 @@ async function assertDevelopment(): Promise<void> {
     assert.equal(project.asked().length, 1);
     calls();
 
+    const excludedLedger = new TestFailureLedger();
     for (const excluded of ["types.d.ts", "script.js"]) {
-      const passed = await deliver(project.file(excluded));
-      assert.equal(passed.content, "excluded", excluded);
-      assert.deepEqual(passed.dependencies, []);
-      assert.deepEqual(calls(), [], "it is no delivery of the project");
+      await excludedLedger.rowAsync(`excluded ${excluded}`, async () => {
+        const passed = await deliver(project.file(excluded));
+        assert.equal(passed.content, "excluded", excluded);
+        assert.deepEqual(passed.dependencies, []);
+        assert.deepEqual(calls(), [], "it is no delivery of the project");
+      });
     }
+    excludedLedger.throwIfFailed("development excluded-file rows failed");
     const outside = await deliver(path.join(project.root, "outside/helper.ts"));
     assert.equal(outside.error, undefined);
     assert.equal(outside.content, "export {};\n", "the program lacks it");
@@ -175,9 +184,11 @@ async function assertDevelopment(): Promise<void> {
 
     // The compiler's verdict becomes the module.
     let edit = 0;
-    for (const [answer, message] of [
-      [async () => diagnose(project), /supplied "diagnostic"/],
+    const verdictLedger = new TestFailureLedger();
+    for (const [label, answer, message] of [
+      ["diagnostics", async () => diagnose(project), /supplied "diagnostic"/],
       [
+        "exception",
         async () => ({
           type: "exception" as const,
           error: new Error("supplied exception"),
@@ -185,26 +196,29 @@ async function assertDevelopment(): Promise<void> {
         /supplied exception/,
       ],
     ] as const) {
-      project.answer = answer;
-      project.write("a.ts", `export const a = "verdict ${(edit += 1)}";\n`);
-      const failed = await deliver(project.file("a.ts"));
-      assert.equal(failed.error, undefined, "the worker lives on");
-      assert.equal(failed.emitted.length, 1);
-      assert.match(failed.emitted[0]!, message);
-      assert.throws(() => new Function(failed.content!)(), {
-        message: failed.emitted[0],
+      await verdictLedger.rowAsync(`verdict ${label}`, async () => {
+        project.answer = answer;
+        project.write("a.ts", `export const a = "verdict ${(edit += 1)}";\n`);
+        const failed = await deliver(project.file("a.ts"));
+        assert.equal(failed.error, undefined, "the worker lives on");
+        assert.equal(failed.emitted.length, 1);
+        assert.match(failed.emitted[0]!, message);
+        assert.throws(() => new Function(failed.content!)(), {
+          message: failed.emitted[0],
+        });
+        assert.deepEqual(
+          failed.dependencies,
+          signals("a.ts"),
+          "a repair runs it again",
+        );
+        const silent = await deliver(project.file("a.ts"), {
+          emitError: undefined,
+        });
+        assert.match(String(silent.error), message, "no channel to report it");
+        assert.equal(silent.content, undefined);
       });
-      assert.deepEqual(
-        failed.dependencies,
-        signals("a.ts"),
-        "a repair runs it again",
-      );
-      const silent = await deliver(project.file("a.ts"), {
-        emitError: undefined,
-      });
-      assert.match(String(silent.error), message, "no channel to report it");
-      assert.equal(silent.content, undefined);
     }
+    verdictLedger.throwIfFailed("development compiler verdict rows failed");
 
     // Any other failure says nothing about the project.
     project.answer = async () => {
@@ -231,11 +245,15 @@ async function assertProduction(): Promise<void> {
     NODE_ENV: "production",
   });
   try {
+    const ledger = new TestFailureLedger();
     for (const name of ["a.ts", "b.ts"]) {
-      const delivered = await deliver(project.file(name));
-      assert.equal(delivered.content, `/* compiled */ ${delivered.source}`);
-      assert.deepEqual(delivered.dependencies, signals(name));
+      await ledger.rowAsync(`production deliver ${name}`, async () => {
+        const delivered = await deliver(project.file(name));
+        assert.equal(delivered.content, `/* compiled */ ${delivered.source}`);
+        assert.deepEqual(delivered.dependencies, signals(name));
+      });
     }
+    ledger.throwIfFailed("production delivery rows failed");
     assert.deepEqual(calls(), ["refresh"], "no bridge, and one proof");
     assert.equal(project.asked().length, 1);
     project.answer = async () => diagnose(project);

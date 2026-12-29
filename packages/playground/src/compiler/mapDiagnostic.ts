@@ -1,6 +1,7 @@
 import type { ITtscDiagnostic } from "@ttsc/wasm";
 
 import type { ICompilerService } from "../structures/ICompilerService";
+import { isLineTerminatorCode } from "./internal/isLineTerminatorCode";
 import { isSameVirtualPath } from "./internal/isSameVirtualPath";
 import { lineColumnOf } from "./lineColumnOf";
 
@@ -99,11 +100,13 @@ function optionalStart(
   ) {
     while (
       start < source.length &&
-      ![10, 13, 0x2028, 0x2029].includes(source.charCodeAt(start))
+      !isLineTerminatorCode(source.charCodeAt(start))
     )
       ++start;
-    const code = source.charCodeAt(start++);
-    if (code === 13 && source.charCodeAt(start) === 10) ++start;
+    if (start < source.length) {
+      const code = source.charCodeAt(start++);
+      if (code === 13 && source.charCodeAt(start) === 10) ++start;
+    }
   }
   const column =
     typeof character === "number" && Number.isFinite(character)

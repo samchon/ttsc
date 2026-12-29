@@ -28,7 +28,7 @@ import (
  */
 func TestAGraphDigestMovesWithEveryFieldAnEvaluationReads(t *testing.T) {
   exempt := map[string]bool{
-    "inventory.Source": true, "inventory.Imports": true, "inventory.Exports": true,
+    "inventory.Source": true, "inventory.Exports": true,
     "inventory.UnitNodes": true, "inventory.UnitContent": true,
     "inventory.SemanticHash": true, "inventory.HasSemanticHash": true,
   }

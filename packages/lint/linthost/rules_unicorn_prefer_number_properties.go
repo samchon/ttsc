@@ -233,7 +233,7 @@ func unicornPreferNumberPropertiesIsBase10OrNoRadixCall(ctx *Context, node *shim
     return false
   }
   call := parent.AsCallExpression()
-  if call == nil || call.Expression != node || call.Arguments == nil {
+  if call.Expression != node || call.Arguments == nil {
     return false
   }
   args := call.Arguments.Nodes
@@ -241,14 +241,11 @@ func unicornPreferNumberPropertiesIsBase10OrNoRadixCall(ctx *Context, node *shim
     return true
   }
   radix := args[1]
-  if radix == nil || radix.Kind == shimast.KindSpreadElement {
-    return false
-  }
-  if ctx.Checker == nil {
+  if radix.Kind == shimast.KindSpreadElement || ctx.Checker == nil {
     return false
   }
   t := ctx.Checker.GetTypeAtLocation(radix)
-  if t == nil || t.Flags()&shimchecker.TypeFlagsNumberLiteral == 0 {
+  if t.Flags()&shimchecker.TypeFlagsNumberLiteral == 0 {
     return false
   }
   return strings.TrimSpace(ctx.Checker.TypeToString(t)) == "10"
@@ -264,11 +261,11 @@ func unicornPreferNumberPropertiesIsCallWithNumberArgument(ctx *Context, node *s
     return false
   }
   call := parent.AsCallExpression()
-  if call == nil || call.Expression != node || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+  if call.Expression != node || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
     return false
   }
   argument := call.Arguments.Nodes[0]
-  if argument == nil || argument.Kind == shimast.KindSpreadElement {
+  if argument.Kind == shimast.KindSpreadElement {
     return false
   }
   return unicornPreferNumberPropertiesTypeIsNumber(ctx.Checker.GetTypeAtLocation(argument))
@@ -278,24 +275,18 @@ func unicornPreferNumberPropertiesIsCallWithNumberArgument(ctx *Context, node *s
 // `t` is number-like. `any` / `unknown` and any non-number member answer false,
 // keeping the autofix conservative — such calls fall back to a suggestion.
 func unicornPreferNumberPropertiesTypeIsNumber(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
   flags := t.Flags()
   if flags&shimchecker.TypeFlagsNumberLike != 0 {
     return true
   }
   if flags&shimchecker.TypeFlagsUnion != 0 {
     parts := t.Types()
-    if len(parts) == 0 {
-      return false
-    }
     for _, part := range parts {
       if !unicornPreferNumberPropertiesTypeIsNumber(part) {
         return false
       }
     }
-    return true
+    return len(parts) > 0
   }
   return false
 }

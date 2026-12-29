@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_CACHE_EPOCHS } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_CACHE_EPOCHS";
 import { beginTtscTransformBuild } from "../../../../../packages/unplugin/src/core/transform/cache/beginTtscTransformBuild";
 import { selectCachedGenerationAction } from "../../../../../packages/unplugin/src/core/transform/cache/selectCachedGenerationAction";
@@ -84,7 +85,7 @@ export async function test_incomplete_local_generations_share_only_an_explicit_p
         "a generation without the permission",
         sibling,
         pass,
-        { ...fresh(), passDeliveryOnly: false },
+        { ...fresh(), authority: GenerationAuthority.FRESH_SINGLE },
         "capture",
       ],
       ["a volatile module", sibling, pass, volatile, "capture"],

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { notifyFailedGenerationInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyFailedGenerationInputs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
@@ -67,6 +68,7 @@ export function test_failed_exception_generation_watches_aliases_but_not_scratch
       },
     },
     {
+      authority: GenerationAuthority.INCOMPLETE,
       externalInputPaths: [target, ...aliasInputs],
       inputHashes: {},
       membershipPolicy: readProjectMembershipPolicy(tsconfig),

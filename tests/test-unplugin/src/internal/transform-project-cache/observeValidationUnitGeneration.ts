@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/resultFilesystem";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
@@ -27,6 +28,7 @@ export function observeValidationUnitGeneration(
 ): TtscCachedProjectTransform {
   const tsconfig = path.join(root, "tsconfig.json");
   const cached: TtscCachedProjectTransform = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(tsconfig),
     projectRoot: root,
@@ -44,7 +46,7 @@ export function observeValidationUnitGeneration(
   );
   if (!snapshot.complete)
     throw new Error("Fixture input observation was incomplete");
-  cached.projectSnapshotComplete = true;
+  cached.authority = GenerationAuthority.REUSABLE;
   cached.projectDirectories = snapshot.projectDirectories;
   cached.inputHashes = snapshot.hashes;
   const external = selectExternalInputPaths({

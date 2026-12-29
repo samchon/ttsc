@@ -60,6 +60,10 @@ func Rooted(path string) (tspath.RootedPath, error) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The conversion costs less than a lookup of its answer.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
 func FromURI(uri string) (string, error) {
+  return fromURI(uri, os.PathSeparator, filepath.Abs)
+}
+
+func fromURI(uri string, sep byte, toAbs func(string) (string, error)) (string, error) {
   parsed, err := url.Parse(uri)
   if err != nil {
     return "", fmt.Errorf("invalid file URI %q: %w", uri, err)
@@ -74,13 +78,13 @@ func FromURI(uri string) (string, error) {
   if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
     path = "//" + parsed.Host + path
   }
-  if os.PathSeparator == '\\' && len(path) >= 3 && path[0] == '/' && path[2] == ':' {
+  if sep == '\\' && len(path) >= 3 && path[0] == '/' && path[2] == ':' {
     path = path[1:]
     if len(path) == 2 {
       path += "/"
     }
   }
-  absolute, err := filepath.Abs(path)
+  absolute, err := toAbs(path)
   if err != nil {
     return "", fmt.Errorf("file URI %q: %w", uri, err)
   }

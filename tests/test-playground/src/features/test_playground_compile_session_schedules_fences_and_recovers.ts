@@ -131,6 +131,7 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
     });
 
     // 1. Initial boot fails, retryBoot resets client and reaches ready.
+    const staleGen = lifecycle.capture();
     const cancelBoot = compile.boot();
     await Promise.resolve();
     await Promise.resolve();
@@ -141,6 +142,32 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
     await compile.retryBoot();
     assert.equal(resetCount, 1);
     assert.equal(phases.at(-1), "ready");
+
+    // Stale generation claim returns undefined; fresh boot() succeeds to ready.
+    assert.equal(compile.invalidateGeneration("stale", staleGen), undefined);
+    const cancelReadyBoot = compile.boot();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(phases.at(-1), "ready");
+    cancelReadyBoot();
+
+    // retryBoot() handles connect failure and superseded reset cleanly.
+    failConnectOnce = true;
+    await compile.retryBoot();
+    assert.equal(phases.at(-1), "failed");
+    await compile.retryBoot();
+    assert.equal(phases.at(-1), "ready");
+    const resetBefore = resetCount;
+
+    // cancelScheduled() cancels pending debounce without running compile.
+    compile.schedule(
+      "export const never = 0;",
+      { typia: true, lint: false },
+      0,
+    );
+    compile.cancelScheduled();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(compileCalls, []);
 
     // 2. Debounce collapses superseded schedule; only the latest source compiles.
     compile.schedule("export const old = 1;", { typia: true, lint: true }, 0);
@@ -222,11 +249,14 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
       "superseded Execute must send zero bundle RPCs",
     );
 
-    // 5. Terminal worker error triggers reset and flips bootPhase to failed.
+    // 5. Terminal worker error triggers reset and flips bootPhase to failed,
+    // whether returned by compile OR by lint diagnostics.
     const terminal = new BootTtscWorkerTerminationError(
       "ttscPlayground",
       new Error("wasm panic"),
     );
+    let nextLintDiagnostics: ICompilerService.IDiagnostic[] = [lintFinding];
+    service.lint = async () => ({ diagnostics: nextLintDiagnostics });
     nextCompileResult = {
       type: "error",
       target: "javascript",
@@ -237,8 +267,103 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
       { typia: true, lint: false },
       source.version,
     );
-    assert.equal(resetCount, 2);
+    assert.equal(resetCount, resetBefore + 1);
     assert.equal(phases.at(-1), "failed");
+
+    await compile.retryBoot();
+    assert.equal(resetCount, resetBefore + 2);
+    assert.equal(phases.at(-1), "ready");
+    nextCompileResult = {
+      type: "success",
+      target: "javascript",
+      value: "export const ok = 1;",
+    };
+    nextLintDiagnostics = [
+      {
+        line: 1,
+        column: 1,
+        length: 1,
+        severity: "error",
+        message: terminal.message,
+        code: "PLUGIN",
+      },
+    ];
+    const lintHistoryBeforeTerminal = lintHistory.length;
+    await compile.run(source.text, { typia: true, lint: true }, source.version);
+    assert.equal(
+      resetCount,
+      resetBefore + 3,
+      "terminal Worker error surfaced through lint diagnostics must reset Worker",
+    );
+    assert.equal(phases.at(-1), "failed");
+    assert.equal(
+      lintHistory.length,
+      lintHistoryBeforeTerminal,
+      "terminal Worker error must not be published as ordinary lint diagnostics",
+    );
+
+    // Dependency errors in run() and bundle() (both non-terminal and terminal),
+    // plus terminal error result in bundle().
+    await compile.retryBoot();
+    const depErrorSession = new PlaygroundCompileSession({
+      lifecycle,
+      dependencies: {
+        installForSource: async () => nextDepError,
+        clear: () => {},
+      } as unknown as PlaygroundDependencySession,
+      connect,
+      resetClient,
+      onResult: (result) => results.push(result),
+      onLintDiagnostics: (diagnostics) => lintHistory.push(diagnostics),
+      onBootPhase: (phase) => phases.push(phase),
+      onBootError: (error) => bootErrors.push(error),
+    });
+    let nextDepError: unknown = new Error("npm 503");
+    await depErrorSession.run(source.text, { typia: true, lint: false }, 0);
+    assert.equal(results.at(-1)?.type, "error");
+    assert.deepEqual(
+      await depErrorSession.bundle(
+        execution.begin(),
+        lifecycle.capture(),
+        source.text,
+        { typia: true, lint: false },
+        0,
+      ),
+      { kind: "dependency-error", error: nextDepError },
+    );
+    nextDepError = terminal;
+    await depErrorSession.run(source.text, { typia: true, lint: false }, 0);
+    assert.equal(phases.at(-1), "failed");
+    await depErrorSession.retryBoot();
+    assert.deepEqual(
+      await depErrorSession.bundle(
+        execution.begin(),
+        lifecycle.capture(),
+        source.text,
+        { typia: true, lint: false },
+        0,
+      ),
+      { kind: "cancelled" },
+    );
+    await depErrorSession.retryBoot();
+    nextDepError = null;
+    service.bundle = async () => ({
+      type: "error",
+      target: "javascript",
+      value: { code: terminal.code, message: terminal.message },
+    });
+    assert.deepEqual(
+      await depErrorSession.bundle(
+        execution.begin(),
+        lifecycle.capture(),
+        source.text,
+        { typia: true, lint: false },
+        0,
+      ),
+      { kind: "cancelled" },
+    );
+    assert.equal(phases.at(-1), "failed");
+    depErrorSession.dispose();
 
     // 6. mergePlaygroundDiagnostics deduplicates and synthesizes TTSC_RUNTIME.
     const dup: ICompilerService.IDiagnostic = {
@@ -281,6 +406,129 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
         },
       ],
     );
+
+    // 7. Generation/epoch fencing across async boundaries in retryBoot,
+    // recoverTerminalWorker, run, and bundle.
+    {
+      const fenceLifecycle = new PlaygroundCompilerLifecycle();
+      const fencePhases: PlaygroundBootPhase[] = [];
+      let resetHook: () => Promise<void> = async () => {};
+      let connectHook: () => Promise<ICompilerService> = async () => service;
+      let installHook: () => Promise<unknown | null> = async () => null;
+      const fenceSession = new PlaygroundCompileSession({
+        lifecycle: fenceLifecycle,
+        dependencies: {
+          installForSource: () => installHook(),
+          clear: () => {},
+        } as unknown as PlaygroundDependencySession,
+        connect: () => connectHook(),
+        resetClient: () => resetHook(),
+        onResult: () => {},
+        onLintDiagnostics: () => {},
+        onBootPhase: (p) => fencePhases.push(p),
+        onBootError: () => {},
+      });
+
+      // recoverTerminalWorker fail callback skips when replacement is superseded during reset.
+      const capturedForRecover = fenceLifecycle.capture();
+      resetHook = async () => {
+        fenceLifecycle.invalidate();
+      };
+      fencePhases.length = 0;
+      assert.equal(
+        await fenceSession.recoverTerminalWorker(terminal, capturedForRecover),
+        true,
+      );
+      assert.equal(fencePhases.includes("failed"), false);
+
+      // retryBoot exits cleanly when superseded during reset, during connect resolve, and during connect reject.
+      fencePhases.length = 0;
+      resetHook = async () => {
+        fenceLifecycle.invalidate();
+      };
+      await fenceSession.retryBoot();
+      assert.equal(fencePhases.includes("ready"), false);
+
+      resetHook = async () => {};
+      connectHook = async () => {
+        fenceLifecycle.invalidate();
+        return service;
+      };
+      fencePhases.length = 0;
+      await fenceSession.retryBoot();
+      assert.equal(fencePhases.includes("ready"), false);
+
+      connectHook = async () => {
+        fenceLifecycle.invalidate();
+        throw new Error("superseded boot reject");
+      };
+      fencePhases.length = 0;
+      await fenceSession.retryBoot();
+      assert.equal(fencePhases.includes("failed"), false);
+
+      // run() exits cleanly when invalidated during install, compile, lint, or catch;
+      // and recovers when compile throws a terminal Worker error.
+      connectHook = async () => service;
+      installHook = async () => {
+        fenceSession.invalidateCompile();
+        return null;
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: true }, 0);
+
+      installHook = async () => null;
+      const origCompile = service.compile;
+      const origLint = service.lint;
+      service.compile = async () => {
+        fenceSession.invalidateCompile();
+        return { type: "success", target: "javascript", value: "" };
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: true }, 0);
+
+      service.compile = async () => ({
+        type: "success",
+        target: "javascript",
+        value: "",
+      });
+      service.lint = async () => {
+        fenceSession.invalidateCompile();
+        return { diagnostics: [] };
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: true }, 0);
+
+      service.compile = async () => {
+        fenceSession.invalidateCompile();
+        throw new Error("stale compile throw");
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: false }, 0);
+
+      fencePhases.length = 0;
+      service.compile = async () => {
+        throw terminal;
+      };
+      await fenceSession.run("const a = 1;", { typia: true, lint: false }, 0);
+      assert.equal(fencePhases.at(-1), "failed");
+      service.compile = origCompile;
+      service.lint = origLint;
+
+      // bundle() returns cancelled when attempt is invalidated during installForSource.
+      const bundleAttempt = execution.begin();
+      installHook = async () => {
+        execution.invalidate("cancelled during install");
+        return null;
+      };
+      assert.deepEqual(
+        await fenceSession.bundle(
+          bundleAttempt,
+          fenceLifecycle.capture(),
+          "const a = 1;",
+          { typia: true, lint: false },
+          0,
+        ),
+        { kind: "cancelled" },
+      );
+
+      fenceSession.dispose();
+    }
 
     compile.dispose();
     dependencies.dispose();

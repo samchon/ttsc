@@ -40,9 +40,6 @@ func (unicornConsistentTemplateLiteralEscape) Visits() []shimast.Kind {
   }
 }
 func (unicornConsistentTemplateLiteralEscape) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   source := ctx.File.Text()
   switch node.Kind {
   case shimast.KindNoSubstitutionTemplateLiteral:
@@ -55,29 +52,25 @@ func (unicornConsistentTemplateLiteralEscape) Check(ctx *Context, node *shimast.
       return
     }
     expression := node.AsTemplateExpression()
-    if expression == nil || expression.Head == nil || expression.TemplateSpans == nil {
+    if expression.Head == nil || expression.TemplateSpans == nil {
       return
     }
     unicornConsistentTemplateLiteralEscapeCheckElement(ctx, source, expression.Head)
     for _, spanNode := range expression.TemplateSpans.Nodes {
-      span := spanNode.AsTemplateSpan()
-      if span == nil || span.Literal == nil {
-        continue
+      if literal := spanNode.AsTemplateSpan().Literal; literal != nil {
+        unicornConsistentTemplateLiteralEscapeCheckElement(ctx, source, literal)
       }
-      unicornConsistentTemplateLiteralEscapeCheckElement(ctx, source, span.Literal)
     }
   case shimast.KindTemplateLiteralType:
     literalType := node.AsTemplateLiteralTypeNode()
-    if literalType == nil || literalType.Head == nil || literalType.TemplateSpans == nil {
+    if literalType.Head == nil || literalType.TemplateSpans == nil {
       return
     }
     unicornConsistentTemplateLiteralEscapeCheckElement(ctx, source, literalType.Head)
     for _, spanNode := range literalType.TemplateSpans.Nodes {
-      span := spanNode.AsTemplateLiteralTypeSpan()
-      if span == nil || span.Literal == nil {
-        continue
+      if literal := spanNode.AsTemplateLiteralTypeSpan().Literal; literal != nil {
+        unicornConsistentTemplateLiteralEscapeCheckElement(ctx, source, literal)
       }
-      unicornConsistentTemplateLiteralEscapeCheckElement(ctx, source, span.Literal)
     }
   }
 }

@@ -4,11 +4,15 @@
  * Packages share a command, so its exit status says nothing about one of them.
  * An entry therefore fails with its own package, also after a build error, a
  * panic or a race outside every test. A command that failed while every package
- * passed has a failure of its own.
+ * passed has a failure of its own. Every passed or skipped test and subtest is
+ * also judged for skip compliance, so an unplanned skip cannot pass silently
+ * beside sibling passing tests.
  *
  * @param entries What the command had to run.
  * @param status Its exit code, or `null` after a signal.
  * @param stdout Its whole event stream.
+ * @param judgeSkip Optional skip judge (e.g. `judgeUnitSkip` over
+ *   `unitPopulation.skips`); without one, any `skip` event fails.
  * @returns The passed top-level tests of each entry that held, one line for
  *   each that did not, and the output of the tests as Go printed it.
  */
@@ -16,6 +20,7 @@ export function judgeRaceTests(
   entries: readonly IEntry[],
   status: number | null,
   stdout: string,
+  judgeSkip?: (name: string, skipped: boolean) => string | undefined,
 ): {
   passed: { entry: string; tests: number }[];
   failures: string[];
@@ -23,6 +28,7 @@ export function judgeRaceTests(
 } {
   const output: string[] = [];
   const results: IResult[] = [];
+  const failures: string[] = [];
   for (const line of stdout.split("\n")) {
     if (!line.startsWith("{")) {
       if (line) output.push(`${line}\n`);
@@ -30,13 +36,24 @@ export function judgeRaceTests(
     }
     const event = JSON.parse(line) as IEvent;
     if (event.Output) output.push(event.Output);
+    if (
+      event.Test !== undefined &&
+      (event.Action === "pass" || event.Action === "skip")
+    ) {
+      const skipped = event.Action === "skip";
+      const unplanned = judgeSkip
+        ? judgeSkip(event.Test, skipped)
+        : skipped
+          ? `${event.Test}: skipped`
+          : undefined;
+      if (unplanned !== undefined) failures.push(unplanned);
+    }
     // The result of a subtest is also its parent's.
     if (event.Test?.includes("/")) continue;
     if (event.Action === "pass" || event.Action === "fail") results.push(event);
   }
 
   const passed: { entry: string; tests: number }[] = [];
-  const failures: string[] = [];
   for (const { entry, population, pattern } of entries) {
     const folder = population.replace(/^\.|\/$/g, "");
     const own = results.filter(({ Package }) => Package.endsWith(folder));

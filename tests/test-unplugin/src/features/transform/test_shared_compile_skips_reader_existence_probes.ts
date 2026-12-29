@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -58,15 +59,19 @@ export async function test_shared_compile_skips_reader_existence_probes(): Promi
   if (reader?.kind === "compile") reader.release();
   assert.ok(reader?.kind === "adopt");
   assert.ok(reader.publication.result.type === "success");
+  const ledger = new TestFailureLedger();
   for (const remove of [false, true]) {
-    if (remove) fs.unlinkSync(file(first));
-    probes.length = 0;
-    await publish(second);
-    assert.deepEqual(
-      probes,
-      [file(second)],
-      "a reader must not probe its manifest for existence",
-    );
+    await ledger.rowAsync(`manifest removed=${remove}`, async () => {
+      if (remove) fs.unlinkSync(file(first));
+      probes.length = 0;
+      await publish(second);
+      assert.deepEqual(
+        probes,
+        [file(second)],
+        "a reader must not probe its manifest for existence",
+      );
+    });
   }
+  ledger.throwIfFailed("reader existence probe rows failed");
   assert.equal(reader.publication.result.typescript["main.ts"], first);
 }

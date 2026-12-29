@@ -14,6 +14,7 @@ import type { TtscProjectMutationTracker } from "../../../../../packages/unplugi
 import { createHostInputMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createHostInputMutationTracker";
 import { createProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createProjectMutationTracker";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -113,9 +114,12 @@ export async function test_a_capture_that_retains_no_tracker_closes_each_watch_o
       new Map<string, "tree">([[plugin, "tree"]]),
     );
     trackers.push(host);
-    for (const tracker of trackers) {
-      assert.equal(tracker.failed, false);
-      assert.equal(tracker.contentAuthoritative, false);
+    const ledger = new TestFailureLedger();
+    for (const [index, tracker] of trackers.entries()) {
+      ledger.row(`open tracker ${index}`, () => {
+        assert.equal(tracker.failed, false);
+        assert.equal(tracker.contentAuthoritative, false);
+      });
     }
     const open = { closed: 0, directory: root, recursive: true };
     assert.deepEqual(watches, [open, open], "one watch for each tracker");
@@ -134,8 +138,12 @@ export async function test_a_capture_that_retains_no_tracker_closes_each_watch_o
       watches.map((watch) => watch.closed),
       [1, 1],
     );
-    for (const tracker of trackers)
-      assert.equal(tracker.failed, true, "a closed tracker proves nothing");
+    for (const [index, tracker] of trackers.entries()) {
+      ledger.row(`released tracker ${index}`, () => {
+        assert.equal(tracker.failed, true, "a closed tracker proves nothing");
+      });
+    }
+    ledger.throwIfFailed("tracker open/release state rows failed");
     assert.equal(fs.existsSync(scratch), false);
   } finally {
     for (const tracker of trackers) tracker.close();

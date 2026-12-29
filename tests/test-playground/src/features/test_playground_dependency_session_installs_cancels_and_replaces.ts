@@ -96,7 +96,7 @@ export const test_playground_dependency_session_installs_cancels_and_replaces =
     const session = new PlaygroundDependencySession({
       lifecycle,
       source,
-      preinstalledPackages: ["typia"],
+      preinstalledPackages: () => ["typia"],
       connect: async () => service,
       resetClient: async () => {
         resetCount++;
@@ -224,5 +224,274 @@ export const test_playground_dependency_session_installs_cancels_and_replaces =
     assert.deepEqual(editorLibs, {});
     assert.deepEqual(session.runtimeFiles, {});
 
+    // 6. clear() resets state, quietMs: 0 skips quiet timer, abort error stays
+    // silent, workerMutated RPC throw resets Worker, and empty replacement clears roots.
+    session.clear("manual reset");
+    let mountThrowOnce = false;
+    let emptyCompilerFilesOnce = false;
+    const fastSource = new PlaygroundSource('import "zeta";');
+    let fastResets = 0;
+    const fastSession = new PlaygroundDependencySession({
+      lifecycle,
+      source: fastSource,
+      preinstalledPackages: ["typia"],
+      connect: async () =>
+        ({
+          installDependencies: async (
+            props: ICompilerService.IInstallDependenciesProps,
+          ) => {
+            if (mountThrowOnce) {
+              mountThrowOnce = false;
+              throw new Error("worker mount failed");
+            }
+            return {
+              installed: props.packages,
+              fileCount: Object.keys(props.files).length,
+            };
+          },
+        }) as unknown as ICompilerService,
+      resetClient: async () => {
+        fastResets++;
+      },
+      onEditorLibs: () => {},
+      onProgress: (p) => progresses.push(p),
+      onPackages: (p) => packageBatches.push(p),
+      installDependencies: async (packageNames, opts) => {
+        if (nextInstallError) {
+          const err = nextInstallError;
+          nextInstallError = null;
+          throw err;
+        }
+        if (emptyCompilerFilesOnce) {
+          emptyCompilerFilesOnce = false;
+          return {
+            resolvedDependencies: [],
+            packages: [],
+            compilerFiles: {},
+            editorLibs: {},
+            runtimeFiles: {},
+          };
+        }
+        opts?.onProgress?.({
+          phase: "done",
+          completed: 1,
+          total: 1,
+          message: "ok",
+        });
+        return makeInstallResult([...packageNames]);
+      },
+      quietMs: 0,
+      doneDismissMs: 50,
+      errorDismissMs: 50,
+    });
+
+    // AbortError thrown by installer stays silent and returns null.
+    const abortErr = new Error("aborted by caller");
+    abortErr.name = "AbortError";
+    nextInstallError = abortErr;
+    assert.equal(
+      await fastSession.installForSource(fastSource.text, fastSource.version),
+      null,
+    );
+
+    // Worker mount throw sets workerMutated and resets Worker before returning error.
+    mountThrowOnce = true;
+    const mountErr = await fastSession.installForSource(
+      fastSource.text,
+      fastSource.version,
+    );
+    assert.ok(mountErr instanceof Error);
+    assert.equal(mountErr.message, "worker mount failed");
+    assert.equal(fastResets, 1);
+
+    // Clean install then root removal with empty compilerFiles resets Worker cleanly.
+    assert.equal(
+      await fastSession.installForSource(fastSource.text, fastSource.version),
+      null,
+    );
+    fastSource.update("export const plain = 1;", () => {});
+    emptyCompilerFilesOnce = true;
+    assert.equal(
+      await fastSession.installForSource(fastSource.text, fastSource.version),
+      null,
+    );
+    assert.equal(fastResets, 2);
+
+    // Stale version returns null immediately without installing.
+    assert.equal(
+      await fastSession.installForSource(
+        'import "never";',
+        fastSource.version - 1,
+      ),
+      null,
+    );
+
+    // 7. In-flight abort (createAbortError) and async fencing across install,
+    // replacement reset, connect, and error recovery.
+    {
+      const fenceLifecycle = new PlaygroundCompilerLifecycle();
+      const fenceSource = new PlaygroundSource('import "alpha";');
+      let installBehavior: (
+        pkgs: readonly string[],
+        signal?: AbortSignal,
+      ) => Promise<IPlaygroundDependencyInstallResult> = async (pkgs) =>
+        makeInstallResult(pkgs);
+      let resetBehavior: () => Promise<void> = async () => {};
+      let connectBehavior: () => Promise<ICompilerService> = async () =>
+        service;
+      const fenceSession = new PlaygroundDependencySession({
+        lifecycle: fenceLifecycle,
+        source: fenceSource,
+        preinstalledPackages: ["typia"],
+        connect: () => connectBehavior(),
+        resetClient: () => resetBehavior(),
+        onEditorLibs: () => {},
+        onProgress: () => {},
+        onPackages: () => {},
+        installDependencies: (pkgs, opts) =>
+          installBehavior([...pkgs], opts?.signal),
+        quietMs: 0,
+        doneDismissMs: 50,
+        errorDismissMs: 50,
+      });
+
+      // cancelPending while installDependencies is active aborts with createAbortError.
+      let seenAbortName = "";
+      installBehavior = async (_pkgs, signal) => {
+        fenceSession.cancelPending("user typed");
+        seenAbortName =
+          signal?.reason instanceof Error ? signal.reason.name : "";
+        throw signal?.reason ?? new Error("expected abort");
+      };
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+      assert.equal(seenAbortName, "AbortError");
+
+      // Source edit landing before installDependencies resolves returns null cleanly.
+      installBehavior = async (pkgs) => {
+        fenceSource.update('import "alpha";\nexport const v = 1;', () => {});
+        return makeInstallResult(pkgs);
+      };
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+
+      // Source edit during connect() returns null before mutating Worker.
+      installBehavior = async (pkgs) => makeInstallResult(pkgs);
+      connectBehavior = async () => {
+        fenceSource.update('import "alpha";\nexport const v = 2;', () => {});
+        return service;
+      };
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+
+      // Mount alpha cleanly, then test replacing=true resetClient fencing:
+      // (a) generation invalidated during resetClient; (b) source edited during resetClient.
+      connectBehavior = async () => service;
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+      fenceSource.update('import "beta";', () => {});
+      resetBehavior = async () => {
+        fenceLifecycle.invalidate();
+      };
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+
+      // Re-mount alpha, then replace with beta while editing source during resetClient.
+      resetBehavior = async () => {};
+      fenceSource.update('import "alpha";', () => {});
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+      fenceSource.update('import "beta";', () => {});
+      resetBehavior = async () => {
+        fenceSource.update('import "gamma";', () => {});
+      };
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+
+      // Catch fencing: (a) generation invalidated while install throws;
+      // (b) source edited while install throws;
+      // (c) generation invalidated during catch resetWorker after workerMutated throw.
+      resetBehavior = async () => {};
+      installBehavior = async () => {
+        fenceLifecycle.invalidate();
+        throw new Error("stale gen install error");
+      };
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+
+      installBehavior = async () => {
+        fenceSource.update('import "delta";', () => {});
+        throw new Error("stale source install error");
+      };
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+
+      installBehavior = async (pkgs) => makeInstallResult(pkgs);
+      connectBehavior = async () =>
+        ({
+          installDependencies: async () => {
+            throw new Error("mutated worker failure");
+          },
+        }) as unknown as ICompilerService;
+      resetBehavior = async () => {
+        fenceLifecycle.invalidate();
+      };
+      assert.equal(
+        await fenceSession.installForSource(
+          fenceSource.text,
+          fenceSource.version,
+        ),
+        null,
+      );
+
+      fenceSession.dispose();
+    }
+
+    fastSession.dispose();
     session.dispose();
   };

@@ -1,10 +1,6 @@
 import path from "node:path";
 import { CallbackScope } from "ttsc/internal/callback-scope";
 import {
-  createCaseSensitivityObservations,
-  createFilesystemPathIdentityContext,
-} from "ttsc/path-identity";
-import {
   PluginBuildEnvironmentWitness,
   pluginSourceCovers,
 } from "ttsc/plugin-source";
@@ -13,7 +9,6 @@ import { ClockProbe } from "../transform/clock/ClockProbe";
 import { refreshProcessClockReference } from "../transform/clock/refreshProcessClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscProjectSpellings } from "../transform/filesystem/TtscProjectSpellings";
-import { normalizeHostInputName } from "../transform/filesystem/normalizeHostInputName";
 import { pathIsWithin } from "../transform/filesystem/pathIsWithin";
 import { relativeToProject } from "../transform/filesystem/relativeToProject";
 import { inputMetadataEvidence } from "../transform/inputs/inputMetadataEvidence";
@@ -38,6 +33,7 @@ import type { InputObserverOperations } from "./InputObserverOperations";
 import type { LinkedPath } from "./LinkedPath";
 import type { WatchScope } from "./WatchScope";
 import { createFoundChanges } from "./createFoundChanges";
+import { createObserverCasePolicy } from "./createObserverCasePolicy";
 import { createOwnWriteFilter } from "./createOwnWriteFilter";
 import { createPendingInputs } from "./createPendingInputs";
 import { inputAlias } from "./inputAlias";
@@ -289,88 +285,13 @@ export function createInputObserver(
   const contentFilesystem =
     operations.filesystem ?? DEFAULT_FILESYSTEM_OPERATIONS;
   const clockMoved = operations.clockMoved ?? wallClockMovedBack();
-  // Keep only the policies of live directories between registrations (#3402).
-  // Register the new aliases before withdrawing the old ones so a sibling
-  // replacement never pays for a second Windows case query (#1443).
-  const directoryOwners = new Map<string, number>();
-  const directoryFacts = new Map<
-    string,
-    { key?: string; sensitive: boolean | undefined }
-  >();
-  const createCaseIdentities = () => {
-    const probe =
-      operations.caseSensitive ??
-      createCaseSensitivityObservations({ platform });
-    return createFilesystemPathIdentityContext({
-      caseSensitive(directory) {
-        const known = directoryFacts.get(directory);
-        if (known !== undefined) return known.sensitive;
-        // A wave has nobody to throw to. An unanswered policy is unknown,
-        // and an input of unknown policy is polled.
-        let sensitive: boolean | undefined;
-        try {
-          sensitive = probe(directory);
-        } catch {
-          sensitive = undefined;
-        }
-        // A prefix above the scope root needs no admission key of its own.
-        if (directoryOwners.has(directory))
-          directoryFacts.set(directory, { sensitive });
-        return sensitive;
-      },
-      platform,
-      throwOnRealpathError: false,
-    });
-  };
-  let caseIdentities: ReturnType<typeof createCaseIdentities> | undefined;
-
-  /** Drop path facts after topology or ownership changes make them stale. */
-  const resetPathIdentityMemos = (): void => {
-    caseIdentities = undefined;
-    directoryFacts.clear();
-  };
-
-  // Share the directory prefix and its child policy across sibling inputs.
-  // Admission outside registration cannot retain an unrelated directory.
-  const factsFor = (directory: string) => {
-    const known = directoryFacts.get(directory);
-    if (known?.key !== undefined) return known;
-    const identities = caseIdentities ?? createCaseIdentities();
-    const facts = {
-      sensitive: identities.caseSensitive(directory),
-      key: identities.lexicalKey(directory),
-    };
-    if (directoryOwners.has(directory)) directoryFacts.set(directory, facts);
-    return facts;
-  };
-
-  // A child's case policy cannot fold a sensitive ancestor (#3401).
-  const watchPathKey = (file: string): string => {
-    const parent = path.dirname(file);
-    const { key, sensitive } = factsFor(parent);
-    const name = normalizeHostInputName(
-      path.basename(file),
-      sensitive !== false,
-    );
-    return `${key}\0${name}`;
-  };
-
-  // Lowercasing only selects candidates. Compare both spellings under the
-  // current parent policies, even if one predates a rename (#3421).
-  const admitsDirectory = (scope: WatchScope, directory: string): boolean => {
-    const candidates = scope.directories.get(directory.toLowerCase());
-    if (candidates === undefined) return false;
-    if (typeof candidates === "string")
-      return (
-        candidates === directory ||
-        watchPathKey(candidates) === watchPathKey(directory)
-      );
-    if (candidates.has(directory)) return true;
-    const key = watchPathKey(directory);
-    for (const spelling of candidates.keys())
-      if (watchPathKey(spelling) === key) return true;
-    return false;
-  };
+  const casePolicy = createObserverCasePolicy({
+    caseSensitive: operations.caseSensitive,
+    platform,
+  });
+  const resetPathIdentityMemos = casePolicy.reset;
+  const watchPathKey = casePolicy.watchPathKey;
+  const admitsDirectory = casePolicy.admitsDirectory;
 
   /** The policies of an entry's membership conditions. */
   const membershipPolicies = (
@@ -495,12 +416,7 @@ export function createInputObserver(
     trees.delete(entry);
     polled.delete(entry);
     for (const alias of entry.aliases) {
-      const directory = path.dirname(alias);
-      const remaining = directoryOwners.get(directory)! - 1;
-      if (remaining === 0) {
-        directoryOwners.delete(directory);
-        directoryFacts.delete(directory);
-      } else directoryOwners.set(directory, remaining);
+      casePolicy.release(path.dirname(alias));
     }
     entry.aliases.clear();
     for (const scope of entry.scopes) {
@@ -694,10 +610,12 @@ export function createInputObserver(
       mintContentReference();
       observeMetadata();
     }
+    const unquietFiles: string[] = [];
+    for (const entry of contentEntries) {
+      if (!quiet.has(entry)) unquietFiles.push(entry.file);
+    }
     const baselines = captureWatchInputBaselines(
-      [...contentEntries]
-        .filter((entry) => !quiet.has(entry))
-        .map((entry) => entry.file),
+      unquietFiles,
       contentFilesystem,
     );
     const reloaded = new Set<string>();
@@ -716,11 +634,7 @@ export function createInputObserver(
           let changed: boolean;
           if (state?.codec === "membership") {
             if (
-              projectMembershipMatches(
-                entry.file,
-                state,
-                DEFAULT_FILESYSTEM_OPERATIONS,
-              )
+              projectMembershipMatches(entry.file, state, contentFilesystem)
             ) {
               continue;
             }
@@ -747,12 +661,18 @@ export function createInputObserver(
             );
           } else if (condition.recoveryTree !== undefined) {
             if (recoveryDigest === undefined)
-              recoveryDigest = captureRecoveryTreeDigest(entry.file);
+              recoveryDigest = captureRecoveryTreeDigest(
+                entry.file,
+                contentFilesystem,
+              );
             changed = recoveryDigest !== condition.recoveryTree;
           } else if (state?.codec === "predicates") {
             changed =
-              validateGraphInputObservation(entry.file, state.observation)
-                .length !== 0;
+              validateGraphInputObservation(
+                entry.file,
+                state.observation,
+                contentFilesystem,
+              ).length !== 0;
           } else {
             changed =
               !quiet.has(entry) &&
@@ -889,7 +809,7 @@ export function createInputObserver(
     if (entry.aliases.has(alias)) return;
     entry.aliases.add(alias);
     const directory = path.dirname(alias);
-    directoryOwners.set(directory, (directoryOwners.get(directory) ?? 0) + 1);
+    casePolicy.own(directory);
   };
 
   const bindRenameAncestors = (entry: InputEntry, file: string): void => {
@@ -911,16 +831,20 @@ export function createInputObserver(
     let scope = scopes.get(root);
     if (external && scope === undefined) {
       const key = watchPathKey(root);
-      scope = [...scopes.values()].find(
-        (candidate) =>
+      for (const candidate of scopes.values()) {
+        if (
           !candidate.failed &&
           candidate.identity !== undefined &&
           candidate.root.length === root.length &&
           watchPathKey(candidate.root) === key &&
-          watchLocationIdentity(root, DEFAULT_FILESYSTEM_OPERATIONS) ===
+          watchLocationIdentity(root, contentFilesystem) ===
             candidate.identity &&
-          scopeLocationHolds(candidate),
-      );
+          scopeLocationHolds(candidate)
+        ) {
+          scope = candidate;
+          break;
+        }
+      }
     }
     if (external && scope === undefined) {
       // A recursive observer can admit more descendants without another
@@ -938,10 +862,8 @@ export function createInputObserver(
           continue;
         if (
           candidate.identity === undefined ||
-          watchLocationIdentity(
-            candidate.root,
-            DEFAULT_FILESYSTEM_OPERATIONS,
-          ) !== candidate.identity
+          watchLocationIdentity(candidate.root, contentFilesystem) !==
+            candidate.identity
         ) {
           failScope(candidate);
           continue;
@@ -955,10 +877,8 @@ export function createInputObserver(
             physicalRoot.startsWith(`${physicalScope}${path.sep}`))
         ) {
           if (
-            watchLocationIdentity(
-              candidate.root,
-              DEFAULT_FILESYSTEM_OPERATIONS,
-            ) !== candidate.identity
+            watchLocationIdentity(candidate.root, contentFilesystem) !==
+            candidate.identity
           ) {
             failScope(candidate);
             continue;
@@ -969,12 +889,13 @@ export function createInputObserver(
       }
     }
     if (scope === undefined) {
-      if (
-        external &&
-        [...scopes.values()].filter((candidate) => !candidate.pinned).length >=
-          MAX_EXTERNAL_WATCH_SCOPES
-      )
-        return undefined;
+      if (external) {
+        let externalCount = 0;
+        for (const candidate of scopes.values()) {
+          if (!candidate.pinned && ++externalCount >= MAX_EXTERNAL_WATCH_SCOPES)
+            return undefined;
+        }
+      }
       // Opening a scope is itself an observation boundary. Advance the same
       // sequence returned by begin() so an external scope first discovered
       // after compilation cannot claim it was already live at that token when
@@ -984,7 +905,7 @@ export function createInputObserver(
         directories: new Map(),
         entries: new Set(),
         failed: false,
-        identity: watchLocationIdentity(root, DEFAULT_FILESYSTEM_OPERATIONS),
+        identity: watchLocationIdentity(root, contentFilesystem),
         pinned,
         root,
         lastEventAt: 0,
@@ -1152,16 +1073,17 @@ export function createInputObserver(
   function scopeLocationHolds(scope: WatchScope): boolean {
     return (
       scope.identity !== undefined &&
-      watchLocationIdentity(scope.root, DEFAULT_FILESYSTEM_OPERATIONS) ===
-        scope.identity
+      watchLocationIdentity(scope.root, contentFilesystem) === scope.identity
     );
   }
 
   /** Occupied native scopes whose locations need verification. */
   function verifiableScopes(): WatchScope[] {
-    return [...scopes.values()].filter(
-      (scope) => !scope.failed && scope.entries.size !== 0,
-    );
+    const result: WatchScope[] = [];
+    for (const scope of scopes.values()) {
+      if (!scope.failed && scope.entries.size !== 0) result.push(scope);
+    }
+    return result;
   }
 
   function requirePolling(entry: InputEntry): void {
@@ -1266,7 +1188,7 @@ export function createInputObserver(
       }
     }
     scopesToPrune.clear();
-    caseIdentities = undefined;
+    casePolicy.endRegistration();
     const needed =
       links.size !== 0 || polled.size !== 0 || verifiableScopes().length !== 0;
     if (!needed) {
@@ -1353,10 +1275,10 @@ export function createInputObserver(
     projectSpelling(file, project, watchPathKey);
 
   const observe = (entry: InputEntry): void => {
-    caseIdentities ??= createCaseIdentities();
+    casePolicy.beginRegistration();
     bindAlias(entry, entry.file);
     bindRenameAncestors(entry, entry.file);
-    if (factsFor(path.dirname(entry.file)).sensitive === undefined)
+    if (!casePolicy.hasKnownCasePolicy(path.dirname(entry.file)))
       requirePolling(entry);
     const root = projectRoot;
     const named = namedInProject(entry.file);
@@ -1568,7 +1490,7 @@ export function createInputObserver(
       polled.clear();
       links.clear();
       retargeted.clear();
-      directoryOwners.clear();
+      casePolicy.clear();
       componentLinks.clear();
       changes.clear();
       linkIterator = undefined;

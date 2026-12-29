@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DiscoveryManifestProjection } from "ttsc/internal/compiler-input";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
 import { matchesRecordedInput } from "../../../../../packages/unplugin/src/core/transform/validation/matchesRecordedInput";
@@ -51,6 +52,7 @@ export function test_manifest_evidence_holds_while_its_discovery_members_do(): v
 
   const generation = (projections: Record<string, string> | undefined) => {
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy: readProjectMembershipPolicy(tsconfig),
       projectRoot: root,

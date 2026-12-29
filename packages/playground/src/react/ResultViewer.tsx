@@ -3,7 +3,10 @@
 import Editor from "@monaco-editor/react";
 import { useEffect, useRef, useState } from "react";
 
-import { copyToClipboard } from "./internal/copyToClipboard";
+import {
+  PlaygroundClipboardFeedback,
+  type PlaygroundClipboardStatus,
+} from "./internal/PlaygroundClipboardFeedback";
 
 interface ResultViewerProps {
   language: "typescript" | "javascript" | "json";
@@ -14,41 +17,29 @@ interface ResultViewerProps {
  * Read-only Monaco pane used to render the compiled / transformed output with a
  * copy button. Wraps `<Editor readOnly>` and adds the toast UI.
  *
- * @evidence contracts/common.md#principled-implementation Controlled text and language select a read-only model; copy feedback follows actual clipboard settlement, and attempt identity prevents old or unmounted requests from publishing feedback.
- * @evidence contracts/common.md#clear-and-simple-design Output viewing and local copy feedback stay separate from compilation and source editing.
+ * @evidence contracts/common.md#principled-implementation Controlled text and language select a read-only model; copy feedback delegates epoch fencing and timed reset to PlaygroundClipboardFeedback.
+ * @evidence contracts/common.md#clear-and-simple-design Output viewing stays in React while copy-epoch and timer ownership live in the shared DOM-free feedback controller.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The read-only editor uses supported Monaco options rather than replacing editor methods.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains viewing and copy presentation; copied and failed labels distinguish actual clipboard outcomes under the documentation skill.
  */
 export function ResultViewer({ language, value }: ResultViewerProps) {
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const copyEpoch = useRef(0);
-  const copiedTimer = useRef<number | null>(null);
+  const [status, setStatus] = useState<PlaygroundClipboardStatus>("idle");
+  const feedback = useRef<PlaygroundClipboardFeedback | null>(null);
+  if (feedback.current === null) {
+    feedback.current = new PlaygroundClipboardFeedback({
+      onStatus: setStatus,
+      resetMs: 1500,
+      clearOnStart: true,
+    });
+  }
 
-  useEffect(
-    () => () => {
-      ++copyEpoch.current;
-      if (copiedTimer.current !== null)
-        window.clearTimeout(copiedTimer.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    const controller = feedback.current!;
+    return () => controller.dispose();
+  }, []);
 
   const onCopy = () => {
-    const epoch = ++copyEpoch.current;
-    setCopied(false);
-    setCopyFailed(false);
-    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = null;
-    void copyToClipboard(value, navigator.clipboard).then((accepted) => {
-      if (copyEpoch.current !== epoch) return;
-      if (!accepted) return setCopyFailed(true);
-      setCopied(true);
-      copiedTimer.current = window.setTimeout(() => {
-        setCopied(false);
-        copiedTimer.current = null;
-      }, 1500);
-    });
+    void feedback.current!.copy(value, navigator.clipboard);
   };
 
   return (
@@ -58,7 +49,11 @@ export function ResultViewer({ language, value }: ResultViewerProps) {
           onClick={onCopy}
           className="absolute right-3 top-2 z-10 rounded-md border border-[#b9d5ee] bg-white/90 px-2 py-1 font-mono text-[10px] text-[#235a97] shadow-sm transition-colors hover:bg-[#eaf4ff]"
         >
-          {copied ? "Copied ✓" : copyFailed ? "Copy failed" : "Copy"}
+          {status === "copied"
+            ? "Copied ✓"
+            : status === "failed"
+              ? "Copy failed"
+              : "Copy"}
         </button>
       )}
       <Editor

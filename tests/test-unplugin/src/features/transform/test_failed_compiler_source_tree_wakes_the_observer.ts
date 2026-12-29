@@ -5,6 +5,7 @@ import path from "node:path";
 import { projectRecordMoved } from "../../../../../packages/unplugin/src/core/bridge/projectRecordMoved";
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
@@ -106,6 +107,7 @@ export async function test_failed_compiler_source_tree_wakes_the_observer(): Pro
         },
       },
       {
+        authority: GenerationAuthority.INCOMPLETE,
         failedCompilerSource: { file: source, digest },
         externalInputPaths: [source],
         inputHashes: {},
@@ -135,6 +137,7 @@ export async function test_failed_compiler_source_tree_wakes_the_observer(): Pro
     });
     assert.equal(digest, captureRecoveryTreeDigest(compiler));
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       failedCompilerSource: { file: compiler, digest },
       inputHashes: {},
       membershipPolicy,

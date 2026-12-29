@@ -11,11 +11,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
 import type { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
-import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
+import { ttscPackageVersion } from "../../../plugin/internal/source/ttscPackageVersion";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
 import { CommonJsRuntimeSource } from "./CommonJsRuntimeSource";
 import type { DependencyBuildGeneration } from "./DependencyBuildGeneration";
@@ -33,6 +33,7 @@ import { RuntimeLoaderCapabilities } from "./RuntimeLoaderCapabilities";
 import type { RuntimeManifest } from "./RuntimeManifest";
 import type { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
 import { RuntimeProjectMarker } from "./RuntimeProjectMarker";
+import { RuntimeSpecifierRescue } from "./RuntimeSpecifierRescue";
 import { TypeScriptExportScan } from "./TypeScriptExportScan";
 import { advertiseTypeScriptExtensions } from "./advertiseTypeScriptExtensions";
 import { checkNodeRuntimeSupport } from "./checkNodeRuntimeSupport";
@@ -96,8 +97,8 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe the three serving lanes, compile gates, source identity, capability-based local adaptation and extension-registry ownership; helper comments state ownership and failure effects with descriptive prose separated from tags.
  * @evidence contracts/portability.md#os-neutral-implementation Node URL conversion, native filesystem paths and physical resolution preserve OS spelling boundaries. Actual public-hook probes select runtime capabilities, native emit uses executable arguments without shell interpolation, and unresolved filesystem observation refuses reusable descriptor proof.
  * @evidence contracts/performance.md#efficient-algorithms Source ownership indexes replace repeated whole-emit scans with indexed source/native-identity queries. On runtimes whose require.resolve consults public hooks and whose loader keeps native require, CommonJS JavaScript loads pass through without reading, parsing or rewriting source, and CommonJS TypeScript loads omit CommonJsRuntimeSource.prepare. Export discovery processes source/emit bytes, reexport edges, native resolution and Set/name unions under traversal-local seen sets; separate roots can repeat traversal. Config-chain validation reads discovered inputs and shares ancestor metadata inspections within each before/after batch. Compiler identity brackets and streams executable bytes on valid lookups, refusing failed observations. Native build/name-scan/orphan paths add compilation, path/metadata/IO cost; recursive graphs remain subject to stack limits.
- * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection revalidates candidate existence. Descriptor resolutions share one recorder (PluginDescriptorInputRecorder), which reads each input once and keeps that first reading authoritative. Project and failed-build memos still use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
- * @evidence contracts/performance.md#bound-retention-and-release-resources This installed helper retains hooks, callback and memoized module roles/builds, growing with distinct projects, roots and export scans without an eviction cap. A failed dependency publication releases its private bundle before checking removal authority. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
+ * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection memoizes once per directory for the process lifetime outside descriptor recording (which always probes candidates afresh). Descriptor resolutions share one recorder (PluginDescriptorInputRecorder), which reads each input once and keeps that first reading authoritative. Project and failed-build memos use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Entry URL tracking (`runtimeEntryUrls`, `esmEntryUrls`), nearest-config memos (`nearestConfigs`), and served-build reverse maps (`servedBuilds`) use bounded FIFO caps. A failed dependency publication releases its private bundle before checking removal authority. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
  */
 export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
   if (options.prepareEntry !== undefined) {
@@ -274,19 +275,40 @@ function resolveCommonJsRequest(
   }
 }
 
-/** Source/JS extensions probed when an extensionless relative import fails. */
-const RESOLVABLE_EXTENSIONS = [
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".js",
-  ".mjs",
-  ".cjs",
-] as const;
+/** Maximum URLs/paths retained in bounded per-process runtime hook caches. */
+const MAX_ENTRY_URLS = 4096;
+const MAX_SERVED_BUILDS = 8192;
+const MAX_NEAREST_CONFIGS = 4096;
 
-/** TypeScript source extensions these hooks compile. */
-const TYPESCRIPT_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"] as const;
+function rememberInSet<T>(set: Set<T>, value: T, limit: number): void {
+  if (set.has(value)) return;
+  if (set.size >= limit) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+  set.add(value);
+}
+
+function rememberInMap<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  limit: number,
+): void {
+  map.delete(key);
+  if (map.size >= limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+const {
+  isRelativeSpecifier,
+  isTypeScriptSource,
+  probeRescuableSpecifier,
+  typescriptSourcesForJavaScriptSpecifier,
+} = RuntimeSpecifierRescue;
 
 interface ResolveContext {
   readonly parentURL?: string;
@@ -427,7 +449,7 @@ function resolve(
       if (url !== undefined) return { shortCircuit: true, url };
     }
     if (context.parentURL === undefined && !hasCondition(context, "require"))
-      esmEntryUrls.add(result.url);
+      rememberInSet(esmEntryUrls, result.url, MAX_ENTRY_URLS);
     return result;
   } finally {
     PluginDescriptorInputRecorder.end(observation, selected, failure);
@@ -467,7 +489,7 @@ function rememberRuntimeEntry(
       !context.parentURL.startsWith("file:") ||
       !isTypeScriptSource(fileURLToPath(context.parentURL)))
   ) {
-    runtimeEntryUrls.add(result.url);
+    rememberInSet(runtimeEntryUrls, result.url, MAX_ENTRY_URLS);
   }
   return result;
 }
@@ -674,7 +696,7 @@ function loaderAnswers(): RuntimeLoaderCapabilities.IAnswers | undefined {
   if (process.env.TTSX_DISABLE_CACHE === "1") return undefined;
   const { PluginLoadAnswers } = runtimeServePath();
   const root = recordRoot(runtimeServePath());
-  const version = ownPackageVersion();
+  const version = ttscPackageVersion();
   if (root === undefined || version === "unknown") return undefined;
   const store = {
     root,
@@ -1262,27 +1284,6 @@ let runtimeStore:
   | { root: string; store: PluginContentIdentities.Store | undefined }
   | undefined;
 
-/** The version of this ttsc package, which owns the orphan post-processing. */
-function ownPackageVersion(): string {
-  if (ownPackageVersionCache === undefined) {
-    try {
-      const manifest = ConfigJsonText.parse(
-        fs.readFileSync(
-          path.resolve(__dirname, "..", "..", "..", "..", "package.json"),
-          "utf8",
-        ),
-      ) as { version?: unknown };
-      ownPackageVersionCache =
-        typeof manifest.version === "string" ? manifest.version : "unknown";
-    } catch {
-      ownPackageVersionCache = "unknown";
-    }
-  }
-  return ownPackageVersionCache;
-}
-
-let ownPackageVersionCache: string | undefined;
-
 /**
  * Content-addressed cache path for isolated orphan lowering, or `null` when the
  * source cannot be read or private cache storage is unavailable.
@@ -1326,7 +1327,7 @@ function orphanCacheFile(
   const key = crypto
     .createHash("sha256")
     .update(compiler)
-    .update(`\0ttsc@${ownPackageVersion()}`)
+    .update(`\0ttsc@${ttscPackageVersion()}`)
     // The emit policy decides the lowering, so it is part of the key: a cache
     // filled under an earlier policy must not answer for the current one.
     .update(`\0${runtimeBuildPath().RuntimeIsolatedEmit.policyKey()}`)
@@ -1554,7 +1555,7 @@ function serveBuiltDependency(
   if (emitted === null) {
     return null;
   }
-  servedBuilds.set(real, built);
+  rememberInMap(servedBuilds, real, built, MAX_SERVED_BUILDS);
   return {
     emittedFile: emitted,
     moduleOptions: built.moduleOptions,
@@ -2529,7 +2530,8 @@ function owningTsconfig(real: string): string | null {
       real,
       recordPluginDescriptorProjectInputs,
     );
-    if (!recording) nearestConfigs.set(directory, nearest);
+    if (!recording)
+      rememberInMap(nearestConfigs, directory, nearest, MAX_NEAREST_CONFIGS);
   }
   if (nearest === null) return null;
   // The project this selects is built once per process (`ensureProjectBuilt`),
@@ -2609,144 +2611,5 @@ function resolveDependencySourceRoot(
       rootDir,
       project.compilerOptions.composite,
     ),
-  );
-}
-
-/**
- * Map the JavaScript extension a relative `specifier` carries to the TypeScript
- * source extensions tsgo would have emitted it from. Running from source, a
- * `"./x.js"` import (whether authored or rewritten from `"./x.ts"` by
- * `--rewriteRelativeImportExtensions`) has no `.js` on disk — only `./x.ts`.
- */
-const JS_TO_TS_EXTENSIONS: ReadonlyMap<string, readonly string[]> = new Map([
-  [".js", [".ts", ".tsx"]],
-  [".jsx", [".tsx"]],
-  [".mjs", [".mts"]],
-  [".cjs", [".cts"]],
-]);
-
-/** Candidate sources that can satisfy one missing JavaScript spelling. */
-function typescriptSourcesForJavaScriptSpecifier(file: string): string[] {
-  const extension = path.extname(file).toLowerCase();
-  const substitutions = JS_TO_TS_EXTENSIONS.get(extension);
-  if (substitutions === undefined) return [];
-  const stem = file.slice(0, file.length - extension.length);
-  return substitutions.map((candidate) => stem + candidate);
-}
-
-/**
- * Rescue a `specifier` that Node's resolver rejected: map a JavaScript
- * extension back to its TypeScript source, or probe candidate extensions /
- * directory indexes for an extensionless form. Returns a `file:` URL for the
- * first match, or `null` when nothing matches.
- *
- * Handles three shapes:
- *
- * - A relative specifier (`./x`) resolved against a `file:` parent — a normal
- *   `import`/`require` inside a served module. An `import` names it as a URL,
- *   as it does an absolute path, so `%20` is a space there and `#` ends the
- *   path. In a `require` both are plain text;
- * - A `file:` URL, as `new URL("./x.js", import.meta.url)` gives to `import()`
- *   and to a `Worker` (samchon/ttsc#2547);
- * - An already-absolute specifier with no parent — the main entry of a
- *   `child_process.fork(__dirname + "/servant.js")`. fork's main module reaches
- *   the resolve hook as an absolute `.js` path with `parentURL` undefined, and
- *   run-from-source ships only the `.ts`, so without this the child dies with
- *   `Cannot find module servant.js` and a tgrid master waits on it forever.
- */
-function probeRescuableSpecifier(
-  specifier: string,
-  parentURL: string | undefined,
-  imported: boolean,
-): string | null {
-  const relative = isRelativeSpecifier(specifier);
-  const inFile = parentURL?.startsWith("file:") === true;
-  if (relative && !inFile) return null;
-  const url =
-    imported &&
-    (/^file:/i.test(specifier) ||
-      (inFile && (relative || specifier.startsWith("/"))));
-  // A `?query` / `#hash` suffix is part of module identity, not the path; strip
-  // it before resolving and re-attach it to the resolved URL so a loader keying
-  // on the suffix (and `import.meta.url`) sees it preserved. In a path both
-  // characters belong to the name (samchon/ttsc#2758).
-  const suffixStart = url ? specifier.search(/[?#]/) : -1;
-  const suffix = suffixStart === -1 ? "" : specifier.slice(suffixStart);
-  const pathname =
-    suffixStart === -1 ? specifier : specifier.slice(0, suffixStart);
-  let base: string;
-  if (url) {
-    const named = pathOfFileURL(pathname, parentURL);
-    if (named === null) return null;
-    base = named;
-  } else if (relative) {
-    base = path.resolve(path.dirname(fileURLToPath(parentURL!)), pathname);
-  } else if (path.isAbsolute(pathname)) {
-    base = pathname;
-  } else {
-    return null;
-  }
-  const withSuffix = (candidate: string): string =>
-    pathToFileURL(candidate).href + suffix;
-
-  const jsExtension = path.extname(base).toLowerCase();
-  const tsExtensions = JS_TO_TS_EXTENSIONS.get(jsExtension);
-  if (tsExtensions !== undefined) {
-    const stem = base.slice(0, base.length - jsExtension.length);
-    for (const extension of tsExtensions) {
-      const candidate = stem + extension;
-      if (RuntimeFilesystem.isFile(candidate)) {
-        return withSuffix(candidate);
-      }
-    }
-    return null;
-  }
-  if (hasConcreteExtension(pathname)) {
-    return null;
-  }
-  for (const extension of RESOLVABLE_EXTENSIONS) {
-    const candidate = base + extension;
-    if (RuntimeFilesystem.isFile(candidate)) {
-      return withSuffix(candidate);
-    }
-  }
-  for (const extension of RESOLVABLE_EXTENSIONS) {
-    const candidate = path.join(base, `index${extension}`);
-    if (RuntimeFilesystem.isFile(candidate)) {
-      return withSuffix(candidate);
-    }
-  }
-  return null;
-}
-
-/**
- * The path a file URL names, or `null` for one that names no path, such as an
- * encoded separator. Node's own error then stands.
- */
-function pathOfFileURL(specifier: string, parentURL?: string): string | null {
-  try {
-    return path.resolve(fileURLToPath(new URL(specifier, parentURL)));
-  } catch {
-    return null;
-  }
-}
-
-function isRelativeSpecifier(specifier: string): boolean {
-  return (
-    specifier === "." ||
-    specifier === ".." ||
-    specifier.startsWith("./") ||
-    specifier.startsWith("../")
-  );
-}
-
-/** True when `specifier` already carries an extension Node can load directly. */
-function hasConcreteExtension(specifier: string): boolean {
-  return /\.(?:[cm]?jsx?|json|node|[cm]?tsx?)$/i.test(specifier);
-}
-
-function isTypeScriptSource(filename: string): boolean {
-  return TYPESCRIPT_EXTENSIONS.some((extension) =>
-    filename.endsWith(extension),
   );
 }

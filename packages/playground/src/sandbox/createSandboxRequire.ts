@@ -212,8 +212,9 @@ export function createSandboxRequire(
             // one retain the historical packed-file fallback.
             resolvePackageEntry(pkg, subpath);
     }
-    resolvedSpecifiers.set(cacheKey, resolved);
-    return resolved;
+    const verified = resolved !== null && has(resolved) ? resolved : null;
+    resolvedSpecifiers.set(cacheKey, verified);
+    return verified;
   };
 
   const evaluate = (key: string): ModuleObj => {
@@ -230,7 +231,7 @@ export function createSandboxRequire(
       }
       const localRequire = (specifier: string): unknown => {
         const resolved = resolveSpecifier(specifier, key);
-        if (!resolved || !has(resolved)) {
+        if (resolved === null) {
           throw moduleNotFound(specifier, ` (from ${key})`);
         }
         return evaluate(resolved).exports;
@@ -285,7 +286,7 @@ export function createSandboxRequire(
 
   return (specifier: string): unknown => {
     const resolved = resolveSpecifier(specifier, null);
-    if (!resolved || !has(resolved)) {
+    if (resolved === null) {
       throw moduleNotFound(specifier, "");
     }
     return evaluate(resolved).exports;

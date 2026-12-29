@@ -5,6 +5,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { beginTtscTransformBuild } from "../../../../../packages/unplugin/src/core/transform/cache/beginTtscTransformBuild";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { transformProject } from "../../../../../packages/unplugin/src/core/transform/generation/transformProject";
@@ -344,7 +345,7 @@ async function assertCompilerSource(): Promise<void> {
   // Nothing can prove a fresh-only failure again, so no cache may keep it.
   notifyFailedGenerationInputs(
     hooks,
-    { ...cached, freshDeliveryOnly: true },
+    { ...cached, authority: GenerationAuthority.FRESH_SINGLE },
     file,
     selection,
   );

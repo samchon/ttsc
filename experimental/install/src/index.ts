@@ -21,7 +21,7 @@ const platformPackage = `@ttsc/${platformKey}`;
 const platformTarball = `ttsc-${platformKey}`;
 const packageTarballs = ["banner", "lint", "paths", "strip"];
 const allTarballs = ["ttsc", platformTarball, ...packageTarballs];
-const registryDependencies = ["typescript@^7.0.2"];
+const registryDependencies = ["typescript@^7.1.2"];
 const { runIndependent } = createRequire(import.meta.url)(
   "../../test-unplugin/src/contracts/run-independent.cjs",
 );
@@ -75,7 +75,7 @@ async function main() {
         platformPackage,
         "typescript",
         ...packageTarballs.map((name) => `@ttsc/${name}`),
-      ].map((name) => [name, name === "typescript" ? "^7.0.2" : "*"]),
+      ].map((name) => [name, name === "typescript" ? "^7.1.2" : "*"]),
     );
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
   }

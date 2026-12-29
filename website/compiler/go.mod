@@ -1,6 +1,6 @@
 module github.com/samchon/ttsc/website/compiler
 
-go 1.26
+go 1.27
 
 // The website's playground wasm is a downstream consumer of @ttsc/wasm. It
 // imports the host helper, the @ttsc/lint engine and typia's transform and wires

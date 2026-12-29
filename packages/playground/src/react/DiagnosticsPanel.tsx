@@ -15,10 +15,12 @@ import type { ICompilerService } from "../structures/ICompilerService";
  */
 export function DiagnosticsPanel({
   diagnostics,
+  defaultExpanded = false,
 }: {
   diagnostics: ICompilerService.IDiagnostic[];
+  defaultExpanded?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const errorCount = diagnostics.filter((d) => d.severity === "error").length;
   const warnCount = diagnostics.filter((d) => d.severity === "warning").length;
 

@@ -48,6 +48,7 @@ type typeScriptFiles struct {
   identityRoot      string
   identityRootReady bool
   rawProgram        map[string]*artifactInventory
+  preloaded         map[string]*artifactInventory
   rawSources        []*shimast.SourceFile
   programIndexed    bool
   program           map[string]*artifactInventory
@@ -79,6 +80,7 @@ func newTypeScriptLoaderWithSources(
     projectKey:       normalizedRoot,
     root:             normalizedRoot,
     rawProgram:       program,
+    preloaded:        map[string]*artifactInventory{},
     rawSources:       sources,
     program:          map[string]*artifactInventory{},
     programIDs:       map[string]*artifactInventory{},
@@ -92,7 +94,15 @@ func newTypeScriptLoaderWithSources(
     walks:            map[string]walkedPackage{},
     rooted:           map[string]*rootedPopulation{},
   }
-  return files.loader(nil)
+  loader := files.loader(nil)
+  for _, inventory := range program {
+    if inventory == nil || inventory.Path == "" {
+      continue
+    }
+    files.preloaded[inventory.Path] = inventory
+    files.preloaded[loader.projectPath(inventory.Path)] = inventory
+  }
+  return loader
 }
 
 // loader makes the loader of one boundary.
@@ -189,6 +199,25 @@ func (loader *typeScriptLoader) programModules() []string {
   }
   sort.Strings(modules)
   return modules
+}
+
+// importsOf returns the import bindings of a citing module without pinning its
+// raw AST pointer in the evaluation proof when the inventory was already
+// covered by the evaluation digest.
+func (loader *typeScriptLoader) importsOf(relative string) (map[string]importBinding, bool) {
+  if loader.boundary == nil {
+    if inventory := loader.preloaded[relative]; inventory != nil {
+      return inventory.Imports, true
+    }
+    if inventory := loader.preloaded[loader.projectPath(relative)]; inventory != nil {
+      return inventory.Imports, true
+    }
+  }
+  inventory := loader.inventory(relative)
+  if inventory == nil {
+    return nil, false
+  }
+  return inventory.Imports, true
 }
 
 // inventory returns the scanned form of a project-relative TypeScript file.
@@ -494,14 +523,8 @@ func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
     return physicalTypeScriptPath(cleaned, loader.inputs)
   }
   candidate := filepath.Join(dirIdentity.Path, filepath.Base(cleaned))
-  if info, err := loader.inputs.Lstat(candidate); err == nil && info.Mode().IsRegular() {
-    // The directory is already physical. A regular file is that directory
-    // plus its name; EvalSymlinks would walk the whole path again. A short
-    // name still needs the native expansion.
-    if !strings.Contains(candidate, "~") {
-      return candidate, true
-    }
-    return expandTypeScriptPath(candidate, loader.inputs), true
+  if resolved, ok := resolveSettledRegularFile(candidate, loader.inputs); ok {
+    return resolved, true
   }
   return physicalTypeScriptPath(candidate, loader.inputs)
 }

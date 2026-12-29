@@ -6,6 +6,7 @@ import { unpluginState } from "../../../../../packages/ttsc/src/internal/unplugi
 import { PROJECT_RECORD_DIRECTORY } from "../../../../../packages/unplugin/src/core/bridge/PROJECT_RECORD_DIRECTORY";
 import { prepareProjectRecordDirectory } from "../../../../../packages/unplugin/src/core/bridge/prepareProjectRecordDirectory";
 import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AUTOMATIC_RULE_GLOBS } from "../internal/adapter-next/AUTOMATIC_RULE_GLOBS";
 import { LOADER } from "../internal/adapter-next/LOADER";
@@ -62,19 +63,23 @@ export async function test_next_adapter_wires_both_bundlers(): Promise<void> {
   );
 
   const rules = config.turbopack?.rules ?? {};
+  const ledger = new TestFailureLedger();
   for (const glob of AUTOMATIC_RULE_GLOBS) {
-    const loaders = loadersOf(rules[glob]);
-    assert.ok(
-      loaders.some(isTtscLoader),
-      `${glob} must route through ${LOADER}`,
-    );
-    const entry = loaders.find(isTtscLoader) as { options?: unknown };
-    assert.deepEqual(
-      entry.options,
-      options,
-      `${glob} must receive the wrapper's own options`,
-    );
+    ledger.row(`rule ${glob}`, () => {
+      const loaders = loadersOf(rules[glob]);
+      assert.ok(
+        loaders.some(isTtscLoader),
+        `${glob} must route through ${LOADER}`,
+      );
+      const entry = loaders.find(isTtscLoader) as { options?: unknown };
+      assert.deepEqual(
+        entry.options,
+        options,
+        `${glob} must receive the wrapper's own options`,
+      );
+    });
   }
+  ledger.throwIfFailed("automatic turbopack rule forwarding rows failed");
 
   // The webpack half is unchanged and must stay so.
   const webpackConfig = config.webpack?.({ plugins: [] }, {}) as {

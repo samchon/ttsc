@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
@@ -85,6 +86,7 @@ export function test_complete_snapshot_reproves_unreadable_candidate_appearance(
     membershipPolicy: readProjectMembershipPolicy(
       path.join(root, "tsconfig.json"),
     ),
+    authority: GenerationAuthority.INCOMPLETE,
     result,
     inputHashes: {},
   };
@@ -100,7 +102,7 @@ export function test_complete_snapshot_reproves_unreadable_candidate_appearance(
     assert.equal(project.complete, true);
     cached.inputHashes = project.hashes;
     cached.projectDirectories = project.projectDirectories;
-    cached.projectSnapshotComplete = true;
+    cached.authority = GenerationAuthority.REUSABLE;
     const selected = selectExternalInputPaths({
       filesystem,
       membershipPolicy: cached.membershipPolicy,
@@ -178,6 +180,7 @@ export function test_complete_snapshot_reproves_unreadable_candidate_appearance(
       TRANSFORM_RESULT_FILESYSTEM.set(presentResult, filesystem);
       try {
         const present: TtscCachedProjectTransform = {
+          authority: GenerationAuthority.INCOMPLETE,
           projectRoot: root,
           tsconfig: cached.tsconfig,
           membershipPolicy: cached.membershipPolicy,
@@ -195,7 +198,9 @@ export function test_complete_snapshot_reproves_unreadable_candidate_appearance(
         assert.equal(observed.complete, true);
         present.inputHashes = observed.hashes;
         present.projectDirectories = observed.projectDirectories;
-        present.projectSnapshotComplete = observed.complete;
+        present.authority = observed.complete
+          ? GenerationAuthority.REUSABLE
+          : GenerationAuthority.INCOMPLETE;
         const inputs = selectExternalInputPaths({
           filesystem,
           membershipPolicy: present.membershipPolicy,

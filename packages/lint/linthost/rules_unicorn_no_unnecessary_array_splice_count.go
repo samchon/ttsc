@@ -20,13 +20,10 @@ func (unicornNoUnnecessaryArraySpliceCount) Visits() []shimast.Kind {
 }
 func (unicornNoUnnecessaryArraySpliceCount) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return
   }
   access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
   method := identifierText(access.Name())
   if method != "splice" && method != "toSpliced" {
     return

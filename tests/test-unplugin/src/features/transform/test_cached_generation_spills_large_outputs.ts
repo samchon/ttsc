@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TransformOutputSpill } from "../../../../../packages/unplugin/src/core/transform/cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { disposeCachedTransform } from "../../../../../packages/unplugin/src/core/transform/cache/disposeCachedTransform";
@@ -49,10 +50,10 @@ export async function test_cached_generation_spills_large_outputs(): Promise<voi
     sourceMaps: { [relative]: map },
   };
   const cached: TtscCachedProjectTransform = {
+    authority: GenerationAuthority.REUSABLE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(tsconfig),
     projectRoot: root,
-    projectSnapshotComplete: true,
     result,
     tsconfig,
   };

@@ -5,7 +5,6 @@ package linthost
 import (
   "slices"
   "strings"
-  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -28,10 +27,6 @@ type bindingFacts struct {
   written map[*lexicalBinding]bool
 }
 
-// writtenCollectCount counts the searches for the written bindings of a
-// file. A test requires one for each file.
-var writtenCollectCount atomic.Int64
-
 func bindingFactsOf(ctx *Context) *bindingFacts {
   if cached, ok := ctx.fileValue(bindingFactsKey{}); ok {
     return cached.(*bindingFacts)
@@ -53,7 +48,6 @@ func (facts *bindingFacts) writes(ctx *Context, binding *lexicalBinding) bool {
 // writtenBindings returns the bindings the file writes to after their
 // declaration, with those that a second `var` declares again.
 func writtenBindings(ctx *Context) map[*lexicalBinding]bool {
-  writtenCollectCount.Add(1)
   written := map[*lexicalBinding]bool{}
   forEachFileNodeOf(ctx, writeKinds, func(node *shimast.Node) {
     for _, target := range writeTargetIdentifiers(node) {

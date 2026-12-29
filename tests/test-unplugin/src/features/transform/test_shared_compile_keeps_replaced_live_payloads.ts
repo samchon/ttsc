@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -128,14 +129,18 @@ export async function test_shared_compile_keeps_replaced_live_payloads(): Promis
   await publish("third", "d".repeat(32), interrupted);
   assert.ok(missed);
   assert.ok(present("first"), "a returning reader lost its module");
+  const ledger = new TestFailureLedger();
   for (const [result, mode] of [
     [first, "first"],
     [second, "second"],
   ] as const) {
-    assert.equal(result.typescript["main.ts"], mode);
-    assert.equal(result.typescript["common.ts"], common);
-    assert.deepEqual(result.sourceMaps?.["main.ts"], sourceMap(mode));
+    ledger.row(`adopted live payload ${mode}`, () => {
+      assert.equal(result.typescript["main.ts"], mode);
+      assert.equal(result.typescript["common.ts"], common);
+      assert.deepEqual(result.sourceMaps?.["main.ts"], sourceMap(mode));
+    });
   }
+  ledger.throwIfFailed("replaced live payload rows failed");
 
   const expired = new Date(Date.now() - 48 * 3_600_000);
   fs.utimesSync(held, expired, expired);

@@ -20,14 +20,10 @@ func (unicornPreferDomNodeRemove) Visits() []shimast.Kind {
 }
 func (unicornPreferDomNodeRemove) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  if identifierText(access.Name()) != "removeChild" {
+  if identifierText(call.Expression.AsPropertyAccessExpression().Name()) != "removeChild" {
     return
   }
   if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {

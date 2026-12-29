@@ -5,6 +5,7 @@ package heapprofile
 
 import (
   "fmt"
+  "io"
   "os"
   "os/signal"
   "path/filepath"
@@ -65,10 +66,7 @@ func Watch(args []string) func() {
         return
       case <-requests:
         sequence++
-        name := filepath.Join(dir, fmt.Sprintf("%d-%d.heap.pb.gz", os.Getpid(), sequence))
-        if err := atomicfile.Stream(name, Write); err != nil {
-          fmt.Fprintf(os.Stderr, "@ttsc/lint: write watch heap profile: %v\n", err)
-        }
+        writeSnapshot(dir, sequence, os.Stderr)
       }
     }
   }()
@@ -76,5 +74,12 @@ func Watch(args []string) func() {
     signal.Stop(requests)
     close(stop)
     <-done
+  }
+}
+
+func writeSnapshot(dir string, sequence int, stderr io.Writer) {
+  name := filepath.Join(dir, fmt.Sprintf("%d-%d.heap.pb.gz", os.Getpid(), sequence))
+  if err := atomicfile.Stream(name, Write); err != nil {
+    fmt.Fprintf(stderr, "@ttsc/lint: write watch heap profile: %v\n", err)
   }
 }

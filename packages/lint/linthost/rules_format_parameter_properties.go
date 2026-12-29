@@ -36,11 +36,8 @@ func (formatParameterProperties) Visits() []shimast.Kind {
 }
 
 func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   ctor := node.AsConstructorDeclaration()
-  if ctor == nil || ctor.Parameters == nil {
+  if ctor.Parameters == nil {
     return
   }
   params := ctor.Parameters.Nodes
@@ -94,9 +91,6 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   b.WriteString("(")
   b.WriteString(layout.eol)
   for i, p := range params {
-    if p == nil {
-      return
-    }
     ps := shimscanner.SkipTrivia(src, p.Pos())
     pe := p.End()
     if ps < 0 || pe < ps || pe > len(src) {

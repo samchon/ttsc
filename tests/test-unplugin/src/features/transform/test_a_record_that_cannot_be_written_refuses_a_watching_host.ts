@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { TtscProjectRecordUnwritableError } from "../../../../../packages/unplugin/src/core/transform/errors/TtscProjectRecordUnwritableError";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createModuleDeliveryFixture } from "../../internal/transform-project-cache/createModuleDeliveryFixture";
 
 /**
@@ -64,14 +65,18 @@ export async function test_a_record_that_cannot_be_written_refuses_a_watching_ho
   const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
   process.on("warning", onWarning);
   try {
+    const ledger = new TestFailureLedger();
     for (const delivery of ["first", "second"]) {
-      assert.equal(
-        await deliver(folder("blocked"), false),
-        fixture.code,
-        delivery,
-      );
-      assert.equal(fixture.cache.get(fixture.key), generation, delivery);
+      await ledger.rowAsync(`blocked build ${delivery}`, async () => {
+        assert.equal(
+          await deliver(folder("blocked"), false),
+          fixture.code,
+          delivery,
+        );
+        assert.equal(fixture.cache.get(fixture.key), generation, delivery);
+      });
     }
+    ledger.throwIfFailed("blocked build delivery rows failed");
     await turn();
     assert.deepEqual(registered, []);
     assert.equal(withdrawals, 2, "each output is withdrawn from the host");

@@ -87,11 +87,6 @@ type facadeOutput struct {
   source []byte
 }
 
-// writeFacades writes each output and names it on the standard output.
-func writeFacades(outputs []facadeOutput) error {
-  return writeFacadesTo(outputs, os.Stdout)
-}
-
 func writeFacadesTo(outputs []facadeOutput, stdout io.Writer) error {
   for _, output := range outputs {
     if err := os.MkdirAll(filepath.Dir(output.path), 0o755); err != nil {
@@ -135,12 +130,6 @@ func staleFacades(facadeRoot string, outputs []facadeOutput) ([]string, error) {
 type bridge struct {
   rel string
   pkg *types.Package
-}
-
-// generate loads every bridge below bridgeRoot and renders its facade below
-// facadeRoot.
-func generate(bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
-  return generateWith(bridgeRoot, facadeRoot, loadBridge)
 }
 
 func generateWith(bridgeRoot string, facadeRoot string, load func(dir, importPath string) (*types.Package, error)) ([]facadeOutput, error) {
@@ -246,11 +235,21 @@ func concurrently(count int, work func(index int)) {
 // loadBridge type-checks the bridge package rooted at dir. Tests and nested
 // packages are not part of a bridge's public surface.
 func loadBridge(dir string, importPath string) (*types.Package, error) {
-  loaded, err := packages.Load(&packages.Config{
-    Dir:  dir,
-    Env:  standaloneModuleEnv(),
-    Mode: packages.NeedName | packages.NeedTypes,
-  }, ".")
+  return loadBridgeWith(dir, importPath, func(loadDir string) ([]*packages.Package, error) {
+    return packages.Load(&packages.Config{
+      Dir:  loadDir,
+      Env:  standaloneModuleEnv(),
+      Mode: packages.NeedName | packages.NeedTypes,
+    }, ".")
+  })
+}
+
+func loadBridgeWith(
+  dir string,
+  importPath string,
+  load func(dir string) ([]*packages.Package, error),
+) (*types.Package, error) {
+  loaded, err := load(dir)
   if err != nil {
     return nil, fmt.Errorf("load %s: %w", importPath, err)
   }

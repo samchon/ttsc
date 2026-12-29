@@ -27,7 +27,7 @@ import { SuppliedChild, suppliedGraphHost } from "./internal/suppliedGraphHost";
  *
  * @evidence contracts/testing.md#behavioral-verification The public session drives its real publication, daemon, transport and state owners; the log holds every start, question, server request and end in the order they happened.
  * @evidence contracts/testing.md#independent-expectations Each log is written out from the rule it shows: a changed sidecar is gone before its successor starts, and a set is asked for once more only when a source that can add to it changed. The server's answers are the recorded ones of the shared contract.
- * @evidence contracts/testing.md#distinguishing-cases Each part of a sidecar's identity changes alone. A cancelled question contrasts with a cancelled admission, and a set that fills, empties, stays empty or cannot grow with the others.
+ * @evidence contracts/testing.md#distinguishing-cases Each part of a sidecar's identity changes alone. A cancelled question contrasts with a cancelled admission and a cancellation during replaced-proof release, and a set that fills, empties, stays empty or cannot grow with the others.
  * @evidence contracts/testing.md#execution-ownership Supplied programs and streams in this process; nothing is started. Every session is closed and the temporary directory removed.
  */
 export async function test_ttscgraph_session_retires_what_a_publication_replaces(): Promise<void> {
@@ -101,12 +101,21 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
     };
     return child;
   };
+  let releasing: (() => Promise<void>) | undefined;
+  let currentCalls = 0;
   const supplied = suppliedGraphHost({
     temporary,
     env,
     plugins: () => plugins,
     building: async () => {
       discoveries++;
+    },
+    current: () => {
+      currentCalls++;
+      return false;
+    },
+    releasing: async () => {
+      await releasing?.();
     },
     spawn,
   });
@@ -200,6 +209,31 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
       plugins = [docs];
     }
     assert.deepEqual(supplied.ran, [], "a retired sidecar was asked again");
+
+    // 2b. Cancelling while releasing the replaced proof must detach it first so
+    // the next request neither checks nor releases that proof a second time.
+    {
+      const controller = new AbortController();
+      releasing = async () => {
+        controller.abort();
+      };
+      await assert.rejects(session.graph({ signal: controller.signal }), {
+        name: "AbortError",
+      });
+      releasing = undefined;
+      currentCalls = 0;
+      await session.graph();
+      assert.equal(
+        currentCalls,
+        0,
+        "next request must never invoke isCurrent() on an already-released proof",
+      );
+      assert.equal(
+        supplied.released.proofs,
+        discoveries - 1,
+        "replaced proof must never be released a second time",
+      );
+    }
 
     // 3. A changed source asks once more only when it can add to the set.
     for (const [step, answers, expected] of [

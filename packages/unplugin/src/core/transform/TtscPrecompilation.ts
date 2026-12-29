@@ -23,12 +23,20 @@ import { pluginsAreDisabled } from "./utils/pluginsAreDisabled";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No directory-wide discovery, plugin substitution or skipped proof is introduced; preparation never impersonates a host module delivery.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains host traversal order, explicit effectful selection and separation from delivery; members state context lifetime and failure ownership.
  * @evidence contracts/portability.md#os-neutral-implementation Entries resolve through native path semantics from the current cwd and read through the cache's filesystem boundary; source eligibility uses the adapter's existing shared predicate.
- * @evidence contracts/performance.md#efficient-algorithms Each new context serializes cwd, options and aliases, then resolves and deduplicates E entries and reads their source bytes once. Capture starts without waiting for other entries; native capture and proof retain their own costs. Repeated requests serialize the context but do not reread the entries.
+ * @evidence contracts/performance.md#efficient-algorithms Reference-identical repeated `(cwd, options, aliasPaths, epoch)` requests return in O(1) without serializing. Each distinct context serializes cwd, options and aliases once, then resolves and deduplicates E entries and reads their source bytes once. Capture starts without waiting for other entries; native capture and proof retain their own costs.
  * @evidence contracts/performance.md#reuse-equivalent-work One latest context per cache and epoch starts each entry once; ordinary project keys deduplicate entries in the same project. Context equality controls scheduling only, and retained results still need normal admission.
- * @evidence contracts/performance.md#bound-retention-and-release-resources A WeakMap retains one context string per live cache. Startup rejection handlers consume each detached promise; running captures and native resources remain cache-owned and withdrawal disposes their fulfilled generations. No cancellation deadline or entry-count cap is added.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A WeakMap retains one latest context record per live cache. Startup rejection handlers consume each detached promise; running captures and native resources remain cache-owned and withdrawal disposes their fulfilled generations. No cancellation deadline or entry-count cap is added.
  */
 export namespace TtscPrecompilation {
-  const contexts = new WeakMap<TtscTransformCache, string>();
+  interface SchedulingContext {
+    readonly aliasPaths: Record<string, string[]> | undefined;
+    readonly context: string;
+    readonly cwd: string;
+    readonly epoch: number | undefined;
+    readonly options: ResolvedTtscUnpluginOptions;
+  }
+
+  const contexts = new WeakMap<TtscTransformCache, SchedulingContext>();
 
   /**
    * Start every eligible explicit entry without waiting for its siblings.
@@ -62,14 +70,22 @@ export namespace TtscPrecompilation {
     // options under another directory select different work, even if the
     // host retains its cache; capture coordinates must belong to this call.
     const cwd = currentDirectory();
-    const context = JSON.stringify([
-      cwd,
-      options,
-      aliasPaths,
-      transformCacheEpoch(cache),
-    ]);
-    if (contexts.get(cache) === context) return;
-    contexts.set(cache, context);
+    const epoch = transformCacheEpoch(cache);
+    const previous = contexts.get(cache);
+    if (
+      previous !== undefined &&
+      previous.cwd === cwd &&
+      previous.options === options &&
+      previous.aliasPaths === aliasPaths &&
+      previous.epoch === epoch
+    )
+      return;
+    const context = JSON.stringify([cwd, options, aliasPaths, epoch]);
+    if (previous?.context === context) {
+      contexts.set(cache, { aliasPaths, context, cwd, epoch, options });
+      return;
+    }
+    contexts.set(cache, { aliasPaths, context, cwd, epoch, options });
     const entries = new Set<string>();
     const filesystem = transformFilesystem(cache);
     for (const entry of options.precompile) {

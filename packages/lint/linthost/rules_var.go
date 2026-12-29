@@ -638,29 +638,23 @@ func bindingNamesIntroducedBy(node *shimast.Node) []string {
   }
   switch node.Kind {
   case shimast.KindVariableDeclaration:
-    if decl := node.AsVariableDeclaration(); decl != nil {
-      if name := identifierText(decl.Name()); name != "" {
-        return []string{name}
-      }
+    if name := identifierText(node.AsVariableDeclaration().Name()); name != "" {
+      return []string{name}
     }
   case shimast.KindParameter:
-    if decl := node.AsParameterDeclaration(); decl != nil {
-      if name := identifierText(decl.Name()); name != "" {
-        return []string{name}
-      }
+    if name := identifierText(node.AsParameterDeclaration().Name()); name != "" {
+      return []string{name}
     }
   case shimast.KindBindingElement:
     // A leaf of a destructuring pattern (`{ a }`, `[a]`, `{ k: a }`,
     // `...rest`). Only the element's own bound name counts; nested patterns
     // are their own BindingElement descendants, and the default-value
     // initializer is a value reference, not a binding.
-    if elem := node.AsBindingElement(); elem != nil {
-      if name := identifierText(elem.Name()); name != "" {
-        return []string{name}
-      }
+    if name := identifierText(node.AsBindingElement().Name()); name != "" {
+      return []string{name}
     }
   case shimast.KindFunctionDeclaration:
-    if decl := node.AsFunctionDeclaration(); decl != nil && decl.Body != nil {
+    if decl := node.AsFunctionDeclaration(); decl.Body != nil {
       if name := identifierText(decl.Name()); name != "" {
         return []string{name}
       }
@@ -677,7 +671,7 @@ func bindingNamesIntroducedBy(node *shimast.Node) []string {
     // `catch (e)` — the catch binding. A destructured catch binding
     // (`catch ({ e })`) has its leaves counted via the BindingElement
     // descendants, so only a plain identifier binding counts here.
-    if catch := node.AsCatchClause(); catch != nil && catch.VariableDeclaration != nil {
+    if catch := node.AsCatchClause(); catch.VariableDeclaration != nil {
       if name := identifierText(catch.VariableDeclaration.Name()); name != "" {
         return []string{name}
       }
@@ -1093,51 +1087,37 @@ func preferConstAssignmentTargetHasMember(node *shimast.Node) bool {
   case shimast.KindParenthesizedExpression:
     return preferConstAssignmentTargetHasMember(stripParens(node))
   case shimast.KindNonNullExpression:
-    if expression := node.AsNonNullExpression(); expression != nil {
-      return preferConstAssignmentTargetHasMember(expression.Expression)
-    }
+    return preferConstAssignmentTargetHasMember(node.AsNonNullExpression().Expression)
   case shimast.KindAsExpression:
-    if expression := node.AsAsExpression(); expression != nil {
-      return preferConstAssignmentTargetHasMember(expression.Expression)
-    }
+    return preferConstAssignmentTargetHasMember(node.AsAsExpression().Expression)
   case shimast.KindTypeAssertionExpression:
-    if expression := node.AsTypeAssertion(); expression != nil {
-      return preferConstAssignmentTargetHasMember(expression.Expression)
-    }
+    return preferConstAssignmentTargetHasMember(node.AsTypeAssertion().Expression)
   case shimast.KindSatisfiesExpression:
-    if expression := node.AsSatisfiesExpression(); expression != nil {
-      return preferConstAssignmentTargetHasMember(expression.Expression)
-    }
+    return preferConstAssignmentTargetHasMember(node.AsSatisfiesExpression().Expression)
   case shimast.KindArrayLiteralExpression:
-    if array := node.AsArrayLiteralExpression(); array != nil && array.Elements != nil {
-      for _, element := range array.Elements.Nodes {
+    if elements := node.AsArrayLiteralExpression().Elements; elements != nil {
+      for _, element := range elements.Nodes {
         if preferConstAssignmentTargetHasMember(element) {
           return true
         }
       }
     }
   case shimast.KindObjectLiteralExpression:
-    if object := node.AsObjectLiteralExpression(); object != nil && object.Properties != nil {
-      for _, property := range object.Properties.Nodes {
+    if properties := node.AsObjectLiteralExpression().Properties; properties != nil {
+      for _, property := range properties.Nodes {
         if preferConstAssignmentTargetHasMember(property) {
           return true
         }
       }
     }
   case shimast.KindSpreadElement:
-    if spread := node.AsSpreadElement(); spread != nil {
-      return preferConstAssignmentTargetHasMember(spread.Expression)
-    }
+    return preferConstAssignmentTargetHasMember(node.AsSpreadElement().Expression)
   case shimast.KindSpreadAssignment:
-    if spread := node.AsSpreadAssignment(); spread != nil {
-      return preferConstAssignmentTargetHasMember(spread.Expression)
-    }
+    return preferConstAssignmentTargetHasMember(node.AsSpreadAssignment().Expression)
   case shimast.KindPropertyAssignment:
-    if property := node.AsPropertyAssignment(); property != nil {
-      return preferConstAssignmentTargetHasMember(property.Initializer)
-    }
+    return preferConstAssignmentTargetHasMember(node.AsPropertyAssignment().Initializer)
   case shimast.KindBinaryExpression:
-    if expression := node.AsBinaryExpression(); expression != nil && expression.OperatorToken != nil &&
+    if expression := node.AsBinaryExpression(); expression.OperatorToken != nil &&
       expression.OperatorToken.Kind == shimast.KindEqualsToken {
       return preferConstAssignmentTargetHasMember(expression.Left)
     }

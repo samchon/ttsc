@@ -50,9 +50,6 @@ import (
 // defaultInternalPrefix is the TypeScript 7.1 compiler's internal tree.
 const defaultInternalPrefix = "github.com/microsoft/TypeScript/tsc/internal/"
 
-// tsgoInternalPrefix is the internal tree of the target being generated.
-var tsgoInternalPrefix = defaultInternalPrefix
-
 // Packages for which we generate a shim. Mirrors tsgolint's list with
 // project/lsp/lsproto removed for the current host boundary and the rest kept
 // verbatim so gen_shims output stays comparable across projects.
@@ -126,7 +123,7 @@ func main() {
   }
 }
 
-func run(args []string, stdout io.Writer, gen func(shimRoot string) ([]generatedFile, error)) error {
+func run(args []string, stdout io.Writer, gen func(shimRoot, internalPrefix string) ([]generatedFile, error)) error {
   fs := flag.NewFlagSet("gen_shims", flag.ContinueOnError)
   fs.SetOutput(io.Discard)
   shimRoot := fs.String("shim", "./bridge", "shim root of the compiler target")
@@ -135,9 +132,8 @@ func run(args []string, stdout io.Writer, gen func(shimRoot string) ([]generated
   if err := fs.Parse(args); err != nil {
     return err
   }
-  tsgoInternalPrefix = *internal
 
-  outputs, err := gen(*shimRoot)
+  outputs, err := gen(*shimRoot, *internal)
   if err != nil {
     return err
   }
@@ -161,11 +157,6 @@ func staleFiles(outputs []generatedFile) []string {
   return stale
 }
 
-// writeFiles writes each output and names it on the standard output.
-func writeFiles(outputs []generatedFile) error {
-  return writeFilesTo(outputs, os.Stdout)
-}
-
 func writeFilesTo(outputs []generatedFile, stdout io.Writer) error {
   for _, output := range outputs {
     if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
@@ -178,16 +169,30 @@ func writeFilesTo(outputs []generatedFile, stdout io.Writer) error {
 
 // generate renders every shim of the target rooted at shimRoot without writing
 // it, so -check and a regeneration share one output.
-func generate(shimRoot string) ([]generatedFile, error) {
-  fullNames := make([]string, len(packagesToShim))
-  for i, pkg := range packagesToShim {
-    fullNames[i] = tsgoInternalPrefix + pkg
-  }
+func generate(shimRoot, internalPrefix string) ([]generatedFile, error) {
+  return generateWith(shimRoot, internalPrefix, loadShimPackages)
+}
 
-  loaded, err := packages.Load(&packages.Config{
-    Dir:  path.Join(shimRoot, "ast"), // any shim module works as anchor; they all require the compiler
+func loadShimPackages(dir string, fullNames []string) ([]*packages.Package, error) {
+  return packages.Load(&packages.Config{
+    Dir:  dir, // any shim module works as anchor; they all require the compiler
     Mode: packages.LoadSyntax,
   }, fullNames...)
+}
+
+func generateWith(
+  shimRoot, internalPrefix string,
+  load func(dir string, fullNames []string) ([]*packages.Package, error),
+) ([]generatedFile, error) {
+  if internalPrefix == "" {
+    internalPrefix = defaultInternalPrefix
+  }
+  fullNames := make([]string, len(packagesToShim))
+  for i, pkg := range packagesToShim {
+    fullNames[i] = internalPrefix + pkg
+  }
+
+  loaded, err := load(path.Join(shimRoot, "ast"), fullNames)
   if err != nil {
     return nil, fmt.Errorf("packages.Load: %w", err)
   }
@@ -196,7 +201,7 @@ func generate(shimRoot string) ([]generatedFile, error) {
   }
   var outputs []generatedFile
   for _, pkg := range loaded {
-    files, err := renderShim(pkg.Types, path.Join(shimRoot, strings.TrimPrefix(pkg.PkgPath, tsgoInternalPrefix)))
+    files, err := renderShim(pkg.Types, path.Join(shimRoot, strings.TrimPrefix(pkg.PkgPath, internalPrefix)))
     if err != nil {
       return nil, err
     }

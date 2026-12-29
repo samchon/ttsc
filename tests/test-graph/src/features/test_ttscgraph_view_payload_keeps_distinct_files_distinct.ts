@@ -17,10 +17,12 @@ import { reduce } from "../../../../packages/graph/src/reduce";
  * 2. Reduce a dump mixing an absolute file with two relative ones sharing a
  *    basename.
  * 3. Assert both keep two nodes with distinct ids and a resolvable edge.
+ * 4. Reduce a dump with authored, external, ignored and dual-tagged nodes through
+ *    a read-counting proxy and assert raw.nodes is scanned once.
  *
- * @evidence contracts/testing.md#behavioral-verification reduce preserves distinct node identities and the connecting edge for disjoint and mixed path inputs.
- * @evidence contracts/testing.md#independent-expectations Distinct authored file paths identify distinct declarations; equal basenames must not merge them.
- * @evidence contracts/testing.md#distinguishing-cases Disjoint absolute roots and mixed absolute/relative paths with repeated basenames distinguish injective projection from basename collapse.
+ * @evidence contracts/testing.md#behavioral-verification reduce preserves distinct node identities and the connecting edge for disjoint and mixed path inputs, and computes boundary selection, reroot candidates and drop counters in a single pass over raw.nodes.
+ * @evidence contracts/testing.md#independent-expectations Distinct authored file paths identify distinct declarations; equal basenames must not merge them, and one scan over N input nodes performs at most N element reads.
+ * @evidence contracts/testing.md#distinguishing-cases Disjoint absolute roots and mixed absolute/relative paths with repeated basenames distinguish injective projection from basename collapse; a mixed boundary dump with an indexed-read proxy distinguishes single-pass classification from repeated filter passes.
  * @evidence contracts/testing.md#execution-ownership The named exported src/features entry calls authored operations through the unit loader; fixtures are in-memory and no installed artifact, native build or product process is needed.
  */
 export function test_ttscgraph_view_payload_keeps_distinct_files_distinct(): void {
@@ -104,4 +106,77 @@ export function test_ttscgraph_view_payload_keeps_distinct_files_distinct(): voi
       assert.ok(ids.has(link.target));
     }
   }
+
+  // Work-count guard: boundary filtering, reroot candidates and drop counters
+  // must read each raw.nodes entry once instead of rescanning raw.nodes.
+  const rawNodes = [
+    {
+      id: "/work/src/a.ts#a:function",
+      name: "a",
+      kind: "function",
+      file: "/work/src/a.ts",
+    },
+    {
+      id: "/work/src/b.ts#b:function",
+      name: "b",
+      kind: "function",
+      file: "/work/src/b.ts",
+    },
+    {
+      id: "/work/gen/c.ts#c:function",
+      name: "c",
+      kind: "function",
+      file: "/work/gen/c.ts",
+      ignored: true,
+    },
+    {
+      id: "/work/node_modules/pkg/d.ts#d:function",
+      name: "d",
+      kind: "function",
+      file: "/work/node_modules/pkg/d.ts",
+      external: true,
+    },
+    {
+      id: "/work/node_modules/pkg/e.ts#e:function",
+      name: "e",
+      kind: "function",
+      file: "/work/node_modules/pkg/e.ts",
+      external: true,
+      ignored: true,
+    },
+  ];
+  let nodeElementReads = 0;
+  const countedNodes = new Proxy(rawNodes, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && /^\d+$/.test(prop)) {
+        nodeElementReads++;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const counted = reduce({
+    project: "single-pass",
+    nodes: countedNodes,
+    edges: [
+      {
+        from: "/work/src/a.ts#a:function",
+        to: "/work/src/b.ts#b:function",
+        kind: "calls",
+      },
+    ],
+  });
+  assert.equal(
+    nodeElementReads,
+    rawNodes.length,
+    `reduce() must scan raw.nodes in a single pass (${rawNodes.length} element reads), observed ${nodeElementReads}`,
+  );
+  assert.deepEqual(
+    [
+      counted.counts.nodes,
+      counted.counts.links,
+      counted.counts.droppedExternal,
+      counted.counts.droppedIgnored,
+    ],
+    [2, 1, 2, 1],
+  );
 }

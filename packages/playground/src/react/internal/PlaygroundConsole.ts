@@ -37,6 +37,7 @@ export class PlaygroundConsole {
    * @evidence contracts/common.md#meaningful-documentation Native prose states the operation.
    */
   public push(type: IConsoleMessage["type"], args: unknown[]): void {
+    if (!this.attempt.isCurrent()) return;
     this.pending.push({ type, value: args });
     if (this.pending.length === 1)
       setTimeout(() => {

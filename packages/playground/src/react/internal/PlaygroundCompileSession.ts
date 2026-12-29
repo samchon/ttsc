@@ -8,7 +8,10 @@ import type {
 } from "./PlaygroundCompilerLifecycle";
 import type { PlaygroundDependencySession } from "./PlaygroundDependencySession";
 import type { IPlaygroundExecutionAttempt } from "./PlaygroundExecutionLifecycle";
-import { recoverTerminalCompilerWorker } from "./recoverTerminalCompilerWorker";
+import {
+  recoverTerminalCompilerWorker,
+  requiresCompilerWorkerReplacement,
+} from "./recoverTerminalCompilerWorker";
 
 const DEFAULT_DEBOUNCE_MS = 280;
 
@@ -293,12 +296,9 @@ export class PlaygroundCompileSession {
    * @evidence contracts/common.md#meaningful-documentation Native prose states retry ordering under the documentation skill.
    */
   public async retryBoot(): Promise<void> {
-    const failedGeneration = this.options.lifecycle.capture();
     const retryGeneration = this.invalidateGeneration(
       "compiler retry requested",
-      failedGeneration,
-    );
-    if (retryGeneration === undefined) return;
+    )!;
     await this.options.resetClient();
     if (!retryGeneration.isCurrent()) return;
     try {
@@ -385,6 +385,14 @@ export class PlaygroundCompileSession {
           service.lint({ source: input, options: transformOptions }),
         );
         if (lint === undefined || !isWanted()) return;
+        const terminalLint = lint.diagnostics.find((diagnostic) =>
+          requiresCompilerWorkerReplacement(diagnostic.message),
+        );
+        if (
+          terminalLint !== undefined &&
+          (await this.recoverTerminalWorker(terminalLint.message, generation))
+        )
+          return;
         this.options.onLintDiagnostics(lint.diagnostics);
       } else {
         this.options.onLintDiagnostics([]);

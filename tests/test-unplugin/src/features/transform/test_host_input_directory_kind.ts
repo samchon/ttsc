@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { hostInputStateHash } from "../../../../../packages/unplugin/src/core/transform/inputs/hostInputStateHash";
 import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/validation/captureExternalInputSnapshot";
@@ -13,6 +14,7 @@ import { captureWatchInputBaselines } from "../../../../../packages/unplugin/src
 import { watchInputEvidenceMatchesBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/watchInputEvidenceMatchesBaseline";
 import { watchInputEvidenceMatchesDisk } from "../../../../../packages/unplugin/src/core/transform/watch/watchInputEvidenceMatchesDisk";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -41,6 +43,7 @@ export function test_host_input_directory_kind(): void {
     realpath: { ok: true, path: input },
   } as const;
   const cached = (typed: boolean): TtscCachedProjectTransform => ({
+    authority: GenerationAuthority.INCOMPLETE,
     projectRoot: root,
     tsconfig,
     inputHashes: {},
@@ -77,10 +80,14 @@ export function test_host_input_directory_kind(): void {
     missing: false,
     state: { codec: "predicates", observation },
   } as const;
+  const initialLedger = new TestFailureLedger();
   for (const evidence of [host, graph]) {
-    assert.equal(watchInputEvidenceMatchesDisk(input, evidence), true);
-    assert.equal(watchInputEvidenceMatchesBaseline(evidence, initial), true);
+    initialLedger.row(`initial ${evidence.state.codec}`, () => {
+      assert.equal(watchInputEvidenceMatchesDisk(input, evidence), true);
+      assert.equal(watchInputEvidenceMatchesBaseline(evidence, initial), true);
+    });
   }
+  initialLedger.throwIfFailed("initial directory evidence rows failed");
   assert.deepEqual(compilerGraphInputProofFailures(cached(false)).entries, []);
   const directory = captureExternalInputSnapshot(
     cached(false),
@@ -103,50 +110,61 @@ export function test_host_input_directory_kind(): void {
     state: { codec: "host", hash: hostInputStateHash(input)! },
   } as const;
   assert.equal(watchInputEvidenceMatchesBaseline(fileState, file), true);
+  const prefixLedger = new TestFailureLedger();
   for (const prefix of ["", "\ufeff"]) {
-    fs.writeFileSync(input, prefix + marker);
-    const current = baseline();
-    assert.equal(watchInputEvidenceMatchesDisk(input, graph), false);
-    assert.equal(watchInputEvidenceMatchesBaseline(graph, current), false);
-    assert.equal(watchInputEvidenceMatchesDisk(input, typed), true);
-    assert.equal(watchInputEvidenceMatchesBaseline(typed, current), true);
-    const failures = compilerGraphInputProofFailures(cached(false), () => ({
-      hash,
-      codec: "text",
-      lends: true,
-    }));
-    assert.deepEqual(failures.entries, [
-      { domain: "graph", kind: "content-changed", path: input },
-    ]);
-    assert.deepEqual(compilerGraphInputProofFailures(cached(true)).entries, []);
-    const captured = captureExternalInputSnapshot(
-      cached(true),
-      [input],
-      undefined,
-    );
-    assert.equal(captured.complete, true);
-    assert.equal(captured.textHashes.get(input), hash);
+    prefixLedger.row(`prefix ${JSON.stringify(prefix)}`, () => {
+      fs.writeFileSync(input, prefix + marker);
+      const current = baseline();
+      assert.equal(watchInputEvidenceMatchesDisk(input, graph), false);
+      assert.equal(watchInputEvidenceMatchesBaseline(graph, current), false);
+      assert.equal(watchInputEvidenceMatchesDisk(input, typed), true);
+      assert.equal(watchInputEvidenceMatchesBaseline(typed, current), true);
+      const failures = compilerGraphInputProofFailures(cached(false), () => ({
+        hash,
+        codec: "text",
+        lends: true,
+      }));
+      assert.deepEqual(failures.entries, [
+        { domain: "graph", kind: "content-changed", path: input },
+      ]);
+      assert.deepEqual(
+        compilerGraphInputProofFailures(cached(true)).entries,
+        [],
+      );
+      const captured = captureExternalInputSnapshot(
+        cached(true),
+        [input],
+        undefined,
+      );
+      assert.equal(captured.complete, true);
+      assert.equal(captured.textHashes.get(input), hash);
+    });
   }
+  prefixLedger.throwIfFailed("marker prefix evidence rows failed");
   fs.unlinkSync(input);
   fs.mkdirSync(input);
   assert.equal(watchInputEvidenceMatchesDisk(input, fileState), false);
   assert.equal(watchInputEvidenceMatchesDisk(input, typed), false);
   assert.equal(watchInputEvidenceMatchesDisk(input, graph), true);
   const record = path.join(root, "project.json");
+  const recordLedger = new TestFailureLedger();
   for (const evidence of [host, graph, typed]) {
-    const value = {
-      inputs: { [input]: evidence },
-      membership: null,
-      root,
-      signal: 0,
-      tsconfig,
-    };
-    fs.writeFileSync(record, JSON.stringify(value));
-    assert.equal(
-      readProjectRecordFile(record) !== undefined,
-      evidence === typed,
-    );
-    writeProjectRecordFile(record, value);
-    assert.deepEqual(readProjectRecordFile(record), value);
+    recordLedger.row(`record ${evidence.state.codec}`, () => {
+      const value = {
+        inputs: { [input]: evidence },
+        membership: null,
+        root,
+        signal: 0,
+        tsconfig,
+      };
+      fs.writeFileSync(record, JSON.stringify(value));
+      assert.equal(
+        readProjectRecordFile(record) !== undefined,
+        evidence === typed,
+      );
+      writeProjectRecordFile(record, value);
+      assert.deepEqual(readProjectRecordFile(record), value);
+    });
   }
+  recordLedger.throwIfFailed("directory kind record rows failed");
 }

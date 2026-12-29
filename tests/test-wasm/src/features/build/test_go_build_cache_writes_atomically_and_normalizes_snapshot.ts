@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -14,7 +15,10 @@ const { createGoBuildCache, createInputIdentity } = createRequire(
   };
   createInputIdentity: (options: Record<string, unknown>) => {
     hash: string;
-    payload: { inputs: { path: string }[] };
+    payload: {
+      inputs: { path: string }[];
+      toolchain: { goToolDirectorySha256?: string | null };
+    };
   };
 };
 
@@ -47,6 +51,24 @@ export const test_go_build_cache_writes_atomically_and_normalizes_snapshot =
       const artifactDir = path.join(root, "dist", "vendor");
       fs.mkdirSync(path.join(artifactDir, "nested"), { recursive: true });
       fs.writeFileSync(path.join(artifactDir, "nested", "out.txt"), "ok");
+      const goroot = path.join(root, "goroot");
+      const goToolDir = path.join(goroot, "pkg", "tool");
+      fs.mkdirSync(path.join(goroot, "bin"), { recursive: true });
+      fs.writeFileSync(
+        path.join(
+          goroot,
+          "bin",
+          process.platform === "win32" ? "go.exe" : "go",
+        ),
+        "go-bin",
+      );
+      // On Windows, raw path sorting places `aA\y.txt` ('A'=65) before `a\x.txt`
+      // ('\'=92), while portable forward-slash sorting places `a/x.txt` ('/'=47)
+      // before `aA/y.txt` ('A'=65).
+      fs.mkdirSync(path.join(goToolDir, "a"), { recursive: true });
+      fs.mkdirSync(path.join(goToolDir, "aA"), { recursive: true });
+      fs.writeFileSync(path.join(goToolDir, "a", "x.txt"), "x");
+      fs.writeFileSync(path.join(goToolDir, "aA", "y.txt"), "y");
       const cachePath = path.join(root, "dist", ".cache.json");
 
       const execFileSync = (
@@ -55,7 +77,11 @@ export const test_go_build_cache_writes_atomically_and_normalizes_snapshot =
         options: { stdio: [string, number, string] },
       ): void => {
         const descriptor = options.stdio[1];
-        if (args[0] === "env") fs.writeFileSync(descriptor, "{}");
+        if (args[0] === "env")
+          fs.writeFileSync(
+            descriptor,
+            JSON.stringify({ GOROOT: goroot, GOTOOLDIR: goToolDir }),
+          );
         else if (args.includes("-m"))
           fs.writeFileSync(descriptor, '{"Path":"example.test/mod"}');
         else
@@ -74,6 +100,19 @@ export const test_go_build_cache_writes_atomically_and_normalizes_snapshot =
         inputDirectories: [],
         execFileSync,
       });
+      const sha256 = (value: string): string =>
+        crypto.createHash("sha256").update(value).digest("hex");
+      const expectedToolDigest = sha256(
+        JSON.stringify([
+          { path: "a/x.txt", sha256: sha256("x") },
+          { path: "aA/y.txt", sha256: sha256("y") },
+        ]),
+      );
+      assert.equal(
+        identity.payload.toolchain.goToolDirectorySha256,
+        expectedToolDigest,
+        "directoryDigest must sort by normalized forward-slash relative path",
+      );
       const paths = identity.payload.inputs.map((entry) => entry.path);
       assert.ok(
         paths.indexOf("Z.go") < paths.indexOf("a.go"),

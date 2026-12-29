@@ -105,13 +105,23 @@ export function test_routing_and_turbopack_reuse_bounded_work(): void {
   );
 
   ledger.row(
-    "createTurbopackWatchState resolves path identities once per lexical root/tool pair",
+    "createTurbopackWatchState detects symlink retargets while keeping caseSensitive probes bounded",
     () => {
-      const root = TestProject.createProject({
-        "src/a.ts": "export const a = 1;\n",
-      });
-      const toolDirectory = path.join(root, "node_modules", ".cache", "ttsc");
-      let realpaths = 0;
+      const parent = TestProject.tmpdir("ttsc-turbopack-retarget-");
+      const rootA = path.join(parent, "root-a");
+      const rootB = path.join(parent, "root-b");
+      const link = path.join(parent, "active");
+      fs.mkdirSync(path.join(rootA, "src"), { recursive: true });
+      fs.mkdirSync(path.join(rootB, "src"), { recursive: true });
+      fs.symlinkSync(
+        rootA,
+        link,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      const toolDirectory = path.join(link, "node_modules", ".cache", "ttsc");
+      let caseChecks = 0;
+      let opened = 0;
+      let refreshed = 0;
       let begins = 0;
       const stubBridge: HostWatchBridge = {
         begin: () => ++begins,
@@ -124,26 +134,32 @@ export function test_routing_and_turbopack_reuse_bounded_work(): void {
       const watchState = createTurbopackWatchState({
         filesystem: {
           ...DEFAULT_FILESYSTEM_OPERATIONS,
-          realpath: (location) => {
-            realpaths += 1;
-            return fs.realpathSync.native(location);
+          caseSensitive: (directory) => {
+            caseChecks += 1;
+            return DEFAULT_FILESYSTEM_OPERATIONS.caseSensitive?.(directory);
           },
         },
-        openBridge: () => stubBridge,
-        refreshRecords: () => undefined,
+        openBridge: () => {
+          opened += 1;
+          return stubBridge;
+        },
+        refreshRecords: () => {
+          refreshed += 1;
+        },
       });
       watchState.prepare({
-        projectRoot: root,
+        projectRoot: link,
         toolDirectory,
         compilerArguments: "args-v1",
         watching: true,
         canWatch: true,
       });
-      const afterFirst = realpaths;
-      assert.ok(afterFirst > 0);
+      const checksAfterFirst = caseChecks;
+      assert.equal(opened, 1);
+      assert.equal(refreshed, 1);
       for (let i = 0; i < 10; i++) {
         watchState.prepare({
-          projectRoot: root,
+          projectRoot: link,
           toolDirectory,
           compilerArguments: "args-v1",
           watching: true,
@@ -151,11 +167,37 @@ export function test_routing_and_turbopack_reuse_bounded_work(): void {
         });
       }
       assert.equal(
-        realpaths,
-        afterFirst,
-        "repeated prepare() calls for the same lexical paths must perform zero extra realpath probes",
+        caseChecks,
+        checksAfterFirst,
+        "repeated prepare() calls for an unchanged physical root must perform zero extra caseSensitive probes",
       );
+      assert.equal(opened, 1);
+      assert.equal(refreshed, 1);
       assert.equal(begins, 11);
+
+      fs.rmSync(link, { recursive: true, force: true });
+      fs.symlinkSync(
+        rootB,
+        link,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      watchState.prepare({
+        projectRoot: link,
+        toolDirectory,
+        compilerArguments: "args-v1",
+        watching: true,
+        canWatch: true,
+      });
+      assert.equal(
+        opened,
+        2,
+        "retargeting a symlinked projectRoot must open a bridge for the new physical root",
+      );
+      assert.equal(
+        refreshed,
+        2,
+        "retargeting a symlinked projectRoot must refresh records for the new physical tool directory",
+      );
     },
   );
 

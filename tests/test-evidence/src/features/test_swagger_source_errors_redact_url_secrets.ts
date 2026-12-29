@@ -51,6 +51,8 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
   const local = "absent-fixture-token.json";
   const localRemoteRef = "local-remote-ref.json";
   const localMalformedRef = "local-malformed-ref.json";
+  const localFtpRef = "local-ftp-ref.json";
+  const localMalformedFtpRef = "local-malformed-ftp-ref.json";
   const ambiguous = [
     "https://fixture-user:fixture-password?oops@bad%host/schema?token=fixture-token#fixture-fragment",
     "https://fixture-user:fixture-password#oops@bad%host/schema?token=fixture-token",
@@ -63,6 +65,10 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
     "https://ref-user:ref-password@ref.invalid/paths.yaml?key=ref-token#ref-frag";
   const refMalformedUrl =
     "https://ref-secret:ref-pass%ZZ/paths.yaml?key=ref-token";
+  const refFtpSecretUrl =
+    "ftp://ref-user:ref-password@ref.invalid/paths.yaml?key=ref-token#ref-frag";
+  const refFtpMalformedUrl =
+    "ftp://ref-secret:ref-pass%ZZ/paths.yaml?key=ref-token";
   const transport: ITransport = {
     deadline: () => new AbortController().signal,
     fetch: async (source) => {
@@ -97,6 +103,20 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
         paths: { "/orders": { $ref: refMalformedUrl } },
       }),
     );
+    await fs.writeFile(
+      path.join(root, localFtpRef),
+      JSON.stringify({
+        openapi: "3.1.0",
+        paths: { "/orders": { $ref: refFtpSecretUrl } },
+      }),
+    );
+    await fs.writeFile(
+      path.join(root, localMalformedFtpRef),
+      JSON.stringify({
+        openapi: "3.1.0",
+        paths: { "/orders": { $ref: refFtpMalformedUrl } },
+      }),
+    );
     const sources = [
       credential,
       malformed,
@@ -105,6 +125,8 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
       local,
       localRemoteRef,
       localMalformedRef,
+      localFtpRef,
+      localMalformedFtpRef,
     ];
     const result = await loadSwaggerOperations({ root, sources }, transport);
     check("all problems keep source identity", () =>
@@ -175,7 +197,7 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
             assert.ok(problem.message.includes("/schema"));
             assert.ok(problem.message.includes("other.invalid/api"));
           }
-          if (source === localRemoteRef) {
+          if (source === localRemoteRef || source === localFtpRef) {
             assert.ok(problem.message.includes("ref.invalid/paths.yaml"));
           }
         }

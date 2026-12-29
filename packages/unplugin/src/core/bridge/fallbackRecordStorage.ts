@@ -25,8 +25,9 @@ export function fallbackRecordStorage(
   directory: string,
   create: boolean,
   native?: (location: string) => string,
+  mkdir: typeof fs.mkdirSync = fs.mkdirSync,
 ): boolean | undefined {
-  const state = inspect(directory, create ? "create" : "probe", native);
+  const state = inspect(directory, create ? "create" : "probe", native, mkdir);
   return state === undefined ? undefined : state !== "blocked";
 }
 
@@ -57,6 +58,7 @@ function inspect(
   directory: string,
   mode: "create" | "probe" | "inventory",
   native?: (location: string) => string,
+  mkdir: typeof fs.mkdirSync = fs.mkdirSync,
 ): "present" | "missing" | "blocked" | undefined {
   const tool = path.dirname(directory);
   const hosts = path.dirname(tool);
@@ -83,7 +85,7 @@ function inspect(
           return "missing";
         }
         try {
-          fs.mkdirSync(component, { mode: 0o700 });
+          mkdir(component, { mode: 0o700 });
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         }

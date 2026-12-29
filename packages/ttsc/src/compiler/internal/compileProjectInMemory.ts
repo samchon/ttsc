@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
 import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext";
@@ -222,6 +223,7 @@ function compileProjectWithPlugins(
     failure = error;
     throw error;
   } finally {
+    OwnedTempDirectory.forget(tempRoot);
     try {
       (options.edges?.remove ?? removeDirectory)(tempRoot);
     } catch (cleanupError) {

@@ -48,9 +48,6 @@ func (formatSortExports) Visits() []shimast.Kind {
 }
 
 func (formatSortExports) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || ctx.File.Statements == nil {
-    return
-  }
   opts := loadSortExportsOptions(ctx)
   sorter := exportSorter{file: ctx.File, src: ctx.File.Text(), opts: opts}
   fixes, _ := sorter.visitList(authoredNodes(ctx.File.Statements.Nodes), true, ctx.File.IsDeclarationFile)
@@ -113,10 +110,6 @@ func (s exportSorter) visitList(stmts []*shimast.Node, fileScope, ambient bool) 
   typeOnly := true
   erasedNamespaces := make([]bool, len(stmts))
   for i, stmt := range stmts {
-    if stmt == nil {
-      typeOnly = false
-      continue
-    }
     switch stmt.Kind {
     case shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration:
     case shimast.KindExportDeclaration:
@@ -176,11 +169,7 @@ func moduleBlockOf(stmt *shimast.Node) (*shimast.ModuleBlock, bool) {
       return nil, ambient
     }
     if body.Kind == shimast.KindModuleBlock {
-      block := body.AsModuleBlock()
-      if block == nil || block.Statements == nil {
-        return nil, ambient
-      }
-      return block, ambient
+      return body.AsModuleBlock(), ambient
     }
     stmt = body
   }
@@ -436,25 +425,15 @@ func repeatsNameAcrossUnits(units []declarationUnit) bool {
 func localExportNames(stmts []*shimast.Node) map[string]bool {
   names := map[string]bool{}
   for _, stmt := range stmts {
-    if stmt == nil {
-      continue
-    }
     switch stmt.Kind {
     case shimast.KindExportDeclaration:
       decl := stmt.AsExportDeclaration()
-      if decl == nil || decl.ModuleSpecifier != nil || decl.ExportClause == nil ||
+      if decl.ModuleSpecifier != nil || decl.ExportClause == nil ||
         decl.ExportClause.Kind != shimast.KindNamedExports {
         continue
       }
-      named := decl.ExportClause.AsNamedExports()
-      if named == nil || named.Elements == nil {
-        continue
-      }
-      for _, element := range named.Elements.Nodes {
+      for _, element := range decl.ExportClause.AsNamedExports().Elements.Nodes {
         spec := element.AsExportSpecifier()
-        if spec == nil {
-          continue
-        }
         local := spec.PropertyName
         if local == nil {
           local = spec.Name()
@@ -465,9 +444,6 @@ func localExportNames(stmts []*shimast.Node) map[string]bool {
       }
     case shimast.KindExportAssignment:
       assignment := stmt.AsExportAssignment()
-      if assignment == nil {
-        continue
-      }
       if name := identifierText(stripParens(assignment.Expression)); name != "" {
         names[name] = true
       }
@@ -509,9 +485,6 @@ func sortableDeclarationNames(stmt *shimast.Node) []string {
 // literal initializer only creates a value. Runtime namespaces, classes and
 // enums stay in place. The caller marks type-only namespace bodies as erased.
 func movableDeclaration(stmt *shimast.Node, ambient bool) bool {
-  if stmt == nil {
-    return false
-  }
   declared := ambient || stmt.ModifierFlags()&shimast.ModifierFlagsAmbient != 0
   switch stmt.Kind {
   case shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration, shimast.KindFunctionDeclaration:

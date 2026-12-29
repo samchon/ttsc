@@ -45,9 +45,6 @@ func (unicornPreferSimpleConditionFirst) Visits() []shimast.Kind {
 }
 
 func (unicornPreferSimpleConditionFirst) Check(ctx *Context, root *shimast.Node) {
-  if ctx == nil || ctx.File == nil || root == nil {
-    return
-  }
   var comments []unicornPreferSimpleConditionFirstCommentSpan
   commentsLoaded := false
   getComments := func() []unicornPreferSimpleConditionFirstCommentSpan {
@@ -196,9 +193,6 @@ func unicornPreferSimpleConditionFirstLogicalOperands(
 
 func unicornPreferSimpleConditionFirstIsIdentifierOrTypeofIdentifier(node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return false
-  }
   if node.Kind == shimast.KindIdentifier {
     return true
   }
@@ -211,9 +205,6 @@ func unicornPreferSimpleConditionFirstIsIdentifierOrTypeofIdentifier(node *shima
 
 func unicornPreferSimpleConditionFirstIsSimpleOperand(node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return false
-  }
   if unicornPreferSimpleConditionFirstIsIdentifierOrTypeofIdentifier(node) ||
     isESTreeLiteral(node) {
     return true
@@ -222,37 +213,30 @@ func unicornPreferSimpleConditionFirstIsSimpleOperand(node *shimast.Node) bool {
     return false
   }
   prefix := node.AsPrefixUnaryExpression()
-  if prefix == nil || (prefix.Operator != shimast.KindMinusToken && prefix.Operator != shimast.KindPlusToken) {
+  if prefix.Operator != shimast.KindMinusToken && prefix.Operator != shimast.KindPlusToken {
     return false
   }
   argument := unwrapReferenceExpression(prefix.Operand)
-  if argument == nil {
-    return false
-  }
   return argument.Kind == shimast.KindNumericLiteral ||
     (prefix.Operator == shimast.KindMinusToken && argument.Kind == shimast.KindBigIntLiteral)
 }
 
 func unicornPreferSimpleConditionFirstIsSimple(node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return false
-  }
   if node.Kind == shimast.KindIdentifier {
     return true
   }
   if node.Kind == shimast.KindPrefixUnaryExpression {
     prefix := node.AsPrefixUnaryExpression()
-    return prefix != nil && prefix.Operator == shimast.KindExclamationToken &&
+    return prefix.Operator == shimast.KindExclamationToken &&
       unicornPreferSimpleConditionFirstIsSimple(prefix.Operand)
   }
   if node.Kind != shimast.KindBinaryExpression {
     return false
   }
   binary := node.AsBinaryExpression()
-  if binary == nil || binary.OperatorToken == nil ||
-    (binary.OperatorToken.Kind != shimast.KindEqualsEqualsEqualsToken &&
-      binary.OperatorToken.Kind != shimast.KindExclamationEqualsEqualsToken) {
+  if binary.OperatorToken.Kind != shimast.KindEqualsEqualsEqualsToken &&
+    binary.OperatorToken.Kind != shimast.KindExclamationEqualsEqualsToken {
     return false
   }
   left := unwrapReferenceExpression(binary.Left)
@@ -265,13 +249,10 @@ func unicornPreferSimpleConditionFirstIsSimple(node *shimast.Node) bool {
 
 func unicornPreferSimpleConditionFirstIsSafeConditional(node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
-  if node == nil || node.Kind != shimast.KindConditionalExpression {
+  if node.Kind != shimast.KindConditionalExpression {
     return false
   }
   conditional := node.AsConditionalExpression()
-  if conditional == nil {
-    return false
-  }
   for _, child := range []*shimast.Node{conditional.Condition, conditional.WhenTrue, conditional.WhenFalse} {
     if !unicornPreferSimpleConditionFirstIsSimple(child) &&
       !unicornPreferSimpleConditionFirstIsSimpleOperand(child) &&
@@ -344,21 +325,15 @@ func unicornPreferSimpleConditionFirstHasSameOperatorParent(node *shimast.Node, 
 
 func unicornPreferSimpleConditionFirstHasTypeScriptWrappedLogical(node *shimast.Node, operator shimast.Kind) bool {
   node = stripParens(node)
-  if node == nil {
-    return false
-  }
   if unwrapped := unwrapReferenceExpression(node); unwrapped != node {
-    if unwrapped != nil && unwrapped.Kind == shimast.KindBinaryExpression {
-      binary := unwrapped.AsBinaryExpression()
-      return binary != nil && binary.OperatorToken != nil && binary.OperatorToken.Kind == operator
-    }
-    return false
+    return unwrapped.Kind == shimast.KindBinaryExpression &&
+      unwrapped.AsBinaryExpression().OperatorToken.Kind == operator
   }
   if node.Kind != shimast.KindBinaryExpression {
     return false
   }
   binary := node.AsBinaryExpression()
-  return binary != nil && binary.OperatorToken != nil && binary.OperatorToken.Kind == operator &&
+  return binary.OperatorToken.Kind == operator &&
     (unicornPreferSimpleConditionFirstHasTypeScriptWrappedLogical(binary.Left, operator) ||
       unicornPreferSimpleConditionFirstHasTypeScriptWrappedLogical(binary.Right, operator))
 }
@@ -369,24 +344,12 @@ func unicornPreferSimpleConditionFirstCommentsPreventFix(
   operands []*shimast.Node,
   comments []unicornPreferSimpleConditionFirstCommentSpan,
 ) bool {
-  if ctx == nil || ctx.File == nil || len(operands) == 0 {
-    return true
-  }
   source := ctx.File.Text()
   rootStart, rootEnd := tokenRange(ctx.File, node)
   firstStart, _ := tokenRange(ctx.File, operands[0])
   _, lastEnd := tokenRange(ctx.File, operands[len(operands)-1])
-  if rootStart < 0 || rootEnd < rootStart || firstStart < 0 || lastEnd < 0 || lastEnd > len(source) {
-    return true
-  }
   leadingStart := operands[0].Pos()
-  if leadingStart < 0 || leadingStart > firstStart {
-    leadingStart = firstStart
-  }
   trailingEnd := shimscanner.SkipTrivia(source, lastEnd)
-  if trailingEnd < lastEnd || trailingEnd > len(source) {
-    trailingEnd = lastEnd
-  }
   ranges := [][2]int{
     {rootStart, rootEnd},
     {leadingStart, firstStart},

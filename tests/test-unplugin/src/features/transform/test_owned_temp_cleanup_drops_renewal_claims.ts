@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RenewedClaim } from "../../../../../packages/ttsc/src/internal/RenewedClaim";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TransformOutputSpill } from "../../../../../packages/unplugin/src/core/transform/cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { disposeFilesystemClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/disposeFilesystemClockReference";
@@ -100,10 +101,10 @@ export async function test_owned_temp_cleanup_drops_renewal_claims(): Promise<vo
         typescript: { "big.ts": "a".repeat(8 * 1024 * 1024) },
       };
       const cached: TtscCachedProjectTransform = {
+        authority: GenerationAuthority.REUSABLE,
         inputHashes: {},
         membershipPolicy: readProjectMembershipPolicy(tsconfig),
         projectRoot: project,
-        projectSnapshotComplete: true,
         result,
         tsconfig,
       };

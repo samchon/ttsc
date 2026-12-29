@@ -25,6 +25,7 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
   "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
@@ -1292,7 +1293,12 @@ func compactAuxiliaryInputs(inputs []auxiliaryInput) []auxiliaryInput {
 // directory: its files, its folders and the links that lead to one.
 func accessibleDirectoryEntriesHash(directory string) [sha256.Size]byte {
   entries := driver.DefaultFS().GetAccessibleEntries(shimtspath.ToRootedDirectoryPath(directory, ""))
-  return sha256.Sum256(wireJSON([][]string{entries.Files, entries.Directories}))
+  observed := inputledger.ObserveListing(entries)
+  return sha256.Sum256(wireJSON([3][]string{
+    observed.AccessibleEntries.Files,
+    observed.AccessibleEntries.Directories,
+    observed.DirectoryLinks,
+  }))
 }
 
 func appendAncestorInputs(inputs []string, directory, stop string) []string {

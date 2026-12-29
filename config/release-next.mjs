@@ -24,15 +24,17 @@ const run = (command, args) => {
   return result.stdout.trim();
 };
 
-if (run("git", ["branch", "--show-current"]) !== "master")
+if (
+  run("git", ["--no-optional-locks", "branch", "--show-current"]) !== "master"
+)
   throw new Error("Next releases must start from master.");
-if (run("git", ["status", "--porcelain"]))
+if (run("git", ["--no-optional-locks", "status", "--porcelain"]))
   throw new Error("Next releases require a clean worktree.");
 
 run("git", ["fetch", "origin", "master", "--tags"]);
 if (
-  run("git", ["rev-parse", "HEAD"]) !==
-  run("git", ["rev-parse", "origin/master"])
+  run("git", ["--no-optional-locks", "rev-parse", "HEAD"]) !==
+  run("git", ["--no-optional-locks", "rev-parse", "origin/master"])
 )
   throw new Error(
     "Master must match origin/master before preparing a next release.",
@@ -41,7 +43,7 @@ if (
 const tag = `v${version}`;
 const existingTag = spawnSync(
   "git",
-  ["rev-parse", "-q", "--verify", `refs/tags/${tag}`],
+  ["--no-optional-locks", "rev-parse", "-q", "--verify", `refs/tags/${tag}`],
   {
     stdio: "ignore",
     windowsHide: true,
@@ -74,11 +76,11 @@ run(pnpmCommand, [
 
 assertWorkspaceVersions(root, version);
 if (
-  run("git", ["rev-parse", `${tag}^{commit}`]) !==
-  run("git", ["rev-parse", "HEAD"])
+  run("git", ["--no-optional-locks", "rev-parse", `${tag}^{commit}`]) !==
+  run("git", ["--no-optional-locks", "rev-parse", "HEAD"])
 )
   throw new Error(`${tag} does not point to the prepared release commit.`);
-if (run("git", ["status", "--porcelain"]))
+if (run("git", ["--no-optional-locks", "status", "--porcelain"]))
   throw new Error("The version tool left uncommitted files.");
 
 // Publish only this commit and its tag; bumpp's default push sends all local tags.

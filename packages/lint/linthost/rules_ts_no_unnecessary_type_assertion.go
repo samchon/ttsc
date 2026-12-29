@@ -48,9 +48,6 @@ func (noUnnecessaryTypeAssertion) Visits() []shimast.Kind {
   }
 }
 func (noUnnecessaryTypeAssertion) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   switch node.Kind {
   case shimast.KindAsExpression:
     as := node.AsAsExpression()
@@ -67,9 +64,6 @@ func (noUnnecessaryTypeAssertion) Check(ctx *Context, node *shimast.Node) {
   case shimast.KindNonNullExpression:
     nn := node.AsNonNullExpression()
     sourceType := ctx.Checker.GetTypeAtLocation(nn.Expression)
-    if sourceType == nil {
-      return
-    }
     if noUnnecessaryTypeAssertionIsNullable(ctx.Checker, sourceType) || readsBeforeAssignment(ctx, nn.Expression) {
       return
     }
@@ -82,13 +76,7 @@ func (noUnnecessaryTypeAssertion) Check(ctx *Context, node *shimast.Node) {
 // type are mutually assignable.
 func noUnnecessaryTypeAssertionCheckAssertion(ctx *Context, node, expr, typeNode *shimast.Node) {
   sourceType := ctx.Checker.GetTypeAtLocation(expr)
-  if sourceType == nil {
-    return
-  }
   assertedType := ctx.Checker.GetTypeFromTypeNode(typeNode)
-  if assertedType == nil {
-    return
-  }
   if !typesAreSame(ctx.Checker, sourceType, assertedType) {
     return
   }

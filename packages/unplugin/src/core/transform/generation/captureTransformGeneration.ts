@@ -5,12 +5,10 @@ import {
   TtscCompiler,
 } from "ttsc";
 import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
-import { compilerUsesCaseSensitiveFileNames } from "ttsc/tsconfig";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
-import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
-import { mergeMembershipPolicyOverlay } from "../../tsconfig/mergeMembershipPolicyOverlay";
 import { readTsconfigSourceSnapshot } from "../../tsconfig/readTsconfigSourceSnapshot";
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../cache/TRANSFORM_RESULT_FILESYSTEM";
 import { TRANSFORM_RESULT_MEMBERSHIP } from "../cache/TRANSFORM_RESULT_MEMBERSHIP";
 import { TransformOutputSpill } from "../cache/TransformOutputSpill";
@@ -66,9 +64,8 @@ import { captureTransformSourceHashes } from "./captureTransformSourceHashes";
 import { compilerSnapshotFailureClassifier } from "./compilerSnapshotFailureClassifier";
 import { createGenerationProofFailures } from "./createGenerationProofFailures";
 import { graphReplayProof } from "./graphReplayProof";
-import { inheritedProjectWalkProof } from "./inheritedProjectWalkProof";
 import { mergeGenerationProofFailures } from "./mergeGenerationProofFailures";
-import { primeCompilerMembership } from "./primeCompilerMembership";
+import { prepareCaptureMembershipPolicy } from "./prepareCaptureMembershipPolicy";
 import { projectWalkFailureFingerprint } from "./projectWalkFailureFingerprint";
 import { projectWalkStable } from "./projectWalkStable";
 import { recordGenerationProofFailure } from "./recordGenerationProofFailure";
@@ -315,48 +312,20 @@ export async function captureTransformGeneration(props: {
       compilerEnvironment[TTSC_SEMANTIC_CONFIG_PATH] = compilerProject.tsconfig;
     }
     const identities = createHostPathIdentityContext(props.filesystem);
-    // Read from the project's own tsconfig rather than the generated one: a
-    // relative `outDir` is anchored at the config that declares it, and the
-    // generated config lives in a system temp directory. The caller's
-    // compiler-options overlay still wins, since it wins for the compile too.
-    const membershipPrimer = primeCompilerMembership(
-      mergeMembershipPolicyOverlay(
-        tsconfigState.membershipPolicy,
-        props.compilerOptions,
-        path.dirname(props.tsconfig),
-      ),
-      props.compilerMembership,
-    );
-    const mergedPolicy = membershipPrimer.policy;
-    // The walk before the compile matches root specs under the case policy an
-    // earlier compile reported, or a provisional cache-root approximation
-    // under this attempt's environment. The approximation does not observe
-    // the executable's actual answer; a differing report below refuses this
-    // primed walk and supplies the retry's comparison rule.
-    const primedPolicy: ITtscProjectMembershipPolicy & {
-      useCaseSensitiveFileNames: boolean;
-    } = {
-      ...mergedPolicy,
-      useCaseSensitiveFileNames:
-        props.useCaseSensitiveFileNames ??
-        compilerUsesCaseSensitiveFileNames({
-          env: compilerEnvironment,
-          projectRoot,
-        }),
-    };
-    const inherited = inheritedProjectWalkProof(
-      props.predecessor?.cached,
-      projectRoot,
-      primedPolicy.useCaseSensitiveFileNames,
-    );
-    // A signature stands for its hash only against a reference minted since
-    // any clock rollback, so a walk reusing proofs mints one first.
-    if (inherited !== undefined)
-      refreshFilesystemClockReference(
-        clockReferenceDirectory ?? scratchDirectory,
-        props.filesystem,
+    const { inherited, membershipPrimer, mergedPolicy, primedPolicy } =
+      prepareCaptureMembershipPolicy({
+        clockReferenceDirectory,
+        compilerEnvironment,
+        compilerMembership: props.compilerMembership,
+        compilerOptions: props.compilerOptions,
+        filesystem: props.filesystem,
+        membershipPolicy: tsconfigState.membershipPolicy,
+        predecessor: props.predecessor?.cached,
         projectRoot,
-      );
+        scratchDirectory,
+        tsconfig: props.tsconfig,
+        useCaseSensitiveFileNames: props.useCaseSensitiveFileNames,
+      });
     const before = collectProjectInputSnapshot(
       projectRoot,
       identities,
@@ -847,7 +816,7 @@ export async function captureTransformGeneration(props: {
       membershipPolicy,
       projectDirectories: inputSnapshot.projectDirectories,
       tsconfig: props.tsconfig,
-      projectSnapshotComplete: false,
+      authority: GenerationAuthority.INCOMPLETE,
       projectRoot,
       result,
       scratchDirectory: envelopeScratchDirectory,
@@ -1184,11 +1153,14 @@ export async function captureTransformGeneration(props: {
         ),
       });
     }
-    cached.projectSnapshotComplete = stableProjectSnapshot;
-    cached.snapshotDeliveryOnly = snapshotDeliveryOnly;
-    if (cached.snapshotDeliveryOnly && props.deliveryEpoch !== undefined)
-      cached.passDeliveryOnly = true;
-    if (cached.snapshotDeliveryOnly)
+    cached.authority = snapshotDeliveryOnly
+      ? props.deliveryEpoch !== undefined
+        ? GenerationAuthority.SNAPSHOT_PASS
+        : GenerationAuthority.SNAPSHOT_SINGLE
+      : stableProjectSnapshot
+        ? GenerationAuthority.REUSABLE
+        : GenerationAuthority.INCOMPLETE;
+    if (GenerationAuthority.isSnapshotOnly(cached))
       cached.sourceHashes = captureTransformSourceHashes(
         cached,
         props.currentFile,

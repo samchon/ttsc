@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { notifyFailedGenerationInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyFailedGenerationInputs";
@@ -59,6 +60,7 @@ export function test_a_failed_delivery_names_inputs_as_its_host_does(): void {
     dependencies: { "src/main.ts": ["src/types.d.ts"] },
   };
   const cached = {
+    authority: GenerationAuthority.INCOMPLETE,
     projectRoot: linked,
     tsconfig,
     result,

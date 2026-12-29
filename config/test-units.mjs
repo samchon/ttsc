@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { TestExecutor } from "../tests/utils/src/TestExecutor.ts";
-import { findClockLoops } from "./findClockLoops.ts";
+import { CLOCK_LOOP_PREFILTER, findClockLoops } from "./findClockLoops.ts";
 import { judgeUnitCoverage } from "./judgeUnitCoverage.ts";
 import { measureScriptCoverage } from "./measureScriptCoverage.ts";
 import { compileSource } from "./register-unit-loader.mjs";
@@ -64,6 +64,7 @@ function* listSources(root) {
   const { status, stdout, stderr } = spawnSync(
     "git",
     [
+      "--no-optional-locks",
       "ls-files",
       "-z",
       "--",
@@ -105,7 +106,7 @@ function refuseClockLoops() {
       "--no-optional-locks",
       "grep",
       "-lE",
-      String.raw`(Date|performance)\.now|(^|[^[:alnum:]_])now *\(|hrtime|uptime|Date *\(|new Date`,
+      CLOCK_LOOP_PREFILTER,
       "--",
       "*.ts",
       "*.tsx",

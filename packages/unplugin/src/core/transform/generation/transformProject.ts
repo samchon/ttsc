@@ -2,6 +2,7 @@ import path from "node:path";
 import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { disposeCachedTransform } from "../cache/disposeCachedTransform";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
@@ -211,8 +212,8 @@ export async function transformProject(props: {
     const disposition = selectTransformAttemptDisposition({
       resultType: cached.result.type,
       configStateComplete: cached.configStateComplete,
-      snapshotDeliveryOnly: cached.snapshotDeliveryOnly,
-      projectSnapshotComplete: cached.projectSnapshotComplete,
+      snapshotDeliveryOnly: GenerationAuthority.isSnapshotOnly(cached),
+      projectSnapshotComplete: GenerationAuthority.isReusable(cached),
       projectHeldStill: cached.projectHeldStill,
       observationsComplete:
         cached.result.type === "failure"
@@ -246,13 +247,14 @@ export async function transformProject(props: {
           "rejected" in disposition ? (disposition.rejected ?? null) : null,
       },
     });
-    if (disposition.freshDeliveryOnly) {
+    if (disposition.kind === "fresh-only") {
       // Missing observations never authorize persistent or shared reuse. A
       // coherent fresh-only local success may separately earn bounded first
       // deliveries through the common nonwatching pass owner (#1713).
-      cached.freshDeliveryOnly = true;
+      cached.authority = GenerationAuthority.FRESH_PASS;
+    } else if (disposition.freshDeliveryOnly) {
+      cached.authority = GenerationAuthority.FRESH_SINGLE;
     }
-    if (disposition.kind === "fresh-only") cached.passDeliveryOnly = true;
     if (disposition.kind === "accepted" || disposition.kind === "fresh-only") {
       return cached;
     }

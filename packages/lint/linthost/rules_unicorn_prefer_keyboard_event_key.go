@@ -24,11 +24,7 @@ func (unicornPreferKeyboardEventKey) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindPropertyAccessExpression}
 }
 func (unicornPreferKeyboardEventKey) Check(ctx *Context, node *shimast.Node) {
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  switch identifierText(access.Name()) {
+  switch identifierText(node.AsPropertyAccessExpression().Name()) {
   case "keyCode", "charCode", "which":
     if isCalleeOfCall(node) {
       return

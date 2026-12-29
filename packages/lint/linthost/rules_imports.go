@@ -165,14 +165,14 @@ func isEmptyExportDeclaration(node *shimast.Node) bool {
     return false
   }
   decl := node.AsExportDeclaration()
-  if decl == nil || decl.ExportClause == nil || decl.ModuleSpecifier != nil {
+  if decl.ExportClause == nil || decl.ModuleSpecifier != nil {
     return false
   }
   if decl.ExportClause.Kind != shimast.KindNamedExports {
     return false
   }
-  named := decl.ExportClause.AsNamedExports()
-  return named != nil && (named.Elements == nil || len(named.Elements.Nodes) == 0)
+  elements := decl.ExportClause.AsNamedExports().Elements
+  return elements == nil || len(elements.Nodes) == 0
 }
 
 func isModuleSyntaxStatement(node *shimast.Node) bool {

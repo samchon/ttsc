@@ -175,7 +175,7 @@ func (plugin) ResumeSourceTransform(ctx driver.PluginContext, previous any) (fun
   }
   before, _ := previous.(map[*shimast.SourceFile]projection)
   // Only the files of this generation stay in the state.
-  after := map[*shimast.SourceFile]projection{}
+  after := make(map[*shimast.SourceFile]projection, len(prog.SourceFiles()))
   return func(file *shimast.SourceFile) *shimast.SourceFile {
     held, known := before[file]
     if !known {
@@ -362,12 +362,8 @@ func (r *rewriter) project(file *shimast.SourceFile, held projection) projection
   if fromOut := r.outputPathForSource(file); fromOut != "" {
     fromDir := shimtspath.GetDirectoryPath(fromOut)
     for index, specifier := range held.specifiers {
-      if specifier.loader != nil && !isModuleLoader(r.checker, specifier.loader) {
-        continue
-      }
-      text := specifier.literal.Text()
-      rewritten, ok := r.rewriteFromDir(fromDir, text, file, specifier.literal)
-      if !ok || rewritten == text {
+      rewritten, ok := r.rewriteSpecifier(fromDir, file, specifier.literal, specifier.loader)
+      if !ok {
         continue
       }
       if rewrites == nil {
@@ -421,23 +417,20 @@ func (r *rewriter) apply(file *shimast.SourceFile) {
     return
   }
   fromDir := shimtspath.GetDirectoryPath(fromOut)
-  visitModuleSpecifiers(file, r.checker, func(lit *shimast.Node) {
-    if !isStringLiteralLike(lit) {
+  walkModuleSpecifiers(file, func(lit, loader *shimast.Node) {
+    rewritten, ok := r.rewriteSpecifier(fromDir, file, lit, loader)
+    if !ok {
       return
     }
-    spec := lit.Text()
-    rewritten, ok := r.rewriteFromDir(fromDir, spec, file, lit)
-    if ok && rewritten != spec {
-      if lit.Kind == shimast.KindNoSubstitutionTemplateLiteral {
-        // The printer prefers the raw text, which is still the alias.
-        template := lit.AsNoSubstitutionTemplateLiteral()
-        template.Text, template.RawText = rewritten, ""
-      } else {
-        lit.AsStringLiteral().Text = rewritten
-      }
-      lit.Flags |= shimast.NodeFlagsSynthesized
-      lit.Loc = shimcore.UndefinedTextRange()
+    if lit.Kind == shimast.KindNoSubstitutionTemplateLiteral {
+      // The printer prefers the raw text, which is still the alias.
+      template := lit.AsNoSubstitutionTemplateLiteral()
+      template.Text, template.RawText = rewritten, ""
+    } else {
+      lit.AsStringLiteral().Text = rewritten
     }
+    lit.Flags |= shimast.NodeFlagsSynthesized
+    lit.Loc = shimcore.UndefinedTextRange()
   })
 }
 
@@ -445,16 +438,6 @@ func (r *rewriter) apply(file *shimast.SourceFile) {
 // from: a string, and a template without substitutions, as in import(`@lib/x`).
 func isStringLiteralLike(node *shimast.Node) bool {
   return node != nil && (node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral)
-}
-
-// visitModuleSpecifiers calls visit for every literal module reference of file.
-// The checker excludes the calls of a require that is not the module loader.
-func visitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checker, visit func(*shimast.Node)) {
-  walkModuleSpecifiers(file, func(literal, loader *shimast.Node) {
-    if loader == nil || isModuleLoader(checker, loader) {
-      visit(literal)
-    }
-  })
 }
 
 // walkModuleSpecifiers recursively walks file, calling report for every module
@@ -538,34 +521,44 @@ func isModuleLoader(checker *shimchecker.Checker, expression *shimast.Node) bool
     shimast.SymbolValueDeclarationOf(symbol).Flags&shimast.NodeFlagsAmbient != 0
 }
 
-// rewriteFromDir resolves the specifier of usage, a literal in importer, through
-// the tsconfig paths table and returns its output path relative to fromDir, the
-// importer's own output directory. Returns (specifier, false) when the specifier
-// is relative or no paths pattern leads it to an emitted source. As in the
-// compiler, a pattern may cover any name that does not start with ./ or ../, so
-// "/@/*" and ".app/*" are aliases like any other.
-func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool) {
-  if specifier == "" || shimtspath.PathIsRelative(specifier) {
-    return specifier, false
+// rewriteSpecifier checks whether literal in importer names a tsconfig paths
+// alias (and, for require calls, whether loader is the CommonJS module loader)
+// and returns its output path relative to fromDir. Cheapest checks run first so
+// dynamic, relative, and non-alias require() arguments skip checker symbol
+// lookups completely. Returns ("", false) when the literal stays unchanged.
+func (r *rewriter) rewriteSpecifier(fromDir string, importer *shimast.SourceFile, literal *shimast.Node, loader *shimast.Node) (string, bool) {
+  if !isStringLiteralLike(literal) {
+    return "", false
   }
-  source := r.resolveSource(specifier, importer, usage)
+  specifier := literal.Text()
+  if specifier == "" || shimtspath.PathIsRelative(specifier) {
+    return "", false
+  }
+  spec := r.resolveSpec(specifier)
+  if !spec.matched {
+    return "", false
+  }
+  if loader != nil && !isModuleLoader(r.checker, loader) {
+    return "", false
+  }
+  source := r.resolveMatchedSource(spec, specifier, importer, literal)
   if source == nil {
-    return specifier, false
+    return "", false
   }
   targetOut := r.outputPathForSource(source)
   if targetOut == "" {
-    return specifier, false
+    return "", false
   }
   rel := shimtspath.GetRelativePathFromDirectory(fromDir, targetOut, shimtspath.CaseSensitive)
   // A name such as ".generated/client.js" starts with a dot and is not relative.
   if !strings.HasPrefix(rel, "../") {
     rel = "./" + rel
   }
-  return rel, true
+  return rel, rel != specifier
 }
 
-// resolveSource finds the source file that a tsconfig paths specifier
-// resolves to, or nil.
+// resolveMatchedSource finds the source file that an already-matched tsconfig
+// paths specifier resolves to, or nil.
 //
 // The compiler's answer for usage, the literal in importer, comes first, so the
 // output loads the module that was type-checked (samchon/ttsc#4045). Only the
@@ -578,11 +571,7 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
 // instead of naming a later target, which is another module. A declaration file
 // only describes a module, so `["./types/*", "./src/*"]` goes on to the target
 // that implements it (samchon/ttsc#2830).
-func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile, usage *shimast.Node) *shimast.SourceFile {
-  spec := r.resolveSpec(specifier)
-  if !spec.matched {
-    return nil
-  }
+func (r *rewriter) resolveMatchedSource(spec resolvedSpec, specifier string, importer *shimast.SourceFile, usage *shimast.Node) *shimast.SourceFile {
   answer := r.modules.recorded(importer, usage)
   if !answer.resolved && !spec.first {
     answer = r.modules.requires(importer, specifier)

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { beginTtscTransformBuild } from "../../../../../packages/unplugin/src/core/transform/cache/beginTtscTransformBuild";
@@ -142,6 +143,7 @@ export async function test_terminal_replay_formats_proof_failures_and_recovers_f
               }),
         };
         const cached: TtscCachedProjectTransform = {
+          authority: GenerationAuthority.INCOMPLETE,
           result,
           projectRoot: root,
           tsconfig: path.join(root, "tsconfig.json"),
@@ -161,7 +163,7 @@ export async function test_terminal_replay_formats_proof_failures_and_recovers_f
           assert.equal(snapshot.complete, true);
           cached.inputHashes = snapshot.hashes;
           cached.projectDirectories = snapshot.projectDirectories;
-          cached.projectSnapshotComplete = true;
+          cached.authority = GenerationAuthority.REUSABLE;
           cached.externalInputPaths =
             mode === "external-output"
               ? externalFiles
@@ -404,7 +406,7 @@ export async function test_terminal_replay_formats_proof_failures_and_recovers_f
           ]);
           failedCached.inputHashes = failedWalk.hashes;
           failedCached.projectDirectories = failedWalk.projectDirectories;
-          failedCached.projectSnapshotComplete = false;
+          failedCached.authority = GenerationAuthority.INCOMPLETE;
           failedCached.deliveryEpoch = 1;
           const failures = createGenerationProofFailures();
           recordGenerationProofFailure(failures, {

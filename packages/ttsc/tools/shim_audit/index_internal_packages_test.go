@@ -16,14 +16,14 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A loaded dependency, the same dependency with nil Types and the same with one error contrast success and failure.
 // @evidence contracts/testing.md#execution-ownership TestIndexInternalPackages is a Go unit test of the shim_audit tool package: it calls the analysis helper in-process on literal or synthetic type-checker values and starts no Go toolchain run.
 func TestIndexInternalPackages(t *testing.T) {
-  dependencyTypes := types.NewPackage(internalPrefix+"lsp/lsproto", "lsproto")
+  dependencyTypes := types.NewPackage(defaultInternalPrefix+"lsp/lsproto", "lsproto")
   dependency := &packages.Package{
-    PkgPath: internalPrefix + "lsp/lsproto",
+    PkgPath: defaultInternalPrefix + "lsp/lsproto",
     Types:   dependencyTypes,
   }
   root := &packages.Package{
-    PkgPath: internalPrefix + "lsp",
-    Types:   types.NewPackage(internalPrefix+"lsp", "lsp"),
+    PkgPath: defaultInternalPrefix + "lsp",
+    Types:   types.NewPackage(defaultInternalPrefix+"lsp", "lsp"),
     Imports: map[string]*packages.Package{dependency.PkgPath: dependency},
   }
   indexed, errored := indexInternalPackages([]*packages.Package{root})

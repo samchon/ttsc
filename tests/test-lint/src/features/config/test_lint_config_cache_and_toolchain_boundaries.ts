@@ -3,10 +3,13 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { describeLintPlugin } from "../../../../../packages/lint/src/createTtscPlugin";
+import { defaultFormat } from "../../../../../packages/lint/src/defaultFormat";
 import {
   MISSING_DIGEST,
   configCacheKey,
   configDependenciesAreCurrent,
+  configDirectoryDigest,
   configEntryDigest,
   dependencyObservations,
   normalizeConfigDependencyFingerprints,
@@ -15,6 +18,7 @@ import {
   writeConfigCache,
   writeNativeConfigCache,
 } from "../../../../../packages/lint/src/internal/configCache";
+import { withHostInputs } from "../../../../../packages/lint/src/internal/configEvaluatorFailure";
 import {
   type LintConfigHost,
   configModuleOption,
@@ -25,8 +29,10 @@ import {
   runTraced,
   ttsxThroughNodeIfNeeded,
 } from "../../../../../packages/lint/src/internal/configToolchain";
+import { createConfigLoaderTempDirectory } from "../../../../../packages/lint/src/internal/createConfigLoaderTempDirectory";
 import { findNearestNodeModules } from "../../../../../packages/lint/src/internal/findNearestNodeModules";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { LintConfigCase } from "../internal/LintConfigCase";
 
 /**
  * Verifies boundary decisions in configCache, configToolchain, and
@@ -57,10 +63,19 @@ export function test_lint_config_cache_and_toolchain_boundaries(): void {
     fs.mkdirSync(dirPath, { recursive: true });
     fs.writeFileSync(filePath, "export const x = 1;\n", "utf8");
 
-    // 1. findNearestNodeModules.leadsToDirectory
+    // 1. findNearestNodeModules.leadsToDirectory & defaultFormat contract
     assert.equal(findNearestNodeModules.leadsToDirectory(dirPath), true);
     assert.equal(findNearestNodeModules.leadsToDirectory(filePath), false);
     assert.equal(findNearestNodeModules.leadsToDirectory(missingPath), false);
+    assert.equal(
+      findNearestNodeModules.leadsToDirectory(`${dirPath}\0invalid`),
+      false,
+    );
+    assert.equal(Object.isFrozen(defaultFormat), true);
+    assert.equal(defaultFormat.severity, "off");
+    assert.equal(defaultFormat.printWidth, 80);
+    assert.equal(defaultFormat.endOfLine, "lf");
+    assert.equal(withHostInputs("non-error", [filePath]), "non-error");
 
     // 2. normalizeConfigDependencyFingerprints rejection + ordering
     const validHex = "a".repeat(64);
@@ -150,6 +165,52 @@ export function test_lint_config_cache_and_toolchain_boundaries(): void {
           identityStable: true,
           kind: "file",
           path: filePath,
+          realpath: null,
+          scope: "watch",
+        },
+      ]),
+      undefined,
+    );
+    // Conflicting directory entry maps at the same path must be rejected (Go parity)
+    assert.equal(
+      normalizeConfigDependencyFingerprints([
+        {
+          digest: validHex,
+          entries: { "a.ts": validHex },
+          identityStable: true,
+          kind: "directory",
+          path: dirPath,
+          realpath: null,
+          scope: "watch",
+        },
+        {
+          digest: validHex,
+          entries: { "b.ts": otherHex },
+          identityStable: true,
+          kind: "directory",
+          path: dirPath,
+          realpath: null,
+          scope: "watch",
+        },
+      ]),
+      undefined,
+    );
+    assert.equal(
+      normalizeConfigDependencyFingerprints([
+        {
+          digest: validHex,
+          entries: { "a.ts": validHex },
+          identityStable: true,
+          kind: "directory",
+          path: dirPath,
+          realpath: null,
+          scope: "watch",
+        },
+        {
+          digest: validHex,
+          identityStable: true,
+          kind: "directory",
+          path: dirPath,
           realpath: null,
           scope: "watch",
         },
@@ -457,27 +518,345 @@ export function test_lint_config_cache_and_toolchain_boundaries(): void {
     );
     assert.equal(probeCalls, 0);
 
-    // runTraced with disabled and enabled trace (including thrown error)
+    // runTraced with disabled and enabled trace via host.env (never mutating process.env)
     const traceRoot = path.join(root, "trace");
     fs.mkdirSync(traceRoot, { recursive: true });
-    const prevTrace = process.env.TTSC_E2E_TRACE;
-    try {
-      process.env.TTSC_E2E_TRACE = traceRoot;
-      const throwingHost: LintConfigHost = {
-        ...stubHost,
-        run: () => {
-          throw new Error("spawn boom");
+    const throwingHost: LintConfigHost = {
+      ...stubHost,
+      env: { TTSC_E2E_TRACE: traceRoot },
+      run: () => {
+        throw new Error("spawn boom");
+      },
+    };
+    assert.throws(
+      () => runTraced(throwingHost, "unit-step", "cmd", [], {}),
+      /spawn boom/,
+    );
+    assert.equal(fs.readdirSync(traceRoot).length, 1);
+
+    // configDirectoryDigest win32 vs posix parity and catch paths
+    const digestDir = path.join(root, "digest-dir");
+    const digestSub = path.join(digestDir, "sub");
+    fs.mkdirSync(digestSub, { recursive: true });
+    fs.writeFileSync(path.join(digestDir, "a.ts"), "export const a = 1;\n");
+    const winDigest = configDirectoryDigest(digestDir, "win32");
+    const posixDigest = configDirectoryDigest(digestDir, "linux");
+    assert.equal(winDigest, posixDigest);
+    assert.equal(
+      configDependenciesAreCurrent([
+        {
+          digest: winDigest,
+          identityStable: true,
+          kind: "directory",
+          path: filePath,
+          realpath: realFile,
+          scope: "watch",
         },
-      };
-      assert.throws(
-        () => runTraced(throwingHost, "unit-step", "cmd", [], {}),
-        /spawn boom/,
-      );
-      assert.equal(fs.readdirSync(traceRoot).length, 1);
-    } finally {
-      if (prevTrace === undefined) delete process.env.TTSC_E2E_TRACE;
-      else process.env.TTSC_E2E_TRACE = prevTrace;
+      ]),
+      false,
+    );
+    assert.equal(
+      configDependenciesAreCurrent([
+        {
+          digest: fileHash,
+          identityStable: true,
+          kind: "file",
+          path: dirPath,
+          realpath: realDir,
+          scope: "watch",
+        },
+      ]),
+      false,
+    );
+    assert.throws(
+      () => linkNearestNodeModules(path.join(root, "no-such-parent"), dirPath),
+      /failed to link node_modules/,
+    );
+
+    // createConfigLoaderTempDirectory IVolume branch coverage
+    const makeVolume = (
+      overrides: Partial<createConfigLoaderTempDirectory.IVolume> = {},
+    ): createConfigLoaderTempDirectory.IVolume => ({
+      path: path.win32,
+      realpath: (location) => location,
+      isDirectory: () => true,
+      leadsToDirectory: () => false,
+      create: () => {},
+      createUnique: (prefix) => `${prefix}0001`,
+      remove: () => {},
+      outsideProjectTrees: () => true,
+      ...overrides,
+    });
+    assert.equal(
+      createConfigLoaderTempDirectory(
+        "relative.config.ts",
+        "C:\\sys-temp",
+        undefined,
+        undefined,
+        {},
+        makeVolume(),
+      ),
+      "C:\\sys-temp\\ttsc-lint-cfg-0001",
+    );
+    const removedDirs: string[] = [];
+    const crossVolumeResult = createConfigLoaderTempDirectory(
+      "D:\\project\\lint.config.ts",
+      "D:\\sys-temp",
+      undefined,
+      "D:\\project",
+      {
+        TMPDIR: "E:\\other-drive-temp",
+        TMP: "D:\\ambient-temp",
+        TEMP: "D:\\ambient-temp",
+      },
+      makeVolume({
+        createUnique: (prefix) =>
+          prefix.startsWith("D:\\sys-temp")
+            ? "C:\\junction-target\\ttsc-lint-cfg-bad"
+            : `${prefix}ok`,
+        remove: (location) => {
+          removedDirs.push(location);
+        },
+      }),
+    );
+    assert.equal(crossVolumeResult, "D:\\ambient-temp\\ttsc-lint-cfg-ok");
+    assert.deepEqual(removedDirs, ["C:\\junction-target\\ttsc-lint-cfg-bad"]);
+    // Missing projectRoot falls through to ambient candidate cleanly
+    assert.equal(
+      createConfigLoaderTempDirectory(
+        "D:\\project\\lint.config.ts",
+        "D:\\sys-temp",
+        undefined,
+        "D:\\missing-project-root",
+        { TEMP: "D:\\ambient-temp" },
+        makeVolume({
+          realpath: (location) => {
+            if (location === "D:\\missing-project-root") {
+              throw Object.assign(new Error("missing"), { code: "ENOENT" });
+            }
+            return location;
+          },
+        }),
+      ),
+      "D:\\ambient-temp\\ttsc-lint-cfg-0001",
+    );
+    // Duplicate ambient paths + renamed node_modules symlink + non-EEXIST mkdir error in loaderTempBase
+    assert.throws(
+      () =>
+        createConfigLoaderTempDirectory(
+          "D:\\project\\lint.config.ts",
+          "C:\\other-sys",
+          undefined,
+          "D:\\project",
+          { TMP: "D:\\dup", TEMP: "D:\\dup" },
+          makeVolume({
+            leadsToDirectory: (loc) => loc === "D:\\project\\node_modules",
+            realpath: (loc) =>
+              loc === "D:\\project\\node_modules" ? "D:\\renamed_mods" : loc,
+            outsideProjectTrees: (dir) => dir !== "D:\\dup",
+          }),
+        ),
+      /no writable temporary directory/,
+    );
+    assert.throws(
+      () =>
+        createConfigLoaderTempDirectory(
+          "D:\\project\\lint.config.ts",
+          "C:\\other-sys",
+          undefined,
+          "D:\\project",
+          {},
+          makeVolume({
+            leadsToDirectory: (loc) => loc === "D:\\project\\node_modules",
+            create: () => {
+              throw Object.assign(new Error("denied"), { code: "EACCES" });
+            },
+          }),
+        ),
+      /no writable temporary directory/,
+    );
+
+    // describeLintPlugin: empty tsconfig fallback, realpath conflict, and diamond extends work-count guard
+    const diamondRoot = path.join(root, "diamond");
+    const contribDir = path.join(diamondRoot, "contrib");
+    fs.mkdirSync(contribDir, { recursive: true });
+    const entryCfg = path.join(diamondRoot, "lint.config.ts");
+    const baseA = path.join(diamondRoot, "base-a.ts");
+    const baseB = path.join(diamondRoot, "base-b.ts");
+    const sharedBase = path.join(diamondRoot, "shared.ts");
+    const altReal = path.join(diamondRoot, "alt-real.ts");
+    for (const f of [entryCfg, baseA, baseB, sharedBase, altReal]) {
+      fs.writeFileSync(f, "export default {};\n", "utf8");
     }
+    const evalCounts = new Map<string, number>();
+    const diamondDesc = describeLintPlugin(
+      {
+        ...LintConfigCase.context(entryCfg, diamondRoot),
+        tsconfig: "",
+      },
+      {
+        cached: false,
+        evaluate: (cfg, chain) => {
+          evalCounts.set(cfg, (evalCounts.get(cfg) ?? 0) + 1);
+          if (cfg === entryCfg) {
+            return {
+              dependencies: [LintConfigCase.fileRecord(entryCfg)],
+              entries: [
+                { configFile: baseA, chain: [...chain, baseA] },
+                { configFile: baseB, chain: [...chain, baseB] },
+              ],
+              environment: { reads: [] },
+            };
+          }
+          if (cfg === baseA || cfg === baseB) {
+            return {
+              dependencies: [LintConfigCase.fileRecord(cfg)],
+              entries: [
+                { configFile: sharedBase, chain: [...chain, sharedBase] },
+              ],
+              environment: { reads: [] },
+            };
+          }
+          return {
+            dependencies: [LintConfigCase.fileRecord(sharedBase)],
+            entries: [{ namespace: "shared", source: contribDir }],
+            environment: { reads: [] },
+          };
+        },
+      },
+    );
+    assert.equal(evalCounts.get(sharedBase), 1);
+    assert.deepEqual(diamondDesc.contributors, [
+      { name: "shared", source: contribDir },
+    ]);
+    // Conflicting realpath between discovery and dependency drops both proof entries
+    const conflictDesc = describeLintPlugin(
+      LintConfigCase.context(entryCfg, diamondRoot),
+      {
+        cached: false,
+        evaluate: () => ({
+          dependencies: [
+            {
+              ...LintConfigCase.fileRecord(entryCfg),
+              realpath: altReal,
+            },
+          ],
+          entries: [{ namespace: "shared", source: contribDir }],
+          environment: { reads: [] },
+        }),
+      },
+    );
+    assert.equal(
+      Object.hasOwn(conflictDesc.hostInputRealpaths!, entryCfg),
+      false,
+    );
+    assert.equal(Object.hasOwn(conflictDesc.hostInputHashes!, entryCfg), false);
+
+    // Additional coverage: equalDependencyEntries mismatched key count, missing
+    // directory catch in configDependenciesAreCurrent, win32 symlink digest,
+    // empty tsconfig fallback, and invalid cached plugin entry re-evaluation.
+    assert.equal(
+      normalizeConfigDependencyFingerprints([
+        {
+          digest: validHex,
+          entries: { "a.ts": otherHex },
+          identityStable: true,
+          kind: "directory",
+          path: dirPath,
+          realpath: realDir,
+          scope: "watch",
+        },
+        {
+          digest: validHex,
+          entries: { "a.ts": otherHex, "b.ts": otherHex },
+          identityStable: true,
+          kind: "directory",
+          path: dirPath,
+          realpath: realDir,
+          scope: "watch",
+        },
+      ]),
+      undefined,
+    );
+    assert.equal(
+      configDependenciesAreCurrent([
+        {
+          digest: validHex,
+          identityStable: true,
+          kind: "directory",
+          path: missingPath,
+          realpath: null,
+          scope: "watch",
+        },
+      ]),
+      false,
+    );
+    const symDir = path.join(root, "sym-dir");
+    fs.mkdirSync(symDir, { recursive: true });
+    try {
+      fs.symlinkSync(
+        filePath,
+        path.join(symDir, "link.ts"),
+        process.platform === "win32" ? "file" : undefined,
+      );
+      assert.equal(
+        configDirectoryDigest(symDir, "win32"),
+        configDirectoryDigest(symDir, "linux"),
+      );
+    } catch {
+      // Windows without symlink privilege still exercises directory digest above.
+    }
+    const noTsconfigCtx = {
+      ...LintConfigCase.context(entryCfg, diamondRoot),
+      tsconfig: "",
+    };
+    const noTsconfigDesc = describeLintPlugin(noTsconfigCtx, {
+      cached: false,
+      evaluate: () => ({
+        dependencies: [LintConfigCase.fileRecord(entryCfg)],
+        entries: [{ namespace: "shared", source: contribDir }],
+        environment: { reads: [] },
+      }),
+    });
+    assert.deepEqual(noTsconfigDesc.contributors, [
+      { name: "shared", source: contribDir },
+    ]);
+    const badCacheKey = configCacheKey(
+      "plugins",
+      entryCfg,
+      fs.readFileSync(entryCfg),
+    );
+    writeConfigCache(
+      badCacheKey,
+      {
+        dependencies: [LintConfigCase.fileRecord(entryCfg)],
+        entries: [{ namespace: "INVALID_NS", source: "relative/dir" }],
+        environment: { reads: [] },
+      },
+      entryCfg,
+      diamondRoot,
+      {},
+    );
+    let reEvaluated = 0;
+    const recoveredDesc = describeLintPlugin(
+      LintConfigCase.context(entryCfg, diamondRoot),
+      {
+        cached: true,
+        env: {},
+        evaluate: () => {
+          reEvaluated++;
+          return {
+            dependencies: [LintConfigCase.fileRecord(entryCfg)],
+            entries: [{ namespace: "shared", source: contribDir }],
+            environment: { reads: [] },
+          };
+        },
+      },
+    );
+    assert.equal(reEvaluated, 1);
+    assert.deepEqual(recoveredDesc.contributors, [
+      { name: "shared", source: contribDir },
+    ]);
 
     // removeEvaluationTempDir removes existing directory and tolerates missing ones
     removeEvaluationTempDir(tempLinkDir);

@@ -15,6 +15,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/sourcemaptrailer"
 )
 
 // preambleInsertion describes generated coordinates only. Source coordinates
@@ -61,7 +62,7 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
     name shimtspath.RootedFilePath
     text string
   }
-  pending := map[shimtspath.PathKey]pendingMap{}
+  pending := map[shimtspath.PathKey][]pendingMap{}
   decisions := map[shimtspath.PathKey]preambleInsertion{}
   var mutex sync.Mutex
   writeMap := func(name shimtspath.RootedFilePath, text string, insertion preambleInsertion) error {
@@ -79,7 +80,18 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
       if insertion, seen := decisions[carrier]; seen {
         return writeMap(name, text, insertion)
       }
-      pending[output] = pendingMap{name: name, text: text}
+      waiting := pending[carrier]
+      replaced := false
+      for index := range waiting {
+        if waiting[index].name == name {
+          waiting[index].text = text
+          replaced = true
+          break
+        }
+      }
+      if !replaced {
+        pending[carrier] = append(waiting, pendingMap{name: name, text: text})
+      }
       return nil
     }
     insertion := preambleInsertion{}
@@ -95,9 +107,9 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
       }
     }
     decisions[output] = insertion
-    for mapKey, mapping := range pending {
-      if pairs[mapKey] == output {
-        delete(pending, mapKey)
+    if waiting, ok := pending[output]; ok {
+      delete(pending, output)
+      for _, mapping := range waiting {
         if err := writeMap(mapping.name, mapping.text, insertion); err != nil {
           return err
         }
@@ -108,8 +120,12 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
   finish := func() error {
     mutex.Lock()
     defer mutex.Unlock()
-    if len(pending) != 0 {
-      return fmt.Errorf("ttsc utility: %d source maps have no emitted carrier", len(pending))
+    remaining := 0
+    for _, waiting := range pending {
+      remaining += len(waiting)
+    }
+    if remaining != 0 {
+      return fmt.Errorf("ttsc utility: %d source maps have no emitted carrier", remaining)
     }
     return nil
   }
@@ -243,19 +259,14 @@ func preambleInsertionFor(text, preamble string) preambleInsertion {
   return insertion
 }
 
-const preambleInlineMarker = "//# sourceMappingURL=data:application/json;base64,"
+const preambleInlineMarker = sourcemaptrailer.InlineMarker
 
 // shiftPreambleInlineMap changes only an emitted compiler trailer. Absent maps
 // need no action; a present but undecodable map refuses misleading publication.
 func shiftPreambleInlineMap(text string, insertion preambleInsertion) (string, error) {
-  start := strings.LastIndex(text, preambleInlineMarker)
-  if start < 0 {
+  start, end, found := sourcemaptrailer.FindInline(text)
+  if !found {
     return text, nil
-  }
-  start += len(preambleInlineMarker)
-  end := start
-  for end < len(text) && text[end] != '\r' && text[end] != '\n' {
-    end++
   }
   decoded, err := base64.StdEncoding.DecodeString(strings.TrimRight(text[start:end], " \t"))
   if err != nil {

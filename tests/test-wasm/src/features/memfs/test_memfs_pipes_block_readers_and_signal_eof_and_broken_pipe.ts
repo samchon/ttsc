@@ -69,6 +69,30 @@ export const test_memfs_pipes_block_readers_and_signal_eof_and_broken_pipe =
       "the two ends are distinct descriptors",
       readFd !== writeFd,
     );
+    const pipeStats = await new Promise<{ isFile: boolean; size: number }>(
+      (resolve, reject) =>
+        host.fs.fstat(readFd, (err, stats) =>
+          err
+            ? reject(err)
+            : resolve({ isFile: stats.isFile(), size: stats.size }),
+        ),
+    );
+    TestValidator.equals(
+      "fstat on a pipe end returns an empty file stat",
+      pipeStats,
+      {
+        isFile: true,
+        size: 0,
+      },
+    );
+    const truncateErr = await new Promise<string | null>((resolve) =>
+      host.fs.ftruncate(writeFd, 0, (err) => resolve(err?.code ?? null)),
+    );
+    TestValidator.equals(
+      "ftruncate on a pipe end reports EINVAL",
+      truncateErr,
+      "EINVAL",
+    );
 
     const parked = read(readFd, 8);
     TestValidator.equals(

@@ -82,8 +82,14 @@ func TestRewriterLeavesSourcesItCannotPlaceOrJudge(t *testing.T) {
     return program, find(program.TSProgram.SourceFiles()), find(program.SourceFiles())
   }
 
-  if _, parsed, projected := load("plain.json", "value.ts"); parsed != projected {
+  plainProgram, parsedPlain, projectedPlain := load("plain.json", "value.ts")
+  if parsedPlain != projectedPlain {
     t.Error("a project without aliases got a new tree")
+  }
+  if appliedPlugin, ok := registeredPlugins()[0].(driver.ProgramPlugin); !ok {
+    t.Fatal("the paths plugin is not a ProgramPlugin")
+  } else if err := appliedPlugin.ApplyProgram(plainProgram, driver.PluginContext{}); err != nil {
+    t.Fatalf("ApplyProgram without aliases failed: %v", err)
   }
   if _, parsed, projected := load("in-place.json", "main.ts"); parsed != projected {
     t.Error("a project without an outDir got a new tree")

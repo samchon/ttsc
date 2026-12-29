@@ -268,14 +268,21 @@ export class TtscGraphSession {
         await Promise.allSettled([this.retireDaemon(daemon)]);
       }
       active.throwIfAborted();
-      // Successful absence replaces the old overlay too. The exact old proof
-      // is released before the new one becomes this session's authority.
+      // Successful absence replaces the old overlay too. Release the old proof
+      // before installing the new one. If release() itself rejects, keep the
+      // existing live publication intact and discard only `next`; once
+      // release() resolves, detach the released publication immediately so an
+      // abort during release() never leaves a released proof installed.
       await this.artifacts?.discovery.release();
-      active.throwIfAborted();
       const replaced = this.artifacts;
-      this.artifacts = next;
-      next = undefined;
-      this.removeExchange(replaced);
+      this.artifacts = undefined;
+      try {
+        active.throwIfAborted();
+        this.artifacts = next;
+        next = undefined;
+      } finally {
+        this.removeExchange(replaced);
+      }
     } catch (error) {
       failure = error;
       throw error;

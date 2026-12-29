@@ -1250,6 +1250,12 @@ func formattingTextEdits(edit *LSPWorkspaceEdit, uri string) []LSPTextEdit {
 // ownsCommand reports whether command is registered with the PluginSource
 // and should be handled locally rather than forwarded to upstream tsgo.
 func (p *Proxy) ownsCommand(command string) bool {
+  type commandOwner interface {
+    ownsCommand(string) bool
+  }
+  if owner, ok := p.source.(commandOwner); ok {
+    return owner.ownsCommand(command)
+  }
   for _, id := range p.source.CommandIDs() {
     if id == command {
       return true

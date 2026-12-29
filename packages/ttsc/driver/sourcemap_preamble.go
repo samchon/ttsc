@@ -5,6 +5,8 @@ import (
   "encoding/base64"
   "encoding/json"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/sourcemaptrailer"
 )
 
 // marshalSourceMapJSON encodes a source-map value WITHOUT Go's default HTML
@@ -30,7 +32,7 @@ func marshalSourceMapJSON(v any) []byte {
 // Anchoring on the comment form (not the bare `sourceMappingURL=`) keeps a
 // stray `data:` string literal elsewhere in the output from being mistaken for
 // the trailer. The map JSON follows, StdEncoding-base64'd, to the line's end.
-const inlineSourceMapMarker = "//# sourceMappingURL=data:application/json;base64,"
+const inlineSourceMapMarker = sourcemaptrailer.InlineMarker
 
 // AdjustEmittedSourceMap corrects a source map that a source-level preamble
 // shifted, given one emitted output file's name and text. It dispatches on the
@@ -92,19 +94,7 @@ func isInlineSourceMapCarrier(lowerName string) bool {
 // only whitespace follows it. A marker anywhere else is the program's own text,
 // such as a string that builds a trailer (samchon/ttsc#1953).
 func inlineSourceMapTrailer(text string) (start, end int, ok bool) {
-  marker := strings.LastIndex(text, inlineSourceMapMarker)
-  if marker < 0 || (marker > 0 && text[marker-1] != '\n' && text[marker-1] != '\r') {
-    return 0, 0, false
-  }
-  start = marker + len(inlineSourceMapMarker)
-  end = start
-  for end < len(text) && text[end] != '\n' && text[end] != '\r' {
-    end++
-  }
-  if strings.TrimSpace(text[end:]) != "" {
-    return 0, 0, false
-  }
-  return start, end, true
+  return sourcemaptrailer.FindInline(text)
 }
 
 // adjustInlineSourceMap rewrites the base64 map embedded in a

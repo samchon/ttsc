@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { insideExcludedProjectDirectory } from "../../../../../packages/unplugin/src/core/transform/project/insideExcludedProjectDirectory";
 import type { ITtscProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/ITtscProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies configured directory exclusions use compiler case policy
@@ -143,6 +144,7 @@ export function test_project_directory_exclusions_follow_compiler_case_policy():
       ],
     },
   ];
+  const ledger = new TestFailureLedger();
   for (const { platform, excluded, rows } of groups) {
     for (const useCaseSensitiveFileNames of [true, false]) {
       const policy: ITtscProjectMembershipPolicy = Object.freeze({
@@ -152,26 +154,40 @@ export function test_project_directory_exclusions_follow_compiler_case_policy():
         useCaseSensitiveFileNames,
       });
       for (const [location, strictly, sensitive, insensitive] of rows) {
-        assert.equal(
-          insideExcludedProjectDirectory(location, policy, strictly, platform),
-          useCaseSensitiveFileNames ? sensitive : insensitive,
-          JSON.stringify({
-            platform,
-            excluded,
-            useCaseSensitiveFileNames,
-            location,
-            strictly,
-          }),
-        );
+        const label = JSON.stringify({
+          platform,
+          excluded,
+          useCaseSensitiveFileNames,
+          location,
+          strictly,
+        });
+        ledger.row(label, () => {
+          assert.equal(
+            insideExcludedProjectDirectory(
+              location,
+              policy,
+              strictly,
+              platform,
+            ),
+            useCaseSensitiveFileNames ? sensitive : insensitive,
+            label,
+          );
+        });
       }
       const empty: ITtscProjectMembershipPolicy = Object.freeze({
         ...policy,
         excludedDirectories: Object.freeze([]),
       });
-      assert.equal(
-        insideExcludedProjectDirectory(excluded, empty, false, platform),
-        false,
+      ledger.row(
+        `empty policy ${platform} ${excluded} sensitive=${String(useCaseSensitiveFileNames)}`,
+        () => {
+          assert.equal(
+            insideExcludedProjectDirectory(excluded, empty, false, platform),
+            false,
+          );
+        },
       );
     }
   }
+  ledger.throwIfFailed("project directory exclusion case policy rows failed");
 }

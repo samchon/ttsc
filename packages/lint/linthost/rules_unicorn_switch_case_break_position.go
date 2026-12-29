@@ -32,21 +32,13 @@ func (unicornSwitchCaseBreakPosition) Visits() []shimast.Kind {
 }
 
 func (unicornSwitchCaseBreakPosition) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  clause := node.CaseOrDefaultClauseData()
-  if clause == nil || clause.Statements == nil {
-    return
-  }
-  statements := clause.Statements.Nodes
-  if len(statements) != 2 || statements[0] == nil || statements[1] == nil ||
-    statements[0].Kind != shimast.KindBlock {
+  statements := node.CaseOrDefaultClauseData().Statements.Nodes
+  if len(statements) != 2 || statements[0].Kind != shimast.KindBlock {
     return
   }
   blockNode, terminator := statements[0], statements[1]
   block := blockNode.AsBlock()
-  if block == nil || block.Statements == nil || len(block.Statements.Nodes) == 0 {
+  if len(block.Statements.Nodes) == 0 {
     return
   }
   keyword, fixable := switchCaseBreakPositionTerminator(terminator)
@@ -67,9 +59,6 @@ func (unicornSwitchCaseBreakPosition) Check(ctx *Context, node *shimast.Node) {
 // upstream permits an automatic move. Return and throw expressions may resolve
 // a different block-scoped binding after the move, so they are report-only.
 func switchCaseBreakPositionTerminator(node *shimast.Node) (keyword string, fixable bool) {
-  if node == nil {
-    return "", false
-  }
   switch node.Kind {
   case shimast.KindBreakStatement:
     return "break", true
@@ -89,20 +78,12 @@ func switchCaseBreakPositionFix(
   blockNode *shimast.Node,
   terminator *shimast.Node,
 ) ([]TextEdit, bool) {
-  if blockNode == nil || terminator == nil {
-    return nil, false
-  }
   file := ctx.File
   block := blockNode.AsBlock()
-  if block == nil || block.Statements == nil || len(block.Statements.Nodes) == 0 {
-    return nil, false
-  }
   source := file.Text()
   blockStart, blockEnd := tokenRange(file, blockNode)
   terminatorStart, terminatorEnd := tokenRange(file, terminator)
-  if blockStart < 0 || blockEnd <= blockStart || blockEnd > len(source) ||
-    terminatorStart < blockEnd || terminatorEnd < terminatorStart || terminatorEnd > len(source) ||
-    source[blockEnd-1] != '}' {
+  if blockEnd <= blockStart || terminatorStart < blockEnd || source[blockEnd-1] != '}' {
     return nil, false
   }
 
@@ -124,15 +105,9 @@ func switchCaseBreakPositionFix(
   body := block.Statements.Nodes
   lastStatement := body[len(body)-1]
   lastStart, _ := tokenRange(file, lastStatement)
-  if lastStatement == nil || lastStart < blockStart || lastStatement.End() > blockEnd-1 {
-    return nil, false
-  }
   insertPos := lastStatement.End()
   if _, commentEnd, ok := lastCommentInTrivia(source, insertPos, blockEnd-1); ok {
     insertPos = commentEnd
-  }
-  if insertPos < lastStatement.End() || insertPos > blockEnd-1 {
-    return nil, false
   }
 
   // As upstream, the indentation is what blanks stand right before the last
@@ -147,9 +122,6 @@ func switchCaseBreakPositionFix(
 
 func switchCaseBreakPositionHasTrailingSameLineComment(ctx *Context, end int) bool {
   source := ctx.File.Text()
-  if end < 0 || end > len(source) {
-    return true
-  }
   lineEnd := len(source)
   if offset := strings.IndexAny(source[end:], "\r\n"); offset >= 0 {
     lineEnd = end + offset

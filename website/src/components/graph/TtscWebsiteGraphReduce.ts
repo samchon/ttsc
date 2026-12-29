@@ -212,24 +212,49 @@ function reduce(
   // Drop external boundary leaves and git-ignored generated code (a Prisma
   // client and the like, tagged `ignored` by the dump) so the authored graph is
   // not buried under codegen.
-  const keep = (n: RawNode) =>
-    (keepExternal || !n.external) && (keepIgnored || !n.ignored);
-  const keptBoundary = raw.nodes.filter(keep);
-  // Reroot only absolute paths (the legacy dump contract); a current dump's
-  // paths are already project-relative and keep their structure as-is.
-  const projectFiles = raw.nodes
-    .filter((n) => !n.external && !n.ignored)
-    .map((n) => n.file);
-  const root =
-    projectFiles.length > 0 && isAbsolute(projectFiles[0]!)
-      ? // A dump may mix path forms from one valid project: in-project sources
-        // are relative, package sources carry a node_modules tail, and other
-        // out-of-project sources stay absolute. Mixing those into one common
-        // root yields the empty string, so only absolute directories vote.
-        commonRoot(projectFiles.filter(isAbsolute).map(directoryOf))
-      : null;
+  //
+  // One pass over raw.nodes classifies boundary membership, collects absolute
+  // project directories for legacy rerooting, and counts dropped nodes. Each
+  // counter reports what its own filter dropped, and reports zero when that
+  // filter was turned off. The two are disjoint: a node that is both is counted
+  // as external, unless external nodes are kept.
+  const keptBoundary: RawNode[] = [];
+  const liveIds = new Set<string>();
+  let reroot: boolean | undefined;
+  const absoluteProjectDirs: string[] = [];
+  let droppedExternal = 0;
+  let droppedIgnored = 0;
+  for (let i = 0; i < raw.nodes.length; i++) {
+    const n = raw.nodes[i]!;
+    if (!n.external && !n.ignored) {
+      // Reroot only absolute paths (the legacy dump contract); a current dump's
+      // paths are already project-relative and keep their structure as-is.
+      // A dump may mix path forms from one valid project: in-project sources
+      // are relative, package sources carry a node_modules tail, and other
+      // out-of-project sources stay absolute. Mixing those into one common
+      // root yields the empty string, so only absolute directories vote.
+      if (reroot === undefined) reroot = isAbsolute(n.file);
+      if (reroot && isAbsolute(n.file))
+        absoluteProjectDirs.push(directoryOf(n.file));
+    }
+    if (n.external) {
+      if (!keepExternal) {
+        droppedExternal++;
+        continue;
+      }
+      if (n.ignored && !keepIgnored) {
+        droppedIgnored++;
+        continue;
+      }
+    } else if (n.ignored && !keepIgnored) {
+      droppedIgnored++;
+      continue;
+    }
+    keptBoundary.push(n);
+    liveIds.add(n.id);
+  }
+  const root = reroot ? commonRoot(absoluteProjectDirs) : null;
 
-  const liveIds = new Set(keptBoundary.map((n) => n.id));
   const liveEdges = raw.edges.filter(
     (e) => liveIds.has(e.from) && liveIds.has(e.to),
   );
@@ -250,26 +275,32 @@ function reduce(
   );
   const finalDegree = degreeOf(kept, edges);
 
-  const nodes: ViewerNode[] = kept
-    .filter((n) => (finalDegree.get(n.id) ?? 0) > 0)
-    .map((n) => ({
-      id: rewriteId(n.id, root),
+  const nodes: ViewerNode[] = [];
+  const nodeIds = new Set<string>();
+  for (const n of kept) {
+    const deg = finalDegree.get(n.id) ?? 0;
+    if (deg <= 0) continue;
+    const id = rewriteId(n.id, root);
+    nodes.push({
+      id,
       name: n.name,
       kind: n.kind,
       file: relativize(n.file, root),
       external: n.external === true,
       ignored: n.ignored === true,
-      degree: finalDegree.get(n.id) ?? 0,
-    }));
+      degree: deg,
+    });
+    nodeIds.add(id);
+  }
 
-  const nodeIds = new Set(nodes.map((n) => n.id));
-  const links: ViewerLink[] = edges
-    .map((e) => ({
-      source: rewriteId(e.from, root),
-      target: rewriteId(e.to, root),
-      kind: displayKind(e.kind),
-    }))
-    .filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target));
+  const links: ViewerLink[] = [];
+  for (const e of edges) {
+    const source = rewriteId(e.from, root);
+    const target = rewriteId(e.to, root);
+    if (nodeIds.has(source) && nodeIds.has(target)) {
+      links.push({ source, target, kind: displayKind(e.kind) });
+    }
+  }
 
   return {
     schemaVersion: 1,
@@ -280,13 +311,8 @@ function reduce(
       rawEdges: raw.edges.length,
       nodes: nodes.length,
       links: links.length,
-      droppedExternal: keepExternal
-        ? 0
-        : raw.nodes.filter((n) => n.external).length,
-      droppedIgnored: keepIgnored
-        ? 0
-        : raw.nodes.filter((n) => n.ignored && (keepExternal || !n.external))
-            .length,
+      droppedExternal,
+      droppedIgnored,
       droppedByCap,
     },
     nodes,

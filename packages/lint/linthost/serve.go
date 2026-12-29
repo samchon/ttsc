@@ -493,10 +493,25 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
 
 // isVirtualDocument reports whether an editor keeps the document at uri outside
 // the file system, as it does with `untitled:` and `git:`. A URI without a
-// scheme can be a broken name of a file, so it is none.
+// valid multi-character RFC 3986 scheme (including single-letter Windows drive
+// prefixes like `C:\...` and POSIX paths containing colons like `/tmp/a:b`) is
+// treated as a filesystem path, not a virtual document.
 func isVirtualDocument(uri string) bool {
   scheme, _, found := strings.Cut(uri, ":")
-  return found && !strings.EqualFold(scheme, "file")
+  if !found || len(scheme) < 2 || strings.EqualFold(scheme, "file") {
+    return false
+  }
+  first := scheme[0]
+  if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
+    return false
+  }
+  for i := 1; i < len(scheme); i++ {
+    c := scheme[i]
+    if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+      return false
+    }
+  }
+  return true
 }
 
 // result marshals a verb result and writes it with its code, and a failed

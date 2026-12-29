@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 
 import { loadTypiaSourcePack } from "../../../../packages/playground/src/compiler/loadTypiaSourcePack";
 import { loadTypiaRuntimePack } from "../../../../packages/playground/src/sandbox/loadTypiaRuntimePack";
@@ -151,6 +152,28 @@ export const test_load_typia_source_pack_bounds_and_recovers_cache =
       "fulfilled source loads retain promise identity",
     );
     assert.equal(await cached, await healthyFirst);
+    // Settled cache hits must attach zero abort listeners and never mutate the
+    // settled load's controller when a later caller supplies a live or aborted signal.
+    const lateController = new AbortController();
+    const cachedWithSignal = loadTypiaSourcePack({
+      url: healthyUrl,
+      fetch: healthyFetch,
+      signal: lateController.signal,
+    });
+    assert.equal(
+      getEventListeners(lateController.signal, "abort").length,
+      0,
+      "settled pack cache hit must attach zero abort listeners",
+    );
+    assert.equal(await cachedWithSignal, await healthyFirst);
+    assert.equal(
+      await loadTypiaSourcePack({
+        url: healthyUrl,
+        fetch: healthyFetch,
+        signal: AbortSignal.abort(new Error("late abort")),
+      }),
+      await healthyFirst,
+    );
     assert.equal(
       healthyCalls,
       1,

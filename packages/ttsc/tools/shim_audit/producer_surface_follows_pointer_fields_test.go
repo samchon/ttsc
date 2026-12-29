@@ -59,7 +59,7 @@ func Unrelated() *inner.Other { return nil }
       if err != nil {
         t.Fatal(err)
       }
-      scanProducerFile(file, "ast", nil, inner, &surface)
+      defaultTree.scanProducerFile(file, "ast", nil, inner, &surface)
       exposed := reachable{"ast": {"Root": true, "Node": test.exposeNode, "List": true}}
       addExposedMethodFlow(exposed, inner, &surface)
       gaps := evaluateProducerSurface(canonicalizeProducerSurface(surface, inner), nil).gaps

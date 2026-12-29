@@ -262,15 +262,12 @@ func (a *unicornIsolatedFunctionsAnalysis) callArgumentReason(node *shimast.Node
 // has any other shape. Optional chaining is accepted, mirroring upstream's
 // unconstrained isMethodCall options.
 func unicornIsolatedFunctionsMethodObjectName(call *shimast.CallExpression, method string) string {
-  if call == nil {
-    return ""
-  }
   callee := stripParens(call.Expression)
   if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
     return ""
   }
   access := callee.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != method {
+  if identifierText(access.Name()) != method {
     return ""
   }
   return identifierText(stripParens(access.Expression))
@@ -290,8 +287,7 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
     if parent == nil || parent.Kind != shimast.KindPropertyAssignment {
       return ""
     }
-    assignment := parent.AsPropertyAssignment()
-    if assignment == nil || stripParens(assignment.Initializer) != node {
+    if stripParens(parent.AsPropertyAssignment().Initializer) != node {
       return ""
     }
     property = parent
@@ -310,7 +306,7 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
     return ""
   }
   call := callNode.AsCallExpression()
-  if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 ||
+  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 ||
     stripParens(call.Arguments.Nodes[0]) != object {
     return ""
   }
@@ -319,7 +315,7 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
     return ""
   }
   access := scripting.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "scripting" {
+  if identifierText(access.Name()) != "scripting" {
     return ""
   }
   base := identifierText(stripParens(access.Expression))
@@ -333,15 +329,12 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
 // of a non-computed `receiver.method(...)` call without constraining the
 // receiver's shape.
 func unicornIsolatedFunctionsMethodObjectAccess(call *shimast.CallExpression, method string) *shimast.Node {
-  if call == nil {
-    return nil
-  }
   callee := stripParens(call.Expression)
   if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
     return nil
   }
   access := callee.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != method {
+  if identifierText(access.Name()) != method {
     return nil
   }
   return stripParens(access.Expression)
@@ -387,15 +380,13 @@ func unicornIsolatedFunctionsCommentParent(node *shimast.Node) *shimast.Node {
     shimast.KindVariableStatement:
     return parent
   case shimast.KindExportAssignment:
-    assignment := parent.AsExportAssignment()
     // `export = fn` is TSExportAssignment upstream, which is not in the
     // comment-walk allowlist; only `export default` hops.
-    if assignment != nil && !assignment.IsExportEquals {
+    if !parent.AsExportAssignment().IsExportEquals {
       return parent
     }
   case shimast.KindPropertyAssignment:
-    assignment := parent.AsPropertyAssignment()
-    if assignment != nil && assignment.Initializer == wrapped {
+    if parent.AsPropertyAssignment().Initializer == wrapped {
       return parent
     }
   }
@@ -651,12 +642,9 @@ func (a *unicornIsolatedFunctionsAnalysis) contextWalk(node *shimast.Node, reaso
     }
     return
   case shimast.KindTypeQuery:
-    query := node.AsTypeQueryNode()
-    if query != nil {
-      if thisName := unicornIsolatedFunctionsEntityHead(query.ExprName); thisName != nil &&
-        identifierText(thisName) == "this" {
-        a.addProblem(thisName, "Unexpected `this` in isolated function. Function is isolated because: "+reason+".")
-      }
+    if thisName := unicornIsolatedFunctionsEntityHead(node.AsTypeQueryNode().ExprName); thisName != nil &&
+      identifierText(thisName) == "this" {
+      a.addProblem(thisName, "Unexpected `this` in isolated function. Function is isolated because: "+reason+".")
     }
   }
   if isFunctionLikeKind(node) && node.Kind != shimast.KindArrowFunction {
@@ -674,14 +662,12 @@ func (a *unicornIsolatedFunctionsAnalysis) contextWalk(node *shimast.Node, reaso
 func unicornIsolatedFunctionsClassMembers(class *shimast.Node) []*shimast.Node {
   switch class.Kind {
   case shimast.KindClassDeclaration:
-    declaration := class.AsClassDeclaration()
-    if declaration != nil && declaration.Members != nil {
-      return declaration.Members.Nodes
+    if members := class.AsClassDeclaration().Members; members != nil {
+      return members.Nodes
     }
   case shimast.KindClassExpression:
-    expression := class.AsClassExpression()
-    if expression != nil && expression.Members != nil {
-      return expression.Members.Nodes
+    if members := class.AsClassExpression().Members; members != nil {
+      return members.Nodes
     }
   }
   return nil
@@ -691,11 +677,7 @@ func unicornIsolatedFunctionsClassMembers(class *shimast.Node) []*shimast.Node {
 // type-query entity name (`typeof a.b.c` → `a`).
 func unicornIsolatedFunctionsEntityHead(entity *shimast.Node) *shimast.Node {
   for entity != nil && entity.Kind == shimast.KindQualifiedName {
-    qualified := entity.AsQualifiedName()
-    if qualified == nil {
-      return nil
-    }
-    entity = qualified.Left
+    entity = entity.AsQualifiedName().Left
   }
   if entity != nil && entity.Kind == shimast.KindIdentifier {
     return entity

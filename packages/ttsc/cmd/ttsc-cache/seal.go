@@ -15,6 +15,7 @@ import (
   "sort"
   "strings"
 
+  "github.com/samchon/ttsc/packages/ttsc/internal/hexutil"
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
@@ -435,13 +436,5 @@ func hashFile(filename string, limit int64) (fileDigest, error) {
 func digestBytes(value []byte) string { sum := sha256.Sum256(value); return hex.EncodeToString(sum[:]) }
 
 func validPackName(value string) bool {
-  if value == "" || len(value) > 80 {
-    return false
-  }
-  for _, char := range value {
-    if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789-", char) {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerAlphaNumDash(value, 80)
 }

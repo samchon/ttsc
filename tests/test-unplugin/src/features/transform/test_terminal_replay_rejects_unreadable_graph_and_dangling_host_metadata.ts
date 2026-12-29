@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
@@ -128,6 +129,7 @@ export async function test_terminal_replay_rejects_unreadable_graph_and_dangling
             },
           };
           const cached: TtscCachedProjectTransform = {
+            authority: GenerationAuthority.INCOMPLETE,
             result,
             projectRoot: root,
             tsconfig: path.join(root, "tsconfig.json"),
@@ -147,7 +149,7 @@ export async function test_terminal_replay_rejects_unreadable_graph_and_dangling
             assert.equal(snapshot.complete, true);
             cached.inputHashes = snapshot.hashes;
             cached.projectDirectories = snapshot.projectDirectories;
-            cached.projectSnapshotComplete = true;
+            cached.authority = GenerationAuthority.REUSABLE;
             cached.externalInputPaths = [unreadable];
             const contentChanged = [
               { domain: "graph", kind: "content-changed", path: unreadable },
@@ -337,6 +339,7 @@ export async function test_terminal_replay_rejects_unreadable_graph_and_dangling
           },
         };
         const hostCached: TtscCachedProjectTransform = {
+          authority: GenerationAuthority.INCOMPLETE,
           result: hostResult,
           projectRoot: root,
           tsconfig: hostConfig,
@@ -356,7 +359,7 @@ export async function test_terminal_replay_rejects_unreadable_graph_and_dangling
           assert.equal(snapshot.complete, true);
           hostCached.inputHashes = snapshot.hashes;
           hostCached.projectDirectories = snapshot.projectDirectories;
-          hostCached.projectSnapshotComplete = true;
+          hostCached.authority = GenerationAuthority.REUSABLE;
           const selected = [hostConfig, unreadableHost];
           const external = captureExternalInputSnapshot(
             hostCached,

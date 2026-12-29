@@ -136,8 +136,13 @@ const UTF8_DECODER = new TextDecoder();
  */
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (!signal?.aborted) return;
-  if (signal.reason !== undefined) throw signal.reason;
-  throw new DOMException("The operation was aborted.", "AbortError");
+  throw abortReason(signal);
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason !== undefined
+    ? signal.reason
+    : new DOMException("The operation was aborted.", "AbortError");
 }
 
 /**
@@ -473,9 +478,7 @@ async function gunzip(
     .stream()
     .pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(
-    await collectBoundedStream(stream, maxBytes, "expanded", signal, async () =>
-      new Response(stream).arrayBuffer(),
-    ),
+    await collectBoundedStream(stream, maxBytes, "expanded", signal),
   );
 }
 
@@ -773,11 +776,11 @@ async function collectBoundedStream(
   maxBytes: ValidatedNpmByteLimit,
   kind: "compressed" | "expanded",
   signal: AbortSignal | undefined,
-  fallback: () => Promise<ArrayBuffer>,
+  fallback?: () => Promise<ArrayBuffer>,
 ): Promise<ArrayBuffer> {
   if (stream === null) {
     throwIfAborted(signal);
-    const bytes = await abortable(fallback, signal);
+    const bytes = await abortable(fallback!, signal);
     throwIfAborted(signal);
     if (bytes.byteLength > maxBytes) {
       throw new Error(
@@ -795,13 +798,7 @@ async function collectBoundedStream(
       ? undefined
       : new Promise<never>((_resolve, reject) => {
           abort = () => {
-            let error: unknown;
-            try {
-              throwIfAborted(signal);
-              return;
-            } catch (caught) {
-              error = caught;
-            }
+            const error = abortReason(signal);
             void reader.cancel(error).catch(() => undefined);
             reject(error);
           };

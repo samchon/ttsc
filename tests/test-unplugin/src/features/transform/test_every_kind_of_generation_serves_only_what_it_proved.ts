@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TransformOutputSpill } from "../../../../../packages/unplugin/src/core/transform/cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { TtscTransformPredecessors } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformPredecessors";
@@ -11,6 +12,7 @@ import { transformProject } from "../../../../../packages/unplugin/src/core/tran
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { markCachedSourceServed } from "../../../../../packages/unplugin/src/core/transform/validation/markCachedSourceServed";
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
+import { reproveProjectWalkAuthority } from "../../../../../packages/unplugin/src/core/transform/validation/reproveProjectWalkAuthority";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
@@ -42,28 +44,16 @@ export async function test_every_kind_of_generation_serves_only_what_it_proved()
 
 type Project = ReturnType<typeof createSuppliedCompilerProject>;
 
-type Flag =
-  | "configStateComplete"
-  | "freshDeliveryOnly"
-  | "passDeliveryOnly"
-  | "projectHeldStill"
-  | "projectSnapshotComplete"
-  | "snapshotDeliveryOnly";
+type Flag = "configStateComplete" | "projectHeldStill";
 
-const FLAGS: readonly Flag[] = [
-  "configStateComplete",
-  "freshDeliveryOnly",
-  "passDeliveryOnly",
-  "projectHeldStill",
-  "projectSnapshotComplete",
-  "snapshotDeliveryOnly",
-];
+const FLAGS: readonly Flag[] = ["configStateComplete", "projectHeldStill"];
 
 interface Kind {
   name: string;
   answer(project: Project): ITtscCompilerTransformation;
   /** The pass of the compile, unless the host declares none. */
   epoch: 1 | undefined;
+  authority: GenerationAuthority;
   flags: readonly Flag[];
   /** Whether it becomes the base of the next compile, and may be spilled. */
   kept: boolean;
@@ -71,18 +61,15 @@ interface Kind {
   serves: readonly [boolean, boolean, boolean, boolean];
 }
 
-const PROVEN: readonly Flag[] = [
-  "configStateComplete",
-  "projectHeldStill",
-  "projectSnapshotComplete",
-];
+const STABLE: readonly Flag[] = ["configStateComplete", "projectHeldStill"];
 
 const KINDS: readonly Kind[] = [
   {
     name: "a proven success",
     answer: (project) => large(project),
     epoch: 1,
-    flags: PROVEN,
+    authority: GenerationAuthority.REUSABLE,
+    flags: STABLE,
     kept: true,
     serves: [true, true, true, true],
   },
@@ -90,7 +77,8 @@ const KINDS: readonly Kind[] = [
     name: "a success overtaken in a pass",
     answer: (project) => overtaken(project),
     epoch: 1,
-    flags: ["configStateComplete", "passDeliveryOnly", "snapshotDeliveryOnly"],
+    authority: GenerationAuthority.SNAPSHOT_PASS,
+    flags: ["configStateComplete"],
     kept: false,
     serves: [true, false, false, false],
   },
@@ -98,7 +86,8 @@ const KINDS: readonly Kind[] = [
     name: "a success overtaken without a pass",
     answer: (project) => overtaken(project),
     epoch: undefined,
-    flags: ["configStateComplete", "snapshotDeliveryOnly"],
+    authority: GenerationAuthority.SNAPSHOT_SINGLE,
+    flags: ["configStateComplete"],
     kept: false,
     serves: [false, false, false, false],
   },
@@ -109,12 +98,8 @@ const KINDS: readonly Kind[] = [
       observationsComplete: false as const,
     }),
     epoch: 1,
-    flags: [
-      "configStateComplete",
-      "freshDeliveryOnly",
-      "passDeliveryOnly",
-      "projectHeldStill",
-    ],
+    authority: GenerationAuthority.FRESH_PASS,
+    flags: STABLE,
     kept: false,
     serves: [true, false, false, false],
   },
@@ -122,7 +107,8 @@ const KINDS: readonly Kind[] = [
     name: "a proven failure",
     answer: (project) => failed(project),
     epoch: 1,
-    flags: PROVEN,
+    authority: GenerationAuthority.REUSABLE,
+    flags: STABLE,
     kept: false,
     serves: [true, true, true, true],
   },
@@ -133,7 +119,8 @@ const KINDS: readonly Kind[] = [
       observationsComplete: false as const,
     }),
     epoch: 1,
-    flags: ["configStateComplete", "freshDeliveryOnly", "projectHeldStill"],
+    authority: GenerationAuthority.FRESH_SINGLE,
+    flags: STABLE,
     kept: false,
     serves: [false, false, false, false],
   },
@@ -145,6 +132,7 @@ const KINDS: readonly Kind[] = [
       return result;
     },
     epoch: 1,
+    authority: GenerationAuthority.INCOMPLETE,
     flags: ["configStateComplete"],
     kept: false,
     serves: [false, false, false, false],
@@ -153,7 +141,8 @@ const KINDS: readonly Kind[] = [
     name: "an exception",
     answer: () => ({ type: "exception", error: new Error("the host ended") }),
     epoch: 1,
-    flags: PROVEN,
+    authority: GenerationAuthority.REUSABLE,
+    flags: STABLE,
     kept: false,
     serves: [false, false, false, false],
   },
@@ -216,10 +205,34 @@ async function check(kind: Kind): Promise<void> {
       trackProjectMembership: false,
       tsconfig: path.join(project.root, "tsconfig.json"),
     }));
+    assert.equal(
+      generation.authority,
+      kind.authority,
+      "the authority that the compile ends in",
+    );
     assert.deepEqual(
       FLAGS.filter((flag) => generation[flag] === true),
       kind.flags,
-      "the flags that the compile ends in",
+      "the stability flags that the compile ends in",
+    );
+    const unverifiedProjectTracker = {
+      changes: new Set<string>(),
+      changesOmitted: false,
+      close: () => undefined,
+      drained: true,
+      failed: false,
+      membershipChanged: false,
+      mutated: false,
+      unverified: true,
+    };
+    const reproven = reproveProjectWalkAuthority({
+      ...generation,
+      projectMutationTracker: unverifiedProjectTracker,
+    });
+    assert.equal(
+      reproven,
+      kind.kept ? true : undefined,
+      "only a proven reusable success may reprove its project tracker",
     );
 
     const file = project.file("b.ts");

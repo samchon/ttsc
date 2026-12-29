@@ -3,12 +3,10 @@ import type {
   SpawnSyncOptions,
   SpawnSyncReturns,
 } from "node:child_process";
-import crypto from "node:crypto";
-import { errorMonitor } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
-import { appendTraceRow } from "./appendTraceRow";
+import { E2ETraceCore } from "./E2ETraceCore";
 
 /**
  * Private opt-in observations of maintained process primitives and separately
@@ -351,32 +349,26 @@ export namespace E2ETrace {
         fail(token);
       }
     };
-    const onSpawn = () =>
-      observe("process-start", { origin: token.origin, started: true });
-    const onExit = (status: number | null, signal: NodeJS.Signals | null) =>
-      observe("process-exit", {
-        origin: token.origin,
-        status,
-        signal,
-        exitObserved: true,
-      });
-    const onError = (error: Error) =>
-      observe("process-result", {
-        origin: token.origin,
-        started: child.pid !== undefined,
-        outcome: "async-error",
-        error: { name: error.name, message: error.message },
-      });
-    const onClose = (status: number | null, signal: NodeJS.Signals | null) => {
-      child.removeListener("spawn", onSpawn);
-      child.removeListener("exit", onExit);
-      child.removeListener(errorMonitor, onError);
-      observe("process-close", { origin: token.origin, status, signal });
-    };
-    child.once("spawn", onSpawn);
-    child.once("exit", onExit);
-    child.once(errorMonitor, onError);
-    child.once("close", onClose);
+    E2ETraceCore.observeChild(child, {
+      onSpawn: () =>
+        observe("process-start", { origin: token.origin, started: true }),
+      onExit: (status, signal) =>
+        observe("process-exit", {
+          origin: token.origin,
+          status,
+          signal,
+          exitObserved: true,
+        }),
+      onError: (error) =>
+        observe("process-result", {
+          origin: token.origin,
+          started: child.pid !== undefined,
+          outcome: "async-error",
+          error: E2ETraceCore.serializeError(error),
+        }),
+      onClose: (status, signal) =>
+        observe("process-close", { origin: token.origin, status, signal }),
+    });
   }
 
   /**
@@ -550,21 +542,11 @@ const FAILURE_RESERVE = 1024 * 1024;
  * Events of a token always go to the writer the token was opened under, so a
  * root replaced mid-attempt never receives the rest of another root's attempt.
  */
-interface Writer {
-  readonly root: string;
-  readonly instance: string;
-  ordinal: number;
-  sequence: number;
-  bytes: number;
-  published: boolean;
-  failed: boolean;
-}
-
 /** The writer of the root `TTSC_E2E_TRACE` currently selects. */
-let active: Writer | undefined;
+let active: E2ETraceCore.Writer | undefined;
 
 /** The writer each token was opened under. */
-const writers = new WeakMap<E2ETrace.Token, Writer>();
+const writers = new WeakMap<E2ETrace.Token, E2ETraceCore.Writer>();
 
 /**
  * The writer for `selected`. A process keeps one writer while its root stays
@@ -573,25 +555,17 @@ const writers = new WeakMap<E2ETrace.Token, Writer>();
  * appending to the first root for the rest of the process. A writer that failed
  * stays failed while its root stays selected.
  */
-function admit(selected: string): Writer | undefined {
+function admit(selected: string): E2ETraceCore.Writer | undefined {
   if (active === undefined || active.root !== selected) {
     if (!path.isAbsolute(selected)) return undefined;
-    active = {
-      root: selected,
-      instance: crypto.randomBytes(16).toString("hex"),
-      ordinal: 0,
-      sequence: 0,
-      bytes: 0,
-      published: false,
-      failed: false,
-    };
+    active = E2ETraceCore.createWriter(selected);
   }
   return active.failed ? undefined : active;
 }
 
 /** Opens a token under `writer` with its next writer-local invocation. */
 function open(
-  writer: Writer,
+  writer: E2ETraceCore.Writer,
   fields: Omit<E2ETrace.Token, "invocation">,
 ): E2ETrace.Token {
   const token: E2ETrace.Token = {
@@ -611,23 +585,6 @@ function fail(token: E2ETrace.Token | undefined, root?: string): void {
         ? active
         : undefined;
   if (writer !== undefined) writer.failed = true;
-}
-
-function append(writer: Writer, value: Buffer): void {
-  appendTraceRow(
-    path.join(writer.root, `${process.pid}-${writer.instance}.jsonl`),
-    !writer.published,
-    (fd) => {
-      let offset = 0;
-      while (offset < value.length) {
-        const written = fs.writeSync(fd, value, offset, value.length - offset);
-        if (written <= 0) throw new Error("trace short write");
-        offset += written;
-        writer.bytes += written;
-      }
-    },
-  );
-  writer.published = true;
 }
 
 function event(
@@ -660,7 +617,7 @@ function event(
     return;
   }
   try {
-    append(writer, encoded);
+    E2ETraceCore.appendBuffer(writer, encoded);
   } catch {
     integrity(token, "sink-io-failed");
   }
@@ -714,27 +671,14 @@ function payload(
 function integrity(token: E2ETrace.Token, reason: string): void {
   const writer = writers.get(token);
   if (writer === undefined) return;
-  writer.failed = true;
-  try {
-    const encoded = Buffer.from(
-      "\n" +
-        JSON.stringify({
-          schema: 1,
-          event: "integrity-failure",
-          writerPid: process.pid,
-          instance: writer.instance,
-          sequence: ++writer.sequence,
-          at: new Date().toISOString(),
-          invocation: `${writer.instance}:${token.invocation}`,
-          pid: null,
-          argv: [],
-          cwd: null,
-          data: { outcome: reason, writerRuntime: process.version },
-        }) +
-        "\n",
-    );
-    if (writer.bytes + encoded.length <= WRITER_LIMIT) append(writer, encoded);
-  } catch {
-    /* Missing/invalid sink remains a measurement failure. */
-  }
+  E2ETraceCore.writeIntegrity(writer, {
+    event: "integrity-failure",
+    invocation: `${writer.instance}:${token.invocation}`,
+    limit: WRITER_LIMIT,
+    pid: null,
+    argv: [],
+    cwd: null,
+    data: { outcome: reason },
+    leadingNewline: true,
+  });
 }

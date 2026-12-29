@@ -59,7 +59,7 @@ func TestIsReachable(t *testing.T) {
   }{
     {"the public type of another module", outside("io", "Writer"), true},
     {"the private type of another module", outside("io", "writer"), false},
-    {"a compiler package without a bridge", outside(internalPrefix+"unbridged", "Foo"), false},
+    {"a compiler package without a bridge", outside(defaultInternalPrefix+"unbridged", "Foo"), false},
     {"a type parameter", parameter, false},
     {"a struct without a name", types.NewStruct(nil, nil), false},
     {"an interface without a name", types.NewInterfaceType(nil, nil), true},

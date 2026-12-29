@@ -1,8 +1,10 @@
 import path from "node:path";
+import { createCaseSensitivityObservations } from "ttsc/path-identity";
 
 import type { HostWatchBridge } from "../bridge/HostWatchBridge";
 import { openHostWatchBridge } from "../bridge/openHostWatchBridge";
 import { refreshProjectRecordFiles } from "../bridge/refreshProjectRecordFiles";
+import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../transform/filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../transform/filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../transform/filesystem/pathIdentityKey";
@@ -51,22 +53,23 @@ const MAX_CACHED_IDENTITY_PATHS = 64;
  *   policies deduplicate without OS-wide case guesses, while passing resolved
  *   lexical spellings to delegated bridge and record refresh operations.
  * @evidence contracts/performance.md#efficient-algorithms
- *   Keyed Map lookups avoid scanning other roots; a bounded per-worker identity
- *   memo resolves each distinct lexical `projectRoot` and `toolDirectory` once
- *   so repeated deliveries perform zero realpath/case probes.
+ *   Keyed Map lookups avoid scanning other roots; each delivery resolves live
+ *   physical paths so symlink retargets are observed immediately, while a
+ *   bounded per-worker directory case-sensitivity memo avoids repeated
+ *   per-directory case probes on unchanged physical ancestors.
  *   Record inventory runs only on the first delivery per root/tool directory or
  *   after compiler arguments change, and each watching delivery advances its
  *   root bridge once.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Deliveries naming the same physical `projectRoot` and `toolDirectory` reuse
- *   the root's live bridge, physical identity key and completed record refresh
- *   under matching compiler arguments without sharing across distinct roots or
- *   failed refreshes.
+ *   Deliveries resolving to the same current physical `projectRoot` and
+ *   `toolDirectory` reuse the root's live bridge, per-directory case policy and
+ *   completed record refresh under matching compiler arguments without sharing
+ *   across retargeted symlinks, distinct roots or failed refreshes.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Retains one bridge per observed watching physical `projectRoot`, one
  *   argument digest per refreshed one-shot physical `toolDirectory` and at most
- *   64 lexical path-identity entries for the Turbopack worker's lifetime,
- *   matching Turbopack's lack of a loader teardown hook.
+ *   64 cached directory case-sensitivity entries for the Turbopack worker's
+ *   lifetime, matching Turbopack's lack of a loader teardown hook.
  */
 export function createTurbopackWatchState(
   operations: {
@@ -131,35 +134,41 @@ export function createTurbopackWatchState(
     }
   >();
   const refreshed = new Map<string, string>();
-  const identityKeys = new Map<string, string>();
+  const filesystem = operations.filesystem ?? DEFAULT_FILESYSTEM_OPERATIONS;
+  const caseSensitiveCache = new Map<string, boolean | undefined>();
+  const observeCaseSensitive = (directory: string): boolean | undefined => {
+    if (caseSensitiveCache.has(directory))
+      return BoundedMap.touch(caseSensitiveCache, directory);
+    const answer =
+      filesystem.caseSensitive !== undefined
+        ? filesystem.caseSensitive(directory)
+        : createCaseSensitivityObservations({
+            lstat: filesystem.lstat,
+            platform: filesystem.platform,
+            readdir: (location) =>
+              filesystem.readdir(location).map((entry) => entry.name),
+            realpath: filesystem.realpath,
+          })(directory);
+    BoundedMap.set(
+      caseSensitiveCache,
+      directory,
+      answer,
+      MAX_CACHED_IDENTITY_PATHS,
+    );
+    return answer;
+  };
   const resolveIdentityKeys = (
     resolvedRoot: string,
     resolvedToolDirectory: string,
   ): { rootKey: string; toolKey: string } => {
-    let rootKey = BoundedMap.touch(identityKeys, resolvedRoot);
-    let toolKey = BoundedMap.touch(identityKeys, resolvedToolDirectory);
-    if (rootKey === undefined || toolKey === undefined) {
-      const identities = createHostPathIdentityContext(operations.filesystem);
-      if (rootKey === undefined) {
-        rootKey = pathIdentityKey(resolvedRoot, identities);
-        BoundedMap.set(
-          identityKeys,
-          resolvedRoot,
-          rootKey,
-          MAX_CACHED_IDENTITY_PATHS,
-        );
-      }
-      if (toolKey === undefined) {
-        toolKey = pathIdentityKey(resolvedToolDirectory, identities);
-        BoundedMap.set(
-          identityKeys,
-          resolvedToolDirectory,
-          toolKey,
-          MAX_CACHED_IDENTITY_PATHS,
-        );
-      }
-    }
-    return { rootKey, toolKey };
+    const identities = createHostPathIdentityContext(
+      filesystem,
+      observeCaseSensitive,
+    );
+    return {
+      rootKey: pathIdentityKey(resolvedRoot, identities),
+      toolKey: pathIdentityKey(resolvedToolDirectory, identities),
+    };
   };
   return {
     prepare({

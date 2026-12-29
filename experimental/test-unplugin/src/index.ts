@@ -818,7 +818,7 @@ function installTarballs() {
   );
   tarballs.install(
     dependencyStore,
-    [...registryDependencies, "typescript-native@npm:typescript@7.0.2"],
+    [...registryDependencies, "typescript-native@npm:typescript@7.1.2"],
     allTarballs,
   );
   const installed = JSON.parse(

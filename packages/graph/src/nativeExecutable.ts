@@ -84,7 +84,7 @@ export function captureProcessOutput(
   // so each is forgotten as it is closed.
   const dispose = (): void => {
     for (const descriptor of descriptors.splice(0)) closeQuietly(descriptor);
-    removeQuietly(directory);
+    OwnedTempDirectory.release(directory);
   };
   let stdoutFd: number;
   let stderrFd: number;
@@ -113,20 +113,5 @@ function closeQuietly(fd: number): void {
     fs.closeSync(fd);
   } catch {
     // Already closed; removing the directory is what reclaims the space.
-  }
-}
-
-/**
- * Remove the capture directory without letting cleanup replace a result.
- *
- * `dispose` runs from a `finally`, so a throw here would surface instead of the
- * spawn's own outcome — and on Windows a grandchild that inherited the handle
- * can hold the file long enough to make removal fail.
- */
-function removeQuietly(directory: string): void {
-  try {
-    fs.rmSync(directory, { force: true, recursive: true });
-  } catch {
-    // Best effort.
   }
 }

@@ -5,13 +5,13 @@ import { ITtscGraphLookup } from "../structures/ITtscGraphLookup";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
 import { SymbolNotation } from "./SymbolNotation";
-import { edgeRoles } from "./edgeRoles";
 import { exportFanIn } from "./exportSurface";
 import { identifierWords } from "./identifierWords";
 import { isExternalNode, isSupportPath, isTestPath } from "./pathPolicy";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docTagsOf, signatureOf } from "./runDetails";
 import { searchTerms } from "./searchTerms";
+import { boundLimit, nonStructuralDegree } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -83,7 +83,7 @@ export function runLookup(
     };
 
   const scored: Array<{ node: ITtscGraphNode; score: number }> = [];
-  const fileSubwords = new Map<string, string[]>();
+  const fileSubwords = new Map<string, ReadonlySet<string>>();
   // With no term to match, nothing is a name match. The whole-query bonus below
   // is awarded when every term landed, and no terms trivially satisfies that —
   // so a query without a word (an address made of punctuation) would otherwise
@@ -118,7 +118,7 @@ export function runLookup(
   // the caller typed — `docs/pricing.md#sale`, `POST:/orders` — so a carrier is
   // not a better fuzzy match than the name hits, it is a different and certain
   // kind of answer, and name scoring cannot rank the two against each other.
-  const limit = bound(props.limit, DEFAULT_LIMIT, 1, MAX_CITED);
+  const limit = boundLimit(props.limit, DEFAULT_LIMIT, 1, MAX_CITED);
   const hits = cited
     .slice(0, limit)
     .map((node) => hitOf(graph, node, CITATION_SCORE, target));
@@ -236,7 +236,7 @@ function scoreNode(
   requestedKinds: Set<string>,
   wantsInternal: boolean,
   wantsSupport: boolean,
-  fileSubwords: Map<string, string[]>,
+  fileSubwords: Map<string, ReadonlySet<string>>,
 ): number {
   const name = node.name.toLowerCase();
   const hasDistinctQualified =
@@ -250,7 +250,12 @@ function scoreNode(
     : nameSubs;
   let pathSubs = fileSubwords.get(node.file);
   if (pathSubs === undefined) {
-    pathSubs = identifierWords(node.file);
+    const words = identifierWords.matching(
+      node.file,
+      node.file.toLowerCase(),
+      terms,
+    );
+    pathSubs = words.length === 0 ? EMPTY_FILE_SUBWORDS : new Set(words);
     fileSubwords.set(node.file, pathSubs);
   }
 
@@ -284,7 +289,7 @@ function scoreNode(
     } else if (name.includes(term)) {
       score += 5;
       covered++;
-    } else if (pathSubs.includes(term)) {
+    } else if (pathSubs.has(term)) {
       score += 3;
     }
   }
@@ -299,8 +304,8 @@ function scoreNode(
   if (requestedKinds.has(node.kind)) score += 16;
 
   // Centrality: a symbol the codebase leans on is a likelier target.
-  const fan = degree(graph, node.id);
-  score += Math.min(8, Math.log2(1 + fan) * 2);
+  const { fanIn, fanOut } = nonStructuralDegree(graph, node.id);
+  score += Math.min(8, Math.log2(1 + fanIn + fanOut) * 2);
 
   // How many modules put this symbol on the wire. Two symbols can match a name
   // equally well while one is what a consumer imports and the other is a leftover
@@ -367,25 +372,7 @@ function requestedSymbolKinds(query: string): Set<string> {
   return kinds;
 }
 
-/** Non-structural in+out degree (code dependency, not nesting). */
-function degree(graph: TtscGraphMemory, id: string): number {
-  let n = 0;
-  for (const edge of graph.outgoing(id))
-    if (!edgeRoles[edge.kind].structure) n++;
-  for (const edge of graph.incoming(id))
-    if (!edgeRoles[edge.kind].structure) n++;
-  return n;
-}
-
-function bound(
-  value: number | undefined,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const n = value === undefined || !Number.isFinite(value) ? fallback : value;
-  return Math.max(min, Math.min(max, Math.floor(n)));
-}
+const EMPTY_FILE_SUBWORDS: ReadonlySet<string> = new Set();
 
 /**
  * What the graph holds under the address this query opens with: the published

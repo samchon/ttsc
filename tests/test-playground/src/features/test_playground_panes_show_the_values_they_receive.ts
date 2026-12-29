@@ -7,6 +7,11 @@ import { DiagnosticsPanel } from "../../../../packages/playground/src/react/Diag
 import { ExamplePicker } from "../../../../packages/playground/src/react/ExamplePicker";
 import { LintPane } from "../../../../packages/playground/src/react/LintPane";
 import { OptionsPanel } from "../../../../packages/playground/src/react/OptionsPanel";
+import { PlaygroundShell } from "../../../../packages/playground/src/react/PlaygroundShell";
+import { ResultViewer } from "../../../../packages/playground/src/react/ResultViewer";
+import { SourceEditor } from "../../../../packages/playground/src/react/SourceEditor";
+import { ExamplePickerMenu } from "../../../../packages/playground/src/react/internal/ExamplePickerMenu";
+import { PlaygroundBootErrorView } from "../../../../packages/playground/src/react/internal/PlaygroundBootErrorView";
 import type { ICompilerService } from "../../../../packages/playground/src/structures/ICompilerService";
 import type { IPlaygroundDependencyProgress } from "../../../../packages/playground/src/structures/IPlaygroundDependencyProgress";
 
@@ -95,6 +100,15 @@ export const test_playground_panes_show_the_values_they_receive = (): void => {
   );
   assert.equal(
     textOf(
+      render(DiagnosticsPanel, {
+        diagnostics: [finding("error", "TS1"), finding("warning")],
+        defaultExpanded: true,
+      }),
+    ),
+    "●|1 error · 1 warning|▲ collapse|✗|2:3|TS1|a error|!|2:3|a warning",
+  );
+  assert.equal(
+    textOf(
       render(LintPane, {
         diagnostics: [finding("error", "TS9001"), finding("warning", "TS2")],
       }),
@@ -129,6 +143,111 @@ export const test_playground_panes_show_the_values_they_receive = (): void => {
     [true, false],
   );
   assert.equal(render(ExamplePicker, { examples: [], onPick: () => {} }), "");
+  assert.ok(
+    textOf(
+      render(ExamplePicker, {
+        examples: [
+          {
+            id: "basic",
+            title: "Basic",
+            description: "Simple check",
+            group: "core",
+            source: "export const a = 1;",
+          },
+        ],
+        groupLabels: { core: "Core" },
+        onPick: () => {},
+      }),
+    ).includes("Examples"),
+  );
+  assert.ok(
+    render(SourceEditor, {
+      value: "const x = 1;",
+      onChange: () => {},
+      extraLibs: { "file:///node_modules/a/index.d.ts": "export {};" },
+    }).includes("Loading"),
+  );
+  assert.ok(
+    render(SourceEditor, {
+      value: "const y = 2;",
+      onChange: () => {},
+    }).includes("Loading"),
+  );
+  assert.ok(
+    textOf(
+      render(ResultViewer, { language: "typescript", value: "export {};" }),
+    ).includes("Copy"),
+  );
+  assert.ok(
+    textOf(
+      render(ResultViewer, { language: "javascript", value: "export {};" }),
+    ).includes("Copy"),
+  );
+  assert.ok(
+    textOf(render(ResultViewer, { language: "json", value: "{}" })).includes(
+      "Copy",
+    ),
+  );
+  assert.equal(
+    textOf(
+      render(ResultViewer, { language: "javascript", value: "" }),
+    ).includes("Copy"),
+    false,
+  );
+  const shellMarkup = render(PlaygroundShell, {
+    workerUrl: "/worker.js",
+    defaultScript: "export const a = 1;\nexport const b = 2;",
+    brand: createElement("span", { key: "b" }, "ttsc"),
+    examples: [
+      {
+        id: "hello",
+        title: "Hello",
+        description: "Greeting",
+        group: "intro",
+        source: "export const hi = 1;",
+      },
+    ],
+    exampleGroupLabels: { intro: "Intro" },
+    executeBundle: () => {},
+  });
+  const shellText = textOf(shellMarkup);
+  assert.ok(shellText.includes("Playground"));
+  assert.ok(shellText.includes("Compiled JS"));
+  assert.ok(shellText.includes("Lint"));
+  assert.ok(shellText.includes("src/playground.ts"));
+  assert.ok(shellText.includes("2 lines"));
+  assert.ok(shellText.includes("dist/playground.js"));
+  assert.ok(shellText.includes("Execute"));
+  const bootErrorText = textOf(
+    render(PlaygroundBootErrorView, {
+      error: new Error("wasm missing"),
+      onRetry: () => {},
+    }),
+  );
+  assert.ok(bootErrorText.includes("Playground failed to boot."));
+  assert.ok(bootErrorText.includes("wasm missing"));
+  assert.ok(bootErrorText.includes("Retry"));
+  const menuText = textOf(
+    render(ExamplePickerMenu, {
+      groups: [
+        {
+          key: "intro",
+          label: "Intro",
+          items: [
+            {
+              id: "hello",
+              title: "Hello",
+              description: "Greeting",
+              group: "intro",
+              source: "export const hi = 1;",
+            },
+          ],
+        },
+      ],
+      onSelect: () => {},
+    }),
+  );
+  assert.equal(menuText, "Intro|Hello|Greeting");
   assert.equal(
     textOf(render(ConsoleViewer, { messages: [], empty: "empty console" })),
     "empty console",
@@ -156,7 +275,11 @@ const react = createRequire(
   new URL("../../../../packages/playground/package.json", import.meta.url),
 );
 const { createElement } = react("react") as {
-  createElement(component: unknown, props: object): unknown;
+  createElement(
+    component: unknown,
+    props: object,
+    ...children: unknown[]
+  ): unknown;
 };
 const { renderToStaticMarkup } = react("react-dom/server") as {
   renderToStaticMarkup(element: unknown): string;

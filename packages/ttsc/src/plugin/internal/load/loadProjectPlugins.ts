@@ -3,6 +3,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { WatchInputPublication } from "../../../compiler/internal/build/WatchInputPublication";
+import { packageRootDir } from "../../../compiler/internal/packageRootDir";
 import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
@@ -2309,7 +2310,7 @@ function loadCommonJsDescriptor(
     rememberFailedReads(descriptorCache, request, out, inputsOut);
     throw error;
   } finally {
-    removeEvaluationTempDir(dir);
+    OwnedTempDirectory.release(dir);
   }
 }
 
@@ -2655,7 +2656,7 @@ ${reason}`);
     rememberFailedReads(descriptorCache, request, out, inputsOut);
     throw error;
   } finally {
-    removeEvaluationTempDir(dir);
+    OwnedTempDirectory.release(dir);
   }
 }
 
@@ -2992,7 +2993,7 @@ function declaredCompilerSource(env: NodeJS.ProcessEnv): string[] {
  * read and watch the whole installed package as if it were a plugin's.
  */
 function reportsPluginSource(directory: string): boolean {
-  return !isPathWithin(directory, ttscPackageRoot());
+  return !isPathWithin(directory, packageRootDir());
 }
 
 function mergeContributors(
@@ -3005,13 +3006,9 @@ function mergeContributors(
 
 /** The host ttsc links library plugins into, with the module it builds in. */
 function utilityHost() {
-  const source = path.join(ttscPackageRoot(), "cmd", "utility-host");
+  const source = path.join(packageRootDir(), "cmd", "utility-host");
   const label = "linked-plugin-host";
   return { ...resolvePluginGoModule(source, label), label, source };
-}
-
-function ttscPackageRoot(): string {
-  return path.resolve(__dirname, "..", "..", "..", "..");
 }
 
 /** Boundaries shared by probe, evaluation and command receipt scratch. */
@@ -3051,20 +3048,4 @@ function createTypedEvaluationTempDir(
       `ttsc: no existing system temporary directory outside ${cache.projectRoot}`,
     );
   return directory;
-}
-
-/**
- * Remove an evaluation temp directory without letting cleanup replace a result.
- *
- * This runs from a `finally`, so a throw here would surface instead of the
- * evaluation's own outcome — and on Windows a grandchild that inherited a
- * handle, or a scanner holding the file, can make removal fail. Leaving bytes
- * in the system temp directory is by far the lesser outcome.
- */
-function removeEvaluationTempDir(directory: string): void {
-  try {
-    fs.rmSync(directory, { force: true, recursive: true });
-  } catch {
-    // Best effort.
-  }
 }

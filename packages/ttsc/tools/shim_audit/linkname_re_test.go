@@ -28,7 +28,7 @@ func TestLinknameRe(t *testing.T) {
     {"// just a comment", "", "", false},
   }
   for _, c := range cases {
-    m := linknameRe.FindStringSubmatch(c.line)
+    m := defaultTree.linkname.FindStringSubmatch(c.line)
     if !c.wantHit {
       if m != nil {
         t.Errorf("expected no match for %q, got %v", c.line, m)

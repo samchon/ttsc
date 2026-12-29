@@ -26,7 +26,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership TestProducerSurfaceIncludesExposedMethods is a Go unit test of the shim_audit tool package: it calls the analysis helper in-process on literal or synthetic type-checker values and starts no Go toolchain run.
 func TestProducerSurfaceIncludesExposedMethods(t *testing.T) {
   build := func(includeProducer bool) (reachable, map[string]*packages.Package) {
-    pkg := types.NewPackage(internalPrefix+"fixture", "fixture")
+    pkg := types.NewPackage(defaultInternalPrefix+"fixture", "fixture")
     tokenName := types.NewTypeName(token.NoPos, pkg, "Token", nil)
     tokenType := types.NewNamed(tokenName, types.NewStruct(nil, nil), nil)
     pkg.Scope().Insert(tokenName)

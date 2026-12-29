@@ -12,6 +12,7 @@ import { signalProjectRecordFile } from "../../../../../packages/unplugin/src/co
 import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -64,37 +65,43 @@ export async function test_project_record_that_cannot_be_read_moves_at_a_build_s
   const record = projectRecordFile(tool, tsconfig);
   assertSignalTouchesOnlyTheEnd(root);
   assertPrivateRecordsKeepTheirMark(root);
+  const signalLedger = new TestFailureLedger();
   for (const signal of [0, 9, 9007199254740992, Number.MAX_VALUE]) {
-    writeProjectRecordFile(record, {
-      compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
-      inputs: {},
-      membership: null,
-      root,
-      signal,
-      tsconfig,
+    signalLedger.row(`signal ${signal}`, () => {
+      writeProjectRecordFile(record, {
+        compilerArguments: captureCompilerArguments(
+          resolveCompilerEnvironment(),
+        ),
+        inputs: {},
+        membership: null,
+        root,
+        signal,
+        tsconfig,
+      });
+      const accepted = readProjectRecordFile(record);
+      assert.ok(accepted, "finite native JSON signals are supported records");
+      assert.equal(accepted.signal, signal);
+      let priorBytes = fs.readFileSync(record, "utf8");
+      for (let request = 0; request < 2; request++) {
+        signalProjectRecordFile(record);
+        const bytes = fs.readFileSync(record, "utf8");
+        assert.notEqual(
+          bytes,
+          priorBytes,
+          `signal ${signal}, request ${request}: each request moves observed bytes`,
+        );
+        const readable = readProjectRecordFile(record);
+        assert.ok(readable, "signaling preserves a readable record");
+        assert.equal(Number.isFinite(readable.signal), true);
+        assert.deepEqual(readable.inputs, {});
+        assert.equal(readable.membership, null);
+        assert.equal(readable.root, root);
+        assert.equal(readable.tsconfig, tsconfig);
+        priorBytes = bytes;
+      }
     });
-    const accepted = readProjectRecordFile(record);
-    assert.ok(accepted, "finite native JSON signals are supported records");
-    assert.equal(accepted.signal, signal);
-    let priorBytes = fs.readFileSync(record, "utf8");
-    for (let request = 0; request < 2; request++) {
-      signalProjectRecordFile(record);
-      const bytes = fs.readFileSync(record, "utf8");
-      assert.notEqual(
-        bytes,
-        priorBytes,
-        `signal ${signal}, request ${request}: each request moves observed bytes`,
-      );
-      const readable = readProjectRecordFile(record);
-      assert.ok(readable, "signaling preserves a readable record");
-      assert.equal(Number.isFinite(readable.signal), true);
-      assert.deepEqual(readable.inputs, {});
-      assert.equal(readable.membership, null);
-      assert.equal(readable.root, root);
-      assert.equal(readable.tsconfig, tsconfig);
-      priorBytes = bytes;
-    }
   }
+  signalLedger.throwIfFailed("finite signal progression rows failed");
   writeProjectRecordFile(record, {
     compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
     inputs: {},
@@ -156,22 +163,25 @@ function assertSignalTouchesOnlyTheEnd(root: string): void {
     (_, index) => `"/${4_000 - index}.ts":{"signal":7}`,
   ).join(",");
   const head = `{"inputs":{${inputs}},"membership":null,"root":"/프로젝트"`;
+  const ledger = new TestFailureLedger();
   for (const [before, after, end] of [
     ["9", "10", `,"tsconfig":"/프로젝트/a,\\"signal\\":3.json"}`],
     ["1.7976931348623157e+308", "0", `,"tsconfig":"/a.json"}`],
     ["41", "42", `,"tsconfig":"/a.json","workspaceReplayRequired":true}`],
   ] as const) {
-    TestProject.writeFiles(root, {
-      "large/record.json": `${head},"signal":${before}${end}`,
+    ledger.row(`in-place signal ${before} -> ${after}`, () => {
+      TestProject.writeFiles(root, {
+        "large/record.json": `${head},"signal":${before}${end}`,
+      });
+      const inode = fs.statSync(file, { bigint: true }).ino;
+      assert.equal(signalProjectRecordFile(file), true);
+      assert.equal(
+        fs.readFileSync(file, "utf8") === `${head},"signal":${after}${end}`,
+        true,
+        `signal ${before} changes nothing but its own digits`,
+      );
+      assert.equal(fs.statSync(file, { bigint: true }).ino, inode);
     });
-    const inode = fs.statSync(file, { bigint: true }).ino;
-    assert.equal(signalProjectRecordFile(file), true);
-    assert.equal(
-      fs.readFileSync(file, "utf8") === `${head},"signal":${after}${end}`,
-      true,
-      `signal ${before} changes nothing but its own digits`,
-    );
-    assert.equal(fs.statSync(file, { bigint: true }).ino, inode);
   }
 
   // Once a file that runs every module moved with it, the record says so, once.
@@ -180,13 +190,15 @@ function assertSignalTouchesOnlyTheEnd(root: string): void {
   const end = ',"tsconfig":"/a.json"}';
   fs.writeFileSync(file, `${head},"signal":8${end}`);
   for (const signal of [9, 10]) {
-    assert.equal(signalProjectRecordFile(file), true);
-    assert.equal(
-      fs.readFileSync(file, "utf8") ===
-        `${head},"signal":${signal},"told":true${end}`,
-      true,
-      `signal ${signal} marks the record`,
-    );
+    ledger.row(`told mark signal ${signal}`, () => {
+      assert.equal(signalProjectRecordFile(file), true);
+      assert.equal(
+        fs.readFileSync(file, "utf8") ===
+          `${head},"signal":${signal},"told":true${end}`,
+        true,
+        `signal ${signal} marks the record`,
+      );
+    });
   }
   projectSignals.discard(modules);
 
@@ -198,9 +210,11 @@ function assertSignalTouchesOnlyTheEnd(root: string): void {
     ["bytes past its end", `${head},"signal":9,"tsconfig":"/a.json"}}`],
     ["no signal", "{}"],
   ] as const) {
-    fs.writeFileSync(file, text);
-    assert.equal(signalProjectRecordFile(file), true, label);
-    assert.match(fs.readFileSync(file, "utf8"), /^\d+:\d+$/, label);
+    ledger.row(`bare signal fallback: ${label}`, () => {
+      fs.writeFileSync(file, text);
+      assert.equal(signalProjectRecordFile(file), true, label);
+      assert.match(fs.readFileSync(file, "utf8"), /^\d+:\d+$/, label);
+    });
   }
 
   // What cannot move says so, and stops a host that required the move.
@@ -214,15 +228,23 @@ function assertSignalTouchesOnlyTheEnd(root: string): void {
     // An ordinary directory is no private storage, even for a whole file.
     [file, true],
   ] as const) {
-    assert.equal(signalProjectRecordFile(target, privateStorage), false);
-    assert.throws(
-      () => signalProjectRecordFile(target, privateStorage, true),
-      (error: Error) =>
-        error.message.includes("cannot invalidate project record") &&
-        error.message.includes(target) &&
-        error.cause instanceof Error,
+    ledger.row(
+      `unmovable ${path.basename(target)} private=${privateStorage}`,
+      () => {
+        assert.equal(signalProjectRecordFile(target, privateStorage), false);
+        assert.throws(
+          () => signalProjectRecordFile(target, privateStorage, true),
+          (error: Error) =>
+            error.message.includes("cannot invalidate project record") &&
+            error.message.includes(target) &&
+            error.cause instanceof Error,
+        );
+      },
     );
   }
+  ledger.throwIfFailed(
+    "signalProjectRecordFile end-edit and fallback rows failed",
+  );
   assert.equal(fs.existsSync(absent), false);
   assert.equal(fs.readFileSync(file, "utf8"), before);
 
@@ -253,17 +275,24 @@ function assertPrivateRecordsKeepTheirMark(root: string): void {
     });
     const marked = fs.readFileSync(file, "utf8");
     assert.ok(marked.includes(mark));
+    const ledger = new TestFailureLedger();
     for (const told of ["", '"told":true,']) {
       if (told !== "")
         projectSignals.ensure(projectSignals.ofProject(file), "", true);
       const moved = marked.replace('"signal":6,', `"signal":7,${told}`);
       assert.notEqual(moved, marked);
-      for (const before of [marked, marked.replace(mark, "")]) {
-        fs.writeFileSync(file, before);
-        assert.equal(signalProjectRecordFile(file, true), true);
-        assert.equal(fs.readFileSync(file, "utf8"), moved);
+      for (const [variant, before] of [
+        ["marked", marked],
+        ["unmarked", marked.replace(mark, "")],
+      ] as const) {
+        ledger.row(`private record ${variant} told=${told !== ""}`, () => {
+          fs.writeFileSync(file, before);
+          assert.equal(signalProjectRecordFile(file, true), true);
+          assert.equal(fs.readFileSync(file, "utf8"), moved);
+        });
       }
     }
+    ledger.throwIfFailed("private record mark preservation rows failed");
   } finally {
     fs.rmSync(toolDirectory, { force: true, recursive: true });
   }

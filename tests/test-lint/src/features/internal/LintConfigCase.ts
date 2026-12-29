@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import type { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/createTtscPlugin";
+import type { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/internal/evaluateLintConfig";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { TestLintPlugin } from "./TestLintPlugin";
 

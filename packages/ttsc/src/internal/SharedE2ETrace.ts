@@ -7,11 +7,10 @@ import {
   spawnSync as nativeSpawnSync,
 } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { errorMonitor } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
-import { appendTraceRow } from "./appendTraceRow";
+import { E2ETraceCore } from "./E2ETraceCore";
 import { traceNativeIncarnation } from "./traceNativeIncarnation";
 
 export { traceNativeIncarnation } from "./traceNativeIncarnation";
@@ -21,22 +20,25 @@ export { traceNativeIncarnation } from "./traceNativeIncarnation";
  * `@ttsc/unplugin`, `@ttsc/graph`, and `@ttsc/lint`.
  *
  * Each selected absolute root owns its own writer state (instance nonce,
- * monotonic sequence, ordinal, and byte budget). Switching roots replaces the
- * active writer cleanly instead of silently writing into an earlier root. Unset
- * tracing performs no filesystem IO and allocates no writer.
+ * monotonic sequence, ordinal, byte budget, and terminal failure latch) via
+ * `E2ETraceCore`. Switching roots replaces the active writer cleanly instead of
+ * silently writing into an earlier root. Unset tracing performs no filesystem
+ * IO and allocates no writer.
  *
- * Writes open, append, and close in `finally` with mode `0o600`. Missing,
- * over-budget, or failed writes record bounded integrity evidence and never
- * alter product results or contaminate product streams.
+ * Writes open, append all bytes across short writes, and close in `finally`
+ * with mode `0o600`. Missing, over-budget, or failed writes latch the writer
+ * failed, record bounded integrity evidence (`"trace-integrity-failure"` or
+ * `.integrity` sidecar), and never alter product results or contaminate product
+ * streams.
  *
- * @evidence contracts/common.md#principled-implementation Per-root writer state correlates actual invocations and process lifecycle events in schema 1 without altering return values, thrown errors or normal emitter error semantics (`errorMonitor`).
- * @evidence contracts/common.md#clear-and-simple-design One shared owner handles writer budgeting, JSONL serialization, integrity markers and spawn/spawnSync observation across all TS packages.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No global monkey-patching, no fabricated starts, and no stale root singleton; disabled mode delegates directly.
- * @evidence contracts/common.md#meaningful-documentation Prose states root switching, disabled zero-IO guarantee, byte limits and integrity-failure reporting.
+ * @evidence contracts/common.md#principled-implementation Per-root writer state correlates actual invocations and process lifecycle events in schema 1 via `E2ETraceCore` without altering return values, thrown errors, or normal emitter error semantics (`errorMonitor`).
+ * @evidence contracts/common.md#clear-and-simple-design Delegates complete-buffer appends, terminal integrity failure latching, error serialization and `ChildProcess` listener cleanup to `E2ETraceCore` so `E2ETrace` and `SharedE2ETrace` share one core.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No global monkey-patching, no fabricated starts, no stale root singleton, and no writes after a latched writer failure; disabled mode delegates directly.
+ * @evidence contracts/common.md#meaningful-documentation Prose states root switching, disabled zero-IO guarantee, complete short-write loops, byte limits and terminal integrity-failure reporting.
  * @evidence contracts/portability.md#os-neutral-implementation Native `path.isAbsolute`/`path.join` and append-close IO address coordinator-owned scratch roots on every OS; Linux proc incarnation sampling returns unavailable elsewhere.
- * @evidence contracts/performance.md#efficient-algorithms Disabled calls read one environment value. Enabled events serialize supplied fields once and write their UTF-8 bytes directly.
+ * @evidence contracts/performance.md#efficient-algorithms Disabled calls read one environment value. Enabled events serialize supplied fields once and write their UTF-8 bytes directly across short writes.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Effectful process observations are never deduplicated across invocations.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Retains one active writer state per selected root (replaced on root change), closes every append descriptor in finally, and caps events at 64 MiB and writer output at 256 MiB by default.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Retains one active writer state per selected root (replaced on root change), latches failed writers permanently, closes every append descriptor in `finally`, removes unconsumed child listeners on `close`, and caps events at 64 MiB and writer output at 256 MiB by default.
  */
 export namespace SharedE2ETrace {
   /**
@@ -111,20 +113,21 @@ export namespace SharedE2ETrace {
    * tracing is disabled or `root` is not an absolute existing directory (when
    * `requireDirectory` is true).
    *
-   * @evidence contracts/common.md#principled-implementation Switching `root` creates a fresh writer state so events always land in the requested scratch directory.
-   * @evidence contracts/common.md#clear-and-simple-design One writer-selection check produces a closure bound to its invocation ordinal and limits.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or unwritable roots fail silently to `undefined` or an integrity marker without affecting product execution.
-   * @evidence contracts/common.md#meaningful-documentation Parameters specify root, limits and directory validation behavior.
-   * @evidence contracts/portability.md#os-neutral-implementation Uses `path.isAbsolute`, `path.join` and `fs.openSync`/`writeSync`/`closeSync` without platform branches.
-   * @evidence contracts/performance.md#efficient-algorithms Disabled calls perform one truthiness check; enabled calls perform one append-close write per event.
+   * @evidence contracts/common.md#principled-implementation Switching `root` creates a fresh `E2ETraceCore.Writer` so events always land in the requested scratch directory, and a failed writer stays latched for its root.
+   * @evidence contracts/common.md#clear-and-simple-design One writer-selection check produces a closure bound to its invocation ordinal, limits and `E2ETraceCore` append/integrity helpers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or unwritable roots fail silently to `undefined` or a terminal integrity marker without affecting product execution; short writes loop to completion.
+   * @evidence contracts/common.md#meaningful-documentation Parameters specify root, limits, directory validation and optional `writeSync` seam.
+   * @evidence contracts/portability.md#os-neutral-implementation Uses `path.isAbsolute`, `path.join` and `E2ETraceCore.appendBuffer` without platform branches.
+   * @evidence contracts/performance.md#efficient-algorithms Disabled calls perform one truthiness check; enabled calls perform one complete append-close write per event until latched failed.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each invocation receives a distinct monotonic ordinal.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Active writer state is replaced when `root` changes; descriptors close in `finally` and byte budgets cap output.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Active writer state is replaced when `root` changes; descriptors close in `finally`, byte budgets cap output, and failed writers emit zero further ordinary events.
    */
   export function open(
     root: string | undefined = process.env.TTSC_E2E_TRACE,
     options: {
       readonly limits?: Limits;
       readonly requireDirectory?: boolean;
+      readonly writeSync?: E2ETraceCore.WriteBufferSync;
     } = {},
   ): RecordEvent | undefined {
     if (!root || !path.isAbsolute(root)) return undefined;
@@ -137,23 +140,14 @@ export namespace SharedE2ETrace {
     }
     const limits = options.limits ?? DEFAULT_LIMITS;
     if (activeWriter === undefined || activeWriter.root !== root) {
-      activeWriter = {
-        root,
-        instance: randomUUID(),
-        ordinal: 0,
-        sequence: 0,
-        bytes: 0,
-        published: false,
-      };
+      activeWriter = E2ETraceCore.createWriter(root, randomUUID());
     }
     const state = activeWriter;
     const invocation = `${state.instance}:${++state.ordinal}`;
-    const file = path.join(
-      state.root,
-      `${process.pid}-${state.instance}.jsonl`,
-    );
     const record: RecordEvent = (event, fields = {}): void => {
+      if (state.failed) return;
       let failure: string | undefined;
+      let ioFailed = false;
       try {
         const extraData =
           fields.data !== null &&
@@ -183,20 +177,31 @@ export namespace SharedE2ETrace {
         ) {
           failure = "writer output budget exceeded";
         } else {
-          appendTraceRow(file, !state.published, (fd) => {
-            const written = fs.writeSync(fd, body);
-            state.bytes += written;
-            if (written !== body.length) {
-              throw new Error(`partial trace write: ${written}/${body.length}`);
-            }
-          });
-          state.published = true;
+          try {
+            E2ETraceCore.appendBuffer(state, body, options.writeSync);
+          } catch (error) {
+            ioFailed = true;
+            throw error;
+          }
         }
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
       }
       if (failure !== undefined && event !== "trace-integrity-failure") {
-        writeIntegrityFailure(state, file, invocation, limits, event, failure);
+        E2ETraceCore.writeIntegrity(state, {
+          event: "trace-integrity-failure",
+          invocation,
+          latch: ioFailed,
+          limit: limits.writer,
+          pid: process.pid,
+          data: {
+            operation: "event-append",
+            failedEvent: event,
+            error: failure,
+          },
+          sidecarError: failure,
+          writeSync: options.writeSync,
+        });
       }
     };
     return record;
@@ -207,14 +212,14 @@ export namespace SharedE2ETrace {
    * start (with Linux proc incarnation), error (`errorMonitor`), exit, close,
    * and synchronous results without altering return values or thrown errors.
    *
-   * @evidence contracts/common.md#principled-implementation Uses `errorMonitor` for error observation so normal unhandled-error semantics stay untouched; forwards arguments and return/throw outcomes verbatim.
+   * @evidence contracts/common.md#principled-implementation Uses `E2ETraceCore.observeChild` (`errorMonitor` + `close` listener cleanup) and `E2ETraceCore.serializeError` for synchronous throws while forwarding arguments and outcomes verbatim.
    * @evidence contracts/common.md#clear-and-simple-design One wrapper factory serves both production defaults and injected test edges.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Disabled tracing delegates straight to `edge.spawn` / `edge.spawnSync` with zero wrapper overhead.
    * @evidence contracts/common.md#meaningful-documentation Documents non-intrusive lifecycle observation and pass-through semantics.
    * @evidence contracts/portability.md#os-neutral-implementation Preserves native command, argv, cwd and PID/status/signal values; incarnation sampling delegates to `traceNativeIncarnation`.
    * @evidence contracts/performance.md#efficient-algorithms Disabled calls perform one root check; enabled calls serialize fixed lifecycle metadata per spawn.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Process launches are effectful and never shared.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Listeners use `once` and retain no child handles beyond settlement; append descriptors close per event.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources `E2ETraceCore.observeChild` removes unconsumed `spawn`/`exit`/`errorMonitor` listeners at `close`; append descriptors close per event.
    */
   export function observeSpawns(
     edge: SpawnEdge = NATIVE_EDGE,
@@ -253,54 +258,57 @@ export namespace SharedE2ETrace {
           exitObserved: false,
           startLowerBound,
           startUpperBound: new Date().toISOString(),
-          data: { outcome: "synchronous-spawn-error", error },
+          data: {
+            outcome: "synchronous-spawn-error",
+            error: E2ETraceCore.serializeError(error),
+          },
         });
         throw error;
       }
       const startUpperBound = new Date().toISOString();
       let started = false;
       let exitObserved = false;
-      child.once("spawn", () => {
-        started = true;
-        trace("process-start", {
-          pid: child.pid ?? null,
-          started,
-          startLowerBound,
-          startUpperBound,
-          data: { nativeIncarnation: sample(child.pid) },
-        });
-      });
-      child.once(errorMonitor, (error: Error) =>
-        trace("process-error", {
-          pid: child.pid ?? null,
-          started,
-          exitObserved,
-          error: error.message,
-          data: {
+      E2ETraceCore.observeChild(child, {
+        onSpawn: () => {
+          started = true;
+          trace("process-start", {
+            pid: child.pid ?? null,
+            started,
+            startLowerBound,
+            startUpperBound,
+            data: { nativeIncarnation: sample(child.pid) },
+          });
+        },
+        onError: (error) =>
+          trace("process-error", {
+            pid: child.pid ?? null,
+            started,
+            exitObserved,
             error: error.message,
-            code: (error as NodeJS.ErrnoException).code,
-          },
-        }),
-      );
-      child.once("exit", (status, signal) => {
-        exitObserved = true;
-        trace("process-exit", {
-          pid: child.pid ?? null,
-          started,
-          exitObserved,
-          status,
-          signal,
-        });
+            data: {
+              error: error.message,
+              code: (error as NodeJS.ErrnoException).code,
+            },
+          }),
+        onExit: (status, signal) => {
+          exitObserved = true;
+          trace("process-exit", {
+            pid: child.pid ?? null,
+            started,
+            exitObserved,
+            status,
+            signal,
+          });
+        },
+        onClose: (status, signal) =>
+          trace("process-close", {
+            pid: child.pid ?? null,
+            started,
+            exitObserved,
+            status,
+            signal,
+          }),
       });
-      child.once("close", (status, signal) =>
-        trace("process-close", {
-          pid: child.pid ?? null,
-          started,
-          exitObserved,
-          status,
-          signal,
-        }),
-      );
       return child;
     }) as typeof nativeSpawn;
 
@@ -339,7 +347,10 @@ export namespace SharedE2ETrace {
           exitObserved: false,
           startLowerBound,
           startUpperBound: new Date().toISOString(),
-          data: { outcome: "synchronous-spawn-error", error },
+          data: {
+            outcome: "synchronous-spawn-error",
+            error: E2ETraceCore.serializeError(error),
+          },
         });
         throw error;
       }
@@ -360,15 +371,6 @@ export namespace SharedE2ETrace {
   }
 }
 
-interface WriterState {
-  readonly root: string;
-  readonly instance: string;
-  ordinal: number;
-  sequence: number;
-  bytes: number;
-  published: boolean;
-}
-
 const DEFAULT_LIMITS: SharedE2ETrace.Limits = {
   event: 64 * 1024 * 1024,
   writer: 256 * 1024 * 1024,
@@ -380,48 +382,4 @@ const NATIVE_EDGE: SharedE2ETrace.SpawnEdge = {
   root: () => process.env.TTSC_E2E_TRACE,
 };
 
-let activeWriter: WriterState | undefined;
-
-function writeIntegrityFailure(
-  state: WriterState,
-  file: string,
-  invocation: string,
-  limits: SharedE2ETrace.Limits,
-  failedEvent: string,
-  error: string,
-): void {
-  try {
-    const body = Buffer.from(
-      `${JSON.stringify({
-        schema: 1,
-        event: "trace-integrity-failure",
-        writerPid: process.pid,
-        instance: state.instance,
-        sequence: ++state.sequence,
-        at: new Date().toISOString(),
-        invocation,
-        pid: process.pid,
-        data: {
-          operation: "event-append",
-          failedEvent,
-          error,
-          writerRuntime: process.version,
-        },
-      })}\n`,
-    );
-    if (body.length <= limits.writer - state.bytes) {
-      appendTraceRow(file, !state.published, (fd) => {
-        state.bytes += fs.writeSync(fd, body);
-      });
-      state.published = true;
-      return;
-    }
-  } catch {
-    // Fall through to sidecar integrity marker.
-  }
-  try {
-    fs.writeFileSync(`${file}.integrity`, error, { mode: 0o600 });
-  } catch {
-    // Missing trace remains an integrity failure for the coordinator.
-  }
-}
+let activeWriter: E2ETraceCore.Writer | undefined;

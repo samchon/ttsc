@@ -226,7 +226,8 @@ export namespace RuntimeLoaderCapabilities {
       "arch" | "env" | "execArgv" | "execPath" | "platform" | "versions"
     >,
   ): unknown {
-    const options = TrustedPreloadGraph.parse(node.env.NODE_OPTIONS ?? "");
+    const nodeOptions = readNodeOptions(node.env, node.platform);
+    const options = TrustedPreloadGraph.parse(nodeOptions);
     if (options === null || [node.execArgv, options].some(preloadsForeignCode))
       throw new Error("ttsx: a preload can change how modules load");
     const { mtimeMs, size } = fs.statSync(node.execPath);
@@ -238,8 +239,25 @@ export namespace RuntimeLoaderCapabilities {
       node.platform,
       node.arch,
       node.execArgv,
-      node.env.NODE_OPTIONS ?? "",
+      nodeOptions,
     ];
+  }
+
+  /**
+   * Read `NODE_OPTIONS` with Windows case-insensitive minimum-spelling
+   * semantics without importing `compiler/` on the `ttsx` preload path.
+   */
+  function readNodeOptions(
+    env: NodeJS.ProcessEnv,
+    platform: NodeJS.Platform,
+  ): string {
+    if (platform !== "win32") return env.NODE_OPTIONS ?? "";
+    let selected: string | undefined;
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() !== "NODE_OPTIONS") continue;
+      if (selected === undefined || key < selected) selected = key;
+    }
+    return selected !== undefined ? (env[selected] ?? "") : "";
   }
 
   /**
@@ -319,6 +337,7 @@ export namespace RuntimeLoaderCapabilities {
         workerData: { answer, life },
       });
     } catch {
+      life.close();
       witness.close();
       return undefined;
     }
@@ -368,8 +387,9 @@ export namespace RuntimeLoaderCapabilities {
     } finally {
       // Ending the first worker closes the channel too, so read before it.
       stored = Atomics.load(answer, 0);
-      void worker.terminate();
-      void watcher?.terminate();
+      void Promise.resolve(worker.terminate()).catch(() => undefined);
+      if (watcher !== undefined)
+        void Promise.resolve(watcher.terminate()).catch(() => undefined);
       // The port left this thread with the second worker.
       if (watcher === undefined) witness.close();
       if (probeId !== undefined)

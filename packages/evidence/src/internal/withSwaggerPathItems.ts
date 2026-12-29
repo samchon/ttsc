@@ -90,7 +90,7 @@ const follow = async (
     const { $ref: reference, ...own } = item as { $ref: string };
     const refusal = (reason: string): Error =>
       new Error(
-        `OpenAPI path '${key}' refers to '${redactSwaggerUrls(reference)}', which names no path item${reason}`,
+        `OpenAPI path '${key}' refers to '${redactSwaggerUrls(reference, reference)}', which names no path item${reason}`,
       );
     const hash: number = reference.indexOf("#");
     const file: string = hash < 0 ? reference : reference.slice(0, hash);
@@ -101,7 +101,7 @@ const follow = async (
         holder = { location, document: await read(location) };
       } catch (error) {
         throw refusal(
-          `: ${redactSwaggerUrls(LocalSource.errorMessage(error))}`,
+          `: ${redactSwaggerUrls(LocalSource.errorMessage(error), reference)}`,
         );
       }
     const target =

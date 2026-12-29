@@ -49,6 +49,7 @@ export function openIsolatedRecursiveWatch(
   onError: () => void,
   _admit?: (directory: string) => boolean,
   probeRoot?: string,
+  open: typeof openBrokeredWatch = openBrokeredWatch,
 ): { close(): void } {
   let closed = false;
   let failed = false;
@@ -60,7 +61,7 @@ export function openIsolatedRecursiveWatch(
     failed = true;
     onError();
   };
-  const watch = openBrokeredWatch([{ directory: root, recursive: true }], {
+  const watch = open([{ directory: root, recursive: true }], {
     allEvents: true,
     // The scope never drains: its events are forwarded as they come, and a
     // drain's verdict on other registrations' proofs is not its business.

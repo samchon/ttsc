@@ -29,6 +29,7 @@ export { projectMembershipMatches } from "./transform/project/projectMembershipM
 export type { TtscProjectInputHashSnapshot } from "./transform/project/TtscProjectInputHashSnapshot";
 export { walkProjectInputs } from "./transform/project/walkProjectInputs";
 export { transformTtsc } from "./transform/transformTtsc";
+export { BoundedMap } from "./transform/utils/BoundedMap";
 export { WireSchema } from "./transform/utils/WireSchema";
 export { compilerEnvironment } from "./transform/tsconfig/compilerEnvironment";
 export { compilerEnvironmentIdentity } from "./transform/tsconfig/compilerEnvironmentIdentity";

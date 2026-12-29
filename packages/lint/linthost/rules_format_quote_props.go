@@ -47,9 +47,6 @@ func (formatQuoteProps) Visits() []shimast.Kind {
 }
 
 func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   members, isObject := quotePropsMembers(node)
   if len(members) == 0 {
     return
@@ -147,29 +144,26 @@ func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
 // Prettier preserves their quoted spelling, while class methods, interface
 // members, and type-literal members follow the normal as-needed rule.
 func quotePropsMembers(node *shimast.Node) ([]*shimast.Node, bool) {
-  if node == nil {
-    return nil, false
-  }
   switch node.Kind {
   case shimast.KindObjectLiteralExpression:
-    if obj := node.AsObjectLiteralExpression(); obj != nil && obj.Properties != nil {
-      return obj.Properties.Nodes, true
+    if properties := node.AsObjectLiteralExpression().Properties; properties != nil {
+      return properties.Nodes, true
     }
   case shimast.KindClassDeclaration:
-    if decl := node.AsClassDeclaration(); decl != nil && decl.Members != nil {
-      return authoredNodes(decl.Members.Nodes), false
+    if members := node.AsClassDeclaration().Members; members != nil {
+      return authoredNodes(members.Nodes), false
     }
   case shimast.KindClassExpression:
-    if expr := node.AsClassExpression(); expr != nil && expr.Members != nil {
-      return authoredNodes(expr.Members.Nodes), false
+    if members := node.AsClassExpression().Members; members != nil {
+      return authoredNodes(members.Nodes), false
     }
   case shimast.KindInterfaceDeclaration:
-    if decl := node.AsInterfaceDeclaration(); decl != nil && decl.Members != nil {
-      return decl.Members.Nodes, false
+    if members := node.AsInterfaceDeclaration().Members; members != nil {
+      return members.Nodes, false
     }
   case shimast.KindTypeLiteral:
-    if literal := node.AsTypeLiteralNode(); literal != nil && literal.Members != nil {
-      return literal.Members.Nodes, false
+    if members := node.AsTypeLiteralNode().Members; members != nil {
+      return members.Nodes, false
     }
   }
   return nil, false
@@ -180,9 +174,7 @@ func quotePropsMembers(node *shimast.Node) ([]*shimast.Node, bool) {
 func propertyKeyName(prop *shimast.Node) *shimast.Node {
   switch prop.Kind {
   case shimast.KindPropertyAssignment:
-    if p := prop.AsPropertyAssignment(); p != nil {
-      return p.Name()
-    }
+    return prop.AsPropertyAssignment().Name()
   case shimast.KindMethodDeclaration,
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,

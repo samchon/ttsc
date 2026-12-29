@@ -54,7 +54,7 @@ func TestConfigLoaderCommandRecordsWhatItObserved(t *testing.T) {
     if err := os.Mkdir(trace, 0o755); err != nil {
       t.Fatal(err)
     }
-    source := &lintTraceSource{}
+    source := newLintTraceSource()
     observation := source.invocation(trace)
     output := filepath.Join(root, fmt.Sprint("result", index))
     evaluated, err := runConfigLoaderCommand(observation, exec.Command("authored-loader", "argument"), func(cmd *exec.Cmd) error {
@@ -104,12 +104,12 @@ func TestConfigLoaderCommandRecordsWhatItObserved(t *testing.T) {
   file := filepath.Join(root, "file")
   writeFile(t, file, "")
   for _, unusable := range []string{"", "relative", file, filepath.Join(root, "absent")} {
-    source := &lintTraceSource{}
+    source := newLintTraceSource()
     if first, second := source.invocation(unusable), source.invocation(unusable); first != nil || second != nil {
       t.Errorf("a trace below %q records", unusable)
     }
   }
-  source := &lintTraceSource{}
+  source := newLintTraceSource()
   first, second := source.invocation(root), source.invocation(root)
   if first == nil || second == nil || first.inner.ID() == second.inner.ID() {
     t.Errorf("one source gives the invocations %+v and %+v", first, second)
@@ -124,7 +124,7 @@ func TestConfigLoaderCommandRecordsWhatItObserved(t *testing.T) {
   if err := os.Mkdir(events, 0o755); err != nil {
     t.Fatal(err)
   }
-  lossy := (&lintTraceSource{}).invocation(events)
+  lossy := newLintTraceSource().invocation(events)
   lossy.record("unencodable", map[string]any{"value": func() {}})
   if recorded := traceEvents(t, events); len(recorded) != 1 || recorded[0].Event != "trace-integrity-failure" || recorded[0].Data["failedEvent"] != "unencodable" {
     t.Errorf("an event no JSON has left %+v", recorded)

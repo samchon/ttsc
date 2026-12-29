@@ -59,9 +59,10 @@ import { createViteServeWatchHooks } from "./vite/createViteServeWatchHooks";
 import { includeViteRollupProjectRecords } from "./vite/includeViteRollupProjectRecords";
 import { installViteDependencyScanPlugins } from "./vite/installViteDependencyScanPlugins";
 import { TTSC_SOURCE_MAP_STASH } from "./webpack/TTSC_SOURCE_MAP_STASH";
-import { registerTtscSourceMapLoader } from "./webpack/registerTtscSourceMapLoader";
-import { reportCompiledProjectRecords } from "./webpack/reportCompiledProjectRecords";
-import { watchProjectRecords } from "./webpack/watchProjectRecords";
+import {
+  type WebpackLikeCompiler,
+  wireWebpackCompilerHooks,
+} from "./webpack/wireWebpackCompilerHooks";
 
 const name = "ttsc-unplugin";
 
@@ -445,74 +446,22 @@ export function createTtscPluginOptions(
     rollupSessions?.close();
     await closeBridge();
   };
-  // Shared compiler hook wiring for webpack and Rspack so both hosts stay
-  // identical across source-map restoration, dependency reporting, watch
-  // closure and shared-cache lease release.
-  const wireCompilerHooks = (compiler: {
-    options: { module: { rules: unknown[] } };
-    watching?: { watchOptions?: { ignored?: unknown } };
-    hooks: {
-      run?: { tap(name: string, callback: () => void): void };
-      watchRun?: { tap(name: string, callback: () => void): void };
-      done: {
-        tap(
-          name: string,
-          callback: (stats: {
-            compilation: { fileDependencies: Iterable<string> };
-          }) => void,
-        ): void;
-      };
-      invalid?: {
-        tap(name: string, callback: (file: string | null) => void): void;
-      };
-      watchClose: { tap(name: string, callback: () => void): void };
-      shutdown: { tap(name: string, callback: () => void): void };
-    };
-  }): void => {
-    registerTtscSourceMapLoader(compiler);
-    // unplugin calls `buildStart` in `make`, which is too late for Rspack to
-    // hear of a changed record: it has validated its persistent cache by then
-    // (samchon/ttsc#2811).
-    const native = {
+  const wireCompilerHooks = (compiler: WebpackLikeCompiler): void =>
+    wireWebpackCompilerHooks({
+      closeBridge,
       compiler,
       framework: meta.framework,
-    } as unknown as NativeBuildContext;
-    const open = (): void => {
-      openPass({ getNativeBuildContext: () => native });
-      passOpened = true;
-    };
-    compiler.hooks.run?.tap(name, open);
-    compiler.hooks.watchRun?.tap(name, () => {
-      const fallback = recordFallback();
-      watchProjectRecords(
-        compiler.watching,
-        [
-          hostToolDirectory(hostRoot()),
-          ...(fallback === undefined ? [] : [fallback]),
-        ].map((directory) => path.join(directory, PROJECT_RECORD_DIRECTORY)),
-      );
-      open();
+      getBridge: () => bridge,
+      hearHostChange,
+      hostRoot,
+      markPassOpened: () => {
+        passOpened = true;
+      },
+      name,
+      openPass,
+      recordFallback,
+      releaseLease: () => shared?.lease.release(),
     });
-    // Called at the first event of a change, before the build that the host
-    // delays by its aggregation time. The signals of the modules the change
-    // reaches then move in time for that build.
-    compiler.hooks.invalid?.tap(name, (file) => {
-      if (typeof file === "string") hearHostChange(file);
-    });
-    compiler.hooks.done.tap(name, (stats) => {
-      reportCompiledProjectRecords(bridge, stats.compilation.fileDependencies);
-    });
-    compiler.hooks.watchClose.tap(name, () => {
-      // A compiler can watch again with different session options.
-      closeBridge().catch(() => undefined);
-    });
-    compiler.hooks.shutdown.tap(name, () => {
-      // The shared generation outlives this compiler for the next one; the
-      // lease resets it once no compiler has used it for its grace.
-      shared?.lease.release();
-      closeBridge().catch(() => undefined);
-    });
-  };
 
   return {
     name,

@@ -42,9 +42,6 @@ func (formatIndent) Visits() []shimast.Kind {
 }
 
 func (formatIndent) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil {
-    return
-  }
   layout := loadFormatLayout(ctx)
   source := sourceLayoutOf(ctx)
   var edits []TextEdit

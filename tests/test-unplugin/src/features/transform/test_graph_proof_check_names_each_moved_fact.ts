@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { compilerGraphInputProofFailures } from "../../../../../packages/unplugin/src/core/transform/validation/compilerGraphInputProofFailures";
 import { PERMISSIVE_PROJECT_MEMBERSHIP_POLICY } from "../../../../../packages/unplugin/src/core/tsconfig/PERMISSIVE_PROJECT_MEMBERSHIP_POLICY";
@@ -100,6 +101,7 @@ export function test_graph_proof_check_names_each_moved_fact(): void {
   for (const { title, graph, expected } of rows)
     ledger.row(title, () => {
       const cached: TtscCachedProjectTransform = {
+        authority: GenerationAuthority.INCOMPLETE,
         inputHashes: {},
         membershipPolicy: PERMISSIVE_PROJECT_MEMBERSHIP_POLICY,
         projectRoot: root,

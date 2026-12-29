@@ -22,14 +22,10 @@ func (unicornRequireNumberToFixedDigitsArgument) Visits() []shimast.Kind {
 }
 func (unicornRequireNumberToFixedDigitsArgument) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  if identifierText(access.Name()) != "toFixed" {
+  if identifierText(call.Expression.AsPropertyAccessExpression().Name()) != "toFixed" {
     return
   }
   if call.Arguments != nil && len(call.Arguments.Nodes) > 0 {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import type { TtscGenerationProofFailures } from "../../../../../packages/unplugin/src/core/transform/generation/TtscGenerationProofFailures";
 import { selectTransformAttemptDisposition } from "../../../../../packages/unplugin/src/core/transform/generation/selectTransformAttemptDisposition";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies attempt admission and bounded retry distinguish lost knowledge from
@@ -84,12 +85,16 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
   assert.ok("moved" in retry);
   assert.equal(retry.moved, 0);
   assert.equal(retry.rejected, "refuted-state");
-  for (const projectHeldStill of [true, false])
-    assert.equal(
-      choose({ ...diagnostic, projectHeldStill, attempt: 3 }).kind,
-      "terminal",
-      "the absolute cap cannot authorize a refuted diagnostic",
-    );
+  const ledger = new TestFailureLedger();
+  for (const projectHeldStill of [true, false]) {
+    ledger.row(`refuted cap heldStill=${projectHeldStill}`, () => {
+      assert.equal(
+        choose({ ...diagnostic, projectHeldStill, attempt: 3 }).kind,
+        "terminal",
+        "the absolute cap cannot authorize a refuted diagnostic",
+      );
+    });
+  }
   assert.equal(
     choose({ ...diagnostic, adopted: { ...adopted, refuted: false } }).kind,
     "accepted",
@@ -164,7 +169,9 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
   ] satisfies Array<
     [string, Partial<Input>, { kind: string; freshDeliveryOnly: boolean }]
   >) {
-    assert.deepEqual(choose(change), expected, name);
+    ledger.row(`accepted: ${name}`, () => {
+      assert.deepEqual(choose(change), expected, name);
+    });
   }
   for (const [name, change] of [
     ["unknown success snapshot", { projectSnapshotComplete: undefined }],
@@ -176,8 +183,11 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
       "diagnostics from a moving window",
       { resultType: "failure", projectHeldStill: false },
     ],
-  ] satisfies Array<[string, Partial<Input>]>)
-    assert.equal(choose(change).kind, "retry", name);
+  ] satisfies Array<[string, Partial<Input>]>) {
+    ledger.row(`retry: ${name}`, () => {
+      assert.equal(choose(change).kind, "retry", name);
+    });
+  }
 
   assert.deepEqual(
     choose({ projectHeldStill: true, failures: unavailable }),
@@ -229,12 +239,16 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
         },
       },
     ],
-  ] satisfies Array<[string, Partial<Input>]>)
-    assert.equal(
-      choose({ projectHeldStill: true, failures: unavailable, ...change }).kind,
-      "retry",
-      name,
-    );
+  ] satisfies Array<[string, Partial<Input>]>) {
+    ledger.row(`fresh-only refusal: ${name}`, () => {
+      assert.equal(
+        choose({ projectHeldStill: true, failures: unavailable, ...change })
+          .kind,
+        "retry",
+        name,
+      );
+    });
+  }
 
   for (const [name, change, expectedMoved, expectedRejected] of [
     ["ordinary movement", {}, 1, "earlier-publication"],
@@ -305,18 +319,20 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
       "earlier-publication",
     ],
   ] satisfies Array<[string, Partial<Input>, number, string]>) {
-    const input: Partial<Input> = change;
-    const actual = choose(input);
-    assert.equal(actual.kind, "retry", name);
-    assert.ok("moved" in actual);
-    assert.equal(actual.moved, expectedMoved, name);
-    assert.equal(actual.rejected, expectedRejected, name);
-    assert.equal(
-      actual.failures,
-      input.failures ?? movement,
-      "supplied aggregate is retained exactly",
-    );
-    assert.equal(actual.freshDeliveryOnly, false, name);
+    ledger.row(`accounting: ${name}`, () => {
+      const input: Partial<Input> = change;
+      const actual = choose(input);
+      assert.equal(actual.kind, "retry", name);
+      assert.ok("moved" in actual);
+      assert.equal(actual.moved, expectedMoved, name);
+      assert.equal(actual.rejected, expectedRejected, name);
+      assert.equal(
+        actual.failures,
+        input.failures ?? movement,
+        "supplied aggregate is retained exactly",
+      );
+      assert.equal(actual.freshDeliveryOnly, false, name);
+    });
   }
   const missing = choose({ failures: undefined });
   assert.equal(missing.kind, "retry");
@@ -384,12 +400,15 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
       false,
     ],
   ] satisfies Array<[string, Partial<Input>, string, number, boolean]>) {
-    const actual = choose(change);
-    assert.equal(actual.kind, kind, name);
-    assert.ok("moved" in actual);
-    assert.equal(actual.moved, moved, name);
-    assert.equal(actual.freshDeliveryOnly, fresh, name);
+    ledger.row(`cap: ${name}`, () => {
+      const actual = choose(change);
+      assert.equal(actual.kind, kind, name);
+      assert.ok("moved" in actual);
+      assert.equal(actual.moved, moved, name);
+      assert.equal(actual.freshDeliveryOnly, fresh, name);
+    });
   }
+  ledger.throwIfFailed("transform attempt disposition policy rows failed");
   assert.deepEqual(movement.entries, [
     { domain: "project", kind: "input-content-changed", path: "src/main.ts" },
   ]);

@@ -57,15 +57,12 @@ func (unicornNoTypeofUndefined) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   checkGlobalVariables, err := unicornNoTypeofUndefinedOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil || expr.Left == nil || expr.Right == nil {
+  if expr.OperatorToken == nil || expr.Left == nil || expr.Right == nil {
     return
   }
   switch expr.OperatorToken.Kind {
@@ -88,12 +85,12 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
   if right.Kind != shimast.KindStringLiteral {
     return
   }
-  if lit := right.AsStringLiteral(); lit == nil || lit.Text != "undefined" {
+  if right.AsStringLiteral().Text != "undefined" {
     return
   }
 
   typeofExpr := left.AsTypeOfExpression()
-  if typeofExpr == nil || typeofExpr.Expression == nil {
+  if typeofExpr.Expression == nil {
     return
   }
   // `typeof (foo)` reads through to `foo` for the global-identifier test, too.

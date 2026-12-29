@@ -45,7 +45,7 @@ func (ruleImpl todoRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   content := ctx.File.Text()
-  if !containsFold(content, "@todo") {
+  if !containsFold(content, "@todo") || !strings.Contains(content, "/**") {
     ruleImpl.cache.markTodoClean(ctx.File)
     return
   }

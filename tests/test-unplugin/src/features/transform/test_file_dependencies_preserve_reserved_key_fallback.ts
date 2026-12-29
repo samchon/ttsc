@@ -5,6 +5,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
 import { selectFileDependencies } from "../../../../../packages/unplugin/src/core/transform/envelope/selectFileDependencies";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -63,37 +64,41 @@ export function test_file_dependencies_preserve_reserved_key_fallback(): void {
     projectRoot: root,
     result: exactResult,
   });
+  const ledger = new TestFailureLedger();
   for (const name of names) {
-    const file = path.join(root, name);
-    assert.equal(
-      fs.lstatSync(file).isFile(),
-      true,
-      "an actual ordinary extensionless input",
-    );
-    assert.equal(Object.prototype.hasOwnProperty.call(absolute, name), false);
-    assert.deepEqual(
-      selectFileDependencies(
-        fallbackState,
-        { file, projectRoot: root },
-        fallbackResult.dependencies,
-      ),
-      [fallback],
-      `${name}: absent own key permits alternate producer spelling`,
-    );
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(exactResult.dependencies, name),
-      true,
-    );
-    assert.deepEqual(
-      selectFileDependencies(
-        exactState,
-        { file, projectRoot: root },
-        exactResult.dependencies,
-      ),
-      [exact],
-      `${name}: own relative entry takes precedence over the earlier absolute entry`,
-    );
+    ledger.row(`reserved key ${name}`, () => {
+      const file = path.join(root, name);
+      assert.equal(
+        fs.lstatSync(file).isFile(),
+        true,
+        "an actual ordinary extensionless input",
+      );
+      assert.equal(Object.prototype.hasOwnProperty.call(absolute, name), false);
+      assert.deepEqual(
+        selectFileDependencies(
+          fallbackState,
+          { file, projectRoot: root },
+          fallbackResult.dependencies,
+        ),
+        [fallback],
+        `${name}: absent own key permits alternate producer spelling`,
+      );
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(exactResult.dependencies, name),
+        true,
+      );
+      assert.deepEqual(
+        selectFileDependencies(
+          exactState,
+          { file, projectRoot: root },
+          exactResult.dependencies,
+        ),
+        [exact],
+        `${name}: own relative entry takes precedence over the earlier absolute entry`,
+      );
+    });
   }
+  ledger.throwIfFailed("reserved file dependency key rows failed");
   const missing = path.join(root, "missing");
   assert.equal(fs.existsSync(missing), false);
   assert.equal(Object.prototype.hasOwnProperty.call(absolute, missing), false);

@@ -12,6 +12,7 @@ import type { TtscProjectMutationTracker } from "../../../../../packages/unplugi
 import { settleProjectMutationEvents } from "../../../../../packages/unplugin/src/core/transform/tracker/settleProjectMutationEvents";
 import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
@@ -165,30 +166,41 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
 
     // 3. A lost host proof sends the round to one complete snapshot, whether
     // the tracker recovers with it or has failed for good.
+    const lostLedger = new TestFailureLedger();
     for (const lost of ["unverified", "failed"] as const) {
-      host[lost] = true;
-      const [complete, sharing] = await Promise.all([
-        settleProjectMutationEvents(cached),
-        settleProjectMutationEvents(cached),
-      ]);
-      reads = 0;
-      assert.equal(deliver(fixture.file, fixture.source, complete), true, lost);
-      assert.ok(reads > 0, `${lost}: the complete snapshot reads`);
-      reads = 0;
-      assert.equal(deliver(second, secondSource, sharing), true, lost);
-      assert.equal(reads, 0, `${lost}: its round shares the snapshot`);
-      assert.equal(
-        deliver(
-          second,
-          secondSource,
-          await settleProjectMutationEvents(cached),
-        ),
-        true,
-        lost,
-      );
-      assert.ok(reads > 0, `${lost}: a later round proves again`);
-      host[lost] = false;
+      await lostLedger.rowAsync(`lost host proof (${lost})`, async () => {
+        host[lost] = true;
+        try {
+          const [complete, sharing] = await Promise.all([
+            settleProjectMutationEvents(cached),
+            settleProjectMutationEvents(cached),
+          ]);
+          reads = 0;
+          assert.equal(
+            deliver(fixture.file, fixture.source, complete),
+            true,
+            lost,
+          );
+          assert.ok(reads > 0, `${lost}: the complete snapshot reads`);
+          reads = 0;
+          assert.equal(deliver(second, secondSource, sharing), true, lost);
+          assert.equal(reads, 0, `${lost}: its round shares the snapshot`);
+          assert.equal(
+            deliver(
+              second,
+              secondSource,
+              await settleProjectMutationEvents(cached),
+            ),
+            true,
+            lost,
+          );
+          assert.ok(reads > 0, `${lost}: a later round proves again`);
+        } finally {
+          host[lost] = false;
+        }
+      });
     }
+    lostLedger.throwIfFailed("lost host proof drain round rows failed");
 
     // A result without a graph always proves the complete snapshot.
     const graphless = { ...result, graph: undefined };

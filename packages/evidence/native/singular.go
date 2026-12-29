@@ -127,9 +127,6 @@ func collectPublicSurface(file *shimast.SourceFile) publicSurface {
   owned := map[string]bool{}
 
   declare := func(name string, node *shimast.Node) {
-    if name == "" {
-      return
-    }
     if _, exists := nodes[name]; !exists {
       order = append(order, name)
       nodes[name] = node

@@ -27,7 +27,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This tools/gen_shims source unit parses and type-checks in memory in one Go process; it loads no module, writes no file and starts no process.
 func TestMirrorStructsTerminateOnUnexportedCycles(t *testing.T) {
   packages := authoredtypes.Packages{}
-  upstream := packages.Check(t, tsgoInternalPrefix+"checker", `package checker
+  upstream := packages.Check(t, defaultInternalPrefix+"checker", `package checker
 type Program struct{ files []string }
 type node struct {
   next  *node

@@ -661,6 +661,11 @@ export namespace ResidentTransformServeHosts {
       void serve(socket, key, start).catch(() => socket.destroy());
     });
     server.on("error", () => {
+      try {
+        server.close();
+      } catch {
+        // Already closed or never bound.
+      }
       if (owner?.server === server) clearOwner();
     });
     try {

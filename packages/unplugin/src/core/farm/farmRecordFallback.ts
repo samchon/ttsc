@@ -38,10 +38,12 @@ export function farmRecordFallback(
   root: string,
   /** Names the fallback of a host root; this user's state by default. */
   locate: typeof fallbackToolDirectoryLocation = fallbackToolDirectoryLocation,
+  /** The system whose relative-path rules apply; the running one by default. */
+  platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   const fallback = locate(root);
   if (fallback === undefined) return undefined;
-  if (!farmRelates(root, fallback)) return undefined;
+  if (!farmRelates(root, fallback, platform)) return undefined;
   return fallbackRecordStorage(
     path.join(fallback, PROJECT_RECORD_DIRECTORY),
     false,

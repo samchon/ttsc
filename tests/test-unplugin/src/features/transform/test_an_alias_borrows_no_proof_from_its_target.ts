@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
 import { envelopeGraphIndexes } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeGraphIndexes";
@@ -92,6 +93,7 @@ export function test_an_alias_borrows_no_proof_from_its_target(): void {
       };
       const tsconfig = path.join(root, "tsconfig.json");
       const cached: TtscCachedProjectTransform = {
+        authority: GenerationAuthority.INCOMPLETE,
         inputHashes: {},
         membershipPolicy: readProjectMembershipPolicy(tsconfig),
         projectRoot: root,

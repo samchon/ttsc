@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
 import { markCachedSourceServed } from "../../../../../packages/unplugin/src/core/transform/validation/markCachedSourceServed";
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
@@ -29,9 +30,7 @@ export function test_compiler_snapshot_delivery_keeps_watch_and_pass_boundaries(
   try {
     const { good, file, source } = fixture;
     const hash = crypto.createHash("sha256").update(source).digest("hex");
-    good.snapshotDeliveryOnly = true;
-    good.passDeliveryOnly = true;
-    good.projectSnapshotComplete = false;
+    good.authority = GenerationAuthority.SNAPSHOT_PASS;
     good.result.graph = {
       compilationSnapshot: "captured",
       edges: { "src/main.ts": [] },

@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation";
 import { derivationIdentity } from "../envelope/derivationIdentity";
@@ -69,7 +70,7 @@ export function evidencedWatchInput(
   // compiler read counts, and not what the capture read after it.
   const { overtaken } = cached;
   const compiled =
-    cached.snapshotDeliveryOnly === true || overtaken !== undefined
+    GenerationAuthority.isSnapshotOnly(cached) || overtaken !== undefined
       ? envelopeGraphIndexes(state, cached).inputObservations.get(spelling)
       : undefined;
   const dependency = overtaken?.dependencies.get(spelling);

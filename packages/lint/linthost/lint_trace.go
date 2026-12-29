@@ -12,10 +12,16 @@ type lintTraceSource struct {
   sink e2etrace.Sink
 }
 
-// lintTraces is the process-wide opt-in trace source.
-var lintTraces = lintTraceSource{
-  sink: e2etrace.Sink{RequireExistingDir: true},
+// newLintTraceSource constructs an initialized trace source whose sink requires
+// an existing absolute trace root directory without mutating fields during opens.
+func newLintTraceSource() *lintTraceSource {
+  return &lintTraceSource{
+    sink: e2etrace.Sink{RequireExistingDir: true},
+  }
 }
+
+// lintTraces is the process-wide opt-in trace source.
+var lintTraces = *newLintTraceSource()
 
 // lintTraceInvocation correlates actual observations of one loader invocation.
 // It delegates JSONL serialization, byte budgeting, exclusive payload capture
@@ -33,7 +39,6 @@ func newLintTraceInvocation() *lintTraceInvocation {
 // invocation allocates the next identity below root. An empty, relative,
 // non-directory or mismatched root disables tracing and returns nil.
 func (source *lintTraceSource) invocation(root string) *lintTraceInvocation {
-  source.sink.RequireExistingDir = true
   inner := source.sink.OpenFrom(root)
   if inner == nil {
     return nil

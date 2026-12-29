@@ -3,7 +3,6 @@ package linthost
 import (
   "slices"
   "strings"
-  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -71,15 +70,10 @@ type testNames struct {
 
 type testNamesKey struct{ tool *testTool }
 
-// testNamesCollectCount counts the collections. A test requires one for each
-// file, whatever the number of rules.
-var testNamesCollectCount atomic.Int64
-
 func testNamesOf(ctx *Context, tool *testTool) *testNames {
   if cached, ok := ctx.fileValue(testNamesKey{tool}); ok {
     return cached.(*testNames)
   }
-  testNamesCollectCount.Add(1)
   names := &testNames{
     tool:   tool,
     paths:  map[*lexicalBinding][]string{},

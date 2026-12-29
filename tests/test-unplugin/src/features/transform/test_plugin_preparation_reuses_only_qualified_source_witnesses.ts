@@ -12,6 +12,7 @@ import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/t
 import type { TtscHostInputValidation } from "../../../../../packages/unplugin/src/core/transform/validation/TtscHostInputValidation";
 import { matchesUniversalHostInputTrees } from "../../../../../packages/unplugin/src/core/transform/validation/matchesUniversalHostInputTrees";
 import { trackerProvesInputUnchanged } from "../../../../../packages/unplugin/src/core/transform/validation/trackerProvesInputUnchanged";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments";
 
@@ -197,16 +198,19 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
         },
       ],
     ];
+    const ledger = new TestFailureLedger();
     for (const [name, withdraw, restore] of contrasts) {
-      withdraw();
-      reads = 0;
-      try {
-        assert.equal(current(), undefined, name);
-        await preparePluginBuildEnvironments(result, filesystem, cached);
-        assert.ok(reads > 0, `${name} must restore direct source proof`);
-      } finally {
-        restore();
-      }
+      await ledger.rowAsync(`contrast ${name}`, async () => {
+        withdraw();
+        reads = 0;
+        try {
+          assert.equal(current(), undefined, name);
+          await preparePluginBuildEnvironments(result, filesystem, cached);
+          assert.ok(reads > 0, `${name} must restore direct source proof`);
+        } finally {
+          restore();
+        }
+      });
     }
 
     // The overlapping change above proves preparation asks the tracker. Its
@@ -268,15 +272,22 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
       ],
     ];
     for (const [name, withdraw, restore] of refusals) {
-      assert.equal(trackerProvesInputUnchanged(tracker, source), true, name);
-      withdraw();
-      try {
-        assert.equal(trackerProvesInputUnchanged(tracker, source), false, name);
-        assert.equal(current(), undefined, name);
-      } finally {
-        restore();
-      }
+      ledger.row(`refusal ${name}`, () => {
+        assert.equal(trackerProvesInputUnchanged(tracker, source), true, name);
+        withdraw();
+        try {
+          assert.equal(
+            trackerProvesInputUnchanged(tracker, source),
+            false,
+            name,
+          );
+          assert.equal(current(), undefined, name);
+        } finally {
+          restore();
+        }
+      });
     }
+    ledger.throwIfFailed("plugin source witness contrast/refusal rows failed");
 
     // The admission's own location check can find a replaced directory.
     assert.ok(current());

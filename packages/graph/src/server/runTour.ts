@@ -18,6 +18,7 @@ import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docOf, runDetails, signatureOf } from "./runDetails";
 import { hasDeclarationBody, runTrace } from "./runTrace";
 import { searchTerms } from "./searchTerms";
+import { boundLimit } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -90,8 +91,9 @@ export function runTour(
   // to make -- it read the question -- and the server used to make it instead,
   // with a list of sixty-eight words it happened to think were filler.
   const terms = queryTermsOf(graph, props.reinterpretations);
-  const limit = bound(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
+  const limit = boundLimit(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
   const entry = EntryHandles.of(graph, query, limit);
+  const explicitHandle = hasExplicitSymbolHandle(graph, query);
   const rankedSeeds = rankTourSeedItems(graph, terms);
   const rankedNamedSeeds =
     named.size === 0
@@ -100,7 +102,7 @@ export function runTour(
   const seeds = tourSeedsOf(
     graph,
     entry,
-    query,
+    explicitHandle,
     limit,
     rankedSeeds,
     rankedNamedSeeds,
@@ -147,7 +149,7 @@ export function runTour(
     tourSeedsOf(
       graph,
       entry,
-      query,
+      explicitHandle,
       limit * FLOW_SEED_CANDIDATES,
       rankedSeeds,
       rankedNamedSeeds,
@@ -327,7 +329,7 @@ function namedNodesOf(
 function tourSeedsOf(
   graph: TtscGraphMemory,
   entry: EntryHandles.IHandles,
-  query: string,
+  explicitHandle: boolean,
   limit: number,
   rankedSeeds: readonly IRankedTourSeed[],
   rankedNamedSeeds: readonly IRankedTourSeed[] | undefined,
@@ -353,7 +355,7 @@ function tourSeedsOf(
     const mentioned = mention.node ?? mention.candidates?.[0];
     add(mentioned === undefined ? undefined : graph.node(mentioned.id));
   }
-  if (hasExplicitSymbolHandle(graph, query)) {
+  if (explicitHandle) {
     for (const hit of entry.hits) add(graph.node(hit.id));
   }
   // The symbols the caller named get seats, and the graph's own centre keeps the
@@ -560,11 +562,15 @@ function rankTourSeedItems(
       matched = matchedQueryTerms(node, terms, termStems, termHeads);
       let fileMatches = fileTermMatches!.get(node.file);
       if (fileMatches === undefined) {
-        fileMatches = matchedTerms(
-          identifierWords(node.file),
-          terms,
-          termStems,
-        ).size;
+        const fileWords = identifierWords.matching(
+          node.file,
+          node.file.toLowerCase(),
+          termHeads,
+        );
+        fileMatches =
+          fileWords.length === 0
+            ? 0
+            : matchedTerms(fileWords, terms, termStems).size;
         fileTermMatches!.set(node.file, fileMatches);
       }
       matchScore = matched.size * 8 + fileMatches * 2;
@@ -626,10 +632,25 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
     if (node.external || node.ignored) return false;
     let cached = productionFileCache.get(node.file);
     if (cached === undefined) {
-      cached = !isTestPath(node.file) && !isNoisePath(node.file);
+      cached = !isTestPath(node.file) && !isSupportPath(node.file);
       productionFileCache.set(node.file, cached);
     }
     return cached;
+  };
+
+  const exportFanInCache = new Map<string, number>();
+  const cachedExportFanIn = (id: string): number => {
+    let value = exportFanInCache.get(id);
+    if (value === undefined) {
+      value = exportFanIn(graph, id);
+      exportFanInCache.set(id, value);
+    }
+    return value;
+  };
+  const publicFanIn = (id: string): number => {
+    const own = cachedExportFanIn(id);
+    const owner = ownerOf(graph, id);
+    return owner === undefined ? own : Math.max(own, cachedExportFanIn(owner));
   };
 
   const invokedCache = new Map<string, string[]>();
@@ -686,7 +707,7 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
   const candidates: { id: string; surface: number; fanIn: number }[] = [];
   for (const node of graph.nodes) {
     if (!production(node)) continue;
-    const surface = publicFanIn(graph, node.id);
+    const surface = publicFanIn(node.id);
     if (surface <= 0) continue;
     let fanIn = 0;
     for (const edge of graph.incoming(node.id)) {
@@ -751,12 +772,20 @@ function isTourSeed(graph: TtscGraphMemory, node: ITtscGraphNode): boolean {
   return (
     node.closure !== true &&
     TOUR_SEED_KINDS.has(node.kind) &&
-    (node.kind !== "property" || executionDegree(graph, node.id).out > 0) &&
+    (node.kind !== "property" || hasOutgoingExecution(graph, node.id)) &&
     !node.external &&
     !node.ignored &&
     node.evidence !== undefined &&
-    !isNoisePath(node.file)
+    !isSupportPath(node.file)
   );
+}
+
+function hasOutgoingExecution(graph: TtscGraphMemory, id: string): boolean {
+  for (const edge of graph.outgoing(id)) {
+    if (edgeRoles[edge.kind].execution && !touchesClosure(graph, edge.to))
+      return true;
+  }
+  return false;
 }
 
 function flowSeedIdsOf(seeds: ITtscGraphNode[]): string[] {
@@ -789,7 +818,7 @@ function isTourTraceNode(
   graph: TtscGraphMemory,
   node: ITtscGraphTrace.INode,
 ): boolean {
-  return graph.node(node.id)?.closure !== true && !isNoisePath(node.file);
+  return graph.node(node.id)?.closure !== true && !isSupportPath(node.file);
 }
 
 /**
@@ -852,8 +881,8 @@ function isTourHop(graph: TtscGraphMemory, hop: ITtscGraphTrace.IHop): boolean {
     to !== undefined &&
     from.closure !== true &&
     to.closure !== true &&
-    !isNoisePath(from.file) &&
-    !isNoisePath(to.file)
+    !isSupportPath(from.file) &&
+    !isSupportPath(to.file)
   );
 }
 
@@ -923,26 +952,13 @@ function executionDegree(
 }
 
 /**
- * How many modules put a symbol on the wire — counting the one that owns it.
+ * Find the non-file declaration that contains this member, if any.
  *
- * A method is not exported; its class is. `Observable.subscribe` and
- * `ZodType.parse` carry an export fan-in of zero, because nothing re-exports a
- * member: what a package publishes is `Observable`, and calling `subscribe` on
- * it is what publishing `Observable` was for. Scored on its own fan-in, the
- * public method a whole library exists to be called through ranks below every
- * loose function beside it, and a list of English verbs — `parse`, `subscribe`,
- * `render` — was what used to put it back.
- *
- * A member inherits the surface of what contains it. That is an edge the graph
- * already draws, and it says the same thing in a codebase whose classes are
- * named in Japanese.
+ * A member inherits the export surface of what contains it (e.g., a method
+ * inherits its class's `exportFanIn`). `computeCentrality` caches `exportFanIn`
+ * per owner so scanning M methods on one class visits the class's incoming
+ * export edges once.
  */
-function publicFanIn(graph: TtscGraphMemory, id: string): number {
-  const own = exportFanIn(graph, id);
-  const owner = ownerOf(graph, id);
-  return owner === undefined ? own : Math.max(own, exportFanIn(graph, owner));
-}
-
 function ownerOf(graph: TtscGraphMemory, id: string): string | undefined {
   for (const edge of graph.incoming(id)) {
     if (edge.kind !== "contains") continue;
@@ -1146,10 +1162,6 @@ function sharedPathDepth(a: string, b: string): number {
   )
     shared++;
   return shared;
-}
-
-function isNoisePath(file: string): boolean {
-  return isSupportPath(file);
 }
 
 /**
@@ -1377,14 +1389,4 @@ function uniqueAnchors(
     out.push(anchor);
   }
   return out;
-}
-
-function bound(
-  value: number | undefined,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const n = value === undefined || !Number.isFinite(value) ? fallback : value;
-  return Math.max(min, Math.min(max, Math.floor(n)));
 }

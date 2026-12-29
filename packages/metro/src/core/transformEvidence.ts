@@ -192,10 +192,16 @@ function captureOptions(
     directoryLinks,
     nativePredicates = [],
   } = state.observation;
+  const predicateKinds =
+    nativePredicates.length === 0
+      ? []
+      : nativePredicates.length === 1
+        ? [nativePredicates[0]!.kind]
+        : [...new Set(nativePredicates.map(({ kind }) => kind))];
   return {
     accessibleEntries:
       accessibleEntries !== undefined || directoryLinks !== undefined,
-    nativePredicates: [...new Set(nativePredicates.map(({ kind }) => kind))],
+    nativePredicates: predicateKinds,
   };
 }
 
@@ -288,27 +294,34 @@ export function validateTransformEvidence(
   runExternalCode?: boolean,
 ): boolean {
   try {
-    return (
-      (evidence.wholeEnvironment === undefined ||
-        evidence.wholeEnvironment ===
-          (round.wholeEnvironment ??= compilerEnvironment.whole(
-            resolveCompilerEnvironment(runExternalCode, round.variables),
-            round.platform,
-          ))) &&
-      Object.entries(evidence.environment).every(
-        ([name, digest]) =>
-          nativeEnvironmentName(name, round.platform) === name &&
-          currentEnvironmentDigest(name, round, runExternalCode) === digest,
-      ) &&
-      evidence.inputs.every((input) => {
-        let verdict = round.verdicts.get(input);
-        if (verdict === undefined) {
-          verdict = inputHolds(input, round);
-          round.verdicts.set(input, verdict);
-        }
-        return verdict;
-      })
-    );
+    if (
+      evidence.wholeEnvironment !== undefined &&
+      evidence.wholeEnvironment !==
+        (round.wholeEnvironment ??= compilerEnvironment.whole(
+          resolveCompilerEnvironment(runExternalCode, round.variables),
+          round.platform,
+        ))
+    ) {
+      return false;
+    }
+    for (const name in evidence.environment) {
+      if (
+        Object.hasOwn(evidence.environment, name) &&
+        (nativeEnvironmentName(name, round.platform) !== name ||
+          currentEnvironmentDigest(name, round, runExternalCode) !==
+            evidence.environment[name])
+      ) {
+        return false;
+      }
+    }
+    return evidence.inputs.every((input) => {
+      let verdict = round.verdicts.get(input);
+      if (verdict === undefined) {
+        verdict = inputHolds(input, round);
+        round.verdicts.set(input, verdict);
+      }
+      return verdict;
+    });
   } catch {
     // A malformed fact proves nothing.
     return false;

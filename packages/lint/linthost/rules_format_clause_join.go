@@ -68,9 +68,6 @@ func (formatClauseJoin) Visits() []shimast.Kind {
 }
 
 func (formatClauseJoin) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   layout := loadFormatLayout(ctx)
   src := ctx.File.Text()
   for _, target := range clauseControlledBodies(node) {

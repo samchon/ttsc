@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { EventEmitter } from "node:events";
+import { EventEmitter, errorMonitor } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -14,6 +14,7 @@ import {
   DIRECTORY_INPUT_HASH,
   discoverConfigInputs,
   observeConfigCandidate,
+  validatePluginEntryKeys,
 } from "../../../../../packages/ttsc/src/internal/configInput";
 import { traceNativeIncarnation } from "../../../../../packages/ttsc/src/internal/traceNativeIncarnation";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
@@ -31,7 +32,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Verify `traceNativeIncarnation` parses a valid proc view and rejects
  *    non-Linux, unstable, or malformed proc fixtures.
  * 4. Verify `nearestPackageType`, `startsWithConfigDirTemplate`, template option
- *    lists, and `nativeEnvironmentName` across platforms.
+ *    lists, `nativeEnvironmentName`, and `validatePluginEntryKeys` across
+ *    platforms and key insertion orders.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises each shared owner directly over real temporary files, authored proc fixtures, and injected spawn stubs.
  * @evidence contracts/testing.md#independent-expectations Expected SHA-256 digests, directory markers, JSONL event sequences, and platform names are independently authored literals.
@@ -203,16 +205,53 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
         ["second"],
       );
 
-      // Budget overflow writes integrity failure marker.
+      // Recoverable single-event overflow writes an integrity failure marker
+      // without latching the writer, so subsequent valid events still append.
       const traceTiny = path.join(root, "trace-tiny");
       fs.mkdirSync(traceTiny);
       const recTiny = SharedE2ETrace.open(traceTiny, {
-        limits: { event: 10, writer: 20 },
+        limits: { event: 10, writer: 4096 },
       })!;
       recTiny("oversized", { data: { payload: "0123456789abcdef" } });
+      const recTinyAgain = SharedE2ETrace.open(traceTiny, {
+        limits: { event: 4096, writer: 4096 },
+      })!;
+      recTinyAgain("after-recoverable", { pid: 1 });
+      const tinyAfterOverflow = fs
+        .readdirSync(traceTiny)
+        .filter((f) => f.endsWith(".jsonl"));
+      assert.equal(tinyAfterOverflow.length, 1);
+      const rowsAfterFollowUp = fs
+        .readFileSync(path.join(traceTiny, tinyAfterOverflow[0]!), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { event: string });
+      assert.deepEqual(
+        rowsAfterFollowUp.map((r) => r.event),
+        ["trace-integrity-failure", "after-recoverable"],
+        "recoverable single-event overflow must not block subsequent valid events",
+      );
+
+      // Exhausted writer budget (cannot fit JSONL integrity row) falls back to
+      // .integrity sidecar AND latches failed so subsequent events write nothing.
+      const traceSidecar = path.join(root, "trace-sidecar");
+      fs.mkdirSync(traceSidecar);
+      const recSidecar = SharedE2ETrace.open(traceSidecar, {
+        limits: { event: 10, writer: 20 },
+      })!;
+      recSidecar("oversized", { data: { payload: "0123456789abcdef" } });
       assert.ok(
-        fs.readdirSync(traceTiny).some((f) => f.endsWith(".integrity")),
-        "budget overflow must leave integrity marker",
+        fs.readdirSync(traceSidecar).some((f) => f.endsWith(".integrity")),
+        "budget overflow must leave integrity marker when JSONL row does not fit",
+      );
+      const recAfterExhaust = SharedE2ETrace.open(traceSidecar, {
+        limits: { event: 4096, writer: 4096 },
+      })!;
+      recAfterExhaust("after-exhaustion", { pid: 1 });
+      assert.deepEqual(
+        fs.readdirSync(traceSidecar).filter((f) => f.endsWith(".jsonl")),
+        [],
+        "exhausted writer must latch failed and emit zero subsequent JSONL rows",
       );
 
       // observeSpawns forwards disabled & enabled spawn/spawnSync.
@@ -260,6 +299,113 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
         "process-attempt",
         "process-result",
       ]);
+
+      // Async child that closes on ENOENT without ever emitting spawn or exit
+      // must have all remaining listeners removed on close.
+      const enoentChild = Object.assign(new EventEmitter(), { pid: undefined });
+      const wrappedEnoent = SharedE2ETrace.observeSpawns({
+        root: () => traceSpawn,
+        spawn: (() => enoentChild) as never,
+        spawnSync: (() => {
+          throw Object.assign(new Error("sync boom"), { code: "EACCES" });
+        }) as never,
+      });
+      const failedChild = wrappedEnoent.spawn("missing-bin", []);
+      failedChild.on("error", () => undefined);
+      failedChild.emit(
+        "error",
+        Object.assign(new Error("spawn missing-bin ENOENT"), {
+          code: "ENOENT",
+        }),
+      );
+      failedChild.emit("close", null, null);
+      assert.equal(
+        failedChild.listenerCount("spawn"),
+        0,
+        "close must remove unconsumed spawn listener",
+      );
+      assert.equal(
+        failedChild.listenerCount("exit"),
+        0,
+        "close must remove unconsumed exit listener",
+      );
+      assert.equal(
+        failedChild.listenerCount(errorMonitor),
+        0,
+        "close must remove errorMonitor listener",
+      );
+
+      // Synchronous spawn/spawnSync errors serialize name, message and code
+      // instead of collapsing Error instances to {}.
+      const traceSyncThrow = path.join(root, "trace-sync-throw");
+      fs.mkdirSync(traceSyncThrow);
+      const wrappedThrow = SharedE2ETrace.observeSpawns({
+        root: () => traceSyncThrow,
+        spawn: (() => {
+          throw Object.assign(new Error("async sync-throw"), {
+            code: "ENOEXEC",
+          });
+        }) as never,
+        spawnSync: (() => {
+          throw Object.assign(new Error("sync boom"), { code: "EACCES" });
+        }) as never,
+      });
+      assert.throws(() => wrappedThrow.spawn("bad", []), /async sync-throw/);
+      assert.throws(() => wrappedThrow.spawnSync("bad", []), /sync boom/);
+      const throwFile = fs
+        .readdirSync(traceSyncThrow)
+        .find((f) => f.endsWith(".jsonl"))!;
+      const throwRows = fs
+        .readFileSync(path.join(traceSyncThrow, throwFile), "utf8")
+        .trim()
+        .split("\n")
+        .map(
+          (l) =>
+            JSON.parse(l) as {
+              event: string;
+              data?: {
+                outcome?: string;
+                error?: { name?: string; message?: string; code?: string };
+              };
+            },
+        );
+      const syncErrRows = throwRows.filter(
+        (r) => r.data?.outcome === "synchronous-spawn-error",
+      );
+      assert.equal(syncErrRows.length, 2);
+      assert.equal(syncErrRows[0]!.data?.error?.name, "Error");
+      assert.equal(syncErrRows[0]!.data?.error?.message, "async sync-throw");
+      assert.equal(syncErrRows[0]!.data?.error?.code, "ENOEXEC");
+      assert.equal(syncErrRows[1]!.data?.error?.name, "Error");
+      assert.equal(syncErrRows[1]!.data?.error?.message, "sync boom");
+      assert.equal(syncErrRows[1]!.data?.error?.code, "EACCES");
+
+      // Short writes loop until the complete JSONL row is written without throwing.
+      const traceShort = path.join(root, "trace-short-write");
+      fs.mkdirSync(traceShort);
+      let chunkCalls = 0;
+      const recShort = SharedE2ETrace.open(traceShort, {
+        writeSync: (fd, buffer, offset, length) => {
+          chunkCalls += 1;
+          return fs.writeSync(fd, buffer, offset, Math.min(7, length));
+        },
+      })!;
+      recShort("chunked-row", { pid: 99, data: { note: "short-write-test" } });
+      assert.ok(
+        chunkCalls > 1,
+        "short write injection must perform multiple chunks",
+      );
+      const shortFile = fs
+        .readdirSync(traceShort)
+        .find((f) => f.endsWith(".jsonl"))!;
+      const shortRows = fs
+        .readFileSync(path.join(traceShort, shortFile), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { event: string; pid: number });
+      assert.equal(shortRows.length, 1);
+      assert.equal(shortRows[0]!.event, "chunked-row");
+      assert.equal(shortRows[0]!.pid, 99);
     },
   );
 
@@ -346,6 +492,62 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
       assert.equal(nativeEnvironmentName("Path", "linux"), "Path");
     },
   );
+
+  ledger.row("validatePluginEntryKeys rejects deterministically", () => {
+    const allowed = new Set([
+      "enabled",
+      "name",
+      "stage",
+      "transform",
+      "configFile",
+    ]);
+    validatePluginEntryKeys("@ttsc/example", undefined, allowed, "use config");
+    validatePluginEntryKeys("@ttsc/example", null, allowed, "use config");
+    validatePluginEntryKeys(
+      "@ttsc/example",
+      { transform: "@ttsc/example", configFile: "example.config.ts" },
+      allowed,
+      "use config",
+    );
+    validatePluginEntryKeys("@ttsc/example", { transform: "@ttsc/example" }, [
+      "transform",
+      "configFile",
+    ]);
+
+    assert.throws(
+      () => validatePluginEntryKeys("@ttsc/example", { zebra: 1 }, allowed),
+      {
+        message:
+          '@ttsc/example: tsconfig plugin entry contains unsupported key "zebra"',
+      },
+    );
+    assert.throws(
+      () =>
+        validatePluginEntryKeys(
+          "@ttsc/example",
+          { zebra: 1, beta: 2, alpha: 3, transform: "@ttsc/example" },
+          allowed,
+          "place options in example.config.*",
+        ),
+      {
+        message:
+          '@ttsc/example: tsconfig plugin entry contains unsupported key "alpha"; place options in example.config.*',
+      },
+    );
+    assert.throws(
+      () =>
+        validatePluginEntryKeys(
+          "@ttsc/example",
+          { alpha: 3, zebra: 1, beta: 2 },
+          [...allowed],
+          "place options in example.config.*",
+        ),
+      {
+        message:
+          '@ttsc/example: tsconfig plugin entry contains unsupported key "alpha"; place options in example.config.*',
+      },
+    );
+  });
 
   ledger.throwIfFailed("Shared foundation helper failures");
 }

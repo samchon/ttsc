@@ -63,21 +63,10 @@ func build(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
     diags = append(diags, emitDiags...)
   }
   result := CompileResult{
-    Diagnostics: make([]CompileDiagnostic, 0, len(diags)),
+    Diagnostics: projectDiagnostics(diags),
     Output:      output,
   }
-  for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
-  }
-  data, err := json.Marshal(result)
-  if err != nil {
-    return nil, 3, fmt.Errorf("result marshal failed: %w", err)
-  }
-  code := 0
-  if driver.CountErrors(diags) > 0 {
-    code = 2
-  }
-  return data, code, nil
+  return marshalProjectResult(result, diags)
 }
 
 // Check runs the typecheck pipeline without emitting JS. The returned JSON
@@ -107,21 +96,10 @@ func check(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
     diags = append(diags, prog.Diagnostics()...)
   }
   result := CompileResult{
-    Diagnostics: make([]CompileDiagnostic, 0, len(diags)),
+    Diagnostics: projectDiagnostics(diags),
     Output:      map[string]string{},
   }
-  for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
-  }
-  data, err := json.Marshal(result)
-  if err != nil {
-    return nil, 3, fmt.Errorf("result marshal failed: %w", err)
-  }
-  code := 0
-  if driver.CountErrors(diags) > 0 {
-    code = 2
-  }
-  return data, code, nil
+  return marshalProjectResult(result, diags)
 }
 
 // Transform returns every source file the program saw, keyed by
@@ -159,21 +137,29 @@ func transform(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error
     diags = append(diags, prog.Diagnostics()...)
   }
   result := TransformResult{
-    Diagnostics: make([]CompileDiagnostic, 0, len(diags)),
+    Diagnostics: projectDiagnostics(diags),
     TypeScript:  typescript,
   }
+  return marshalProjectResult(result, diags)
+}
+
+func projectDiagnostics(diags []driver.Diagnostic) []CompileDiagnostic {
+  out := make([]CompileDiagnostic, 0, len(diags))
   for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
+    out = append(out, NewCompileDiagnostic(d))
   }
-  data, err := json.Marshal(result)
+  return out
+}
+
+func marshalProjectResult(payload any, diags []driver.Diagnostic) ([]byte, int, error) {
+  data, err := json.Marshal(payload)
   if err != nil {
     return nil, 3, fmt.Errorf("result marshal failed: %w", err)
   }
-  code := 0
   if driver.CountErrors(diags) > 0 {
-    code = 2
+    return data, 2, nil
   }
-  return data, code, nil
+  return data, 0, nil
 }
 
 // NewCompileDiagnostic converts a driver.Diagnostic into the JSON-serialisable

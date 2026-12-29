@@ -115,6 +115,9 @@ export function resolveOwningProjectConfig(props: {
    * opened only when a config has to be expanded (samchon/ttsc#2455).
    */
   records?: () => PluginContentIdentities.Store | undefined;
+
+  /** Optional root-file expander override for pure unit verification. */
+  expand?: (config: string) => ProjectRootFiles.IRoots;
 }): string {
   const discovered = path.resolve(props.tsconfig);
   const discoveredReferences = readReferences(discovered, props);
@@ -167,12 +170,15 @@ export function resolveOwningProjectConfig(props: {
   function expand(config: string): ProjectRootFiles.IRoots {
     const signature =
       props.expansions === undefined ? undefined : configSignature(config);
-    const roots = ProjectRootFiles.expand(
-      config,
-      props.binary,
-      props.env,
-      (records ??= { store: props.records?.() }).store,
-    );
+    const roots =
+      props.expand !== undefined
+        ? props.expand(config)
+        : ProjectRootFiles.expand(
+            config,
+            props.binary,
+            props.env,
+            (records ??= { store: props.records?.() }).store,
+          );
     if (props.expansions !== undefined) {
       roots.identity = identities.resolve(config).key;
       roots.signature = signature;

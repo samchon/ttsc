@@ -12,6 +12,7 @@ import { isExternalNode } from "./pathPolicy";
 import { compareReferences } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
+import { boundLimit } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -37,7 +38,6 @@ const MAX_DEPENDENCIES = 4;
 const CONTAINER_KINDS = new Set<ITtscGraphNode["kind"]>([
   "class",
   "interface",
-  "enum",
   "file",
 ]);
 
@@ -70,14 +70,16 @@ export function runDetails(
   // the result so the audit can withdraw the completeness claim for exactly
   // that half — a caller cannot notice the cut from the result itself.
   let membersCapped = false;
-  const neighborLimit = capOf(
+  const neighborLimit = boundLimit(
     props.neighborLimit,
     DEFAULT_NEIGHBORS,
+    1,
     MAX_NEIGHBORS,
   );
-  const dependencyLimit = capOf(
+  const dependencyLimit = boundLimit(
     props.dependencyLimit,
     DEFAULT_DEPENDENCIES,
+    1,
     MAX_DEPENDENCIES,
   );
   const wantNeighbors = props.neighbors === true;
@@ -158,7 +160,19 @@ export function runDetails(
       includeExternal,
     );
     if (implementedBy.length > 0) detail.implementedBy = implementedBy;
-    if (CONTAINER_KINDS.has(node.kind)) {
+    // An enum's members ride on its own node rather than on `contains` edges,
+    // because they are not nodes, while a merged `enum` + `namespace` also
+    // contributes `contains`-owned declarations. Collect both without
+    // overwriting either, reading one past the cap so truncation stays exact.
+    if (node.kind === "enum") {
+      const list = enumMembers(node, memberLimit + 1);
+      if (list.length <= memberLimit) {
+        list.push(...members(graph, node, memberLimit + 1 - list.length));
+      }
+      if (list.length > memberLimit) membersCapped = true;
+      const shown = list.slice(0, memberLimit);
+      if (shown.length > 0) detail.members = shown;
+    } else if (CONTAINER_KINDS.has(node.kind)) {
       // Read one past the cap so the cut is observable. Without it a full list
       // and a truncated one are the same value, and the audit went on claiming
       // the members were whole.
@@ -166,20 +180,8 @@ export function runDetails(
       if (list.length > memberLimit) membersCapped = true;
       const shown = list.slice(0, memberLimit);
       if (shown.length > 0) detail.members = shown;
-    }
-    if (node.kind === "variable") {
+    } else if (node.kind === "variable") {
       const list = objectLiteralMembers(node, memberLimit + 1);
-      if (list.length > memberLimit) membersCapped = true;
-      const shown = list.slice(0, memberLimit);
-      if (shown.length > 0) detail.members = shown;
-    }
-    // An enum's members ride on its own node rather than on `contains` edges,
-    // because they are not nodes: the outline above finds nothing for an enum
-    // and always did. Its signature stops at the `{`, so without this the one
-    // kind whose entire content is its member list answered with none of it.
-    // Uncapped like every other identity list — the members are the enum.
-    if (node.kind === "enum") {
-      const list = enumMembers(node, memberLimit + 1);
       if (list.length > memberLimit) membersCapped = true;
       const shown = list.slice(0, memberLimit);
       if (shown.length > 0) detail.members = shown;
@@ -415,20 +417,6 @@ function limitOf(value: number | undefined): number {
   return value === undefined || !Number.isFinite(value)
     ? Infinity
     : Math.max(1, Math.floor(value));
-}
-
-/**
- * A fan-out list's cap: a small default, clamped to a ceiling. What names or
- * uses a symbol grows with its popularity, not with the symbol, so the whole
- * list is a trace/impact answer and details returns an orientation slice.
- */
-function capOf(
-  value: number | undefined,
-  fallback: number,
-  max: number,
-): number {
-  const n = value === undefined || !Number.isFinite(value) ? fallback : value;
-  return Math.max(1, Math.min(max, Math.floor(n)));
 }
 
 /**

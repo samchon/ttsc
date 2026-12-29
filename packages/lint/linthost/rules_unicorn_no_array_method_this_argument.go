@@ -43,13 +43,10 @@ func (unicornNoArrayMethodThisArgument) Visits() []shimast.Kind {
 }
 func (unicornNoArrayMethodThisArgument) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return
   }
   access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
   method, arguments := identifierText(access.Name()), node.Arguments()
   if method == "from" || method == "fromAsync" {
     if len(arguments) == 3 && arguments[0].Kind != shimast.KindSpreadElement && !unicornIsNoFunction(arguments[1]) &&

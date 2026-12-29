@@ -163,6 +163,19 @@ const EVALUATIONS: Record<string, (order: IOrder) => void> = {
   "a resolution the recorder did not begin": withdrawn(({ entry }) =>
     recorder.end({ parent: entry, specifier: "./dep.cjs", token: {} }, ""),
   ),
+  "a foreign end leaves the outer resolution open": ({ dependency, entry }) => {
+    observation.begin();
+    const outer = recorder.begin("./dep.cjs", entry);
+    assert.ok(outer);
+    // Ending an unrelated resolution must NOT pop `outer` via splice(-1, 1).
+    recorder.end({ parent: entry, specifier: "./other.cjs", token: {} }, "");
+    assert.equal(
+      recorder.begin("./dep.cjs", entry),
+      undefined,
+      "outer resolution was popped by foreign end()",
+    );
+    recorder.end(outer, dependency);
+  },
   "a runtime without hooks": () =>
     assert.deepEqual(observation.snapshot(), { complete: false, lines: [] }),
   "a report that changes its place": ({ out }) => {

@@ -36,6 +36,14 @@ import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 export namespace TransformOutputSpill {
   const threshold = 8 * 1024 * 1024;
   const writeFile = promisify(fs.writeFile);
+  const DEFAULT_SPILL_STORAGE: SpillStorage = {
+    openSync: fs.openSync,
+    writeFile,
+    readSync: fs.readSync,
+    closeSync: fs.closeSync,
+    unlinkSync: fs.unlinkSync,
+    rmdirSync: fs.rmdirSync,
+  };
   const live = new Set<Spill>();
   const generations = new WeakMap<ITtscCompilerTransformation, Spill>();
   /** The file each lazy read installed by {@link retain} reads from. */
@@ -53,6 +61,7 @@ export namespace TransformOutputSpill {
     entries: Map<string, { offset: number; size: number }>;
     /** Results that read from this file. */
     holders: number;
+    storage: SpillStorage;
   }
 
   /**
@@ -131,6 +140,7 @@ export namespace TransformOutputSpill {
   export async function retain(
     cached: TtscCachedProjectTransform,
     ownsGeneration: () => boolean,
+    storage: SpillStorage = DEFAULT_SPILL_STORAGE,
   ): Promise<void> {
     const { result } = cached;
     adopt(result);
@@ -171,14 +181,15 @@ export namespace TransformOutputSpill {
       directory = allocate(cached.projectRoot);
       const file = path.join(directory, "outputs");
       spill = {
-        descriptor: fs.openSync(file, "wx+"),
+        descriptor: storage.openSync(file, "wx+"),
         directory,
         file,
         entries: new Map(),
         holders: 1,
+        storage,
       };
     } catch {
-      if (directory !== undefined) remove(directory);
+      if (directory !== undefined) remove(storage, directory);
       return;
     }
     unlinkOnClose(spill);
@@ -190,7 +201,7 @@ export namespace TransformOutputSpill {
           map: ownMap(result, key),
         });
         const size = Buffer.byteLength(payload);
-        await writeFile(spill.descriptor, payload, "utf8");
+        await storage.writeFile(spill.descriptor, payload, "utf8");
         if (held.get(result) !== files || !ownsGeneration()) {
           close(spill);
           return;
@@ -272,7 +283,7 @@ export namespace TransformOutputSpill {
     const bytes = Buffer.allocUnsafe(entry.size);
     let written = 0;
     while (written < bytes.length) {
-      const count = fs.readSync(
+      const count = spill.storage.readSync(
         spill.descriptor,
         bytes,
         written,
@@ -339,8 +350,7 @@ export namespace TransformOutputSpill {
   }
 
   function retire(spill: Spill): void {
-    if (!live.delete(spill)) return;
-    close(spill);
+    if (live.delete(spill)) close(spill);
   }
 
   function ownMap(result: ITtscCompilerTransformation.ISuccess, key: string) {
@@ -366,10 +376,10 @@ export namespace TransformOutputSpill {
     // Try while the file is still empty. If the filesystem supports this,
     // process death can leave neither visible bytes nor a file to reclaim.
     try {
-      fs.unlinkSync(spill.file!);
+      spill.storage.unlinkSync(spill.file!);
       delete spill.file;
       const directory = spill.directory!;
-      fs.rmdirSync(directory);
+      spill.storage.rmdirSync(directory);
       OwnedTempDirectory.forget(directory);
       delete spill.directory;
     } catch {
@@ -380,16 +390,21 @@ export namespace TransformOutputSpill {
   function close(spill: Spill): void {
     spill.entries.clear();
     try {
-      fs.closeSync(spill.descriptor);
+      spill.storage.closeSync(spill.descriptor);
     } catch {
       // Attempt removal even if the native close failed.
     }
-    if (spill.directory !== undefined) remove(spill.directory, spill.file);
+    if (spill.directory !== undefined)
+      remove(spill.storage, spill.directory, spill.file);
   }
 
-  function remove(directory: string, file?: string): void {
+  function remove(
+    storage: SpillStorage,
+    directory: string,
+    file?: string,
+  ): void {
     try {
-      if (file !== undefined) fs.unlinkSync(file);
+      if (file !== undefined) storage.unlinkSync(file);
     } catch {
       // The disk cache is optional. A failed unlink must not skip releasing
       // the directory and its renewal claim.
@@ -406,3 +421,23 @@ type Abandonments = Pick<
   FinalizationRegistry<() => void>,
   "register" | "unregister"
 >;
+
+/** Filesystem boundary for spilled output descriptors and temporary cleanup. */
+type SpillStorage = {
+  openSync: (file: string, flags: string) => number;
+  writeFile: (
+    descriptor: number,
+    payload: string,
+    encoding: BufferEncoding,
+  ) => Promise<void>;
+  readSync: (
+    descriptor: number,
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ) => number;
+  closeSync: (descriptor: number) => void;
+  unlinkSync: (file: string) => void;
+  rmdirSync: (directory: string) => void;
+};

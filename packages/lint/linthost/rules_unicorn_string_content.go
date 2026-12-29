@@ -81,9 +81,6 @@ func (unicornStringContent) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornStringContent) Check(ctx *Context, root *shimast.Node) {
-  if ctx == nil || ctx.File == nil || root == nil {
-    return
-  }
   options, err := unicornStringContentOptionsCache.getForContext(ctx)
   if err != nil || len(options.patterns) == 0 {
     // Engine construction already records malformed options as a
@@ -400,22 +397,16 @@ func unicornStringContentHasIgnoredTag(element *shimast.Node) bool {
   case shimast.KindTemplateHead:
     template = element.Parent
   case shimast.KindTemplateMiddle, shimast.KindTemplateTail:
-    if element.Parent == nil {
-      return false
-    }
     template = element.Parent.Parent
   }
   if template == nil || template.Parent == nil || template.Parent.Kind != shimast.KindTaggedTemplateExpression {
     return false
   }
   tagged := template.Parent.AsTaggedTemplateExpression()
-  if tagged == nil || tagged.Template != template || tagged.Tag == nil {
+  if tagged.Template != template {
     return false
   }
   tag := stripParens(tagged.Tag)
-  if tag == nil {
-    return false
-  }
   if name := identifierText(tag); name != "" {
     _, ignored := unicornStringContentIgnoredIdentifierTags[name]
     return ignored
@@ -423,13 +414,9 @@ func unicornStringContentHasIgnoredTag(element *shimast.Node) bool {
   var object *shimast.Node
   switch tag.Kind {
   case shimast.KindPropertyAccessExpression:
-    if access := tag.AsPropertyAccessExpression(); access != nil {
-      object = access.Expression
-    }
+    object = tag.AsPropertyAccessExpression().Expression
   case shimast.KindElementAccessExpression:
-    if access := tag.AsElementAccessExpression(); access != nil {
-      object = access.Expression
-    }
+    object = tag.AsElementAccessExpression().Expression
   default:
     return false
   }

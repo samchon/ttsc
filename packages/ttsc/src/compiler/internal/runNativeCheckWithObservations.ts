@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
 import { HostInputObservationPhase } from "../../plugin/internal/load/HostInputObservationPhase";
 import type { ITtscLoadedNativePlugin } from "../../structures/internal/ITtscLoadedNativePlugin";
@@ -72,7 +73,7 @@ export function runNativeCheckWithObservations(
   )
     return run([]);
 
-  let directory: string;
+  let directory: string | undefined;
   let ownership: fs.BigIntStats;
   try {
     directory = createProjectTempDirectory(
@@ -82,6 +83,7 @@ export function runNativeCheckWithObservations(
     );
     ownership = fs.lstatSync(directory, { bigint: true });
   } catch (error) {
+    if (directory !== undefined) OwnedTempDirectory.release(directory);
     if (emitting) return { ...run([]), observationsComplete: false };
     throw error;
   }
@@ -134,6 +136,7 @@ export function runNativeCheckWithObservations(
     failure = error;
     throw error;
   } finally {
+    OwnedTempDirectory.forget(directory);
     const errors: unknown[] = [];
     try {
       assertDirectoryOwnership(directory, ownership);

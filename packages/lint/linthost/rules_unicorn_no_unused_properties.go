@@ -68,10 +68,6 @@ type unusedPropertiesKey struct {
 }
 
 func (unicornNoUnusedProperties) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.Checker == nil || ctx.File == nil ||
-    node == nil || node.Kind != shimast.KindSourceFile {
-    return
-  }
   candidates := unusedPropertiesCollectCandidates(ctx)
   if len(candidates) == 0 {
     return
@@ -413,12 +409,9 @@ func unusedPropertiesContainerProperties(container *shimast.Node) []*shimast.Nod
   switch container.Kind {
   case shimast.KindObjectLiteralExpression:
     literal := container.AsObjectLiteralExpression()
-    if literal == nil || literal.Properties == nil {
-      return nil
-    }
     properties := make([]*shimast.Node, 0, len(literal.Properties.Nodes))
     for _, property := range literal.Properties.Nodes {
-      if property == nil || property.Kind == shimast.KindSpreadAssignment {
+      if property.Kind == shimast.KindSpreadAssignment {
         continue
       }
       properties = append(properties, property)
@@ -426,12 +419,9 @@ func unusedPropertiesContainerProperties(container *shimast.Node) []*shimast.Nod
     return properties
   case shimast.KindTypeLiteral:
     literal := container.AsTypeLiteralNode()
-    if literal == nil || literal.Members == nil {
-      return nil
-    }
     var members []*shimast.Node
     for _, member := range literal.Members.Nodes {
-      if member != nil && member.Kind == shimast.KindPropertySignature {
+      if member.Kind == shimast.KindPropertySignature {
         members = append(members, member)
       }
     }
@@ -446,18 +436,13 @@ func unusedPropertiesContainerProperties(container *shimast.Node) []*shimast.Nod
 func unusedPropertiesPropertyContainer(property *shimast.Node) *shimast.Node {
   switch property.Kind {
   case shimast.KindPropertyAssignment:
-    assignment := property.AsPropertyAssignment()
-    if assignment == nil {
-      return nil
-    }
-    value := unwrapReferenceExpression(assignment.Initializer)
+    value := unwrapReferenceExpression(property.AsPropertyAssignment().Initializer)
     if value != nil && value.Kind == shimast.KindObjectLiteralExpression {
       return value
     }
   case shimast.KindPropertySignature:
     signature := property.AsPropertySignatureDeclaration()
-    if signature != nil && signature.Type != nil &&
-      signature.Type.Kind == shimast.KindTypeLiteral {
+    if signature.Type != nil && signature.Type.Kind == shimast.KindTypeLiteral {
       return signature.Type
     }
   }

@@ -5,6 +5,12 @@ import { useEffect, useRef } from "react";
 import type { IOptionToggle } from "../structures/IOptionToggle";
 import type { ITransformOptions } from "../structures/ITransformOptions";
 import { DEFAULT_OPTION_TOGGLES } from "./DEFAULT_OPTION_TOGGLES";
+import {
+  collectDialogFocusables,
+  focusFirstDialogControl,
+  handleOptionsDialogKeyDown,
+  toggleTransformOption,
+} from "./internal/handleOptionsDialogKeyDown";
 
 interface OptionsPanelProps {
   options: ITransformOptions;
@@ -37,33 +43,17 @@ export function OptionsPanel({
 }: OptionsPanelProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  const toggle = (key: string) =>
-    onChange({ ...options, [key]: !options[key] });
-
   // Escape closes. Focus traps inside the dialog. The listener re-registers
   // whenever the parent supplies a new `onClose`, which an inline callback does
   // on every render, so it must not move focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      if (e.key !== "Tab" || !dialogRef.current) return;
-      const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      handleOptionsDialogKeyDown(
+        e,
+        collectDialogFocusables(dialogRef.current),
+        document.activeElement,
+        onClose,
       );
-      if (focusable.length === 0) return;
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -72,10 +62,7 @@ export function OptionsPanel({
   // Auto-focus the first focusable once, when the dialog opens. Toggling an
   // option re-renders the parent, and focus must stay on the toggled control.
   useEffect(() => {
-    const focusable = dialogRef.current?.querySelector<HTMLElement>(
-      'button, input, [tabindex]:not([tabindex="-1"])',
-    );
-    focusable?.focus();
+    focusFirstDialogControl(dialogRef.current);
   }, []);
 
   return (
@@ -120,7 +107,9 @@ export function OptionsPanel({
                   <input
                     type="checkbox"
                     checked={!!options[t.key]}
-                    onChange={() => toggle(t.key)}
+                    onChange={() =>
+                      onChange(toggleTransformOption(options, t.key))
+                    }
                     className="mt-1 w-4 h-4 accent-blue-500"
                   />
                   <div className="flex-1">

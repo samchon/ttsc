@@ -8,6 +8,7 @@ import { resolveProjectSelection } from "../../../../../packages/unplugin/src/co
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import type { TtscWatchInputEvidence } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInputEvidence";
 import { notifyRejectedGenerationInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyRejectedGenerationInputs";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -99,13 +100,17 @@ export async function test_rejected_generation_keeps_the_explicit_config_for_rec
     batches[1]!.inputs.map((input) => input.file).sort(),
     expectedFiles,
   );
+  const ledger = new TestFailureLedger();
   for (const input of batches[1]!.inputs) {
-    assert.deepEqual(input.evidence?.state, {
-      codec: "host",
-      hash: expectedHash(input.file),
+    ledger.row(`consulted evidence ${path.basename(input.file)}`, () => {
+      assert.deepEqual(input.evidence?.state, {
+        codec: "host",
+        hash: expectedHash(input.file),
+      });
+      assert.equal(input.evidence?.missing, false);
     });
-    assert.equal(input.evidence?.missing, false);
   }
+  ledger.throwIfFailed("rejected generation consulted evidence rows failed");
   assert.deepEqual([...single], []);
 
   notifyRejectedGenerationInputs(

@@ -353,6 +353,38 @@ export class ClientRegistry<C extends ManagedClient> {
   }
 
   /**
+   * Return whether an open entry is currently retained only as an idle client.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   Membership in the unused map directly reflects the registry's idle state.
+   *
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   Exposes the existing idle membership check so callers decide whether to
+   *   re-check disk configuration before reusing an idle client.
+   *
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   Reads the single idle map without maintaining a second state flag.
+   *
+   * @evidence contracts/common.md#meaningful-documentation
+   *   JSDoc states the idle-client predicate.
+   *
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation
+   *   It checks in-memory map membership.
+   *
+   * @evidenceExclude contracts/performance.md#efficient-algorithms
+   *   One Map.has lookup.
+   *
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work
+   *   It reads live membership state.
+   *
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
+   *   It retains nothing.
+   */
+  public isUnused(entry: ClientEntry<C>): boolean {
+    return this.unused.has(entry);
+  }
+
+  /**
    * Skip queued plans, then stop every client after the running plan.
    *
    * @evidence contracts/common.md#principled-implementation
@@ -403,14 +435,17 @@ export class ClientRegistry<C extends ManagedClient> {
       () => false,
     );
     await client.stop().catch(() => undefined);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
     const outcome = await Promise.race([
       started,
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), this.options.stopTimeout);
+        cancel = this.options.schedule(
+          () => resolve(undefined),
+          this.options.stopTimeout,
+        );
       }),
     ]);
-    clearTimeout(timer);
+    cancel?.();
     if (outcome === true) return client.stop();
     if (outcome === undefined) {
       // Should the server become ready after all, nobody uses it any more.

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { derivationIdentity } from "../../../../../packages/unplugin/src/core/transform/envelope/derivationIdentity";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
@@ -55,6 +56,7 @@ export function test_failed_delivery_records_what_its_repair_needs(): void {
     return {
       at,
       cached: {
+        authority: GenerationAuthority.INCOMPLETE,
         inputHashes: {},
         membershipPolicy: readProjectMembershipPolicy(tsconfig),
         projectRoot: root,
@@ -100,7 +102,7 @@ export function test_failed_delivery_records_what_its_repair_needs(): void {
   });
   ledger.row("an output that no record may carry", () => {
     const { at, cached, hooks, registered, selection, volatile } = setup();
-    cached.freshDeliveryOnly = true;
+    cached.authority = GenerationAuthority.FRESH_SINGLE;
     notifyFailedGenerationInputs(hooks, cached, at("main.ts"), selection);
     assert.deepEqual(registered, []);
     assert.equal(volatile(), 1);

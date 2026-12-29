@@ -61,32 +61,21 @@ export namespace GenerationAuthority {
   });
 
   /**
-   * Classify the effective authority of `cached`.
+   * Return the explicit authority of `cached`.
    *
-   * @evidence contracts/common.md#principled-implementation Maps the four generation authority flags onto one exhaustive six-variant discriminated union in strict precedence order.
-   * @evidence contracts/common.md#clear-and-simple-design Single classification entry point eliminates divergent flag combinations across consumers.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Snapshot-only and fresh-only flags always take precedence over reusable snapshot completion.
+   * @evidence contracts/common.md#principled-implementation Reads the single generation authority variant stored directly on `cached` rather than re-deriving state from separate optional booleans.
+   * @evidence contracts/common.md#clear-and-simple-design Single access point over `TtscCachedProjectTransform.authority`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Never synthesizes or promotes a generation's authority outside capture and disposition owners.
    * @evidence contracts/common.md#meaningful-documentation Summary and namespace prose document all six variants and their rules.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure boolean flag inspection without platform logic.
-   * @evidence contracts/performance.md#efficient-algorithms Constant-time branch check returning frozen singleton objects.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure property read without platform logic.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time property read returning the stored frozen singleton variant.
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses frozen singleton variant descriptors with zero allocation.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns shared immutable singletons and retains no per-generation state.
    */
   export function of(
-    cached: Pick<
-      TtscCachedProjectTransform,
-      | "freshDeliveryOnly"
-      | "passDeliveryOnly"
-      | "projectSnapshotComplete"
-      | "snapshotDeliveryOnly"
-    >,
+    cached: Pick<TtscCachedProjectTransform, "authority">,
   ): GenerationAuthority {
-    if (cached.snapshotDeliveryOnly === true)
-      return cached.passDeliveryOnly === true ? SNAPSHOT_PASS : SNAPSHOT_SINGLE;
-    if (cached.freshDeliveryOnly === true)
-      return cached.passDeliveryOnly === true ? FRESH_PASS : FRESH_SINGLE;
-    if (cached.projectSnapshotComplete === true) return REUSABLE;
-    return INCOMPLETE;
+    return cached.authority;
   }
 
   /**

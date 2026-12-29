@@ -13,7 +13,7 @@ func (noSelfAssign) Name() string           { return "no-self-assign" }
 func (noSelfAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (noSelfAssign) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
+  if expr.OperatorToken == nil {
     return
   }
   switch expr.OperatorToken.Kind {
@@ -176,7 +176,7 @@ func (noSelfCompare) Name() string           { return "no-self-compare" }
 func (noSelfCompare) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (noSelfCompare) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
+  if expr.OperatorToken == nil {
     return
   }
   if !isComparisonOperator(expr.OperatorToken.Kind) {

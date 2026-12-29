@@ -23,8 +23,7 @@ const WORKER_MEMO = new WeakMap<
     argsIdentity?: string;
     emptyOptions?: ResolvedTtscUnpluginOptions;
     envIdentity?: string;
-    frozenRawOptions?: object;
-    frozenResolvedOptions?: ResolvedTtscUnpluginOptions;
+    frozenOptions?: WeakMap<object, ResolvedTtscUnpluginOptions>;
   }
 >();
 
@@ -146,17 +145,21 @@ export function runTurbopackLoader(
     memo.envIdentity = envIdentity;
     memo.argsIdentity = compilerArguments;
   }
-  const resolvedOptions = isEmptyRecord(
-    loaderOptions as Record<string, unknown>,
-  )
-    ? (memo.emptyOptions ??= resolveOptions(loaderOptions))
-    : Object.isFrozen(loaderOptions)
-      ? memo.frozenRawOptions === loaderOptions &&
-        memo.frozenResolvedOptions !== undefined
-        ? memo.frozenResolvedOptions
-        : ((memo.frozenRawOptions = loaderOptions),
-          (memo.frozenResolvedOptions = resolveOptions(loaderOptions)))
-      : resolveOptions(loaderOptions);
+  let resolvedOptions: ResolvedTtscUnpluginOptions;
+  if (isEmptyRecord(loaderOptions as Record<string, unknown>)) {
+    resolvedOptions = memo.emptyOptions ??= resolveOptions(loaderOptions);
+  } else if (Object.isFrozen(loaderOptions)) {
+    const frozen = (memo.frozenOptions ??= new WeakMap());
+    const cached = frozen.get(loaderOptions);
+    if (cached !== undefined) {
+      resolvedOptions = cached;
+    } else {
+      resolvedOptions = resolveOptions(loaderOptions);
+      frozen.set(loaderOptions, resolvedOptions);
+    }
+  } else {
+    resolvedOptions = resolveOptions(loaderOptions);
+  }
   // Turbopack gives a loader no build start, so the records are proven at the
   // process's first delivery. A watching worker's bridge takes every record as
   // it opens, proving them as it does, and observes the projects the worker

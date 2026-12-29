@@ -39,6 +39,7 @@ import { appendBuildOutput } from "./appendBuildOutput";
 import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequests";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
+import { projectInputSnapshotsEqual } from "./projectInputSnapshotsEqual";
 import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
 import { publishHostInputs } from "./publishHostInputs";
 import { residentCheckNeedsRecovery } from "./residentCheckNeedsRecovery";
@@ -444,9 +445,12 @@ export class ResidentCheckWatchSession {
       this.compilerRead = new Promise((resolve) => {
         const immediate = setImmediate(() => {
           this.cancelCompilerRead = undefined;
-          if (!this.closed && this.generation === generation)
-            inputs.readContent(binary);
-          resolve();
+          try {
+            if (!this.closed && this.generation === generation)
+              inputs.readContent(binary);
+          } finally {
+            resolve();
+          }
         });
         this.cancelCompilerRead = () => {
           clearImmediate(immediate);
@@ -1851,38 +1855,6 @@ function residentProgramFiles(
     execution.tsgo.binary,
   );
   return programFiles === undefined ? {} : { programFiles };
-}
-
-/**
- * Compare canonical physical topology; alias watch spellings refresh
- * separately.
- */
-function projectInputSnapshotsEqual(
-  left: ITtscProjectInputSnapshot,
-  right: ITtscProjectInputSnapshot,
-): boolean {
-  const leftReloadFiles = left.reloadFiles ?? [];
-  const rightReloadFiles = right.reloadFiles ?? [];
-  const leftReloadDirectories = left.reloadDirectories ?? [];
-  const rightReloadDirectories = right.reloadDirectories ?? [];
-  return (
-    left.root === right.root &&
-    left.files.length === right.files.length &&
-    left.globs.length === right.globs.length &&
-    leftReloadDirectories.length === rightReloadDirectories.length &&
-    leftReloadFiles.length === rightReloadFiles.length &&
-    left.files.every((value, index) => value === right.files[index]) &&
-    left.globs.every((value, index) => value === right.globs[index]) &&
-    leftReloadDirectories.every(
-      (value, index) => value === rightReloadDirectories[index],
-    ) &&
-    leftReloadFiles.every(
-      (value, index) => value === rightReloadFiles[index],
-    ) &&
-    // Both operands come from the same merger, which orders every member.
-    JSON.stringify(left.reloadDirectoryEntries) ===
-      JSON.stringify(right.reloadDirectoryEntries)
-  );
 }
 
 /**

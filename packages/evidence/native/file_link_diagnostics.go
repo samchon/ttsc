@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "slices"
   "sort"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -42,7 +43,7 @@ func diagnoseFileLinkTarget(loader *typeScriptLoader, module string, segments []
     if exported.TypeOnly {
       identity := append([]string{exported.Local}, segments[len(exported.Address):]...)
       for _, unit := range source.Units {
-        if unit.ValueSpace && !unit.TypeSpace && encodeTypeScriptIdentity(unit.Identity) == encodeTypeScriptIdentity(identity) {
+        if unit.ValueSpace && !unit.TypeSpace && slices.Equal(unit.Identity, identity) {
           return "Type-only TypeScript evidence target" + where + ": this export exposes no value through which the member can be addressed. Use a public value export or cite its type."
         }
       }

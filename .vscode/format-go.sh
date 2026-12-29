@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Installed copies and authored test inputs are not formatter-owned source.
 # Git's tracked path list also avoids visiting the same file through package links.
-git ls-files -z -- \
+git --no-optional-locks ls-files -z -- \
   ':(glob)packages/**/*.go' ':(glob)experimental/**/*.go' \
   ':(glob)config/**/*.go' ':(glob)website/compiler/**/*.go' \
   ':(glob).github/**/*.go' ':(glob).vscode/**/*.go' \

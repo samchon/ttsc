@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
@@ -42,12 +43,13 @@ export function captureTransformSourceHashes(
 ): Record<string, string> {
   const filesystem = resultFilesystem(cached.result);
   const identities = envelopeDerivation(cached).identityContext;
+  const snapshotOnly = GenerationAuthority.isSnapshotOnly(cached);
   const hashes: Record<string, string> = {};
   if (cached.result.type === "success") {
     for (const output of Object.keys(cached.result.typescript)) {
       const file = path.resolve(cached.projectRoot, output);
       const hash =
-        cached.snapshotDeliveryOnly === true &&
+        snapshotOnly &&
         Object.hasOwn(cached.result.graph?.inputHashes ?? {}, output)
           ? (cached.result.graph!.inputHashes![output] ?? null)
           : (cached.inputHashes[
@@ -57,10 +59,7 @@ export function captureTransformSourceHashes(
     }
   }
   const currentIdentity = pathIdentityKey(currentFile, identities);
-  if (
-    cached.snapshotDeliveryOnly !== true ||
-    hashes[currentIdentity] === undefined
-  )
+  if (!snapshotOnly || hashes[currentIdentity] === undefined)
     hashes[currentIdentity] = currentSourceHash;
   return hashes;
 }

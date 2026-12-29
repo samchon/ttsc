@@ -112,7 +112,7 @@ export class TtscBenchmarkPerformanceRelease {
       SpawnSyncReturns<string>,
       "error" | "status" | "stderr" | "stdout"
     > = () =>
-      spawnSync("git", ["rev-parse", "HEAD"], {
+      spawnSync("git", ["--no-optional-locks", "rev-parse", "HEAD"], {
         cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
         encoding: "utf8",
       }),

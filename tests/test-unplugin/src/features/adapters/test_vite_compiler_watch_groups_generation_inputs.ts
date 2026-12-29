@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformCache";
 import { evictGeneration } from "../../../../../packages/unplugin/src/core/transform/cache/evictGeneration";
@@ -16,6 +17,7 @@ import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/tra
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
 import { createViteServeWatchHooks } from "../../../../../packages/unplugin/src/core/vite/createViteServeWatchHooks";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { referencePath } from "../../../../utils/src/internal/referencePath";
 import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
@@ -57,6 +59,7 @@ export async function test_vite_compiler_watch_groups_generation_inputs(): Promi
     fs.writeFileSync(file, "export {};\n");
   fs.writeFileSync(config, '{"include":["*.ts"]}');
   const cached: TtscCachedProjectTransform = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(config),
     projectRoot: root,
@@ -204,6 +207,7 @@ async function assertLaterGenerationsTakeOver(): Promise<void> {
   const asked = new Set<string>();
   const generate = (label: string, config: string) => {
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: Object.fromEntries(
         [...names, config].map((name) => [name, hostInputStateHash(at(name))!]),
       ),
@@ -399,17 +403,21 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
       authored.lists(file).map((input) => path.resolve(input)),
     ]),
   );
+  const ledger = new TestFailureLedger();
   for (const changed of changes) {
-    const affected = authored.select(changed);
-    const selected = files.filter(affected);
-    assert.deepEqual(
-      selected,
-      files.filter((file) =>
-        lists.get(file)!.some((input) => changed.has(input)),
-      ),
-      `the change of ${[...changed].join(" and ")}`,
-    );
-    answers.add(selected.map((file) => path.basename(file)).join());
+    const label = `the change of ${[...changed].join(" and ")}`;
+    ledger.row(label, () => {
+      const affected = authored.select(changed);
+      const selected = files.filter(affected);
+      assert.deepEqual(
+        selected,
+        files.filter((file) =>
+          lists.get(file)!.some((input) => changed.has(input)),
+        ),
+        label,
+      );
+      answers.add(selected.map((file) => path.basename(file)).join());
+    });
   }
   // A host may ask through a linked directory. The changed file reaches itself
   // through its cycle, and its own change is still no input of it.
@@ -439,8 +447,12 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
     "a.ts,b.ts,c.ts,volatile.ts,alone.ts,outside.ts",
     "complete.ts,alone.ts",
     "a.ts,b.ts,c.ts,complete.ts,volatile.ts,alone.ts,outside.ts",
-  ])
-    assert.ok(answers.has(answer), `some change selects [${answer}]`);
+  ]) {
+    ledger.row(`answer [${answer}]`, () => {
+      assert.ok(answers.has(answer), `some change selects [${answer}]`);
+    });
+  }
+  ledger.throwIfFailed("affected file watch list comparison rows failed");
 
   const names = Array.from({ length: 60 }, (_, index) => `chain-${index}.ts`);
   const chain = prepare({
@@ -524,6 +536,7 @@ async function assertRetiredGenerationsAreCollected(): Promise<void> {
       dependenciesComplete: [key],
     };
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy: policy,
       projectRoot: root,

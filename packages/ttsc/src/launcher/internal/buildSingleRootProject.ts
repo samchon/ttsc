@@ -11,6 +11,7 @@ import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffect
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { PRIVATE_CONFIG_OVERLAY_ENV } from "../../compiler/internal/sharedHost/PRIVATE_CONFIG_OVERLAY_ENV";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
 import { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
@@ -570,11 +571,7 @@ function overlayText(
 /** Retire the owned mirror and its directory links after compilation. */
 function removePrivateConfigDirectory(directory: string | undefined): void {
   if (directory === undefined) return;
-  try {
-    fs.rmSync(directory, { recursive: true });
-  } catch {
-    // Preserve the compiler result or acquisition failure.
-  }
+  OwnedTempDirectory.release(directory);
 }
 
 /**

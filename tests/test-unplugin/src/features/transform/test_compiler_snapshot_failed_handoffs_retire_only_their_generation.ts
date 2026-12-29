@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { resultFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/resultFilesystem";
 import { deliverCachedTransform } from "../../../../../packages/unplugin/src/core/transform/deliverCachedTransform";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
@@ -27,9 +28,7 @@ export function test_compiler_snapshot_failed_handoffs_retire_only_their_generat
       const fixture = createCachedDeliveryUnitFixture();
       try {
         const { good, cache, key, file, source } = fixture;
-        good.snapshotDeliveryOnly = true;
-        good.passDeliveryOnly = true;
-        good.projectSnapshotComplete = false;
+        good.authority = GenerationAuthority.SNAPSHOT_PASS;
         const generation = Promise.resolve(good);
         const successor = Promise.resolve({ ...good });
         cache.set(key, generation);

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
@@ -1403,6 +1404,7 @@ export namespace BuildExecution {
       failure = error;
       throw error;
     } finally {
+      OwnedTempDirectory.forget(directory);
       try {
         assertEmitProvenanceDirectory(directory, ownership);
         fs.rmSync(provenancePath, { force: true });
@@ -2660,7 +2662,7 @@ export namespace BuildExecution {
         );
     } finally {
       if (programFilesDirectory !== undefined)
-        fs.rmSync(programFilesDirectory, { force: true, recursive: true });
+        OwnedTempDirectory.release(programFilesDirectory);
     }
     BuildTiming.recordTiming(timing, timingLabel, startedAt);
     if (res.error) {

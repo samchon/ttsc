@@ -165,7 +165,7 @@ export function transformProjectInWorker(
 export function createTransformWorkerPool(
   maxIdle: number,
   create: () => Worker,
-): { park(worker: Worker): void; take(): Worker } {
+): { dispose(): void; park(worker: Worker): void; take(): Worker } {
   const idle: Worker[] = [];
   const retirements = new WeakMap<Worker, () => void>();
   return {
@@ -187,6 +187,18 @@ export function createTransformWorkerPool(
       worker.unref();
       idle.push(worker);
     },
+    dispose(): void {
+      while (idle.length > 0) {
+        const worker = idle.pop()!;
+        const retire = retirements.get(worker);
+        if (retire !== undefined) {
+          worker.off("error", retire);
+          worker.off("exit", retire);
+          retirements.delete(worker);
+        }
+        terminateQuietly(worker);
+      }
+    },
     take(): Worker {
       const worker = idle.pop();
       if (worker === undefined) return create();
@@ -199,6 +211,22 @@ export function createTransformWorkerPool(
       return worker;
     },
   };
+}
+
+/**
+ * Terminate all idle transform worker threads parked in this thread's pool.
+ *
+ * @evidence contracts/common.md#principled-implementation Releases parked worker threads explicitly without changing `transformProjectInWorker`'s function signature.
+ * @evidence contracts/common.md#clear-and-simple-design Delegates directly to `POOL.dispose()`.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Terminates idle workers cleanly via `terminateQuietly`.
+ * @evidence contracts/common.md#meaningful-documentation States pool disposal scope.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation Delegates to Node `Worker.terminate()`.
+ * @evidence contracts/performance.md#efficient-algorithms O(maxIdle) pop and terminate loop.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Ends worker reuse for idle threads.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Frees all parked worker threads and their retirement listeners.
+ */
+export function disposeTransformWorkerPool(): void {
+  POOL.dispose();
 }
 
 /** The worker threads of this thread: an idle one, or else a new one. */

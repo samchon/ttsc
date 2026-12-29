@@ -106,10 +106,20 @@ jobs:
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
       - run: pnpm run build --host
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
+      - name: Let the work drive create short names
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'windows-2025' }}
+        shell: pwsh
+        run: |
+          fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0
+          exit $LASTEXITCODE
       - run: pnpm run test:go
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner != 'ubuntu-24.04-arm' }}
         continue-on-error: true
         # The limits of test.yml: a test that hangs must not cost the snapshot.
+        timeout-minutes: 30
+      - run: pnpm run test:go:programs
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
+        continue-on-error: true
         timeout-minutes: 30
       - run: pnpm run test:go:race
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
