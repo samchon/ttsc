@@ -1,4 +1,4 @@
-import { TestProject } from "@ttsc/testing";
+import { TestFailureLedger, TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -62,16 +62,22 @@ export async function test_project_view_follows_solution_references(): Promise<v
     });
 
   const initial = resolve();
-  assert.equal(initial.tsconfig, app);
-  assert.ok(initial.roots.includes(root));
+  const ledger = new TestFailureLedger();
+  ledger.row("selects app via nested references", () => {
+    assert.equal(initial.tsconfig, app);
+    assert.ok(initial.roots.includes(root));
+  });
   for (const config of [nearest, first, nested, missing]) {
-    assert.ok(
-      initial.discoveryInputs.some(
-        (input: { file: string }) => path.resolve(input.file) === config,
-      ),
-      "retain every consulted config, including a missing reference",
-    );
+    ledger.row(`retains consulted config ${path.basename(config)}`, () => {
+      assert.ok(
+        initial.discoveryInputs.some(
+          (input: { file: string }) => path.resolve(input.file) === config,
+        ),
+        "retain every consulted config, including a missing reference",
+      );
+    });
   }
+  ledger.throwIfFailed("consulted solution reference inputs");
   const firstEvidence = initial.discoveryInputs.find(
     (input: { file: string }) => input.file === first,
   ).evidence;

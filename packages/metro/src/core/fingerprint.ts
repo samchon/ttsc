@@ -176,6 +176,7 @@ export function resolveProjectView(props: {
   compilerOptions?: Record<string, unknown>;
   explicitProject?: string;
   filename?: string;
+  inputFilesystem?: TtscTransformFilesystemOperations;
   projectDiscoveryFilesystem?: TtscProjectDiscoveryFilesystem;
   projectRoot?: string;
 
@@ -226,9 +227,19 @@ export function resolveProjectView(props: {
   const captureEvidence = props.captureDiscoveryEvidence !== false;
   const discoveryInputs: TtscWatchInput[] = captureEvidence
     ? discovery === undefined
-      ? [captureProjectDiscoveryInput(tsconfig)]
+      ? [
+          captureProjectDiscoveryInput(
+            tsconfig,
+            undefined,
+            props.inputFilesystem,
+          ),
+        ]
       : discovery.candidates.map((candidate) =>
-          captureProjectDiscoveryInput(candidate.file, candidate.fileExists),
+          captureProjectDiscoveryInput(
+            candidate.file,
+            candidate.fileExists,
+            props.inputFilesystem,
+          ),
         )
     : discovery === undefined
       ? [{ file: tsconfig }]
@@ -236,7 +247,11 @@ export function resolveProjectView(props: {
   if (!discoveryInputs.some((input) => samePath(input.file, tsconfig))) {
     discoveryInputs.push(
       captureEvidence
-        ? captureProjectDiscoveryInput(tsconfig)
+        ? captureProjectDiscoveryInput(
+            tsconfig,
+            undefined,
+            props.inputFilesystem,
+          )
         : { file: tsconfig },
     );
   }
@@ -246,7 +261,7 @@ export function resolveProjectView(props: {
   for (const config of selection.consulted) {
     const input: TtscWatchInput = (() => {
       if (!captureEvidence) return { file: config };
-      const baseline = captureWatchInputBaseline(config);
+      const baseline = captureWatchInputBaseline(config, props.inputFilesystem);
       return baseline === undefined
         ? { file: config }
         : {
@@ -316,8 +331,9 @@ function createProjectView(props: {
 function captureProjectDiscoveryInput(
   file: string,
   selectedFileExists?: boolean,
+  filesystem?: TtscTransformFilesystemOperations,
 ): TtscWatchInput {
-  const baseline = captureWatchInputFileBaseline(file);
+  const baseline = captureWatchInputFileBaseline(file, filesystem);
   if (baseline === undefined) {
     return { file };
   }

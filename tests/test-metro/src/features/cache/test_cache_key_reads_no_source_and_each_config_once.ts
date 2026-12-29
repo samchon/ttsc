@@ -7,6 +7,7 @@ import {
   prepareSnapshot,
 } from "../../../../../packages/metro/src/core/fingerprint";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -152,18 +153,24 @@ export function test_cache_key_reads_no_source_and_each_config_once(): void {
 
   // A project appears, then its config changes, between the two maps.
   const nested = path.join(projectRoot, "src", "tsconfig.json");
+  const ledger = new TestFailureLedger();
   for (const text of ['{"include":["."]}', '{"include":["*"]}']) {
-    assert.match(
-      key({
-        map: (count) => {
-          if (count === 2) fs.writeFileSync(nested, text);
-        },
-      }),
-      /^nonce:/,
-      "the two observations must agree on the projects",
-    );
-    assert.notEqual(key(), initial);
+    ledger.row(`nested config mid-observation ${text}`, () => {
+      assert.match(
+        key({
+          map: (count) => {
+            if (count === 2) fs.writeFileSync(nested, text);
+          },
+        }),
+        /^nonce:/,
+        "the two observations must agree on the projects",
+      );
+      assert.notEqual(key(), initial);
+    });
   }
-  fs.unlinkSync(nested);
-  assert.equal(key(), initial);
+  fs.rmSync(nested, { force: true });
+  ledger.row("restores initial key after nested config removal", () => {
+    assert.equal(key(), initial);
+  });
+  ledger.throwIfFailed("cache key nested-project observations");
 }

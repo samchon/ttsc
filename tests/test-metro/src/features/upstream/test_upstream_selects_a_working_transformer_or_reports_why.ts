@@ -1,4 +1,4 @@
-import { TestProject } from "@ttsc/testing";
+import { TestFailureLedger, TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import path from "node:path";
 
@@ -39,6 +39,8 @@ export async function test_upstream_selects_a_working_transformer_or_reports_why
   const tagged = (name: string): UpstreamTransformer =>
     ({ transform: async () => ({ ast: { name } }) }) as UpstreamTransformer;
 
+  const ledger = new TestFailureLedger();
+
   // 1. The order of candidates.
   for (const [name, configured, installed, selected] of [
     ["all installed", undefined, [expo, native, legacy], expo],
@@ -46,23 +48,27 @@ export async function test_upstream_selects_a_working_transformer_or_reports_why
     ["legacy only", undefined, [legacy], legacy],
     ["empty configured path", "", ["", expo, native, legacy], expo],
   ] as const) {
-    const upstream = resolveUpstreamTransformer(configured, (specifier) =>
-      (installed as readonly string[]).includes(specifier)
-        ? tagged(specifier)
-        : undefined,
-    );
-    const { ast } = await upstream.transform({
-      filename: "",
-      options: {},
-      src: "",
+    await ledger.rowAsync(`candidate order: ${name}`, async () => {
+      const upstream = resolveUpstreamTransformer(configured, (specifier) =>
+        (installed as readonly string[]).includes(specifier)
+          ? tagged(specifier)
+          : undefined,
+      );
+      const { ast } = await upstream.transform({
+        filename: "",
+        options: {},
+        src: "",
+      });
+      assert.deepEqual(ast, { name: selected }, name);
     });
-    assert.deepEqual(ast, { name: selected }, name);
   }
-  assert.throws(
-    () => resolveUpstreamTransformer(undefined, () => undefined),
-    /^Error: \[@ttsc\/metro\] Could not find an upstream Metro transformer\./,
-    "none installed",
-  );
+  ledger.row("candidate order: none installed", () => {
+    assert.throws(
+      () => resolveUpstreamTransformer(undefined, () => undefined),
+      /^Error: \[@ttsc\/metro\] Could not find an upstream Metro transformer\./,
+      "none installed",
+    );
+  });
 
   // 2. Configured modules through the production loader.
   const root = TestProject.tmpdir("ttsc-metro-upstream-");
@@ -83,55 +89,61 @@ export async function test_upstream_selects_a_working_transformer_or_reports_why
     "@@ttsc-metro-absent-candidate@@",
     "typescript/@@ttsc-metro-absent-subpath@@",
   ]) {
-    const error = failure(absent);
-    assert.equal(
-      error.message,
-      `[@ttsc/metro] Could not load the configured upstream transformer: ${absent}`,
-    );
-    assert.equal(error.cause, undefined, absent);
+    ledger.row(`absent configured module: ${absent}`, () => {
+      const error = failure(absent);
+      assert.equal(
+        error.message,
+        `[@ttsc/metro] Could not load the configured upstream transformer: ${absent}`,
+      );
+      assert.equal(error.cause, undefined, absent);
+    });
   }
   for (const [file, diagnostic] of [
     ["throwing.cjs", /^upstream dependency ABI mismatch$/],
     ["missing.cjs", /@@ttsc-metro-absent-dependency@@/],
     ["damaged", /package\.json/],
   ] as const) {
-    const configured = path.join(root, file);
-    const error = failure(configured);
-    const cause = error.cause;
-    assert.ok(cause instanceof Error, `${file} keeps its original error`);
-    assert.match(cause.message, diagnostic, file);
-    assert.equal(typeof cause.stack, "string", file);
-    assert.equal(
-      error.message,
-      `[@ttsc/metro] Failed to load the configured upstream transformer "${configured}": ${cause.message}`,
-    );
+    ledger.row(`broken configured module: ${file}`, () => {
+      const configured = path.join(root, file);
+      const error = failure(configured);
+      const cause = error.cause;
+      assert.ok(cause instanceof Error, `${file} keeps its original error`);
+      assert.match(cause.message, diagnostic, file);
+      assert.equal(typeof cause.stack, "string", file);
+      assert.equal(
+        error.message,
+        `[@ttsc/metro] Failed to load the configured upstream transformer "${configured}": ${cause.message}`,
+      );
+    });
   }
 
   // 3. A broken first candidate is not an absent one.
-  const boom = new Error("expo transformer boom");
-  assert.throws(
-    () =>
-      resolveUpstreamTransformer(undefined, (specifier) => {
-        if (specifier === expo) throw boom;
-        return tagged(specifier);
-      }),
-    (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.equal(error.cause, boom);
-      assert.equal(
-        error.message,
-        `[@ttsc/metro] The upstream Metro transformer "${expo}" is installed but failed to initialize: expo transformer boom`,
-      );
-      return true;
-    },
-  );
-  assert.throws(
-    () =>
-      resolveUpstreamTransformer(undefined, () => {
-        throw "a bare string";
-      }),
-    /is installed but failed to initialize: a bare string$/,
-  );
+  ledger.row("broken first candidate surfaces original cause", () => {
+    const boom = new Error("expo transformer boom");
+    assert.throws(
+      () =>
+        resolveUpstreamTransformer(undefined, (specifier) => {
+          if (specifier === expo) throw boom;
+          return tagged(specifier);
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.cause, boom);
+        assert.equal(
+          error.message,
+          `[@ttsc/metro] The upstream Metro transformer "${expo}" is installed but failed to initialize: expo transformer boom`,
+        );
+        return true;
+      },
+    );
+    assert.throws(
+      () =>
+        resolveUpstreamTransformer(undefined, () => {
+          throw "a bare string";
+        }),
+      /is installed but failed to initialize: a bare string$/,
+    );
+  });
 
   // 4. The config process only resolves, in the same order. The three codes of
   // an absent entry pass on, and any other failure is the project's own.
@@ -146,24 +158,35 @@ export async function test_upstream_selects_a_working_transformer_or_reports_why
     });
     return { asked, located };
   };
-  assert.deepEqual(locate([expo, native, legacy]), {
-    asked: [expo],
-    located: `/app/${expo}`,
+  ledger.row("locateProjectUpstreamTransformer selects first installed", () => {
+    assert.deepEqual(locate([expo, native, legacy]), {
+      asked: [expo],
+      located: `/app/${expo}`,
+    });
   });
   for (const code of [
     "MODULE_NOT_FOUND",
     "ERR_MODULE_NOT_FOUND",
     "ERR_PACKAGE_PATH_NOT_EXPORTED",
   ]) {
-    assert.deepEqual(locate([legacy], code), {
-      asked: [expo, native, legacy],
-      located: `/app/${legacy}`,
+    ledger.row(`locateProjectUpstreamTransformer passes over ${code}`, () => {
+      assert.deepEqual(locate([legacy], code), {
+        asked: [expo, native, legacy],
+        located: `/app/${legacy}`,
+      });
+      assert.equal(locate([], code).located, undefined, code);
     });
-    assert.equal(locate([], code).located, undefined, code);
   }
-  assert.throws(() => locate([native], "EACCES"), { code: "EACCES" });
-  assert.throws(
-    () => locate([native]),
-    (error) => error === null,
+  ledger.row(
+    "locateProjectUpstreamTransformer rethrows non-absence errors",
+    () => {
+      assert.throws(() => locate([native], "EACCES"), { code: "EACCES" });
+      assert.throws(
+        () => locate([native]),
+        (error) => error === null,
+      );
+    },
   );
+
+  ledger.throwIfFailed("upstream transformer selection");
 }

@@ -11,6 +11,7 @@ import {
   compilerEnvironment,
   resolveCompilerEnvironment,
 } from "../../../../../packages/unplugin/src/api";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { FactPackFixture } from "../../internal/FactPackFixture";
 
@@ -56,42 +57,46 @@ export async function test_evidence_cache_resolves_native_environment_names(): P
   delete variables.MODE;
   assert.deepEqual(await hits(), expected);
 
+  const ledger = new TestFailureLedger();
   for (const platform of ["win32", "linux"] as const) {
-    const windows = platform === "win32";
-    const holds = (
-      evidence: ReturnType<typeof buildTransformEvidence>,
-      variables: NodeJS.ProcessEnv,
-    ): boolean =>
-      validateTransformEvidence(evidence, {
-        environment: new Map(),
-        membership: () => assert.fail("no project is named"),
-        observe: () => assert.fail("no file is named"),
+    ledger.row(`platform ${platform}`, () => {
+      const windows = platform === "win32";
+      const holds = (
+        evidence: ReturnType<typeof buildTransformEvidence>,
+        variables: NodeJS.ProcessEnv,
+      ): boolean =>
+        validateTransformEvidence(evidence, {
+          environment: new Map(),
+          membership: () => assert.fail("no project is named"),
+          observe: () => assert.fail("no file is named"),
+          platform,
+          variables,
+          verdicts: new Map(),
+        });
+      const read = (value: string | null) =>
+        buildTransformEvidence([], { mode: value }, false, undefined, platform);
+      assert.deepEqual(
+        Object.keys(read("").environment),
+        [windows ? "MODE" : "mode"],
         platform,
-        variables,
-        verdicts: new Map(),
-      });
-    const read = (value: string | null) =>
-      buildTransformEvidence([], { mode: value }, false, undefined, platform);
-    assert.deepEqual(
-      Object.keys(read("").environment),
-      [windows ? "MODE" : "mode"],
-      platform,
-    );
-    assert.equal(holds(read("a"), { mode: "a" }), true, platform);
-    assert.equal(holds(read(null), {}), true, platform);
-    assert.equal(holds(read("a"), { MODE: "a" }), windows, platform);
-    assert.equal(holds(read("a"), { MODE: "b", mode: "a" }), !windows);
-    const whole = buildTransformEvidence(
-      [],
-      undefined,
-      false,
-      compilerEnvironment.whole(
-        resolveCompilerEnvironment(undefined, { MODE: "b", mode: "a" }),
+      );
+      assert.equal(holds(read("a"), { mode: "a" }), true, platform);
+      assert.equal(holds(read(null), {}), true, platform);
+      assert.equal(holds(read("a"), { MODE: "a" }), windows, platform);
+      assert.equal(holds(read("a"), { MODE: "b", mode: "a" }), !windows);
+      const whole = buildTransformEvidence(
+        [],
+        undefined,
+        false,
+        compilerEnvironment.whole(
+          resolveCompilerEnvironment(undefined, { MODE: "b", mode: "a" }),
+          platform,
+        ),
         platform,
-      ),
-      platform,
-    );
-    assert.equal(holds(whole, { MODE: "b", mode: "a" }), true, platform);
-    assert.equal(holds(whole, { MODE: "b", mode: "" }), windows, platform);
+      );
+      assert.equal(holds(whole, { MODE: "b", mode: "a" }), true, platform);
+      assert.equal(holds(whole, { MODE: "b", mode: "" }), windows, platform);
+    });
   }
+  ledger.throwIfFailed("native environment name resolution");
 }

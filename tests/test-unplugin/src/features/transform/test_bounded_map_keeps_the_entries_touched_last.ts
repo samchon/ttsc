@@ -53,4 +53,17 @@ export function test_bounded_map_keeps_the_entries_touched_last(): void {
     ["y"],
     "fractional cap >= 1 must floor to integer bound",
   );
+
+  const set = new Set<string>();
+  BoundedMap.add(set, "a", 2);
+  BoundedMap.add(set, "b", 2);
+  BoundedMap.add(set, "a", 2);
+  BoundedMap.add(set, "c", 2);
+  assert.deepEqual(
+    [...set],
+    ["a", "c"],
+    "BoundedMap.add must promote re-added keys and evict oldest",
+  );
+  BoundedMap.add(set, "d", 0);
+  assert.equal(set.size, 0, "BoundedMap.add with cap <= 0 must clear set");
 }

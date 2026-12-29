@@ -9,6 +9,7 @@ import {
   readSnapshotState,
   resolveProjectView,
 } from "../../../../../packages/metro/src/core/fingerprint";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -84,17 +85,28 @@ export function test_cache_key_tracks_compacted_worker_projects(): void {
   assert.deepEqual(readSnapshotState(app), expected, "compacted");
   assert.equal(key(), stable, "a compaction moves no key");
 
-  fs.writeFileSync(path.join(repo, "unread.d.ts"), "declare const no: 1;\n");
-  assert.equal(key(), stable);
-  for (const project of ["ui", "first"]) {
-    const member = path.join(repo, project, "src", "late.d.ts");
-    fs.writeFileSync(member, "declare const late: 1;\n");
-    assert.notEqual(key(), stable, `a member joined ${project}`);
-    fs.rmSync(member);
+  const ledger = new TestFailureLedger();
+  ledger.row("unrelated file keeps key stable", () => {
+    fs.writeFileSync(path.join(repo, "unread.d.ts"), "declare const no: 1;\n");
     assert.equal(key(), stable);
+  });
+  for (const project of ["ui", "first"]) {
+    ledger.row(`member added and removed in ${project}`, () => {
+      const member = path.join(repo, project, "src", "late.d.ts");
+      fs.writeFileSync(member, "declare const late: 1;\n");
+      try {
+        assert.notEqual(key(), stable, `a member joined ${project}`);
+      } finally {
+        fs.rmSync(member, { force: true });
+      }
+      assert.equal(key(), stable);
+    });
   }
-  point("second");
-  assert.notEqual(key(), stable, "the link names another project");
-  point("first");
-  assert.equal(key(), stable);
+  ledger.row("retargeting linked project moves and restores key", () => {
+    point("second");
+    assert.notEqual(key(), stable, "the link names another project");
+    point("first");
+    assert.equal(key(), stable);
+  });
+  ledger.throwIfFailed("compacted worker project tracking");
 }

@@ -18,14 +18,12 @@ export function createClockRollbackUnitFixture() {
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-unplugin-clock-unit-"),
   );
-  TestProject.copyDirectory(
-    path.join(
-      TestProject.WORKSPACE_ROOT,
-      "packages/unplugin/test/fixtures/e2e/createClockRollbackFixture/inputs-1",
-    ),
-    root,
-  );
+  TestProject.writeFiles(root, {
+    "project/tsconfig.json": "{}\n",
+    "project/src/index.ts": "export const value = 1;\n",
+  });
   const project = path.join(root, "project");
+  fs.mkdirSync(path.join(project, "node_modules"), { recursive: true });
   const source = path.join(root, "plugin");
   TestProject.copyDirectory(
     path.join(
