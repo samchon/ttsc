@@ -6,28 +6,18 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
 
 import type { ILocalSource } from "./ILocalSource";
+import { LocalSource } from "./LocalSource";
+import { SWAGGER_METHODS } from "./SWAGGER_METHODS";
 import { canonicalDigest } from "./canonicalDigest";
 import { normalizeSwaggerDocument } from "./normalizeSwaggerDocument";
+import { redactSwaggerUrls } from "./redactSwaggerUrls";
 import {
   literalValue,
   swaggerReferenceResolver,
 } from "./swaggerReferenceResolver";
 import { withSwaggerPathItems } from "./withSwaggerPathItems";
 
-const MAX_DOCUMENT_BYTES: number = 16 * 1024 * 1024;
 const REMOTE_TIMEOUT_MILLISECONDS: number = 30_000;
-const UTF8_DECODER: TextDecoder = new TextDecoder("utf-8", { fatal: true });
-const METHODS = [
-  "get",
-  "post",
-  "put",
-  "delete",
-  "options",
-  "head",
-  "patch",
-  "trace",
-  "query",
-] as const satisfies readonly OpenApi.Method[];
 
 interface ISwaggerDocumentInventory {
   source: string;
@@ -207,9 +197,10 @@ export const loadSwaggerOperations = async (
         } catch (error) {
           return {
             source,
-            message: source.includes("://")
-              ? redactSwaggerUrls(errorMessage(error), source)
-              : errorMessage(error),
+            message: redactSwaggerUrls(
+              LocalSource.errorMessage(error),
+              source.includes("://") ? source : undefined,
+            ),
             digest,
             ...referencesOf(references),
           } satisfies ISwaggerDocumentProblem;
@@ -258,58 +249,21 @@ const readSource = async (
   // project or on an absolute path. The native decoder is what validates the
   // spelling; this side only has to resolve it the same way, which
   // `path.resolve` already does for both forms.
-  const location: string = path.resolve(root, source);
-  const handle = await open(location, "r");
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile())
-      throw new Error("the local Swagger source is not a file");
-    if (stat.size > MAX_DOCUMENT_BYTES) throw documentSizeError();
-    // The file can grow after stat. Read at most the limit plus one sentinel
-    // byte from this same handle, rather than allocating its new whole size.
-    const chunks: Buffer[] = [];
-    let length = 0;
-    let chunk = Buffer.allocUnsafe(64 * 1024);
-    let used = 0;
-    while (true) {
-      const { bytesRead } = await handle.read(
-        chunk,
-        used,
-        Math.min(chunk.length - used, MAX_DOCUMENT_BYTES - length + 1),
-        null,
-      );
-      if (bytesRead === 0) {
-        if (used > 0) chunks.push(chunk.subarray(0, used));
-        break;
-      }
-      length += bytesRead;
-      if (length > MAX_DOCUMENT_BYTES) throw documentSizeError();
-      used += bytesRead;
-      // Short reads fill the same buffer. Retaining a new 64KiB backing
-      // allocation for every one-byte read would defeat the memory bound.
-      if (used === chunk.length) {
-        chunks.push(chunk);
-        chunk = Buffer.allocUnsafe(
-          Math.min(64 * 1024, MAX_DOCUMENT_BYTES - length + 1),
-        );
-        used = 0;
-      }
-    }
-    const content = Buffer.concat(chunks, length);
-    // Cache identity hashes exactly the accepted raw bytes. Invalid UTF-8 is
-    // an unreadable source and returns no read result or content-cache digest.
-    return {
-      text: decodeUtf8(content),
-      digest: createHash("sha256").update(content).digest("hex"),
-    };
-  } finally {
-    await handle.close();
-  }
+  const content = await LocalSource.read(path.resolve(root, source), open, {
+    notFile: () => new Error("the local Swagger source is not a file"),
+    tooLarge: documentSizeError,
+  });
+  // Cache identity hashes exactly the accepted raw bytes. Invalid UTF-8 is
+  // an unreadable source and returns no read result or content-cache digest.
+  return {
+    text: LocalSource.decodeUtf8(content),
+    digest: createHash("sha256").update(content).digest("hex"),
+  };
 };
 
 const documentSizeError = (): Error =>
   new Error(
-    `the Swagger document exceeds the ${MAX_DOCUMENT_BYTES} byte limit`,
+    `the Swagger document exceeds the ${LocalSource.MAX_BYTES} byte limit`,
   );
 
 const readRemoteSource = async (
@@ -336,11 +290,9 @@ const readRemoteSource = async (
     const next: ReadableStreamReadResult<Uint8Array> = await reader.read();
     if (next.done) break;
     length += next.value.byteLength;
-    if (length > MAX_DOCUMENT_BYTES) {
+    if (length > LocalSource.MAX_BYTES) {
       await reader.cancel();
-      throw new Error(
-        `the Swagger document exceeds the ${MAX_DOCUMENT_BYTES} byte limit`,
-      );
+      throw documentSizeError();
     }
     chunks.push(next.value);
   }
@@ -350,11 +302,8 @@ const readRemoteSource = async (
     content.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return decodeUtf8(content);
+  return LocalSource.decodeUtf8(content);
 };
-
-const decodeUtf8 = (content: Uint8Array): string =>
-  UTF8_DECODER.decode(content);
 
 /** Every operation of one document, whose path items may lie in several files. */
 const operationsOf = (parts: INormalizedDocument[]): ISwaggerOperation[] => {
@@ -389,7 +338,7 @@ const partOperationsOf = (
   const resolve = swaggerReferenceResolver(normalized);
   const operations: ISwaggerOperation[] = [];
   for (const [operationPath, item] of Object.entries(document.paths ?? {})) {
-    for (const method of METHODS) {
+    for (const method of SWAGGER_METHODS) {
       const operation: OpenApi.IOperation | undefined = item[method];
       if (operation !== undefined)
         operations.push(
@@ -500,41 +449,6 @@ const canonicalSecurity = (
     .map(([, requirement]) => requirement);
 };
 
-/**
- * Redacts remote URL presentation even when a URL is not parseable.
- *
- * The complete configured spelling is replaced before scanning reflected URLs.
- * Lexical authority/query/fragment boundaries also protect malformed host and
- * percent escapes that the URL parser would reject. This changes only error
- * text; transport requests and returned source/cache identities stay
- * untouched.
- */
-const redactSwaggerUrls = (message: string, source: string): string => {
-  const display = (value: string): string => {
-    const suffix = value.search(/[?#]/u);
-    const base = suffix < 0 ? value : value.slice(0, suffix);
-    const scheme = base.indexOf("://");
-    if (scheme < 0) return "<redacted URL>";
-    const start = scheme + 3;
-    const slash = base.indexOf("/", start);
-    const end = slash < 0 ? base.length : slash;
-    const user = base.lastIndexOf("@", end);
-    let authority = base.slice(start);
-    if (user >= start) authority = "***@" + base.slice(user + 1);
-    else
-      try {
-        new URL(base.slice(0, end));
-      } catch {
-        // A malformed authority can be truncated userinfo. It has no safe host.
-        authority = "[redacted]" + base.slice(end);
-      }
-    return base.slice(0, start) + authority + (suffix < 0 ? "" : "?[redacted]");
-  };
-  return message
-    .replaceAll(source, display(source))
-    .replace(/https?:\/\/[^\s"'<>]+/giu, display);
-};
-
 const COMPONENT_REFERENCE_PREFIX = "/components/";
 
 /** Reads one local URI fragment that names a component, or nothing. */
@@ -600,6 +514,3 @@ const isInventory = (
 const isProblem = (
   value: ISwaggerDocumentInventory | ISwaggerDocumentProblem,
 ): value is ISwaggerDocumentProblem => "message" in value;
-
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);

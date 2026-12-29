@@ -1,5 +1,8 @@
 import { fileURLToPath } from "node:url";
 
+import { LocalSource } from "./LocalSource";
+import { redactSwaggerUrls } from "./redactSwaggerUrls";
+
 /** One parsed document and the absolute URL its relative references start at. */
 interface ISwaggerLocation {
   location: string;
@@ -87,7 +90,7 @@ const follow = async (
     const { $ref: reference, ...own } = item as { $ref: string };
     const refusal = (reason: string): Error =>
       new Error(
-        `OpenAPI path '${key}' refers to '${withoutSecrets(reference)}', which names no path item${reason}`,
+        `OpenAPI path '${key}' refers to '${redactSwaggerUrls(reference)}', which names no path item${reason}`,
       );
     const hash: number = reference.indexOf("#");
     const file: string = hash < 0 ? reference : reference.slice(0, hash);
@@ -98,7 +101,7 @@ const follow = async (
         holder = { location, document: await read(location) };
       } catch (error) {
         throw refusal(
-          `: ${withoutSecrets(error instanceof Error ? error.message : String(error))}`,
+          `: ${redactSwaggerUrls(LocalSource.errorMessage(error))}`,
         );
       }
     const target =
@@ -170,9 +173,3 @@ const withDefinitions = (input: any, document: any): any => {
   };
   return result;
 };
-
-/** Shows a URL without its userinfo, query and fragment. */
-const withoutSecrets = (message: string): string =>
-  message
-    .replace(/(https?:\/\/)[^\s"'<>/?#]*@/giu, "$1***@")
-    .replace(/(https?:\/\/[^\s"'<>?#]*)[?#][^\s"'<>]*/giu, "$1?[redacted]");
