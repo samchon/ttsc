@@ -161,6 +161,10 @@ export async function createGraphScene(
   let hoverNode: ViewerNode | null = null;
   const resolveHover = (event: PointerEvent | MouseEvent) => {
     const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      hoverNode = null;
+      return rect;
+    }
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
