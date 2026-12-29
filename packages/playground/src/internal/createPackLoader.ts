@@ -3,6 +3,7 @@ import type { PlaygroundFetch } from "../structures/IPlaygroundDependencyInstall
 interface IPackLoad {
   controller: AbortController;
   promise: Promise<Record<string, string>>;
+  settled: boolean;
 }
 
 /**
@@ -34,7 +35,11 @@ export function createPackLoader(
     let load = cache.get(url);
     if (load === undefined) {
       const owner = cache;
-      load = start(name, url, transport, () => owner.delete(url));
+      let created!: IPackLoad;
+      created = start(name, url, transport, () => {
+        if (owner.get(url) === created) owner.delete(url);
+      });
+      load = created;
       cache.set(url, load);
     }
     follow(load, options.signal);
@@ -50,12 +55,19 @@ function start(
 ): IPackLoad {
   const controller = new AbortController();
   const { signal } = controller;
-  const aborted = new Promise<never>((_resolve, reject) =>
-    signal.addEventListener("abort", () => reject(signal.reason), {
-      once: true,
-    }),
-  );
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  // Silence rejections when aborted settles outside a live race.
+  void aborted.catch(() => {});
   let phase = `fetching ${url}`;
+  const load: IPackLoad = {
+    controller,
+    promise: undefined as unknown as Promise<Record<string, string>>,
+    settled: false,
+  };
   const read = async (): Promise<Record<string, string>> => {
     const response = await Promise.race([transport(url, { signal }), aborted]);
     if (!response.ok)
@@ -66,18 +78,25 @@ function start(
       throw new Error(`${name}: expected a source-text record map.`);
     return pack;
   };
-  const promise = read().catch((error: unknown) => {
-    onFailure();
-    throw signal.aborted
-      ? new Error(`${name}: aborted while ${phase}.`, { cause: signal.reason })
-      : error;
-  });
-  return { controller, promise };
+  load.promise = read()
+    .catch((error: unknown) => {
+      onFailure();
+      throw signal.aborted
+        ? new Error(`${name}: aborted while ${phase}.`, {
+            cause: signal.reason,
+          })
+        : error;
+    })
+    .finally(() => {
+      load.settled = true;
+      signal.removeEventListener("abort", onAbort);
+    });
+  return load;
 }
 
 /** End the load when the caller aborts, as long as it runs. */
 function follow(load: IPackLoad, caller: AbortSignal | undefined): void {
-  if (caller === undefined) return;
+  if (caller === undefined || load.settled) return;
   const abort = (): void => load.controller.abort(caller.reason);
   if (caller.aborted) return abort();
   caller.addEventListener("abort", abort, { once: true });

@@ -8,7 +8,10 @@ import type {
 } from "./PlaygroundCompilerLifecycle";
 import type { PlaygroundDependencySession } from "./PlaygroundDependencySession";
 import type { IPlaygroundExecutionAttempt } from "./PlaygroundExecutionLifecycle";
-import { recoverTerminalCompilerWorker } from "./recoverTerminalCompilerWorker";
+import {
+  recoverTerminalCompilerWorker,
+  requiresCompilerWorkerReplacement,
+} from "./recoverTerminalCompilerWorker";
 
 const DEFAULT_DEBOUNCE_MS = 280;
 
@@ -385,6 +388,14 @@ export class PlaygroundCompileSession {
           service.lint({ source: input, options: transformOptions }),
         );
         if (lint === undefined || !isWanted()) return;
+        const terminalLint = lint.diagnostics.find((diagnostic) =>
+          requiresCompilerWorkerReplacement(diagnostic.message),
+        );
+        if (
+          terminalLint !== undefined &&
+          (await this.recoverTerminalWorker(terminalLint.message, generation))
+        )
+          return;
         this.options.onLintDiagnostics(lint.diagnostics);
       } else {
         this.options.onLintDiagnostics([]);

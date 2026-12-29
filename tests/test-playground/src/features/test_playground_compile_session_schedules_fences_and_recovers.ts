@@ -222,11 +222,14 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
       "superseded Execute must send zero bundle RPCs",
     );
 
-    // 5. Terminal worker error triggers reset and flips bootPhase to failed.
+    // 5. Terminal worker error triggers reset and flips bootPhase to failed,
+    // whether returned by compile OR by lint diagnostics.
     const terminal = new BootTtscWorkerTerminationError(
       "ttscPlayground",
       new Error("wasm panic"),
     );
+    let nextLintDiagnostics: ICompilerService.IDiagnostic[] = [lintFinding];
+    service.lint = async () => ({ diagnostics: nextLintDiagnostics });
     nextCompileResult = {
       type: "error",
       target: "javascript",
@@ -239,6 +242,38 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
     );
     assert.equal(resetCount, 2);
     assert.equal(phases.at(-1), "failed");
+
+    await compile.retryBoot();
+    assert.equal(resetCount, 3);
+    assert.equal(phases.at(-1), "ready");
+    nextCompileResult = {
+      type: "success",
+      target: "javascript",
+      value: "export const ok = 1;",
+    };
+    nextLintDiagnostics = [
+      {
+        line: 1,
+        column: 1,
+        length: 1,
+        severity: "error",
+        message: terminal.message,
+        code: "PLUGIN",
+      },
+    ];
+    const lintHistoryBeforeTerminal = lintHistory.length;
+    await compile.run(source.text, { typia: true, lint: true }, source.version);
+    assert.equal(
+      resetCount,
+      4,
+      "terminal Worker error surfaced through lint diagnostics must reset Worker",
+    );
+    assert.equal(phases.at(-1), "failed");
+    assert.equal(
+      lintHistory.length,
+      lintHistoryBeforeTerminal,
+      "terminal Worker error must not be published as ordinary lint diagnostics",
+    );
 
     // 6. mergePlaygroundDiagnostics deduplicates and synthesizes TTSC_RUNTIME.
     const dup: ICompilerService.IDiagnostic = {

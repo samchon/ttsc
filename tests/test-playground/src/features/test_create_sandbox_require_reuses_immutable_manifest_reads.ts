@@ -73,11 +73,11 @@ export const test_create_sandbox_require_reuses_immutable_manifest_reads =
       manifestChecksAfterWarmup + 1,
       "only the cold require('second') may probe package.json after warmup",
     );
-    // `has(resolved)` is still checked once per call for the resolved key
-    // itself, while all legacy extension/index fallback probes stay cached.
+    // Verified pack membership is cached in resolvedSpecifiers, so repeated
+    // requires perform zero additional pack probes.
     assert.equal(
       probes.legacyChecks,
-      legacyChecksAfterWarmup + 100,
-      "repeated legacy requires must check only the cached pack key, not re-probe extensions",
+      legacyChecksAfterWarmup,
+      "repeated legacy requires must perform zero pack probes after warmup",
     );
   };

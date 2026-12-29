@@ -117,8 +117,7 @@ function findFromSpecifier(
   start: number,
 ): string | null {
   for (let i = start; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (!token) break;
+    const token = tokens[i]!;
     if (token.kind === "punct" && token.value === ";") return null;
     if (
       token.kind === "word" &&
