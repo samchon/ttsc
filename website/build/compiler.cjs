@@ -123,13 +123,13 @@ function main() {
   run("npx --no-install rspack");
 
   // 4. Keep typia type definitions for Monaco's editor squigglies.
-  require("./typia-types.cjs");
+  require("./typia-types.cjs")({ graph: typiaGraph });
 
   // 5. Build the typia source pack the worker mounts into MemFS.
-  require("./pack-typia-sources.cjs");
+  require("./pack-typia-sources.cjs")({ graph: typiaGraph });
 
   // 6. Build the typia runtime pack the Execute sandbox uses.
-  require("./pack-typia-runtime.cjs");
+  require("./pack-typia-runtime.cjs")({ graph: typiaGraph });
 
   log("done.");
 }

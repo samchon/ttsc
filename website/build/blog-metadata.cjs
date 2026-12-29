@@ -1,14 +1,13 @@
 const fs = require("fs");
 const path = require("path");
 
-const CONTENT_DIR =
-  [
-    path.join(process.cwd(), "src", "content", "blog"),
-    path.join(process.cwd(), "website", "src", "content", "blog"),
-    path.join(__dirname, "..", "src", "content", "blog"),
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  path.join(process.cwd(), "src", "content", "blog");
-const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---/;
+const {
+  FRONTMATTER_PATTERN,
+  parseFrontmatter,
+  resolveContentDirectory,
+} = require("./frontmatter.cjs");
+
+const CONTENT_DIR = resolveContentDirectory("content", "blog");
 const DESCRIPTION_MAX_LENGTH = 180;
 
 const decodeHtmlEntities = (value) =>
@@ -66,36 +65,6 @@ const isUsableDescription = (value) => {
 
 const stripFrontmatter = (content) =>
   content.replace(FRONTMATTER_PATTERN, "").trim();
-
-const parseFrontmatter = (content) => {
-  const match = content.match(FRONTMATTER_PATTERN);
-  if (!match) return {};
-
-  const metadata = {};
-  let currentKey = null;
-  for (const rawLine of match[1].split(/\r?\n/)) {
-    if (!rawLine.trim()) continue;
-
-    const listMatch = rawLine.match(/^\s*-\s+(.*)$/);
-    if (listMatch && currentKey) {
-      metadata[currentKey].push(listMatch[1].trim().replace(/^"|"$/g, ""));
-      continue;
-    }
-
-    const keyValueMatch = rawLine.match(/^\s*([A-Za-z0-9_]+):\s*(.*)$/);
-    if (!keyValueMatch) continue;
-
-    const [, key, value] = keyValueMatch;
-    if (value === "") {
-      metadata[key] = [];
-      currentKey = key;
-    } else {
-      metadata[key] = value.trim().replace(/^"|"$/g, "");
-      currentKey = key;
-    }
-  }
-  return metadata;
-};
 
 const extractDescriptionFromBody = (content) => {
   const blocks = stripFrontmatter(content)

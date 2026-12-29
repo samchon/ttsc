@@ -1,14 +1,13 @@
 const fs = require("fs");
 const path = require("path");
 
-const SLIDES_DIR =
-  [
-    path.join(process.cwd(), "src", "slides"),
-    path.join(process.cwd(), "website", "src", "slides"),
-    path.join(__dirname, "..", "src", "slides"),
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  path.join(process.cwd(), "src", "slides");
-const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---/;
+const {
+  FRONTMATTER_PATTERN,
+  parseFrontmatter,
+  resolveContentDirectory,
+} = require("./frontmatter.cjs");
+
+const SLIDES_DIR = resolveContentDirectory("slides");
 
 // Deck slugs may carry a trailing `-<code>` locale suffix, e.g. `evidence-kr`.
 // The set is explicit rather than a bare two-letter match so a deck whose name
@@ -39,24 +38,6 @@ const parseSlideLocale = (slug) => {
   return match && SLIDE_LOCALE_CODES.includes(match[2])
     ? { base: match[1], locale: match[2] }
     : { base: slug, locale: null };
-};
-
-const parseFrontmatter = (content) => {
-  const match = content.match(FRONTMATTER_PATTERN);
-  if (!match) return {};
-
-  const metadata = {};
-  for (const rawLine of match[1].split(/\r?\n/)) {
-    const keyValueMatch = rawLine.match(/^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/);
-    if (!keyValueMatch) continue;
-
-    const [, key, rawValue] = keyValueMatch;
-    const value = rawValue
-      .trim()
-      .replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, "$1$2");
-    metadata[key] = value;
-  }
-  return metadata;
 };
 
 const readSlides = () =>

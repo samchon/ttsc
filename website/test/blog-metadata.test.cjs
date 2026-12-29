@@ -4,7 +4,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
-const { readBlogPosts } = require("../build/blog-metadata.cjs");
+const { parseFrontmatter, readBlogPosts } = require("../build/blog-metadata.cjs");
+const slidesMetadata = require("../build/slides-metadata.cjs");
 
 /**
  * Verifies the blog lists its posts by their own day and refuses a post without
@@ -44,4 +45,42 @@ test("a post is listed by its own date", () => {
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+/**
+ * Verifies blog and slide metadata share one front-matter parser that keeps
+ * every guard from both copies.
+ *
+ * 1. Parse front matter holding hyphenated keys, matched single/double quotes,
+ *    unmatched quotes, YAML lists, and a list item following a scalar key.
+ * 2. Assert both blog and slide modules produce identical parsed metadata
+ *    without throwing on stray list lines.
+ */
+test("blog and slide front matter share one parser with all guards", () => {
+  const source = [
+    "---",
+    "title: 'Single Quoted'",
+    'description: "Double Quoted"',
+    'og-image: "/images/card.png"',
+    'partial: "unclosed',
+    "scalar: value",
+    "  - stray-after-scalar",
+    "tags:",
+    '  - "first"',
+    "  - 'second'",
+    "  - plain",
+    "---",
+    "",
+    "Body.",
+  ].join("\n");
+  const expected = {
+    title: "Single Quoted",
+    description: "Double Quoted",
+    "og-image": "/images/card.png",
+    partial: '"unclosed',
+    scalar: "value",
+    tags: ["first", "second", "plain"],
+  };
+  assert.strictEqual(parseFrontmatter, slidesMetadata.parseFrontmatter);
+  assert.deepEqual(parseFrontmatter(source), expected);
 });

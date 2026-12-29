@@ -451,8 +451,55 @@ function slash(value) {
   return value.split(path.sep).join("/");
 }
 
+/**
+ * Serialize one Typia dependency closure into a deterministic JSON pack file.
+ *
+ * Accepts an already constructed `graph` so callers that emit multiple packs
+ * reuse the resolved Typia root and manifest without repeating discovery.
+ */
+function writeTypiaPack({
+  graph,
+  websiteRoot = DEFAULT_WEBSITE_ROOT,
+  kind,
+  outFile,
+  label,
+  keyPrefix = "",
+  transformManifest = (pkg) => pkg.manifest,
+  log = console.log,
+}) {
+  const resolved = graph ?? createTypiaDependencyGraph({ websiteRoot });
+  const closure = resolved.collect(kind);
+  const pack = {};
+  for (const [key, file] of [...closure.files].sort(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    pack[`${keyPrefix}${key}`] = fs.readFileSync(file, "utf8");
+  }
+  for (const [name, pkg] of [...closure.packages].sort(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    pack[`${keyPrefix}${name}/package.json`] = JSON.stringify(
+      transformManifest(pkg),
+      null,
+      2,
+    );
+  }
+  const serialized = JSON.stringify(pack);
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  fs.writeFileSync(outFile, serialized);
+  const bytes = Buffer.byteLength(serialized, "utf8");
+  const files = Object.keys(pack).length;
+  if (log) {
+    log(
+      `[${label}] typia@${resolved.version}: ${closure.packages.size} packages, ${files} files (${(bytes / 1024).toFixed(1)} KB)`,
+    );
+  }
+  return { outFile, packages: closure.packages.size, files, bytes };
+}
+
 module.exports = {
   createTypiaDependencyGraph,
   parseModuleSpecifiers,
   rewriteSourceManifest,
+  writeTypiaPack,
 };

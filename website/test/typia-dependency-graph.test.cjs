@@ -7,7 +7,11 @@ const test = require("node:test");
 const {
   createTypiaDependencyGraph,
   rewriteSourceManifest,
+  writeTypiaPack,
 } = require("../build/typia-dependency-graph.cjs");
+const packTypiaRuntime = require("../build/pack-typia-runtime.cjs");
+const packTypiaSources = require("../build/pack-typia-sources.cjs");
+const packTypiaTypes = require("../build/typia-types.cjs");
 
 test("Typia browser packs derive one fail-fast dependency graph", async (t) => {
   await t.test("the real install owns Go, source, runtime, and types", () => {
@@ -239,6 +243,82 @@ test("Typia browser packs derive one fail-fast dependency graph", async (t) => {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   });
+
+  await t.test(
+    "all three pack scripts share one writer and reuse a supplied graph",
+    () => {
+      const fixture = createFixture();
+      try {
+        writePackage(fixture, "typia", {
+          source: 'export { value } from "dep";\n',
+        });
+        writePackage(fixture, "dep", {
+          source: "export const value = 1;\n",
+        });
+        const real = fixtureGraph(fixture);
+        const collected = [];
+        const graph = {
+          version: real.version,
+          collect(kind) {
+            collected.push(kind);
+            return real.collect(kind);
+          },
+        };
+        const outDir = path.join(fixture, "out");
+        const runtimeFile = path.join(outDir, "runtime.json");
+        const sourceFile = path.join(outDir, "source.json");
+        const typesFile = path.join(outDir, "types.json");
+        const logs = [];
+        const log = (line) => logs.push(line);
+
+        packTypiaRuntime({ graph, outFile: runtimeFile, log });
+        packTypiaSources({ graph, outFile: sourceFile, log });
+        packTypiaTypes({ graph, outFile: typesFile, log });
+
+        assert.deepEqual(collected, ["runtime", "source", "types"]);
+        assert.equal(logs.length, 3);
+        assert.match(logs[0], /^\[pack-typia-runtime\] typia@1\.2\.3:/);
+        assert.match(logs[1], /^\[pack-typia-sources\] typia@1\.2\.3:/);
+        assert.match(logs[2], /^\[build:typia-types\] typia@1\.2\.3:/);
+
+        const runtimePack = JSON.parse(fs.readFileSync(runtimeFile, "utf8"));
+        assert.deepEqual(Object.keys(runtimePack), [
+          "typia/lib/index.js",
+          "typia/package.json",
+        ]);
+        const sourcePack = JSON.parse(fs.readFileSync(sourceFile, "utf8"));
+        assert.deepEqual(Object.keys(sourcePack), [
+          "dep/src/index.ts",
+          "typia/src/index.ts",
+          "dep/package.json",
+          "typia/package.json",
+        ]);
+        assert.equal(
+          JSON.parse(sourcePack["typia/package.json"]).main,
+          "src/index.ts",
+        );
+        const typesPack = JSON.parse(fs.readFileSync(typesFile, "utf8"));
+        assert.deepEqual(Object.keys(typesPack), [
+          "file:///node_modules/typia/lib/index.d.ts",
+          "file:///node_modules/typia/package.json",
+        ]);
+
+        // Direct writeTypiaPack call without prebuilt graph also works.
+        const standalone = path.join(outDir, "standalone.json");
+        const summary = writeTypiaPack({
+          graph: real,
+          kind: "runtime",
+          outFile: standalone,
+          label: "standalone",
+          log: null,
+        });
+        assert.equal(summary.packages, 1);
+        assert.equal(summary.files, 2);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 function createFixture() {
