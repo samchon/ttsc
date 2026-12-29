@@ -31,6 +31,7 @@ export const test_load_typia_source_pack_bounds_and_recovers_cache =
     const jsonUrl = "https://pack.invalid/source-stalled-json.json";
     let jsonCalls = 0;
     let jsonSignal: AbortSignal | undefined;
+    let jsonBodyCancelled = 0;
     const jsonFetch = async (
       _input: string,
       init?: RequestInit,
@@ -39,8 +40,14 @@ export const test_load_typia_source_pack_bounds_and_recovers_cache =
       if (jsonCalls++ === 0) {
         return {
           ok: true,
+          body: {
+            cancel: () => {
+              jsonBodyCancelled++;
+              return Promise.reject(new Error("cancel rejected"));
+            },
+          },
           json: () => new Promise(() => undefined),
-        } as Response;
+        } as unknown as Response;
       }
       return {
         ok: true,
@@ -54,12 +61,18 @@ export const test_load_typia_source_pack_bounds_and_recovers_cache =
       fetch: jsonFetch,
       signal: stalledController.signal,
     });
+    await Promise.resolve();
     stalledController.abort(new Error("reader gave up"));
     await assert.rejects(
       stalled,
       /aborted while reading JSON from .*source-stalled-json\.json/,
     );
     assert.equal(jsonSignal?.aborted, true);
+    assert.equal(
+      jsonBodyCancelled,
+      1,
+      "aborting a pending JSON read must cancel response.body",
+    );
     assert.deepEqual(
       await loadTypiaSourcePack({
         url: jsonUrl,
@@ -204,5 +217,32 @@ export const test_load_typia_source_pack_bounds_and_recovers_cache =
         url: `data:application/json,${encodeURIComponent('{"typia/package.json":"HOST"}')}`,
       }),
       { "typia/package.json": "HOST" },
+    );
+
+    // Non-OK HTTP response cancels response.body without masking the HTTP error.
+    let failedBodyCancelled = 0;
+    await assert.rejects(
+      () =>
+        loadTypiaSourcePack({
+          url: "https://pack.invalid/source-500.json",
+          fetch: async () =>
+            ({
+              ok: false,
+              status: 500,
+              body: {
+                cancel: () => {
+                  failedBodyCancelled++;
+                  return Promise.reject(new Error("body cancel failed"));
+                },
+              },
+              json: async () => ({}),
+            }) as unknown as Response,
+        }),
+      /failed to fetch https:\/\/pack\.invalid\/source-500\.json: 500/,
+    );
+    assert.equal(
+      failedBodyCancelled,
+      1,
+      "non-OK pack response must cancel response.body",
     );
   };

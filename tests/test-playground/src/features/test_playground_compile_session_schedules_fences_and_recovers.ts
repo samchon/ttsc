@@ -230,6 +230,9 @@ export const test_playground_compile_session_schedules_fences_and_recovers =
       { typia: true, lint: false },
       source.version,
     );
+    // Let staleBundle pass installForSource + connect() and queue inside
+    // lifecycle.request behind blockingCompile before superseding it.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const winningAttempt = execution.begin();
     const winningBundle = compile.bundle(
       winningAttempt,
