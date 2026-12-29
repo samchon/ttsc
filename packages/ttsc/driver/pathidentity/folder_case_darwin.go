@@ -1,10 +1,23 @@
 package pathidentity
 
-import "syscall"
+import (
+  "os"
+  "syscall"
+)
 
 // folderCase asks the volume of folder. A Mac can hold volumes of both kinds, so
-// the system alone does not decide.
+// the system alone does not decide. A regular file is no folder either.
 var folderCase = func(folder string) LetterCase {
+  info, err := os.Stat(folder)
+  if err != nil {
+    if namesNothing(err) {
+      return CaseMissing
+    }
+    return CaseUnknown
+  }
+  if !info.IsDir() {
+    return CaseMissing
+  }
   const caseSensitive = 11 // _PC_CASE_SENSITIVE of unistd.h
   answer, err := syscall.Pathconf(folder, caseSensitive)
   switch {
