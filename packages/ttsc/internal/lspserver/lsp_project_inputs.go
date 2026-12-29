@@ -1141,7 +1141,11 @@ func projectInputPhysicalPathKeyFor(
   if goos == "windows" && missing != "" && caseIn(physical) == pathidentity.CaseIgnored {
     missing = foldMissingDirectoryName(missing)
   }
-  key := filepath.ToSlash(filepath.Join(physical, missing))
+  joined := physical
+  if missing != "" {
+    joined = filepath.Join(physical, missing)
+  }
+  key := filepath.ToSlash(joined)
   if key == filepath.ToSlash(volumeName(physical)) {
     return key + "/"
   }

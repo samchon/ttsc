@@ -98,12 +98,10 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
     if isSourcePreambleOutputTarget(string(name)) {
       if missing := missingPreambleComments(comments, text); missing != "" {
         insertion = preambleInsertionFor(text, missing)
-        if program.Options().InlineSourceMap.IsTrue() {
-          var err error
-          text, err = shiftPreambleInlineMap(text, insertion)
-          if err != nil {
-            return fmt.Errorf("ttsc utility: generated inline source map %s: %w", name, err)
-          }
+        var err error
+        text, err = shiftPreambleInlineMap(text, insertion)
+        if err != nil {
+          return fmt.Errorf("ttsc utility: generated inline source map %s: %w", name, err)
         }
         text = driver.ApplySourcePreamble(text, missing)
       }

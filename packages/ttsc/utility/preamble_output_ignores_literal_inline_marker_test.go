@@ -14,25 +14,24 @@ import (
 
 // TestPreambleOutputIgnoresLiteralInlineMarker verifies that preamble inline
 // source-map shifting only modifies an actual compiler-emitted inline source
-// map trailer on the final line when inlineSourceMap is enabled, and never
-// fails or mutates string literals or non-trailer comments containing the
-// marker substring.
+// map trailer anchored at the start of the final line, and never fails or
+// mutates string literals or non-final comments containing the marker
+// substring.
 //
 //  1. Pass JS text containing the inline source-map marker inside a string
 //     literal and on a non-final line to shiftPreambleInlineMap; require no
 //     error and unchanged output.
-//  2. Load a minimal real Program with inlineSourceMap disabled and a source
-//     preamble comment; pass emitted JS whose final line literally starts with
-//     the inline source-map marker and invalid base64 to newPreambleOutputWriter
-//     and require it to succeed without attempting inline map decoding.
-//  3. Load the same Program with inlineSourceMap enabled and verify a real
-//     trailing inline source map is shifted while a literal string marker is
-//     untouched.
+//  2. Load a minimal real Program with a source preamble comment; pass emitted
+//     JS containing the marker inside a string literal and on a non-final line
+//     to newPreambleOutputWriter and require it to prepend the preamble without
+//     decoding or rejecting those non-trailer occurrences.
+//  3. Pass emitted JS ending with a genuine final-line inline source map
+//     trailer and verify the trailer mappings are shifted by one line.
 //
-// @evidence contracts/testing.md#behavioral-verification Exercises shiftPreambleInlineMap and newPreambleOutputWriter directly over authored strings and minimal real Programs.
-// @evidence contracts/testing.md#independent-expectations Expected unchanged string literals, error-free emit when inlineSourceMap is off, and shifted VLQ rows when on come directly from the source-map trailer contract.
-// @evidence contracts/testing.md#distinguishing-cases Distinguishes a string-literal marker, a mid-file marker, a final-line marker with inlineSourceMap disabled, and a genuine final-line trailer with inlineSourceMap enabled.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit test using t.TempDir and in-process Programs with no subprocesses.
+// @evidence contracts/testing.md#behavioral-verification Exercises shiftPreambleInlineMap and newPreambleOutputWriter directly over authored strings and a minimal real Program.
+// @evidence contracts/testing.md#independent-expectations Expected unchanged string literals, mid-file comments, and shifted VLQ rows come directly from the final-line source-map trailer contract.
+// @evidence contracts/testing.md#distinguishing-cases Distinguishes a string-literal marker, a mid-file marker, and a genuine final-line trailer across both direct and writer paths.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit test using t.TempDir and one in-process Program with no subprocesses.
 func TestPreambleOutputIgnoresLiteralInlineMarker(t *testing.T) {
   t.Parallel()
   const marker = "//# sourceMappingURL=data:application/json;base64,"
@@ -46,64 +45,53 @@ func TestPreambleOutputIgnoresLiteralInlineMarker(t *testing.T) {
     t.Fatalf("mid-file marker was treated as inline map: err=%v got=%q", err, got)
   }
 
-  runWriter := func(inlineSourceMap bool, body string) (string, error) {
+  dir := t.TempDir()
+  tsconfig := `{"compilerOptions":{"strict":true,"target":"es2022","module":"esnext","outDir":"dist","inlineSourceMap":true,"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"include":["src"]}`
+  if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.WriteFile(filepath.Join(dir, "tsconfig.json"), []byte(tsconfig), 0o600); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.WriteFile(filepath.Join(dir, "src", "index.ts"), []byte("export const a = 1;\n"), 0o600); err != nil {
+    t.Fatal(err)
+  }
+  prog, _, err := driver.LoadProgram(dir, filepath.Join(dir, "tsconfig.json"), driver.LoadProgramOptions{
+    SourcePreamble: "// banner\n",
+    ForceEmit:      true,
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  defer prog.Close()
+
+  writeAndRead := func(body string) string {
     t.Helper()
-    dir := t.TempDir()
-    inlineFlag := "false"
-    if inlineSourceMap {
-      inlineFlag = "true"
-    }
-    tsconfig := `{"compilerOptions":{"strict":true,"target":"es2022","module":"esnext","outDir":"dist","inlineSourceMap":` + inlineFlag + `,"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"include":["src"]}`
-    if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(filepath.Join(dir, "tsconfig.json"), []byte(tsconfig), 0o600); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(filepath.Join(dir, "src", "index.ts"), []byte("export const a = 1;\n"), 0o600); err != nil {
-      t.Fatal(err)
-    }
-    prog, _, err := driver.LoadProgram(dir, filepath.Join(dir, "tsconfig.json"), driver.LoadProgramOptions{
-      SourcePreamble: "// banner\n",
-      ForceEmit:      true,
-    })
-    if err != nil {
-      t.Fatal(err)
-    }
-    defer prog.Close()
     writer, finish := newPreambleOutputWriter(prog)
     outFile := filepath.Join(dir, "dist", "index.js")
     if err := writer(shimtspath.ToRootedFilePath(outFile, prog.TSProgram.GetCurrentDirectory()), body, nil); err != nil {
-      return "", err
+      t.Fatalf("writer failed: %v", err)
     }
     if err := finish(); err != nil {
-      return "", err
+      t.Fatalf("finish failed: %v", err)
     }
     written, err := os.ReadFile(outFile)
     if err != nil {
       t.Fatal(err)
     }
-    return string(written), nil
+    return string(written)
   }
 
-  // When inlineSourceMap is false, even a final line starting with the marker
-  // is ordinary output text and must not be decoded or rejected.
-  rawFinalLine := "export const a = 1;\n" + marker + "not-base64!\n"
-  gotDisabled, err := runWriter(false, rawFinalLine)
-  if err != nil {
-    t.Fatalf("inlineSourceMap=false rejected literal final-line marker: %v", err)
+  if got := writeAndRead(literalInString); got != "// banner\n"+literalInString {
+    t.Fatalf("writer altered string-literal marker output: %q", got)
   }
-  if gotDisabled != "// banner\n"+rawFinalLine {
-    t.Fatalf("inlineSourceMap=false altered output unexpectedly: %q", gotDisabled)
+  if got := writeAndRead(midFileMarker); got != "// banner\n"+midFileMarker {
+    t.Fatalf("writer altered mid-file marker output: %q", got)
   }
 
-  // When inlineSourceMap is true, a genuine final-line trailer IS shifted.
   const rawMap = `{"version":3,"file":"index.js","sources":["../src/index.ts"],"names":[],"mappings":"AAAA"}`
   withTrailer := "export const a = 1;\n" + marker + base64.StdEncoding.EncodeToString([]byte(rawMap)) + "\n"
-  gotEnabled, err := runWriter(true, withTrailer)
-  if err != nil {
-    t.Fatalf("inlineSourceMap=true failed on valid trailer: %v", err)
-  }
+  gotEnabled := writeAndRead(withTrailer)
   parts := strings.Split(gotEnabled, marker)
   if len(parts) != 2 {
     t.Fatalf("expected single trailer, got %q", gotEnabled)
