@@ -1078,12 +1078,12 @@ func resolveInlineLinkDeclaration(
   if declaration.Type != artifactTypeScript {
     return "", "Inline link target '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context + ": only a TypeScript declaration can cite through an inline link, because resolution runs through the citing module's imports and a " + string(declaration.Type) + " comment has none. Use a path-addressed target selected by one of the named references; a TypeScript symbol must instead be cited from a TypeScript claim."
   }
-  inventory := loader.inventory(declaration.Path)
-  if inventory == nil {
+  imports, exists := loader.importsOf(declaration.Path)
+  if !exists {
     return "", "Inline link target '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context + ": the citing file is not part of the TypeScript program, so it has no import scope to resolve against. Include the file in the project or move the citation to a configured TypeScript claim file."
   }
   segments := strings.Split(target, ".")
-  binding, imported := inventory.Imports[segments[0]]
+  binding, imported := imports[segments[0]]
   if !imported {
     return "", "Unimported evidence target '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context + ": '" + segments[0] + "' is not imported by this module, so the citation names a symbol this file does not reference. Import it; 'import type' is enough and is erased at emit."
   }

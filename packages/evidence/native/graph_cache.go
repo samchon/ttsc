@@ -199,9 +199,33 @@ func computeInventorySemanticHash(inventory *artifactInventory) [32]byte {
   }
   writeHashStringSlice(hasher, inventory.Unreadable)
 
+  writeHashImports(hasher, inventory.Imports)
+
   var sum [32]byte
   copy(sum[:], hasher.Sum(nil))
   return sum
+}
+
+func writeHashImports(hasher hash.Hash, imports map[string]importBinding) {
+  if len(imports) == 0 {
+    writeHashInt(hasher, 0)
+    return
+  }
+  keys := make([]string, 0, len(imports))
+  for key := range imports {
+    keys = append(keys, key)
+  }
+  sort.Strings(keys)
+  writeHashInt(hasher, len(keys))
+  for _, key := range keys {
+    binding := imports[key]
+    writeHashString(hasher, key)
+    writeHashString(hasher, binding.Local)
+    writeHashString(hasher, binding.Specifier)
+    writeHashString(hasher, binding.Imported)
+    writeHashBool(hasher, binding.Namespace)
+    writeHashBool(hasher, binding.TypeOnly)
+  }
 }
 
 func writeHashInt(hasher hash.Hash, value int) {

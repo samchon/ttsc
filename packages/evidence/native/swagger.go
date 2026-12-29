@@ -265,6 +265,13 @@ func settleSwaggerAnswer(
       )
       continue
     }
+    if seen[problem.Source] {
+      problems = problems.add(
+        swaggerSeverity(config, problem.Source),
+        "Evidence graph Swagger normalizer returned source '"+displaySwaggerSource(problem.Source)+"' more than once. Reinstall @ttsc/evidence; the native and JavaScript bridge contracts disagree.",
+      )
+      continue
+    }
     seen[problem.Source] = true
     references := append([]swaggerReference(nil), problem.References...)
     for index, reference := range references {

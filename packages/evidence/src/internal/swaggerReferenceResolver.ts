@@ -18,6 +18,16 @@ interface ITally {
   components: Set<string>;
 }
 
+/**
+ * Cached resolution of one acyclic container whose value did not depend on
+ * `open`.
+ */
+interface IMemoizedNode {
+  value: unknown;
+  size: number;
+  components: string[];
+}
+
 /** How one value is resolved. */
 interface IWalk {
   tally: ITally;
@@ -31,8 +41,17 @@ interface IWalk {
    */
   open?: Set<string>;
 
+  /** Active container objects on the current stack, refusing YAML object cycles. */
+  openObjects: Set<object>;
+
+  /** Shared acyclic container results within one group/open context. */
+  memo: Map<object, IMemoizedNode>;
+
   /** Characters that the text may still take. */
   budget?: { left: number };
+
+  /** Marks whether this walk hit an open `$ref` boundary. */
+  hitOpen?: boolean;
 }
 
 /** A target written into its users. */
@@ -86,18 +105,30 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
   const isData = (holder: object, key: string): boolean =>
     key.startsWith("x-") || normalized.isLiteral(holder, key);
 
-  /** The targets that a value refers to, outside of what they hold. */
-  const targetsOf = (value: unknown, targets: ITarget[] = []): ITarget[] => {
-    if (value === null || typeof value !== "object") return targets;
+  /** The distinct targets that a value refers to, outside of what they hold. */
+  const targetsOf = (
+    value: unknown,
+    targets: ITarget[] = [],
+    seen: WeakSet<object> = new WeakSet<object>(),
+    seenPointers: Set<string> = new Set<string>(),
+  ): ITarget[] => {
+    if (value === null || typeof value !== "object" || seen.has(value))
+      return targets;
+    seen.add(value);
     if (Array.isArray(value)) {
-      for (const element of value) targetsOf(element, targets);
+      for (const element of value)
+        targetsOf(element, targets, seen, seenPointers);
       return targets;
     }
     for (const [key, element] of Object.entries(value))
       if (key === "$ref" && typeof element === "string") {
         const target = normalized.referenceAt(element).target;
-        if (target !== undefined) targets.push(target);
-      } else if (!isData(value, key)) targetsOf(element, targets);
+        if (target !== undefined && !seenPointers.has(target.pointer)) {
+          seenPointers.add(target.pointer);
+          targets.push(target);
+        }
+      } else if (!isData(value, key))
+        targetsOf(element, targets, seen, seenPointers);
     return targets;
   };
 
@@ -158,7 +189,12 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
       return;
     }
     const tally = emptyTally();
-    const members = nameEachOther(targets, { tally, group });
+    const members = nameEachOther(targets, {
+      tally,
+      group,
+      openObjects: new Set(),
+      memo: new Map(),
+    });
     const digest = canonicalDigest({
       components: [...tally.components].sort(),
       members,
@@ -184,16 +220,29 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
       // The text of each target holds every other one at least once, nested in
       // the worst case. So this also bounds the depth of the walk below.
       const tally = emptyTally();
-      nameEachOther(targets, { tally, group });
+      nameEachOther(targets, {
+        tally,
+        group,
+        openObjects: new Set(),
+        memo: new Map(),
+      });
       if (tally.size * targets.length > MAX_INLINE_SIZE) return undefined;
     }
     const texts = new Map<string, IWrittenTarget>();
     const budget = { left: MAX_INLINE_SIZE };
+    const memo = new Map<object, IMemoizedNode>();
     try {
       for (const { pointer, value } of targets) {
         const tally = emptyTally();
         const open = new Set([pointer]);
-        const text = walk(value, { tally, group, open, budget });
+        const text = walk(value, {
+          tally,
+          group,
+          open,
+          openObjects: new Set(),
+          memo,
+          budget,
+        });
         texts.set(pointer, { value: text, ...tally });
       }
     } catch (error) {
@@ -208,32 +257,77 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
       spend(state, String(value).length);
       return value;
     }
-    // A container costs something, so that no walk is free.
-    spend(state, 1);
-    if (Array.isArray(value))
-      return value.map((element) => walk(element, state));
-
-    const written = (value as Record<string, unknown>)["$ref"];
-    const reference =
-      typeof written === "string" ? normalized.referenceAt(written) : undefined;
-    const target = reference?.target;
-    const { open } = state;
-    if (target === undefined || open?.has(target.pointer) === true) {
-      const own = attributesOf(value, reference !== undefined, state);
-      if (reference === undefined) return own;
-      spend(state, reference.reference.length);
-      return { $ref: reference.reference, ...own };
+    if (state.openObjects.has(value))
+      throw new Error("a Swagger schema contains an object cycle");
+    const cached = state.memo.get(value);
+    if (cached !== undefined) {
+      spend(state, cached.size);
+      for (const digest of cached.components)
+        state.tally.components.add(digest);
+      return cached.value;
     }
-    const own = attributesOf(value, true, state);
-    open?.add(target.pointer);
-    const content = contentOf(target, state);
-    open?.delete(target.pointer);
-    // The decoded pointer, so that every spelling of it is one contract.
-    if (content === undefined) return { $ref: `#${target.pointer}`, ...own };
-    if (Object.keys(own).length === 0) return content.value;
-    return content.value === null || typeof content.value !== "object"
-      ? own
-      : { ...content.value, ...own };
+    state.openObjects.add(value);
+    const sub: IWalk = {
+      tally: emptyTally(),
+      group: state.group,
+      open: state.open,
+      openObjects: state.openObjects,
+      memo: state.memo,
+      budget: state.budget,
+      hitOpen: false,
+    };
+    try {
+      // A container costs something, so that no walk is free.
+      spend(sub, 1);
+      let result: unknown;
+      if (Array.isArray(value))
+        result = value.map((element) => walk(element, sub));
+      else {
+        const written = (value as Record<string, unknown>)["$ref"];
+        const reference =
+          typeof written === "string"
+            ? normalized.referenceAt(written)
+            : undefined;
+        const target = reference?.target;
+        const { open } = sub;
+        if (target === undefined || open?.has(target.pointer) === true) {
+          if (target !== undefined) sub.hitOpen = true;
+          const own = attributesOf(value, reference !== undefined, sub);
+          if (reference === undefined) result = own;
+          else {
+            spend(sub, reference.reference.length);
+            result = { $ref: reference.reference, ...own };
+          }
+        } else {
+          const own = attributesOf(value, true, sub);
+          open?.add(target.pointer);
+          const content = contentOf(target, sub);
+          open?.delete(target.pointer);
+          // The decoded pointer, so that every spelling of it is one contract.
+          if (content === undefined)
+            result = { $ref: `#${target.pointer}`, ...own };
+          else if (Object.keys(own).length === 0) result = content.value;
+          else
+            result =
+              content.value === null || typeof content.value !== "object"
+                ? own
+                : { ...content.value, ...own };
+        }
+      }
+      state.tally.size += sub.tally.size;
+      for (const digest of sub.tally.components)
+        state.tally.components.add(digest);
+      if (sub.hitOpen) state.hitOpen = true;
+      else
+        state.memo.set(value, {
+          value: result,
+          size: sub.tally.size,
+          components: [...sub.tally.components],
+        });
+      return result;
+    } finally {
+      state.openObjects.delete(value);
+    }
   };
 
   /** What a target says, or nothing if its users name it. */
@@ -241,10 +335,12 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
     target: ITarget,
     state: IWalk,
   ): { value: unknown } | undefined => {
-    if (state.group.has(target.pointer))
+    if (state.group.has(target.pointer)) {
+      state.hitOpen = true;
       return state.open === undefined
         ? undefined
         : { value: walk(target.value, state) };
+    }
     const result = settled.get(target.pointer) ?? settle(target);
     if ("digest" in result) {
       state.tally.components.add(result.digest);
@@ -278,7 +374,12 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
   };
 
   return (value: unknown, tally: ITally): unknown =>
-    walk(value, { tally, group: new Set() });
+    walk(value, {
+      tally,
+      group: new Set(),
+      openObjects: new Set(),
+      memo: new Map(),
+    });
 };
 
 const emptyTally = (): ITally => ({ size: 0, components: new Set() });
