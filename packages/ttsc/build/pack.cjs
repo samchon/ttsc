@@ -440,7 +440,12 @@ function contents(native, owner, digests, now, configured, later) {
   const cache = configured || path.join(modules, ".cache", "ttsc");
   const identities = path.join(cache, "identities");
   const name = path.relative(modules, root).replace(/[^\w.@+-]/g, "_");
-  const record = path.join(identities, `package.${name.slice(-120)}.json`);
+  const rootHash = hash().update(root).digest("hex").slice(0, 16);
+  const suffix = name.slice(-96);
+  const record = path.join(
+    identities,
+    `package.${suffix ? `${suffix}.` : ""}${rootHash}.json`,
+  );
   const keepable = path.isAbsolute(cache);
 
   let kept;
@@ -526,19 +531,22 @@ function contents(native, owner, digests, now, configured, later) {
   };
 
   const known = new Map();
-  /** Digest of a separate file; undefined for one that is gone. */
+  const stampOf = (stat) =>
+    `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  /** Digest of a separate file; undefined for one that is gone or not a file. */
   const digestOf = (key) => {
     if (known.has(key)) return known.get(key);
     const file = path.join(root, key);
-    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
     let digest;
-    if (stat !== undefined) {
-      const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    if (stat !== undefined && stat.isFile()) {
+      const stamp = stampOf(stat);
       kept ??= keptFiles();
       if (kept[key]?.[0] === stamp) digest = kept[key][1];
       else {
-        digest = digestFile(file, stat.size);
-        if (stat.ctimeMs > 0 && now() - stat.ctimeMs > 2_000) {
+        digest = digestFile(file, Number(stat.size));
+        const ctimeMs = Number(stat.ctimeNs) / 1_000_000;
+        if (ctimeMs > 0 && now() - ctimeMs > 2_000) {
           kept[key] = [stamp, digest];
           unkept = true;
         }
@@ -548,13 +556,32 @@ function contents(native, owner, digests, now, configured, later) {
     return digest;
   };
   const isEdited = (key) => ![undefined, digests[key]].includes(digestOf(key));
+  let expectedDigests;
+  let installedStamp;
+  let installedAnswer = false;
   /** Whether the package on the disk is still the one this process runs. */
   const installed = () => {
     try {
-      return fs
+      const stat = fs.statSync(owner.filename, {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      if (stat === undefined || !stat.isFile()) {
+        installedStamp = undefined;
+        installedAnswer = false;
+        return false;
+      }
+      const stamp = stampOf(stat);
+      if (installedStamp === stamp) return installedAnswer;
+      expectedDigests ??= JSON.stringify(digests, null, 1);
+      installedAnswer = fs
         .readFileSync(owner.filename, "utf8")
-        .includes(JSON.stringify(digests, null, 1));
+        .includes(expectedDigests);
+      installedStamp = stamp;
+      return installedAnswer;
     } catch {
+      installedStamp = undefined;
+      installedAnswer = false;
       return false;
     }
   };

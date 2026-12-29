@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -54,10 +55,10 @@ export function test_a_patched_package_runs_its_separate_files(): void {
       // npm with `npm patch` or patch-package, Yarn's `node-modules` linker and
       // Bun's hoisted one patch the package in its ordinary place.
       ["node_modules/ttsc", "node_modules/.cache/ttsc/identities/package.ttsc"],
-      // pnpm. The name of the record keeps the end of a long folder name.
+      // pnpm. The name of the record keeps the end of a long folder name plus a root hash.
       [
         "node_modules/.pnpm/ttsc@1.2.3_patch_hash=ac956a6d8b6aa6765af11502ef68d129f11d9c9ebc78766dce99d20d11cda445_typescript@7.1.2/node_modules/ttsc",
-        "node_modules/.cache/ttsc/identities/package.tsc@1.2.3_patch_hash_ac956a6d8b6aa6765af11502ef68d129f11d9c9ebc78766dce99d20d11cda445_typescript@7.1.2_node_modules_ttsc",
+        "node_modules/.cache/ttsc/identities/package.56a6d8b6aa6765af11502ef68d129f11d9c9ebc78766dce99d20d11cda445_typescript@7.1.2_node_modules_ttsc",
       ],
       // Yarn's `pnpm` linker names the folder of the package otherwise.
       [
@@ -107,8 +108,15 @@ export function test_a_patched_package_runs_its_separate_files(): void {
       next.label();
       if (record === undefined) assert.notDeepEqual(next.read(), [], root);
       else {
+        const rootHash = crypto
+          .createHash("sha256")
+          .update(root)
+          .digest("hex")
+          .slice(0, 16);
         assert.deepEqual(next.read(), [], root);
-        assert.ok(fs.existsSync(path.join(parent, name, `${record}.json`)));
+        assert.ok(
+          fs.existsSync(path.join(parent, name, `${record}.${rootHash}.json`)),
+        );
       }
     }
 
@@ -202,7 +210,12 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     "identities",
   ]);
   const records = fs.readdirSync(path.join(cache, "identities"));
-  assert.deepEqual(records, ["package.ttsc.json"]);
+  const countedHash = crypto
+    .createHash("sha256")
+    .update(root)
+    .digest("hex")
+    .slice(0, 16);
+  assert.deepEqual(records, [`package.ttsc.${countedHash}.json`]);
   // Every settled file that was read answers for the later processes.
   const others = ask(root, settled);
   assert.equal(others.label(), undefined);
@@ -423,11 +436,23 @@ function ask(
       ++stats;
       const stat = fs.statSync(file, options);
       if (stat === undefined || changed === undefined) return stat;
+      const originalCtimeMs = Number(stat.ctimeMs);
       const ctimeMs =
         typeof changed === "function"
-          ? changed(file, Number(stat.ctimeMs))
+          ? changed(file, originalCtimeMs)
           : changed;
-      return { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs };
+      if (ctimeMs === originalCtimeMs) return stat;
+      const ctimeNs = BigInt(Math.trunc(ctimeMs)) * 1_000_000n;
+      return {
+        dev: stat.dev,
+        ino: stat.ino,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        mtimeNs: "mtimeNs" in stat ? stat.mtimeNs : 0n,
+        ctimeMs: options?.bigint ? BigInt(Math.trunc(ctimeMs)) : ctimeMs,
+        ctimeNs,
+        isFile: () => stat.isFile(),
+      };
     },
   };
   const filename = path.join(root, "lib", "contents.js");
