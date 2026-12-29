@@ -14,6 +14,7 @@ import {
   DIRECTORY_INPUT_HASH,
   discoverConfigInputs,
   observeConfigCandidate,
+  validatePluginEntryKeys,
 } from "../../../../../packages/ttsc/src/internal/configInput";
 import { traceNativeIncarnation } from "../../../../../packages/ttsc/src/internal/traceNativeIncarnation";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
@@ -31,7 +32,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Verify `traceNativeIncarnation` parses a valid proc view and rejects
  *    non-Linux, unstable, or malformed proc fixtures.
  * 4. Verify `nearestPackageType`, `startsWithConfigDirTemplate`, template option
- *    lists, and `nativeEnvironmentName` across platforms.
+ *    lists, `nativeEnvironmentName`, and `validatePluginEntryKeys` across
+ *    platforms and key insertion orders.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises each shared owner directly over real temporary files, authored proc fixtures, and injected spawn stubs.
  * @evidence contracts/testing.md#independent-expectations Expected SHA-256 digests, directory markers, JSONL event sequences, and platform names are independently authored literals.
@@ -346,6 +348,62 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
       assert.equal(nativeEnvironmentName("Path", "linux"), "Path");
     },
   );
+
+  ledger.row("validatePluginEntryKeys rejects deterministically", () => {
+    const allowed = new Set([
+      "enabled",
+      "name",
+      "stage",
+      "transform",
+      "configFile",
+    ]);
+    validatePluginEntryKeys("@ttsc/example", undefined, allowed, "use config");
+    validatePluginEntryKeys("@ttsc/example", null, allowed, "use config");
+    validatePluginEntryKeys(
+      "@ttsc/example",
+      { transform: "@ttsc/example", configFile: "example.config.ts" },
+      allowed,
+      "use config",
+    );
+    validatePluginEntryKeys("@ttsc/example", { transform: "@ttsc/example" }, [
+      "transform",
+      "configFile",
+    ]);
+
+    assert.throws(
+      () => validatePluginEntryKeys("@ttsc/example", { zebra: 1 }, allowed),
+      {
+        message:
+          '@ttsc/example: tsconfig plugin entry contains unsupported key "zebra"',
+      },
+    );
+    assert.throws(
+      () =>
+        validatePluginEntryKeys(
+          "@ttsc/example",
+          { zebra: 1, beta: 2, alpha: 3, transform: "@ttsc/example" },
+          allowed,
+          "place options in example.config.*",
+        ),
+      {
+        message:
+          '@ttsc/example: tsconfig plugin entry contains unsupported key "alpha"; place options in example.config.*',
+      },
+    );
+    assert.throws(
+      () =>
+        validatePluginEntryKeys(
+          "@ttsc/example",
+          { alpha: 3, zebra: 1, beta: 2 },
+          [...allowed],
+          "place options in example.config.*",
+        ),
+      {
+        message:
+          '@ttsc/example: tsconfig plugin entry contains unsupported key "alpha"; place options in example.config.*',
+      },
+    );
+  });
 
   ledger.throwIfFailed("Shared foundation helper failures");
 }
