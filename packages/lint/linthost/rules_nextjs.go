@@ -108,58 +108,29 @@ func nextjsDangerouslySetInnerHTMLSource(opening *shimast.Node) string {
   if attrNode == nil {
     return ""
   }
-  attr := attrNode.AsJsxAttribute()
-  if attr == nil || attr.Initializer == nil || attr.Initializer.Kind != shimast.KindJsxExpression {
+  initializer := attrNode.Initializer()
+  if initializer == nil || initializer.Kind != shimast.KindJsxExpression {
     return ""
   }
-  container := attr.Initializer.AsJsxExpression()
-  if container == nil {
-    return ""
-  }
-  expression := stripParens(container.Expression)
+  expression := stripParens(initializer.Expression())
   if expression == nil || expression.Kind != shimast.KindObjectLiteralExpression {
     return ""
   }
-  object := expression.AsObjectLiteralExpression()
-  if object == nil || object.Properties == nil {
-    return ""
-  }
-  properties := object.Properties.Nodes
+  properties := expression.Properties()
   for i := len(properties) - 1; i >= 0; i-- {
-    propertyNode := properties[i]
-    if propertyNode == nil {
+    property := properties[i]
+    if property.Kind == shimast.KindSpreadAssignment {
       return ""
     }
-    if propertyNode.Kind == shimast.KindSpreadAssignment {
+    name, known := staticPropertyName(property.Name())
+    if !known {
       return ""
     }
-
-    switch propertyNode.Kind {
-    case shimast.KindPropertyAssignment:
-      property := propertyNode.AsPropertyAssignment()
-      if property == nil {
-        return ""
+    if name == "__html" {
+      if property.Kind != shimast.KindPropertyAssignment {
+        return "" // A shorthand, a method or an accessor shows no text.
       }
-      name, known := staticPropertyName(property.Name())
-      if !known {
-        return ""
-      }
-      if name == "__html" {
-        return stringLiteralText(stripParens(property.Initializer))
-      }
-    case shimast.KindShorthandPropertyAssignment,
-      shimast.KindMethodDeclaration,
-      shimast.KindGetAccessor,
-      shimast.KindSetAccessor:
-      name, known := staticPropertyName(propertyNode.Name())
-      if !known {
-        return ""
-      }
-      if name == "__html" {
-        return ""
-      }
-    default:
-      return ""
+      return stringLiteralText(stripParens(property.Initializer()))
     }
   }
   return ""
@@ -179,9 +150,6 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
   }
   asyncBindings := map[string]*shimast.Node{}
   for _, stmt := range file.Statements() {
-    if stmt == nil {
-      continue
-    }
     if stmt.Kind == shimast.KindFunctionDeclaration {
       name := identifierText(stmt.AsFunctionDeclaration().Name())
       if name != "" && hasAsyncModifier(stmt) {
@@ -193,11 +161,7 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
       continue
     }
     if stmt.Kind == shimast.KindVariableStatement {
-      decls := stmt.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations
-      if decls == nil {
-        continue
-      }
-      for _, decl := range decls.Nodes {
+      for _, decl := range stmt.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes {
         name := identifierText(decl.AsVariableDeclaration().Name())
         if name == "" || !isAsyncFunction(stripParens(decl.AsVariableDeclaration().Initializer)) {
           continue
@@ -207,9 +171,6 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
     }
   }
   for _, stmt := range file.Statements() {
-    if stmt == nil {
-      continue
-    }
     if stmt.Kind == shimast.KindExportDeclaration {
       name := nextjsLocalDefaultExport(stmt.AsExportDeclaration())
       if text := identifierText(name); nextjsIsCapitalized(text) && asyncBindings[text] != nil {
@@ -430,9 +391,6 @@ func nextjsNoTypos(ctx *Context, file *shimast.Node) {
   }
   wanted := []string{"getStaticProps", "getStaticPaths", "getServerSideProps"}
   for _, stmt := range file.Statements() {
-    if stmt == nil {
-      continue
-    }
     nameNode := nextjsExportedNameNode(stmt)
     name := identifierText(nameNode)
     if name == "" {
@@ -504,17 +462,9 @@ func nextjsWalkOpeningLike(ctx *Context, visit func(*shimast.Node)) {
   }, visit)
 }
 
+// nextjsJSXName returns the tag of an opening or a self-closing element.
 func nextjsJSXName(opening *shimast.Node) string {
-  if opening == nil {
-    return ""
-  }
-  switch opening.Kind {
-  case shimast.KindJsxOpeningElement:
-    return shimast.NodeText(opening.AsJsxOpeningElement().TagName)
-  case shimast.KindJsxSelfClosingElement:
-    return shimast.NodeText(opening.AsJsxSelfClosingElement().TagName)
-  }
-  return ""
+  return shimast.NodeText(opening.TagName())
 }
 
 func nextjsJSXAttr(opening *shimast.Node, name string) *shimast.Node {
@@ -595,9 +545,6 @@ func nextjsIsCapitalized(name string) bool {
 // below the working directory starts there, so that a project kept in a folder
 // such as `/app` is not read as an app router.
 func nextjsFilePath(ctx *Context) string {
-  if ctx.File == nil {
-    return ""
-  }
   path := filepath.ToSlash(string(ctx.File.FileName()))
   root := strings.TrimSuffix(filepath.ToSlash(ctx.CurrentDirectory), "/")
   if len(path) > len(root) && path[len(root)] == '/' && strings.EqualFold(path[:len(root)], root) {

@@ -35,9 +35,6 @@ func (maxLinesPerFunction) Visits() []shimast.Kind {
   }
 }
 func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
-  if node == nil || ctx == nil || ctx.File == nil {
-    return
-  }
   // A function called where it stands wraps the code around it, so ESLint leaves
   // it out by default.
   if node.Body() == nil || callOfFunction(node) != nil {

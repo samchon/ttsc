@@ -4,7 +4,6 @@ import (
   "math"
   "slices"
   "strconv"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -19,11 +18,7 @@ type radix struct{}
 func (radix) Name() string           { return "radix" }
 func (radix) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindCallExpression} }
 func (radix) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil {
-    return
-  }
-  if !readsParseInt(ctx, call.Expression) {
+  if !readsParseInt(ctx, node.Expression()) {
     return
   }
   args := node.Arguments()
@@ -62,17 +57,10 @@ func (radix) Check(ctx *Context, node *shimast.Node) {
 }
 
 // radixLiteralIsValid reports whether a numeric literal is an integer from 2
-// through 36, the range parseInt accepts as a radix.
+// through 36, the range parseInt accepts as a radix. The scanner spells every
+// literal, such as `0x10` and `1_0`, as the decimal number it stands for.
 func radixLiteralIsValid(text string) bool {
-  clean := strings.ReplaceAll(text, "_", "")
-  value, err := strconv.ParseFloat(clean, 64)
-  if err != nil {
-    parsed, intErr := strconv.ParseInt(clean, 0, 64)
-    if intErr != nil {
-      return false
-    }
-    value = float64(parsed)
-  }
+  value, _ := strconv.ParseFloat(text, 64)
   return value == math.Trunc(value) && value >= 2 && value <= 36
 }
 

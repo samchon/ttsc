@@ -151,11 +151,7 @@ func runJestExpectExpect(ctx *Context, root *shimast.Node) {
     if callback == nil {
       return
     }
-    body := callback.Body()
-    if body == nil {
-      return
-    }
-    if !bodyAsserts(ctx, unitTestTool, body, "expect") {
+    if !bodyAsserts(ctx, unitTestTool, callback.Body(), "expect") {
       ctx.Report(node, "Jest test has no assertion.")
     }
   })
@@ -330,9 +326,6 @@ func runJestValidExpect(ctx *Context, root *shimast.Node) {
 
 func runJestPreferToHaveLength(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, func(chain []string) bool {
-    if len(chain) == 0 {
-      return false
-    }
     switch chain[len(chain)-1] {
     case "toBe", "toEqual", "toStrictEqual":
       return true
@@ -414,9 +407,6 @@ func runJestNoTestReturnStatement(ctx *Context, root *shimast.Node) {
 
 func runJestRequireToThrowMessage(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, func(chain []string) bool {
-    if len(chain) == 0 {
-      return false
-    }
     last := chain[len(chain)-1]
     return (last == "toThrow" || last == "toThrowError") && !expectsNoThrow(chain)
   }, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {

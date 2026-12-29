@@ -35,9 +35,6 @@ func (maxStatements) Visits() []shimast.Kind {
   }
 }
 func (maxStatements) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   body := node.Body()
   if body == nil || body.Kind != shimast.KindBlock {
     return

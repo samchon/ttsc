@@ -18,6 +18,7 @@ package linthost
 
 import (
   "fmt"
+  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -33,9 +34,6 @@ func (maxLines) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (maxLines) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   src := ctx.File.Text()
   count := countSourceLines(src)
   if count <= maxLinesLimit {
@@ -43,38 +41,13 @@ func (maxLines) Check(ctx *Context, node *shimast.Node) {
   }
   // Anchor at the start of line `max+1` — the first line that pushed
   // the file past the limit. ESLint matches this anchor so editor
-  // squiggles land on the offending row.
-  pos := nthLineStart(src, maxLinesLimit)
-  if pos < 0 || pos >= len(src) {
-    pos = 0
+  // squiggles land on the offending row. The count proves that `max`
+  // newlines stand in front of that line and a character in it.
+  pos := 0
+  for range maxLinesLimit {
+    pos += strings.IndexByte(src[pos:], '\n') + 1
   }
-  end := pos + 1
-  if end > len(src) {
-    end = len(src)
-  }
-  if end <= pos {
-    end = pos + 1
-  }
-  ctx.ReportRange(pos, end, fmt.Sprintf("File has too many lines (%d). Maximum allowed is %d.", count, maxLinesLimit))
-}
-
-// nthLineStart returns the byte offset where the (`n`+1)-th line
-// begins (0-indexed: passing 0 returns 0, passing 1 returns the byte
-// after the first `\n`). Returns -1 when the file has fewer lines.
-func nthLineStart(src string, n int) int {
-  if n <= 0 {
-    return 0
-  }
-  seen := 0
-  for i := 0; i < len(src); i++ {
-    if src[i] == '\n' {
-      seen++
-      if seen == n {
-        return i + 1
-      }
-    }
-  }
-  return -1
+  ctx.ReportRange(pos, pos+1, fmt.Sprintf("File has too many lines (%d). Maximum allowed is %d.", count, maxLinesLimit))
 }
 
 // countSourceLines returns the number of lines in `src`. Every `\n`

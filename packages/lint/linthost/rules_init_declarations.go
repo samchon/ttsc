@@ -25,10 +25,6 @@ func (initDeclarations) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindVariableDeclarationList}
 }
 func (initDeclarations) Check(ctx *Context, node *shimast.Node) {
-  list := node.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil || node.Parent == nil {
-    return
-  }
   if node.Flags&(shimast.NodeFlagsConst|shimast.NodeFlagsUsing|shimast.NodeFlagsAmbient) != 0 ||
     ctx.File.IsDeclarationFile ||
     hasModifier(node.Parent, shimast.KindDeclareKeyword) {
@@ -38,12 +34,8 @@ func (initDeclarations) Check(ctx *Context, node *shimast.Node) {
   case shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement:
     return
   }
-  for _, decl := range list.Declarations.Nodes {
-    if decl == nil {
-      continue
-    }
-    v := decl.AsVariableDeclaration()
-    if v == nil || v.Initializer != nil {
+  for _, decl := range node.AsVariableDeclarationList().Declarations.Nodes {
+    if decl.Initializer() != nil {
       continue
     }
     ctx.Report(decl, "Expected variable declaration to be initialized.")

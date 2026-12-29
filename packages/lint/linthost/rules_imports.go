@@ -22,9 +22,6 @@ func (noImportTypeSideEffects) Check(ctx *Context, node *shimast.Node) {
     return
   }
   clause := decl.ImportClause.AsImportClause()
-  if clause == nil {
-    return
-  }
   // `import type { … }` already hoists the modifier; nothing to do.
   if clause.PhaseModifier == shimast.KindTypeKeyword {
     return

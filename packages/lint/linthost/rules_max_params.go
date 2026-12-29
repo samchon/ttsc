@@ -36,9 +36,6 @@ func (maxParams) Visits() []shimast.Kind {
   }
 }
 func (maxParams) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   params := node.Parameters()
   if len(params) <= maxParamsLimit {
     return

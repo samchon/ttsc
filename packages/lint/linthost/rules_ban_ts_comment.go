@@ -63,6 +63,7 @@ type resolvedBanTsCommentOptions struct {
   nocheck                  tsDirectivePolicy
 }
 
+// policy returns the mode of one of the four directives.
 func (o resolvedBanTsCommentOptions) policy(directive string) tsDirectivePolicy {
   switch directive {
   case "check":
@@ -71,10 +72,8 @@ func (o resolvedBanTsCommentOptions) policy(directive string) tsDirectivePolicy 
     return o.expectError
   case "ignore":
     return o.ignore
-  case "nocheck":
-    return o.nocheck
   }
-  return tsDirectivePolicy{}
+  return o.nocheck
 }
 
 // resolveBanTsCommentOptions merges the decoded options over the upstream
@@ -155,9 +154,6 @@ var banTsCommentOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessa
 })
 
 func (banTsComment) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   text := ctx.File.Text()
   // Cheap short-circuit: every supported directive contains this
   // substring, so directive-free files skip the comment re-scan entirely
@@ -222,14 +218,9 @@ func reportTsIgnoreInsteadOfExpectError(ctx *Context, text string, pos, end int)
   const message = "Use `@ts-expect-error` instead of `@ts-ignore`, as `@ts-ignore` will do nothing if the following line is error-free."
   // Search the comment body (both `//` and `/*` delimiters are two bytes),
   // mirroring upstream's comment.value.replace(/@ts-ignore/, ...) which
-  // rewrites the first occurrence in the delimiter-free value.
-  body := text[pos:end]
-  index := strings.Index(body[2:], "@ts-ignore")
-  if index < 0 {
-    ctx.ReportRange(pos, end, message)
-    return
-  }
-  editPos := pos + 2 + index
+  // rewrites the first occurrence in the delimiter-free value. The comment was
+  // matched as an `ignore` directive, so it holds one.
+  editPos := pos + 2 + strings.Index(text[pos+2:end], "@ts-ignore")
   ctx.ReportRangeSuggestion(
     pos,
     end,

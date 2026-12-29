@@ -27,13 +27,7 @@ func (jsdocCheckTagNamesHintRule) Check(ctx *publicrule.ProjectContext) {
 }
 func (jsdocCheckTagNamesHintRule) AcceptsTtscLintOptions() bool { return false }
 func (jsdocCheckTagNamesHintRule) NeedsTypeChecker() bool       { return false }
-func (jsdocCheckTagNamesHintRule) Hints(ctx *publicrule.HintContext) []publicrule.Hint {
-  if ctx == nil {
-    return nil
-  }
-  if _, ok := ctx.State.(jsdocCheckTagNamesHintState); !ok {
-    return nil
-  }
+func (jsdocCheckTagNamesHintRule) Hints(*publicrule.HintContext) []publicrule.Hint {
   tags := make([]string, 0, len(knownJSDocTags))
   for tag := range knownJSDocTags {
     tags = append(tags, tag)

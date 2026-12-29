@@ -38,9 +38,6 @@ func (maxNestedCallbacks) Visits() []shimast.Kind {
   }
 }
 func (maxNestedCallbacks) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   if !isCallbackFunction(node) {
     return
   }

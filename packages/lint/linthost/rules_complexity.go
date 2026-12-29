@@ -50,9 +50,6 @@ func (complexity) Visits() []shimast.Kind {
   }
 }
 func (complexity) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   score := 1
   var walk func(*shimast.Node) bool
   walk = func(child *shimast.Node) bool {

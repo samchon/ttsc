@@ -30,9 +30,6 @@ func (maxClassesPerFile) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (maxClassesPerFile) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   var classes []*shimast.Node
   forEachFileNodeOf(ctx, []shimast.Kind{
     shimast.KindClassDeclaration,

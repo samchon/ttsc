@@ -58,11 +58,7 @@ func jsxAttrs(opening *shimast.Node) (map[string]jsxAttr, bool) {
       continue
     }
     attr := prop.AsJsxAttribute()
-    name := jsxAttrName(attr.Name())
-    if name == "" {
-      continue
-    }
-    out[name] = jsxAttr{
+    out[jsxAttrName(attr.Name())] = jsxAttr{
       node:    prop,
       value:   jsxAttrValue(attr.Initializer),
       known:   jsxAttrValueKnown(attr.Initializer),
@@ -253,13 +249,10 @@ func jsxChildrenHaveAccessibleContent(children *shimast.NodeList) bool {
     return false
   }
   for _, child := range children.Nodes {
-    if child == nil {
-      continue
-    }
     switch child.Kind {
     case shimast.KindJsxText:
       text := child.AsJsxText()
-      if text != nil && !text.ContainsOnlyTriviaWhiteSpaces && strings.TrimSpace(text.Text) != "" {
+      if !text.ContainsOnlyTriviaWhiteSpaces && strings.TrimSpace(text.Text) != "" {
         return true
       }
     case shimast.KindJsxExpression:
@@ -306,9 +299,6 @@ func jsxMayHaveDescendantControl(children *shimast.NodeList) bool {
     return false
   }
   for _, child := range children.Nodes {
-    if child == nil {
-      continue
-    }
     switch child.Kind {
     case shimast.KindJsxExpression:
       expression := unwrapReferenceExpression(child.AsJsxExpression().Expression)
@@ -341,9 +331,6 @@ func jsxMayHaveTrackCaption(children *shimast.NodeList) bool {
     return false
   }
   for _, child := range children.Nodes {
-    if child == nil {
-      continue
-    }
     switch child.Kind {
     case shimast.KindJsxExpression:
       if jsxExpressionMayRender(child) {
@@ -945,11 +932,7 @@ type jsxA11yAriaProps struct{}
 func (jsxA11yAriaProps) Name() string           { return "jsx-a11y/aria-props" }
 func (jsxA11yAriaProps) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindJsxAttribute} }
 func (jsxA11yAriaProps) Check(ctx *Context, node *shimast.Node) {
-  attr := node.AsJsxAttribute()
-  if attr == nil || attr.Name() == nil {
-    return
-  }
-  name := strings.ToLower(jsxAttrName(attr.Name()))
+  name := strings.ToLower(jsxAttrName(node.Name()))
   if strings.HasPrefix(name, "aria-") && !jsxAriaProps[name] {
     ctx.Report(node, "Unknown ARIA property "+name+".")
   }
@@ -961,9 +944,6 @@ func (jsxA11yAriaProptypes) Name() string           { return "jsx-a11y/aria-prop
 func (jsxA11yAriaProptypes) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindJsxAttribute} }
 func (jsxA11yAriaProptypes) Check(ctx *Context, node *shimast.Node) {
   attr := node.AsJsxAttribute()
-  if attr == nil || attr.Name() == nil {
-    return
-  }
   name := strings.ToLower(jsxAttrName(attr.Name()))
   value := strings.ToLower(strings.TrimSpace(jsxAttrValue(attr.Initializer)))
   if !jsxAttrValueKnown(attr.Initializer) || value == "" {
@@ -1089,18 +1069,15 @@ func (jsxA11yAutocompleteValid) Check(ctx *Context, node *shimast.Node) {
 }
 
 func jsxStringLiteralAttrValue(attr jsxAttr) (string, bool) {
-  if attr.node == nil || attr.boolean {
+  initializer := attr.node.Initializer()
+  if initializer == nil {
     return "", false
   }
-  jsx := attr.node.AsJsxAttribute()
-  if jsx == nil || jsx.Initializer == nil {
-    return "", false
-  }
-  switch jsx.Initializer.Kind {
+  switch initializer.Kind {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return stringLiteralText(jsx.Initializer), true
+    return stringLiteralText(initializer), true
   case shimast.KindJsxExpression:
-    if expression := jsx.Initializer.AsJsxExpression().Expression; isStringLikeLiteral(expression) {
+    if expression := initializer.Expression(); isStringLikeLiteral(expression) {
       return stringLiteralText(expression), true
     }
   }
@@ -1290,40 +1267,30 @@ func (jsxA11yHtmlHasLang) Check(ctx *Context, node *shimast.Node) {
 }
 
 func jsxA11yHtmlLangIsStaticallyFalsy(attr jsxAttr) bool {
-  if attr.node == nil || attr.boolean {
+  initializer := attr.node.Initializer()
+  if initializer == nil {
     return false
   }
-  jsx := attr.node.AsJsxAttribute()
-  if jsx == nil || jsx.Initializer == nil {
+  if isStringLikeLiteral(initializer) {
+    return strings.TrimSpace(stringLiteralText(initializer)) == ""
+  }
+  if initializer.Kind != shimast.KindJsxExpression {
     return false
   }
-  if isStringLikeLiteral(jsx.Initializer) {
-    return strings.TrimSpace(stringLiteralText(jsx.Initializer)) == ""
-  }
-  if jsx.Initializer.Kind != shimast.KindJsxExpression {
-    return false
-  }
-  expression := jsx.Initializer.AsJsxExpression()
-  if expression == nil || expression.Expression == nil {
+  expression := initializer.Expression()
+  if expression == nil {
     return true
   }
-  switch expression.Expression.Kind {
+  switch expression.Kind {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return strings.TrimSpace(stringLiteralText(expression.Expression)) == ""
+    return strings.TrimSpace(stringLiteralText(expression)) == ""
   case shimast.KindFalseKeyword, shimast.KindNullKeyword:
     return true
   case shimast.KindNumericLiteral:
-    value := strings.ReplaceAll(numericLiteralText(expression.Expression), "_", "")
-    if integer, err := strconv.ParseInt(value, 0, 64); err == nil {
-      return integer == 0
-    }
-    if unsigned, err := strconv.ParseUint(value, 0, 64); err == nil {
-      return unsigned == 0
-    }
-    number, err := strconv.ParseFloat(value, 64)
-    return err == nil && number == 0
+    // The scanner spells every zero, such as `0x0` and `0.0`, as "0".
+    return numericLiteralText(expression) == "0"
   default:
-    return readsUndefined(expression.Expression)
+    return readsUndefined(expression)
   }
 }
 
@@ -1420,11 +1387,8 @@ func (jsxA11yLang) Check(ctx *Context, node *shimast.Node) {
 }
 
 func jsxA11yLangIsInvalid(attr jsxAttr) bool {
-  if attr.node == nil || attr.boolean {
-    return true
-  }
-  jsx := attr.node.AsJsxAttribute()
-  if jsx == nil || jsx.Initializer == nil {
+  initializer := attr.node.Initializer()
+  if initializer == nil {
     return true
   }
   validate := func(value string) bool {
@@ -1434,21 +1398,21 @@ func jsxA11yLangIsInvalid(attr jsxAttr) bool {
     _, err := language.Parse(value)
     return err != nil
   }
-  switch jsx.Initializer.Kind {
+  switch initializer.Kind {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return validate(stringLiteralText(jsx.Initializer))
+    return validate(stringLiteralText(initializer))
   case shimast.KindJsxExpression:
-    expression := jsx.Initializer.AsJsxExpression()
-    if expression == nil || expression.Expression == nil {
+    expression := initializer.Expression()
+    if expression == nil {
       return true
     }
-    switch expression.Expression.Kind {
+    switch expression.Kind {
     case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      return validate(stringLiteralText(expression.Expression))
+      return validate(stringLiteralText(expression))
     case shimast.KindTrueKeyword, shimast.KindFalseKeyword, shimast.KindNumericLiteral:
       return true
     default:
-      return readsUndefined(expression.Expression)
+      return readsUndefined(expression)
     }
   default:
     return false
@@ -1526,9 +1490,6 @@ func (jsxA11yNoAutofocus) Name() string           { return "jsx-a11y/no-autofocu
 func (jsxA11yNoAutofocus) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindJsxAttribute} }
 func (jsxA11yNoAutofocus) Check(ctx *Context, node *shimast.Node) {
   attr := node.AsJsxAttribute()
-  if attr == nil || attr.Name() == nil {
-    return
-  }
   if name := jsxAttrName(attr.Name()); name != "autoFocus" && name != "autofocus" || jsxAttrValueIsAbsent(attr.Initializer) {
     return
   }
@@ -1819,9 +1780,6 @@ func jsxAnchorText(children *shimast.NodeList) (string, bool) {
   }
   var b strings.Builder
   for _, child := range children.Nodes {
-    if child == nil {
-      continue
-    }
     switch child.Kind {
     case shimast.KindJsxText:
       b.WriteString(child.AsJsxText().Text)

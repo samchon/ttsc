@@ -24,16 +24,12 @@ func (noEmpty) Visits() []shimast.Kind {
 }
 func (noEmpty) Check(ctx *Context, node *shimast.Node) {
   if node.Kind == shimast.KindSwitchStatement {
-    statement := node.AsSwitchStatement()
-    if statement == nil || statement.CaseBlock == nil {
+    caseBlock := node.AsSwitchStatement().CaseBlock
+    if len(caseBlock.AsCaseBlock().Clauses.Nodes) != 0 {
       return
     }
-    caseBlock := statement.CaseBlock.AsCaseBlock()
-    if caseBlock == nil || caseBlock.Clauses != nil && len(caseBlock.Clauses.Nodes) != 0 {
-      return
-    }
-    if !emptyBracedBodyHasComment(ctx.File, statement.CaseBlock) {
-      ctx.Report(statement.CaseBlock, "Empty switch statement.")
+    if !emptyBracedBodyHasComment(ctx.File, caseBlock) {
+      ctx.Report(caseBlock, "Empty switch statement.")
     }
     return
   }
@@ -91,16 +87,15 @@ func (noEmptyFunction) Check(ctx *Context, node *shimast.Node) {
   }
   options, _ := noEmptyFunctionOptionsCache.getForContext(ctx)
   kind := noEmptyFunctionKind(node)
-  if kind == "" || noEmptyFunctionAllowed(node, kind, options.Allow) || emptyBracedBodyHasComment(ctx.File, body) {
+  if noEmptyFunctionAllowed(node, kind, options.Allow) || emptyBracedBodyHasComment(ctx.File, body) {
     return
   }
   ctx.Report(body, "Unexpected empty "+noEmptyFunctionLabel(kind)+".")
 }
 
+// noEmptyFunctionKind returns the name that `allow` has for a node the rule
+// visits.
 func noEmptyFunctionKind(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
   switch node.Kind {
   case shimast.KindArrowFunction:
     return "arrowFunctions"
@@ -118,17 +113,15 @@ func noEmptyFunctionKind(node *shimast.Node) string {
       return "asyncMethods"
     }
     return "methods"
-  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression:
-    if isGeneratorFunction(node) {
-      return "generatorFunctions"
-    }
-    if hasAsyncModifier(node) {
-      return "asyncFunctions"
-    }
-    return "functions"
-  default:
-    return ""
   }
+  // A function declaration or a function expression is left.
+  if isGeneratorFunction(node) {
+    return "generatorFunctions"
+  }
+  if hasAsyncModifier(node) {
+    return "asyncFunctions"
+  }
+  return "functions"
 }
 
 func noEmptyFunctionAllowed(node *shimast.Node, kind string, allow []string) bool {
@@ -189,9 +182,6 @@ func noEmptyFunctionLabel(kind string) string {
 // comments cannot enter this range, and context-sensitive expression tokens
 // cannot occur because the body has no statements or switch clauses.
 func emptyBracedBodyHasComment(file *shimast.SourceFile, body *shimast.Node) bool {
-  if file == nil || body == nil {
-    return false
-  }
   opening := shimscanner.GetScannerForSourceFile(file, body.Pos())
   if opening.Token() != shimast.KindOpenBraceToken || opening.TokenEnd() > body.End() {
     return false
