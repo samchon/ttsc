@@ -16,13 +16,17 @@
  * declaration per file.
  */
 export * from "./ConfigJsonText";
+export * from "../compiler/internal/project/CONFIG_DIR_TEMPLATE_LIST_OPTIONS";
+export * from "../compiler/internal/project/CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS";
 export * from "../compiler/internal/project/compilerUsesCaseSensitiveFileNames";
 export * from "../compiler/internal/project/extendsSpecifiers";
 export * from "../compiler/internal/project/inheritDeclaration";
 export * from "../compiler/internal/project/jsconfigAllowsJavaScript";
+export * from "../compiler/internal/project/nearestPackageType";
 export * from "../compiler/internal/project/parseJsonc";
 export * from "../compiler/internal/project/projectReferenceConfig";
 export * from "../compiler/internal/project/resolveCompilerOptionPath";
 export * from "../compiler/internal/project/resolveTsconfigExtends";
+export * from "../compiler/internal/project/startsWithConfigDirTemplate";
 export * from "../compiler/internal/project/tsconfigExtendsFileCandidates";
 export * from "../plugin/internal/load/isRelativePluginSpecifier";

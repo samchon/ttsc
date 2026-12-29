@@ -62,6 +62,14 @@
       "types": "./src/internal/compilerInput.ts",
       "default": "./lib/internal/compilerInput.js"
     },
+    "./internal/config-input": {
+      "types": "./src/internal/configInput.ts",
+      "default": "./lib/internal/configInput.js"
+    },
+    "./internal/e2e-trace": {
+      "types": "./src/internal/SharedE2ETrace.ts",
+      "default": "./lib/internal/SharedE2ETrace.js"
+    },
     "./internal/unplugin-state": {
       "types": "./src/internal/unpluginState.ts",
       "default": "./lib/internal/unpluginState.js"
@@ -127,6 +135,14 @@
       "./internal/compiler-input": {
         "types": "./lib/internal/compilerInput.d.ts",
         "default": "./lib/internal/compilerInput.js"
+      },
+      "./internal/config-input": {
+        "types": "./lib/internal/configInput.d.ts",
+        "default": "./lib/internal/configInput.js"
+      },
+      "./internal/e2e-trace": {
+        "types": "./lib/internal/SharedE2ETrace.d.ts",
+        "default": "./lib/internal/SharedE2ETrace.js"
       },
       "./internal/unplugin-state": {
         "types": "./lib/internal/unpluginState.d.ts",

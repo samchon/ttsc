@@ -13,6 +13,7 @@ import { resolveCompilerOptionPath } from "./resolveCompilerOptionPath";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 import { resolveProjectIdentity } from "./resolveProjectIdentity";
 import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
+import { startsWithConfigDirTemplate } from "./startsWithConfigDirTemplate";
 
 /**
  * Read and resolve the project config subset used by ttsc.
@@ -189,7 +190,6 @@ const PATH_OPTIONS = new Set([
   "rootDir",
   "tsBuildInfoFile",
 ]);
-const CONFIG_DIR_TEMPLATE = "${configDir}";
 
 /** Restate paths whose anchor would move when a disk overlay consumes them. */
 function resolveOverlayTemplateOptions(
@@ -199,8 +199,7 @@ function resolveOverlayTemplateOptions(
   const { options, optionBaseDirs } = resolved;
   const output: Record<string, unknown> = {};
   const usesTemplate = (value: unknown): value is string =>
-    typeof value === "string" &&
-    value.toLowerCase().startsWith(CONFIG_DIR_TEMPLATE.toLowerCase());
+    typeof value === "string" && startsWithConfigDirTemplate(value);
   for (const key of PATH_OPTIONS) {
     const value = options[key];
     if (typeof value === "string") output[key] = value;
