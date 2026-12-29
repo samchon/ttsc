@@ -3472,7 +3472,7 @@ export class TsPrinter {
       comment.kind === SyntaxKind.SingleLineCommentTrivia ||
       comment.hasLeadingNewLine === true ||
       comment.hasTrailingNewLine === true ||
-      /[\r\n]/.test(comment.text)
+      /[\r\n\u2028\u2029]/.test(comment.text)
     );
   }
 
@@ -3621,13 +3621,15 @@ const templateText = (node: { text: string; rawText?: string }): string =>
  * raw template line terminators to LF; a lone LF is legal template text and
  * stays literal.
  */
+const NEEDS_TEMPLATE_ESCAPE = /[\\`\r]|\$\{/;
+const TEMPLATE_ESCAPE = /\\|`|\$\{|\r\n?/g;
+
 const escapeTemplateText = (text: string): string =>
-  text
-    .replace(/\\/g, "\\\\")
-    .replace(/`/g, "\\`")
-    .replace(/\$\{/g, "\\${")
-    .replace(/\r\n/g, "\\r\\n")
-    .replace(/\r/g, "\\r");
+  NEEDS_TEMPLATE_ESCAPE.test(text)
+    ? text.replace(TEMPLATE_ESCAPE, (match) =>
+        match === "\r\n" ? "\\r\\n" : match === "\r" ? "\\r" : `\\${match}`,
+      )
+    : text;
 
 /**
  * Whether a JSX text child means the same thing with a line break and

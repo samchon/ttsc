@@ -31,8 +31,17 @@ const f = factory;
  */
 export const test_printer_preserves_associativity_type_lists_and_shared_for_in =
   (): void => {
-    // 1. String `+` concatenation is associative and omits redundant parens;
-    // IEEE-754 numeric `+` and mixed-kind `+` keep parens.
+    // 1. CommaToken is associative (omits redundant right parens); string `+`
+    // concatenation is associative and omits redundant parens; IEEE-754 numeric
+    // `+` and mixed-kind `+` keep parens.
+    const sameComma = f.createBinaryExpression(
+      id("a"),
+      SyntaxKind.CommaToken,
+      f.createBinaryExpression(id("b"), SyntaxKind.CommaToken, id("c")),
+    );
+    assert.equal(print(sameComma), "a, b, c");
+    assert.equal(structure(print(sameComma)), structure("((a, b), c)"));
+
     const sameStringPlus = f.createBinaryExpression(
       str("a"),
       SyntaxKind.PlusToken,
@@ -124,6 +133,66 @@ export const test_printer_preserves_associativity_type_lists_and_shared_for_in =
       f.createCallExpression(id("f"), undefined, [less(), id("c")]),
     );
     assert.equal(print(unclosedLess), "f(a < b, c);");
+
+    // Object literal with shorthand skip followed by computed property name closing
+    // a type list, and with a trailing spread assignment (laterNameClosesTypeList).
+    const shorthandComputed = f.createObjectLiteralExpression([
+      f.createPropertyAssignment("x", less()),
+      f.createShorthandPropertyAssignment("s"),
+      f.createPropertyAssignment(
+        f.createComputedPropertyName(greaterParen()),
+        num("1"),
+      ),
+    ]);
+    assert.equal(print(shorthandComputed), "{ x: (a < b), s, [c > (d)]: 1 }");
+    assert.equal(
+      structure(`(${print(shorthandComputed)})`),
+      structure("({ x: (a < b), s, [(c > (d))]: 1 })"),
+    );
+
+    const shorthandSpread = f.createObjectLiteralExpression([
+      f.createPropertyAssignment("x", less()),
+      f.createShorthandPropertyAssignment("s"),
+      f.createSpreadAssignment(id("rest")),
+    ]);
+    assert.equal(print(shorthandSpread), "{ x: a < b, s, ...rest }");
+
+    // Work-count guard: shared subtrees hit `containsClosingOpener` and
+    // `startsWithOpener` memo caches instead of re-traversing repeated nodes.
+    let sharedRightReads = 0;
+    const sharedRight = new Proxy(
+      f.createBinaryExpression(id("d"), SyntaxKind.PlusToken, id("e")),
+      {
+        get(target, property, receiver) {
+          if (property === "kind") sharedRightReads++;
+          return Reflect.get(target, property, receiver);
+        },
+      },
+    );
+    const closingA = f.createBinaryExpression(
+      id("c"),
+      SyntaxKind.GreaterThanToken,
+      sharedRight,
+    );
+    const closingB = f.createBinaryExpression(
+      id("k"),
+      SyntaxKind.GreaterThanToken,
+      sharedRight,
+    );
+    const sharedTailExpr = f.createBinaryExpression(
+      less(),
+      SyntaxKind.BarToken,
+      f.createBinaryExpression(
+        f.createBinaryExpression(closingA, SyntaxKind.PlusToken, closingA),
+        SyntaxKind.PlusToken,
+        closingB,
+      ),
+    );
+    assert.equal(
+      print(f.createExpressionStatement(sharedTailExpr)),
+      "a < b | (c > d + e) + (c > d + e) + (k > d + e);",
+    );
+    assert.ok(sharedRightReads > 0);
 
     // 3. Shared DAG expression in a `for` initializer exercises exposesIn memoization.
     const sharedSafe = f.createBinaryExpression(
