@@ -38,27 +38,38 @@ export function test_snapshot_store_isolation_recovery_and_baseline_validation()
   const ledger = new TestFailureLedger();
 
   ledger.row(
-    "prepareSnapshot routes catch and finally recovery writes through injected operations",
+    "createSnapshotRecorder routes both snapshot and recovery writes through injected operations",
     () => {
       const root = TestProject.createProject({
         "tsconfig.json": '{"include":["src"]}\n',
         "src/main.ts": "export const value = 1;\n",
       });
+      const runId = prepareSnapshot(root);
+      assert.match(runId, /^[a-f0-9]{32}$/);
+      const view = resolveProjectView({
+        filename: path.join(root, "src", "main.ts"),
+        projectRoot: root,
+      });
+      assert.ok(view !== undefined);
       let writeAttempts = 0;
       const refuse = () => {
         writeAttempts += 1;
         throw Object.assign(new Error("read-only"), { code: "EROFS" });
       };
-      const token = prepareSnapshot(root, {
-        mkdirSync: refuse,
-        renameSync: refuse,
-        rmSync: () => undefined,
-        writeFileSync: refuse,
-      });
-      assert.match(token, /^nonce:[a-f0-9]{32}$/);
+      const store = createSnapshotStore();
+      assert.throws(() => {
+        store
+          .createSnapshotRecorder(runId, {
+            mkdirSync: refuse,
+            renameSync: refuse,
+            rmSync: () => undefined,
+            writeFileSync: refuse,
+          })
+          .record({ project: view });
+      }, AggregateError);
       assert.ok(
         writeAttempts >= 2,
-        "compaction and recovery must both use operations",
+        "snapshot and recovery writes must both use operations",
       );
       const metroDir = path.join(
         root,
@@ -75,8 +86,9 @@ export function test_snapshot_store_isolation_recovery_and_baseline_validation()
       assert.deepEqual(
         recoveryFiles,
         [],
-        "prepareSnapshot must not bypass injected operations to write host unhealthy recovery files",
+        "createSnapshotRecorder must not bypass injected operations to write host unhealthy recovery files",
       );
+      store.clear();
     },
   );
 
@@ -137,16 +149,24 @@ export function test_snapshot_store_isolation_recovery_and_baseline_validation()
       const runId = storeB.prepareSnapshot(root);
       assert.match(runId, /^[a-f0-9]{32}$/);
       assert.ok(storeB.readSnapshotState(root) !== undefined);
+      const view = resolveProjectView({
+        filename: path.join(root, "src", "main.ts"),
+        projectRoot: root,
+      });
+      assert.ok(view !== undefined);
       const refuse = () => {
         throw Object.assign(new Error("read-only"), { code: "EROFS" });
       };
-      const failedToken = storeA.prepareSnapshot(root, {
-        mkdirSync: refuse,
-        renameSync: refuse,
-        rmSync: () => undefined,
-        writeFileSync: refuse,
-      });
-      assert.match(failedToken, /^nonce:[a-f0-9]{32}$/);
+      assert.throws(() => {
+        storeA
+          .createSnapshotRecorder(runId, {
+            mkdirSync: refuse,
+            renameSync: refuse,
+            rmSync: () => undefined,
+            writeFileSync: refuse,
+          })
+          .record({ project: view });
+      }, AggregateError);
       assert.equal(
         storeA.readSnapshotState(root),
         undefined,
@@ -161,10 +181,6 @@ export function test_snapshot_store_isolation_recovery_and_baseline_validation()
         storeA.readSnapshotState(root) !== undefined,
         "clearing storeA releases its in-memory unhealthy state",
       );
-      const view = resolveProjectView({
-        filename: path.join(root, "src", "main.ts"),
-        projectRoot: root,
-      });
       storeA.createSnapshotRecorder(runId).record({ project: view });
     },
   );
@@ -265,7 +281,7 @@ export function test_snapshot_store_isolation_recovery_and_baseline_validation()
           environment: new Map(),
           membership: () => true,
           observe: (_file, opts) => {
-            observedPredicates.push(opts.nativePredicates);
+            observedPredicates.push(opts?.nativePredicates);
             return undefined;
           },
           variables,

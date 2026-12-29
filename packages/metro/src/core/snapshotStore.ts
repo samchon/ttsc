@@ -390,7 +390,7 @@ function prepareSnapshotWithHealth(
   } catch {
     reusable = false;
     try {
-      persistUnhealthySnapshot(unhealthySnapshots, base, pending, operations);
+      persistUnhealthySnapshot(unhealthySnapshots, base, pending, fs);
     } catch {
       // The returned token carries the failure when neither on-disk location
       // can. No consumer may turn that token into a reusable cache key.
@@ -402,12 +402,7 @@ function prepareSnapshotWithHealth(
       } catch {
         reusable = false;
         try {
-          persistUnhealthySnapshot(
-            unhealthySnapshots,
-            base,
-            pending,
-            operations,
-          );
+          persistUnhealthySnapshot(unhealthySnapshots, base, pending, fs);
         } catch {
           // The returned non-reusable token remains the final safety boundary.
         }

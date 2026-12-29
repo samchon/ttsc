@@ -341,7 +341,7 @@ export async function claimSharedCompile(
     );
     return published !== undefined &&
       published.fingerprint !== options.rejectedPublication &&
-      (await markUsed(canonicalStore, publication, io, published))
+      (await markUsed(canonicalStore, publication, published))
       ? {
           kind: "adopt",
           publication: published.value,
@@ -554,7 +554,7 @@ function holdLock(
           );
           if (refused.size === 0) REFUSED.delete(store);
         }
-        await markUsed(store, publication, io);
+        await markUsed(store, publication);
         let memo = BoundedMap.touch(MEMOS, store);
         if (memo === undefined) {
           memo = { manifests: new Map(), sizes: new Map() };
@@ -927,7 +927,6 @@ async function evictManifest(
 async function markUsed(
   store: string,
   file: string,
-  io: SharedCompilePayloads.IO = fs.promises,
   reader?: {
     fingerprint: string;
     keys: string[];
@@ -935,7 +934,7 @@ async function markUsed(
   },
 ): Promise<boolean> {
   const now = new Date();
-  await io.utimes(file, now, now).catch(() => undefined);
+  await fs.promises.utimes(file, now, now).catch(() => undefined);
   const uses = path.join(store, USES);
   const name = path.basename(file, ".json");
   // Released pruners look up everything before the last dot as the
@@ -958,42 +957,56 @@ async function markUsed(
     try {
       const refreshed =
         previous === marker &&
-        (await io.utimes(marker, now, now).then(
+        (await fs.promises.utimes(marker, now, now).then(
           () => true,
           () => false,
         ));
       if (!refreshed) {
-        await io.mkdir(uses, { recursive: true });
-        if (reader === undefined) await io.writeFile(marker, "");
+        await fs.promises.mkdir(uses, { recursive: true });
+        if (reader === undefined) await fs.promises.writeFile(marker, "");
         else {
           // Only complete lists may be visible during a concurrent prune.
           temporary = `${file}.${ProcessIdentity.name()}.${crypto.randomUUID()}.tmp`;
-          await io.writeFile(temporary, reader.keys.join("\n"));
-          await io.rename(temporary, marker);
+          await fs.promises.writeFile(temporary, reader.keys.join("\n"));
+          await fs.promises.rename(temporary, marker);
           temporary = undefined;
         }
       }
       if (reader && reader.keys.length !== 0) {
         const stored = await SharedCompilePayloads.list(store, reader.io);
         if (!reader.keys.every((key) => stored.has(key))) {
-          if (marker !== previous) await io.rm(marker, { force: true });
+          if (marker !== previous)
+            await fs.promises.rm(marker, { force: true });
           return false;
         }
       }
     } catch {
-      if (temporary !== undefined)
-        await io.rm(temporary, { force: true }).catch(() => undefined);
+      if (temporary !== undefined) {
+        try {
+          await fs.promises.rm(temporary, { force: true });
+        } catch {
+          // Best-effort cleanup of staged marker temp file.
+        }
+      }
       return false;
     }
     MARKERS.delete(owner);
     MARKERS.set(owner, marker);
-    if (previous !== undefined && previous !== marker)
-      await io.rm(previous, { force: true }).catch(() => undefined);
-    while (MARKERS.size > MAX_SHARED_MARKERS) {
-      const oldest = MARKERS.entries().next().value;
-      if (oldest === undefined) break;
+    if (previous !== undefined && previous !== marker) {
+      try {
+        await fs.promises.rm(previous, { force: true });
+      } catch {
+        // Best-effort cleanup of replaced marker file.
+      }
+    }
+    if (MARKERS.size > MAX_SHARED_MARKERS) {
+      const oldest = MARKERS.entries().next().value!;
       MARKERS.delete(oldest[0]);
-      await io.rm(oldest[1], { force: true }).catch(() => undefined);
+      try {
+        await fs.promises.rm(oldest[1], { force: true });
+      } catch {
+        // Best-effort cleanup of evicted marker file.
+      }
     }
     return true;
   });

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 import { compilerInputTextHash } from "ttsc/internal/compiler-input";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { TRANSFORM_RESULT_FILESYSTEM } from "../../../../../packages/unplugin/src/core/transform/cache/TRANSFORM_RESULT_FILESYSTEM";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
@@ -94,6 +95,7 @@ export function test_capture_reads_only_what_changed_since_the_last_generation()
   const last = walk(undefined);
   assert.equal(reads.size, names.length, "the first generation reads all");
   const accepted = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: last.hashes,
     inputSignatures: last.provenSignatures,
     membershipPolicy: policy,
@@ -190,6 +192,7 @@ export function test_capture_reads_only_what_changed_since_the_last_generation()
   };
   TRANSFORM_RESULT_FILESYSTEM.set(result, filesystem);
   const generation = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: policy,
     projectRoot: root,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -94,7 +95,7 @@ export async function test_shared_compile_and_signal_bounds_and_io(): Promise<vo
   );
 
   await ledger.rowAsync(
-    "claimSharedCompile routes markUsed rename failure cleanup and legacy lock prune through injected io",
+    "claimSharedCompile prunes expired legacy locks via io, handles lstat/rm errors, cleans up failed marker renames, and evicts markers past cap",
     async () => {
       const store = TestProject.tmpdir("ttsc-store-io-");
       const identity = "3".repeat(32);
@@ -103,16 +104,45 @@ export async function test_shared_compile_and_signal_bounds_and_io(): Promise<vo
         store,
         `${"5".repeat(32)}-${"6".repeat(32)}.lock`,
       );
-      fs.mkdirSync(legacyLock, { recursive: true });
+      const lstatFailLock = path.join(
+        store,
+        `${"7".repeat(32)}-${"8".repeat(32)}.lock`,
+      );
+      const rmFailLock = path.join(
+        store,
+        `${"9".repeat(32)}-${"a".repeat(32)}.lock`,
+      );
       const oldTime = new Date(Date.now() - 25 * 3_600_000);
-      fs.utimesSync(legacyLock, oldTime, oldTime);
+      for (const dir of [legacyLock, lstatFailLock, rmFailLock]) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.utimesSync(dir, oldTime, oldTime);
+      }
 
       const removedViaIo: string[] = [];
+      let lstatRejected = false;
+      let rmRejected = false;
       const pruneIo = new Proxy(fs.promises, {
         get(host, property) {
           const member = Reflect.get(host, property);
+          if (property === "lstat") {
+            return async (target: fs.PathLike, options?: fs.StatOptions) => {
+              if (String(target) === lstatFailLock) {
+                lstatRejected = true;
+                throw Object.assign(new Error("lstat refused"), {
+                  code: "EACCES",
+                });
+              }
+              return await fs.promises.lstat(target, options);
+            };
+          }
           if (property === "rm") {
             return async (target: fs.PathLike, options?: fs.RmOptions) => {
+              if (String(target) === rmFailLock) {
+                rmRejected = true;
+                throw Object.assign(new Error("rm refused"), {
+                  code: "EACCES",
+                });
+              }
               removedViaIo.push(String(target));
               return await fs.promises.rm(target, options);
             };
@@ -147,52 +177,87 @@ export async function test_shared_compile_and_signal_bounds_and_io(): Promise<vo
         removedViaIo.includes(legacyLock),
         "legacy .lock directory removal must route through injected io.rm",
       );
+      assert.equal(lstatRejected, true);
+      assert.equal(rmRejected, true);
 
-      const failedMarkerRm: string[] = [];
-      let renameAttempted = false;
-      const failRenameIo = new Proxy(fs.promises, {
-        get(host, property) {
-          const member = Reflect.get(host, property);
-          if (property === "rename") {
-            return async (from: fs.PathLike, to: fs.PathLike) => {
-              if (String(to).includes(`${path.sep}uses${path.sep}`)) {
-                renameAttempted = true;
-                throw Object.assign(new Error("injected rename failure"), {
-                  code: "EACCES",
-                });
-              }
-              return await fs.promises.rename(from, to);
-            };
-          }
-          if (property === "rm") {
-            return async (target: fs.PathLike, options?: fs.RmOptions) => {
-              failedMarkerRm.push(String(target));
-              return await fs.promises.rm(target, options);
-            };
-          }
-          return member;
-        },
-      });
+      // Place a directory at the exact adoption marker path so markUsed's rename fails and cleans up temporary.
+      const uses = path.join(store, "uses");
+      const markerEntries = fs.readdirSync(uses);
+      assert.equal(markerEntries.length, 1);
+      const ownerSuffix = markerEntries[0]!.slice(
+        markerEntries[0]!.indexOf(".") + 1,
+      );
+      const manifestPath = path.join(store, `${identity}-${state}.json`);
+      const fingerprint = crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(manifestPath))
+        .digest("hex");
+      const blockedMarker = path.join(
+        uses,
+        `${identity}-${state}.${fingerprint}_${ownerSuffix}`,
+      );
+      fs.mkdirSync(blockedMarker, { recursive: true });
       const claim = await claimSharedCompile(store, identity, state, {
         adopt: true,
         environment: {},
-        io: failRenameIo,
       });
-      assert.equal(
-        renameAttempted,
-        true,
-        "markUsed must route marker rename through injected io",
-      );
       assert.equal(
         claim?.kind,
         "compile",
         "failed markUsed rename must fall back to local compile claim",
       );
-      assert.ok(
-        failedMarkerRm.some((entry) => entry.endsWith(".tmp")),
-        "failed markUsed rename must clean up staged .tmp file via injected io.rm",
+      assert.deepEqual(
+        fs.readdirSync(store).filter((entry) => entry.endsWith(".tmp")),
+        [],
+        "failed markUsed rename must clean up staged .tmp file",
       );
       if (claim?.kind === "compile") claim.release();
+      fs.rmSync(blockedMarker, { force: true, recursive: true });
+
+      // Bound MARKERS across >256 distinct identities on one store and verify oldest marker eviction.
+      const capStore = TestProject.tmpdir("ttsc-store-marker-cap-");
+      const firstId = "0".padStart(32, "0");
+      const firstClaim = await claimSharedCompile(capStore, firstId, state, {
+        adopt: false,
+      });
+      assert.ok(firstClaim?.kind === "compile");
+      try {
+        await firstClaim.publish({
+          externalInputHashes: {},
+          externalInputRealpaths: {},
+          scratchDirectory: capStore,
+          result: {
+            type: "success",
+            typescript: { "a.ts": "export const a = 1;\n" },
+          },
+        });
+      } finally {
+        firstClaim.release();
+      }
+      const templateManifest = fs.readFileSync(
+        path.join(capStore, `${firstId}-${state}.json`),
+      );
+      for (let index = 1; index <= 256; index += 1) {
+        const id = index.toString(16).padStart(32, "0");
+        fs.writeFileSync(
+          path.join(capStore, `${id}-${state}.json`),
+          templateManifest,
+        );
+      }
+      for (let index = 1; index <= 256; index += 1) {
+        const id = index.toString(16).padStart(32, "0");
+        const adopted = await claimSharedCompile(capStore, id, state, {
+          adopt: true,
+          environment: {},
+        });
+        assert.ok(adopted?.kind === "adopt");
+      }
+      const remainingMarkers = fs.readdirSync(path.join(capStore, "uses"));
+      assert.equal(
+        remainingMarkers.some((entry) => entry.startsWith(`${firstId}-`)),
+        false,
+        "oldest marker beyond MAX_SHARED_MARKERS (256) must be evicted and removed",
+      );
     },
   );
 

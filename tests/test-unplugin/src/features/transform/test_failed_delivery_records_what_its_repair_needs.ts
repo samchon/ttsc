@@ -56,6 +56,7 @@ export function test_failed_delivery_records_what_its_repair_needs(): void {
     return {
       at,
       cached: {
+        authority: GenerationAuthority.INCOMPLETE,
         inputHashes: {},
         membershipPolicy: readProjectMembershipPolicy(tsconfig),
         projectRoot: root,
