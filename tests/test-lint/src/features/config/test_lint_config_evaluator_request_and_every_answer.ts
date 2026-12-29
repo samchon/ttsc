@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/internal/evaluateLintConfig";
+import { findNearestNodeModules } from "../../../../../packages/lint/src/internal/findNearestNodeModules";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
@@ -313,7 +314,7 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
         modules,
         name === "everywhere"
           ? path.join(sites.config, "node_modules")
-          : undefined,
+          : findNearestNodeModules(root),
         "another anchor's installation is linked",
       );
       assert.deepEqual(args.slice(0, args.indexOf("--project")), [
