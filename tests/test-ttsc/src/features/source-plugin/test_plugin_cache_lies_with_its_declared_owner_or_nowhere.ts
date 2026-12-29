@@ -17,7 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Place the cache for each form of a workspace declaration. Name the cache and
  *    the Go cache in the options and the environment.
- * 2. Make each level of the default location a link, a file or nothing.
+ * 2. Make each level of the default location a link, a file or nothing. On Linux,
+ *    give it a path that is no UTF-8 text.
  * 3. Tell a refused place from a failed write, and fail a write.
  * 4. Read the timestamps a cache entry can carry. Mark a cache as chosen, twice
  *    over a folder in the marker's place, and in a cache nobody may write.
@@ -274,6 +275,35 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
         { code: "ELOOP" },
         "an error of the file system is not a refused place",
       );
+    });
+  // Only Linux stores a name that is no text. Its lossy decoding is the name of
+  // another folder, which gets no cache either.
+  if (process.platform === "linux")
+    check("a path without a UTF-8 spelling", (directory) => {
+      const raw = Buffer.concat([
+        Buffer.from(`${directory}/native-`),
+        Buffer.from([0xff]),
+      ]);
+      const lookalike = path.join(directory, "native-\ufffd");
+      const alias = path.join(directory, "alias");
+      fs.mkdirSync(raw);
+      try {
+        fs.mkdirSync(lookalike);
+        fs.symlinkSync(raw, alias);
+        for (const place of [
+          SourceBuildCacheLayout.defaultWorkspaceCachePath,
+          SourceBuildCacheLayout.canonicalPluginCacheRoot,
+        ])
+          assert.throws(
+            () => place(cacheOf(alias)),
+            /cache path has no UTF-8 spelling/,
+            place.name,
+          );
+        assert.deepEqual(fs.readdirSync(raw), []);
+        assert.deepEqual(fs.readdirSync(lookalike), []);
+      } finally {
+        fs.rmdirSync(raw);
+      }
     });
   for (const other of ["cache/ttsc", "node_modules/.cache/other"])
     assert.throws(

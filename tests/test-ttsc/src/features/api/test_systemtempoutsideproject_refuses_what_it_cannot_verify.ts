@@ -17,7 +17,8 @@ import { assert, fs, path } from "../../internal/script-unit";
  *    `node_modules` leads to another store, and of one that takes no entry.
  * 3. Allocate without a usable directory, past a read-only one, and with an error
  *    that no other directory can repair.
- * 4. On Linux, bound a project whose name is no UTF-8 text.
+ * 4. On Linux, bound a project whose name is no UTF-8 text, and offer that name as
+ *    a temporary directory beside the folder its lossy decoding would name.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production selector and allocator on owned directories and compares the chosen places and the thrown errors.
  * @evidence contracts/testing.md#independent-expectations The authored directories, links and permissions decide every place.
@@ -127,6 +128,12 @@ export function test_systemtempoutsideproject_refuses_what_it_cannot_verify(): v
     fs.mkdirSync(bytes);
     try {
       fs.symlinkSync(bytes, link);
+      folder("parent", "p\ufffd");
+      assert.deepEqual(
+        [...systemTempOutsideProject.candidates(project, [], [link])],
+        [],
+        "neither the link nor the folder its target decodes to",
+      );
       assert.deepEqual(select(link), [undefined, undefined]);
       assert.equal(systemTempOutsideProject.allowsChild(parent, [link]), false);
       assert.equal(systemTempOutsideProject.allowsChild(other, [link]), true);

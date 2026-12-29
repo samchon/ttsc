@@ -1,10 +1,7 @@
-import { captureProcessOutput } from "../../../../../packages/ttsc/src/compiler/internal/captureProcessOutput";
 import { type CanonicalTempDirectoryOperations } from "../../../../../packages/ttsc/src/internal/CanonicalTempDirectoryOperations";
 import { createCanonicalTempDirectory } from "../../../../../packages/ttsc/src/internal/createCanonicalTempDirectory";
 import { createProjectTempDirectory } from "../../../../../packages/ttsc/src/internal/createProjectTempDirectory";
-import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
-import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
-import { selectedRecordIdentityTempParent } from "../../../../../packages/ttsc/src/plugin/internal/source/selectedRecordIdentityTempParent";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { assert, fs, path } from "../../internal/script-unit";
 
 /**
@@ -20,12 +17,10 @@ import { assert, fs, path } from "../../internal/script-unit";
  *    writes and cleanup remain below the original physical parent.
  * 2. Reject invalid prefixes, non-directory parents/children and escaped
  *    postflights.
- * 3. Select record-backed storage outside a project and in its managed cache, and
- *    refuse it anywhere else inside the project.
- * 4. Distinguish a POSIX byte path from a legitimate U+FFFD sibling before
- *    allocating directly or selecting ambient or record-backed storage.
+ * 3. On Linux, distinguish a byte path from a legitimate U+FFFD sibling before
+ *    allocating.
  *
- * @evidence contracts/testing.md#behavioral-verification createCanonicalTempDirectory pins its physical parent across alias retargeting and rejects invalid layouts. Descriptor output capture falls back to system storage when a record-backed parent has no usable string path.
+ * @evidence contracts/testing.md#behavioral-verification createCanonicalTempDirectory pins its physical parent across alias retargeting and rejects invalid layouts.
  * @evidence contracts/testing.md#independent-expectations The explicitly observed operation order, physical parent and literal victim sentinel independently define safe creation and deletion.
  * @evidence contracts/testing.md#distinguishing-cases Successful alias handoff contrasts with invalid prefixes, non-directories and escaped children. Linux also contrasts a non-UTF-8 parent and the ordinary U+FFFD directory its lossy decoding would name.
  * @evidence contracts/testing.md#execution-ownership Calls the creator directly using native operations and injected failure probes, and starts no process. Finally removes the owned fixture.
@@ -38,6 +33,7 @@ export function test_createcanonicaltempdirectory_retains_physical_cleanup_path(
   const safeParent = path.join(root, "safe");
   const project = path.join(root, "project");
   const alias = path.join(root, "temp-alias");
+  const ledger = new TestFailureLedger();
   fs.mkdirSync(safeParent);
   fs.mkdirSync(project);
   try {
@@ -92,76 +88,69 @@ export function test_createcanonicaltempdirectory_retains_physical_cleanup_path(
       "..",
       path.join("nested", "child"),
       `${path.sep}child`,
-    ]) {
+    ])
+      ledger.row(`the prefix ${JSON.stringify(prefix)}`, () =>
+        assert.throws(
+          () =>
+            createCanonicalTempDirectory(prefix, physicalParent, {
+              lstat: () => assert.fail("invalid prefix must not stat"),
+              mkdtemp: () => assert.fail("invalid prefix must not allocate"),
+              realpath: () => assert.fail("invalid prefix must not resolve"),
+            }),
+          /prefix must be a basename/,
+        ),
+      );
+    ledger.row("a child that is no directory", () =>
       assert.throws(
         () =>
-          createCanonicalTempDirectory(prefix, physicalParent, {
-            lstat: () => assert.fail("invalid prefix must not stat"),
-            mkdtemp: () => assert.fail("invalid prefix must not allocate"),
-            realpath: () => assert.fail("invalid prefix must not resolve"),
+          createCanonicalTempDirectory("child-", physicalParent, {
+            lstat: (location) => ({
+              isDirectory: () => location === physicalParent,
+            }),
+            mkdtemp: (prefix) => `${prefix}owned`,
+            realpath: () => physicalParent,
           }),
-        /prefix must be a basename/,
-      );
-    }
-    assert.throws(
-      () =>
-        createCanonicalTempDirectory("child-", physicalParent, {
-          lstat: (location) => ({
-            isDirectory: () => location === physicalParent,
+        /postflight is not a directory/,
+      ),
+    );
+    ledger.row("a parent that is no directory", () =>
+      assert.throws(
+        () =>
+          createCanonicalTempDirectory("child-", physicalParent, {
+            lstat: () => ({ isDirectory: () => false }),
+            mkdtemp: () => assert.fail("must not create below a file"),
+            realpath: () => physicalParent,
           }),
-          mkdtemp: (prefix) => `${prefix}owned`,
-          realpath: () => physicalParent,
-        }),
-      /postflight is not a directory/,
+        /parent is not a directory/,
+      ),
     );
-    assert.throws(
-      () =>
-        createCanonicalTempDirectory("child-", physicalParent, {
-          lstat: () => ({ isDirectory: () => false }),
-          mkdtemp: () => assert.fail("must not create below a file"),
-          realpath: () => physicalParent,
-        }),
-      /parent is not a directory/,
+    ledger.row("a child elsewhere", () =>
+      assert.throws(
+        () =>
+          createCanonicalTempDirectory("child-", physicalParent, {
+            lstat: () => ({ isDirectory: () => true }),
+            mkdtemp: (prefix) => `${prefix}owned`,
+            realpath: (location) =>
+              location === physicalParent ? physicalParent : escapedChild,
+          }),
+        /escaped its physical parent/,
+      ),
     );
-    assert.throws(
-      () =>
-        createCanonicalTempDirectory("child-", physicalParent, {
-          lstat: () => ({ isDirectory: () => true }),
-          mkdtemp: (prefix) => `${prefix}owned`,
-          realpath: (location) =>
-            location === physicalParent ? physicalParent : escapedChild,
-        }),
-      /escaped its physical parent/,
-    );
-    // Evaluator files stay out of a project, except in its managed cache.
-    for (const [records, selected] of [
-      [path.join(root, "records"), true],
-      [path.join(project, "records"), false],
-      [path.join(project, "node_modules", ".cache", "ttsc"), true],
-    ] as const) {
-      const identities = path.join(records, "identities");
-      fs.mkdirSync(identities, { recursive: true });
-      assert.equal(
-        selectedRecordIdentityTempParent(records, [project]),
-        selected ? identities : undefined,
-        records,
-      );
-    }
-    if (process.platform === "linux") verifyRawParent(root, project);
+    if (process.platform === "linux")
+      ledger.row("a parent without a UTF-8 name", () => verifyRawParent(root));
+    ledger.throwIfFailed("a temporary directory was created in a wrong place");
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
   }
 }
 
-/** Neither allocator may select the valid directory a raw path decodes to. */
-function verifyRawParent(root: string, project: string): void {
+/** The allocator may not select the valid directory a raw path decodes to. */
+function verifyRawParent(root: string): void {
   const raw = Buffer.concat([
     Buffer.from(`${root}/native-`),
     Buffer.from([0xff]),
   ]);
   const lookalike = path.join(root, "native-\ufffd");
-  const rawIdentities = Buffer.concat([raw, Buffer.from("/identities")]);
-  const lookalikeIdentities = path.join(lookalike, "identities");
   const alias = path.join(root, "raw-temp-alias");
   try {
     fs.mkdirSync(raw);
@@ -171,56 +160,13 @@ function verifyRawParent(root: string, project: string): void {
       () => createCanonicalTempDirectory("child-", alias),
       /temporary directory parent has no UTF-8 path/,
     );
-    assert.deepEqual(fs.readdirSync(lookalike), []);
-    const authoredCache = path.join(alias, "node_modules", ".cache", "ttsc");
-    assert.throws(
-      () => SourceBuildCacheLayout.defaultWorkspaceCachePath(authoredCache),
-      /cache path has no UTF-8 spelling/,
-    );
-    assert.throws(
-      () => SourceBuildCacheLayout.canonicalPluginCacheRoot(authoredCache),
-      /cache path has no UTF-8 spelling/,
-    );
     assert.deepEqual(fs.readdirSync(raw), []);
     assert.deepEqual(fs.readdirSync(lookalike), []);
     const legitimate = createCanonicalTempDirectory("child-", lookalike);
     assert.equal(path.dirname(legitimate), lookalike);
     fs.rmdirSync(legitimate);
-
-    fs.mkdirSync(rawIdentities);
-    fs.mkdirSync(lookalikeIdentities);
-    assert.equal(selectedRecordIdentityTempParent(alias, [project]), undefined);
-    assert.equal(
-      selectedRecordIdentityTempParent(lookalike, [alias, project]),
-      lookalikeIdentities,
-    );
-    const capture = captureProcessOutput(
-      { TTSC_PLUGIN_DESCRIPTOR_LOAD: "1", TTSC_PLUGIN_RECORD_ROOT: alias },
-      undefined,
-      project,
-    );
-    try {
-      assert.notEqual(
-        path.dirname(path.dirname(capture.stdoutPath)),
-        lookalikeIdentities,
-      );
-      assert.deepEqual(fs.readdirSync(lookalikeIdentities), []);
-    } finally {
-      capture.dispose();
-    }
-
-    const candidates = [
-      ...systemTempOutsideProject.candidates(project, [], [alias]),
-    ];
-    assert.ok(
-      candidates.every(
-        ({ directory, spelling }) =>
-          directory !== lookalike && spelling !== alias,
-      ),
-    );
   } finally {
     if (fs.existsSync(alias)) fs.unlinkSync(alias);
-    if (fs.existsSync(rawIdentities)) fs.rmdirSync(rawIdentities);
     if (fs.existsSync(raw)) fs.rmdirSync(raw);
   }
 }
