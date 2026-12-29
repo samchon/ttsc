@@ -62,6 +62,19 @@ func (r *fullProjectReporter) ReportSeverity(sev Severity, message string) {
   r.messages = append(r.messages, message)
 }
 
+type stubRule struct{}
+
+func (stubRule) Name() string           { return "unit/stub" }
+func (stubRule) Visits() []shimast.Kind { return nil }
+func (stubRule) Check(*Context, *shimast.Node) {
+}
+
+type stubProjectRule struct{}
+
+func (stubProjectRule) Name() string { return "unit/project-stub" }
+func (stubProjectRule) Check(*ProjectContext) {
+}
+
 type stubProjectResults struct{ result ProjectRuleResult }
 
 func (s stubProjectResults) ProjectResult(string) ProjectRuleResult { return s.result }
@@ -208,8 +221,20 @@ func TestContextAndRegistryFallbacks(t *testing.T) {
   }
   assertPanics(func() { Register(nil) })
   assertPanics(func() { RegisterProject(nil) })
-  _ = Registered()
-  _ = RegisteredProjects()
+  savedRegistry := append([]Rule(nil), registry...)
+  savedProjectRegistry := append([]ProjectRule(nil), projectRegistry...)
+  defer func() {
+    registry = savedRegistry
+    projectRegistry = savedProjectRegistry
+  }()
+  Register(stubRule{})
+  RegisterProject(stubProjectRule{})
+  if got := Registered(); len(got) != len(savedRegistry)+1 || got[len(got)-1].Name() != "unit/stub" {
+    t.Fatalf("Registered() = %+v", got)
+  }
+  if got := RegisteredProjects(); len(got) != len(savedProjectRegistry)+1 || got[len(got)-1].Name() != "unit/project-stub" {
+    t.Fatalf("RegisteredProjects() = %+v", got)
+  }
 
   // nativeProjectInputs + WalkProjectInputs skip/error control flow.
   dir := t.TempDir()
@@ -258,15 +283,37 @@ func TestContextAndRegistryFallbacks(t *testing.T) {
     t.Fatalf("trace.WalkDir: %v", err)
   }
   trace.Unavailable()
+  if !trace.Consistent() {
+    t.Fatal("trace should remain consistent on unchanged reads")
+  }
   if !trace.Stands(nil) {
     t.Fatal("trace should stand on unchanged native filesystem")
+  }
+  if NewProjectInputTrace(nil).Touches(filePath) {
+    t.Fatal("empty trace must not touch any path")
+  }
+  if !trace.Touches(sub + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "a.txt") {
+    t.Fatal("uncleanable parent-segment Touches argument must conservatively request replay")
+  }
+  if trace.Touches(filepath.Join(t.TempDir(), "unrelated-missing.txt")) {
+    t.Fatal("unrelated missing path must not touch recorded trace")
+  }
+  unindexedTrace := NewProjectInputTrace(nil)
+  _, _ = unindexedTrace.Stat(sub + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "a.txt")
+  if !unindexedTrace.Touches(filePath) || !unindexedTrace.Touches(filePath) {
+    t.Fatal("trace with an uncleanable read must become unindexed and request replay")
   }
   // nativeProjectInputs.WalkDir directly.
   if err := (nativeProjectInputs{}).WalkDir(dir, func(string, fs.DirEntry, error) error { return fs.SkipAll }); err != nil {
     t.Fatalf("native WalkDir: %v", err)
   }
 
-  // WalkProjectInputs root error, SkipAll, file SkipDir, ReadDir error (SkipDir + fatal), and callback error.
+  // WalkProjectInputs root SkipDir, root error, SkipAll, file SkipDir, ReadDir error (SkipDir + fatal), and callback error.
+  if err := WalkProjectInputs(nativeProjectInputs{}, dir, func(string, fs.DirEntry, error) error {
+    return fs.SkipDir
+  }); err != nil {
+    t.Fatalf("WalkProjectInputs root SkipDir: %v", err)
+  }
   if err := WalkProjectInputs(nativeProjectInputs{}, filepath.Join(dir, "missing"), func(_ string, _ fs.DirEntry, err error) error {
     return err
   }); err == nil {

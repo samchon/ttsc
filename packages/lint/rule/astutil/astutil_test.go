@@ -71,7 +71,10 @@ func TestAstutilHelpersAndBoundaryGuards(t *testing.T) {
     t.Fatalf("TokenRange must reject end > len(src), got (%d, %d)", p, e)
   }
 
-  // KeywordStart on generic function (type params + params + return type) and var statement.
+  // KeywordStart on first token, generic function (type params + params + return type), and var statement.
+  if got := KeywordStart(file, fnStmt, "export"); got != strings.Index(src, "export") {
+    t.Fatalf("KeywordStart(export) = %d, want %d", got, strings.Index(src, "export"))
+  }
   if got := KeywordStart(file, fnStmt, "function"); got != strings.Index(src, "function") {
     t.Fatalf("KeywordStart(function) = %d, want %d", got, strings.Index(src, "function"))
   }
@@ -83,6 +86,20 @@ func TestAstutilHelpersAndBoundaryGuards(t *testing.T) {
   }
   if KeywordStart(nil, fnStmt, "export") != -1 || KeywordStart(file, nil, "export") != -1 || KeywordStart(file, fnStmt, "") != -1 {
     t.Fatal("KeywordStart must reject nil or empty keyword")
+  }
+
+  // sortOpaqueSpans keeps sorted slices and orders out-of-order / equal-pos spans.
+  ordered := []opaqueSpan{{pos: 1, end: 3}, {pos: 5, end: 8}}
+  sortOpaqueSpans(ordered)
+  if ordered[0].pos != 1 || ordered[1].pos != 5 {
+    t.Fatalf("sortOpaqueSpans mutated already-sorted spans: %+v", ordered)
+  }
+  unsorted := []opaqueSpan{{pos: 10, end: 15}, {pos: 2, end: 9}, {pos: 2, end: 5}}
+  sortOpaqueSpans(unsorted)
+  if unsorted[0] != (opaqueSpan{pos: 2, end: 5}) ||
+    unsorted[1] != (opaqueSpan{pos: 2, end: 9}) ||
+    unsorted[2] != (opaqueSpan{pos: 10, end: 15}) {
+    t.Fatalf("sortOpaqueSpans failed to order spans: %+v", unsorted)
   }
 
   // Decorated class header skips decorator opaque spans.

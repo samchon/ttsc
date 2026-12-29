@@ -40,6 +40,12 @@ func (f *fakeLinkedCheckContext) LinkedCheckFileSystem() vfs.FS { return f.fs }
 
 func (f *fakeLinkedCheckContext) Env(name string) (string, bool) {
   if f.env == nil {
+    if recorded, ok := lintEnvironmentInputs()[name]; ok {
+      if recorded == nil {
+        return "", false
+      }
+      return *recorded, true
+    }
     return os.LookupEnv(name)
   }
   v, ok := f.env[name]

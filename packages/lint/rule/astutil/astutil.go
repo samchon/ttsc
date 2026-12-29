@@ -12,7 +12,8 @@
 package astutil
 
 import (
-  "sort"
+  "cmp"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -245,11 +246,24 @@ type opaqueSpan struct {
   end int
 }
 
+func compareOpaqueSpan(a, b opaqueSpan) int {
+  if c := cmp.Compare(a.pos, b.pos); c != 0 {
+    return c
+  }
+  return cmp.Compare(a.end, b.end)
+}
+
+func sortOpaqueSpans(spans []opaqueSpan) {
+  if slices.IsSortedFunc(spans, compareOpaqueSpan) {
+    return
+  }
+  slices.SortFunc(spans, compareOpaqueSpan)
+}
+
 // opaqueSpans uses parser classification because scanning alone cannot
 // distinguish regex bodies, template continuations and JSX text from code.
 func opaqueSpans(file *shimast.SourceFile, root *shimast.Node, end int, declarationPrefix bool) []opaqueSpan {
   spans := make([]opaqueSpan, 0)
-  sorted := true
   var walk func(*shimast.Node) bool
   walk = func(node *shimast.Node) bool {
     if node == nil || node.Pos() >= end {
@@ -262,11 +276,7 @@ func opaqueSpans(file *shimast.SourceFile, root *shimast.Node, end int, declarat
       declarationPrefix && kind == shimast.KindDecorator {
       start := shimscanner.GetTokenPosOfNode(node, file, false)
       if start >= 0 && node.End() > start && node.End() <= len(file.Text()) {
-        span := opaqueSpan{pos: start, end: node.End()}
-        if n := len(spans); n > 0 && (span.pos < spans[n-1].pos || span.pos == spans[n-1].pos && span.end < spans[n-1].end) {
-          sorted = false
-        }
-        spans = append(spans, span)
+        spans = append(spans, opaqueSpan{pos: start, end: node.End()})
       }
       return false
     }
@@ -274,13 +284,6 @@ func opaqueSpans(file *shimast.SourceFile, root *shimast.Node, end int, declarat
     return false
   }
   walk(root)
-  if !sorted {
-    sort.Slice(spans, func(i, j int) bool {
-      if spans[i].pos != spans[j].pos {
-        return spans[i].pos < spans[j].pos
-      }
-      return spans[i].end < spans[j].end
-    })
-  }
+  sortOpaqueSpans(spans)
   return spans
 }
