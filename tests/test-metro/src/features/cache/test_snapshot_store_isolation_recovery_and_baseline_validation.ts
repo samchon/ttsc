@@ -9,7 +9,12 @@ import {
   prepareSnapshot,
   snapshotPathKey,
 } from "../../../../../packages/metro/src/core/snapshotStore";
-import { ORIGINAL_WORKER_TRANSFORMER_KEY } from "../../../../../packages/metro/src/core/transformEvidence";
+import {
+  ORIGINAL_WORKER_TRANSFORMER_KEY,
+  type TransformEvidenceRound,
+  buildTransformEvidence,
+  validateTransformEvidence,
+} from "../../../../../packages/metro/src/core/transformEvidence";
 import { getCacheKey as workerGetCacheKey } from "../../../../../packages/metro/src/worker";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -189,6 +194,96 @@ export function test_snapshot_store_isolation_recovery_and_baseline_validation()
         workerGetCacheKey(config, { projectRoot: alternateRoot }),
         "fake-key",
       );
+    },
+  );
+
+  ledger.row(
+    "validateTransformEvidence preserves exact parity across 0, 1, and multiple nativePredicates and environment checks",
+    () => {
+      const root = TestProject.createProject({
+        "src/a.ts": "export const a = 1;\n",
+      });
+      const file = path.join(root, "src", "a.ts");
+      const env = { DEMO_FLAG: "on" };
+      for (const count of [0, 1, 2] as const) {
+        const nativePredicates =
+          count === 0
+            ? []
+            : count === 1
+              ? [
+                  {
+                    version: 1 as const,
+                    kind: "file" as const,
+                    digest: "a".repeat(64),
+                    identityStable: true,
+                    realpath: file,
+                    scope: "watch" as const,
+                  },
+                ]
+              : [
+                  {
+                    version: 1 as const,
+                    kind: "file" as const,
+                    digest: "a".repeat(64),
+                    identityStable: true,
+                    realpath: file,
+                    scope: "watch" as const,
+                  },
+                  {
+                    version: 1 as const,
+                    kind: "entry" as const,
+                    digest: "b".repeat(64),
+                    identityStable: true,
+                    realpath: file,
+                    scope: "watch" as const,
+                  },
+                ];
+        const evidence = buildTransformEvidence(
+          [
+            {
+              file,
+              evidence: {
+                identity: file,
+                missing: false,
+                state: {
+                  codec: "predicates",
+                  observation: {
+                    fileExists: true,
+                    nativePredicates,
+                  },
+                },
+              },
+            },
+          ],
+          env,
+          false,
+        );
+        const observedPredicates: (readonly string[] | undefined)[] = [];
+        const makeRound = (
+          variables: NodeJS.ProcessEnv,
+        ): TransformEvidenceRound => ({
+          environment: new Map(),
+          membership: () => true,
+          observe: (_file, opts) => {
+            observedPredicates.push(opts.nativePredicates);
+            return undefined;
+          },
+          variables,
+          verdicts: new Map(),
+        });
+        assert.equal(
+          validateTransformEvidence(evidence, makeRound(env)),
+          false,
+        );
+        assert.deepEqual(
+          observedPredicates[0],
+          count === 0 ? [] : count === 1 ? ["file"] : ["file", "entry"],
+        );
+        assert.equal(
+          validateTransformEvidence(evidence, makeRound({ DEMO_FLAG: "off" })),
+          false,
+        );
+      }
     },
   );
 

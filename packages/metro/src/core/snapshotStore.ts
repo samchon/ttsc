@@ -436,7 +436,10 @@ function prepareSnapshotWithHealth(
     // a result stored before that names none of them. Forgetting it therefore
     // takes a new epoch. That costs this start nothing: more absent ones than
     // last time means a project left the key, which moved anyway.
-    const absent = [...projects].filter((project) => !fs.existsSync(project));
+    const absent: string[] = [];
+    for (const project of projects) {
+      if (!fs.existsSync(project)) absent.push(project);
+    }
     const forgetting = absent.length > ABSENT_PROJECT_LIMIT;
     if (forgetting) for (const project of absent) projects.delete(project);
     const recovering =
@@ -463,13 +466,12 @@ function prepareSnapshotWithHealth(
         // claimed workers it merged, so readers do not replay them.
       }
     };
-    for (const file of [
-      ...workers.paths.filter(isClaimedWorkerSnapshot),
-      ...workers.corruptPaths.filter(isClaimedWorkerSnapshot),
-      ...recovery.paths,
-      ...recovery.corruptPaths,
-    ])
-      remove(file);
+    for (const file of workers.paths)
+      if (isClaimedWorkerSnapshot(file)) remove(file);
+    for (const file of workers.corruptPaths)
+      if (isClaimedWorkerSnapshot(file)) remove(file);
+    for (const file of recovery.paths) remove(file);
+    for (const file of recovery.corruptPaths) remove(file);
     for (const file of iterateAbandonedFiles(directory)) remove(file);
     const remainingRecovery = readUnhealthySnapshots(base);
     if (

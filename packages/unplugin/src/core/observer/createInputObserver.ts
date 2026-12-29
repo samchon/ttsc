@@ -694,10 +694,12 @@ export function createInputObserver(
       mintContentReference();
       observeMetadata();
     }
+    const unquietFiles: string[] = [];
+    for (const entry of contentEntries) {
+      if (!quiet.has(entry)) unquietFiles.push(entry.file);
+    }
     const baselines = captureWatchInputBaselines(
-      [...contentEntries]
-        .filter((entry) => !quiet.has(entry))
-        .map((entry) => entry.file),
+      unquietFiles,
       contentFilesystem,
     );
     const reloaded = new Set<string>();
@@ -716,11 +718,7 @@ export function createInputObserver(
           let changed: boolean;
           if (state?.codec === "membership") {
             if (
-              projectMembershipMatches(
-                entry.file,
-                state,
-                DEFAULT_FILESYSTEM_OPERATIONS,
-              )
+              projectMembershipMatches(entry.file, state, contentFilesystem)
             ) {
               continue;
             }
@@ -747,12 +745,18 @@ export function createInputObserver(
             );
           } else if (condition.recoveryTree !== undefined) {
             if (recoveryDigest === undefined)
-              recoveryDigest = captureRecoveryTreeDigest(entry.file);
+              recoveryDigest = captureRecoveryTreeDigest(
+                entry.file,
+                contentFilesystem,
+              );
             changed = recoveryDigest !== condition.recoveryTree;
           } else if (state?.codec === "predicates") {
             changed =
-              validateGraphInputObservation(entry.file, state.observation)
-                .length !== 0;
+              validateGraphInputObservation(
+                entry.file,
+                state.observation,
+                contentFilesystem,
+              ).length !== 0;
           } else {
             changed =
               !quiet.has(entry) &&
@@ -911,16 +915,20 @@ export function createInputObserver(
     let scope = scopes.get(root);
     if (external && scope === undefined) {
       const key = watchPathKey(root);
-      scope = [...scopes.values()].find(
-        (candidate) =>
+      for (const candidate of scopes.values()) {
+        if (
           !candidate.failed &&
           candidate.identity !== undefined &&
           candidate.root.length === root.length &&
           watchPathKey(candidate.root) === key &&
-          watchLocationIdentity(root, DEFAULT_FILESYSTEM_OPERATIONS) ===
+          watchLocationIdentity(root, contentFilesystem) ===
             candidate.identity &&
-          scopeLocationHolds(candidate),
-      );
+          scopeLocationHolds(candidate)
+        ) {
+          scope = candidate;
+          break;
+        }
+      }
     }
     if (external && scope === undefined) {
       // A recursive observer can admit more descendants without another
@@ -938,10 +946,8 @@ export function createInputObserver(
           continue;
         if (
           candidate.identity === undefined ||
-          watchLocationIdentity(
-            candidate.root,
-            DEFAULT_FILESYSTEM_OPERATIONS,
-          ) !== candidate.identity
+          watchLocationIdentity(candidate.root, contentFilesystem) !==
+            candidate.identity
         ) {
           failScope(candidate);
           continue;
@@ -955,10 +961,8 @@ export function createInputObserver(
             physicalRoot.startsWith(`${physicalScope}${path.sep}`))
         ) {
           if (
-            watchLocationIdentity(
-              candidate.root,
-              DEFAULT_FILESYSTEM_OPERATIONS,
-            ) !== candidate.identity
+            watchLocationIdentity(candidate.root, contentFilesystem) !==
+            candidate.identity
           ) {
             failScope(candidate);
             continue;
@@ -969,12 +973,13 @@ export function createInputObserver(
       }
     }
     if (scope === undefined) {
-      if (
-        external &&
-        [...scopes.values()].filter((candidate) => !candidate.pinned).length >=
-          MAX_EXTERNAL_WATCH_SCOPES
-      )
-        return undefined;
+      if (external) {
+        let externalCount = 0;
+        for (const candidate of scopes.values()) {
+          if (!candidate.pinned && ++externalCount >= MAX_EXTERNAL_WATCH_SCOPES)
+            return undefined;
+        }
+      }
       // Opening a scope is itself an observation boundary. Advance the same
       // sequence returned by begin() so an external scope first discovered
       // after compilation cannot claim it was already live at that token when
@@ -984,7 +989,7 @@ export function createInputObserver(
         directories: new Map(),
         entries: new Set(),
         failed: false,
-        identity: watchLocationIdentity(root, DEFAULT_FILESYSTEM_OPERATIONS),
+        identity: watchLocationIdentity(root, contentFilesystem),
         pinned,
         root,
         lastEventAt: 0,
@@ -1152,16 +1157,17 @@ export function createInputObserver(
   function scopeLocationHolds(scope: WatchScope): boolean {
     return (
       scope.identity !== undefined &&
-      watchLocationIdentity(scope.root, DEFAULT_FILESYSTEM_OPERATIONS) ===
-        scope.identity
+      watchLocationIdentity(scope.root, contentFilesystem) === scope.identity
     );
   }
 
   /** Occupied native scopes whose locations need verification. */
   function verifiableScopes(): WatchScope[] {
-    return [...scopes.values()].filter(
-      (scope) => !scope.failed && scope.entries.size !== 0,
-    );
+    const result: WatchScope[] = [];
+    for (const scope of scopes.values()) {
+      if (!scope.failed && scope.entries.size !== 0) result.push(scope);
+    }
+    return result;
   }
 
   function requirePolling(entry: InputEntry): void {
