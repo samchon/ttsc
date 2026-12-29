@@ -10,7 +10,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 // GitCommand runs git with the arguments, writes input to its standard input

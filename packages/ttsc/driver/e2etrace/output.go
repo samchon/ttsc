@@ -1,12 +1,12 @@
 package e2etrace
 
 import (
-  "crypto/sha256"
-  "errors"
-  "fmt"
-  "os"
-  "path/filepath"
-  "strings"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
 // Output preserves the caller's already captured stdout/stderr under the same
@@ -23,53 +23,53 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each actual command owns distinct output; equal bytes from another command do not establish this invocation's result.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Payload files are exclusively created and closed by the existing 256MiB-budgeted writer. This method acquires no process or stream handle and retains no caller buffer after return; saved payloads transfer to the coordinator. Failure can leave partial evidence and does not claim automatic reclamation.
 func (observation *Command) Output(stdout, stderr []byte, stdoutTruncated, stderrTruncated bool) {
-  defer func() { _ = recover() }()
-  if observation == nil || os.Getenv("TTSC_E2E_TRACE") == "" {
-    return
-  }
-  data := map[string]any{"stdoutTruncated": stdoutTruncated, "stderrTruncated": stderrTruncated}
-  pid := 0
-  if observation.cmd.Process != nil {
-    pid = observation.cmd.Process.Pid
-  }
-  for _, stream := range []struct {
-    name string
-    body []byte
-  }{{"stdout", stdout}, {"stderr", stderr}} {
-    raw, err := observation.sink.writePayload(observation.invocation, stream.name, stream.body)
-    if err != nil {
-      data["outcome"] = "capture-failed"
-      data["error"] = err.Error()
-      observation.sink.writeEvent("integrity-failure", observation.invocation, pid, observation.cmd.Args, observation.cmd.Dir, data)
-      return
-    }
-    data[stream.name] = map[string]any{"raw": raw, "sha256": fmt.Sprintf("%x", sha256.Sum256(stream.body))}
-  }
-  data["outcome"] = "complete"
-  if stdoutTruncated || stderrTruncated {
-    data["outcome"] = "truncated"
-  }
-  observation.sink.writeEvent("process-output", observation.invocation, pid, observation.cmd.Args, observation.cmd.Dir, data)
+	defer func() { _ = recover() }()
+	if observation == nil || os.Getenv(EnvVar) == "" {
+		return
+	}
+	data := map[string]any{"stdoutTruncated": stdoutTruncated, "stderrTruncated": stderrTruncated}
+	pid := 0
+	if observation.cmd.Process != nil {
+		pid = observation.cmd.Process.Pid
+	}
+	for _, stream := range []struct {
+		name string
+		body []byte
+	}{{"stdout", stdout}, {"stderr", stderr}} {
+		raw, err := observation.sink.writePayload(observation.invocation, stream.name, stream.body)
+		if err != nil {
+			data["outcome"] = "capture-failed"
+			data["error"] = err.Error()
+			observation.sink.writeEvent("integrity-failure", observation.invocation, pid, observation.cmd.Args, observation.cmd.Dir, data, true)
+			return
+		}
+		data[stream.name] = map[string]any{"raw": raw, "sha256": fmt.Sprintf("%x", sha256.Sum256(stream.body))}
+	}
+	data["outcome"] = "complete"
+	if stdoutTruncated || stderrTruncated {
+		data["outcome"] = "truncated"
+	}
+	observation.sink.writeEvent("process-output", observation.invocation, pid, observation.cmd.Args, observation.cmd.Dir, data, true)
 }
 
 // writePayload gives one captured stream a file of its own beside the events.
 // The caller's buffers bound the bytes; a failure leaves the file incomplete.
-func (w *traceWriter) writePayload(invocation, stream string, body []byte) (map[string]any, error) {
-  w.Lock()
-  defer w.Unlock()
-  if w.failed || w.root == "" || os.Getenv("TTSC_E2E_TRACE") != w.root ||
-    w.bytes+int64(len(body)) > writerBudget-failureReserve {
-    return nil, errors.New("payload writer unavailable or over budget")
-  }
-  filename := fmt.Sprintf("%d-%s-%s-%s.bin", os.Getpid(), w.instance, invocation[strings.LastIndexByte(invocation, '-')+1:], stream)
-  file, err := os.OpenFile(filepath.Join(w.root, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-  if err != nil {
-    return nil, err
-  }
-  written, writeErr := file.Write(body)
-  w.bytes += int64(written)
-  if err := errors.Join(writeErr, file.Close()); err != nil {
-    return nil, fmt.Errorf("payload stopped after %d of %d bytes: %w", written, len(body), err)
-  }
-  return map[string]any{"path": filename, "bytes": written}, nil
+func (w *Sink) writePayload(invocation, stream string, body []byte) (map[string]any, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.failed || w.root == "" || os.Getenv(EnvVar) != w.root ||
+		w.bytes+int64(len(body)) > w.budgetLimit()-w.reserveLimit() {
+		return nil, errors.New("payload writer unavailable or over budget")
+	}
+	filename := fmt.Sprintf("%d-%s-%s-%s.bin", os.Getpid(), w.instance, invocation[strings.LastIndexByte(invocation, '-')+1:], stream)
+	file, err := os.OpenFile(filepath.Join(w.root, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	written, writeErr := file.Write(body)
+	w.bytes += int64(written)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return nil, fmt.Errorf("payload stopped after %d of %d bytes: %w", written, len(body), err)
+	}
+	return map[string]any{"path": filename, "bytes": written}, nil
 }

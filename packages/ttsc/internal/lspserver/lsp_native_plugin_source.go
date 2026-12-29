@@ -13,7 +13,7 @@ import (
   "sync/atomic"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 const nativePluginCommandStdoutLimit = 4 * 1024 * 1024

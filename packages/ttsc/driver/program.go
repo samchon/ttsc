@@ -24,7 +24,7 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/compilerproject"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
   "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 // SemanticConfigPathEnv carries the user-authored config path when an embedder

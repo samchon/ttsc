@@ -5,7 +5,7 @@ import (
   "os/exec"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 // pluginProcesses is where a NativePluginSource meets the operating system. The

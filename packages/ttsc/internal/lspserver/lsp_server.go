@@ -13,7 +13,7 @@ import (
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 // ErrLSPUpstreamPanic wraps a panic recovered from inside an upstream
