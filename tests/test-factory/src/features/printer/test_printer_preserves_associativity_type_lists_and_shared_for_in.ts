@@ -157,6 +157,53 @@ export const test_printer_preserves_associativity_type_lists_and_shared_for_in =
     ]);
     assert.equal(print(shorthandSpread), "{ x: a < b, s, ...rest }");
 
+    // Trailing shorthand-only members exhaust laterNameClosesTypeList and return false.
+    const shorthandOnlyTail = f.createObjectLiteralExpression([
+      f.createPropertyAssignment("x", less()),
+      f.createShorthandPropertyAssignment("s"),
+    ]);
+    assert.equal(print(shorthandOnlyTail), "{ x: a < b, s }");
+
+    // Multi-line raw JsxText inside a JSDoc type expression exercises jsDocLines `raw`.
+    const jsxInJsDoc = f.createJSDocComment(undefined, [
+      f.createJSDocTypeTag(
+        undefined,
+        f.createJSDocTypeExpression(
+          f.createTypeLiteralNode([
+            f.createPropertySignature(
+              undefined,
+              f.createComputedPropertyName(
+                f.createJsxElement(
+                  f.createJsxOpeningElement(
+                    id("div"),
+                    undefined,
+                    f.createJsxAttributes([]),
+                  ),
+                  [f.createJsxText("a\nb")],
+                  f.createJsxClosingElement(id("div")),
+                ),
+              ),
+              undefined,
+              f.createKeywordTypeNode(SyntaxKind.NumberKeyword),
+            ),
+          ]),
+        ),
+      ),
+    ]);
+    assert.equal(
+      print(jsxInJsDoc),
+      [
+        "/**",
+        " * @type {{",
+        "   * [<div>",
+        "     * a",
+        "     * b",
+        "   * </div>]: number;",
+        " * }}",
+        " */",
+      ].join("\n"),
+    );
+
     // Work-count guard: shared subtrees hit `containsClosingOpener` and
     // `startsWithOpener` memo caches instead of re-traversing repeated nodes.
     let sharedRightReads = 0;
