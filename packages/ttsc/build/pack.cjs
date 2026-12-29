@@ -545,8 +545,10 @@ function contents(native, owner, digests, now, configured, later) {
       if (kept[key]?.[0] === stamp) digest = kept[key][1];
       else {
         digest = digestFile(file, Number(stat.size));
-        const ctimeMs = Number(stat.ctimeNs) / 1_000_000;
-        if (ctimeMs > 0 && now() - ctimeMs > 2_000) {
+        const ctimeMs =
+          Number(stat.ctimeNs / 1_000_000_000n) * 1_000 +
+          Number(stat.ctimeNs % 1_000_000_000n) / 1_000_000;
+        if (stat.ctimeNs > 0n && now() - ctimeMs > 2_000) {
           kept[key] = [stamp, digest];
           unkept = true;
         }

@@ -41,10 +41,13 @@ const { contents, pack } = load(
  * 3. Checking `edited()` on multiple patched modules reuses the memoized
  *    serialized digest manifest and unchanged `lib/contents.js` verification
  *    rather than reading `lib/contents.js` on every patched module.
+ * 4. Settling comparison preserves sub-millisecond `ctimeNs` precision matching
+ *    libuv's `ctimeMs` even when `Number(ctimeNs)` rounds down across float64
+ *    ULP boundaries.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises production `pack` and `contents` from `packages/ttsc/build/pack.cjs` over real temporary package trees.
- * @evidence contracts/testing.md#independent-expectations Authored long sibling paths, directory replacement and exact `readFileSync` counts determine expected outcomes.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts long shared-suffix paths, file-vs-directory replacement, and repeated patched `edited()` queries against fresh `lib/contents.js` writes.
+ * @evidence contracts/testing.md#independent-expectations Authored long sibling paths, directory replacement, exact `readFileSync` counts and IEEE-754 `ctimeNs` boundary values determine expected outcomes.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts long shared-suffix paths, file-vs-directory replacement, repeated patched `edited()` queries, and exact vs past-threshold `ctimeNs` settling boundaries.
  * @evidence contracts/testing.md#execution-ownership Pure in-process unit over private temporary directories; starts no processes.
  */
 export function test_pack_contents_hardening(): void {
@@ -186,6 +189,75 @@ export function test_pack_contents_hardening(): void {
         contentsReads,
         1,
         `expected lib/contents.js to be read once across 3 patched modules, got ${contentsReads}`,
+      );
+    },
+  );
+
+  ledger.row(
+    "settling threshold preserves sub-millisecond ctimeNs precision without float64 down-rounding",
+    () => {
+      const project = path.join(parent, "ctime-precision");
+      const root = path.join(project, "node_modules", "ttsc");
+      const digests = author(root);
+      const cache = path.join(project, "node_modules", ".cache", "ttsc");
+      // 1767017140196000000 is a multiple of 256 (float64 ULP at 1.77e18), so
+      // Number(1767017140196000125n) rounds down to 1767017140196000000
+      // (1767017140196.0 ms), whereas libuv's sec * 1e3 + nsec / 1e6 yields
+      // 1767017140196.000244140625 ms.
+      const ctimeNs = 1767017140196000125n;
+      const libuvCtimeMs =
+        Number(ctimeNs / 1_000_000_000n) * 1_000 +
+        Number(ctimeNs % 1_000_000_000n) / 1_000_000;
+      const stubFs = {
+        ...fs,
+        statSync: (
+          file: fs.PathLike,
+          options?: fs.StatSyncOptions,
+        ): fs.Stats | fs.BigIntStats | undefined => {
+          const stat = fs.statSync(file, options as never) as
+            | fs.Stats
+            | fs.BigIntStats
+            | undefined;
+          if (stat === undefined) return undefined;
+          if (options?.bigint === true) {
+            return {
+              ...stat,
+              isFile: () => stat.isFile(),
+              ctimeNs,
+            } as fs.BigIntStats;
+          }
+          return stat;
+        },
+      };
+
+      const atBoundary = contents(
+        (name) => (name === "node:fs" ? stubFs : load(name)),
+        { filename: path.join(root, "lib", "contents.js") },
+        digests,
+        () => libuvCtimeMs + 2_000,
+        undefined,
+        (task) => task(),
+      );
+      assert.equal(atBoundary.edited("lib/a.js"), false);
+      assert.equal(
+        fs.existsSync(cache),
+        false,
+        "exact 2_000 ms boundary must not write the identity cache",
+      );
+
+      const pastBoundary = contents(
+        (name) => (name === "node:fs" ? stubFs : load(name)),
+        { filename: path.join(root, "lib", "contents.js") },
+        digests,
+        () => libuvCtimeMs + 2_001,
+        undefined,
+        (task) => task(),
+      );
+      assert.equal(pastBoundary.edited("lib/a.js"), false);
+      assert.equal(
+        fs.existsSync(cache),
+        true,
+        "past 2_000 ms boundary must write the identity cache",
       );
     },
   );
