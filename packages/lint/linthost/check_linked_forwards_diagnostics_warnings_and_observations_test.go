@@ -2,6 +2,7 @@ package linthost
 
 import (
   "encoding/json"
+  "os"
   "path/filepath"
   "strings"
   "testing"
@@ -38,6 +39,9 @@ func (f *fakeLinkedCheckContext) CheckState() *any {
 func (f *fakeLinkedCheckContext) LinkedCheckFileSystem() vfs.FS { return f.fs }
 
 func (f *fakeLinkedCheckContext) Env(name string) (string, bool) {
+  if f.env == nil {
+    return os.LookupEnv(name)
+  }
   v, ok := f.env[name]
   return v, ok
 }

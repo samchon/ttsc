@@ -1821,6 +1821,10 @@ func (requireYield) Check(ctx *Context, node *shimast.Node) {
 // caller of the generator around it. A nested function yields for itself, but
 // the generator evaluates the computed name and the decorators of a method.
 func subtreeContainsYield(node *shimast.Node) bool {
+  // loopYields passes nullable ForStatement parts such as Incrementor.
+  if node == nil {
+    return false
+  }
   if node.Kind == shimast.KindYieldExpression {
     return true
   }
