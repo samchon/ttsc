@@ -1,3 +1,4 @@
+import { GenerationTrackers } from "../tracker/GenerationTrackers";
 import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 
 /**
@@ -23,21 +24,5 @@ export function withdrawGenerationNotifications(
   /** Generation keeping its snapshot/clock while giving up notification owners. */
   cached: TtscCachedProjectTransform,
 ): void {
-  const trackers = [
-    cached.projectMutationTracker,
-    cached.hostInputMutationTracker,
-    cached.candidateMutationTracker,
-  ];
-  if (trackers.every((tracker) => tracker === undefined)) return;
-  cached.projectMutationTracker = undefined;
-  cached.hostInputMutationTracker = undefined;
-  cached.candidateMutationTracker = undefined;
-  for (const tracker of trackers) {
-    try {
-      tracker?.close();
-    } catch {
-      // The generation no longer reads the tracker, so a close failure leaves
-      // nothing it could serve stale.
-    }
-  }
+  GenerationTrackers.detachAndClose(cached);
 }

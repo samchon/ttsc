@@ -8,6 +8,7 @@ import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 import type { TtscTransformedOutput } from "../envelope/TtscTransformedOutput";
 import { SharedCompilePayloads } from "../session/SharedCompilePayloads";
 import { createTransformScratchDirectory } from "../tsconfig/createTransformScratchDirectory";
+import { GenerationAuthority } from "./GenerationAuthority";
 import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 
 /**
@@ -137,9 +138,7 @@ export namespace TransformOutputSpill {
     if (
       files === undefined ||
       result.type !== "success" ||
-      cached.projectSnapshotComplete !== true ||
-      cached.freshDeliveryOnly === true ||
-      cached.snapshotDeliveryOnly === true ||
+      !GenerationAuthority.isReusable(cached) ||
       generations.has(result)
     )
       return;

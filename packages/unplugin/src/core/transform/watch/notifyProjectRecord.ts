@@ -10,6 +10,7 @@ import { readProjectRecordFile } from "../../bridge/readProjectRecordFile";
 import { restoredModules } from "../../bridge/restoredModules";
 import { warnUnwritableProjectRecord } from "../../bridge/warnUnwritableProjectRecord";
 import { writeProjectRecordFile } from "../../bridge/writeProjectRecordFile";
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
@@ -174,7 +175,7 @@ export function notifyProjectRecord(
 ): boolean {
   // A fresh-only result has no complete dependency closure to persist. A
   // current read cannot manufacture the evaluation-time facts it lacks.
-  if (cached.freshDeliveryOnly === true) return false;
+  if (GenerationAuthority.isFreshOnly(cached)) return false;
   const filesystem = resultFilesystem(cached.result);
   let handed = HANDED.get(cached);
   if (handed === undefined) {

@@ -1,3 +1,4 @@
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { TRANSFORM_CLOCK_REFERENCE_DIRECTORIES } from "../clock/TRANSFORM_CLOCK_REFERENCE_DIRECTORIES";
@@ -88,12 +89,20 @@ export function matchesCachedSource(
   /** Receives the report of a host rewrite; stderr when omitted. */
   notice?: (text: string) => void,
 ): boolean {
-  if (cached.snapshotDeliveryOnly === true)
+  const authority = GenerationAuthority.of(cached);
+  if (
+    authority.kind === "snapshot-pass" ||
+    authority.kind === "snapshot-single"
+  )
     return TtscGenerationProof.sharesPass(cached, file, epoch);
 
   if (!nativeInputPredicatesHold(cached, proof)) return false;
   const pass = TtscGenerationProof.sharesPass(cached, file, epoch);
-  if (cached.freshDeliveryOnly === true && !pass) return false;
+  if (
+    (authority.kind === "fresh-pass" || authority.kind === "fresh-single") &&
+    !pass
+  )
+    return false;
   const identities = envelopeDerivation(cached).identityContext;
   const currentKey = toProjectKey(cached.projectRoot, file, identities);
   const identity = pathIdentityKey(file, identities);
@@ -147,7 +156,7 @@ export function matchesCachedSource(
   if (pass) return true;
   if (
     epoch !== undefined &&
-    cached.projectSnapshotComplete === true &&
+    authority.kind === "reusable" &&
     cached.deliveryEpoch !== epoch
   ) {
     // The pass's first delivery. The generation was settled against an
@@ -179,7 +188,7 @@ export function matchesCachedSource(
   if (
     cached.result.type === "success" &&
     cached.result.graph !== undefined &&
-    cached.projectSnapshotComplete === true &&
+    authority.kind === "reusable" &&
     cached.projectDirectories !== undefined
   ) {
     const narrow = matchesNarrowPersistentInputs(cached, file, proof);

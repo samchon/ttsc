@@ -4,6 +4,7 @@ import { TRANSFORM_CLOCK_REFERENCE_DIRECTORIES } from "../clock/TRANSFORM_CLOCK_
 import { refreshFilesystemClockReference } from "../clock/refreshFilesystemClockReference";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { isProjectWalkPath } from "../project/isProjectWalkPath";
+import { GenerationTrackers } from "../tracker/GenerationTrackers";
 import { notificationsProveMembership } from "../tracker/notificationsProveMembership";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import { TtscInputLocations } from "./TtscInputLocations";
@@ -76,11 +77,7 @@ export function notificationsProveProgramUnchanged(
   );
   if (reproveProjectWalkAuthority(cached, proof) === false) return false;
   if (!notificationsProveMembership(cached)) return false;
-  for (const tracker of [
-    cached.projectMutationTracker,
-    cached.hostInputMutationTracker,
-    cached.candidateMutationTracker,
-  ]) {
+  for (const tracker of GenerationTrackers.all(cached)) {
     if (tracker === undefined) continue;
     if (
       tracker.contentAuthoritative !== true ||
