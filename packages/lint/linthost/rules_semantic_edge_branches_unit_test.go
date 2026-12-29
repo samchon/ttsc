@@ -208,7 +208,7 @@ void createSignal;
       `const h = require("pkg");`,
       `const i = {}; const j = [];`,
     }, "\n")
-    _ = runAST(RuleConfig{"format/brackets": SeverityError}, "/virtual/brackets.ts", brSrc, false)
+    _ = runAST(RuleConfig{"format/print-width": SeverityError}, "/virtual/brackets.ts", brSrc, false)
 
     _ = runAST(RuleConfig{
       "jsx-a11y/no-redundant-roles": SeverityError,
@@ -310,7 +310,7 @@ void createSignal;
         `declare const declErr: Error;`,
       }, "\n"),
     }
-    prog, diags, err := loadMemoryProgram(t, root, files, loadProgramOptions{})
+    prog, diags, err := loadMemoryProgram(t, root, files, loadProgramOptions{needsRuleChecker: true})
     if err != nil {
       t.Fatalf("loadMemoryProgram: %v", err)
     }
