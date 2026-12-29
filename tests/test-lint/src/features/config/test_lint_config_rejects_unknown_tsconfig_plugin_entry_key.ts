@@ -44,6 +44,20 @@ export function test_lint_config_rejects_unknown_tsconfig_plugin_entry_key(): vo
         new RegExp('unsupported key "' + key + '"'),
       ),
     );
+  failures.row(
+    "multiple unsupported keys report lexicographically first",
+    () => {
+      for (const entry of [
+        { transform: "@ttsc/lint", zOption: 1, aOption: 2 },
+        { transform: "@ttsc/lint", aOption: 2, zOption: 1 },
+      ]) {
+        assert.throws(
+          () => factory(TestLintPlugin.factoryContext(entry)),
+          /unsupported key "aOption"/,
+        );
+      }
+    },
+  );
   failures.row("the supported keys", () =>
     assert.doesNotThrow(() =>
       factory(

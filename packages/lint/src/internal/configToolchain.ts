@@ -3,6 +3,7 @@ import fs from "node:fs";
 import nodeModule, { createRequire } from "node:module";
 import path from "node:path";
 import { resolveTsgo } from "ttsc/binary";
+import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 import { nearestPackageType } from "ttsc/tsconfig";
 
 import { beginLintTrace } from "./lintTrace";
@@ -316,7 +317,7 @@ export function runTraced(
   args: readonly string[],
   options: LintConfigSpawnOptions,
 ): ReturnType<LintConfigHost["run"]> {
-  const observation = beginLintTrace();
+  const observation = beginLintTrace(host.env.TTSC_E2E_TRACE);
   if (observation === undefined) return host.run(command, args, options);
   const attempt = {
     argv: [command, ...args],
@@ -448,17 +449,14 @@ export function ttsxThroughNodeIfNeeded(
 }
 
 /**
- * Remove an evaluation temp directory without letting cleanup replace a result.
+ * Remove an evaluation temp directory and drop its `OwnedTempDirectory` renewal
+ * claim without letting cleanup replace a result.
  *
- * @evidence contracts/common.md#principled-implementation Best-effort recursive removal ensures cleanup errors in finally never mask evaluation errors or results.
- * @evidence contracts/common.md#clear-and-simple-design Single cleanup helper isolating best-effort temp-dir removal.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Only removes the caller-owned temp directory passed in.
- * @evidence contracts/common.md#meaningful-documentation Prose explains why cleanup catches errors in finally.
+ * @evidence contracts/common.md#principled-implementation Delegates recursive removal and RenewedClaim deregistration to OwnedTempDirectory.release so finally cleanup never leaks claims or masks evaluation results.
+ * @evidence contracts/common.md#clear-and-simple-design Single cleanup helper forwarding to OwnedTempDirectory.release.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Only releases the caller-owned temp directory passed in.
+ * @evidence contracts/common.md#meaningful-documentation Prose explains claim release and best-effort cleanup in finally.
  */
 export function removeEvaluationTempDir(directory: string): void {
-  try {
-    fs.rmSync(directory, { force: true, recursive: true });
-  } catch {
-    // Best effort.
-  }
+  OwnedTempDirectory.release(directory);
 }

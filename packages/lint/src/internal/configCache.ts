@@ -406,6 +406,7 @@ export function normalizeConfigDependencyFingerprints(
     // type. Preserve both, but still reject contradictory duplicates of one
     // kind.
     const key = kind + "\0" + location;
+    const entries = (candidate as ConfigDependencyFingerprint).entries;
     const previous = dependencies.get(key);
     if (
       previous !== undefined &&
@@ -413,13 +414,14 @@ export function normalizeConfigDependencyFingerprints(
         previous.identityStable !== identityStable ||
         previous.kind !== kind ||
         previous.realpath !== realpath ||
+        !equalDependencyEntries(previous.entries, entries) ||
         previous.scope !== scope)
     ) {
       return undefined;
     }
     dependencies.set(key, {
       digest,
-      entries: (candidate as ConfigDependencyFingerprint).entries,
+      entries,
       identityStable,
       kind,
       path: location,
@@ -429,6 +431,20 @@ export function normalizeConfigDependencyFingerprints(
   }
   return [...dependencies.values()].sort((left, right) =>
     left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+  );
+}
+
+/** Reports whether two optional directory-entry digest maps are identical. */
+function equalDependencyEntries(
+  left: Readonly<Record<string, string>> | undefined,
+  right: Readonly<Record<string, string>> | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every(
+    (name) => Object.hasOwn(right, name) && left[name] === right[name],
   );
 }
 
@@ -493,16 +509,20 @@ export function configDependenciesAreCurrent(
       );
     }
     try {
+      if (dependency.kind === "file") {
+        const observed = observeConfigCandidate(dependency.path);
+        return (
+          observed.kind === "file" &&
+          observed.hash === dependency.digest &&
+          observed.realpath === dependency.realpath
+        );
+      }
       const digest =
         dependency.kind === "directory"
           ? configDirectoryDigest(dependency.path)
           : dependency.kind === "entry"
             ? configEntryDigest(dependency.path)
-            : dependency.kind === "optional-file"
-              ? configOptionalFileDigest(dependency.path)
-              : createHash("sha256")
-                  .update(fs.readFileSync(dependency.path))
-                  .digest("hex");
+            : configOptionalFileDigest(dependency.path);
       return digest === dependency.digest;
     } catch {
       return false;
@@ -519,9 +539,24 @@ function safeHostInputRealpath(file: string): string | null {
   }
 }
 
-function configDirectoryDigest(location: string): string {
+/**
+ * Computes the deterministic SHA-256 listing digest of a watched directory.
+ *
+ * Accepts `platform` (defaulting to `process.platform`) so both Windows string
+ * entry handling and POSIX raw-buffer entry handling can be verified on every
+ * OS.
+ *
+ * @evidence contracts/common.md#principled-implementation Encodes each directory entry's name, kind and link target in sorted byte order matching Go configDependencyDigest.
+ * @evidence contracts/common.md#clear-and-simple-design Takes platform as a defaulted parameter rather than branching only on ambient process.platform.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable link targets encode the shared "<unreadable>" sentinel rather than throwing.
+ * @evidence contracts/common.md#meaningful-documentation Prose explains platform parameterization and Go parity.
+ */
+export function configDirectoryDigest(
+  location: string,
+  platform: string = process.platform,
+): string {
   const entries: Buffer[] = [];
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     for (const entry of fs.readdirSync(location, { withFileTypes: true })) {
       let target = Buffer.alloc(0);
       if (entry.isSymbolicLink()) {
@@ -591,16 +626,12 @@ function configDirectoryDigestRecord(
 
 /** The digests below reproduce the ones the loader script writes. */
 function configOptionalFileDigest(location: string): string {
-  try {
-    if (fs.statSync(location, { throwIfNoEntry: false })?.isFile()) {
-      return createHash("sha256")
-        .update(
-          Buffer.concat([Buffer.from("file\0"), fs.readFileSync(location)]),
-        )
-        .digest("hex");
-    }
-  } catch {
-    // Missing and unreadable candidates share the absent state.
+  const observed = observeConfigCandidate(location);
+  if (observed.kind === "file" && observed.content !== undefined) {
+    return createHash("sha256")
+      .update("file\0")
+      .update(observed.content)
+      .digest("hex");
   }
   return MISSING_DIGEST;
 }
@@ -629,7 +660,8 @@ export function configEntryDigest(location: string): string {
       target = Buffer.from("<unreadable>");
     }
     return createHash("sha256")
-      .update(Buffer.concat([Buffer.from("symlink\0"), target]))
+      .update("symlink\0")
+      .update(target)
       .digest("hex");
   }
   const kind = entry.isDirectory()

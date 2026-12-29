@@ -1,5 +1,4 @@
 import { Buffer } from "node:buffer";
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import {
   DIRECTORY_INPUT_HASH,
   observeConfigCandidate,
+  validatePluginEntryKeys,
 } from "ttsc/internal/config-input";
 import { ConfigJsonText } from "ttsc/tsconfig";
 
@@ -150,7 +150,11 @@ const LINT_CONFIG_FILENAMES = [
  * `config`, `plugins`) surfaces as a clear migration error instead of being
  * silently ignored. Mirrors `@ttsc/banner` and `@ttsc/strip`.
  */
-const FRAMEWORK_KEYS = new Set<string>(["enabled", "transform"]);
+const ALLOWED_ENTRY_KEYS = new Set<string>([
+  "enabled",
+  "transform",
+  "configFile",
+]);
 
 /**
  * Plugin descriptor factory consumed by ttsc package discovery.
@@ -383,6 +387,8 @@ function resolveConfigFileContributors(
       delete hostInputRealpaths[input];
       delete hostInputHashes[input];
       unstableRealpaths.add(input);
+      unprovenInputs.add(input);
+      continue;
     } else if (!unstableRealpaths.has(input)) {
       hostInputRealpaths[input] = realpath;
     }
@@ -482,7 +488,6 @@ function discoverLintConfigFile(
       const matches: string[] = [];
       for (const name of LINT_CONFIG_FILENAMES) {
         const file = path.resolve(directory, name);
-        if (Object.hasOwn(hostInputRealpaths, file)) continue;
         const observed = observe(file);
         if (observed.kind !== "file") continue;
         selected ??= { file, observed };
@@ -511,17 +516,14 @@ function discoverLintConfigFile(
  * surfaced as an explicit migration error rather than silently ignored.
  */
 function rejectUnsupportedEntryKeys(entry: ITtscLintPluginConfig): void {
-  for (const key of Object.keys(entry as Record<string, unknown>)) {
-    if (FRAMEWORK_KEYS.has(key) || key === "configFile") {
-      continue;
-    }
-    throw new Error(
-      `@ttsc/lint: tsconfig plugin entry contains unsupported key ${JSON.stringify(key)}. ` +
-        `Only "transform", "enabled", and "configFile" are accepted here; ` +
-        `put lint rules, format, and contributors in a ` +
-        `lint.config.{ts,cts,mts,js,cjs,mjs,json} file.`,
-    );
-  }
+  validatePluginEntryKeys(
+    "@ttsc/lint",
+    entry as Record<string, unknown>,
+    ALLOWED_ENTRY_KEYS,
+    `Only "transform", "enabled", and "configFile" are accepted here; ` +
+      `put lint rules, format, and contributors in a ` +
+      `lint.config.{ts,cts,mts,js,cjs,mjs,json} file.`,
+  );
 }
 
 /**
@@ -751,11 +753,7 @@ function isValidConfigPluginEntry(entry: unknown): entry is ConfigPluginEntry {
   if (!NAMESPACE_PATTERN.test(namespace) || !path.isAbsolute(source)) {
     return false;
   }
-  try {
-    return fs.statSync(source).isDirectory();
-  } catch {
-    return false;
-  }
+  return findNearestNodeModules.leadsToDirectory(source);
 }
 
 /**

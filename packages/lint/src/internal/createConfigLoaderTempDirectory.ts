@@ -313,7 +313,8 @@ const NATIVE: createConfigLoaderTempDirectory.IVolume = {
   },
   createUnique: (prefix) =>
     OwnedTempDirectory.create(path.basename(prefix), path.dirname(prefix)),
-  remove: (location) => fs.rmdirSync(location),
+  remove: (location) =>
+    OwnedTempDirectory.release(location, { recursive: false }),
   outsideProjectTrees: (directory) =>
     systemTempOutsideProject.outsideProjectTrees(directory),
 };
