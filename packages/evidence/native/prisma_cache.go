@@ -37,8 +37,8 @@ type prismaSetOutcome struct {
   digest string
 }
 
-func newPrismaCache() *prismaCache {
-  return &prismaCache{lruCache: newLRUCache[string, prismaSetOutcome](prismaCacheLimit)}
+func newPrismaCache(rounds ...*checkRounds) *prismaCache {
+  return &prismaCache{lruCache: newLRUCache[string, prismaSetOutcome](prismaCacheLimit, rounds...)}
 }
 
 // prismaCache holds parse outcomes by schema content. A nil cache holds none.

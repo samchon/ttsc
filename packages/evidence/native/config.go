@@ -18,7 +18,15 @@ type graphConfigCacheEntry struct {
   problems []string
 }
 
-var graphConfigCache = newLRUCache[string, *graphConfigCacheEntry](graphConfigCacheLimit)
+type graphConfigCache struct {
+  lruCache[string, *graphConfigCacheEntry]
+}
+
+func newGraphConfigCache(rounds ...*checkRounds) *graphConfigCache {
+  return &graphConfigCache{
+    lruCache: newLRUCache[string, *graphConfigCacheEntry](graphConfigCacheLimit, rounds...),
+  }
+}
 
 // cloneDecodedGraphConfig copies the outer claim and reference slices so
 // per-cycle severity and base resolution can mutate them without touching the
@@ -37,17 +45,24 @@ func cloneDecodedGraphConfig(config graphConfig) graphConfig {
   return graphConfig{Claims: claims}
 }
 
-func decodeGraphConfig(raw json.RawMessage) (graphConfig, []string) {
+func (cache *graphConfigCache) decode(raw json.RawMessage) (graphConfig, []string) {
+  if cache == nil {
+    return decodeGraphConfigUncached(raw)
+  }
   key := string(raw)
-  if cached, hit := graphConfigCache.get(key); hit {
+  if cached, hit := cache.get(key); hit {
     return cloneDecodedGraphConfig(cached.config), append([]string(nil), cached.problems...)
   }
   config, problems := decodeGraphConfigUncached(raw)
-  stored := graphConfigCache.putIfAbsent(key, &graphConfigCacheEntry{
+  stored := cache.putIfAbsent(key, &graphConfigCacheEntry{
     config:   config,
     problems: problems,
   })
   return cloneDecodedGraphConfig(stored.config), append([]string(nil), stored.problems...)
+}
+
+func decodeGraphConfig(raw json.RawMessage) (graphConfig, []string) {
+  return decodeGraphConfigUncached(raw)
 }
 
 func decodeGraphConfigUncached(raw json.RawMessage) (graphConfig, []string) {

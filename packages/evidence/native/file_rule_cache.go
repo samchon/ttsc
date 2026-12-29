@@ -7,6 +7,7 @@ import (
   "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 // fileRuleCacheLimit is the number of weak SourceFile entries from which the
@@ -44,8 +45,6 @@ type fileRuleCleanState struct {
   docMissingMask uint8
   hostsKnown     bool
   hosts          []weakDocumentedHost
-  // hostWalks counts how often this file's identities were collected.
-  hostWalks int
 }
 
 // weakDocumentedHost is a documentedHost that keeps no part of its file alive.
@@ -60,7 +59,13 @@ type weakDocumentedHost struct {
   targets []string
 }
 
-var fileRuleCache = newFileRuleCleanCache()
+func init() {
+  shared := newFileRuleCleanCache()
+  rule.Register(singularRule{cache: shared})
+  rule.Register(documentedRule{cache: shared, options: newDocumentedOptionsCache()})
+  rule.Register(todoRule{cache: shared})
+  rule.Register(reviewRule{cache: shared})
+}
 
 type fileRuleCleanCache struct {
   mutex   sync.RWMutex
@@ -76,6 +81,9 @@ func newFileRuleCleanCache() *fileRuleCleanCache {
 }
 
 func (cache *fileRuleCleanCache) lookup(file *shimast.SourceFile) (fileRuleCleanState, bool) {
+  if cache == nil {
+    return fileRuleCleanState{}, false
+  }
   key := weak.Make(file)
   cache.mutex.RLock()
   state, ok := cache.entries[key]
@@ -87,6 +95,9 @@ func (cache *fileRuleCleanCache) update(
   file *shimast.SourceFile,
   mutate func(*fileRuleCleanState),
 ) {
+  if cache == nil {
+    return
+  }
   key := weak.Make(file)
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
@@ -155,6 +166,9 @@ func (cache *fileRuleCleanCache) recordDocumentedMissingMask(file *shimast.Sourc
 // Only a file that may carry an evidence tag is remembered. `evidence/review`
 // asks about no other file, so keeping the rest would hold memory nobody reads.
 func (cache *fileRuleCleanCache) documentedHosts(file *shimast.SourceFile) []documentedHost {
+  if cache == nil {
+    return documentedHosts(file)
+  }
   if state, ok := cache.lookup(file); ok && state.hostsKnown {
     hosts := make([]documentedHost, 0, len(state.hosts))
     for _, kept := range state.hosts {
@@ -193,7 +207,6 @@ func (cache *fileRuleCleanCache) documentedHosts(file *shimast.SourceFile) []doc
     }
   }
   cache.update(file, func(state *fileRuleCleanState) {
-    state.hostWalks++
     state.hostsKnown = known
     state.hosts = kept
   })
@@ -239,8 +252,6 @@ type cachedDocumentedOptions struct {
   problems []string
 }
 
-var documentedOptionsMemo = newDocumentedOptionsCache()
-
 type documentedOptionsCache struct {
   mutex   sync.RWMutex
   entries map[string]cachedDocumentedOptions
@@ -253,6 +264,9 @@ func newDocumentedOptionsCache() *documentedOptionsCache {
 }
 
 func (cache *documentedOptionsCache) decode(raw json.RawMessage) (symbolSet, []string) {
+  if cache == nil {
+    return decodeDocumentedOptions(raw)
+  }
   key := string(raw)
   cache.mutex.RLock()
   if cached, hit := cache.entries[key]; hit {

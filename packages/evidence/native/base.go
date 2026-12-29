@@ -539,49 +539,6 @@ func resolvedBaseDirectory(base populationBase, inputs evidenceInputReader) (str
   return from, err == nil && info.IsDir()
 }
 
-// resolveLinkedPath resolves a link at any component of an absolute path.
-//
-// `filepath.EvalSymlinks` does this in one call and cannot be used, for the
-// reason `resolveLinkedDirectory` exists at all: it returns a Windows junction
-// unchanged, which is the link a package manager creates there. So the walk is
-// by hand, and it asks the same resolver at every prefix.
-//
-// The volume is taken off first and never split. A Windows drive root and a UNC
-// share are one component whose separator is part of them, and joining their
-// pieces back would name a different location, which is the same hazard
-// `normalizeRootPath` hand-cleans for a declared spelling. A base that is the
-// share itself has nothing left to walk, and it returns unchanged rather than
-// gaining the separator this walk starts from: a spelling that differs from
-// the base by one character resolves to the same directory and compares as
-// though it did not, so every consumer would pay the second spelling forever
-// on a path with no link in it.
-//
-// A component whose chain outran the resolver ends the walk. Joining the rest
-// onto it would produce a path the filesystem opens and every string
-// comparison misses, which is the same silent failure as an unresolved leaf, one component
-// further up.
-func resolveLinkedPath(absolute string, inputs evidenceInputReader) (string, bool) {
-  volume := filepath.VolumeName(absolute)
-  rest := absolute[len(volume):]
-  current := volume + string(filepath.Separator)
-  walked := false
-  for _, segment := range strings.Split(filepath.ToSlash(rest), "/") {
-    if segment == "" {
-      continue
-    }
-    walked = true
-    resolved, settled := resolveLinkedDirectory(filepath.Join(current, segment), inputs)
-    if !settled {
-      return filepath.FromSlash(resolved), false
-    }
-    current = resolved
-  }
-  if !walked {
-    return filepath.Clean(absolute), true
-  }
-  return filepath.FromSlash(current), true
-}
-
 // unresolvedBaseProblem reports a base whose links this rule stops following
 // before they reach a directory.
 //

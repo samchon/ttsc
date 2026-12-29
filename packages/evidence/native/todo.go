@@ -22,7 +22,9 @@ import (
 // no options; per-directory scoping belongs in the outer `files` setting of
 // `lint.config.ts`, and the host refuses a configured options object on the
 // rule's behalf.
-type todoRule struct{}
+type todoRule struct {
+  cache *fileRuleCleanCache
+}
 
 func (todoRule) Name() string { return todoRuleName }
 
@@ -38,13 +40,13 @@ func (todoRule) AcceptsTtscLintOptions() bool { return false }
 
 func (todoRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
-func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if fileRuleCache.isTodoClean(ctx.File) {
+func (ruleImpl todoRule) Check(ctx *rule.Context, node *shimast.Node) {
+  if ruleImpl.cache.isTodoClean(ctx.File) {
     return
   }
   content := ctx.File.Text()
   if !containsFold(content, "@todo") {
-    fileRuleCache.markTodoClean(ctx.File)
+    ruleImpl.cache.markTodoClean(ctx.File)
     return
   }
   // One physical block is one ledger entry. TypeScript cascades a leading
@@ -70,11 +72,9 @@ func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
     }
   })
   if !reported {
-    fileRuleCache.markTodoClean(ctx.File)
+    ruleImpl.cache.markTodoClean(ctx.File)
   }
 }
-
-func init() { rule.Register(todoRule{}) }
 
 func todoMessage(entry string) string {
   found := "Unrealized '@todo'"

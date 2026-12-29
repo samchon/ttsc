@@ -37,8 +37,8 @@ type swaggerDocumentOutcome struct {
   References []swaggerReference
 }
 
-func newSwaggerCache() *swaggerCache {
-  return &swaggerCache{lruCache: newLRUCache[string, swaggerDocumentOutcome](swaggerCacheLimit)}
+func newSwaggerCache(rounds ...*checkRounds) *swaggerCache {
+  return &swaggerCache{lruCache: newLRUCache[string, swaggerDocumentOutcome](swaggerCacheLimit, rounds...)}
 }
 
 // swaggerCache holds outcomes under one kind of key. A nil cache holds none.

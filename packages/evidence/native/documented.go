@@ -21,10 +21,9 @@ import (
 // an undocumented export contributes nothing. A checklist instead keeps every
 // selected host's obligation, including hosts without a block. This rule checks
 // the documentation itself in either mode.
-type documentedRule struct{}
-
-type documentedOptions struct {
-  Symbol json.RawMessage `json:"symbol"`
+type documentedRule struct {
+  cache   *fileRuleCleanCache
+  options *documentedOptionsCache
 }
 
 func (documentedRule) Name() string { return documentedRuleName }
@@ -39,16 +38,16 @@ func (documentedRule) VisitsDeclarationFiles() bool { return false }
 
 func (documentedRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
-func (documentedRule) ValidateOptions(raw json.RawMessage) error {
-  _, problems := documentedOptionsMemo.decode(raw)
+func (ruleImpl documentedRule) ValidateOptions(raw json.RawMessage) error {
+  _, problems := ruleImpl.options.decode(raw)
   if len(problems) == 0 {
     return nil
   }
   return errors.New(strings.Join(problems, "; "))
 }
 
-func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
-  selected, problems := documentedOptionsMemo.decode(ctx.Options)
+func (ruleImpl documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
+  selected, problems := ruleImpl.options.decode(ctx.Options)
   if len(problems) != 0 {
     for _, problem := range problems {
       if !firstDocumentedCycleDiagnostic(ctx, problem) {
@@ -59,11 +58,11 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   selectedMask := documentedSelectionMask(selected)
-  if missingMask, checked := fileRuleCache.documentedMissingMask(ctx.File); checked && missingMask&selectedMask == 0 {
+  if missingMask, checked := ruleImpl.cache.documentedMissingMask(ctx.File); checked && missingMask&selectedMask == 0 {
     return
   }
   var missingMask uint8
-  for _, host := range fileRuleCache.documentedHosts(ctx.File) {
+  for _, host := range ruleImpl.cache.documentedHosts(ctx.File) {
     blocks := host.documentation(ctx.File)
     if len(blocks.Content) != 0 {
       continue
@@ -90,7 +89,7 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
         ". An '@evidence' tag is only ever read from a JSDoc block, so without one this declaration can never cite anything. Add a '/** ... */' block above it.",
     )
   }
-  fileRuleCache.recordDocumentedMissingMask(ctx.File, missingMask)
+  ruleImpl.cache.recordDocumentedMissingMask(ctx.File, missingMask)
 }
 
 // firstDocumentedCycleDiagnostic deduplicates configuration failures through
@@ -110,22 +109,22 @@ func firstDocumentedCycleDiagnostic(ctx *rule.Context, message string) bool {
   return cycle.Diagnostics.first(documentedRuleName + "\x00" + message)
 }
 
-func init() { rule.Register(documentedRule{}) }
-
 func decodeDocumentedOptions(raw json.RawMessage) (symbolSet, []string) {
-  options := documentedOptions{}
+  var symbolRaw json.RawMessage
   if len(strings.TrimSpace(string(raw))) != 0 {
-    if err := json.Unmarshal(raw, &options); err != nil {
+    object, problem := decodeObject(raw, "configuration")
+    if problem != "" {
       return nil, []string{
         "Invalid evidence/documented configuration: expected an ITtscEvidenceDocumentedConfig object, or a bare severity for the default selection.",
       }
     }
-    if problems := rejectUnknownDocumentedFields(raw); len(problems) != 0 {
+    if problems := rejectUnknownFields(object, []string{"symbol"}, documentedRuleName, "configuration"); len(problems) != 0 {
       return nil, problems
     }
+    symbolRaw = object["symbol"]
   }
   selected, problems := decodeSymbols(
-    options.Symbol,
+    symbolRaw,
     artifactTypeScript,
     false,
     documentedRuleName,
@@ -135,21 +134,6 @@ func decodeDocumentedOptions(raw json.RawMessage) (symbolSet, []string) {
     return nil, problems
   }
   return selected, nil
-}
-
-func rejectUnknownDocumentedFields(raw json.RawMessage) []string {
-  object, problem := decodeObject(raw, "configuration")
-  if problem != "" {
-    return []string{
-      "Invalid evidence/documented configuration: expected an ITtscEvidenceDocumentedConfig object, or a bare severity for the default selection.",
-    }
-  }
-  return rejectUnknownFields(
-    object,
-    []string{"symbol"},
-    documentedRuleName,
-    "configuration",
-  )
 }
 
 // documentedHost is one public identity that must carry a JSDoc block.

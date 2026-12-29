@@ -49,13 +49,23 @@ type moduleExport struct {
 // untouched here: this table records reachability, and identity is resolved
 // separately by following the specifier to the file that declares the symbol.
 func collectModuleExports(file *shimast.SourceFile) []moduleExport {
-  exports := []moduleExport{}
-  locals := collectLocalExportNames(file.Statements)
+  imports := collectImportBindings(file)
   defaults := collectDefaultExportBindings(file.Statements)
-  unmarked := exportsUnmarkedDeclarations(file)
+  locals := collectLocalExportNamesWithDefaults(file.Statements, defaults)
+  return collectModuleExportsWith(file, imports, locals, defaults, exportsUnmarkedDeclarations(file))
+}
+
+func collectModuleExportsWith(
+  file *shimast.SourceFile,
+  imports map[string]importBinding,
+  locals map[string][]exportedName,
+  defaults map[string]exportedName,
+  unmarked bool,
+) []moduleExport {
+  exports := []moduleExport{}
   for _, statement := range file.Statements.Nodes {
     if statement.Kind == shimast.KindExportDeclaration {
-      exports = append(exports, exportDeclarationEntries(statement, locals)...)
+      exports = append(exports, exportDeclarationEntries(statement)...)
       continue
     }
     if !isExportedFrom(statement, unmarked) {
@@ -109,7 +119,6 @@ func collectModuleExports(file *shimast.SourceFile) []moduleExport {
     }
     exports = append(exports, moduleExport{Public: "default", Local: local, Identity: identity, TypeOnly: binding.TypeOnly})
   }
-  imports := collectImportBindings(file)
   for index := range exports {
     export := &exports[index]
     if export.Specifier != "" {
@@ -126,7 +135,6 @@ func collectModuleExports(file *shimast.SourceFile) []moduleExport {
 
 func exportDeclarationEntries(
   statement *shimast.Node,
-  locals map[string][]exportedName,
 ) []moduleExport {
   declaration := statement.AsExportDeclaration()
   specifier := stringLiteralText(declaration.ModuleSpecifier)

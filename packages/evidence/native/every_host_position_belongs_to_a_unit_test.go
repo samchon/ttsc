@@ -128,7 +128,7 @@ func TestEveryHostPositionBelongsToAUnit(t *testing.T) {
     orphans = append(
       orphans,
       node.Kind.String()+" hosting "+hosts.names()+
-        " at line "+decimal(lineAtNode("src/contracts.ts", node)),
+        " at line "+decimal(lineAtNode(node)),
     )
   }
   sort.Strings(orphans)

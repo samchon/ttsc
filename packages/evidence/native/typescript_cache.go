@@ -3,7 +3,6 @@ package evidence
 import (
   "crypto/sha256"
   "strings"
-  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
@@ -24,8 +23,8 @@ const typeScriptProjectCacheLimit = 64
 // that no recent round used.
 const diskTypeScriptCacheLimit = 512
 
-// typeScriptInventories remembers a scanned file for as long as the host keeps
-// handing back the same parsed source.
+// typeScriptInventoryCache remembers scanned Program files for as long as the
+// host keeps handing back the same parsed source. A nil cache scans directly.
 //
 // Scanning the Program into inventories is the single largest cost of a graph
 // rebuild, and a watch cycle repeats it after every keystroke for every file —
@@ -35,27 +34,12 @@ const diskTypeScriptCacheLimit = 512
 // and the most exact key available. A scan can never be served for content the
 // host no longer holds.
 //
-// This is the rule's own memory rather than host state, the same standing the
-// Swagger and Prisma caches have. The mutex is there because a resident host
-// may hold several projects at once.
-//
 // Two generations are kept per project. On each project's cycle only that
 // project's live generation becomes its previous one and a fresh live
 // generation starts, so a single-Program workspace checking several sibling
 // projects sequentially keeps every project warm while each project's resident
 // memory stays bounded by twice its file set rather than growing with the
 // session's edit count.
-var typeScriptInventories = newTypeScriptInventoryCache()
-
-// diskTypeScriptInventories remembers parsed and scanned TypeScript files read
-// from disk by `typeScriptLoader.parse`, keyed by parse identity and SHA-256
-// content digest. Callers still read raw bytes through `evidenceInputReader`
-// first so host input observation remains exact.
-var diskTypeScriptInventories = newDiskTypeScriptInventoryCache()
-
-// typeScriptInventoryKey identifies one scan. Both the unit address and display
-// path belong to its result. Root aliases can share unit IDs while a file has
-// different project-relative paths; reusing the old path can read another file.
 type typeScriptInventoryKey struct {
   address string
   display string
@@ -86,20 +70,18 @@ func (generation typeScriptGeneration) keep(key typeScriptInventoryKey, inventor
   generation.sources[key.file] = inventory
 }
 
-func newTypeScriptInventoryCache() *typeScriptInventoryCache {
-  return newTypeScriptInventoryCacheWithLimit(typeScriptProjectCacheLimit)
+func newTypeScriptInventoryCache(rounds ...*checkRounds) *typeScriptInventoryCache {
+  return newTypeScriptInventoryCacheWithLimit(typeScriptProjectCacheLimit, rounds...)
 }
 
-func newTypeScriptInventoryCacheWithLimit(limit int) *typeScriptInventoryCache {
+func newTypeScriptInventoryCacheWithLimit(limit int, rounds ...*checkRounds) *typeScriptInventoryCache {
   return &typeScriptInventoryCache{
-    lruCache: newLRUCache[string, *typeScriptProjectBucket](limit),
+    lruCache: newLRUCache[string, *typeScriptProjectBucket](limit, rounds...),
   }
 }
 
 type typeScriptInventoryCache struct {
   lruCache[string, *typeScriptProjectBucket]
-  // scans counts the source trees that were walked.
-  scans atomic.Int64
 }
 
 // bucketLocked returns the two-generation bucket for one project key, creating
@@ -119,6 +101,9 @@ func (cache *typeScriptInventoryCache) bucketLocked(project string) *typeScriptP
 // beginProjectCycle retires only the named project's previous generation and
 // starts a new live one, leaving every sibling project's cache intact.
 func (cache *typeScriptInventoryCache) beginProjectCycle(project string) {
+  if cache == nil {
+    return
+  }
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
   bucket := cache.bucketLocked(project)
@@ -134,6 +119,9 @@ func (cache *typeScriptInventoryCache) scanForProject(
   address artifactAddress,
   file *shimast.SourceFile,
 ) *artifactInventory {
+  if cache == nil {
+    return scanTypeScriptInventoryAt(address, file)
+  }
   key := typeScriptInventoryKey{address: address.Key, display: address.Display, file: file}
   cache.mutex.Lock()
   bucket := cache.bucketLocked(project)
@@ -159,7 +147,6 @@ func (cache *typeScriptInventoryCache) scanForProject(
   if scanned != nil && scanned.Address != "" && address.Key != "" {
     inventory = readdressTypeScriptInventory(scanned, address)
   } else {
-    cache.scans.Add(1)
     inventory = scanTypeScriptInventoryAt(address, file)
   }
   cache.mutex.Lock()
@@ -176,17 +163,21 @@ type diskTypeScriptInventoryKey struct {
   digest     [32]byte
 }
 
+// diskTypeScriptInventoryCache remembers parsed and scanned TypeScript files
+// read from disk by `typeScriptLoader.parse`, keyed by parse identity and
+// SHA-256 content digest. Callers still read raw bytes through
+// `evidenceInputReader` first so host input observation remains exact.
 type diskTypeScriptInventoryCache struct {
   lruCache[diskTypeScriptInventoryKey, *artifactInventory]
 }
 
-func newDiskTypeScriptInventoryCache() *diskTypeScriptInventoryCache {
-  return newDiskTypeScriptInventoryCacheWithLimit(diskTypeScriptCacheLimit)
+func newDiskTypeScriptInventoryCache(rounds ...*checkRounds) *diskTypeScriptInventoryCache {
+  return newDiskTypeScriptInventoryCacheWithLimit(diskTypeScriptCacheLimit, rounds...)
 }
 
-func newDiskTypeScriptInventoryCacheWithLimit(limit int) *diskTypeScriptInventoryCache {
+func newDiskTypeScriptInventoryCacheWithLimit(limit int, rounds ...*checkRounds) *diskTypeScriptInventoryCache {
   return &diskTypeScriptInventoryCache{
-    lruCache: newLRUCache[diskTypeScriptInventoryKey, *artifactInventory](limit),
+    lruCache: newLRUCache[diskTypeScriptInventoryKey, *artifactInventory](limit, rounds...),
   }
 }
 

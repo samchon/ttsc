@@ -42,7 +42,8 @@ func TestCachedGraphConfigIsolatesPerCycleMutations(t *testing.T) {
     ]
   }`)
 
-  first, problems := decodeGraphConfig(raw)
+  cache := newGraphConfigCache()
+  first, problems := cache.decode(raw)
   if len(problems) != 0 {
     t.Fatalf("first decode problems: %v", problems)
   }
@@ -50,7 +51,7 @@ func TestCachedGraphConfigIsolatesPerCycleMutations(t *testing.T) {
   resolveGraphBases(newMemoryProject("", nil).root, &first)
   first.Claims[0].References[0].Level = rule.SeverityOff
 
-  second, problems := decodeGraphConfig(raw)
+  second, problems := cache.decode(raw)
   if len(problems) != 0 {
     t.Fatalf("second decode problems: %v", problems)
   }

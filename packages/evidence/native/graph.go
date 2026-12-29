@@ -46,7 +46,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   // the graph itself fails, while Hints remains protected by the host's
   // passed-only publication gate.
   ctx.SetState(cycle)
-  config, problems := decodeGraphConfig(ctx.Options)
+  config, problems := graph.memory.configs.decode(ctx.Options)
   if len(problems) != 0 {
     reportProblems(ctx, problems)
     return
@@ -75,8 +75,8 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     return
   }
   projectKey := evidenceProjectKey(root, ctx.Identity)
-  evidenceRounds.begin(projectKey)
-  typeScriptInventories.beginProjectCycle(projectKey)
+  graph.memory.rounds.begin(projectKey)
+  graph.memory.typescript.beginProjectCycle(projectKey)
   diagnostics := graphDiagnostics{}
   // Every population is anchored before anything is read, so a loader, a
   // diagnostic, and the corpus the editor receives all speak of one resolved
@@ -100,8 +100,9 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     typescript,
     governed,
     sourcePaths,
+    graph.memory.typescript,
   )
-  markdownSnapshot := &markdownCapture{inputs: session.inputs}
+  markdownSnapshot := &markdownCapture{inputs: session.inputs, cache: graph.memory.markdown}
   markdownClaims, markdownClaimProblems := loadMarkdownInventories(
     claimPopulationConfig(config, artifactMarkdown),
     markdownSnapshot,
@@ -146,7 +147,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   cycle.Pending = pendingGraphInputs(declared, config)
   if tsRefConfig := localTypeScriptReferenceConfig(config); len(tsRefConfig.Claims) != 0 {
     cycle.Dependencies.include(tsRefConfig, sourcePaths)
-    extendTypeScriptInventoriesMatched(projectKey, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)
+    extendTypeScriptInventoriesMatched(projectKey, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths, graph.memory.typescript)
   }
   markdown, markdownProblems := loadMarkdownInventories(config, markdownSnapshot)
   if !samePrismaPopulations(prismaConfig, config) {
@@ -164,11 +165,12 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   inventories := graphInventories{Markdown: markdown, Prisma: prisma, Swagger: swagger, TypeScript: typescript}
   evalDigest := graphEvaluationDigest(root, ctx.Severity, ctx.Options, diagnostics, inventories)
   inputs.base.keepFiles()
-  evalDiagnostics, proof, hit := graphEvaluations.lookup(projectKey, evalDigest)
-  if !hit || !proof.stands(projectKey, ctx, inputs.base) {
-    graphEvaluations.count()
+  evalDiagnostics, proof, hit := graph.memory.evaluations.lookup(projectKey, evalDigest)
+  if !hit || !proof.stands(projectKey, ctx, inputs.base, graph.memory.typescript) {
     loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, session.inputs)
     loader.projectKey = projectKey
+    loader.typescriptCache = graph.memory.typescript
+    loader.diskCache = graph.memory.diskTypeScript
     loader.physical = ctx.PhysicalSource
     loader.target = ctx.ResolvedModule
     evalDiagnostics = nil
@@ -178,7 +180,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
       evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
     })
     proof = newGraphEvaluationProof(trace, loader.modules, ctx)
-    graphEvaluations.store(projectKey, evalDigest, evalDiagnostics, proof)
+    graph.memory.evaluations.store(projectKey, evalDigest, evalDiagnostics, proof)
   }
   cycle.Dependencies.modules = &loadedModules{indexed: proof.indexed, names: proof.names}
   cycle.Dependencies.unknown = cycle.Dependencies.unknown || inputs.unrepeatable

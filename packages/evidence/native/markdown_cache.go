@@ -6,8 +6,8 @@ import "crypto/sha256"
 // used, so a resident host serving multiple projects cannot grow without end.
 const markdownCacheLimit = 2048
 
-// markdownInventories remembers scanned Markdown inventories by address and
-// content digest across resident Check cycles.
+// markdownInventoryCache remembers scanned Markdown inventories by address and
+// content digest across resident Check cycles. A nil cache scans directly.
 //
 // `scanMarkdownInventory` runs one or two full Goldmark CommonMark passes plus
 // line masking and SHA-256 section digests on every file. A watch cycle after a
@@ -15,8 +15,6 @@ const markdownCacheLimit = 2048
 // every project. Callers still read raw bytes through `evidenceInputReader`
 // before consulting this cache so host input observations remain exact, and any
 // single-byte edit changes the SHA-256 key and misses immediately.
-var markdownInventories = newMarkdownInventoryCache()
-
 type markdownInventoryKey struct {
   key      string
   relative string
@@ -28,13 +26,13 @@ type markdownInventoryCache struct {
   lruCache[markdownInventoryKey, *artifactInventory]
 }
 
-func newMarkdownInventoryCache() *markdownInventoryCache {
-  return newMarkdownInventoryCacheWithLimit(markdownCacheLimit)
+func newMarkdownInventoryCache(rounds ...*checkRounds) *markdownInventoryCache {
+  return newMarkdownInventoryCacheWithLimit(markdownCacheLimit, rounds...)
 }
 
-func newMarkdownInventoryCacheWithLimit(limit int) *markdownInventoryCache {
+func newMarkdownInventoryCacheWithLimit(limit int, rounds ...*checkRounds) *markdownInventoryCache {
   return &markdownInventoryCache{
-    lruCache: newLRUCache[markdownInventoryKey, *artifactInventory](limit),
+    lruCache: newLRUCache[markdownInventoryKey, *artifactInventory](limit, rounds...),
   }
 }
 
@@ -44,6 +42,10 @@ func (cache *markdownInventoryCache) scan(
   address artifactAddress,
   content []byte,
 ) *artifactInventory {
+  if cache == nil {
+    inventory, _ := scanMarkdownInventory(address, string(content))
+    return inventory
+  }
   key := markdownInventoryKey{
     key:      address.Key,
     relative: address.Relative,

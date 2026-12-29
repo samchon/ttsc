@@ -29,7 +29,9 @@ import (
 // fingerprint `evidence/graph` validates under `requireReview`; this rule
 // carries the token without interpreting it, so a project can adopt the
 // discipline before it adopts the expiry.
-type reviewRule struct{}
+type reviewRule struct {
+  cache *fileRuleCleanCache
+}
 
 func (reviewRule) Name() string { return reviewRuleName }
 
@@ -52,27 +54,25 @@ func (reviewRule) AcceptsTtscLintOptions() bool { return false }
 
 func (reviewRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
-func (reviewRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if fileRuleCache.isReviewClean(ctx.File) {
+func (ruleImpl reviewRule) Check(ctx *rule.Context, node *shimast.Node) {
+  if ruleImpl.cache.isReviewClean(ctx.File) {
     return
   }
   content := ctx.File.Text()
   if !mayContainEvidenceTag(content) {
-    fileRuleCache.markReviewClean(ctx.File)
+    ruleImpl.cache.markReviewClean(ctx.File)
     return
   }
   reported := false
-  for _, host := range fileRuleCache.documentedHosts(ctx.File) {
+  for _, host := range ruleImpl.cache.documentedHosts(ctx.File) {
     if judgeReviewedHost(ctx, host) {
       reported = true
     }
   }
   if !reported {
-    fileRuleCache.markReviewClean(ctx.File)
+    ruleImpl.cache.markReviewClean(ctx.File)
   }
 }
-
-func init() { rule.Register(reviewRule{}) }
 
 // judgeReviewedHost pairs one identity's citations against its reviews.
 //

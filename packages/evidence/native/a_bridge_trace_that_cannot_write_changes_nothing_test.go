@@ -5,6 +5,8 @@ import (
   "path/filepath"
   "slices"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 /**
@@ -16,9 +18,9 @@ import (
  * claims.
  *
  * 1. Open a trace for no folder, a relative one and a missing one.
- * 2. Record a value that JSON cannot hold and an event beyond the budget.
- * 3. Capture an output that is longer than the limit of its product.
- * 4. Remove the stream and record again.
+ * 2. Record a value that JSON cannot hold and capture an output beyond the product limit.
+ * 3. Record an event on a sink with zero regular budget and reserved failure space.
+ * 4. Remove the trace folder and record again without recreating it.
  *
  * @evidence contracts/testing.md#behavioral-verification evidenceTraceSink.open answers for each folder, and record and capture write to a stream that the case reads.
  * @evidence contracts/testing.md#independent-expectations The rows state the folders without a trace, and the reasons of the lost events are literals.
@@ -30,7 +32,7 @@ func TestABridgeTraceThatCannotWriteChangesNothing(t *testing.T) {
   for _, folder := range []string{"", "relative", filepath.Join(directory, "missing")} {
     t.Setenv("TTSC_E2E_TRACE", folder)
     if trace := (&evidenceTraceSink{}).open("prisma"); trace != nil {
-      t.Errorf("%q opened a trace at %q", folder, trace.writer.path)
+      t.Errorf("%q opened a trace %q", folder, trace.invocation.ID())
     }
   }
   if trace := (*evidenceTraceSink)(nil).open("prisma"); trace != nil {
@@ -46,28 +48,49 @@ func TestABridgeTraceThatCannotWriteChangesNothing(t *testing.T) {
   if metadata := trace.capture([]byte("long"), 3, false); metadata["capture"] != "too-large" || metadata["path"] != nil {
     t.Errorf("an output over the limit: %v", metadata)
   }
-  trace.writer.bytes = evidenceTraceLimit - evidenceTraceFailureReserve
-  trace.record("beyond", 0, nil)
 
   events := readTrace(t, directory)
-  if names := tracedNames(events); !slices.Equal(names, []string{"1 trace-integrity-failure", "1 trace-integrity-failure", "1 trace-integrity-failure"}) {
+  if names := tracedNames(events); !slices.Equal(names, []string{"1 trace-integrity-failure", "1 trace-integrity-failure"}) {
     t.Fatalf("events %q", names)
   }
-  for index, want := range [][2]string{
-    {"unencodable", "json: unsupported type: func()"},
-    {"stdout-capture", "Evidence trace payload budget exceeded"},
-    {"beyond", "Evidence trace writer byte budget exceeded"},
-  } {
-    if data := events[index].Data; data["operation"] != want[0] || data["error"] != want[1] {
-      t.Errorf("event %d is %v, want %q", index, data, want)
-    }
+  if data := events[0].Data; data["failedEvent"] != "unencodable" || data["error"] != "json: unsupported type: func()" {
+    t.Errorf("unencodable event is %v", data)
+  }
+  if data := events[1].Data; data["operation"] != "stdout-capture" || data["error"] != "Evidence trace payload budget exceeded" {
+    t.Errorf("oversized capture event is %v", data)
   }
 
-  if err := os.Remove(trace.writer.path); err != nil {
+  exhaustedDir := t.TempDir()
+  t.Setenv("TTSC_E2E_TRACE", exhaustedDir)
+  exhausted := (&evidenceTraceSink{
+    sink: e2etrace.Sink{Budget: evidenceTraceFailureReserve, FailureReserve: evidenceTraceFailureReserve},
+  }).open("prisma")
+  if exhausted == nil {
+    t.Fatal("exhausted-budget sink opened no trace")
+  }
+  exhausted.record("beyond", 0, nil)
+  exhaustedEvents := readTrace(t, exhaustedDir)
+  if names := tracedNames(exhaustedEvents); !slices.Equal(names, []string{"1 trace-integrity-failure"}) {
+    t.Fatalf("exhausted events %q", names)
+  }
+  if data := exhaustedEvents[0].Data; data["failedEvent"] != "beyond" || data["error"] != "writer output budget exceeded" {
+    t.Errorf("budget exhaustion event is %v", data)
+  }
+
+  removedDir := filepath.Join(t.TempDir(), "gone")
+  if err := os.Mkdir(removedDir, 0o700); err != nil {
     t.Fatal(err)
   }
-  trace.record("removed", 0, nil)
-  if _, err := os.Lstat(trace.writer.path); !os.IsNotExist(err) {
-    t.Errorf("the removed stream came back: %v", err)
+  t.Setenv("TTSC_E2E_TRACE", removedDir)
+  vanishing := (&evidenceTraceSink{}).open("prisma")
+  if vanishing == nil {
+    t.Fatal("existing folder opened no trace")
+  }
+  if err := os.RemoveAll(removedDir); err != nil {
+    t.Fatal(err)
+  }
+  vanishing.record("removed", 0, nil)
+  if _, err := os.Lstat(removedDir); !os.IsNotExist(err) {
+    t.Errorf("the removed trace directory came back: %v", err)
   }
 }

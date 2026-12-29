@@ -41,6 +41,8 @@ type typeScriptFiles struct {
   // modules records what the loaders took from the Program.
   modules           *loadedModules
   inputs            evidenceInputReader
+  typescriptCache   *typeScriptInventoryCache
+  diskCache         *diskTypeScriptInventoryCache
   projectKey        string
   root              string
   identityRoot      string
@@ -140,7 +142,7 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
     location := loader.projectPath(inventory.Path)
     identity, _ := loader.moduleIdentity(location)
     if inventory.Address != identity && inventory.Source != nil {
-      inventory = typeScriptInventories.scanForProject(loader.projectKey, typeScriptModuleAddress(location, identity), inventory.Source)
+      inventory = loader.typescriptCache.scanForProject(loader.projectKey, typeScriptModuleAddress(location, identity), inventory.Source)
     }
     current := loader.program[location]
     if current == nil ||
@@ -247,7 +249,7 @@ func (loader *typeScriptLoader) parse(relative string) *artifactInventory {
     kind = shimcore.ScriptKindTSX
   }
   identity, _ := loader.moduleIdentity(relative)
-  inventory := diskTypeScriptInventories.parseAndScan(fileName, kind, relative, identity, content)
+  inventory := loader.diskCache.parseAndScan(fileName, kind, relative, identity, content)
   return inventory
 }
 
@@ -283,7 +285,7 @@ func (loader *typeScriptLoader) findProgramInventory(module string) *artifactInv
   }
   if file := loader.programSources[module]; file != nil {
     identity, _ := loader.moduleIdentity(module)
-    inventory := typeScriptInventories.scanForProject(loader.projectKey, typeScriptModuleAddress(module, identity), file)
+    inventory := loader.typescriptCache.scanForProject(loader.projectKey, typeScriptModuleAddress(module, identity), file)
     loader.program[module] = inventory
     if loader.programIDs[identity] == nil || module == identity {
       loader.programIDs[identity] = inventory
@@ -296,7 +298,7 @@ func (loader *typeScriptLoader) findProgramInventory(module string) *artifactInv
         return inventory
       }
       if file := loader.programSourceIDs[identity]; file != nil {
-        inventory := typeScriptInventories.scanForProject(loader.projectKey, typeScriptModuleAddress(module, identity), file)
+        inventory := loader.typescriptCache.scanForProject(loader.projectKey, typeScriptModuleAddress(module, identity), file)
         loader.programIDs[identity] = inventory
         return inventory
       }
@@ -504,49 +506,6 @@ func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
   return physicalTypeScriptPath(candidate, loader.inputs)
 }
 
-func physicalTypeScriptPath(absolute string, inputs evidenceInputReader) (string, bool) {
-  current := filepath.Clean(absolute)
-  // A directory link can introduce another link in an already-walked parent.
-  // Settle the complete path, with the same finite bound as directory chains.
-  for range 32 {
-    resolved, ok := resolveLinkedPath(current, inputs)
-    if !ok {
-      return resolved, false
-    }
-    resolved = expandTypeScriptPath(resolved, inputs)
-    if resolved == current {
-      return resolved, true
-    }
-    current = resolved
-  }
-  return current, false
-}
-
-// An unsaved or deleted file still has an identity. Expand the deepest existing
-// prefix so Windows short names do not reappear when EvalSymlinks cannot read
-// the complete path, then restore the missing suffix without changing its case.
-func expandTypeScriptPath(absolute string, inputs evidenceInputReader) string {
-  probe := absolute
-  suffix := []string{}
-  for {
-    if final, err := inputs.EvalSymlinks(probe); err == nil {
-      if !strings.EqualFold(final, probe) {
-        probe = final
-      }
-      for index := len(suffix) - 1; index >= 0; index-- {
-        probe = filepath.Join(probe, suffix[index])
-      }
-      return probe
-    }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      return absolute
-    }
-    suffix = append(suffix, filepath.Base(probe))
-    probe = parent
-  }
-}
-
 func typeScriptModuleAddress(display string, identity string) artifactAddress {
   return artifactAddress{Base: populationBase{Default: true}, Relative: identity, Display: display, Key: identity}
 }
@@ -695,52 +654,6 @@ func (loader *typeScriptLoader) locateInstalledPackage(
     prefix = path.Join(prefix, "..")
   }
   return path.Join("node_modules", name), nil
-}
-
-// resolveLinkedDirectory returns the directory a path ultimately names, and
-// reports whether the chain ended inside the hops this rule follows.
-//
-// `filepath.EvalSymlinks` answers this for a POSIX symlink but not for a
-// Windows junction, which is exactly what pnpm creates for a workspace
-// dependency there: it returns the junction unchanged, so a caller that trusts
-// it walks the link and finds nothing. `os.Readlink` does report a junction's
-// target, and `os.Stat` sees through both, so ask those instead.
-//
-// The second answer is what separates an exhausted chain from a resolved
-// directory, which are one string without it: a caller comparing paths against
-// a link that still names another link cannot tell that it holds one, and that
-// is how a leaf link stays silent unless the caller is told.
-//
-// The bound counts links followed, not answers given. A chain that ends exactly
-// on the last hop this rule follows has landed on its directory with no
-// iteration left to look, and it is a chain the filesystem resolves: Linux and
-// Windows follow further, and Darwin stops at this same number, so the boundary
-// sits where the strictest platform's does rather than inside it. So the answer
-// costs one `os.Lstat` in that case and nothing at all in every other, since
-// every earlier ending is a return from inside the loop. Refusing it instead
-// would turn a root that works into an error at the boundary, which is what
-// this rule exists to keep from happening in the other direction.
-func resolveLinkedDirectory(directory string, inputs evidenceInputReader) (string, bool) {
-  current := directory
-  for range 32 {
-    info, err := inputs.Lstat(current)
-    if err != nil || info.IsDir() {
-      return current, true
-    }
-    if target, err := inputs.Stat(current); err != nil || !target.IsDir() {
-      return current, true
-    }
-    linked, err := inputs.Readlink(current)
-    if err != nil {
-      return current, true
-    }
-    if !filepath.IsAbs(linked) {
-      linked = filepath.Join(filepath.Dir(current), linked)
-    }
-    current = filepath.ToSlash(linked)
-  }
-  info, err := inputs.Lstat(current)
-  return current, err == nil && info.IsDir()
 }
 
 // walkedPackage keeps one listing for every reference that narrows the package.

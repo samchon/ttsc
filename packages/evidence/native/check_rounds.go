@@ -11,11 +11,11 @@ type checkRounds struct {
   projects map[string]struct{}
 }
 
-// evidenceRounds is the count of this process.
-var evidenceRounds = &checkRounds{}
-
 // begin enters one project's Check.
 func (rounds *checkRounds) begin(project string) {
+  if rounds == nil {
+    return
+  }
   rounds.mutex.Lock()
   defer rounds.mutex.Unlock()
   if _, held := rounds.projects[project]; held || rounds.projects == nil {
@@ -26,6 +26,9 @@ func (rounds *checkRounds) begin(project string) {
 }
 
 func (rounds *checkRounds) current() uint64 {
+  if rounds == nil {
+    return 0
+  }
   rounds.mutex.Lock()
   defer rounds.mutex.Unlock()
   return rounds.number

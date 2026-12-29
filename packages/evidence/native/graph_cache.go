@@ -6,7 +6,6 @@ import (
   "encoding/json"
   "hash"
   "sort"
-  "sync/atomic"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
@@ -15,10 +14,16 @@ import (
 // diagnostics stay although no recent round checked them.
 const graphEvalCacheLimit = 64
 
-// graphEvaluations remembers the latest `materializeClaimStates` +
-// `evaluateEvidenceGraph` diagnostics per project root, keyed by a structural
+type graphEvalCacheEntry struct {
+  digest      [32]byte
+  diagnostics graphDiagnostics
+  proof       *graphEvaluationProof
+}
+
+// graphEvalCache remembers the latest `materializeClaimStates` +
+// `evaluateEvidenceGraph` diagnostics per project key, keyed by a structural
 // SHA-256 digest of configuration, pre-evaluation diagnostics, and every
-// materialized inventory's immutable semantic hash.
+// materialized inventory's immutable semantic hash. A nil cache holds nothing.
 //
 // In a single-Program workspace checking several projects after a single-file
 // edit, untouched sibling projects — and even the edited project when the edit
@@ -28,33 +33,24 @@ const graphEvalCacheLimit = 64
 // through the loader; the entry's proof records those reads and repeats them.
 // Only diagnostics (strings and severities) and that proof are stored, and the
 // proof refers to sources weakly.
-var graphEvaluations = newGraphEvalCache()
-
-type graphEvalCacheEntry struct {
-  digest      [32]byte
-  diagnostics graphDiagnostics
-  proof       *graphEvaluationProof
-}
-
 type graphEvalCache struct {
   lruCache[string, *graphEvalCacheEntry]
-  // evaluations counts the graphs that were evaluated.
-  evaluations atomic.Int64
 }
 
-func (cache *graphEvalCache) count() { cache.evaluations.Add(1) }
-
-func newGraphEvalCache() *graphEvalCache {
-  return newGraphEvalCacheWithLimit(graphEvalCacheLimit)
+func newGraphEvalCache(rounds ...*checkRounds) *graphEvalCache {
+  return newGraphEvalCacheWithLimit(graphEvalCacheLimit, rounds...)
 }
 
-func newGraphEvalCacheWithLimit(limit int) *graphEvalCache {
+func newGraphEvalCacheWithLimit(limit int, rounds ...*checkRounds) *graphEvalCache {
   return &graphEvalCache{
-    lruCache: newLRUCache[string, *graphEvalCacheEntry](limit),
+    lruCache: newLRUCache[string, *graphEvalCacheEntry](limit, rounds...),
   }
 }
 
 func (cache *graphEvalCache) lookup(project string, digest [32]byte) (graphDiagnostics, *graphEvaluationProof, bool) {
+  if cache == nil {
+    return nil, nil, false
+  }
   entry, exists := cache.get(project)
   if !exists || entry.digest != digest {
     return nil, nil, false
@@ -63,6 +59,9 @@ func (cache *graphEvalCache) lookup(project string, digest [32]byte) (graphDiagn
 }
 
 func (cache *graphEvalCache) store(project string, digest [32]byte, diagnostics graphDiagnostics, proof *graphEvaluationProof) {
+  if cache == nil {
+    return
+  }
   cache.put(project, &graphEvalCacheEntry{
     digest:      digest,
     diagnostics: append(graphDiagnostics(nil), diagnostics...),

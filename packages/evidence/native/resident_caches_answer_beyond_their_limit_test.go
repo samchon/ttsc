@@ -2,6 +2,7 @@ package evidence
 
 import (
   "crypto/sha256"
+  "reflect"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -79,12 +80,17 @@ func TestResidentCachesAnswerBeyondTheirLimit(t *testing.T) {
     {"projects", 3, same(func(index int) *artifactInventory {
       return projects.scanForProject("/"+decimal(index), address, sources[index])
     })},
-    {"Prisma files", 3, func(index int) bool {
-      before := scans.scans.Load()
-      content := []byte("model A" + decimal(index) + " {\n  id Int @id\n}\n")
-      scans.scan("a.prisma", prismaCapturedFile{content: content, digest: sha256.Sum256(content)})
-      return scans.scans.Load() == before
-    }},
+    {"Prisma files", 3, func() func(int) bool {
+      seen := map[uintptr]bool{}
+      return func(index int) bool {
+        content := []byte("model A" + decimal(index) + " {\n  id Int @id\n}\n")
+        scan := scans.scan("a.prisma", prismaCapturedFile{content: content, digest: sha256.Sum256(content)})
+        pointer := reflect.ValueOf(scan.Locations).Pointer()
+        held := seen[pointer]
+        seen[pointer] = true
+        return held
+      }
+    }()},
     {"graph evaluations", 3, func(index int) bool {
       _, _, held := evaluations.lookup("/"+decimal(index), [32]byte{})
       if !held {

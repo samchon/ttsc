@@ -32,12 +32,16 @@ type lruEntry[K comparable, V any] struct {
   round uint64
 }
 
-func newLRUCache[K comparable, V any](limit int) lruCache[K, V] {
+func newLRUCache[K comparable, V any](limit int, rounds ...*checkRounds) lruCache[K, V] {
+  var clock *checkRounds
+  if len(rounds) > 0 {
+    clock = rounds[0]
+  }
   return lruCache[K, V]{
-    limit:   limit,
+    limit:   max(1, limit),
     entries: map[K]*list.Element{},
     order:   list.New(),
-    rounds:  evidenceRounds,
+    rounds:  clock,
   }
 }
 
@@ -65,6 +69,9 @@ func (cache *lruCache[K, V]) useLocked(element *list.Element) *lruEntry[K, V] {
 }
 
 func (cache *lruCache[K, V]) roundLocked() uint64 {
+  if cache.rounds == nil {
+    return cache.round
+  }
   if number := cache.rounds.current(); number != cache.seen {
     cache.seen = number
     cache.round++

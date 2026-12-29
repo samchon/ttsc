@@ -18,7 +18,9 @@ import (
 // beside `export namespace I`, `export const x` beside `export default x` — and
 // every one of those forms is a single identity here, so the permitted merges
 // fall out of what is counted rather than being carved out of it.
-type singularRule struct{}
+type singularRule struct {
+  cache *fileRuleCleanCache
+}
 
 func (singularRule) Name() string { return singularRuleName }
 
@@ -34,8 +36,8 @@ func (singularRule) AcceptsTtscLintOptions() bool { return false }
 
 func (singularRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
-func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if fileRuleCache.isSingularClean(ctx.File) {
+func (ruleImpl singularRule) Check(ctx *rule.Context, node *shimast.Node) {
+  if ruleImpl.cache.isSingularClean(ctx.File) {
     return
   }
   surface := collectPublicSurface(ctx.File)
@@ -62,20 +64,20 @@ func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   if len(surface.Identities) == 0 {
-    fileRuleCache.markSingularClean(ctx.File)
+    ruleImpl.cache.markSingularClean(ctx.File)
     return
   }
 
   base, extension := splitModuleBaseName(string(ctx.File.FileName()))
   if base == "index" {
-    fileRuleCache.markSingularClean(ctx.File)
+    ruleImpl.cache.markSingularClean(ctx.File)
     return
   }
   identity := surface.Identities[0]
   names := identity.matchable()
   for _, name := range names {
     if name == base {
-      fileRuleCache.markSingularClean(ctx.File)
+      ruleImpl.cache.markSingularClean(ctx.File)
       return
     }
   }
@@ -86,8 +88,6 @@ func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
       names[0]+extension+"', or rename the identity to '"+base+"'.",
   )
 }
-
-func init() { rule.Register(singularRule{}) }
 
 // publicIdentity is one locally declared name that this file exposes.
 //

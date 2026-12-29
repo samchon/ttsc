@@ -78,28 +78,47 @@ func TestGraphEvaluationCacheDeterminismAndConfigIsolation(t *testing.T) {
     idA := rule.ProjectIdentity{PhysicalProjectRoot: project.root, PhysicalConfigPath: filepath.Join(project.root, "tsconfig.json")}
     idB := rule.ProjectIdentity{PhysicalProjectRoot: project.root, PhysicalConfigPath: filepath.Join(project.root, "tsconfig.test.json")}
 
+    memory := newEvidenceMemory()
     check := func(id rule.ProjectIdentity, options json.RawMessage) {
       t.Helper()
       reporter := &capturedProjectReporter{}
       ctx := rule.NewProjectContext(id, project.sources, nil, rule.SeverityError, options, reporter)
       ctx.Inputs = project.inputs
-      graphRule{memory: newEvidenceMemory()}.Check(ctx)
+      graphRule{memory: memory}.Check(ctx)
       assertNoProblems(t, reporter.messages)
     }
 
     // Warm both configs once.
     check(idA, cfgA)
     check(idB, cfgB)
-    evalsBefore := graphEvaluations.evaluations.Load()
-    scansBefore := typeScriptInventories.scans.Load()
+    keyA := evidenceProjectKey(project.root, idA)
+    keyB := evidenceProjectKey(project.root, idB)
+    evalA, okA := memory.evaluations.get(keyA)
+    evalB, okB := memory.evaluations.get(keyB)
+    if !okA || !okB {
+      t.Fatalf("expected warmed evaluation entries for both tsconfigs, got okA=%v okB=%v", okA, okB)
+    }
+    bucketInventory := func(projectKey string, file *shimast.SourceFile) *artifactInventory {
+      memory.typescript.mutex.Lock()
+      defer memory.typescript.mutex.Unlock()
+      bucket := memory.typescript.bucketLocked(projectKey)
+      return bucket.live.sources[file]
+    }
+    invA := bucketInventory(keyA, project.sources[0])
+    invB := bucketInventory(keyB, project.sources[1])
+    if invA == nil || invB == nil {
+      t.Fatalf("expected warmed TypeScript inventories for both tsconfigs")
+    }
     // Alternating both configs with unchanged sources must hit both caches.
     check(idA, cfgA)
     check(idB, cfgB)
-    if got := graphEvaluations.evaluations.Load() - evalsBefore; got != 0 {
-      t.Fatalf("alternating two tsconfigs in one root re-evaluated %d times, want 0", got)
+    evalA2, _ := memory.evaluations.get(keyA)
+    evalB2, _ := memory.evaluations.get(keyB)
+    if evalA2 != evalA || evalB2 != evalB {
+      t.Fatalf("alternating two tsconfigs in one root replaced evaluation cache entries")
     }
-    if got := typeScriptInventories.scans.Load() - scansBefore; got != 0 {
-      t.Fatalf("alternating two tsconfigs in one root re-scanned %d times, want 0", got)
+    if bucketInventory(keyA, project.sources[0]) != invA || bucketInventory(keyB, project.sources[1]) != invB {
+      t.Fatalf("alternating two tsconfigs in one root re-scanned unchanged TypeScript sources")
     }
   })
 

@@ -33,6 +33,7 @@ import (
 // for Hints. The capture owns no descriptor or task.
 type markdownCapture struct {
   inputs       evidenceInputReader
+  cache        *markdownInventoryCache
   bases        map[string]markdownCapturedBase
   walks        map[string]markdownCapturedWalk
   inventories  map[string]map[string]markdownCapturedInventory
@@ -160,7 +161,7 @@ func (capture *markdownCapture) read(address artifactAddress, current string) (*
   content, err := capture.inputs.ReadFile(current)
   var inventory *artifactInventory
   if err == nil {
-    inventory = markdownInventories.scan(address, content)
+    inventory = capture.cache.scan(address, content)
   } else {
     inventory = &artifactInventory{Path: address.Display, Type: artifactMarkdown, LoadFailed: true}
   }

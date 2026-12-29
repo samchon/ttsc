@@ -14,7 +14,7 @@ func newTypeScriptLoader(root string, program map[string]*artifactInventory, rea
 // among sources.
 func loadTypeScriptInventories(root string, sources []*shimast.SourceFile, config graphConfig, inputs evidenceInputReader) map[string]*artifactInventory {
   inventories := map[string]*artifactInventory{}
-  extendTypeScriptInventoriesMatched(root, sources, config, inventories, nil, newTypeScriptSourcePaths(root, inputs))
+  extendTypeScriptInventoriesMatched(root, sources, config, inventories, nil, newTypeScriptSourcePaths(root, inputs), nil)
   return inventories
 }
 

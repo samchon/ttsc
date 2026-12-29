@@ -3,7 +3,6 @@ package evidence
 import (
   "crypto/sha256"
   "slices"
-  "sync/atomic"
 )
 
 // prismaCapture owns the walks, the schema files and the parse of one Check.
@@ -150,13 +149,11 @@ type prismaScanKey struct {
 
 type prismaScanCache struct {
   lruCache[prismaScanKey, prismaFileScan]
-  // scans counts the files that were scanned.
-  scans atomic.Int64
 }
 
-func newPrismaScanCache(limit int) *prismaScanCache {
+func newPrismaScanCache(limit int, rounds ...*checkRounds) *prismaScanCache {
   return &prismaScanCache{
-    lruCache: newLRUCache[prismaScanKey, prismaFileScan](limit),
+    lruCache: newLRUCache[prismaScanKey, prismaFileScan](limit, rounds...),
   }
 }
 
@@ -169,6 +166,5 @@ func (cache *prismaScanCache) scan(source string, file prismaCapturedFile) prism
   if scan, hit := cache.get(key); hit {
     return scan
   }
-  cache.scans.Add(1)
   return cache.putIfAbsent(key, scanPrismaFile(source, string(file.content), map[string]prismaLocation{}))
 }

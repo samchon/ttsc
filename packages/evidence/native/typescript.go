@@ -24,6 +24,7 @@ func extendTypeScriptInventoriesMatched(
   inventories map[string]*artifactInventory,
   governed map[string]bool,
   paths *typeScriptSourcePaths,
+  cache *typeScriptInventoryCache,
 ) {
   bases := typeScriptMatchBases(config, paths)
   if len(bases) == 0 {
@@ -46,7 +47,7 @@ func extendTypeScriptInventoriesMatched(
       if inventories[address.Key] != nil {
         continue
       }
-      inventories[address.Key] = typeScriptInventories.scanForProject(project, address, file)
+      inventories[address.Key] = cache.scanForProject(project, address, file)
     }
   }
 }
@@ -275,77 +276,6 @@ func (paths *typeScriptSourcePaths) resolveFile(file *shimast.SourceFile) string
   return resolved
 }
 
-// canonicalTypeScriptDirectory follows every linked ancestor as the base
-// resolver does. EvalSymlinks then expands native aliases such as Windows 8.3
-// spelling. A host may open a long link chain while refusing EvalSymlinks of a
-// descendant; in that case an ancestor's successful native expansion supplies
-// the prefix and the unchanged suffix keeps the unresolved lexical path. This
-// does not claim that the bounded resolver followed the entire link chain.
-// A missing directory likewise keeps its existing prefix and missing suffix,
-// which lets an unsaved Program source still match its base.
-//
-// The second answer reports that the directory exists and that both resolvers
-// followed it to its end.
-func canonicalTypeScriptDirectory(directory string, inputs evidenceInputReader) (string, bool) {
-  current := filepath.Clean(filepath.FromSlash(directory))
-  missing := []string{}
-  for {
-    info, err := inputs.Stat(current)
-    if err == nil {
-      if !info.IsDir() {
-        return filepath.ToSlash(directory), false
-      }
-      resolved, settled := resolveLinkedPath(current, inputs)
-      if !settled {
-        // The bounded resolver protects declared roots, but a Program base
-        // can still be reached through a longer chain the host itself opens.
-        // Ask the host to resolve that full chain before falling back to the
-        // declared spelling.
-        resolved = current
-      }
-      evalOK := false
-      if evaluated, err := inputs.EvalSymlinks(filepath.FromSlash(resolved)); err == nil {
-        resolved = evaluated
-        evalOK = true
-      } else if !settled {
-        // Native expansion may succeed for the base but fail below the same
-        // chain. Normalize the prefix through that successful observation so
-        // one Program's base and sources do not disagree only about aliases.
-        prefix := filepath.Dir(current)
-        suffix := []string{filepath.Base(current)}
-        for {
-          if evaluated, err := inputs.EvalSymlinks(prefix); err == nil {
-            resolved = filepath.Join(append([]string{evaluated}, suffix...)...)
-            break
-          }
-          parent := filepath.Dir(prefix)
-          if parent == prefix {
-            return filepath.ToSlash(directory), false
-          }
-          suffix = append([]string{filepath.Base(prefix)}, suffix...)
-          prefix = parent
-        }
-      }
-      parts := append([]string{filepath.FromSlash(resolved)}, missing...)
-      return filepath.ToSlash(filepath.Join(parts...)), settled && evalOK && len(missing) == 0
-    }
-    if !os.IsNotExist(err) {
-      return filepath.ToSlash(directory), false
-    }
-    // A broken link is present but does not name a directory. Do not treat it
-    // as a missing segment that can be placed below another physical parent.
-    if _, linkErr := inputs.Lstat(current); linkErr == nil || !os.IsNotExist(linkErr) {
-      return filepath.ToSlash(directory), false
-    }
-    parent := filepath.Dir(current)
-    if parent == current {
-      return filepath.ToSlash(directory), false
-    }
-    missing = append([]string{filepath.Base(current)}, missing...)
-    current = parent
-  }
-}
-
 func relativeProjectPath(root string, absolute string) (string, bool) {
   if root == "" || absolute == "" {
     return "", false
@@ -391,18 +321,23 @@ func scanTypeScriptInventoryAt(
   address artifactAddress,
   file *shimast.SourceFile,
 ) *artifactInventory {
+  imports := collectImportBindings(file)
+  defaults := collectDefaultExportBindings(file.Statements)
+  locals := collectLocalExportNamesWithDefaults(file.Statements, defaults)
+  unmarked := exportsUnmarkedDeclarations(file)
   inventory := &artifactInventory{
     Source:      file,
     Address:     address.Key,
     Path:        address.Display,
     Type:        artifactTypeScript,
-    Imports:     collectImportBindings(file),
-    Exports:     collectModuleExports(file),
+    Imports:     imports,
+    Exports:     collectModuleExportsWith(file, imports, locals, defaults, unmarked),
     UnitNodes:   map[string][]*shimast.Node{},
     UnitContent: map[string][]*shimast.Node{},
   }
   scan := newTypeScriptScan(file, inventory)
-  scan.collect(exportsUnmarkedDeclarations(file))
+  scan.topExports = locals
+  scan.collect(unmarked)
   withdrawHiddenHosts(inventory, scan.hosts)
   collectTypeScriptDeclarations(
     file,
@@ -511,8 +446,9 @@ func withdrawHiddenHosts(
 // typeScriptScan collects the public units of one file into its inventory, and
 // the declarations that can host a citation.
 type typeScriptScan struct {
-  file      *shimast.SourceFile
-  inventory *artifactInventory
+  file       *shimast.SourceFile
+  inventory  *artifactInventory
+  topExports map[string][]exportedName
   // hosts holds the symbols that each declaration hosts.
   hosts map[*shimast.Node]symbolSet
   units map[string]*evidenceUnit
@@ -570,7 +506,12 @@ func (container typeScriptContainer) inside(unit *evidenceUnit) typeScriptContai
 
 // statements materializes the public units one statement list declares.
 func (scan *typeScriptScan) statements(statements *shimast.NodeList, container typeScriptContainer) {
-  exports := collectLocalExportNames(statements)
+  var exports map[string][]exportedName
+  if statements == scan.file.Statements && scan.topExports != nil {
+    exports = scan.topExports
+  } else {
+    exports = collectLocalExportNames(statements)
+  }
   hiddenNames := collectHiddenDeclarationNames(scan.file, statements)
   // Built on the first namespace this list holds rather than up front, so a
   // file declaring none pays nothing.
@@ -1263,7 +1204,7 @@ func (scan *typeScriptScan) addUnit(
     Type:     artifactTypeScript,
     Symbol:   symbol,
     Path:     inventory.Path,
-    Line:     lineAtNode(inventory.Path, named),
+    Line:     lineAtNode(named),
     Readable: "TypeScript " + symbol + " '" + target + "'",
     Hidden:   container.hidden,
   }
@@ -1295,7 +1236,7 @@ func (scan *typeScriptScan) addHost(node *shimast.Node, symbol string) {
 // The last fallback is left as it was because no unit kind reaches it: every
 // form is created either from a declaration that carries a name or from an
 // identifier.
-func lineAtNode(_ string, node *shimast.Node) int {
+func lineAtNode(node *shimast.Node) int {
   if name := node.Name(); name != nil && name.End() > 0 {
     return name.End() - 1
   }
@@ -1445,6 +1386,13 @@ type exportedName struct {
 func collectLocalExportNames(
   statements *shimast.NodeList,
 ) map[string][]exportedName {
+  return collectLocalExportNamesWithDefaults(statements, collectDefaultExportBindings(statements))
+}
+
+func collectLocalExportNamesWithDefaults(
+  statements *shimast.NodeList,
+  defaults map[string]exportedName,
+) map[string][]exportedName {
   exports := map[string][]exportedName{}
   for _, statement := range statements.Nodes {
     for _, exported := range localExports(statement) {
@@ -1457,7 +1405,7 @@ func collectLocalExportNames(
       })
     }
   }
-  for local, binding := range collectDefaultExportBindings(statements) {
+  for local, binding := range defaults {
     if len(exports[local]) == 0 {
       binding.IdentityOnly = true
       exports[local] = []exportedName{binding}
