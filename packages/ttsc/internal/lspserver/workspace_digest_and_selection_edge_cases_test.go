@@ -5,27 +5,25 @@ import (
   "encoding/hex"
   "encoding/json"
   "os"
-  "os/exec"
   "path/filepath"
   "testing"
 )
 
 // TestWorkspaceDigestAndSelectionEdgeCases verifies error and boundary branches
 // in workspace digest checking, discovery manifest projection, directory name
-// lookup, completion default materialization and plugin process startup.
+// lookup and completion default materialization.
 //
 //  1. Exercise pluginWorkspaceFile.digestCurrent for a missing directory, a
 //     missing regular file, a directory misclassified as regular and a directory
 //     containing a symlink entry.
 //  2. Exercise projectDiscoveryManifest with truncated/invalid object endings
 //     and pluginSelectionDirectory.has with equivalent cleaned spellings.
-//  3. Exercise materializeCompletionDefault with a non-object JSON item and
-//     startPluginProcess with an absent executable path.
+//  3. Exercise materializeCompletionDefault with a non-object JSON item.
 //
-// @evidence contracts/testing.md#behavioral-verification Exercises digestCurrent, projectDiscoveryManifest, pluginSelectionDirectory.has, materializeCompletionDefault and startPluginProcess directly on minimal temp fixtures.
-// @evidence contracts/testing.md#independent-expectations Missing/mismatched-kind digests return false, symlink directory entries hash with kind 'l', malformed JSON/non-object items fail closed, cleaned path keys match and absent binaries return a start error.
-// @evidence contracts/testing.md#distinguishing-cases Covers missing dir, missing file, directory-as-regular-file, symlinked directory entry, truncated/trailing JSON manifests, equivalent relative path lookup, invalid completion item JSON and missing executable startup failure.
-// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by package lspserver using t.TempDir; the nonexistent executable check never launches a real host or sidecar.
+// @evidence contracts/testing.md#behavioral-verification Exercises digestCurrent, projectDiscoveryManifest, pluginSelectionDirectory.has and materializeCompletionDefault directly on minimal temp fixtures.
+// @evidence contracts/testing.md#independent-expectations Missing/mismatched-kind digests return false, symlink directory entries hash with kind 'l', malformed JSON/non-object items fail closed and cleaned path keys match.
+// @evidence contracts/testing.md#distinguishing-cases Covers missing dir, missing file, directory-as-regular-file, symlinked directory entry, truncated/trailing JSON manifests, equivalent relative path lookup and invalid completion item JSON.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by package lspserver using t.TempDir without spawning any subprocess or sidecar.
 func TestWorkspaceDigestAndSelectionEdgeCases(t *testing.T) {
   dir := t.TempDir()
   zeroDigest := hex.EncodeToString(sha256.New().Sum(nil))
@@ -98,13 +96,5 @@ func TestWorkspaceDigestAndSelectionEdgeCases(t *testing.T) {
 
   if _, ok := materializeCompletionDefault([]json.RawMessage{json.RawMessage(`"not-an-object"`)}, "data", json.RawMessage(`{}`)); ok {
     t.Error("materializeCompletionDefault(non-object item) = true, want false")
-  }
-
-  cmd := exec.Command(filepath.Join(dir, "definitely-not-a-binary-ttsc-test"))
-  if proc, err := startPluginProcess(cmd); err == nil || proc != nil {
-    if proc != nil {
-      proc.retire()
-    }
-    t.Fatalf("startPluginProcess(missing binary) = (%v, %v), want error", proc, err)
   }
 }

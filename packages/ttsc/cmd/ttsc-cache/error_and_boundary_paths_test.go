@@ -9,7 +9,6 @@ import (
   "io"
   "net/http"
   "os"
-  "os/exec"
   "path/filepath"
   "strings"
   "testing"
@@ -57,13 +56,13 @@ func (rt staticRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 //  3. Exercise prepareSelectedPack context cancellation while waiting on a held
 //     guard, downloadPack invalid URL, extractPack missing/count/decoded-size
 //     errors, downloadAndAdmitPack racing an already-admitted pack, publishPack
-//     missing root, readGoTupleFrom probe failure, goProbe missing binary and
-//     writeUsageReceipt over-1-MiB refusal.
+//     missing root, readGoTupleFrom probe failure and writeUsageReceipt
+//     over-1-MiB refusal.
 //
-// @evidence contracts/testing.md#behavioral-verification Exercises putFrame, writeResponse, openArtifactStore, publishNew, verifyBody, pinBody, holdPreparation, writeUsageReceipt, downloadPack, extractPack, downloadAndAdmitPack, prepareSelectedPack, publishPack, readGoTupleFrom, goProbe, accountArtifactStore and store.close directly.
+// @evidence contracts/testing.md#behavioral-verification Exercises putFrame, writeResponse, openArtifactStore, publishNew, verifyBody, pinBody, holdPreparation, writeUsageReceipt, downloadPack, extractPack, downloadAndAdmitPack, prepareSelectedPack, publishPack, readGoTupleFrom, accountArtifactStore and store.close directly.
 // @evidence contracts/testing.md#independent-expectations Each error, EOF, cancellation, size-cap and already-admitted-race outcome follows directly from the cache framing, byte-policy, locking and digest-integrity contracts.
 // @evidence contracts/testing.md#distinguishing-cases Distinguishes completed frame re-reads, stream write failures, file-parent store/guard refusals, Lstat/reader/pin-close errors, maxPins=0 default, >1 MiB receipts, bad pack URLs, missing/count/decoded-byte ZIP errors, concurrent admission races, cancelled lock waits and probe failures.
-// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by cmd/ttsc-cache using in-memory transports/streams and t.TempDir without launching a real Go toolchain or external server.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by cmd/ttsc-cache using in-memory transports/streams and t.TempDir without spawning any subprocess or external server.
 func TestCacheErrorAndBoundaryPaths(t *testing.T) {
   // 1. Framing and response writer boundaries (main.go:271, 298).
   frame := &putFrame{complete: true}
@@ -228,7 +227,7 @@ func TestCacheErrorAndBoundaryPaths(t *testing.T) {
     t.Error("publishPack(missing dir) = nil, want error")
   }
 
-  // readGoTupleFrom probe error (tuple.go:49) and goProbe missing executable (tuple.go:111).
+  // readGoTupleFrom probe error (tuple.go:49).
   fakeGo := filepath.Join(dir, "fake-go")
   if err := os.WriteFile(fakeGo, []byte("go-binary"), 0o644); err != nil {
     t.Fatal(err)
@@ -237,9 +236,6 @@ func TestCacheErrorAndBoundaryPaths(t *testing.T) {
     return nil, errors.New("probe refused")
   }); err == nil || !strings.Contains(err.Error(), "probe refused") {
     t.Errorf("readGoTupleFrom(failing probe) = %v, want probe refused", err)
-  }
-  if _, err := goProbe(exec.Command(filepath.Join(dir, "no-such-go-exe"), "env")); err == nil {
-    t.Error("goProbe(missing exe) = nil, want error")
   }
 
   // Closed pinned FD triggers accountArtifactStore pin failure (account.go:175) and store.close() error (store.go:152).
