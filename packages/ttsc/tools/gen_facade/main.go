@@ -235,11 +235,21 @@ func concurrently(count int, work func(index int)) {
 // loadBridge type-checks the bridge package rooted at dir. Tests and nested
 // packages are not part of a bridge's public surface.
 func loadBridge(dir string, importPath string) (*types.Package, error) {
-  loaded, err := packages.Load(&packages.Config{
-    Dir:  dir,
-    Env:  standaloneModuleEnv(),
-    Mode: packages.NeedName | packages.NeedTypes,
-  }, ".")
+  return loadBridgeWith(dir, importPath, func(loadDir string) ([]*packages.Package, error) {
+    return packages.Load(&packages.Config{
+      Dir:  loadDir,
+      Env:  standaloneModuleEnv(),
+      Mode: packages.NeedName | packages.NeedTypes,
+    }, ".")
+  })
+}
+
+func loadBridgeWith(
+  dir string,
+  importPath string,
+  load func(dir string) ([]*packages.Package, error),
+) (*types.Package, error) {
+  loaded, err := load(dir)
   if err != nil {
     return nil, fmt.Errorf("load %s: %w", importPath, err)
   }

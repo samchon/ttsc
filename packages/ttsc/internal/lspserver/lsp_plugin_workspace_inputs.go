@@ -62,6 +62,10 @@ func (input pluginWorkspaceFile) currentWithBuffer(buffer *[]byte) bool {
   if !input.metadataCurrent() {
     return false
   }
+  return input.digestCurrent(buffer)
+}
+
+func (input pluginWorkspaceFile) digestCurrent(buffer *[]byte) bool {
   if input.Digest == "" {
     return true
   }

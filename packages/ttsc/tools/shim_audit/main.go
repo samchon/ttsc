@@ -836,15 +836,24 @@ type innerLoader func(anchorDir string) (map[string]*packages.Package, error)
 // loadInner loads the upstream internal packages via go/types, anchored in a
 // shim module that requires typescript-go (same trick gen_shims uses).
 func (tree internalTree) loadInner(anchorDir string) (map[string]*packages.Package, error) {
+  return tree.loadInnerWith(anchorDir, func(dir string, full []string) ([]*packages.Package, error) {
+    return packages.Load(&packages.Config{
+      Dir:  dir,
+      Mode: packages.LoadTypes | packages.NeedDeps | packages.NeedImports,
+    }, full...)
+  })
+}
+
+func (tree internalTree) loadInnerWith(
+  anchorDir string,
+  load func(dir string, full []string) ([]*packages.Package, error),
+) (map[string]*packages.Package, error) {
   expected := auditedInternalPackages()
   full := make([]string, len(expected))
   for index, suffix := range expected {
     full[index] = tree.prefix + suffix
   }
-  loaded, err := packages.Load(&packages.Config{
-    Dir:  anchorDir,
-    Mode: packages.LoadTypes | packages.NeedDeps | packages.NeedImports,
-  }, full...)
+  loaded, err := load(anchorDir, full)
   if err != nil {
     return nil, err
   }
