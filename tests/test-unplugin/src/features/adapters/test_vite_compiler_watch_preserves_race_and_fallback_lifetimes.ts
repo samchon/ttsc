@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { captureWatchInputBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/captureWatchInputBaseline";
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -30,25 +31,16 @@ export async function test_vite_compiler_watch_preserves_race_and_fallback_lifet
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-vite-watch-proofs-unit-"),
   );
-  const failures: Error[] = [];
+  const failures = new TestFailureLedger();
   for (const scenario of [
     assertExistingViteSubscriptionClosesCompileRace,
     assertExternalViteSubscriptionClosesCompileRace,
     assertViteHardlinkFallbackInvalidates,
     assertViteCaseIdentityMemosReset,
     assertViteDeletedImporterReleasesFallback,
-  ]) {
-    try {
-      await scenario(root);
-    } catch (cause) {
-      failures.push(new Error(scenario.name, { cause }));
-    }
-  }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Vite input proof and fallback scenarios failed",
-    );
+  ])
+    await failures.rowAsync(scenario.name, () => scenario(root));
+  failures.throwIfFailed("Vite input proof and fallback scenarios failed");
 }
 
 /**

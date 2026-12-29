@@ -7,6 +7,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
 import { resetTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/resetTtscTransformCache";
 import { selectCachedGenerationAction } from "../../../../../packages/unplugin/src/core/transform/cache/selectCachedGenerationAction";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -30,7 +31,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership This named source unit calls the actual action and filesystem-proof owners without a compiler, Go build or host. Literal success envelopes are consumer data only; the shared native producer/consumer connection belongs to tests/test-e2e/src/features/test_e2e_metro_batch.ts#test_e2e_metro_batch. This unit does not certify native watcher refusal or execution of the requested capture.
  */
 export function test_snapshot_delivery_actions_preserve_each_change_without_watchers(): void {
-  const failures: Error[] = [];
+  const failures = new TestFailureLedger();
   for (const variant of [
     "source",
     "own-source",
@@ -294,11 +295,10 @@ export function test_snapshot_delivery_actions_preserve_each_change_without_watc
           variant + " must settle after new input observations",
         );
     } catch (error) {
-      failures.push(new Error(variant, { cause: error }));
+      failures.add(new Error(variant, { cause: error }));
     } finally {
       resetTtscTransformCache(cache);
     }
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Snapshot action variants failed");
+  failures.throwIfFailed("Snapshot action variants failed");
 }

@@ -12,6 +12,7 @@ import rollup from "../../../../../packages/unplugin/src/rollup";
 import rspack from "../../../../../packages/unplugin/src/rspack";
 import vite from "../../../../../packages/unplugin/src/vite";
 import webpack from "../../../../../packages/unplugin/src/webpack";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies each bundler entry hands out the plugin of the bundler it is named
@@ -33,6 +34,8 @@ import webpack from "../../../../../packages/unplugin/src/webpack";
  * @evidence contracts/testing.md#execution-ownership One source unit with a compiler of plain hooks. No bundler, compiler or watcher starts, and each compiler releases its cache by its own shutdown.
  */
 export function test_each_entry_hands_out_the_plugin_of_its_own_bundler(): void {
+  const ledger = new TestFailureLedger();
+
   // 1. The hooks that tell the bundlers apart.
   const hooks = [
     "setup",
@@ -52,10 +55,12 @@ export function test_each_entry_hands_out_the_plugin_of_its_own_bundler(): void 
     ["rolldown", rolldown(), ["closeWatcher"]],
     ["farm", farm(), ["configureServer", "updateModules"]],
   ] as const)
-    assert.deepEqual(
-      hooks.filter((hook) => hook in plugin),
-      expected,
-      name,
+    ledger.row(`hooks: ${name}`, () =>
+      assert.deepEqual(
+        hooks.filter((hook) => hook in plugin),
+        expected,
+        name,
+      ),
     );
 
   // 2. The loader one compiler runs.
@@ -63,40 +68,43 @@ export function test_each_entry_hands_out_the_plugin_of_its_own_bundler(): void 
     ["webpack", webpack],
     ["rspack", rspack],
   ] as const) {
-    const rules: IRule[] = [];
-    let shutdown: (() => void) | undefined;
-    const hook = { tap: () => undefined, tapPromise: () => undefined };
-    const compiler = {
-      hooks: {
-        done: hook,
-        make: hook,
-        shutdown: {
-          tap: (_name: string, callback: () => void) => (shutdown = callback),
+    ledger.row(`loader: ${name}`, () => {
+      const rules: IRule[] = [];
+      let shutdown: (() => void) | undefined;
+      const hook = { tap: () => undefined, tapPromise: () => undefined };
+      const compiler = {
+        hooks: {
+          done: hook,
+          make: hook,
+          shutdown: {
+            tap: (_name: string, callback: () => void) => (shutdown = callback),
+          },
+          watchClose: hook,
         },
-        watchClose: hook,
-      },
-      options: { module: { rules } },
-      rspack: { experiments: {} },
-    };
-    entry().apply(compiler as never);
-    try {
-      const loaders = rules.flatMap((rule) =>
-        rule.use({ resource: path.resolve("main.ts") }),
-      );
-      assert.ok(
-        loaders.some(({ loader }) =>
-          loader.endsWith(path.join(name, "loaders", "transform")),
-        ),
-        `${name}: ${loaders.map(({ loader }) => loader).join(", ")}`,
-      );
-    } finally {
-      shutdown?.();
-    }
+        options: { module: { rules } },
+        rspack: { experiments: {} },
+      };
+      entry().apply(compiler as never);
+      try {
+        const loaders = rules.flatMap((rule) =>
+          rule.use({ resource: path.resolve("main.ts") }),
+        );
+        assert.ok(
+          loaders.some(({ loader }) =>
+            loader.endsWith(path.join(name, "loaders", "transform")),
+          ),
+          `${name}: ${loaders.map(({ loader }) => loader).join(", ")}`,
+        );
+      } finally {
+        shutdown?.();
+      }
+    });
   }
 
   // 3. The entries that add nothing of their own.
-  assert.equal(next, wrapNext);
-  assert.equal(root, unplugin);
+  ledger.row("next entry", () => assert.equal(next, wrapNext));
+  ledger.row("root entry", () => assert.equal(root, unplugin));
+  ledger.throwIfFailed("bundler entry dispatch checks failed");
 }
 
 /** A module rule as both compilers ask it. */

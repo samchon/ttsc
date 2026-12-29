@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { createHostInputMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createHostInputMutationTracker";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import {
   type IAliasingVolumeProps,
   createAliasingVolume,
@@ -158,18 +159,10 @@ const ROWS: IRow[] = [
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a volume in memory, since no single system offers every kind of alias. No native watcher starts.
  */
 export async function test_host_input_tracker_withdraws_for_every_name_of_an_input(): Promise<void> {
-  const failures: Error[] = [];
+  const failures = new TestFailureLedger();
   for (const row of ROWS)
-    try {
-      await assertRow(row);
-    } catch (cause) {
-      failures.push(new Error(row.title, { cause }));
-    }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      `an input changed under another name: ${failures.map((failure) => failure.message).join("; ")}`,
-    );
+    await failures.rowAsync(row.title, () => assertRow(row));
+  failures.throwIfFailed("an input changed under another name");
 }
 
 /** Each row owns a volume and a tracker. */

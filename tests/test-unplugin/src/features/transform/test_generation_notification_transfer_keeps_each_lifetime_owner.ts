@@ -14,6 +14,7 @@ import {
 import { collectProjectInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/project/collectProjectInputSnapshot";
 import { createHostInputMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createHostInputMutationTracker";
 import { createProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createProjectMutationTracker";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -42,7 +43,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *   The caller explicitly assigns observer roles and invokes supported callbacks. This row owns the project comparison/diagnostic and notification transfer policies, not capture phase acquisition, SDK publication, per-compile open/close assembly or OS delivery authority.
  */
 export async function test_generation_notification_transfer_keeps_each_lifetime_owner(): Promise<void> {
-  const failures: Error[] = [];
+  const failures = new TestFailureLedger();
   for (const variant of [
     "healthy",
     "project-failed",
@@ -247,21 +248,18 @@ export async function test_generation_notification_transfer_keeps_each_lifetime_
         assert.ok(cached.candidateMutationTracker!.changes.size > 0);
       }
     } catch (error) {
-      failures.push(new Error(variant, { cause: error }));
+      failures.add(new Error(variant, { cause: error }));
     } finally {
       for (const tracker of trackers) tracker.close();
       fixture.dispose();
     }
-    try {
+    failures.row(variant + " cleanup", () =>
       assert.equal(
         closed,
         opened,
         variant + ": every actual acquired observer retires",
-      );
-    } catch (error) {
-      failures.push(new Error(variant + " cleanup", { cause: error }));
-    }
+      ),
+    );
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Notification transfer variants failed");
+  failures.throwIfFailed("Notification transfer variants failed");
 }

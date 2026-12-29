@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
 import { selectCachedGenerationAction } from "../../../../../packages/unplugin/src/core/transform/cache/selectCachedGenerationAction";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 
 /**
@@ -33,7 +34,7 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership Unit test over a temporary project and a handwritten generation that stands for the native envelope; no native producer or compiler runs, so the recompile itself is asserted as the capture verdict rather than executed.
  */
 export function test_cached_delivery_recompiles_when_a_recorded_environment_read_changes(): void {
-  const failures: Error[] = [];
+  const failures = new TestFailureLedger();
   for (const variant of ["reads", "ignores"] as const) {
     const fixture = createCachedDeliveryUnitFixture();
     try {
@@ -97,11 +98,10 @@ export function test_cached_delivery_recompiles_when_a_recorded_environment_read
         assert.equal(fixture.cache.get(fixture.key), generation);
       }
     } catch (error) {
-      failures.push(new Error(variant, { cause: error }));
+      failures.add(new Error(variant, { cause: error }));
     } finally {
       fixture.dispose();
     }
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "environment delivery variants failed");
+  failures.throwIfFailed("environment delivery variants failed");
 }

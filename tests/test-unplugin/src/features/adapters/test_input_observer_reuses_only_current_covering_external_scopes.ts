@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
 
@@ -23,7 +24,7 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * @evidence contracts/testing.md#execution-ownership This named test-unplugin source unit exercises the observer's real registration and filesystem proofs through captured backend handles and callbacks. No native observer, compiler, installed consumer or Vite host runs. Temporary inputs and each observer are released by their existing owners; anonymous backend callbacks remain review-owned.
  */
 export async function test_input_observer_reuses_only_current_covering_external_scopes(): Promise<void> {
-  const failures: Error[] = [];
+  const failures = new TestFailureLedger();
   for (const scenario of [
     "shared",
     "failed",
@@ -221,12 +222,12 @@ export async function test_input_observer_reuses_only_current_covering_external_
         assert.ok(poll, "external identities remain subject to polling");
       }
     } catch (cause) {
-      failures.push(new Error(scenario, { cause }));
+      failures.add(new Error(scenario, { cause }));
     } finally {
       await observer.dispose();
       for (const handle of handles) {
         if (handle.closed !== 1)
-          failures.push(
+          failures.add(
             new Error(
               `${scenario}: ${handle.root} closed ${handle.closed} times`,
             ),
@@ -234,6 +235,5 @@ export async function test_input_observer_reuses_only_current_covering_external_
       }
     }
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "external scope sharing");
+  failures.throwIfFailed("external scope sharing");
 }

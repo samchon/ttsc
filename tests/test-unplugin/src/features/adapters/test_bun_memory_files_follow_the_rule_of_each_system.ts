@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { createBunMemoryFileMatcher } from "../../../../../packages/unplugin/src/core/bun/createBunMemoryFileMatcher";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a delivered path belongs to an entry of Bun's memory exactly where
@@ -26,6 +27,7 @@ export function test_bun_memory_files_follow_the_rule_of_each_system(): void {
   };
   const windows = createBunMemoryFileMatcher(files, "win32");
   const posix = createBunMemoryFileMatcher(files, "linux");
+  const ledger = new TestFailureLedger();
   for (const [file, onWindows, onPosix] of [
     ["C:\\app\\src\\main.ts", true, true],
     ["c:/app/src/main.ts", true, false],
@@ -37,12 +39,19 @@ export function test_bun_memory_files_follow_the_rule_of_each_system(): void {
     ["/app/src/../dotted.ts", true, true],
     ["/app/dotted.ts", false, false],
   ] as const) {
-    assert.equal(windows(file), onWindows, `Windows: ${file}`);
-    assert.equal(posix(file), onPosix, `POSIX: ${file}`);
+    ledger.row(`Windows: ${file}`, () =>
+      assert.equal(windows(file), onWindows, `Windows: ${file}`),
+    );
+    ledger.row(`POSIX: ${file}`, () =>
+      assert.equal(posix(file), onPosix, `POSIX: ${file}`),
+    );
   }
-  assert.equal(
-    createBunMemoryFileMatcher(undefined, "win32")("src/entry.ts"),
-    false,
-    "a build without memory files owns none",
+  ledger.row("absent memory files", () =>
+    assert.equal(
+      createBunMemoryFileMatcher(undefined, "win32")("src/entry.ts"),
+      false,
+      "a build without memory files owns none",
+    ),
   );
+  ledger.throwIfFailed("Bun memory file matcher checks failed");
 }
