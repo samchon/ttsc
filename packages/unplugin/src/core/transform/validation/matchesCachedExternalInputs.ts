@@ -8,12 +8,11 @@ import { discoveryManifestHolds } from "../inputs/discoveryManifestHolds";
 import { graphInputStateHash } from "../inputs/graphInputStateHash";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
-import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
-import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { matchesGraphInputObservation } from "../inputs/matchesGraphInputObservation";
 import { provesRecordedAbsence } from "../inputs/provesRecordedAbsence";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
 import { TtscInputLocations } from "./TtscInputLocations";
+import { proveWithMetadataSignature } from "./proveWithMetadataSignature";
 
 /**
  * Re-check a cached mixed graph/dependency input set with its owning codec,
@@ -80,33 +79,33 @@ export function matchesCachedExternalInputs(
     const observation = cached.externalInputObservations?.[spelling];
     if (observation !== undefined) {
       if (provesRecordedAbsence(file, observation, filesystem)) continue;
-      const before = inputMetadataEvidence(file, filesystem);
       // The pass that resolves other inputs leaves these to their replay, so a
       // skipped replay needs their location here.
       const recorded = locations.recorded(file);
-      if (
-        before !== undefined &&
-        before.separable &&
-        recordedSignatures[spelling] === before.signature &&
-        (recorded === undefined || locations.holds(file, recorded))
-      ) {
-        signatures[spelling] = before.signature;
-        continue;
-      }
-      const observed = matchesGraphInputObservation(
+      const proof = proveWithMetadataSignature({
         file,
-        observation,
         filesystem,
-        state.identityContext,
-      );
-      if (!observed) {
+        locationHolds: () =>
+          recorded === undefined || locations.holds(file, recorded),
+        recordedSignature: Object.prototype.hasOwnProperty.call(
+          recordedSignatures,
+          spelling,
+        )
+          ? recordedSignatures[spelling]
+          : undefined,
+        replay: () =>
+          matchesGraphInputObservation(
+            file,
+            observation,
+            filesystem,
+            state.identityContext,
+          ),
+      });
+      if (!proof.matched) {
         return { matches: false, signatures: {} };
       }
-      if (before?.separable === true) {
-        const after = inputMetadataSignature(file, filesystem);
-        if (before.signature === after) {
-          signatures[spelling] = after;
-        }
+      if (proof.signature !== undefined) {
+        signatures[spelling] = proof.signature;
       }
       continue;
     }
@@ -115,54 +114,59 @@ export function matchesCachedExternalInputs(
     // equals the one captured around the read that proved it. The signature is
     // keyed by this exact spelling, so an alias of the same physical file
     // cannot answer for it.
-    const before = inputMetadataEvidence(file, filesystem);
-    if (
-      before !== undefined &&
-      Object.prototype.hasOwnProperty.call(recordedSignatures, spelling) &&
-      Object.prototype.hasOwnProperty.call(recordedHashes, identity) &&
-      before.separable &&
-      before.signature === recordedSignatures[spelling]
-    ) {
-      continue;
-    }
-    // Each spelling resolves on its own and the first one resolving to a
-    // physical file reads it through its own spelling, as the filesystem view
-    // answers; a later spelling resolving to that file now reuses the read,
-    // since the codecs hash content alone. A metadata-only change otherwise
-    // read an alias and its target twice in one delivery.
-    const graph = Object.prototype.hasOwnProperty.call(
-      graphRealpaths,
-      identity,
-    );
-    const physical = hostInputRealpath(file, filesystem);
-    const shared =
-      physical === null
-        ? undefined
-        : `${graph ? "graph" : "host"}\0${physical}`;
-    let hash: string | null;
-    if (shared !== undefined && sharedReads.has(shared)) {
-      hash = sharedReads.get(shared)!;
-    } else {
-      hash = graph
-        ? graphInputStateHash(file, filesystem)
-        : hostInputStateHash(file, filesystem);
-      if (shared !== undefined) sharedReads.set(shared, hash);
-    }
-    if (
-      !Object.prototype.hasOwnProperty.call(recordedHashes, identity) ||
-      (recordedHashes[identity] !== (hash ?? MISSING_INPUT_STATE) &&
-        // A manifest discovery alone read holds while its members do.
-        (graph ||
-          hash === null ||
-          !discoveryManifestHolds(cached.result, file, filesystem)))
-    ) {
+    let hash: string | null = null;
+    const recorded = locations.recorded(file);
+    const proof = proveWithMetadataSignature({
+      canEarnSignature: () => hash !== null,
+      file,
+      filesystem,
+      locationHolds: () =>
+        recorded === undefined ||
+        !locations.needed(file, recorded) ||
+        locations.holds(file, recorded),
+      recordedSignature:
+        Object.prototype.hasOwnProperty.call(recordedHashes, identity) &&
+        Object.prototype.hasOwnProperty.call(recordedSignatures, spelling)
+          ? recordedSignatures[spelling]
+          : undefined,
+      replay: () => {
+        // Each spelling resolves on its own and the first one resolving to a
+        // physical file reads it through its own spelling, as the filesystem
+        // view answers; a later spelling resolving to that file now reuses the
+        // read, since the codecs hash content alone. A metadata-only change
+        // otherwise read an alias and its target twice in one delivery.
+        const graph = Object.prototype.hasOwnProperty.call(
+          graphRealpaths,
+          identity,
+        );
+        const physical = hostInputRealpath(file, filesystem);
+        const shared =
+          physical === null
+            ? undefined
+            : `${graph ? "graph" : "host"}\0${physical}`;
+        if (shared !== undefined && sharedReads.has(shared)) {
+          hash = sharedReads.get(shared)!;
+        } else {
+          hash = graph
+            ? graphInputStateHash(file, filesystem)
+            : hostInputStateHash(file, filesystem);
+          if (shared !== undefined) sharedReads.set(shared, hash);
+        }
+        return (
+          Object.prototype.hasOwnProperty.call(recordedHashes, identity) &&
+          (recordedHashes[identity] === (hash ?? MISSING_INPUT_STATE) ||
+            // A manifest discovery alone read holds while its members do.
+            (!graph &&
+              hash !== null &&
+              discoveryManifestHolds(cached.result, file, filesystem)))
+        );
+      },
+    });
+    if (!proof.matched) {
       return { matches: false, signatures: {} };
     }
-    if (hash !== null && before?.separable === true) {
-      const after = inputMetadataSignature(file, filesystem);
-      if (after !== undefined && before.signature === after) {
-        signatures[spelling] = after;
-      }
+    if (!proof.reused && proof.signature !== undefined) {
+      signatures[spelling] = proof.signature;
     }
   }
   return { matches: true, signatures };
