@@ -243,16 +243,17 @@ function isInputEvidenceMap(
 ): value is TtscProjectRecord["inputs"] {
   if (!WireSchema.isPlainRecord(value)) return false;
   for (const key in value) {
-    if (!Object.hasOwn(value, key)) continue;
-    const entry = value[key];
-    if (!isInputEvidence(entry)) return false;
-    const state = entry.state;
-    if (
-      !directoryProof &&
-      (state?.codec === "host" || state?.codec === "graph") &&
-      state.hash === InputStateHash.directory
-    )
-      return false;
+    if (Object.hasOwn(value, key)) {
+      const entry = value[key];
+      if (!isInputEvidence(entry)) return false;
+      const state = entry.state;
+      if (
+        !directoryProof &&
+        (state?.codec === "host" || state?.codec === "graph") &&
+        state.hash === InputStateHash.directory
+      )
+        return false;
+    }
   }
   return true;
 }

@@ -174,7 +174,7 @@ export function createBunPlugin(
             if (!runtime) return undefined;
             return {
               contents: await fs.readFile(args.path, "utf8"),
-              loader: bunLoaderFor(args.path),
+              loader,
             };
           }
           const source = await fs.readFile(args.path, "utf8");

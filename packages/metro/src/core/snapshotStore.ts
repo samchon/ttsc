@@ -1,94 +1,55 @@
 /**
- * Persisted delivered-project snapshot storage, compaction, locking, and worker
+ * Persisted delivered-project snapshot storage, compaction, and worker
  * recording for `@ttsc/metro`.
  */
-import { BoundedMap, WireSchema } from "@ttsc/unplugin/api";
+import { BoundedMap } from "@ttsc/unplugin/api";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DirectoryLock } from "ttsc/internal/lock";
 import { filesystemPathIdentityKey } from "ttsc/path-identity";
 
 import type { SnapshotReadOperations } from "./SnapshotReadOperations";
 import type { SnapshotWriteOperations } from "./SnapshotWriteOperations";
 import type { TtscMetroProjectView } from "./TtscMetroProjectView";
-import { hasErrorCode } from "./hasErrorCode";
-import { stableStringify } from "./stableStringify";
+import {
+  HOST_SNAPSHOT_READ_OPERATIONS,
+  MAIN_SNAPSHOT,
+  SNAPSHOT_LISTING_ATTEMPTS,
+  SNAPSHOT_VERSION,
+  type SnapshotDocument,
+  UNHEALTHY_SNAPSHOT_PREFIX,
+  WORKER_SNAPSHOT_PREFIX,
+  hasReadableMainSnapshot,
+  isClaimedWorkerSnapshot,
+  isReusableSnapshotRunId,
+  readKeyBaseline,
+  readMainDocument,
+  readUnhealthySnapshots,
+  readWorkerFiles,
+  snapshotCacheDirectory,
+  snapshotDirectory,
+  uncompactedWorkerEntries,
+  writeKeyBaseline,
+  writeSnapshotDocument,
+} from "./snapshotCodec";
+import {
+  type SnapshotCompactionLock,
+  acquireSnapshotCompactionLock,
+  claimWorkerFiles,
+  heldCompactionLock,
+  iterateAbandonedFiles,
+} from "./snapshotLock";
 
-/** Bumped when the snapshot JSON shape changes; mismatches read as corrupt. */
-const SNAPSHOT_VERSION = 8;
-
-/**
- * Snapshot directory segments under the fingerprint base directory. `ttsc
- * clean` removes the parent, `metro`, with the recovery documents in it.
- */
-const SNAPSHOT_DIRECTORY = [
-  "node_modules",
-  ".cache",
-  "ttsc",
-  "metro",
-  "snapshot",
-];
-
-/** Recovery-document prefix in the parent of the snapshot directory. */
-const UNHEALTHY_SNAPSHOT_PREFIX = "unhealthy-";
-
-/** Main snapshot file name (epoch id + compacted recorded projects). */
-const MAIN_SNAPSHOT = "graph-inputs.json";
-
-/** Worker snapshot file prefix; each worker appends a unique suffix. */
-const WORKER_SNAPSHOT_PREFIX = "graph-inputs.worker-";
-
-/** Prefix used after a compactor atomically claims an immutable worker file. */
-const CLAIMED_WORKER_SNAPSHOT_PREFIX = "graph-inputs.worker-claimed-";
-
-/**
- * Listing passes a reader repeats while a listed snapshot name keeps vanishing
- * before it can be read. Each repeat needs another compactor to rename or
- * remove a file, so exhausting the bound means the directory is not settling
- * and the state cannot be proven.
- */
-const SNAPSHOT_LISTING_ATTEMPTS = 8;
+export { writeKeyBaseline };
 
 /** The wait between two passes, in which a compaction elsewhere can finish. */
 const SNAPSHOT_PAUSE_MS = 5;
-
-const HOST_SNAPSHOT_READ_OPERATIONS: SnapshotReadOperations = {
-  existsSync: (file) => fs.existsSync(file),
-  readFileSync: (file, encoding) => fs.readFileSync(file, encoding),
-  readdirSync: (directory) => fs.readdirSync(directory),
-  pause: (milliseconds) => {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
-  },
-};
-
-/** Directory lock serializing the one mutable main-snapshot rewrite. */
-const SNAPSHOT_COMPACTION_LOCK = "snapshot-compaction.lock.v3";
-
-/**
- * The lock of earlier versions, and the prefix it had before it was published
- * and after it was retired. Nothing takes it any more.
- */
-const FORMER_COMPACTION_LOCK = "snapshot-compaction.lock";
-const FORMER_COMPACTION_PREFIX = ".snapshot-compaction-";
-
-/**
- * The age at which a lock or a temp file belongs to nobody. A compaction takes
- * seconds, and one that wakes up later finds its lock lost.
- */
-const SNAPSHOT_LEFTOVER_AGE_MS = 24 * 60 * 60 * 1000;
-
-/** The age no ordinary Metro session, and so no run baseline in use, reaches. */
-const KEY_BASELINE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * How many recorded projects without a config the main snapshot keeps. Below
  * it, a project that returns with its branch finds its results again.
  */
 const ABSENT_PROJECT_LIMIT = 32;
-
-/** Cache-key baseline file prefix, one immutable identity per Metro run. */
-const KEY_BASELINE_PREFIX = "key-baseline-";
 
 /** Run-token prefix that forces every transformer key to be non-reusable. */
 const NON_REUSABLE_RUN_PREFIX = "nonce:";
@@ -119,42 +80,6 @@ export interface SnapshotState {
    * moves the key (samchon/ttsc#2144).
    */
   projects: string[];
-}
-
-/** Serialized shape of the main and worker snapshot files. */
-interface SnapshotDocument {
-  /**
-   * The claimed worker files this main snapshot already holds, by name. A
-   * compaction removes each claimed file after merging it, and a removal can
-   * fail (a Windows process holding the file); what stays behind is merged
-   * again by no one. Present only on the main snapshot.
-   */
-  compacted?: string[];
-
-  /** The epoch id. Present only on the main snapshot. */
-  id?: string;
-
-  /** Unwalked delivered project configs, as in {@link SnapshotState}. */
-  projects: string[];
-
-  version: number;
-}
-
-/** What one Metro run's workers need to know of its key. */
-interface KeyBaselineDocument {
-  /** Snapshot keys of the tsconfigs whose projects the static key walked. */
-  projects: string[];
-
-  runId: string;
-  version: number;
-}
-
-/** Snapshot documents discovered during one directory scan. */
-interface SnapshotDocuments {
-  corruptPaths: string[];
-  entries: SnapshotDocument[];
-  paths: string[];
-  readable: boolean;
 }
 
 /**
@@ -283,17 +208,6 @@ export function snapshotPathKey(file: string): string {
 }
 
 /**
- * True iff `values` is strictly sorted in UTF-16 code-unit order (unique &
- * sorted).
- */
-function isStrictlySortedStrings(values: readonly string[]): boolean {
-  for (let i = 1; i < values.length; i++) {
-    if (!(values[i - 1]! < values[i]!)) return false;
-  }
-  return true;
-}
-
-/**
  * Prepare the snapshot for a new run. Called from `withTtsc` before any worker
  * exists: creates the main snapshot (fresh epoch id) when missing or corrupt,
  * compacts leftover worker files into it, and sweeps unparseable worker files
@@ -323,43 +237,35 @@ function isStrictlySortedStrings(values: readonly string[]): boolean {
  *
  * `operations` is the write boundary of the compaction; the default writes
  * through `node:fs`, and a test passes its own to record the directory after
- * each change a concurrent reader could meet.
+ * each change.
  *
  * @evidence contracts/common.md#principled-implementation
- *   Node filesystem APIs atomically publish complete snapshot documents, and
- *   DirectoryLock admits one compaction. Worker claims are merged before
- *   deletion; retained claims are identified in the main document to prevent
- *   replay. Contention or failed persistence returns a private nonreusable
- *   token.
+ *   Compaction runs under one directory lock, reads worker and recovery files
+ *   before the main snapshot, publishes atomically and degrades contention,
+ *   corruption or persistence failure to a non-reusable run token.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   Preparation owns one lock-protected main rewrite. Helpers separate worker
- *   claims, document parsing, atomic publication and recovery storage, so
- *   concurrent readers can use the same persisted protocol.
+ *   One startup boundary owns compaction, epoch rotation and stale-artifact
+ *   cleanup while delegating document parsing and lock fencing to dedicated
+ *   helpers.
  *
  * @evidence contracts/performance.md#efficient-algorithms
- *   Sets union recorded paths in time proportional to document paths, then
- *   sorting gives deterministic output. Each claimed worker is merged once;
- *   readdir and document parsing remain necessary to find pending publishers.
+ *   Compaction runs once per Metro config start, taking O(files + projects)
+ *   reads and one sorted union write. Contention degrades immediately without
+ *   waiting loops.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   The main document records claimed worker names before removal, preventing
- *   locked files from replaying completed compaction. The epoch survives only
- *   trusted observations; corrupt or lost evidence rotates it.
+ *   Preserves the main epoch id when no corruption, recovery or absent-project
+ *   eviction occurred, letting healthy restarts reuse cached Metro outputs.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Preparation owns its compaction lock and releases it in finally. Claimed
- *   workers and recovery files are removed after publication; failed removals
- *   stay represented for retry. The lock collects what ended holders left in
- *   it. Temporary files, locks of earlier versions and baselines have age
- *   sweeps. Recorded projects are bounded by the configs that exist and a fixed
- *   number of absent ones; dropping those rotates the epoch, so no evidence is
- *   erased under a key. In-process unhealthy base tracking is bounded to 64
- *   bases.
+ *   Sweeps claimed workers, recovery records, aged temp files, old baselines
+ *   and stale locks; releases the compaction lock in a finally block and
+ *   bounds absent-project retention to ABSENT_PROJECT_LIMIT.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
- *   Retries serve locked-file/recovery contracts rather than masking an
- *   uncorrected successful-state assumption.
+ *   Never reuses an old epoch id after corruption or failed persistence, and
+ *   never deletes young temp files belonging to concurrent processes.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Node join, mkdir, rename and rm implement native cache paths.
@@ -407,9 +313,9 @@ function prepareSnapshotWithHealth(
       // private nonce and therefore cannot reuse or publish under a stale key.
       return `${NON_REUSABLE_RUN_PREFIX}${runId}`;
     }
-    // Read the worker files strictly before the main file (see the module doc
-    // comment). The lock keeps another compactor from claiming or deleting a
-    // file during these reads, and a vanished name still forces a fresh listing.
+    // Read the worker files strictly before the main file. The lock keeps
+    // another compactor from claiming or deleting a file during these reads,
+    // and a vanished name still forces a fresh listing.
     claimWorkerFiles(directory, operations);
     const recovery = readUnhealthySnapshots(base);
     const workers = readWorkerFiles(directory);
@@ -511,145 +417,6 @@ function prepareSnapshotWithHealth(
   return reusable ? runId : `${NON_REUSABLE_RUN_PREFIX}${runId}`;
 }
 
-/** The compaction lock while its holder rewrites the main snapshot. */
-interface SnapshotCompactionLock {
-  /**
-   * Throw once another process took the lock. A holder that slept calls it
-   * directly before each file it removes. A takeover between the call and that
-   * one removal does no harm: the names of merged files are unique, and what
-   * they recorded is in the successor's document or in what this holder keeps.
-   */
-  assert: () => void;
-
-  /**
-   * Replace `file` with `document`, or throw when the lock is no longer this
-   * holder's. The document is written inside the held generation and renamed
-   * from there. Losing the lock moves the generation away, so a holder that
-   * slept until then has nothing left to rename.
-   */
-  publish: (file: string, document: SnapshotDocument) => void;
-
-  /** Release the lock, or throw when it is no longer this holder's. */
-  release: () => void;
-}
-
-/**
- * Take the process-shared lock for the mutable main snapshot.
- *
- * No process waits while holding a reusable run identity, so a process that
- * meets a holder degrades immediately to a nonce. A holder whose process ended
- * loses the lock to this call, also when another process has its id now or a
- * power loss emptied its record (samchon/ttsc#2645). One that cannot be asked,
- * because two containers can share the volume (samchon/ttsc#2521), loses it
- * once its last sign is a day old, long after any compaction, and the next run
- * then gets it. A holder that still wakes up after that finds its lock lost
- * before it replaces the main snapshot or removes a file, keeps what it merged
- * in a recovery document and reports its run as non-reusable.
- *
- * Until then every run that meets the lock takes a nonce key, and readers treat
- * it as unsettled state. A refusal by the system that reads like that of a held
- * lock costs the run its reuse too.
- */
-function acquireSnapshotCompactionLock(
-  directory: string,
-  operations: SnapshotWriteOperations,
-): SnapshotCompactionLock | undefined {
-  const lock = new DirectoryLock(
-    path.join(directory, SNAPSHOT_COMPACTION_LOCK),
-    {
-      label: "Metro snapshot compaction lock",
-      contention: "report",
-      forgottenMs: SNAPSHOT_LEFTOVER_AGE_MS,
-      system: { files: { ...fs, ...operations } },
-      // The name tells the kind already. A marker file could go alone when a
-      // removal of the cache stops halfway, and nobody could use the rest.
-      unmarked: true,
-    },
-  );
-  const lease = lock.take();
-  // It frees the lock of a forgotten holder for the next run, and removes what
-  // killed processes left inside.
-  lock.collect();
-  if (lease === undefined) return undefined;
-  const assert = (): void => {
-    if (!lease.owns())
-      throw new Error("Metro snapshot compaction lock ownership changed.");
-  };
-  return {
-    assert,
-    publish: (file, document) =>
-      writeSnapshotDocument(file, document, operations, {
-        temp: path.join(lease.directory, `main-${lease.generation}.json`),
-        // A lock lost before the write leaves the document in the directory of
-        // the successor, where only this check stops the rename.
-        permit: assert,
-      }),
-    release: () => {
-      if (!lock.release(lease))
-        throw new Error("Metro snapshot compaction lock ownership changed.");
-    },
-  };
-}
-
-/** The place that exists exactly while a compaction holds the lock. */
-function heldCompactionLock(directory: string): string {
-  return path.join(directory, SNAPSHOT_COMPACTION_LOCK, DirectoryLock.CURRENT);
-}
-
-/**
- * What killed processes left, swept at compaction: temp files of the atomic
- * writer, those of recovery documents in the parent directory, and the locks of
- * earlier versions in every state. Only entries older than a day qualify: a
- * young one may belong to a live process in a concurrently running Metro
- * instance, and deleting its temp file mid-write would silently drop its
- * recordings. Run baselines follow by their own age.
- */
-function* iterateAbandonedFiles(directory: string): Iterable<string> {
-  yield* iterateOlderEntries(
-    directory,
-    SNAPSHOT_LEFTOVER_AGE_MS,
-    (name) =>
-      name.endsWith(".tmp") ||
-      name === FORMER_COMPACTION_LOCK ||
-      name.startsWith(FORMER_COMPACTION_PREFIX),
-  );
-  yield* iterateOlderEntries(
-    path.dirname(directory),
-    SNAPSHOT_LEFTOVER_AGE_MS,
-    (name) =>
-      name.startsWith(UNHEALTHY_SNAPSHOT_PREFIX) && name.endsWith(".tmp"),
-  );
-  yield* iterateOlderEntries(
-    directory,
-    KEY_BASELINE_AGE_MS,
-    (name) => name.startsWith(KEY_BASELINE_PREFIX) && name.endsWith(".json"),
-  );
-}
-
-/**
- * The selected entries last written longer ago than `age`, each looked at right
- * before its removal. The compaction has read both directories by now. A
- * listing that fails here means that they changed under its lock, and ends it.
- */
-function* iterateOlderEntries(
-  directory: string,
-  age: number,
-  selects: (name: string) => boolean,
-): Iterable<string> {
-  const horizon = Date.now() - age;
-  for (const name of fs.readdirSync(directory).filter(selects)) {
-    const file = path.join(directory, name);
-    let written: number;
-    try {
-      written = fs.lstatSync(file).mtimeMs;
-    } catch {
-      // Its writer renamed or removed it, or Windows is still deleting it.
-      continue;
-    }
-    if (written < horizon) yield file;
-  }
-}
-
 /**
  * Read the unioned snapshot state, or `undefined` when the main snapshot is
  * missing, any snapshot file is corrupt (a torn or foreign write means the
@@ -668,23 +435,17 @@ function* iterateOlderEntries(
  * The result contains the epoch identity and the sorted absolute paths of the
  * recorded projects. It does not look at the projects themselves; the
  * fingerprint operation walks them. Reading costs the number and size of
- * outstanding documents plus their unioned paths.
+ * snapshot files; worker files are read before the main file so concurrent
+ * compaction cannot drop an observation.
  *
  * @evidence contracts/common.md#principled-implementation
- *   Strict snapshot parsing and Set union read worker documents before the
- *   main publication, retaining every recorded project without replaying
- *   already compacted claims. This is the owned persisted protocol, not a
- *   separate compiler dependency model.
- *   A pass is accepted only when no compaction lock existed before or after
- *   it and the main file is unchanged, because a listing concurrent with a
- *   rename can return the renamed entry under neither name.
- *   The read boundary is an optional parameter, so the interleaving can be
- *   driven deterministically while production reads the real filesystem.
+ *   Reads worker files strictly before the main file, fences each pass against
+ *   an active compaction lock or main rewrite, and degrades missing, corrupt
+ *   or recovery-pending state to undefined.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   This reader validates persisted documents and unions their paths without
- *   walking a project. The fingerprint owner handles live validation;
- *   both reader and compactor share uncompacted-worker classification.
+ *   One reader returns the validated unioned SnapshotState or undefined,
+ *   separating snapshot observation from project-tree fingerprinting.
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   Reading costs document bytes plus Set insertion and final path sorting.
@@ -780,7 +541,7 @@ function readSnapshotStateOnce(
     return undefined;
   }
   const directory = snapshotDirectory(base);
-  // Worker files strictly before the main file — see the module doc comment.
+  // Worker files strictly before the main file.
   const workers = readWorkerFiles(directory, operations);
   if (!workers.readable || workers.corruptPaths.length !== 0) {
     return undefined;
@@ -961,96 +722,6 @@ function createSnapshotRecorderWithHealth(
 }
 
 /**
- * Persist which projects one run's static key walked.
- *
- * @evidence contracts/common.md#principled-implementation Validates the reusable run identity, refuses to overwrite an existing baseline with different walked projects, and publishes atomically via temp-file rename.
- * @evidence contracts/common.md#clear-and-simple-design Single writer for immutable per-run key baselines consumed by worker snapshot recorders.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Rejects non-reusable run IDs and conflicting rewrites rather than silently replacing a live run's baseline.
- * @evidence contracts/common.md#meaningful-documentation States immutability and run-identity preconditions.
- * @evidence contracts/portability.md#os-neutral-implementation Uses Node path.join and atomic write-rename over the snapshot directory without shell commands.
- * @evidence contracts/performance.md#efficient-algorithms Serializes the walked project list once; idempotent re-checks compare canonical stringified arrays.
- * @evidence contracts/performance.md#reuse-equivalent-work Skips rewriting when the exact baseline for this runId is already persisted on disk.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Writes one immutable file per reusable run; prepareSnapshot sweeps baselines older than KEY_BASELINE_AGE_MS and retains no open handle.
- */
-export function writeKeyBaseline(
-  base: string,
-  runId: string,
-  projects: string[],
-): void {
-  if (!isReusableSnapshotRunId(runId)) {
-    throw new Error("Invalid Metro snapshot run identity.");
-  }
-  const file = path.join(
-    snapshotDirectory(base),
-    `${KEY_BASELINE_PREFIX}${runId}.json`,
-  );
-  if (fs.existsSync(file)) {
-    const existing = readKeyBaseline(base, runId);
-    if (
-      existing === undefined ||
-      stableStringify(existing.projects) !== stableStringify(projects)
-    ) {
-      throw new Error("A Metro run attempted to replace its key baseline.");
-    }
-    return;
-  }
-  writeSnapshotDocument(file, { projects, runId, version: SNAPSHOT_VERSION });
-}
-
-/** Read only the immutable baseline belonging to this worker's run. */
-function readKeyBaseline(
-  base: string,
-  runId: string,
-): KeyBaselineDocument | undefined {
-  if (!isReusableSnapshotRunId(runId)) {
-    return undefined;
-  }
-  try {
-    const value: unknown = JSON.parse(
-      fs.readFileSync(
-        path.join(
-          snapshotDirectory(base),
-          `${KEY_BASELINE_PREFIX}${runId}.json`,
-        ),
-        "utf8",
-      ),
-    );
-    if (
-      !WireSchema.isPlainRecord(value) ||
-      Object.keys(value).length !== 3 ||
-      value.version !== SNAPSHOT_VERSION ||
-      value.runId !== runId ||
-      !Array.isArray(value.projects) ||
-      value.projects.some((entry) => typeof entry !== "string") ||
-      !isStrictlySortedStrings(value.projects as string[])
-    ) {
-      return undefined;
-    }
-    return value as unknown as KeyBaselineDocument;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Whether a run token is allowed to authorize a reusable static key. */
-function isReusableSnapshotRunId(runId: string | undefined): runId is string {
-  return runId !== undefined && /^[a-f0-9]{32}$/.test(runId);
-}
-
-function snapshotDirectory(base: string): string {
-  return path.join(base, ...SNAPSHOT_DIRECTORY);
-}
-
-function snapshotCacheDirectory(base: string): string {
-  return path.dirname(snapshotDirectory(base));
-}
-
-function hasReadableMainSnapshot(base: string): boolean {
-  const main = readMainDocument(snapshotDirectory(base));
-  return main !== undefined && typeof main.id === "string";
-}
-
-/**
  * Persist a failed observation where a read-only snapshot directory cannot hide
  * it.
  */
@@ -1071,250 +742,4 @@ function persistUnhealthySnapshot(
     document,
     operations,
   );
-}
-
-function readUnhealthySnapshots(
-  base: string,
-  operations: SnapshotReadOperations = HOST_SNAPSHOT_READ_OPERATIONS,
-): SnapshotDocuments {
-  return readSnapshotFiles(
-    snapshotCacheDirectory(base),
-    UNHEALTHY_SNAPSHOT_PREFIX,
-    operations,
-  );
-}
-
-/**
- * Move each live worker document to a unique immutable name before reading it.
- * A concurrent worker publishes its next cumulative document at the original
- * name, so deleting the claimed copy after the main write can never erase a
- * newer observation. Claimed names still match the reader prefix, keeping the
- * worker-before-main visibility invariant during compaction.
- *
- * The caller holds the lock inside `directory`. A directory that is gone took
- * the lock along, and the failure ends the compaction.
- */
-function claimWorkerFiles(
-  directory: string,
-  operations: SnapshotWriteOperations,
-): void {
-  const claim = `${process.pid.toString(36)}-${randomBytes(6).toString("hex")}`;
-  for (const name of fs.readdirSync(directory)) {
-    if (
-      !name.startsWith(WORKER_SNAPSHOT_PREFIX) ||
-      name.startsWith(CLAIMED_WORKER_SNAPSHOT_PREFIX) ||
-      !name.endsWith(".json")
-    ) {
-      continue;
-    }
-    try {
-      operations.renameSync(
-        path.join(directory, name),
-        path.join(
-          directory,
-          `${CLAIMED_WORKER_SNAPSHOT_PREFIX}${claim}-${name.slice(WORKER_SNAPSHOT_PREFIX.length)}`,
-        ),
-      );
-    } catch (error) {
-      if (!hasErrorCode(error, "ENOENT")) {
-        throw error;
-      }
-    }
-  }
-}
-
-function isClaimedWorkerSnapshot(file: string): boolean {
-  return path.basename(file).startsWith(CLAIMED_WORKER_SNAPSHOT_PREFIX);
-}
-
-/**
- * The worker observations the main snapshot does not hold yet: every worker
- * file except a claimed one it names as compacted, which a removal left
- * behind.
- */
-function uncompactedWorkerEntries(
-  workers: SnapshotDocuments,
-  main: SnapshotDocument | undefined,
-): SnapshotDocument[] {
-  const compacted = new Set(main?.compacted ?? []);
-  return workers.entries.filter(
-    (_entry, index) => !compacted.has(path.basename(workers.paths[index]!)),
-  );
-}
-
-/**
- * Read every worker snapshot file in `directory`. A file that disappears
- * mid-read was renamed by a compactor, so the directory is listed again and the
- * claimed copy is read under its new name; `readable` is false when the listing
- * never settles. A file that exists but does not parse is reported in
- * `corruptPaths` so readers can degrade to a nonce and the compactor can sweep
- * it.
- */
-function readWorkerFiles(
-  directory: string,
-  operations: SnapshotReadOperations = HOST_SNAPSHOT_READ_OPERATIONS,
-): {
-  corruptPaths: string[];
-  entries: SnapshotDocument[];
-  paths: string[];
-  readable: boolean;
-} {
-  return readSnapshotFiles(directory, WORKER_SNAPSHOT_PREFIX, operations);
-}
-
-function readSnapshotFiles(
-  directory: string,
-  prefix: string,
-  operations: SnapshotReadOperations,
-): SnapshotDocuments {
-  // A name that vanishes between the listing and the read was renamed, not
-  // necessarily merged: compaction claims a worker file under a new name well
-  // before the merged main replaces the old one, so skipping the vanished name
-  // would leave its projects in neither place the reader looks. List again until
-  // one pass reads every name it listed. The claimed copy then appears under
-  // its own name, and once the merged main is published and the claimed copy
-  // removed the main read that follows holds its content.
-  for (let attempt = 0; attempt < SNAPSHOT_LISTING_ATTEMPTS; ++attempt) {
-    const documents = readSnapshotListing(directory, prefix, operations);
-    if (documents !== undefined) {
-      return documents;
-    }
-  }
-  return { corruptPaths: [], entries: [], paths: [], readable: false };
-}
-
-/** One listing pass, or `undefined` when a listed name vanished before its read. */
-function readSnapshotListing(
-  directory: string,
-  prefix: string,
-  operations: SnapshotReadOperations,
-): SnapshotDocuments | undefined {
-  let names: string[];
-  try {
-    names = operations.readdirSync(directory);
-  } catch (error) {
-    return {
-      corruptPaths: [],
-      entries: [],
-      paths: [],
-      readable: hasErrorCode(error, "ENOENT"),
-    };
-  }
-  const entries: SnapshotDocument[] = [];
-  const paths: string[] = [];
-  const corruptPaths: string[] = [];
-  for (const name of names) {
-    if (!name.startsWith(prefix) || !name.endsWith(".json")) {
-      continue;
-    }
-    const file = path.join(directory, name);
-    let text: string;
-    try {
-      text = operations.readFileSync(file, "utf8");
-    } catch (error) {
-      if (hasErrorCode(error, "ENOENT")) {
-        return undefined;
-      }
-      corruptPaths.push(file);
-      continue;
-    }
-    const parsed = parseSnapshotDocument(text);
-    if (parsed === undefined) {
-      corruptPaths.push(file);
-      continue;
-    }
-    entries.push(parsed);
-    paths.push(file);
-  }
-  return { corruptPaths, entries, paths, readable: true };
-}
-
-function readMainDocument(
-  directory: string,
-  operations: SnapshotReadOperations = HOST_SNAPSHOT_READ_OPERATIONS,
-): SnapshotDocument | undefined {
-  let text: string;
-  try {
-    text = operations.readFileSync(path.join(directory, MAIN_SNAPSHOT), "utf8");
-  } catch {
-    return undefined;
-  }
-  return parseSnapshotDocument(text);
-}
-
-function parseSnapshotDocument(text: string): SnapshotDocument | undefined {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const document = value as Record<string, unknown>;
-  const keys = Object.keys(document).sort();
-  const expectedKeys = ["projects", "version"];
-  for (const optional of ["compacted", "id"]) {
-    if (Object.prototype.hasOwnProperty.call(document, optional)) {
-      expectedKeys.push(optional);
-    }
-  }
-  expectedKeys.sort();
-  if (
-    stableStringify(keys) !== stableStringify(expectedKeys) ||
-    document.version !== SNAPSHOT_VERSION ||
-    !Array.isArray(document.projects) ||
-    document.projects.some(
-      (entry) =>
-        typeof entry !== "string" ||
-        !(path.posix.isAbsolute(entry) || path.win32.isAbsolute(entry)),
-    ) ||
-    !isStrictlySortedStrings(document.projects as string[]) ||
-    (document.id !== undefined &&
-      (typeof document.id !== "string" ||
-        !/^[a-f0-9]{32}$/.test(document.id))) ||
-    (document.compacted !== undefined &&
-      (!Array.isArray(document.compacted) ||
-        document.compacted.length === 0 ||
-        document.compacted.some(
-          (entry) =>
-            typeof entry !== "string" ||
-            path.basename(entry) !== entry ||
-            !isClaimedWorkerSnapshot(entry),
-        ) ||
-        new Set(document.compacted).size !== document.compacted.length))
-  ) {
-    return undefined;
-  }
-  return {
-    ...(Array.isArray(document.compacted)
-      ? { compacted: document.compacted as string[] }
-      : {}),
-    ...(typeof document.id === "string" ? { id: document.id } : {}),
-    projects: document.projects as string[],
-    version: SNAPSHOT_VERSION,
-  };
-}
-
-/**
- * Write a snapshot document atomically (temp file, then rename). The temp file
- * has a unique name beside `file` unless `via` names another. `via.permit` runs
- * between the two steps and throws to keep the present document.
- */
-function writeSnapshotDocument(
-  file: string,
-  document: SnapshotDocument | KeyBaselineDocument,
-  operations: SnapshotWriteOperations = fs,
-  via?: { temp: string; permit: () => void },
-): void {
-  const temp = via?.temp ?? `${file}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    operations.writeFileSync(temp, JSON.stringify(document), "utf8");
-    via?.permit();
-    operations.renameSync(temp, file);
-  } catch (error) {
-    operations.rmSync(temp, { force: true });
-    throw error;
-  }
 }
