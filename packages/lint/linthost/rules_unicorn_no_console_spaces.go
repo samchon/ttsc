@@ -22,12 +22,12 @@ func (unicornNoConsoleSpaces) Visits() []shimast.Kind {
 }
 func (unicornNoConsoleSpaces) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil ||
+  if call.Expression == nil ||
     call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return
   }
   access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Expression) != "console" || !namesGlobal(ctx, access.Expression) {
+  if identifierText(access.Expression) != "console" || !namesGlobal(ctx, access.Expression) {
     return
   }
   switch identifierText(access.Name()) {

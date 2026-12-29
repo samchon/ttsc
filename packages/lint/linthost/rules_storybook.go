@@ -673,7 +673,7 @@ func storybookDefaultSpecifier(stmt *shimast.Node) *shimast.Node {
     return nil
   }
   decl := stmt.AsExportDeclaration()
-  if decl == nil || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
+  if decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
     return nil
   }
   for _, item := range decl.ExportClause.Elements() {
@@ -713,7 +713,7 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
     return nil, nil, false
   }
   obj := object.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
+  if obj.Properties == nil {
     return nil, nil, false
   }
   for _, prop := range obj.Properties.Nodes {
@@ -721,7 +721,7 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
       continue
     }
     assignment := prop.AsPropertyAssignment()
-    if assignment == nil || !namesKey(assignment.Name(), name) {
+    if !namesKey(assignment.Name(), name) {
       continue
     }
     return prop, assignment.Initializer, true
@@ -730,8 +730,7 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
     if prop == nil || prop.Kind != shimast.KindShorthandPropertyAssignment {
       continue
     }
-    assignment := prop.AsShorthandPropertyAssignment()
-    if assignment != nil && namesKey(assignment.Name(), name) {
+    if namesKey(prop.AsShorthandPropertyAssignment().Name(), name) {
       return prop, nil, true
     }
   }
@@ -793,7 +792,7 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
       }
     case shimast.KindExportDeclaration:
       decl := stmt.AsExportDeclaration()
-      if decl == nil || decl.IsTypeOnly || decl.ExportClause == nil {
+      if decl.IsTypeOnly || decl.ExportClause == nil {
         continue
       }
       if decl.ExportClause.Kind != shimast.KindNamedExports {

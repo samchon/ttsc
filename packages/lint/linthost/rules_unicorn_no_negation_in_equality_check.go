@@ -24,7 +24,7 @@ func (unicornNoNegationInEqualityCheck) Visits() []shimast.Kind {
 }
 func (unicornNoNegationInEqualityCheck) Check(ctx *Context, node *shimast.Node) {
   bin := node.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil || bin.Left == nil {
+  if bin.OperatorToken == nil || bin.Left == nil {
     return
   }
   switch bin.OperatorToken.Kind {

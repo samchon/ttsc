@@ -45,11 +45,8 @@ func (formatArrowParens) Visits() []shimast.Kind {
 }
 
 func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   arrow := node.AsArrowFunction()
-  if arrow == nil || arrow.Parameters == nil {
+  if arrow.Parameters == nil {
     return
   }
   params := authoredNodes(arrow.Parameters.Nodes)
@@ -143,9 +140,6 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
 // `@param` declares are not part of the parameter's own text.
 func isBareIdentifierParam(param *shimast.Node) bool {
   decl := param.AsParameterDeclaration()
-  if decl == nil {
-    return false
-  }
   if decl.DotDotDotToken != nil || decl.Initializer != nil ||
     decl.QuestionToken != nil && !isJSDocGraft(decl.QuestionToken) ||
     decl.Type != nil && !isJSDocGraft(decl.Type) {

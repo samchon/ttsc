@@ -21,9 +21,6 @@ func (unicornNoAbusiveEslintDisable) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (unicornNoAbusiveEslintDisable) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   src := ctx.File.Text()
   forEachFileComment(ctx, func(_ shimast.Kind, start, end int) {
     directive, ok := parseLintDirectiveComment(src[start:end])

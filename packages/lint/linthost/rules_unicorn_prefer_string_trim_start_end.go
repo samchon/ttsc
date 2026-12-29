@@ -24,15 +24,11 @@ func (unicornPreferStringTrimStartEnd) Visits() []shimast.Kind {
 }
 func (unicornPreferStringTrimStartEnd) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil ||
+  if call.Expression == nil ||
     call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  switch identifierText(access.Name()) {
+  switch identifierText(call.Expression.AsPropertyAccessExpression().Name()) {
   case "trimLeft", "trimRight":
   default:
     return

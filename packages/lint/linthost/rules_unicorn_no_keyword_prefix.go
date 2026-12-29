@@ -66,28 +66,14 @@ func isUnicornDeclarationPositionIdentifier(node *shimast.Node) bool {
   }
   parent := node.Parent
   switch parent.Kind {
-  case shimast.KindVariableDeclaration:
-    decl := parent.AsVariableDeclaration()
-    return decl != nil && decl.Name() == node
-  case shimast.KindBindingElement:
-    elem := parent.AsBindingElement()
-    return elem != nil && elem.Name() == node
-  case shimast.KindParameter:
-    param := parent.AsParameterDeclaration()
-    return param != nil && param.Name() == node
-  case shimast.KindFunctionDeclaration:
-    fn := parent.AsFunctionDeclaration()
-    return fn != nil && fn.Name() == node
-  case shimast.KindFunctionExpression:
-    fn := parent.AsFunctionExpression()
-    return fn != nil && fn.Name() == node
-  case shimast.KindClassDeclaration:
-    cls := parent.AsClassDeclaration()
-    return cls != nil && cls.Name() == node
-  case shimast.KindClassExpression:
-    cls := parent.AsClassExpression()
-    return cls != nil && cls.Name() == node
-  case shimast.KindImportClause,
+  case shimast.KindVariableDeclaration,
+    shimast.KindBindingElement,
+    shimast.KindParameter,
+    shimast.KindFunctionDeclaration,
+    shimast.KindFunctionExpression,
+    shimast.KindClassDeclaration,
+    shimast.KindClassExpression,
+    shimast.KindImportClause,
     shimast.KindNamespaceImport,
     shimast.KindImportSpecifier,
     shimast.KindImportEqualsDeclaration,

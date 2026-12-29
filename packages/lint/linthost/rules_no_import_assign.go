@@ -28,7 +28,7 @@ func (noImportAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.Ki
 func (noImportAssign) NeedsTypeChecker() bool { return true }
 
 func (noImportAssign) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.Checker == nil || node == nil {
+  if ctx.Checker == nil {
     return
   }
   imported, namespaces := collectNoImportAssignBindings(ctx)
@@ -39,12 +39,9 @@ func (noImportAssign) Check(ctx *Context, node *shimast.Node) {
   forEachFileNodeOf(ctx, noImportAssignMutationKinds, func(candidate *shimast.Node) {
     switch candidate.Kind {
     case shimast.KindDeleteExpression:
-      expression := candidate.AsDeleteExpression()
-      if expression != nil {
-        // ESLint treats delete as a namespace-member mutation. Bare delete is
-        // covered by no-delete-var rather than as an import assignment.
-        reportNoImportAssignTarget(ctx, candidate, expression.Expression, imported, namespaces, false)
-      }
+      // ESLint treats delete as a namespace-member mutation. Bare delete is
+      // covered by no-delete-var rather than as an import assignment.
+      reportNoImportAssignTarget(ctx, candidate, candidate.AsDeleteExpression().Expression, imported, namespaces, false)
 
     case shimast.KindCallExpression:
       reportNoImportAssignMutationCall(ctx, candidate, namespaces)
@@ -84,13 +81,10 @@ func collectNoImportAssignBindings(
     switch node.Kind {
     case shimast.KindImportDeclaration:
       declaration := node.AsImportDeclaration()
-      if declaration == nil || declaration.ImportClause == nil {
+      if declaration.ImportClause == nil {
         return
       }
       clause := declaration.ImportClause.AsImportClause()
-      if clause == nil {
-        return
-      }
       add(clause.Name(), false)
       if clause.NamedBindings == nil {
         return
@@ -98,24 +92,18 @@ func collectNoImportAssignBindings(
       switch clause.NamedBindings.Kind {
       case shimast.KindNamedImports:
         named := clause.NamedBindings.AsNamedImports()
-        if named == nil || named.Elements == nil {
+        if named.Elements == nil {
           return
         }
         for _, element := range named.Elements.Nodes {
-          if specifier := element.AsImportSpecifier(); specifier != nil {
-            add(specifier.Name(), false)
-          }
+          add(element.AsImportSpecifier().Name(), false)
         }
       case shimast.KindNamespaceImport:
-        if namespace := clause.NamedBindings.AsNamespaceImport(); namespace != nil {
-          add(namespace.Name(), true)
-        }
+        add(clause.NamedBindings.AsNamespaceImport().Name(), true)
       }
 
     case shimast.KindImportEqualsDeclaration:
-      if declaration := node.AsImportEqualsDeclaration(); declaration != nil {
-        add(declaration.Name(), false)
-      }
+      add(node.AsImportEqualsDeclaration().Name(), false)
     }
   })
   return imported, namespaces
@@ -154,7 +142,7 @@ func reportNoImportAssignMutationCall(
   namespaces map[*shimast.Symbol]string,
 ) {
   call := node.AsCallExpression()
-  if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 ||
+  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 ||
     !isNoImportAssignMutationFunction(ctx, call.Expression) {
     return
   }

@@ -31,9 +31,6 @@ func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
   }
   members := 0
   for _, member := range classMembers(node) {
-    if member == nil {
-      return
-    }
     switch member.Kind {
     case shimast.KindSemicolonClassElement:
       continue

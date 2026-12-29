@@ -112,7 +112,7 @@ func classlistToggleCall(expression *shimast.Node) *shimast.Node {
 // any other shape.
 func classlistAddRemoveParts(call *shimast.Node) (string, *shimast.Node, *shimast.Node) {
   ce := call.AsCallExpression()
-  if ce == nil || ce.Expression == nil || ce.Arguments == nil || len(ce.Arguments.Nodes) != 1 {
+  if ce.Expression == nil || ce.Arguments == nil || len(ce.Arguments.Nodes) != 1 {
     return "", nil, nil
   }
   if ce.Expression.Kind != shimast.KindPropertyAccessExpression ||
@@ -120,9 +120,6 @@ func classlistAddRemoveParts(call *shimast.Node) (string, *shimast.Node, *shimas
     return "", nil, nil
   }
   access := ce.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return "", nil, nil
-  }
   method := identifierText(access.Name())
   if method != "add" && method != "remove" {
     return "", nil, nil
@@ -131,8 +128,7 @@ func classlistAddRemoveParts(call *shimast.Node) (string, *shimast.Node, *shimas
   if receiver == nil || receiver.Kind != shimast.KindPropertyAccessExpression {
     return "", nil, nil
   }
-  receiverAccess := receiver.AsPropertyAccessExpression()
-  if receiverAccess == nil || identifierText(receiverAccess.Name()) != "classList" {
+  if identifierText(receiver.AsPropertyAccessExpression().Name()) != "classList" {
     return "", nil, nil
   }
   return method, receiver, ce.Arguments.Nodes[0]

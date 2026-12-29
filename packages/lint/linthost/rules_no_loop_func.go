@@ -79,15 +79,11 @@ func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
       return
     }
     declaration := node.AsVariableDeclaration()
-    if declaration == nil {
-      return
-    }
     initialized := declaration.Initializer != nil
     if !initialized && node.Parent != nil && node.Parent.Kind == shimast.KindVariableDeclarationList &&
       node.Parent.Parent != nil &&
       (node.Parent.Parent.Kind == shimast.KindForInStatement || node.Parent.Parent.Kind == shimast.KindForOfStatement) {
-      statement := node.Parent.Parent.AsForInOrOfStatement()
-      initialized = statement != nil && statement.Initializer == node.Parent
+      initialized = node.Parent.Parent.AsForInOrOfStatement().Initializer == node.Parent
     }
     if initialized {
       for _, identifier := range bindingIdentifierNodes(declaration.Name()) {
@@ -278,8 +274,7 @@ func noLoopFuncVariableScope(node *shimast.Node) *shimast.Node {
       return ancestor
     }
     if ancestor.Kind == shimast.KindPropertyDeclaration {
-      property := ancestor.AsPropertyDeclaration()
-      if property != nil && treeHolds(property.Initializer, node) {
+      if treeHolds(ancestor.AsPropertyDeclaration().Initializer, node) {
         return ancestor
       }
     }
@@ -294,13 +289,11 @@ func noLoopFuncContainingLoop(node *shimast.Node, skippedIIFEs map[*shimast.Node
     case shimast.KindWhileStatement, shimast.KindDoStatement:
       return parent
     case shimast.KindForStatement:
-      statement := parent.AsForStatement()
-      if statement == nil || statement.Initializer != child {
+      if parent.AsForStatement().Initializer != child {
         return parent
       }
     case shimast.KindForInStatement, shimast.KindForOfStatement:
-      statement := parent.AsForInOrOfStatement()
-      if statement == nil || statement.Expression != child {
+      if parent.AsForInOrOfStatement().Expression != child {
         return parent
       }
     default:
@@ -346,8 +339,7 @@ func noLoopFuncReferenceBelongsToFunction(reference, function *shimast.Node) boo
     return false
   }
   parameter := child.AsParameterDeclaration()
-  return parameter != nil &&
-    (treeHolds(parameter.Name(), reference) || treeHolds(parameter.Initializer, reference))
+  return treeHolds(parameter.Name(), reference) || treeHolds(parameter.Initializer, reference)
 }
 
 func init() {

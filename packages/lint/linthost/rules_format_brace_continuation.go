@@ -60,9 +60,6 @@ type braceContinuation struct {
 }
 
 func (formatBraceContinuation) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   // The keyword takes the indent of its statement as the source writes it, so
   // the line break is all the rule needs of the layout.
   eol := loadFormatLayout(ctx).eol
@@ -78,13 +75,13 @@ func braceContinuations(node *shimast.Node) []braceContinuation {
   switch node.Kind {
   case shimast.KindIfStatement:
     stmt := node.AsIfStatement()
-    if stmt == nil || stmt.ElseStatement == nil || stmt.ThenStatement == nil {
+    if stmt.ElseStatement == nil || stmt.ThenStatement == nil {
       return nil
     }
     return []braceContinuation{{previous: stmt.ThenStatement, keyword: "else"}}
   case shimast.KindTryStatement:
     stmt := node.AsTryStatement()
-    if stmt == nil || stmt.TryBlock == nil {
+    if stmt.TryBlock == nil {
       return nil
     }
     out := make([]braceContinuation, 0, 2)
@@ -99,7 +96,7 @@ func braceContinuations(node *shimast.Node) []braceContinuation {
     return out
   case shimast.KindDoStatement:
     stmt := node.AsDoStatement()
-    if stmt == nil || stmt.Statement == nil || stmt.Expression == nil {
+    if stmt.Statement == nil || stmt.Expression == nil {
       return nil
     }
     return []braceContinuation{{previous: stmt.Statement, keyword: "while"}}

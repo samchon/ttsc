@@ -578,8 +578,7 @@ func unicornConsistentFunctionScopingDefinitionParent(
       chain = next
     }
   } else if parent.Kind == shimast.KindVariableDeclaration {
-    declaration := parent.AsVariableDeclaration()
-    if declaration == nil || declaration.Initializer != expression {
+    if parent.AsVariableDeclaration().Initializer != expression {
       return nil, nil
     }
     parent = parent.Parent
@@ -590,8 +589,7 @@ func unicornConsistentFunctionScopingDefinitionParent(
       parent = parent.Parent
     }
   } else if function.Kind == shimast.KindArrowFunction && parent.Kind == shimast.KindReturnStatement {
-    statement := parent.AsReturnStatement()
-    if statement == nil || statement.Expression != expression {
+    if parent.AsReturnStatement().Expression != expression {
       return nil, nil
     }
     parent = parent.Parent
@@ -652,13 +650,9 @@ func unicornConsistentFunctionScopingIsLexicalLoop(loop *shimast.Node) bool {
   var initializer *shimast.Node
   switch loop.Kind {
   case shimast.KindForStatement:
-    if statement := loop.AsForStatement(); statement != nil {
-      initializer = statement.Initializer
-    }
+    initializer = loop.AsForStatement().Initializer
   case shimast.KindForInStatement, shimast.KindForOfStatement:
-    if statement := loop.AsForInOrOfStatement(); statement != nil {
-      initializer = statement.Initializer
-    }
+    initializer = loop.AsForInOrOfStatement().Initializer
   }
   return initializer != nil && initializer.Kind == shimast.KindVariableDeclarationList &&
     initializer.Flags&shimast.NodeFlagsBlockScoped != 0
@@ -750,21 +744,13 @@ func unicornConsistentFunctionScopingLoopScopeChain(block *shimast.Node) []*shim
 func unicornConsistentFunctionScopingLoopBody(loop *shimast.Node) *shimast.Node {
   switch loop.Kind {
   case shimast.KindDoStatement:
-    if statement := loop.AsDoStatement(); statement != nil {
-      return statement.Statement
-    }
+    return loop.AsDoStatement().Statement
   case shimast.KindWhileStatement:
-    if statement := loop.AsWhileStatement(); statement != nil {
-      return statement.Statement
-    }
+    return loop.AsWhileStatement().Statement
   case shimast.KindForStatement:
-    if statement := loop.AsForStatement(); statement != nil {
-      return statement.Statement
-    }
+    return loop.AsForStatement().Statement
   case shimast.KindForInStatement, shimast.KindForOfStatement:
-    if statement := loop.AsForInOrOfStatement(); statement != nil {
-      return statement.Statement
-    }
+    return loop.AsForInOrOfStatement().Statement
   }
   return nil
 }
@@ -817,7 +803,7 @@ func unicornConsistentFunctionScopingIsReactHookScope(scope *shimast.Node) bool 
     return false
   }
   access := expression.AsPropertyAccessExpression()
-  if access == nil || access.QuestionDotToken != nil ||
+  if access.QuestionDotToken != nil ||
     identifierText(stripParens(access.Expression)) != "React" {
     return false
   }
@@ -837,11 +823,7 @@ func unicornConsistentFunctionScopingContainingCall(function *shimast.Node) *shi
 
 func unicornConsistentFunctionScopingIsIIFE(function *shimast.Node) bool {
   call := unicornConsistentFunctionScopingContainingCall(function)
-  if call == nil {
-    return false
-  }
-  expression := call.AsCallExpression()
-  return expression != nil && stripParens(expression.Expression) == function
+  return call != nil && stripParens(call.AsCallExpression().Expression) == function
 }
 
 func unicornConsistentFunctionScopingInsideJestMockFactory(function *shimast.Node) bool {
@@ -854,7 +836,7 @@ func unicornConsistentFunctionScopingInsideJestMockFactory(function *shimast.Nod
       continue
     }
     expression := call.AsCallExpression()
-    if expression == nil || expression.Arguments == nil || len(expression.Arguments.Nodes) < 2 ||
+    if expression.Arguments == nil || len(expression.Arguments.Nodes) < 2 ||
       stripParens(expression.Arguments.Nodes[1]) != ancestor ||
       !unicornConsistentFunctionScopingMatchesPath(expression.Expression, "jest", "mock") {
       continue
@@ -874,7 +856,7 @@ func unicornConsistentFunctionScopingMatchesPath(
     return false
   }
   access := expression.AsPropertyAccessExpression()
-  return access != nil && access.QuestionDotToken == nil &&
+  return access.QuestionDotToken == nil &&
     identifierText(stripParens(access.Expression)) == object &&
     identifierText(access.Name()) == property
 }

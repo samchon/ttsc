@@ -47,13 +47,10 @@ func (unicornNoArrayCallbackReference) Visits() []shimast.Kind {
 }
 func (unicornNoArrayCallbackReference) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return
   }
   access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
   method := identifierText(access.Name())
   if _, ok := unicornNoArrayCallbackReferenceMethods[method]; !ok {
     return

@@ -19,9 +19,6 @@ func (unicornPreferLogicalOperatorOverTernary) Visits() []shimast.Kind {
 }
 func (unicornPreferLogicalOperatorOverTernary) Check(ctx *Context, node *shimast.Node) {
   cond := node.AsConditionalExpression()
-  if cond == nil {
-    return
-  }
   // `!x ? y : x` is `x ? x : y` with its branches exchanged.
   condition, repeated := stripParens(cond.Condition), cond.WhenTrue
   same := unicornIsSameValue(ctx, condition, repeated)

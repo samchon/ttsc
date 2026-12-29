@@ -39,13 +39,7 @@ func (formatTernaryNullishParens) Visits() []shimast.Kind {
 }
 
 func (formatTernaryNullishParens) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   cond := node.AsConditionalExpression()
-  if cond == nil {
-    return
-  }
   opts, _ := formatTernaryNullishParensOptionsCache.getForContext(ctx)
   src := ctx.File.Text()
   var edits []TextEdit

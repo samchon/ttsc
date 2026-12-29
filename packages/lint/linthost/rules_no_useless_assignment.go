@@ -56,16 +56,12 @@ func plainAssignmentTarget(stmt *shimast.Node) (string, *shimast.Node) {
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
     return "", nil
   }
-  expr := stmt.AsExpressionStatement()
-  if expr == nil || expr.Expression == nil {
-    return "", nil
-  }
-  inner := stripParens(expr.Expression)
+  inner := stripParens(stmt.AsExpressionStatement().Expression)
   if inner == nil || inner.Kind != shimast.KindBinaryExpression {
     return "", nil
   }
   bin := inner.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil || bin.OperatorToken.Kind != shimast.KindEqualsToken {
+  if bin.OperatorToken == nil || bin.OperatorToken.Kind != shimast.KindEqualsToken {
     return "", nil
   }
   name := identifierText(stripParens(bin.Left))
@@ -84,16 +80,12 @@ func assignmentRhsReadsTarget(ctx *Context, stmt *shimast.Node, name string) boo
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
     return false
   }
-  expr := stmt.AsExpressionStatement()
-  if expr == nil || expr.Expression == nil {
-    return false
-  }
-  inner := stripParens(expr.Expression)
+  inner := stripParens(stmt.AsExpressionStatement().Expression)
   if inner == nil || inner.Kind != shimast.KindBinaryExpression {
     return false
   }
   bin := inner.AsBinaryExpression()
-  if bin == nil || bin.Right == nil {
+  if bin.Right == nil {
     return false
   }
   scopes := lexicalScopesOf(ctx, stmt)

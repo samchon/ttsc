@@ -62,9 +62,6 @@ func (unicornBetterRegex) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornBetterRegex) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || node == nil {
-    return
-  }
   switch node.Kind {
   case shimast.KindRegularExpressionLiteral:
     unicornBetterRegexCheckLiteral(ctx, node)
@@ -123,7 +120,7 @@ func unicornBetterRegexCheckLiteral(ctx *Context, node *shimast.Node) {
 // terminator.
 func unicornBetterRegexCheckConstructor(ctx *Context, node *shimast.Node) {
   newExpr := node.AsNewExpression()
-  if newExpr == nil || !readsBareGlobal(ctx, newExpr.Expression, "RegExp") {
+  if !readsBareGlobal(ctx, newExpr.Expression, "RegExp") {
     return
   }
   if newExpr.Arguments == nil || len(newExpr.Arguments.Nodes) < 1 {

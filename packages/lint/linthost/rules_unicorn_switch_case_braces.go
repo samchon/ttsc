@@ -22,7 +22,7 @@ func (unicornSwitchCaseBraces) Visits() []shimast.Kind {
 }
 func (unicornSwitchCaseBraces) Check(ctx *Context, node *shimast.Node) {
   clause := node.CaseOrDefaultClauseData()
-  if clause == nil || clause.Statements == nil {
+  if clause.Statements == nil {
     return
   }
   stmts := clause.Statements.Nodes
