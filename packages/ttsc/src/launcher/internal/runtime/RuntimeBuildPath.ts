@@ -28,6 +28,7 @@ export { runtimeCompilerArgs } from "../runtimeCompilerArgs";
 export { runtimeEmitProfile } from "../runtimeEmitProfile";
 export { DependencyBuildAdmission } from "./DependencyBuildAdmission";
 export { DependencyBuildGeneration } from "./DependencyBuildGeneration";
+export { DependencyGenerationLifecycle } from "./DependencyGenerationLifecycle";
 export { DescriptorEmitIndependence } from "./DescriptorEmitIndependence";
 export { OwnedProjectSource } from "./OwnedProjectSource";
 export { PluginDescriptorProjectInputs } from "./PluginDescriptorProjectInputs";

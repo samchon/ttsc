@@ -33,7 +33,6 @@ import type { RuntimeHookOptions } from "./RuntimeHookOptions";
 import { RuntimeLoaderCapabilities } from "./RuntimeLoaderCapabilities";
 import type { RuntimeManifest } from "./RuntimeManifest";
 import type { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
-import { RuntimeProjectMarker } from "./RuntimeProjectMarker";
 import { RuntimeSpecifierRescue } from "./RuntimeSpecifierRescue";
 import { TypeScriptExportScan } from "./TypeScriptExportScan";
 import { advertiseTypeScriptExtensions } from "./advertiseTypeScriptExtensions";
@@ -1737,8 +1736,7 @@ function buildRoot(
   const { cacheDir, metaPath, compilerProof, plugins, canChange } = paths;
   const {
     DependencyBuildGeneration,
-    EmitOwnershipIndex,
-    RuntimeEmitProvenance,
+    DependencyGenerationLifecycle,
     buildSingleRootProject,
     projectModuleOptions,
     resolvePhysicalPath,
@@ -1754,14 +1752,7 @@ function buildRoot(
     cacheDir,
     generation,
   );
-  if (canChange === undefined)
-    fs.rmSync(emitDir, { force: true, recursive: true });
-  else {
-    if (!canChange(emitDir))
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.mkdirSync(emitDir);
-  }
+  DependencyGenerationLifecycle.prepareEmitDir(cacheDir, emitDir, canChange);
   try {
     const compilerCacheDir = dependencyCompilerCache(project.root, cacheDir);
     const { parkIn, runtimeCacheDir } = dependencyRuntimeStore(
@@ -1793,57 +1784,26 @@ function buildRoot(
       tsconfig,
     });
     const emittedProjectMarkers =
-      canChange === undefined
-        ? undefined
-        : RuntimeProjectMarker.capture(emitDir, built.emittedSources ?? {});
-    if (
-      !runtimeBuildPath().readDependencyCache.canUseEmit(
+      DependencyGenerationLifecycle.verifyEmitMarkers(
         emitDir,
-        emitDir,
-        built.emittedSources ?? {},
+        built.emittedSources,
         canChange,
-        emittedProjectMarkers,
-      )
-    )
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    const rootDir = resolvePhysicalPath(built.rootDir);
-    const moduleOptions = projectModuleOptions(built.project.compilerOptions);
-    const outputs = EmitOwnershipIndex.listOutputs(
-      emitDir,
-      built.bundledOutputs === true,
-    );
-    const emittedSources = built.emittedSources;
-    const emittedSourceProofFailures = built.emittedSourceProofFailures;
-    if (!RuntimeEmitProvenance.isRecord(emittedSources)) {
-      throw new Error(
-        `ttsx: root build of ${source} did not report authoritative emit provenance`,
       );
-    }
-    assertCompilerStillCurrent(tsconfig, compilerProof);
-    DependencyBuildGeneration.publish(
-      metaPath,
-      {
-        generation,
-        bundledOutputs: built.bundledOutputs,
-        moduleOptions,
-        outputs,
-        rootDir,
-        emittedSources,
-        emittedProjectMarkers,
-        emittedSourceProofFailures,
-      },
-      input,
-    );
-    return {
-      emitDir,
+    return DependencyGenerationLifecycle.finalize({
       bundledOutputs: built.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
+      emitDir,
       emittedProjectMarkers,
-      emittedSourceProofFailures,
-    };
+      emittedSourceProofFailures: built.emittedSourceProofFailures,
+      emittedSources: built.emittedSources,
+      generation,
+      input,
+      metaPath,
+      missingProvenanceMessage: `ttsx: root build of ${source} did not report authoritative emit provenance`,
+      moduleOptions: projectModuleOptions(built.project.compilerOptions),
+      rootDir: resolvePhysicalPath(built.rootDir),
+      assertCompilerCurrent: () =>
+        assertCompilerStillCurrent(tsconfig, compilerProof),
+    });
   } catch (error) {
     return abandonDependencyGeneration(error, emitDir, canChange);
   }
@@ -2274,8 +2234,7 @@ function buildDependency(
   const canChangeRuntimeBuild = paths.canChange;
   const {
     DependencyBuildGeneration,
-    EmitOwnershipIndex,
-    RuntimeEmitProvenance,
+    DependencyGenerationLifecycle,
     dependencyBuildRejection,
     privateRuntimeRootDir,
     projectModuleOptions,
@@ -2295,14 +2254,11 @@ function buildDependency(
     cacheDir,
     generation,
   );
-  if (canChangeRuntimeBuild === undefined)
-    fs.rmSync(emitDir, { force: true, recursive: true });
-  else {
-    if (!canChangeRuntimeBuild(emitDir))
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.mkdirSync(emitDir);
-  }
+  DependencyGenerationLifecycle.prepareEmitDir(
+    cacheDir,
+    emitDir,
+    canChangeRuntimeBuild,
+  );
   // One runBuild hands off at most one publication, fresh or adopted. Keep it
   // here until the marker commits. The worker skips publishPrebuilt on any
   // failure, so queuing earlier would strand this request's lock (#3515).
@@ -2385,19 +2341,11 @@ function buildDependency(
     if (rejection !== undefined) throw rejection;
     // An emit can still produce usable JavaScript alongside diagnostics.
     const emittedProjectMarkers =
-      canChangeRuntimeBuild === undefined
-        ? undefined
-        : RuntimeProjectMarker.capture(emitDir, result.emittedSources ?? {});
-    if (
-      !runtimeBuildPath().readDependencyCache.canUseEmit(
+      DependencyGenerationLifecycle.verifyEmitMarkers(
         emitDir,
-        emitDir,
-        result.emittedSources ?? {},
+        result.emittedSources,
         canChangeRuntimeBuild,
-        emittedProjectMarkers,
-      )
-    )
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
+      );
     if (
       !DependencyBuildGeneration.emittedAnything(
         emitDir,
@@ -2431,42 +2379,23 @@ function buildDependency(
     }
     // Absence above serves and publishes nothing. Every actual emitted byte
     // still requires the selected producer's authoritative ownership record.
-    const emittedSources = result.emittedSources;
-    const emittedSourceProofFailures = result.emittedSourceProofFailures;
-    if (!RuntimeEmitProvenance.isRecord(emittedSources)) {
-      throw new Error(
-        `ttsx: dependency build of ${tsconfig} did not report authoritative emit provenance`,
-        { cause: result },
-      );
-    }
-    const rootDir = resolveDependencySourceRoot(project);
-    const moduleOptions = projectModuleOptions(project.compilerOptions);
-    const outputs = EmitOwnershipIndex.listOutputs(
-      emitDir,
-      result.bundledOutputs === true,
-    );
-    assertCompilerStillCurrent(tsconfig, compilerProof);
-    DependencyBuildGeneration.publish(metaPath, {
-      generation,
+    const published = DependencyGenerationLifecycle.finalize({
       bundledOutputs: result.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
+      emitDir,
       emittedProjectMarkers,
-      emittedSourceProofFailures,
+      emittedSourceProofFailures: result.emittedSourceProofFailures,
+      emittedSources: result.emittedSources,
+      generation,
+      metaPath,
+      missingProvenanceCause: result,
+      missingProvenanceMessage: `ttsx: dependency build of ${tsconfig} did not report authoritative emit provenance`,
+      moduleOptions: projectModuleOptions(project.compilerOptions),
+      rootDir: resolveDependencySourceRoot(project),
+      assertCompilerCurrent: () =>
+        assertCompilerStillCurrent(tsconfig, compilerProof),
     });
     if (publication !== undefined) prebuiltPublications.push(publication);
-    return {
-      emitDir,
-      bundledOutputs: result.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
-      emittedProjectMarkers,
-      emittedSourceProofFailures,
-    };
+    return published;
   } catch (error) {
     publication?.abandon();
     return abandonDependencyGeneration(error, emitDir, canChangeRuntimeBuild);
