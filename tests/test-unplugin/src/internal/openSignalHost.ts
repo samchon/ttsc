@@ -21,6 +21,7 @@ export function openSignalHost(
   project: Project,
   host: NonNullable<Parameters<typeof openHostWatchBridge>[4]>,
   operations: Parameters<typeof openHostWatchBridge>[1] = {},
+  announce?: Parameters<typeof openHostWatchBridge>[3],
 ) {
   const timers = createScriptedTimers();
   const bridge: HostWatchBridge = openHostWatchBridge(
@@ -33,7 +34,7 @@ export function openSignalHost(
       ...operations,
     },
     false,
-    undefined,
+    announce,
     host,
   );
   let startedAt = 0;
