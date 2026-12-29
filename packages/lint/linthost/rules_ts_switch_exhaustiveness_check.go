@@ -47,8 +47,6 @@ type switchExhaustivenessCheckMetadata struct {
   missingMembers         []*shimchecker.Type
 }
 
-var switchExhaustivenessCheckDefaultCommentPattern = regexp.MustCompile(`(?i)^no default$`)
-
 func (switchExhaustivenessCheck) Name() string { return "typescript/switch-exhaustiveness-check" }
 func (switchExhaustivenessCheck) NeedsTypeChecker() bool {
   return true
@@ -146,7 +144,7 @@ func resolveSwitchExhaustivenessCheckOptions(
 ) (resolvedSwitchExhaustivenessCheckOptions, error) {
   resolved := resolvedSwitchExhaustivenessCheckOptions{
     allowDefaultCaseForExhaustiveSwitch: true,
-    defaultCaseCommentPattern:           switchExhaustivenessCheckDefaultCommentPattern,
+    defaultCaseCommentPattern:           defaultCaseDefaultCommentPattern,
   }
   if raw.AllowDefaultCaseForExhaustiveSwitch != nil {
     resolved.allowDefaultCaseForExhaustiveSwitch = *raw.AllowDefaultCaseForExhaustiveSwitch

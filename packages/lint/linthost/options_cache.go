@@ -124,8 +124,9 @@ func (c *ruleOptionsCache[T]) get(raw json.RawMessage) (T, error) {
     })
     return c.defaultVal, c.defaultErr
   }
+  key := string(raw)
   c.mu.RLock()
-  entry, ok := c.entries[string(raw)]
+  entry, ok := c.entries[key]
   c.mu.RUnlock()
   if ok {
     return entry.value, entry.err
@@ -135,8 +136,8 @@ func (c *ruleOptionsCache[T]) get(raw json.RawMessage) (T, error) {
   if c.entries == nil {
     c.entries = make(map[string]ruleOptionsCacheEntry[T])
   }
-  makeRoom(c.entries, string(raw), c.limit)
-  c.entries[string(raw)] = ruleOptionsCacheEntry[T]{value: value, err: err}
+  makeRoom(c.entries, key, c.limit)
+  c.entries[key] = ruleOptionsCacheEntry[T]{value: value, err: err}
   c.mu.Unlock()
   return value, err
 }

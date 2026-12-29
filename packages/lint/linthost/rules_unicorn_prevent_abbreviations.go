@@ -902,7 +902,7 @@ func unicornPreventAbbreviationsShouldCheckBinding(
   case shimast.KindVariableDeclaration:
     variable := declaration.AsVariableDeclaration()
     if variable != nil {
-      if _, required := unicornPreventAbbreviationsStaticRequireModule(variable.Initializer); required {
+      if staticRequireStringLiteral(variable.Initializer) != nil {
         return unicornPreventAbbreviationsImportAllowed(
           options.checkDefaultAndNamespaceImports,
           unicornPreventAbbreviationsIsInternalImport(declaration),
@@ -964,8 +964,8 @@ func unicornPreventAbbreviationsIsInternalImport(declaration *shimast.Node) bool
     if variable == nil {
       return false
     }
-    source, required := unicornPreventAbbreviationsStaticRequireModule(variable.Initializer)
-    return required && unicornPreventAbbreviationsIsInternalModule(source)
+    literal := staticRequireStringLiteral(variable.Initializer)
+    return literal != nil && unicornPreventAbbreviationsIsInternalModule(literal.AsStringLiteral().Text)
   }
   for ancestor := declaration; ancestor != nil; ancestor = ancestor.Parent {
     if ancestor.Kind == shimast.KindImportDeclaration {
@@ -998,27 +998,23 @@ func unicornPreventAbbreviationsIsInternalModule(source string) bool {
     (strings.HasPrefix(source, ".") || strings.HasPrefix(source, "/"))
 }
 
-// Import controls apply only to upstream's exact static-require shape: one
-// ordinary string-literal argument on a non-optional bare require call.
-func unicornPreventAbbreviationsStaticRequireModule(node *shimast.Node) (string, bool) {
+// staticRequireStringLiteral returns the sole string-literal argument of a
+// plain, non-optional bare `require("...")` call (unwrapping parentheses), or nil.
+func staticRequireStringLiteral(node *shimast.Node) *shimast.Node {
   node = stripParens(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
-    return "", false
+    return nil
   }
   call := node.AsCallExpression()
   if call == nil || call.QuestionDotToken != nil || !readsRequire(call.Expression) ||
     call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
-    return "", false
+    return nil
   }
   argument := call.Arguments.Nodes[0]
   if argument == nil || argument.Kind != shimast.KindStringLiteral {
-    return "", false
+    return nil
   }
-  literal := argument.AsStringLiteral()
-  if literal == nil {
-    return "", false
-  }
-  return literal.Text, true
+  return argument
 }
 
 func unicornPreventAbbreviationsIsExternalImportEquals(declaration *shimast.Node) bool {

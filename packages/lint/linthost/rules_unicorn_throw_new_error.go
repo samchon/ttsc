@@ -26,17 +26,8 @@
 package linthost
 
 import (
-  "regexp"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
-
-// unicornThrowNewErrorNamePattern is upstream's `customError` regex: any
-// number of capitalized words (each a capital followed by digits/lowercase)
-// closed by a literal `Error`. It accepts `Error`, `TypeError`, `HTTPError`,
-// and `Abc3Error`, and rejects `fooError` (no leading capital), `ERROR` (the
-// suffix is case-sensitive), `getError`, and `Errors`.
-var unicornThrowNewErrorNamePattern = regexp.MustCompile(`^(?:[A-Z][\da-z]*)*Error$`)
 
 type unicornThrowNewError struct{}
 
@@ -89,14 +80,14 @@ func unicornThrowNewErrorIsErrorCallee(callee *shimast.Node) bool {
   }
   switch callee.Kind {
   case shimast.KindIdentifier:
-    return unicornThrowNewErrorNamePattern.MatchString(identifierText(callee))
+    return unicornErrorClassName.MatchString(identifierText(callee))
   case shimast.KindPropertyAccessExpression:
     access := callee.AsPropertyAccessExpression()
     if access == nil {
       return false
     }
     name := identifierText(access.Name())
-    if !unicornThrowNewErrorNamePattern.MatchString(name) {
+    if !unicornErrorClassName.MatchString(name) {
       return false
     }
     return name != "TaggedError" ||

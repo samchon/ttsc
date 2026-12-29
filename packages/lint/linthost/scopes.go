@@ -9,7 +9,6 @@ package linthost
 import (
   "slices"
   "sync"
-  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -94,12 +93,7 @@ func lexicalScopesOf(ctx *Context, node *shimast.Node) *lexicalScopes {
   return collector
 }
 
-// lexicalScopesCollectCount counts the collections. A test requires one for each
-// file, whatever the number of names its rules look up.
-var lexicalScopesCollectCount atomic.Int64
-
 func collectLexicalScopes(file *shimast.Node) *lexicalScopes {
-  lexicalScopesCollectCount.Add(1)
   collector := &lexicalScopes{opened: map[*shimast.Node]*lexicalScope{}}
   collector.visitChild = func(child *shimast.Node) bool {
     collector.walk(child)
@@ -308,17 +302,12 @@ func allCapturedReads(ctx *Context, fn *shimast.Node) []capturedRead {
 
 type variableReadsKey struct{}
 
-// variableReadsCollectCount counts the collections. A test requires one for each
-// file, whatever the number of promises it keeps in variables.
-var variableReadsCollectCount atomic.Int64
-
 // variableReadsOf returns the places that read or write each variable of the
 // file by its name.
 func variableReadsOf(ctx *Context) map[*lexicalBinding][]*shimast.Node {
   if cached, ok := ctx.fileValue(variableReadsKey{}); ok {
     return cached.(map[*lexicalBinding][]*shimast.Node)
   }
-  variableReadsCollectCount.Add(1)
   reads := map[*lexicalBinding][]*shimast.Node{}
   forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
     if !isValueReference(node) {

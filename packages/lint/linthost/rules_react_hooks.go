@@ -6,7 +6,6 @@ import (
   "slices"
   "sort"
   "strings"
-  "sync/atomic"
   "unicode"
   "unicode/utf8"
 
@@ -144,17 +143,12 @@ type reactHooksFunction struct {
 
 type reactHooksFunctionsKey struct{}
 
-// reactHooksCollectCount counts the function tables. A test requires one for a
-// file, whatever the number of Hooks and rules.
-var reactHooksCollectCount atomic.Int64
-
 // newReactHooksAnalyzer reports through ctx. The function table is the same for
 // every rule of the family, so the walk of a file builds it once.
 func newReactHooksAnalyzer(ctx *Context) *reactHooksAnalyzer {
   if cached, ok := ctx.fileValue(reactHooksFunctionsKey{}); ok {
     return &reactHooksAnalyzer{ctx: ctx, functions: cached.(map[*shimast.Node]*reactHooksFunction)}
   }
-  reactHooksCollectCount.Add(1)
   a := &reactHooksAnalyzer{
     ctx:       ctx,
     functions: map[*shimast.Node]*reactHooksFunction{},
