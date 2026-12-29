@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 
 /**
  * Remove the scratch directory of one whole-project capture, retrying while a
@@ -28,16 +29,20 @@ import fs from "node:fs";
  * @evidence contracts/portability.md#os-neutral-implementation Node recursive removal receives the native scratch path and handles supported EBUSY, EMFILE, ENFILE, ENOTEMPTY and EPERM retry conditions. Windows holds are one cause; no OS name guarantees first-attempt success or release behavior.
  * @evidence contracts/performance.md#efficient-algorithms The native operation owns traversal and retries over the scratch subtree, so visited descendants, native errors and retried operations drive work/storage. maxRetries=10 bounds supported retry counts, with linear delay increments of 100 ms; it does not prove one visit per descendant or a global wall-time/tree-work bound. A supplied operation must implement the same requested policy to provide those retry semantics.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A removal is an effect on one capture's own directory; no completed computation is shared across requests.
- * @evidence contracts/performance.md#bound-retention-and-release-resources This call waits for native recursive removal or rejection, and retains no historical cache or observer. Rejection can leave a partially removed tree; the capture owner decides subsequent error/cleanup handling. Supported retry count does not bound pending native IO duration or guarantee release, and injected operations own their actual task lifetime.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources This call waits for native recursive removal or rejection, drops the directory's renewal claim on completion, and retains no historical cache or observer. Rejection can leave a partially removed tree; the capture owner decides subsequent error/cleanup handling. Supported retry count does not bound pending native IO duration or guarantee release, and injected operations own their actual task lifetime.
  */
 export async function removeCaptureScratch(
   directory: string,
   remove: typeof fs.promises.rm = fs.promises.rm,
 ): Promise<void> {
-  await remove(directory, {
-    force: true,
-    maxRetries: 10,
-    recursive: true,
-    retryDelay: 100,
-  });
+  try {
+    await remove(directory, {
+      force: true,
+      maxRetries: 10,
+      recursive: true,
+      retryDelay: 100,
+    });
+  } finally {
+    OwnedTempDirectory.forget(directory);
+  }
 }

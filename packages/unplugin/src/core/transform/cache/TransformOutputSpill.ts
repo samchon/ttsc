@@ -369,7 +369,9 @@ export namespace TransformOutputSpill {
     try {
       fs.unlinkSync(spill.file!);
       delete spill.file;
-      fs.rmdirSync(spill.directory!);
+      const directory = spill.directory!;
+      fs.rmdirSync(directory);
+      OwnedTempDirectory.forget(directory);
       delete spill.directory;
     } catch {
       // A named file still provides disk storage on filesystems that refuse.
@@ -389,10 +391,11 @@ export namespace TransformOutputSpill {
   function remove(directory: string, file?: string): void {
     try {
       if (file !== undefined) fs.unlinkSync(file);
-      fs.rmdirSync(directory);
     } catch {
-      // The disk cache is optional. A failed removal must not change a verdict.
+      // The disk cache is optional. A failed unlink must not skip releasing
+      // the directory and its renewal claim.
     }
+    OwnedTempDirectory.release(directory, { recursive: false });
   }
 }
 

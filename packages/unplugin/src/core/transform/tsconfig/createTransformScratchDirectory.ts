@@ -80,6 +80,7 @@ export function createTransformScratchDirectory(
     } catch (error) {
       // A child this call created and cannot remove is a leak, not a skipped
       // candidate, so its removal failure propagates.
+      OwnedTempDirectory.forget(directory);
       fs.rmdirSync(directory);
       failure = error;
       continue;
@@ -99,6 +100,7 @@ export function createTransformScratchDirectory(
     }
     // Refuse the result and synchronously remove only our empty random child
     // through the identity that the postflight check just classified.
+    OwnedTempDirectory.forget(directory);
     fs.rmdirSync(canonicalDirectory);
   }
   throw (
