@@ -16,6 +16,15 @@
  * @evidence contracts/performance.md#bound-retention-and-release-resources Hard-caps retained entries at `limit` so long-running `ttsx`/`ttsc/register` processes cannot grow hook metadata maps without bound.
  */
 export namespace BoundedRuntimeCache {
+  function assertPositiveLimit(limit: number): number {
+    if (!Number.isSafeInteger(limit) || limit <= 0) {
+      throw new RangeError(
+        `BoundedRuntimeCache limit must be a positive safe integer, got ${limit}`,
+      );
+    }
+    return limit;
+  }
+
   /**
    * Insertion-ordered `Map` capped at `limit` entries with FIFO eviction on
    * overflow and recency refresh on key re-insertion.
@@ -30,8 +39,11 @@ export namespace BoundedRuntimeCache {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Size never exceeds `limit`.
    */
   export class FifoMap<K, V> extends Map<K, V> {
-    public constructor(private readonly limit: number) {
+    private readonly limit: number;
+
+    public constructor(limit: number) {
       super();
+      this.limit = assertPositiveLimit(limit);
     }
 
     /**
@@ -61,7 +73,7 @@ export namespace BoundedRuntimeCache {
    *
    * @evidence contracts/common.md#principled-implementation Ignores already-present values and evicts the oldest entry before exceeding `limit`.
    * @evidence contracts/common.md#clear-and-simple-design Drop-in `Set<T>` subclass enforcing bounded membership tracking.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Uses standard `Set` iteration order without prototype patching.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Rejects non-positive limits upfront and uses standard `Set` iteration order without prototype patching.
    * @evidence contracts/common.md#meaningful-documentation States capacity bound and duplicate handling.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure in-memory Set subclass.
    * @evidence contracts/performance.md#efficient-algorithms O(1) `add` and eviction.
@@ -69,8 +81,11 @@ export namespace BoundedRuntimeCache {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Size never exceeds `limit`.
    */
   export class FifoSet<T> extends Set<T> {
-    public constructor(private readonly limit: number) {
+    private readonly limit: number;
+
+    public constructor(limit: number) {
       super();
+      this.limit = assertPositiveLimit(limit);
     }
 
     /**
