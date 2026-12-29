@@ -276,7 +276,7 @@ export function openHostWatchBridge(
       ) {
         announce?.(record, owed);
         announce?.(projectSignals.ofProject(record), owed);
-      } else if ([...project.modules.keys()].some((key) => fs.existsSync(key)))
+      } else if (hasExistingPath(project.modules.keys()))
         moveSignal(project, projectSignals.ofProject(record), "", owed);
     } else if (
       host.modules !== true ||
@@ -397,9 +397,13 @@ export function openHostWatchBridge(
       for (const key of probe.modules)
         project.modules.get(key)!.state = nextState();
     } else if (host.passes !== true) {
-      const next = [...project.modules].find(
-        ([key]) => !project.owed.has(key) && fs.existsSync(key),
-      );
+      let next: [string, BridgeModule] | undefined;
+      for (const entry of project.modules) {
+        if (!project.owed.has(entry[0]) && fs.existsSync(entry[0])) {
+          next = entry;
+          break;
+        }
+      }
       if (next === undefined) return;
       next[1].state = nextState();
       probe.modules.push(next[0]);
@@ -413,8 +417,12 @@ export function openHostWatchBridge(
     raise(record, project.changed);
   };
   /** Whether a run of one of these modules can still come. */
-  const waits = (keys: Iterable<string>): boolean =>
-    [...keys].some((key) => key === EVERY || fs.existsSync(key));
+  const waits = (keys: Iterable<string>): boolean => {
+    for (const key of keys) {
+      if (key === EVERY || fs.existsSync(key)) return true;
+    }
+    return false;
+  };
 
   /**
    * Owe a run to `modules`, and to `changed` ones that their host watches
@@ -531,16 +539,21 @@ export function openHostWatchBridge(
     const { modules, restored } = select(record, project, reaches, reaches);
     // Whatever is owed already brings the next generation too.
     const idle =
-      modules.length === 0 && !waits([...changed, ...project.owed.keys()]);
+      modules.length === 0 && !waits(changed) && !waits(project.owed.keys());
     const answered = idle && observeWithout(record, project, files);
     if (answered) {
       project.changed = before && new Set(without(before, files));
       if (project.changed?.size === 0) project.due = false;
     } else project.due = true;
-    const probe =
-      idle && !answered
-        ? [...project.modules.keys()].find((key) => fs.existsSync(key))
-        : undefined;
+    let probe: string | undefined;
+    if (idle && !answered) {
+      for (const key of project.modules.keys()) {
+        if (fs.existsSync(key)) {
+          probe = key;
+          break;
+        }
+      }
+    }
     if (probe !== undefined) {
       // It waits as a changed module does: its host may be about to build. Its
       // output is no older than the others, so it is served until it is asked.
@@ -549,7 +562,7 @@ export function openHostWatchBridge(
     } else if (idle && !answered) {
       // Another bridge asks one of its modules, whose compile tells the rest.
       if (
-        ![...BRIDGES].some((holds) => holds(record)) &&
+        !anyBridgeHolds(record) &&
         (host.modules !== true || project.signals.size !== 0)
       ) {
         raiseAll();
@@ -578,8 +591,7 @@ export function openHostWatchBridge(
     project: BridgeProject,
     files: ReadonlySet<string>,
   ): boolean => {
-    if (files.size === 0 || [...files].some((file) => fs.existsSync(file)))
-      return false;
+    if (files.size === 0 || hasExistingPath(files)) return false;
     const known = new Set(
       project.inputs?.map((input) => path.resolve(input.file)),
     );
@@ -643,10 +655,10 @@ export function openHostWatchBridge(
     true,
   );
   observer.open(root, polling);
-  const holds = (record: string): boolean =>
-    [...(projects.get(record)?.modules.keys() ?? [])].some((key) =>
-      fs.existsSync(key),
-    );
+  const holds = (record: string): boolean => {
+    const project = projects.get(record);
+    return project !== undefined && hasExistingPath(project.modules.keys());
+  };
   BRIDGES.add(holds);
   return {
     begin: () => {
@@ -699,16 +711,27 @@ export function openHostWatchBridge(
           }
         if (completed) handOn(record, project);
         // A build that failed is not repeated for what it already knew.
-        if (completed || [...project.owed.values()].includes(pass))
+        let owedInPass = false;
+        if (!completed) {
+          for (const owedIn of project.owed.values()) {
+            if (owedIn === pass) {
+              owedInPass = true;
+              break;
+            }
+          }
+        }
+        if (completed || owedInPass)
           schedule(record, project, FIRST_SIGNAL_DELAY_MS);
         else cancel(project);
       }
     },
     owes(record, module) {
-      if (record === undefined)
-        return [...projects.values()].some(
-          (project) => project.owed.size !== 0,
-        );
+      if (record === undefined) {
+        for (const project of projects.values()) {
+          if (project.owed.size !== 0) return true;
+        }
+        return false;
+      }
       const project = projects.get(path.resolve(record));
       if (module === undefined)
         return project !== undefined && project.owed.size !== 0;
@@ -994,6 +1017,38 @@ function without(
   return [...files].filter((file) => others?.has(file) !== true);
 }
 
+/** Whether any path in `paths` currently exists on disk. */
+function hasExistingPath(paths: Iterable<string>): boolean {
+  for (const location of paths) {
+    if (fs.existsSync(location)) return true;
+  }
+  return false;
+}
+
+/** Whether any open bridge in this process holds a live module for `record`. */
+function anyBridgeHolds(record: string): boolean {
+  for (const holds of BRIDGES) {
+    if (holds(record)) return true;
+  }
+  return false;
+}
+
+/** Whether every path in `files` matches its stored record evidence on disk. */
+function everyRecordedInputMatchesDisk(
+  files: ReadonlySet<string>,
+  record: NonNullable<ReturnType<typeof readProjectRecordFile>>,
+): boolean {
+  for (const input of files) {
+    const evidence = record.inputs[input];
+    if (
+      evidence === undefined ||
+      !watchInputEvidenceMatchesDisk(input, evidence, undefined, record.root)
+    )
+      return false;
+  }
+  return true;
+}
+
 /**
  * The inputs a record states, if it holds the current state of `files`, or,
  * without them, of the project's membership. No record answers for unknown
@@ -1012,18 +1067,7 @@ function recordedInputs(
           codec: "membership",
           ...record.membership,
         })
-      : [...files].every((input) => {
-          const evidence = record.inputs[input];
-          return (
-            evidence !== undefined &&
-            watchInputEvidenceMatchesDisk(
-              input,
-              evidence,
-              undefined,
-              record.root,
-            )
-          );
-        });
+      : everyRecordedInputMatchesDisk(files, record);
   return current ? projectRecordWatchInputs(record) : undefined;
 }
 

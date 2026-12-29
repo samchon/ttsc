@@ -28,7 +28,8 @@ import type { TtscProjectRecord } from "./TtscProjectRecord";
  *   One native read/JSON parse processes record bytes. Input values, policy
  *   lists and predicate lists are checked linearly, including delegated native
  *   realpath-spelling normalization and temporary normalized predicate arrays;
- *   Object.values also allocates the full input-value array before early refusal.
+ *   direct own-key iteration refuses malformed inputs immediately without
+ *   allocating an intermediate value array.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work
  *   Every call observes current file bytes and owns its decoded result; this
  *   reader coordinates no cross-call cache. Reusing a parse would require fresh
@@ -251,7 +252,9 @@ function isInputEvidenceMap(
   directoryProof: boolean,
 ): value is TtscProjectRecord["inputs"] {
   if (!isRecord(value)) return false;
-  for (const entry of Object.values(value)) {
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    const entry = value[key];
     if (!isInputEvidence(entry)) return false;
     const state = entry.state;
     if (

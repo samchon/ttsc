@@ -1,14 +1,18 @@
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import type { TtscProjectDiscoveryFilesystem } from "../../discovery/TtscProjectDiscoveryFilesystem";
+import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
 import { isFile } from "../../tsconfig/isFile";
 import { readProjectSelectionEntry } from "../../tsconfig/readProjectSelectionEntry";
+import { createAliasPaths } from "../alias/createAliasPaths";
 import type { TtscTransformCache } from "../cache/TtscTransformCache";
+import { createTransformCacheKey } from "../cache/createTransformCacheKey";
 import { transformCacheEpoch } from "../cache/transformCacheEpoch";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import type { TtscWatchInput } from "../watch/TtscWatchInput";
 import { selectionInputs } from "../watch/selectionInputs";
+import { compilerEnvironmentIdentity } from "./compilerEnvironmentIdentity";
 
 /**
  * The readings that route modules to their project: which ancestor holds a
@@ -34,6 +38,25 @@ import { selectionInputs } from "../watch/selectionInputs";
  * @evidence contracts/performance.md#bound-retention-and-release-resources A cache keeps one object, replaced by its next pass and dropped by its reset; no handle is held.
  */
 export interface TtscProjectRouting {
+  /** Translated bundler aliases, reused while alias input and reporter match. */
+  readonly aliasPaths: (
+    aliases: unknown,
+    notice?: (text: string) => void,
+  ) => Record<string, string[]>;
+
+  /**
+   * Generation cache key, reused for identical project and config inputs in one
+   * pass.
+   */
+  readonly cacheKey: (props: {
+    aliasPaths: Record<string, string[]>;
+    compilerEnvironment: NodeJS.ProcessEnv;
+    compilerOptions: Record<string, unknown>;
+    plugins?: ResolvedTtscUnpluginOptions["plugins"];
+    projectRoot: string;
+    tsconfig: string;
+  }) => string;
+
   /** The filesystem view that searches the ancestors for a config. */
   readonly discovery: TtscProjectDiscoveryFilesystem;
 
@@ -143,7 +166,64 @@ export namespace TtscProjectRouting {
       (config: string) =>
         selectionInputs([config], filesystem, (input) => input, identities)[0]!,
     );
+    let cachedAliasInput:
+      | {
+          aliases: unknown;
+          notice: ((text: string) => void) | undefined;
+          result: Record<string, string[]>;
+        }
+      | undefined;
+    const cachedKeys = new Map<
+      string,
+      {
+        aliasPaths: Record<string, string[]>;
+        compilerOptions: Record<string, unknown>;
+        key: string;
+        plugins: ResolvedTtscUnpluginOptions["plugins"];
+      }
+    >();
     return {
+      aliasPaths: (aliases, notice) => {
+        if (
+          cachedAliasInput !== undefined &&
+          Object.is(cachedAliasInput.aliases, aliases) &&
+          Object.is(cachedAliasInput.notice, notice)
+        )
+          return cachedAliasInput.result;
+        const result = createAliasPaths(aliases, notice);
+        cachedAliasInput = { aliases, notice, result };
+        return result;
+      },
+      cacheKey: ({
+        aliasPaths,
+        compilerEnvironment,
+        compilerOptions,
+        plugins,
+        projectRoot,
+        tsconfig,
+      }) => {
+        const lookup = `${tsconfig}\0${projectRoot}\0${compilerEnvironmentIdentity(compilerEnvironment)}`;
+        const existing = cachedKeys.get(lookup);
+        if (
+          existing !== undefined &&
+          existing.aliasPaths === aliasPaths &&
+          existing.compilerOptions === compilerOptions &&
+          existing.plugins === plugins
+        )
+          return existing.key;
+        const key = createTransformCacheKey({
+          aliasPaths,
+          compilerEnvironment,
+          compilerOptions,
+          filesystem,
+          identities,
+          plugins,
+          projectRoot,
+          tsconfig,
+        });
+        cachedKeys.set(lookup, { aliasPaths, compilerOptions, key, plugins });
+        return key;
+      },
       discovery: {
         ...filesystem,
         stat: (location) => ({ isFile: () => candidate(location) }),
