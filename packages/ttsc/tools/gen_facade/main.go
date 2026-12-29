@@ -27,6 +27,7 @@ import (
   "fmt"
   "go/format"
   "go/types"
+  "io"
   "io/fs"
   "log"
   "maps"
@@ -49,28 +50,35 @@ const (
 )
 
 func main() {
-  bridgeRoot := flag.String("bridge", "../../bridge", "bridge root of the compiler target")
-  facadeRoot := flag.String("facade", "../../shim", "facade root of the compiler target")
-  check := flag.Bool("check", false, "report stale facades without writing them")
-  flag.Parse()
-
-  outputs, err := generate(*bridgeRoot, *facadeRoot)
-  if err != nil {
+  if err := run(os.Args[1:], os.Stdout, loadBridge); err != nil {
     log.Fatalf("gen_facade: %v", err)
+  }
+}
+
+func run(args []string, stdout io.Writer, load func(dir, importPath string) (*types.Package, error)) error {
+  fs := flag.NewFlagSet("gen_facade", flag.ContinueOnError)
+  fs.SetOutput(io.Discard)
+  bridgeRoot := fs.String("bridge", "../../bridge", "bridge root of the compiler target")
+  facadeRoot := fs.String("facade", "../../shim", "facade root of the compiler target")
+  check := fs.Bool("check", false, "report stale facades without writing them")
+  if err := fs.Parse(args); err != nil {
+    return err
+  }
+  outputs, err := generateWith(*bridgeRoot, *facadeRoot, load)
+  if err != nil {
+    return err
   }
   if *check {
     stale, err := staleFacades(*facadeRoot, outputs)
     if err != nil {
-      log.Fatalf("gen_facade: %v", err)
+      return err
     }
     if len(stale) > 0 {
-      log.Fatalf("gen_facade: stale facades (run go -C tools/gen_facade run .):\n  %s", strings.Join(stale, "\n  "))
+      return fmt.Errorf("stale facades (run go -C tools/gen_facade run .):\n  %s", strings.Join(stale, "\n  "))
     }
-    return
+    return nil
   }
-  if err := writeFacades(outputs); err != nil {
-    log.Fatalf("gen_facade: %v", err)
-  }
+  return writeFacadesTo(outputs, stdout)
 }
 
 // facadeOutput is one generated facade file and its destination.
@@ -81,6 +89,10 @@ type facadeOutput struct {
 
 // writeFacades writes each output and names it on the standard output.
 func writeFacades(outputs []facadeOutput) error {
+  return writeFacadesTo(outputs, os.Stdout)
+}
+
+func writeFacadesTo(outputs []facadeOutput, stdout io.Writer) error {
   for _, output := range outputs {
     if err := os.MkdirAll(filepath.Dir(output.path), 0o755); err != nil {
       return err
@@ -88,7 +100,7 @@ func writeFacades(outputs []facadeOutput) error {
     if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
       return err
     }
-    fmt.Printf("gen_facade: wrote %s\n", output.path)
+    fmt.Fprintf(stdout, "gen_facade: wrote %s\n", output.path)
   }
   return nil
 }
@@ -128,6 +140,10 @@ type bridge struct {
 // generate loads every bridge below bridgeRoot and renders its facade below
 // facadeRoot.
 func generate(bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
+  return generateWith(bridgeRoot, facadeRoot, loadBridge)
+}
+
+func generateWith(bridgeRoot string, facadeRoot string, load func(dir, importPath string) (*types.Package, error)) ([]facadeOutput, error) {
   rels, err := discoverBridges(bridgeRoot)
   if err != nil {
     return nil, err
@@ -136,7 +152,7 @@ func generate(bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
   concurrently(len(rels), func(index int) {
     rel := rels[index]
     bridges[index].rel = rel
-    bridges[index].pkg, failures[index] = loadBridge(filepath.Join(bridgeRoot, filepath.FromSlash(rel)), bridgePrefix+rel)
+    bridges[index].pkg, failures[index] = load(filepath.Join(bridgeRoot, filepath.FromSlash(rel)), bridgePrefix+rel)
   })
   if err := errors.Join(failures...); err != nil {
     return nil, err

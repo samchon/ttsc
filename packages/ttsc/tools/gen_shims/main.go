@@ -31,6 +31,7 @@ import (
   "fmt"
   "go/format"
   "go/types"
+  "io"
   "io/fs"
   "log"
   "maps"
@@ -120,25 +121,33 @@ type generatedFile struct {
 }
 
 func main() {
-  shimRoot := flag.String("shim", "./bridge", "shim root of the compiler target")
-  internal := flag.String("internal", defaultInternalPrefix, "internal import prefix of the compiler target")
-  check := flag.Bool("check", false, "report stale generated files without writing them")
-  flag.Parse()
+  if err := run(os.Args[1:], os.Stdout, generate); err != nil {
+    log.Fatalf("gen_shims: %v", err)
+  }
+}
+
+func run(args []string, stdout io.Writer, gen func(shimRoot string) ([]generatedFile, error)) error {
+  fs := flag.NewFlagSet("gen_shims", flag.ContinueOnError)
+  fs.SetOutput(io.Discard)
+  shimRoot := fs.String("shim", "./bridge", "shim root of the compiler target")
+  internal := fs.String("internal", defaultInternalPrefix, "internal import prefix of the compiler target")
+  check := fs.Bool("check", false, "report stale generated files without writing them")
+  if err := fs.Parse(args); err != nil {
+    return err
+  }
   tsgoInternalPrefix = *internal
 
-  outputs, err := generate(*shimRoot)
+  outputs, err := gen(*shimRoot)
   if err != nil {
-    log.Fatalf("gen_shims: %v", err)
+    return err
   }
   if *check {
     if stale := staleFiles(outputs); len(stale) > 0 {
-      log.Fatalf("gen_shims: stale generated files (run without -check):\n  %s", strings.Join(stale, "\n  "))
+      return fmt.Errorf("stale generated files (run without -check):\n  %s", strings.Join(stale, "\n  "))
     }
-    return
+    return nil
   }
-  if err := writeFiles(outputs); err != nil {
-    log.Fatalf("gen_shims: %v", err)
-  }
+  return writeFilesTo(outputs, stdout)
 }
 
 // staleFiles returns the path of each output whose file is missing or differs.
@@ -154,11 +163,15 @@ func staleFiles(outputs []generatedFile) []string {
 
 // writeFiles writes each output and names it on the standard output.
 func writeFiles(outputs []generatedFile) error {
+  return writeFilesTo(outputs, os.Stdout)
+}
+
+func writeFilesTo(outputs []generatedFile, stdout io.Writer) error {
   for _, output := range outputs {
     if err := os.WriteFile(output.path, output.source, 0o644); err != nil {
       return err
     }
-    fmt.Printf("gen_shims: wrote %s (%d bytes)\n", output.path, len(output.source))
+    fmt.Fprintf(stdout, "gen_shims: wrote %s (%d bytes)\n", output.path, len(output.source))
   }
   return nil
 }
