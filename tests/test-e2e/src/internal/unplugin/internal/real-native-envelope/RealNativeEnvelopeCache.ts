@@ -28,12 +28,12 @@ interface IRealNativeEnvelopeTransformation {
 
 /**
  * The transform cache as the scenarios inspect it: in-flight generations keyed
- * by cache key, each exposing its envelope and snapshot completeness.
+ * by cache key, each exposing its envelope and generation authority.
  */
 export type RealNativeEnvelopeCache = Map<
   string,
   Promise<{
-    projectSnapshotComplete?: boolean;
+    authority: { readonly kind: string };
     result: IRealNativeEnvelopeTransformation;
   }>
 >;
