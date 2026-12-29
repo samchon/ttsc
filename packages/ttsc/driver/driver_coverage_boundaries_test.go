@@ -35,6 +35,11 @@ func (failingEmitTransformPlugin) EmitTransform(PluginContext) (PluginTransform,
 //  3. Exercise EmitFile unknown-source error, applyRewrites invalid-JS and
 //     long-preview missing-call errors, and appendDeclarationShapeDiagnostic
 //     with nil, cross-file and related-information diagnostics.
+//
+// @evidence contracts/testing.md#behavioral-verification Exercises readEnvironmentWithCase, EmitGeneration, DiagnosticsForFiles, EmitWithPluginTransformer, writePluginEmitOutput, EmitFile, applyRewrites and DeclarationShapeDigest directly on minimal temp Programs.
+// @evidence contracts/testing.md#independent-expectations First-read env pinning under case-insensitivity, explicit error messages for refused emit/rewrite/generation boundaries and cross-drive fallback path spelling derive from each method's documented contract.
+// @evidence contracts/testing.md#distinguishing-cases Covers case-insensitive env deduplication, nil/non-ReadOnly EmitGeneration, pooled-program refusal, JS/map write failures, failing EmitTransformPlugin, unknown emit source, invalid JS/long-preview rewrites and cross-file declaration diagnostics.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by package driver using t.TempDir with no external hosts or builds.
 func TestDriverCoverageBoundaries(t *testing.T) {
   // 1. Cross-platform Windows case-insensitive environment deduplication.
   scopes := newPluginHostInputScopes()

@@ -11,6 +11,11 @@ import "testing"
 //     assert it reports (nil, false).
 //  2. Call keepDrive where the drive root maps to a deeper network share path
 //     than the resolved physical path and verify keepDrive preserves the target.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls componentsBelow and keepDrive directly with pure in-memory paths and a stub resolver.
+// @evidence contracts/testing.md#independent-expectations A deeper ancestor cannot be a prefix of a shorter physical share path, and keepDrive must fall back to the resolved drive-relative path when the root share does not enclose physical.
+// @evidence contracts/testing.md#distinguishing-cases Exercises the len(above) > len(all) rejection boundary both directly and through keepDrive's ancestor walk.
+// @evidence contracts/testing.md#execution-ownership Pure in-memory Go unit test owned by package finalpath with no OS or filesystem dependencies.
 func TestComponentsBelowRejectsShorterPhysicalPath(t *testing.T) {
   rest, ok := componentsBelow(`\\server\share\deep\folder`, `\\server\share\deep`)
   if ok || rest != nil {

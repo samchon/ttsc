@@ -16,6 +16,11 @@ import (
 //  1. Build a helper backed by a bytes.Buffer and construct an inotify event
 //     slice whose header Len exceeds the remaining bytes.
 //  2. Call dispatch, flush output and assert zero events were emitted.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls helper.dispatch directly on an in-memory inotify event slice backed by bytes.Buffer.
+// @evidence contracts/testing.md#independent-expectations An inotify_event header whose Len extends past the received byte slice must terminate decoding immediately without panicking or emitting a corrupt response.
+// @evidence contracts/testing.md#distinguishing-cases Isolates the truncated-name boundary (end > len(data)) in Linux inotify buffer decoding.
+// @evidence contracts/testing.md#execution-ownership Pure in-memory Linux Go unit test owned by internal/watchhelper without opening inotify file descriptors or starting processes.
 func TestDispatchIgnoresTruncatedInotifyEvent(t *testing.T) {
   var out bytes.Buffer
   h := newHelper(-1, &out)

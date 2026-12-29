@@ -15,6 +15,11 @@ import (
 //     assert an error is returned.
 //  2. Pass a nonexistent root directory to discoverBridges and assert an error
 //     is returned.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls writeFacadesTo and discoverBridges directly on temp-directory error fixtures.
+// @evidence contracts/testing.md#independent-expectations Creating nested output beneath a regular file and walking a missing bridge root must return non-nil filesystem errors.
+// @evidence contracts/testing.md#distinguishing-cases Separates output-directory creation failure from bridge-root walk failure.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by tools/gen_facade using t.TempDir without invoking go packages.Load.
 func TestGenFacadeDiscoveryAndWriteErrors(t *testing.T) {
   dir := t.TempDir()
   blocker := filepath.Join(dir, "blocker")

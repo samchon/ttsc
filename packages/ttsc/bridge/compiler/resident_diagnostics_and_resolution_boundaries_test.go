@@ -49,6 +49,11 @@ func (s stubResolutionVFS) Realpath(p tspath.RootedPath) tspath.RootedPath {
 //     ReplayAutomaticTypeDirectiveDiscovery.
 //  3. Exercise projectReferenceResolutionFS.DirectoryExists and Realpath with
 //     symlinked node_modules directories and declaration-output directories.
+//
+// @evidence contracts/testing.md#behavioral-verification Exercises modeAdviceMatches, ReplayAutomaticTypeDirectiveDiscovery, programResolutionResult and projectReferenceResolutionFS directly with in-memory compiler objects and a stub VFS.
+// @evidence contracts/testing.md#independent-expectations File-less mode advice cannot match a file's mode details, nil discovery is a no-op, directive equality compares all fields and virtual declaration directories behind symlinked node_modules resolve through knownSymlinks.
+// @evidence contracts/testing.md#distinguishing-cases Covers nil-file advice rejection, nil vs non-nil directive results, cached symlinked node_modules directories, virtual declaration directories and known symlink file Realpath lookups.
+// @evidence contracts/testing.md#execution-ownership Pure in-memory Go unit test owned by bridge/compiler with no filesystem I/O or external processes.
 func TestResidentDiagnosticsAndResolutionBoundaries(t *testing.T) {
   noFileAdvice := innerast.NewCompilerDiagnostic(
     diagnostics.To_convert_this_file_to_an_ECMAScript_module_add_the_field_type_Colon_module_to_0,

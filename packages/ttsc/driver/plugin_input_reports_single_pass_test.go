@@ -18,6 +18,11 @@ import (
 //     hostInputRealpaths and environmentInputs exactly.
 //  3. Assert inputReports performs strictly fewer heap allocations than calling
 //     the three individual host accessors separately (single-pass work guard).
+//
+// @evidence contracts/testing.md#behavioral-verification Exercises linkedPluginState.inputReports directly against populated, empty and nil pluginHostInputScopes.
+// @evidence contracts/testing.md#independent-expectations Expected merged file unions, agreeing hashes/realpaths, nil absence entries, omitted conflicts and strict allocation savings follow from the single-pass scope-merge contract.
+// @evidence contracts/testing.md#distinguishing-cases Covers agreeing multi-scope reports, explicit nil absence, cross-scope conflicts, unhashed inputs, empty/nil scopes and the allocation work-count guard.
+// @evidence contracts/testing.md#execution-ownership Pure in-memory Go unit test owned by package driver with no filesystem I/O or subprocesses.
 func TestPluginInputReportsSinglePass(t *testing.T) {
   hA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   hB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

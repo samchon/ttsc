@@ -20,6 +20,11 @@ import (
 //  3. Pass a map without sourcesContent and assert mappings still shift cleanly.
 //  4. Verify sourceMapPosition coordinates across CRLF, Unicode line breaks and
 //     astral runes, and enforce zero heap allocations per call.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls Program.NewSourceMapCorrector and sourceMapPosition directly on a minimal one-file Program with inlineSources disabled.
+// @evidence contracts/testing.md#independent-expectations Authored source text, VLQ line shifts, UTF-16 code-unit lengths and the zero-allocation bound are derived independently from the source-map v3 and ECMAScript UTF-16 specifications.
+// @evidence contracts/testing.md#distinguishing-cases Distinguishes maps with and without sourcesContent under inlineSources=false, ASCII/CRLF/Unicode-separator/surrogate-pair inputs, and catches eager-empty-string corruption and slice allocations.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by package driver using t.TempDir with no external processes, builds or hosts.
 func TestSourceMapCorrectorPreservesSourcesContent(t *testing.T) {
   dir := t.TempDir()
   tsconfig := `{"compilerOptions":{"sourceMap":true,"inlineSources":false,"outDir":"dist"}}`

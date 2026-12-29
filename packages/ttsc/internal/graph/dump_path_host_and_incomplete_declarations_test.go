@@ -18,6 +18,11 @@ import (
 //     on POSIX absolute/UNC/relative paths.
 //  2. Build a graph over incomplete TypeScript declarations (`namespace Broken`
 //     and `class Broken`) and assert graph extraction completes cleanly.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls dumpPathUsesHostFilesystemFor, Build, moduleStatements and declarationBodyBoundary directly on parameterized OS strings and an incomplete 2-line TypeScript fixture.
+// @evidence contracts/testing.md#independent-expectations Windows drive/UNC vs POSIX slash root classification follows each OS path grammar, and incomplete syntax nodes with missing bodies/braces must return cleanly without panicking.
+// @evidence contracts/testing.md#distinguishing-cases Distinguishes Windows drive, Windows UNC, POSIX absolute, POSIX UNC and relative paths across both OS parameters plus missing-body namespaces and missing-brace classes.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by package graph using t.TempDir with no subprocesses or native builds.
 func TestDumpPathHostAndIncompleteDeclarations(t *testing.T) {
   pathCases := []struct {
     path string

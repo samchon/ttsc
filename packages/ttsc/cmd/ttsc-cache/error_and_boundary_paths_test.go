@@ -59,6 +59,11 @@ func (rt staticRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 //     errors, downloadAndAdmitPack racing an already-admitted pack, publishPack
 //     missing root, readGoTupleFrom probe failure, goProbe missing binary and
 //     writeUsageReceipt over-1-MiB refusal.
+//
+// @evidence contracts/testing.md#behavioral-verification Exercises putFrame, writeResponse, openArtifactStore, publishNew, verifyBody, pinBody, holdPreparation, writeUsageReceipt, downloadPack, extractPack, downloadAndAdmitPack, prepareSelectedPack, publishPack, readGoTupleFrom, goProbe, accountArtifactStore and store.close directly.
+// @evidence contracts/testing.md#independent-expectations Each error, EOF, cancellation, size-cap and already-admitted-race outcome follows directly from the cache framing, byte-policy, locking and digest-integrity contracts.
+// @evidence contracts/testing.md#distinguishing-cases Distinguishes completed frame re-reads, stream write failures, file-parent store/guard refusals, Lstat/reader/pin-close errors, maxPins=0 default, >1 MiB receipts, bad pack URLs, missing/count/decoded-byte ZIP errors, concurrent admission races, cancelled lock waits and probe failures.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by cmd/ttsc-cache using in-memory transports/streams and t.TempDir without launching a real Go toolchain or external server.
 func TestCacheErrorAndBoundaryPaths(t *testing.T) {
   // 1. Framing and response writer boundaries (main.go:271, 298).
   frame := &putFrame{complete: true}

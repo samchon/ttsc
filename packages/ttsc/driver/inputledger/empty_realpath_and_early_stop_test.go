@@ -29,6 +29,11 @@ func (emptyRealpathFS) Realpath(tspath.RootedPath) tspath.RootedPath {
 //     records Realpath{OK: false, Path: ""} without fabricating a physical path.
 //  2. Record two paths in a ledger, iterate with Answers(ledger, nil), break on
 //     the first entry, and assert only one entry was visited.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls Ledger.Realpath, Ledger.Prove and Answers directly over a stub vfs.FS returning empty realpaths.
+// @evidence contracts/testing.md#independent-expectations An empty backing Realpath must produce Realpath{OK: false, Path: ""} per observeRealpath's contract, and breaking out of a range-func iterator must stop after 1 yielded entry.
+// @evidence contracts/testing.md#distinguishing-cases Covers empty Realpath observation recording and early termination of pair.visit on the first ledger.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by package inputledger using an in-memory stub FS and t.TempDir paths without external processes.
 func TestEmptyRealpathAndEarlyStop(t *testing.T) {
   dir := t.TempDir()
   first := filepath.Join(dir, "a.ts")

@@ -18,6 +18,11 @@ import (
 //     recorded in the producer surface and discovered by walkNamed.
 //  3. Call runWriteBaseline and runFix against unwritable directory targets and
 //     assert errors are returned cleanly.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls collectGoTypeFlow, walkNamed, runWriteBaseline and runFix directly over synthetic authoredtypes packages and temp-directory targets.
+// @evidence contracts/testing.md#independent-expectations Pointer-like upstream named types inside chan, array, alias and interface signatures must enter the producer flow and walkNamed results, and directory-blocked remove/write targets must fail cleanly.
+// @evidence contracts/testing.md#distinguishing-cases Covers chan/array/alias/interface type flow, walkNamed on chan/array, directory baseline read/write refusal and directory-blocked runFix remove and write errors.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by tools/shim_audit using authoredtypes and t.TempDir without invoking packages.Load or external hosts.
 func TestShimAuditTypeFlowAndIOErrors(t *testing.T) {
   pkgs := authoredtypes.Packages{}
   astPkg := pkgs.Check(t, defaultInternalPrefix+"ast", `

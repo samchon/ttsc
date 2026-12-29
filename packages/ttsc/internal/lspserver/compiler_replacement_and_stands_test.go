@@ -24,6 +24,11 @@ import (
 //  4. Remove one file outside node_modules and assert compilerReplacement
 //     returns empty (unfinished install); remove a node_modules installation
 //     and assert installationRemoved lets replacement continue.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls pluginSelectionInputs.compilerStands and compilerReplacement directly over four real digested files in t.TempDir.
+// @evidence contracts/testing.md#independent-expectations Expected freshness booleans, replacement path markers and the <64 KiB/op allocation ceiling across four 32 KiB-buffered digested files follow directly from the shared-buffer contract.
+// @evidence contracts/testing.md#distinguishing-cases Separates unchanged files, modified files, unfinished installs outside node_modules, removed node_modules installs and per-file buffer allocation regressions.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by package lspserver using t.TempDir without spawning sidecars or hosts.
 func TestCompilerStandsAndReplacementReuseReadBuffer(t *testing.T) {
   dir := t.TempDir()
   files := make([]pluginWorkspaceFile, 0, 4)

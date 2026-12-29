@@ -32,6 +32,11 @@ func (s stubDirectoryLinksFS) GetAccessibleEntries(shimtspath.RootedDirectoryPat
 //     checker or disk digests disagree at the same wire identity.
 //  3. readStoredStep rejects a step whose header passes SHA-256 framing but
 //     contains corrupt gob data.
+//
+// @evidence contracts/testing.md#behavioral-verification Calls loadedInputs.contradicts, normalizeServeGraphProvenance and readStoredStep directly with targeted in-memory and temp-path fixtures.
+// @evidence contracts/testing.md#independent-expectations Added symlink membership in a watched directory must contradict prior listing proof, disagreeing digests at one wire identity must fail, and corrupt gob headers must fail decoding despite valid frame hashes.
+// @evidence contracts/testing.md#distinguishing-cases Isolates directory-link invalidation (#4007), colliding wire-identity digest mismatches and post-hash gob decode failure.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by cmd/ttscgraph using a stub vfs.FS and in-memory frames without spawning child processes.
 func TestServeEdgeCases(t *testing.T) {
   dir := t.TempDir()
   observed := inputledger.ObserveListing(shimvfs.Entries{

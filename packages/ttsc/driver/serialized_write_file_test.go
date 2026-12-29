@@ -23,6 +23,11 @@ import (
 //     inside outDir and assert peak concurrent execution inside the callback is 1.
 //  4. Call serializedWriteFile(nil) for an in-bounds path and verify the file
 //     is written on disk through DefaultWriteFile.
+//
+// @evidence contracts/testing.md#behavioral-verification Exercises Program.serializedWriteFile directly on a minimal Program loaded in t.TempDir.
+// @evidence contracts/testing.md#independent-expectations Out-of-bounds rejection (SkippedDtsWrite=true, zero inner calls), mutual exclusion (max active count 1 across 8 goroutines) and exact disk bytes for nil writer follow from the WriteFile serialization and outDir containment contracts.
+// @evidence contracts/testing.md#distinguishing-cases Distinguishes escaping outDir paths, concurrent in-bounds invocations and nil-writer default disk writes.
+// @evidence contracts/testing.md#execution-ownership Pure Go unit test owned by package driver using t.TempDir with no subprocesses or native builds.
 func TestSerializedWriteFileContainmentAndSerialization(t *testing.T) {
   dir := t.TempDir()
   tsconfig := `{"compilerOptions":{"outDir":"dist"}}`
