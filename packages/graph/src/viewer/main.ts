@@ -147,6 +147,7 @@ async function main(): Promise<void> {
   const pointer = new THREE.Vector2();
   renderer.domElement.addEventListener("pointermove", (event) => {
     const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
