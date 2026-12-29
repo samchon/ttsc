@@ -95,6 +95,7 @@ export class TsPrinter {
   private memo_?: {
     containsClosingOpener: Map<object, boolean>;
     endsWithTypeAssertion: Map<Expression, boolean>;
+    exposesIn: Map<Expression, boolean>;
     hasOpenLess: Map<Expression, boolean>;
     literalKindOfBinaryPlus: Map<Expression, string | undefined>;
     startsWithOpener: Map<Expression, boolean>;
@@ -185,6 +186,7 @@ export class TsPrinter {
     this.memo_ = {
       containsClosingOpener: new Map(),
       endsWithTypeAssertion: new Map(),
+      exposesIn: new Map(),
       hasOpenLess: new Map(),
       literalKindOfBinaryPlus: new Map(),
       startsWithOpener: new Map(),
@@ -3234,14 +3236,20 @@ export class TsPrinter {
   private exposesIn(expression: Expression): boolean {
     const next = (child: Expression): boolean => this.exposesIn(child);
     expression = this.skipPartiallyEmittedExpressions(expression);
+    const cache = this.memo_?.exposesIn;
+    const cached = cache?.get(expression);
+    if (cached !== undefined) return cached;
+    let result: boolean;
     switch (expression.kind) {
       case "BinaryExpression":
-        return (
+        result =
           expression.operator === SyntaxKind.InKeyword ||
           (!this.binaryOperandNeedsParentheses(
             expression.operator,
             expression.left,
             true,
+            undefined,
+            expression.right,
           ) &&
             next(expression.left)) ||
           (!this.binaryOperandNeedsParentheses(
@@ -3250,93 +3258,93 @@ export class TsPrinter {
             false,
             expression.left,
           ) &&
-            next(expression.right))
-        );
+            next(expression.right));
+        break;
       case "ConditionalExpression":
-        return (
+        result =
           (this.expressionPrecedence(expression.condition) >
             ExpressionPrecedence.Conditional &&
             next(expression.condition)) ||
           (this.expressionPrecedence(expression.whenFalse) >
             ExpressionPrecedence.Comma &&
-            next(expression.whenFalse))
-        );
+            next(expression.whenFalse));
+        break;
       case "CommaListExpression":
       case "ArrayLiteralExpression":
-        return expression.elements.some((element) => next(element));
+        result = expression.elements.some((element) => next(element));
+        break;
       case "SpreadElement":
-        return next(expression.expression);
+        result = next(expression.expression);
+        break;
       case "PropertyAccessExpression":
       case "ElementAccessExpression":
       case "CallExpression":
       case "NonNullExpression":
-        return (
+        result =
           !this.leftSideNeedsParentheses(expression.expression, false) &&
-          next(expression.expression)
-        );
+          next(expression.expression);
+        break;
       case "PropertyAccessChain":
       case "ElementAccessChain":
       case "CallChain":
       case "NonNullChain":
-        return (
+        result =
           !this.leftSideNeedsParentheses(expression.expression, true) &&
-          next(expression.expression)
-        );
+          next(expression.expression);
+        break;
       case "TaggedTemplateExpression":
-        return (
+        result =
           !this.leftSideNeedsParentheses(expression.tag, false) &&
-          next(expression.tag)
-        );
+          next(expression.tag);
+        break;
       case "PostfixUnaryExpression":
-        return (
+        result =
           this.isLeftHandSideExpression(expression.operand) &&
-          next(expression.operand)
-        );
+          next(expression.operand);
+        break;
       case "NewExpression":
-        return (
+        result =
           !this.newExpressionTargetNeedsParentheses(expression.expression) &&
-          next(expression.expression)
-        );
+          next(expression.expression);
+        break;
       case "ArrowFunction":
-        return (
+        result =
           expression.body.kind !== "Block" &&
           !this.expressionNeedsConciseBodyParentheses(expression.body) &&
-          next(expression.body)
-        );
+          next(expression.body);
+        break;
       case "YieldExpression":
-        return (
+        result =
           expression.expression !== undefined &&
           this.expressionPrecedence(expression.expression) >
             ExpressionPrecedence.Comma &&
-          next(expression.expression)
-        );
+          next(expression.expression);
+        break;
       case "AsExpression":
       case "SatisfiesExpression":
-        return (
+        result =
           this.expressionPrecedence(expression.expression) >=
-            ExpressionPrecedence.Relational && next(expression.expression)
-        );
+            ExpressionPrecedence.Relational && next(expression.expression);
+        break;
       case "PrefixUnaryExpression":
       case "AwaitExpression":
       case "TypeOfExpression":
       case "VoidExpression":
       case "DeleteExpression":
-      case "TypeAssertion":
-        return (
-          this.isUnaryExpression(
-            expression.kind === "PrefixUnaryExpression"
-              ? expression.operand
-              : expression.expression,
-          ) &&
-          next(
-            expression.kind === "PrefixUnaryExpression"
-              ? expression.operand
-              : expression.expression,
-          )
-        );
+      case "TypeAssertion": {
+        const operand =
+          expression.kind === "PrefixUnaryExpression"
+            ? expression.operand
+            : expression.expression;
+        result = this.isUnaryExpression(operand) && next(operand);
+        break;
+      }
       default:
-        return false;
+        result = false;
+        break;
     }
+    cache?.set(expression, result);
+    return result;
   }
 
   /**
@@ -3643,11 +3651,19 @@ const isBreakSafeJsxText = (text: string): boolean =>
  * the pinned native JSX decoder replaces numeric surrogate entities with
  * U+FFFD. Well-formed pairs pass through as one code point.
  */
+const PLAIN_DOUBLE_JSX = /^[^"&<\x00-\x1f\x7f\u2028\u2029]*$/;
+const PLAIN_SINGLE_JSX = /^[^'&<\x00-\x1f\x7f\u2028\u2029]*$/;
+const SURROGATE_UNIT = /[\ud800-\udfff]/;
+const PLAIN_DOUBLE_STRING = /^[^"\\\x00-\x1f\x7f\u2028\u2029\ud800-\udfff]*$/;
+const PLAIN_SINGLE_STRING = /^[^'\\\x00-\x1f\x7f\u2028\u2029\ud800-\udfff]*$/;
+
 const escapeJsxAttribute = (text: string, singleQuote?: boolean): string => {
   const quote = singleQuote === true ? "'" : '"';
+  if ((singleQuote === true ? PLAIN_SINGLE_JSX : PLAIN_DOUBLE_JSX).test(text))
+    return quote + text + quote;
   let escaped = "";
   for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0;
+    const code = ch.codePointAt(0)!;
     if (ch === "&") escaped += "&amp;";
     else if (ch === quote) escaped += quote === '"' ? "&quot;" : "&apos;";
     else if (ch === "<") escaped += "&lt;";
@@ -3660,6 +3676,7 @@ const escapeJsxAttribute = (text: string, singleQuote?: boolean): string => {
 
 /** Code-point iteration joins valid pairs and leaves only unpaired units here. */
 const hasLoneSurrogate = (text: string): boolean => {
+  if (!SURROGATE_UNIT.test(text)) return false;
   for (const ch of text) {
     const code = ch.codePointAt(0)!;
     if (code >= 0xd800 && code <= 0xdfff) return true;
@@ -3686,6 +3703,12 @@ const hasLoneSurrogate = (text: string): boolean => {
  */
 const escapeString = (text: string, singleQuote?: boolean): string => {
   const quote = singleQuote === true ? "'" : '"';
+  if (
+    (singleQuote === true ? PLAIN_SINGLE_STRING : PLAIN_DOUBLE_STRING).test(
+      text,
+    )
+  )
+    return `${quote}${text}${quote}`;
   let escaped = "";
   for (const ch of text) {
     if (ch === "\\") {
@@ -3697,7 +3720,7 @@ const escapeString = (text: string, singleQuote?: boolean): string => {
       continue;
     }
     // The inactive quote is ordinary text and stays as written.
-    const code = ch.codePointAt(0) ?? 0;
+    const code = ch.codePointAt(0)!;
     const lone = code >= 0xd800 && code <= 0xdfff;
     if (
       ch.length === 2 ||
