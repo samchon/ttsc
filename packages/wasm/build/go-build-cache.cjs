@@ -17,6 +17,8 @@ const SOURCE_FIELDS = [
   "EmbedFiles",
 ];
 
+let tempWriteNonce = 0;
+
 function createGoBuildCache({
   artifactPaths,
   buildArguments,
@@ -47,8 +49,8 @@ function createGoBuildCache({
       if (record?.identity !== identity.hash) return false;
       try {
         return (
-          stableJson(record.artifacts) ===
-          stableJson(snapshotPaths(artifactPaths))
+          JSON.stringify(record.artifacts) ===
+          JSON.stringify(snapshotPaths(artifactPaths))
         );
       } catch {
         return false;
@@ -163,7 +165,7 @@ function createInputIdentity({
     inputs,
   };
   return {
-    hash: digest(stableJson(payload)),
+    hash: digest(JSON.stringify(payload)),
     payload,
   };
 }
@@ -197,17 +199,23 @@ function addToolchainBinaryIdentity(toolchain) {
   }
 }
 
-function directoryDigest(directory) {
+function directoryEntries(directory) {
   const files = new Set();
   addDirectory(files, directory);
-  return digest(
-    stableJson(
-      [...files].sort().map((file) => ({
-        path: path.relative(directory, file).replaceAll(path.sep, "/"),
-        sha256: fileDigest(file),
-      })),
-    ),
-  );
+  return [...files]
+    .map((file) => ({
+      file,
+      path: path.relative(directory, file).replaceAll(path.sep, "/"),
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .map(({ file, path: entryPath }) => ({
+      path: entryPath,
+      sha256: fileDigest(file),
+    }));
+}
+
+function directoryDigest(directory) {
+  return digest(JSON.stringify(directoryEntries(directory)));
 }
 
 function parseJsonStream(source) {
@@ -261,21 +269,10 @@ function snapshotPath(entry) {
     return { path: target, type: "file", sha256: fileDigest(target) };
   if (!stat.isDirectory())
     throw new Error(`cache artifact is not a file or directory: ${target}`);
-  const files = new Set();
-  addDirectory(files, target);
   return {
     path: target,
     type: "directory",
-    files: [...files]
-      .map((file) => ({
-        file,
-        path: path.relative(target, file).replaceAll(path.sep, "/"),
-      }))
-      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-      .map(({ file, path: entryPath }) => ({
-        path: entryPath,
-        sha256: fileDigest(file),
-      })),
+    files: directoryEntries(target),
   };
 }
 
@@ -320,7 +317,7 @@ function readRecord(cachePath) {
 
 function writeAtomically(destination, content) {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`;
+  const temporary = `${destination}.${process.pid}.${Date.now()}.${++tempWriteNonce}.tmp`;
   try {
     fs.writeFileSync(temporary, content);
     fs.renameSync(temporary, destination);
@@ -348,10 +345,6 @@ function fileDigest(file) {
 
 function digest(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
-}
-
-function stableJson(value) {
-  return JSON.stringify(value);
 }
 
 module.exports = {
