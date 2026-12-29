@@ -31,9 +31,9 @@ func TestEvidenceSemanticGraphConfinesExclusionsToDeclaredCarriers(t *testing.T)
     withoutExclusion[name] = content
   }
   withoutExclusion["src/LEDGER.ts"] = strings.Replace(files["src/LEDGER.ts"], " * @evidenceExclude docs/spec.md#deferred This package intentionally implements no operation for the section.\n", "", 1)
-  rejected := strings.Join(runIndexRule(t, withoutExclusion, "{\"claims\":[{\"name\":\"operations\",\"type\":\"typescript\",\"files\":[\"src/**/*.ts\"],\"symbol\":\"function\",\"evidenceExcludeCarriers\":[\"src/LEDGER.ts\"],\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/spec.md\"],\"symbol\":\"h2\"}}]}"), "\n")
-  if !strings.Contains(rejected, "Missing acknowledgement for 'docs/spec.md#deferred'") {
-    t.Fatalf("removing only the accepted exclusion must expose its obligation: %s", rejected)
+  rejected := runIndexRule(t, withoutExclusion, "{\"claims\":[{\"name\":\"operations\",\"type\":\"typescript\",\"files\":[\"src/**/*.ts\"],\"symbol\":\"function\",\"evidenceExcludeCarriers\":[\"src/LEDGER.ts\"],\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/spec.md\"],\"symbol\":\"h2\"}}]}")
+  if len(rejected) != 1 || !strings.Contains(rejected[0], "Missing acknowledgement for 'docs/spec.md#deferred'") {
+    t.Fatalf("removing only the accepted exclusion must expose exactly its obligation, got %d: %v", len(rejected), rejected)
   }
 
 }

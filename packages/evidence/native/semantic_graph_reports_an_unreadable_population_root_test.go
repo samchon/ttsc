@@ -25,10 +25,21 @@ func TestEvidenceSemanticGraphReportsAnUnreadablePopulationRoot(t *testing.T) {
     "docs/requirements/pricing.md": "## Discount Policy {#discounts}\n",
   }
   messages := runRootedGraph(t, files, config)
-  assertProblemContains(t, messages, "could not read the markdown root '../documents', which resolves to '")
+  if len(messages) != 1 || !strings.Contains(messages[0], "could not read the markdown root '../documents', which resolves to '") {
+    t.Fatalf("absent root must produce exactly one root diagnostic, got %d: %q", len(messages), messages)
+  }
   if countProblemsContaining(messages, "Unresolved evidence target") != 0 {
     t.Fatalf("the citation was blamed for an absent root: %q", messages)
   }
-  // The same citation resolves below the root that exists.
-  assertNoProblems(t, runRootedGraph(t, files, strings.Replace(config, "../documents", "../docs", 1)))
+  // The same citation resolves below the root that exists, and removing it exposes the obligation.
+  repaired := strings.Replace(config, "../documents", "../docs", 1)
+  assertNoProblems(t, runRootedGraph(t, files, repaired))
+  uncited := map[string]string{
+    "project/src/sale.ts":          "export interface ISale {}\n",
+    "docs/requirements/pricing.md": files["docs/requirements/pricing.md"],
+  }
+  missing := runRootedGraph(t, uncited, repaired)
+  if len(missing) != 1 || !strings.Contains(missing[0], "Missing acknowledgement for 'requirements/pricing.md#discounts'") {
+    t.Fatalf("removing citation under repaired root must report exactly discounts, got %d: %q", len(missing), missing)
+  }
 }

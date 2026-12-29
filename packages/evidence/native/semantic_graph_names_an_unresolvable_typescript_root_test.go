@@ -1,6 +1,9 @@
 package evidence
 
-import "testing"
+import (
+  "strings"
+  "testing"
+)
 
 /**
  * Verifies graph names an unresolvable typescript root.
@@ -22,7 +25,9 @@ func TestEvidenceSemanticGraphNamesAnUnresolvableTypescriptRoot(t *testing.T) {
     "project/src/sale.ts":  "export interface ISale {}\n",
   }
   messages := runWorkspaceGraph(t, files, config)
-  assertProblemContains(t, messages, "found no directory at the typescript root '../absent'")
+  if len(messages) != 1 || !strings.Contains(messages[0], "found no directory at the typescript root '../absent'") {
+    t.Fatalf("absent root must produce exactly one root diagnostic, got %d: %q", len(messages), messages)
+  }
   if countProblemsContaining(messages, "'*' stays within one segment") != 0 {
     t.Fatalf("the glob was blamed for an absent root: %q", messages)
   }
@@ -31,5 +36,8 @@ func TestEvidenceSemanticGraphNamesAnUnresolvableTypescriptRoot(t *testing.T) {
   assertNoProblems(t, runWorkspaceGraph(t, files, config))
 
   files["absent/src/Ready.ts"] = "export interface Ready {}\n"
-  assertProblemContains(t, runWorkspaceGraph(t, files, config), "Missing acknowledgement for 'docs/spec.md#alpha'")
+  uncited := runWorkspaceGraph(t, files, config)
+  if len(uncited) != 1 || !strings.Contains(uncited[0], "Missing acknowledgement for 'docs/spec.md#alpha'") {
+    t.Fatalf("uncited Ready must produce exactly Alpha obligation, got %d: %q", len(uncited), uncited)
+  }
 }

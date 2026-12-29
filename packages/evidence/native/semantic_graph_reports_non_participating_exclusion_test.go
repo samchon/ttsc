@@ -20,7 +20,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification An exclusion in First naming only the second claim reference is rejected as non-participating for Claim 1, in one finding with its source location and the repair.
  * @evidence contracts/testing.md#independent-expectations Literal first/second reference documents and claim populations independently establish ownership. Resolution does not confer participation: First owns docs/first.md, and only Second owns docs/second.md.
- * @evidence contracts/testing.md#distinguishing-cases The valid Second citation makes the target resolvable, which separates this placement error from an unresolved target. Independent-claim coverage and eligible-carrier placement have separate cases. The total number of findings is not asserted.
+ * @evidence contracts/testing.md#distinguishing-cases The valid Second citation makes the target resolvable, which separates this placement error from an unresolved target. Exactly two findings are required: the non-participating exclusion on First and the uncovered obligation docs/first.md#first.
  * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphReportsNonParticipatingExclusion owns these assertions. runIndexRule invokes graphRule.Check once for both typed claims and their in-memory Markdown documents.
  */
 func TestEvidenceSemanticGraphReportsNonParticipatingExclusion(t *testing.T) {
@@ -31,6 +31,10 @@ func TestEvidenceSemanticGraphReportsNonParticipatingExclusion(t *testing.T) {
     "src/second.ts":  "/** @evidence docs/second.md#second This claim owns the target. */\nexport interface Second {}\n",
   }
   messages := runIndexRule(t, files, "{\"claims\":[{\"name\":\"first\",\"type\":\"typescript\",\"files\":[\"src/first.ts\"],\"symbol\":\"type\",\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/first.md\"],\"symbol\":\"h2\"}},{\"name\":\"second\",\"type\":\"typescript\",\"files\":[\"src/second.ts\"],\"symbol\":\"type\",\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/second.md\"],\"symbol\":\"h2\"}}]}")
+  if len(messages) != 2 {
+    t.Fatalf("expected exactly 2 findings (non-participating exclusion + missing docs/first.md#first), got %d: %v", len(messages), messages)
+  }
+  assertProblemContains(t, messages, "Missing acknowledgement for 'docs/first.md#first'")
   for _, message := range messages {
     if !strings.Contains(message, "Non-participating @evidenceExclude target 'docs/second.md#second'") {
       continue

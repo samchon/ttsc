@@ -1,6 +1,8 @@
 package evidence
 
 import (
+  "slices"
+  "sort"
   "strings"
   "testing"
 )
@@ -14,12 +16,12 @@ import (
  * 1. Materialize the unchanged original declaration and claim files.
  * 2. Evaluate the original claim and reference options.
  * 3. Require no finding, then append the original uncited declaration control and require exactly its literal finding.
- * 4. Remove one citation and require its missing obligation so an inactive population cannot pass.
+ * 4. Remove all citations from the claim and require the exact complete set of all 7 destructured obligations while confirming private bindings stay absent.
  *
- * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates the original graph with no findings, requires exactly the authored appended control, restores the source, then requires the independently named missing obligation after removing one citation.
- * @evidence contracts/testing.md#independent-expectations The supported public declaration identities are cited explicitly; the silent original fixture contrasts the original appended uncited declaration and a removed citation, with independently named findings, so an empty or inactive population cannot pass.
- * @evidence contracts/testing.md#distinguishing-cases Object shorthand, renamed, nested and rest leaves, array and rest leaves, and an export alias must resolve; private bindings must not add obligations.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphMaterializesDestructuredExports is a selectable native Go unit entry. runIndexRule holds the authored modules in memory, parses them with the TypeScript parser shim and calls graphRule.Check in-process, three times (full fixture, original appended control, then with the 'state' citation removed); independent named subcases preserve later observations after another subcase fails; no consumer install, native plugin build or product process is launched.
+ * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates the original graph with no findings, requires exactly the authored appended control, restores the source, then requires all 7 independently named destructured obligations (with no private bindings) when all citations are removed.
+ * @evidence contracts/testing.md#independent-expectations All 7 supported public destructured declaration identities are cited explicitly; the silent original fixture contrasts the original appended uncited declaration and a full uncited claim with an independently listed 7-item obligation set, so an empty or partial population cannot pass.
+ * @evidence contracts/testing.md#distinguishing-cases Object shorthand, renamed, nested and rest leaves, array and rest leaves, and an export alias must materialize and resolve; private bindings must not add obligations.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphMaterializesDestructuredExports is a selectable native Go unit entry. runIndexRule holds the authored modules in memory, parses them with the TypeScript parser shim and calls graphRule.Check in-process, three times (full fixture, original appended control, then uncited claim); independent named subcases preserve later observations after another subcase fails; no consumer install, native plugin build or product process is launched.
  */
 func TestEvidenceSemanticGraphMaterializesDestructuredExports(t *testing.T) {
   files := map[string]string{
@@ -43,10 +45,21 @@ func TestEvidenceSemanticGraphMaterializesDestructuredExports(t *testing.T) {
     }
   })
   files["src/contracts.ts"] = originalContracts
-  files["src/claim.ts"] = strings.Replace(files["src/claim.ts"], " * @evidence {@link state} Documents the shorthand binding.\n", "", 1)
-  t.Run("citation_removed", func(t *testing.T) {
+  files["src/claim.ts"] = "export interface IClaim {}\n"
+  t.Run("citations_removed", func(t *testing.T) {
     missing := runIndexRule(t, files, config)
-    assertProblemContains(t, missing, "Missing acknowledgement for 'state'")
+    got := make([]string, 0, len(missing))
+    for _, message := range missing {
+      match := missingAcknowledgement.FindStringSubmatch(message)
+      if match == nil {
+        t.Fatalf("unexpected non-obligation diagnostic: %s", message)
+      }
+      got = append(got, match[1])
+    }
+    sort.Strings(got)
+    want := []string{"enabled", "first", "publicCount", "publicLocal", "remaining", "state", "tail"}
+    if !slices.Equal(got, want) {
+      t.Fatalf("uncited claim owed %v, want %v", got, want)
+    }
   })
-
 }

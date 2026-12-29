@@ -1,6 +1,8 @@
 package evidence
 
 import (
+  "slices"
+  "sort"
   "strings"
   "testing"
 )
@@ -16,7 +18,7 @@ import (
  * 3. Require no finding, then append the original uncited declaration control and require exactly its literal finding.
  * 4. Remove one citation and require its missing obligation so an inactive population cannot pass.
  *
- * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates the original graph with no findings, requires exactly the authored appended control, restores the source, then requires the independently named missing obligation after removing one citation.
+ * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates the original graph with no findings, requires exactly the authored appended control, restores the source, then requires all 7 ambient namespace obligations (Ambient, Ambient.Input, Ambient.Input.id, Ambient.Nested, Ambient.Nested.work, Ambient.run, Ambient.state) when the namespace citation is removed.
  * @evidence contracts/testing.md#independent-expectations The supported public declaration identities are cited explicitly; the silent original fixture contrasts the original appended uncited declaration and a removed citation, with independently named findings, so an empty or inactive population cannot pass.
  * @evidence contracts/testing.md#distinguishing-cases Implicitly exported ambient types, callables, values and a nested namespace must be covered by the cited namespace scope.
  * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphMaterializesAmbientNamespaceMembers is a selectable native Go unit entry. runIndexRule holds the authored modules (including a .d.ts) in memory, parses them with the TypeScript parser shim and calls graphRule.Check in-process, three times (full fixture, original appended control, then with the namespace citation removed); independent named subcases preserve later observations after another subcase fails; no consumer install, native plugin build or product process is launched.
@@ -46,7 +48,27 @@ func TestEvidenceSemanticGraphMaterializesAmbientNamespaceMembers(t *testing.T) 
   files["src/claim.ts"] = strings.Replace(files["src/claim.ts"], "/** @evidence {@link Ambient} Documents the complete ambient namespace contract. */", "", 1)
   t.Run("citation_removed", func(t *testing.T) {
     missing := runIndexRule(t, files, config)
-    assertProblemContains(t, missing, "Missing acknowledgement for 'Ambient.Input'")
+    got := make([]string, 0, len(missing))
+    for _, message := range missing {
+      match := missingAcknowledgement.FindStringSubmatch(message)
+      if match == nil {
+        t.Fatalf("unexpected non-obligation diagnostic: %s", message)
+      }
+      got = append(got, match[1])
+    }
+    sort.Strings(got)
+    want := []string{
+      "Ambient",
+      "Ambient.Input",
+      "Ambient.Input.id",
+      "Ambient.Nested",
+      "Ambient.Nested.work",
+      "Ambient.run",
+      "Ambient.state",
+    }
+    if !slices.Equal(got, want) {
+      t.Fatalf("removing Ambient citation owed %v, want %v", got, want)
+    }
   })
 
 }

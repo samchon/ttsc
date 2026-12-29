@@ -26,19 +26,20 @@ func TestEvidenceSemanticGraphReportsAnExclusionOutsideItsCarrier(t *testing.T) 
   }
   messages := runIndexRule(t, files, "{\"claims\":[{\"name\":\"operations\",\"type\":\"typescript\",\"files\":[\"src/**/*.ts\"],\"symbol\":\"function\",\"evidenceExcludeCarriers\":[\"src/LEDGER.ts\"],\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/spec.md\"],\"symbol\":\"h2\"}}]}")
   output := strings.Join(messages, "\n")
-  if len(messages) == 0 {
-    t.Fatal("the negative fixture produced no finding")
+  if len(messages) != 2 {
+    t.Fatalf("expected exactly misplaced exclusion and missing deferred obligation, got %d: %s", len(messages), output)
   }
-  if !strings.Contains(output, "Misplaced @evidenceExclude") {
-    t.Fatalf("missing %q in %s", "Misplaced @evidenceExclude", output)
+  for _, want := range []string{
+    "Misplaced @evidenceExclude",
+    "evidenceExcludeCarriers",
+    "'src/LEDGER.ts'",
+    "Missing acknowledgement for 'docs/spec.md#deferred'",
+  } {
+    if !strings.Contains(output, want) {
+      t.Fatalf("missing %q in %s", want, output)
+    }
   }
-  if !strings.Contains(output, "evidenceExcludeCarriers") {
-    t.Fatalf("missing %q in %s", "evidenceExcludeCarriers", output)
-  }
-  if !strings.Contains(output, "'src/LEDGER.ts'") {
-    t.Fatalf("missing %q in %s", "'src/LEDGER.ts'", output)
-  }
-  if !strings.Contains(output, "Missing acknowledgement for 'docs/spec.md#deferred'") {
-    t.Fatalf("missing %q in %s", "Missing acknowledgement for 'docs/spec.md#deferred'", output)
+  if strings.Contains(output, "docs/spec.md#implemented") {
+    t.Fatalf("cited implemented obligation must not be reported: %s", output)
   }
 }
