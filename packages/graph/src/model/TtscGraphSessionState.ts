@@ -264,11 +264,11 @@ export class TtscGraphSessionState {
       this.provenance.sources.map((source) => source.file),
     );
     const concrete: string[] = [];
+    for (const source of this.provenance.sources)
+      if (!kept.has(source.file)) concrete.push(source.file);
     if (this.hasProvenance) {
       for (const file of files) if (!previous.has(file)) concrete.push(file);
     }
-    for (const source of this.provenance.sources)
-      if (!kept.has(source.file)) concrete.push(source.file);
     if (concrete.length !== 0)
       this.changes.push({
         project,

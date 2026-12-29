@@ -533,22 +533,23 @@ function assemble<
   return { file, fingerprint, inputs, discovery };
 }
 
-/** Maximum live exchange directories retained per host before evicting oldest. */
+/** Maximum live exchange directories retained in memory before evicting oldest. */
 const MAX_EXCHANGE_DIRECTORIES = 32;
 
-interface IExchangePool {
-  readonly directories: Map<string, string>;
-  readonly created: Set<string>;
-}
-
 /**
- * Per-host bounded exchange directories; released by one atExit listener per
- * host.
+ * Bounded cache of this process's exchange directory below each temporary
+ * directory.
  */
-const EXCHANGE_POOLS = new WeakMap<Pick<IGraphHost, "atExit">, IExchangePool>();
+const EXCHANGES = new Map<string, string>();
 
 /**
- * The directory this host publishes into, removed when the process exits. Its
+ * Per-host directories scheduled for cleanup by that host's single atExit
+ * listener.
+ */
+const HOST_EXCHANGES = new WeakMap<Pick<IGraphHost, "atExit">, Set<string>>();
+
+/**
+ * The directory this process publishes into, removed when the host exits. Its
  * name holds the owner, so a later process collects what a killed one left. A
  * sweep of the temporary directory can take it during a session, so it is made
  * again when it is gone. One `atExit` listener is registered per host.
@@ -557,46 +558,39 @@ function exchangeDirectory(
   temporary: string,
   host: Pick<IGraphHost, "atExit">,
 ): string {
-  let pool = EXCHANGE_POOLS.get(host);
-  if (pool === undefined) {
-    const createdPool: IExchangePool = {
-      directories: new Map(),
-      created: new Set(),
-    };
-    pool = createdPool;
-    EXCHANGE_POOLS.set(host, createdPool);
-    host.atExit(() => {
-      for (const directory of createdPool.created) {
-        try {
-          fs.rmSync(directory, { force: true, recursive: true });
-        } catch {
-          // A producer may still read it; a later process collects it.
-        }
-      }
-      createdPool.directories.clear();
-      createdPool.created.clear();
-    });
-  }
-  const known = pool.directories.get(temporary);
+  const known = EXCHANGES.get(temporary);
   if (known !== undefined && fs.existsSync(known)) {
-    pool.directories.delete(temporary);
-    pool.directories.set(temporary, known);
+    EXCHANGES.delete(temporary);
+    EXCHANGES.set(temporary, known);
     return known;
   }
-  if (known !== undefined) {
-    pool.directories.delete(temporary);
-    pool.created.delete(known);
-  }
-  if (pool.directories.size >= MAX_EXCHANGE_DIRECTORIES) {
-    const oldest = pool.directories.keys().next().value;
-    if (oldest !== undefined) pool.directories.delete(oldest);
+  if (known !== undefined) EXCHANGES.delete(temporary);
+  if (EXCHANGES.size >= MAX_EXCHANGE_DIRECTORIES) {
+    const oldest = EXCHANGES.keys().next().value;
+    if (oldest !== undefined) EXCHANGES.delete(oldest);
   }
   const directory = OwnedTempDirectory.create(
     `ttsc-graph-artifacts-${String(process.pid)}-`,
     temporary,
   );
-  pool.directories.set(temporary, directory);
-  pool.created.add(directory);
+  EXCHANGES.set(temporary, directory);
+  let owned = HOST_EXCHANGES.get(host);
+  if (owned === undefined) {
+    const directories = new Set<string>();
+    owned = directories;
+    HOST_EXCHANGES.set(host, directories);
+    host.atExit(() => {
+      for (const entry of directories) {
+        try {
+          fs.rmSync(entry, { force: true, recursive: true });
+        } catch {
+          // A producer may still read it; a later process collects it.
+        }
+      }
+      directories.clear();
+    });
+  }
+  owned.add(directory);
   return directory;
 }
 

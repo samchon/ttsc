@@ -230,8 +230,9 @@ async function namesChangedSources(): Promise<void> {
       edit,
     ]);
 
-    // A source deleted while no peer watched is named by its absence alone.
-    // The second loss is measured by a complete generation, not by a delta.
+    // Sources deleted or newly admitted while no peer watched are named apart
+    // from the timestamp-gated complete generation, so an old-mtime file that
+    // entered the project is not skipped by movedSince.
     const losePeer = async (): Promise<void> => {
       const abandoned = new AbortController();
       const cancelled = session.graph({ signal: abandoned.signal });
@@ -248,7 +249,11 @@ async function namesChangedSources(): Promise<void> {
     assert.deepEqual(told, [
       [
         { project: "/fixture", complete: true, sources: ["a.ts", "e.ts"] },
-        { project: "/fixture", complete: false, sources: ["b.ts", "d.ts"] },
+        {
+          project: "/fixture",
+          complete: false,
+          sources: ["b.ts", "d.ts", "e.ts"],
+        },
       ],
       [
         { project: "/fixture", complete: true, sources: ["a.ts"] },

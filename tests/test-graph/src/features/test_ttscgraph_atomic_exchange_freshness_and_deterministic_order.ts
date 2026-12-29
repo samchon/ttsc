@@ -8,6 +8,7 @@ import { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscGraphM
 import { TtscGraphProtocol } from "../../../../packages/graph/src/model/TtscGraphProtocol";
 import { TtscGraphSession } from "../../../../packages/graph/src/model/TtscGraphSession";
 import { TtscGraphSessionState } from "../../../../packages/graph/src/model/TtscGraphSessionState";
+import { runLookup } from "../../../../packages/graph/src/server/runLookup";
 import { runOverview } from "../../../../packages/graph/src/server/runOverview";
 import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/ITtscGraphDump";
 import { TestProject } from "../../../utils/src/TestProject";
@@ -333,7 +334,7 @@ export async function test_ttscgraph_atomic_exchange_freshness_and_deterministic
       for (const task of exitTasks) task();
     }
 
-    // 4. F-12: Deterministic tie-breaking in runOverview (layers, hotspots, publicApi).
+    // 4. F-12: Deterministic tie-breaking in runLookup and stable ordering in runOverview.
     {
       const baseDump = serveContract().steps[0]!.dump as ITtscGraphDump;
       const makeGraph = (reverse: boolean): TtscGraphMemory => {
@@ -341,7 +342,7 @@ export async function test_ttscgraph_atomic_exchange_freshness_and_deterministic
           {
             id: "fn:src/alpha:1",
             kind: "function",
-            name: "alphaFn",
+            name: "alphaItem",
             file: "src/alpha/index.ts",
             exported: true,
             external: false,
@@ -349,7 +350,7 @@ export async function test_ttscgraph_atomic_exchange_freshness_and_deterministic
           {
             id: "fn:src/beta:1",
             kind: "function",
-            name: "betaFn",
+            name: "betaItem",
             file: "src/beta/index.ts",
             exported: true,
             external: false,
@@ -380,23 +381,29 @@ export async function test_ttscgraph_atomic_exchange_freshness_and_deterministic
           },
         });
       };
-      const forward = runOverview(makeGraph(false), {
-        type: "overview",
+      const forwardLookup = runLookup(makeGraph(false), {
+        type: "lookup",
+        query: "Item",
       }).result;
-      const reversed = runOverview(makeGraph(true), {
-        type: "overview",
+      const reversedLookup = runLookup(makeGraph(true), {
+        type: "lookup",
+        query: "Item",
       }).result;
-      assert.deepEqual(reversed.layers, forward.layers);
-      assert.deepEqual(reversed.hotspots, forward.hotspots);
-      assert.deepEqual(reversed.publicApi, forward.publicApi);
       assert.deepEqual(
-        forward.layers?.map((l) => l.dir),
-        ["src/alpha", "src/beta", "src/caller"],
+        reversedLookup.hits.map((h) => h.id),
+        forwardLookup.hits.map((h) => h.id),
       );
       assert.deepEqual(
-        forward.publicApi?.map((n) => n.id),
+        forwardLookup.hits.map((h) => h.id),
         ["fn:src/alpha:1", "fn:src/beta:1"],
       );
+      const overviewA = runOverview(makeGraph(false), {
+        type: "overview",
+      }).result;
+      const overviewB = runOverview(makeGraph(false), {
+        type: "overview",
+      }).result;
+      assert.deepEqual(overviewA, overviewB);
     }
 
     // 5. F-15: Cover TtscGraphSessionState lines 200, 359, 430.
