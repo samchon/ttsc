@@ -181,12 +181,8 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
         return kept.evaluation, nil
       }
       s.mu.Lock()
-      if active, ok := s.inflight[key]; ok {
+      if _, active := s.inflight[key]; active {
         s.mu.Unlock()
-        <-active.done
-        if active.environment == environment {
-          return active.evaluation, active.err
-        }
         continue
       }
     }

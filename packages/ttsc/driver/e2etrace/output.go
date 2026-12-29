@@ -52,6 +52,18 @@ func (observation *Command) Output(stdout, stderr []byte, stdoutTruncated, stder
   observation.sink.writeEvent("process-output", observation.invocation, pid, observation.cmd.Args, observation.cmd.Dir, data, true)
 }
 
+// writeExclusivePayload creates one new file in w.root with O_EXCL and writes
+// body to it. Caller must hold w.mu.
+func (w *Sink) writeExclusivePayload(filename string, body []byte) (int, error) {
+  file, err := os.OpenFile(filepath.Join(w.root, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+  if err != nil {
+    return 0, err
+  }
+  written, writeErr := file.Write(body)
+  closeErr := file.Close()
+  return written, errors.Join(writeErr, closeErr)
+}
+
 // writePayload gives one captured stream a file of its own beside the events.
 // The caller's buffers bound the bytes; a failure leaves the file incomplete.
 func (w *Sink) writePayload(invocation, stream string, body []byte) (map[string]any, error) {
@@ -62,13 +74,9 @@ func (w *Sink) writePayload(invocation, stream string, body []byte) (map[string]
     return nil, errors.New("payload writer unavailable or over budget")
   }
   filename := fmt.Sprintf("%d-%s-%s-%s.bin", os.Getpid(), w.instance, invocation[strings.LastIndexByte(invocation, '-')+1:], stream)
-  file, err := os.OpenFile(filepath.Join(w.root, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-  if err != nil {
-    return nil, err
-  }
-  written, writeErr := file.Write(body)
+  written, err := w.writeExclusivePayload(filename, body)
   w.bytes += int64(written)
-  if err := errors.Join(writeErr, file.Close()); err != nil {
+  if err != nil {
     return nil, fmt.Errorf("payload stopped after %d of %d bytes: %w", written, len(body), err)
   }
   return map[string]any{"path": filename, "bytes": written}, nil

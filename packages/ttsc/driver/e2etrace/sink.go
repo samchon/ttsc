@@ -253,27 +253,20 @@ func (inv *Invocation) Capture(label string, body []byte, limit int) CaptureResu
     charge = 1
   }
   regularLimit := w.budgetLimit() - w.reserveLimit()
-  if w.root == "" || len(body) > maxPayload || charge > regularLimit-w.bytes {
+  if len(body) > maxPayload || charge > regularLimit-w.bytes {
     result.Outcome = CaptureTooLarge
     return result
   }
   filename := fmt.Sprintf("%d-%s-%d-%s.bin", os.Getpid(), w.instance, inv.ordinal, label)
   result.Path = filename
-  file, err := os.OpenFile(filepath.Join(w.root, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-  if err != nil {
-    result.Outcome = CaptureIOFailed
-    result.Err = err
-    return result
-  }
-  written, writeErr := file.Write(body)
-  closeErr := file.Close()
+  written, err := w.writeExclusivePayload(filename, body)
   if written > 0 {
     w.bytes += int64(written)
-  } else {
+  } else if err == nil {
     w.bytes += charge
   }
   result.Written = written
-  if err := errors.Join(writeErr, closeErr); err != nil {
+  if err != nil {
     result.Outcome = CaptureIOFailed
     result.Err = err
     return result
@@ -283,9 +276,6 @@ func (inv *Invocation) Capture(label string, body []byte, limit int) CaptureResu
 }
 
 func (w *Sink) appendStructuredLocked(invocationID, event string, pid int, data map[string]any, useReserve bool) error {
-  if w.root == "" {
-    return errors.New("trace sink has no root")
-  }
   w.sequence++
   observedData := make(map[string]any, len(data)+1)
   for key, value := range data {

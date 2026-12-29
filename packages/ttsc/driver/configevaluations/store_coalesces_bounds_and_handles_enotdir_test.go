@@ -176,4 +176,104 @@ func TestStoreCoalescesConcurrentlyBoundsRetentionAndHandlesENOTDIR(t *testing.T
     }
     (*Store)(nil).Clear()
   })
+
+  t.Run("nil store, cache hit, stale reload, different env coalescing, and non-regular or mismatched inputs", func(t *testing.T) {
+    dir := t.TempDir()
+    file := filepath.Join(dir, "cfg.json")
+    if err := os.WriteFile(file, []byte(`{"v":1}`), 0o600); err != nil {
+      t.Fatal(err)
+    }
+    // Nil Store passes through directly without caching.
+    var nilCalls int
+    ev, err := (*Store)(nil).Evaluate(file, dir, func() (Evaluation, error) {
+      nilCalls++
+      _, obs, readErr := ReadConfigFile(file)
+      obs.Value = "nil-store"
+      return obs, readErr
+    })
+    if err != nil || nilCalls != 1 || ev.Value != "nil-store" {
+      t.Fatalf("nil Store Evaluate = (%+v, %v), calls=%d", ev, err, nilCalls)
+    }
+
+    // Cache hit reuses proven evaluation, then editing file triggers stale reload.
+    var store Store
+    loads := 0
+    load := func() (Evaluation, error) {
+      loads++
+      body, obs, readErr := ReadConfigFile(file)
+      obs.Value = string(body)
+      return obs, readErr
+    }
+    first, err := store.Evaluate(file, dir, load)
+    if err != nil || loads != 1 || first.Value != `{"v":1}` {
+      t.Fatalf("first Evaluate = (%+v, %v), loads=%d", first, err, loads)
+    }
+    second, err := store.Evaluate(file, dir, load)
+    if err != nil || loads != 1 || second.Value != `{"v":1}` {
+      t.Fatalf("cached Evaluate = (%+v, %v), loads=%d", second, err, loads)
+    }
+    if err := os.WriteFile(file, []byte(`{"v":2}`), 0o600); err != nil {
+      t.Fatal(err)
+    }
+    third, err := store.Evaluate(file, dir, load)
+    if err != nil || loads != 2 || third.Value != `{"v":2}` {
+      t.Fatalf("reloaded Evaluate = (%+v, %v), loads=%d", third, err, loads)
+    }
+
+    // Concurrent same key with differing environment waits then re-evaluates.
+    t.Setenv("TTSC_TEST_EVAL_ENV", "one")
+    entered := make(chan struct{})
+    release := make(chan struct{})
+    doneA := make(chan any, 1)
+    doneB := make(chan any, 1)
+    go func() {
+      got, _ := store.Evaluate(file, filepath.Join(dir, "env-split"), func() (Evaluation, error) {
+        close(entered)
+        <-release
+        _, obs, readErr := ReadConfigFile(file)
+        obs.Value = os.Getenv("TTSC_TEST_EVAL_ENV")
+        return obs, readErr
+      })
+      doneA <- got.Value
+    }()
+    <-entered
+    t.Setenv("TTSC_TEST_EVAL_ENV", "two")
+    go func() {
+      got, _ := store.Evaluate(file, filepath.Join(dir, "env-split"), func() (Evaluation, error) {
+        _, obs, readErr := ReadConfigFile(file)
+        obs.Value = os.Getenv("TTSC_TEST_EVAL_ENV")
+        return obs, readErr
+      })
+      doneB <- got.Value
+    }()
+    close(release)
+    if vA, vB := <-doneA, <-doneB; vA != "two" && vB != "two" {
+      t.Fatalf("expected differing-env concurrent call to observe updated env, got %v and %v", vA, vB)
+    }
+
+    // ReadConfigFile rejects a directory; HostInputMatches rejects mismatched pairs, missing files, dir/file kind mismatch, and wrong hash.
+    if _, _, err := ReadConfigFile(dir); err == nil {
+      t.Fatal("ReadConfigFile on directory must fail")
+    }
+    wrong := "0000000000000000000000000000000000000000000000000000000000000000"
+    phys := PhysicalPath(file)
+    if (Evaluation{Complete: true, Inputs: []string{file}, Hashes: map[string]*string{file: &wrong}, Realpaths: map[string]*string{file: nil}}).Proven() {
+      t.Fatal("Proven accepted mismatched hash/realpath nilness")
+    }
+    if HostInputMatches(file, &wrong, nil) {
+      t.Fatal("HostInputMatches accepted half-nil pair")
+    }
+    if HostInputMatches(filepath.Join(dir, "absent.json"), &wrong, phys) {
+      t.Fatal("HostInputMatches accepted missing target for non-nil hash")
+    }
+    if HostInputMatches(dir, &wrong, phys) {
+      t.Fatal("HostInputMatches accepted non-directory hash for directory")
+    }
+    if HostInputMatches(file, &wrong, phys) {
+      t.Fatal("HostInputMatches accepted mismatched file hash")
+    }
+    if got := PhysicalPathWitness("/tmp/\xffinvalid"); got == "" {
+      t.Fatal("PhysicalPathWitness returned empty string")
+    }
+  })
 }

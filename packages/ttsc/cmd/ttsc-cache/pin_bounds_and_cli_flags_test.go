@@ -5,6 +5,7 @@ import (
   "context"
   "io"
   "net/http"
+  "path/filepath"
   "strings"
   "testing"
 
@@ -140,5 +141,83 @@ func TestPinBodyBoundsOpenDescriptorsAndRunReturnsFlagErrors(t *testing.T) {
   })
   if err := downloadPack(context.Background(), store, pack, "base/staging/rt-test/redir.zip", &receipt); err == nil || !strings.Contains(err.Error(), "transfer failed") {
     t.Fatalf("expected unsafe redirect failure, got %v", err)
+  }
+
+  // Zero maxPins falls back to maxPinnedBodies cleanly.
+  store.maxPins = 0
+  if _, _, hit, err := store.get(saved[0].actionID); err != nil || !hit {
+    t.Fatalf("get with maxPins=0 fallback: hit=%t err=%v", hit, err)
+  }
+
+  // Invalid URL, duplicate destination (O_EXCL), body read failure, and wrong digest.
+  badURLPack := pack
+  badURLPack.URL = "https://example.test/\x7fbad"
+  if err := downloadPack(context.Background(), store, badURLPack, "base/staging/rt-test/badurl.zip", &receipt); err == nil || !strings.Contains(err.Error(), "invalid artifact pack URL") {
+    t.Fatalf("expected invalid URL error, got %v", err)
+  }
+  store.transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+    return &http.Response{
+      StatusCode:    http.StatusOK,
+      ContentLength: int64(len(payload)),
+      Body:          io.NopCloser(bytes.NewReader(payload)),
+      Header:        make(http.Header),
+      Request:       req,
+    }, nil
+  })
+  if err := downloadPack(context.Background(), store, pack, "base/staging/rt-test/ok.zip", &receipt); err == nil {
+    t.Fatal("expected O_EXCL error writing duplicate destination")
+  }
+  store.transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+    return &http.Response{
+      StatusCode:    http.StatusOK,
+      ContentLength: int64(len(payload)),
+      Body:          io.NopCloser(bytes.NewReader([]byte("wrong-payload!"))),
+      Header:        make(http.Header),
+      Request:       req,
+    }, nil
+  })
+  if err := downloadPack(context.Background(), store, pack, "base/staging/rt-test/wronghash.zip", &receipt); err == nil || !strings.Contains(err.Error(), "wrong compressed length or digest") {
+    t.Fatalf("expected wrong digest error, got %v", err)
+  }
+
+  // extractPack refusal paths: missing archive, non-ZIP archive.
+  if err := extractPack(store, pack, "base/staging/rt-test/missing.zip", "base/staging/rt-test", nil, &receipt); err == nil {
+    t.Fatal("expected error extracting missing archive")
+  }
+  if err := extractPack(store, pack, "base/staging/rt-test/ok.zip", "base/staging/rt-test", nil, &receipt); err == nil || !strings.Contains(err.Error(), "not a ZIP") {
+    t.Fatalf("expected not-a-ZIP error, got %v", err)
+  }
+
+  // openArtifactStore refuses an existing regular file.
+  regularFile := filepath.Join(root, "not-a-dir")
+  if err := store.root.WriteFile("not-a-dir", []byte("x"), 0o600); err != nil {
+    t.Fatal(err)
+  }
+  if _, err := openArtifactStore(regularFile, nil); err == nil {
+    t.Fatal("openArtifactStore must refuse a regular file")
+  }
+
+  // readGoTupleFrom refusal paths: relative binary, missing binary, bad JSON, missing GOOS.
+  if _, err := readGoTupleFrom("relative/go", nil); err == nil {
+    t.Fatal("expected relative go binary refusal")
+  }
+  if _, err := readGoTupleFrom(filepath.Join(root, "missing-go"), nil); err == nil {
+    t.Fatal("expected missing go binary refusal")
+  }
+  if _, err := readGoTupleFrom(regularFile, func(string, ...string) ([]byte, error) {
+    return []byte("{"), nil
+  }); err == nil || !strings.Contains(err.Error(), "decode Go tuple") {
+    t.Fatalf("expected bad JSON error, got %v", err)
+  }
+  if _, err := readGoTupleFrom(regularFile, func(string, ...string) ([]byte, error) {
+    return []byte(`{"GOVERSION":"go1.26.0","CGO_ENABLED":"0","GOFLAGS":"","GOOS":"","GOARCH":"amd64"}`), nil
+  }); err == nil || !strings.Contains(err.Error(), "complete artifact tuple") {
+    t.Fatalf("expected incomplete tuple error, got %v", err)
+  }
+
+  // run() with -prepare and unknown pack returns preparePacks error.
+  manifest, trusted := writePublisher(t, "alpha", []publishedAction{{"a", "archive", "1"}}, nil, nil)
+  if err := run([]string{"-root", t.TempDir(), "-prepare", "-manifest", manifest, "-manifest-sha256", trusted, "-packs", "nonexistent"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "unknown or repeated artifact pack") {
+    t.Fatalf("expected unknown pack error from run -prepare, got %v", err)
   }
 }

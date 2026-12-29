@@ -133,4 +133,39 @@ func TestSinkAndInvocationRecordAndCaptureWithinBudget(t *testing.T) {
   if len(smallEvents) != 1 || smallEvents[0].Event != "trace-integrity-failure" {
     t.Fatalf("expected 1 reserve integrity-failure event, got %+v", smallEvents)
   }
+
+  // FailureReserve larger than Budget clamps reserve to Budget.
+  clampedRoot := t.TempDir()
+  clamped := &Sink{Budget: 500, FailureReserve: 900, RequireExistingDir: true}
+  clampedInv := clamped.OpenFrom(clampedRoot)
+  if clampedInv == nil {
+    t.Fatal("clamped sink failed to open")
+  }
+  clampedInv.Record("exceeds-zero-regular-budget", 1, map[string]any{"k": "v"})
+  clampedEvents, _ := readTrace(t, clampedRoot)
+  if len(clampedEvents) != 1 || clampedEvents[0].Event != "trace-integrity-failure" {
+    t.Fatalf("expected reserve integrity failure when FailureReserve > Budget, got %+v", clampedEvents)
+  }
+
+  // Record after trace root is removed exercises appendStructuredLocked IO failure cleanly.
+  rmRoot := t.TempDir()
+  rmSink := &Sink{RequireExistingDir: true}
+  rmInv := rmSink.OpenFrom(rmRoot)
+  if rmInv == nil {
+    t.Fatal("rmSink failed to open")
+  }
+  if err := os.RemoveAll(rmRoot); err != nil {
+    t.Fatal(err)
+  }
+  rmInv.Record("after-root-removed", 1, map[string]any{"k": "v"})
+  if rmSink.BytesWritten() != 0 {
+    t.Fatalf("BytesWritten after failed append = %d, want 0", rmSink.BytesWritten())
+  }
+
+  // Top-level BeginCommand and Program are no-ops when TTSC_E2E_TRACE is unset.
+  t.Setenv(EnvVar, "")
+  if BeginCommand(nil, "Run") != nil {
+    t.Fatal("BeginCommand must return nil when TTSC_E2E_TRACE is unset")
+  }
+  Program("program-construction", "unit", "disabled", false, clamped)
 }
