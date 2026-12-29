@@ -71,9 +71,14 @@ export namespace LSPProjectInputDigest {
   export function lspProjectInputReloadDirectoryDigest(
     location: string,
     names?: readonly string[],
+    platform: NodeJS.Platform = process.platform,
   ): string {
     const identities = createProjectInputPathIdentityContext();
-    const identity = lspProjectInputPhysicalPathIdentity(location, identities);
+    const identity = lspProjectInputPhysicalPathIdentity(
+      location,
+      identities,
+      platform,
+    );
     return createHash("sha256")
       .update(
         Buffer.concat([
@@ -82,10 +87,11 @@ export namespace LSPProjectInputDigest {
           Buffer.from([0]),
           Buffer.from(
             lspProjectInputDirectoryTopologyDigest(
-              process.platform === "win32"
+              platform === "win32"
                 ? identities.resolve(location).path
                 : identity,
               names,
+              platform,
             ),
           ),
         ]),
@@ -96,8 +102,9 @@ export namespace LSPProjectInputDigest {
   function lspProjectInputPhysicalPathIdentity(
     location: string,
     identities: ProjectInputPathIdentityContext,
+    platform: NodeJS.Platform,
   ): Buffer {
-    if (process.platform === "win32") {
+    if (platform === "win32") {
       return Buffer.from(
         identities.resolve(location).path.replaceAll("\\", "/"),
         "utf8",
@@ -130,9 +137,10 @@ export namespace LSPProjectInputDigest {
   function lspProjectInputDirectoryTopologyDigest(
     location: string | Buffer,
     names: readonly string[] | undefined,
+    platform: NodeJS.Platform,
   ): string {
     // Windows names are text; POSIX ones are bytes that need not decode.
-    const text = process.platform === "win32";
+    const text = platform === "win32";
     const directory = text ? location.toString() : Buffer.from(location);
     const record = (
       name: Buffer,
