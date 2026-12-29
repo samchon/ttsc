@@ -221,7 +221,16 @@ export function test_extracted_runtime_and_watch_modules(): void {
       const outDir = path.join(projRoot, "dist");
       const declDir = path.join(projRoot, "types");
       const project: ITtscParsedProjectConfig = {
+        configPaths: [path.join(projRoot, "tsconfig.json")],
+        identity: {
+          invocationCwd: projRoot,
+          logicalConfigPath: path.join(projRoot, "tsconfig.json"),
+          logicalProjectRoot: projRoot,
+          physicalConfigPath: path.join(projRoot, "tsconfig.json"),
+          physicalProjectRoot: projRoot,
+        },
         path: path.join(projRoot, "tsconfig.json"),
+        pluginBaseDirs: [],
         root: projRoot,
         compilerOptions: {
           declaration: true,
@@ -230,15 +239,10 @@ export function test_extracted_runtime_and_watch_modules(): void {
           incremental: true,
           jsx: "Preserve",
           outDir,
+          plugins: [],
           rootDir: srcDir,
           sourceMap: true,
         },
-        fileNames: [],
-        plugins: [],
-        references: [],
-        projectReferences: [],
-        watchOptions: {},
-        raw: {},
       };
       const emit = CompilerOutputLayout.effectiveCompilerEmit(
         project,

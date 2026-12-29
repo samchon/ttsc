@@ -279,7 +279,7 @@ export async function test_platform_worker_and_cache_coverage(): Promise<void> {
         (_m, opts) => warnings.push(opts.code),
       );
       assert.ok(valid instanceof FseventsStreams);
-      assert.deepEqual(warnings, []);
+      assert.equal(warnings.length, 0);
 
       assert.equal(
         FseventsStreams.load(
@@ -343,6 +343,7 @@ export async function test_platform_worker_and_cache_coverage(): Promise<void> {
         {
           context: { plugins: [] } as never,
           env: { A: "1" },
+          resident: {} as never,
           serializedPlugins: [],
         },
         {
@@ -359,6 +360,7 @@ export async function test_platform_worker_and_cache_coverage(): Promise<void> {
         {
           context: { plugins: [] } as never,
           env: {},
+          resident: {} as never,
           serializedPlugins: [],
         },
         {

@@ -230,32 +230,34 @@ export async function test_watch_recorder_loader_lock_and_worker_repairs(): Prom
 
   ledger.row("RT-08: LockHolder.watched bounds abandoned wait entries", () => {
     const lockFiles = {
+      ...fs,
       closeSync: () => undefined,
       openSync: () => {
         throw Object.assign(new Error("busy"), { code: "EAGAIN" });
       },
-      statSync: () => ({ mtimeMs: 1000, size: 10 }) as fs.Stats,
+      statSync: (() => ({
+        mtimeMs: 1000,
+        size: 10,
+      })) as unknown as typeof fs.statSync,
       writeSync: () => 0,
     };
     const oldest = path.join(root, "lock-0");
     const firstResult = LockHolder.ended({
-      alsoUnsigned: true,
       files: lockFiles,
       generation: "g0",
-      limitMs: 5_000,
       lockDir: oldest,
       now: 1_000,
+      silence: { alsoLocal: true, ms: 5_000 },
       traces: [],
     });
     assert.equal(firstResult, undefined);
     // Advance silentMs on oldest to 4_000ms (just shy of 5_000ms limit).
     const almostExpired = LockHolder.ended({
-      alsoUnsigned: true,
       files: lockFiles,
       generation: "g0",
-      limitMs: 5_000,
       lockDir: oldest,
       now: 5_000,
+      silence: { alsoLocal: true, ms: 5_000 },
       traces: [],
     });
     assert.equal(almostExpired, undefined);
@@ -264,12 +266,11 @@ export async function test_watch_recorder_loader_lock_and_worker_repairs(): Prom
     // 256-entry cap.
     for (let i = 1; i <= 260; ++i) {
       LockHolder.ended({
-        alsoUnsigned: true,
         files: lockFiles,
         generation: `g${i}`,
-        limitMs: 5_000,
         lockDir: path.join(root, `lock-${i}`),
         now: 5_000 + i,
+        silence: { alsoLocal: true, ms: 5_000 },
         traces: [],
       });
     }
@@ -277,12 +278,11 @@ export async function test_watch_recorder_loader_lock_and_worker_repairs(): Prom
     // If `oldest` was evicted, re-polling it at now=7_000 starts a fresh
     // watch with silentMs=0 (returns undefined instead of expiring).
     const afterEviction = LockHolder.ended({
-      alsoUnsigned: true,
       files: lockFiles,
       generation: "g0",
-      limitMs: 5_000,
       lockDir: oldest,
       now: 7_000,
+      silence: { alsoLocal: true, ms: 5_000 },
       traces: [],
     });
     assert.equal(
