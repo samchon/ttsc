@@ -5,7 +5,6 @@ package configevaluations
 
 import (
   "crypto/sha256"
-  "encoding/base64"
   "encoding/hex"
   "errors"
   "fmt"
@@ -18,7 +17,6 @@ import (
   "strings"
   "sync"
   "syscall"
-  "unicode/utf8"
 )
 
 // DirectoryDigest is the host protocol's SHA-256 of "ttsc:host-input:directory\x00".
@@ -157,6 +155,7 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
   key := request{location: location, resolutionRoot: resolutionRoot, cwd: cwd}
   environment := environmentDigest(os.Environ(), runtime.GOOS)
 
+  checkedStale := false
   for {
     s.mu.Lock()
     if active, ok := s.inflight[key]; ok {
@@ -165,24 +164,23 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
       if active.environment == environment {
         return active.evaluation, active.err
       }
+      checkedStale = false
       continue
     }
-    kept, found := s.entries[key]
-    if found && kept.environment == environment {
-      s.mu.Unlock()
-      if kept.evaluation.Current() {
-        s.mu.Lock()
-        if current, still := s.entries[key]; still && current.environment == environment {
-          s.clock++
-          current.used = s.clock
-          s.entries[key] = current
+    if !checkedStale {
+      if kept, found := s.entries[key]; found && kept.environment == environment {
+        s.mu.Unlock()
+        if kept.evaluation.Current() {
+          s.mu.Lock()
+          if current, still := s.entries[key]; still && current.environment == environment {
+            s.clock++
+            current.used = s.clock
+            s.entries[key] = current
+          }
+          s.mu.Unlock()
+          return kept.evaluation, nil
         }
-        s.mu.Unlock()
-        return kept.evaluation, nil
-      }
-      s.mu.Lock()
-      if _, active := s.inflight[key]; active {
-        s.mu.Unlock()
+        checkedStale = true
         continue
       }
     }
@@ -447,11 +445,5 @@ func regularFileMatches(input string, before os.FileInfo, hash string) bool {
 // @evidence contracts/performance.md#reuse-equivalent-work A valid string or an already encoded witness passes through unchanged.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Only the witness escapes. The Windows lookup closes its handle.
 func PhysicalPathWitness(physical string) string {
-  if runtime.GOOS == "windows" {
-    return shareWitness(physical)
-  }
-  if utf8.ValidString(physical) {
-    return physical
-  }
-  return "/\x00ttsc-raw/" + base64.RawURLEncoding.EncodeToString([]byte(physical))
+  return physicalPathWitness(physical)
 }

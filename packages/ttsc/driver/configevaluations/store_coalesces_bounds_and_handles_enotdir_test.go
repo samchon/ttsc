@@ -220,42 +220,74 @@ func TestStoreCoalescesConcurrentlyBoundsRetentionAndHandlesENOTDIR(t *testing.T
       t.Fatalf("reloaded Evaluate = (%+v, %v), loads=%d", third, err, loads)
     }
 
-    // Concurrent same key with differing environment waits then re-evaluates.
-    t.Setenv("TTSC_TEST_EVAL_ENV", "one")
-    entered := make(chan struct{})
-    release := make(chan struct{})
-    doneA := make(chan any, 1)
-    doneB := make(chan any, 1)
-    go func() {
-      got, _ := store.Evaluate(file, filepath.Join(dir, "env-split"), func() (Evaluation, error) {
-        close(entered)
-        <-release
-        _, obs, readErr := ReadConfigFile(file)
-        obs.Value = os.Getenv("TTSC_TEST_EVAL_ENV")
-        return obs, readErr
-      })
-      doneA <- got.Value
-    }()
-    <-entered
-    t.Setenv("TTSC_TEST_EVAL_ENV", "two")
-    go func() {
-      got, _ := store.Evaluate(file, filepath.Join(dir, "env-split"), func() (Evaluation, error) {
-        _, obs, readErr := ReadConfigFile(file)
-        obs.Value = os.Getenv("TTSC_TEST_EVAL_ENV")
-        return obs, readErr
-      })
-      doneB <- got.Value
-    }()
-    close(release)
-    if vA, vB := <-doneA, <-doneB; vA != "two" && vB != "two" {
-      t.Fatalf("expected differing-env concurrent call to observe updated env, got %v and %v", vA, vB)
-    }
+    // Concurrent same key with differing environment waits on inflight then re-evaluates.
+    synctest.Test(t, func(t *testing.T) {
+      t.Setenv("TTSC_TEST_EVAL_ENV", "one")
+      var splitCalls atomic.Int32
+      entered := make(chan struct{})
+      release := make(chan struct{})
+      doneA := make(chan any, 1)
+      doneB := make(chan any, 1)
+      splitRoot := filepath.Join(dir, "env-split")
+      go func() {
+        got, _ := store.Evaluate(file, splitRoot, func() (Evaluation, error) {
+          splitCalls.Add(1)
+          close(entered)
+          <-release
+          _, obs, readErr := ReadConfigFile(file)
+          obs.Value = "one"
+          return obs, readErr
+        })
+        doneA <- got.Value
+      }()
+      <-entered
+      t.Setenv("TTSC_TEST_EVAL_ENV", "two")
+      go func() {
+        got, _ := store.Evaluate(file, splitRoot, func() (Evaluation, error) {
+          splitCalls.Add(1)
+          _, obs, readErr := ReadConfigFile(file)
+          obs.Value = "two"
+          return obs, readErr
+        })
+        doneB <- got.Value
+      }()
+      synctest.Wait()
+      close(release)
+      synctest.Wait()
+      if vA, vB := <-doneA, <-doneB; vA != "one" || vB != "two" || splitCalls.Load() != 2 {
+        t.Fatalf("differing-env concurrent evaluation = (%v, %v), calls=%d, want (one, two), 2", vA, vB, splitCalls.Load())
+      }
+    })
 
-    // ReadConfigFile rejects a directory; HostInputMatches rejects mismatched pairs, missing files, dir/file kind mismatch, and wrong hash.
+    // ReadConfigFile rejects a directory; openRegularInput rejects missing or replaced targets;
+    // PhysicalLocation returns nil on an unresolvable path; HostInputMatches rejects mismatches.
     if _, _, err := ReadConfigFile(dir); err == nil {
       t.Fatal("ReadConfigFile on directory must fail")
     }
+    fileStat, err := os.Stat(file)
+    if err != nil {
+      t.Fatal(err)
+    }
+    missing := filepath.Join(dir, "absent.json")
+    if opened, err := openRegularInput(missing, fileStat); err == nil {
+      opened.Close()
+      t.Fatal("openRegularInput on missing file must fail")
+    }
+    otherFile := filepath.Join(dir, "other.json")
+    if err := os.WriteFile(otherFile, []byte(`{"v":3}`), 0o600); err != nil {
+      t.Fatal(err)
+    }
+    if opened, err := openRegularInput(otherFile, fileStat); err == nil {
+      opened.Close()
+      t.Fatal("openRegularInput when file identity changed must fail")
+    }
+    if got := PhysicalLocation(filepath.Join(dir, "bad\x00name")); got != nil {
+      t.Fatalf("PhysicalLocation on invalid NUL path = %q, want nil", *got)
+    }
     wrong := "0000000000000000000000000000000000000000000000000000000000000000"
+    if regularFileMatches(missing, fileStat, wrong) {
+      t.Fatal("regularFileMatches on missing file must return false")
+    }
     phys := PhysicalPath(file)
     if (Evaluation{Complete: true, Inputs: []string{file}, Hashes: map[string]*string{file: &wrong}, Realpaths: map[string]*string{file: nil}}).Proven() {
       t.Fatal("Proven accepted mismatched hash/realpath nilness")
@@ -263,7 +295,7 @@ func TestStoreCoalescesConcurrentlyBoundsRetentionAndHandlesENOTDIR(t *testing.T
     if HostInputMatches(file, &wrong, nil) {
       t.Fatal("HostInputMatches accepted half-nil pair")
     }
-    if HostInputMatches(filepath.Join(dir, "absent.json"), &wrong, phys) {
+    if HostInputMatches(missing, &wrong, phys) {
       t.Fatal("HostInputMatches accepted missing target for non-nil hash")
     }
     if HostInputMatches(dir, &wrong, phys) {
@@ -272,8 +304,11 @@ func TestStoreCoalescesConcurrentlyBoundsRetentionAndHandlesENOTDIR(t *testing.T
     if HostInputMatches(file, &wrong, phys) {
       t.Fatal("HostInputMatches accepted mismatched file hash")
     }
+    if got := PhysicalPathWitness(*phys); got == "" {
+      t.Fatal("PhysicalPathWitness returned empty string for valid path")
+    }
     if got := PhysicalPathWitness("/tmp/\xffinvalid"); got == "" {
-      t.Fatal("PhysicalPathWitness returned empty string")
+      t.Fatal("PhysicalPathWitness returned empty string for non-UTF-8 path")
     }
   })
 }

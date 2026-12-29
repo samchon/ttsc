@@ -2,5 +2,14 @@
 
 package configevaluations
 
-// shareWitness is asked on Windows only, where a drive can stand for a share.
-func shareWitness(physical string) string { return physical }
+import (
+  "encoding/base64"
+  "unicode/utf8"
+)
+
+func physicalPathWitness(physical string) string {
+  if utf8.ValidString(physical) {
+    return physical
+  }
+  return "/\x00ttsc-raw/" + base64.RawURLEncoding.EncodeToString([]byte(physical))
+}
