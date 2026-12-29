@@ -45,7 +45,6 @@ export function commonJsExportNames(
     source: string | ReturnType<typeof parseCommonJsExports>,
     root: boolean,
   ): void => {
-    if (seen.has(real)) return;
     seen.add(real);
     const parsed =
       typeof source === "string" ? parseCommonJsExports(source) : source;
