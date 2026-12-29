@@ -179,10 +179,6 @@ type evidenceReview struct {
   Line        int
 }
 
-func (review *evidenceReview) location() string {
-  return review.Path + ":" + decimal(review.Line)
-}
-
 // entrySelected reports whether this reference materializes by traversal.
 func (reference referenceSpec) entrySelected() bool {
   return reference.Package != "" && len(reference.Files.Patterns) == 0

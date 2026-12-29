@@ -88,8 +88,8 @@ interface ISwaggerTransport {
 }
 
 const NATIVE_TRANSPORT: ISwaggerTransport = {
-  fetch: (source, init) => fetch(source, init),
-  deadline: (milliseconds) => AbortSignal.timeout(milliseconds),
+  fetch,
+  deadline: AbortSignal.timeout.bind(AbortSignal),
 };
 
 /**
