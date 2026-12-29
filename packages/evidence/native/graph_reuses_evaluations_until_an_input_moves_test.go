@@ -180,7 +180,12 @@ func (g *residentGraph) cycle(step string) (messages string, checks int, evaluat
     evaluations = 1
   }
 
-  cold, _ := g.checkWith(evidenceMemory{})
+  coldMemory := g.memory
+  coldMemory.evaluations = nil
+  coldMemory.typescript = nil
+  coldMemory.diskTypeScript = nil
+  coldMemory.markdown = nil
+  cold, _ := g.checkWith(coldMemory)
   if !slices.Equal(g.reporter.messages, cold.messages) {
     g.t.Fatalf("%s: the kept findings differ from a new evaluation\nkept: %q\nnew: %q", step, g.reporter.messages, cold.messages)
   }
