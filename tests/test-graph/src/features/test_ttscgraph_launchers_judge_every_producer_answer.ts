@@ -216,30 +216,32 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
       const run = ({ binary }: ISuppliedProgram) =>
         binary === PRODUCER ? { stdout: dump } : answer;
       const environment = { TTSC_GRAPH_BINARY: PRODUCER, INHERITED: "yes" };
-      const loader = machine(run, [publisher], environment);
-      loadGraph({ cwd, runExternalCode: false }, loader.host);
-      const command = machine(run, [publisher], environment);
+      const shared = machine(run, [publisher], environment);
+      loadGraph({ cwd, runExternalCode: false }, shared.host);
+      const loaderRan = shared.ran.splice(0);
       launchGraph(
         ["dump", "--cwd", cwd, "--runExternalCode=false"],
-        command.host,
+        shared.host,
       );
+      const commandRan = shared.ran.splice(0);
+      shared.statuses.splice(0);
       // Without a page to serve, the viewer ends once it has its graph.
-      const viewer = machine(run, [publisher], environment);
       launchGraph(
         ["view", "--cwd", cwd, "--no-open", "--runExternalCode=false"],
-        viewer.host,
+        shared.host,
       );
-      while (viewer.statuses.length === 0) await settle(1);
-      assert.match(viewer.written.stderr, /bundled viewer is missing/u, name);
-      const resident = machine(run, [publisher], environment);
+      while (shared.statuses.length === 0) await settle(1);
+      assert.match(shared.written.stderr, /bundled viewer is missing/u, name);
+      const viewerRan = shared.ran.splice(0);
       const result = await ArtifactPublication.publishResident(
         { cwd, tsconfig: "tsconfig.json", runExternalCode: false },
         () => undefined,
-        resident.host.resolver(),
-        resident.host,
+        shared.host.resolver(),
+        shared.host,
       );
+      const residentRan = shared.ran.splice(0);
 
-      const asked = loader.ran.slice(0, 2);
+      const asked = loaderRan.slice(0, 2);
       assert.deepEqual(
         asked.map(({ binary, args, options }) => [
           binary,
@@ -262,17 +264,17 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
         ]),
         name,
       );
-      assert.deepEqual(command.ran.slice(0, 2), asked, name);
-      assert.deepEqual(viewer.ran.slice(0, 2), asked, name);
-      assert.deepEqual(resident.ran, asked, name);
+      assert.deepEqual(commandRan.slice(0, 2), asked, name);
+      assert.deepEqual(viewerRan.slice(0, 2), asked, name);
+      assert.deepEqual(residentRan, asked, name);
 
       const file = result.file;
       assert.equal(file === null, published === null, name);
       if (file !== null) assert.equal(fs.readFileSync(file, "utf8"), published);
       const given = file === null ? [] : ["--artifacts", file];
-      assert.deepEqual(viewer.ran[2]!.args, loader.ran[2]!.args, name);
+      assert.deepEqual(viewerRan[2]!.args, loaderRan[2]!.args, name);
       assert.deepEqual(
-        [loader.ran[2]!.args, command.ran[2]!.args],
+        [loaderRan[2]!.args, commandRan[2]!.args],
         [
           [
             "dump",
@@ -287,6 +289,7 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
         ],
         name,
       );
+      for (const exit of shared.leaving) exit();
     }
     const named = machine(() => ({ stdout: dump }), [publisher]);
     launchGraph(["dump", "--cwd", cwd, "--artifacts", "own.json"], named.host);

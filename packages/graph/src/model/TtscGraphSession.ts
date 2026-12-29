@@ -242,7 +242,6 @@ export class TtscGraphSession {
   private async publish(active: AbortSignal): Promise<void> {
     const publishers = new Set<string>();
     let next: IPublishedArtifactsResident | undefined;
-    let replaced: IPublishedArtifactsResident | undefined;
     let failure: unknown;
     try {
       next = await ArtifactPublication.publishResident(
@@ -269,18 +268,21 @@ export class TtscGraphSession {
         await Promise.allSettled([this.retireDaemon(daemon)]);
       }
       active.throwIfAborted();
-      // Successful absence replaces the old overlay too. Detach the old
-      // publication before releasing its proof so an abort or release failure
-      // cannot leave a released proof installed for a later request to check
-      // or release a second time.
-      replaced = this.artifacts;
+      // Successful absence replaces the old overlay too. Release the old proof
+      // before installing the new one. If release() itself rejects, keep the
+      // existing live publication intact and discard only `next`; once
+      // release() resolves, detach the released publication immediately so an
+      // abort during release() never leaves a released proof installed.
+      await this.artifacts?.discovery.release();
+      const replaced = this.artifacts;
       this.artifacts = undefined;
-      await replaced?.discovery.release();
-      active.throwIfAborted();
-      this.artifacts = next;
-      next = undefined;
-      this.removeExchange(replaced);
-      replaced = undefined;
+      try {
+        active.throwIfAborted();
+        this.artifacts = next;
+        next = undefined;
+      } finally {
+        this.removeExchange(replaced);
+      }
     } catch (error) {
       failure = error;
       throw error;
@@ -289,9 +291,6 @@ export class TtscGraphSession {
       if (next !== undefined) {
         closing.push(next.discovery.release());
         this.removeExchange(next);
-      }
-      if (replaced !== undefined) {
-        this.removeExchange(replaced);
       }
       if (active.aborted) {
         for (const binary of publishers) {
