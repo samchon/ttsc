@@ -1,10 +1,10 @@
 package banner_test
 
 import (
-  "strings"
-  "testing"
+	"strings"
+	"testing"
 
-  shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
+	shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
 )
 
 // TestConfigRejectsUnknownTsconfigKeys verifies that unknown tsconfig plugin entry keys are rejected.
@@ -25,36 +25,45 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Owns text/config/banner/options/after/before/phase rejection, permitted framework/configFile keys and validation propagated through resolveBannerText; no config is evaluated after those early errors.
 // @evidence contracts/testing.md#execution-ownership Runs bannerValidateBannerConfig and early validation in bannerResolveBannerText in the Go test process; neither call reads a file.
 func TestConfigRejectsUnknownTsconfigKeys(t *testing.T) {
-  for _, key := range []string{"text", "config", "banner", "options", "after", "before", "phase"} {
-    err := bannerValidateBannerConfig(map[string]any{key: "some value"})
-    if err == nil {
-      t.Fatalf("expected error for key %q, got nil", key)
-    }
-    for _, part := range []string{key, "unsupported key", "configFile"} {
-      if !strings.Contains(err.Error(), part) {
-        t.Fatalf("error for key %q should contain %q: %v", key, part, err)
-      }
-    }
-  }
+	for _, key := range []string{"text", "config", "banner", "options", "after", "before", "phase"} {
+		err := bannerValidateBannerConfig(map[string]any{key: "some value"})
+		if err == nil {
+			t.Fatalf("expected error for key %q, got nil", key)
+		}
+		for _, part := range []string{key, "unsupported key", "configFile"} {
+			if !strings.Contains(err.Error(), part) {
+				t.Fatalf("error for key %q should contain %q: %v", key, part, err)
+			}
+		}
+	}
 
-  // Framework keys and the one banner-specific key pass, alone and absent.
-  for _, config := range []map[string]any{
-    {},
-    {"configFile": "banner.config.json"},
-    {"transform": "@ttsc/banner"},
-    {"enabled": true},
-    {"name": "@ttsc/banner"},
-    {"stage": "transform"},
-  } {
-    if err := bannerValidateBannerConfig(config); err != nil {
-      t.Fatalf("entry %#v should be accepted: %v", config, err)
-    }
-  }
+	// Framework keys and the one banner-specific key pass, alone and absent.
+	for _, config := range []map[string]any{
+		{},
+		{"configFile": "banner.config.json"},
+		{"transform": "@ttsc/banner"},
+		{"enabled": true},
+		{"name": "@ttsc/banner"},
+		{"stage": "transform"},
+	} {
+		if err := bannerValidateBannerConfig(config); err != nil {
+			t.Fatalf("entry %#v should be accepted: %v", config, err)
+		}
+	}
 
-  // resolveBannerText surfaces the same error when called with a banned key.
-  for _, key := range []string{"text", "config"} {
-    if _, err := shared.BannerResolveBannerText(map[string]any{key: "banner.config.cjs"}, t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), `unsupported key "`+key+`"`) {
-      t.Fatalf("resolveBannerText should reject %q, got %v", key, err)
-    }
-  }
+	// resolveBannerText surfaces the same error when called with a banned key.
+	for _, key := range []string{"text", "config"} {
+		if _, err := shared.BannerResolveBannerText(map[string]any{key: "banner.config.cjs"}, t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), `unsupported key "`+key+`"`) {
+			t.Fatalf("resolveBannerText should reject %q, got %v", key, err)
+		}
+	}
+
+	// Multiple unsupported keys must report the lexicographically smallest key
+	// deterministically rather than depending on Go map iteration order.
+	for range 20 {
+		err := bannerValidateBannerConfig(map[string]any{"zebra": 1, "alpha": 2, "text": 3})
+		if err == nil || !strings.Contains(err.Error(), `unsupported key "alpha"`) {
+			t.Fatalf("multi-key rejection must deterministically report alpha, got %v", err)
+		}
+	}
 }
