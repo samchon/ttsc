@@ -81,6 +81,21 @@ export function test_shared_config_input_and_e2e_trace_helpers(): void {
     assert.equal(forged.hash, undefined);
     assert.ok(forged.content !== undefined);
 
+    // TOCTOU disappearance during realpath returns absent instead of throwing.
+    const vanished = observeConfigCandidate(parentConfig, undefined, () => {
+      throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    });
+    assert.deepEqual(vanished, { kind: "absent", hash: null, realpath: null });
+
+    // Non-missing error during realpath returns unreadable.
+    const deniedError = Object.assign(new Error("denied"), { code: "EACCES" });
+    const denied = observeConfigCandidate(parentConfig, undefined, () => {
+      throw deniedError;
+    });
+    assert.equal(denied.kind, "unreadable");
+    assert.equal(denied.error, deniedError);
+    assert.equal(denied.realpath, null);
+
     // Upward discovery skips directory candidate and finds parent regular file.
     const found = discoverConfigInputs({
       base: nested,

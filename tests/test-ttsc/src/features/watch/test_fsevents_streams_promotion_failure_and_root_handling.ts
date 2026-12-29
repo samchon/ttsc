@@ -60,11 +60,12 @@ export async function test_fsevents_streams_promotion_failure_and_root_handling(
   await ledger.rowAsync(
     "ancestor promotion transfers watches, stops displaced stream and emits gap",
     async () => {
+      type RecordedEvent = [string, string | null, boolean | undefined];
+      const drain = (events: RecordedEvent[]): RecordedEvent[] =>
+        events.splice(0);
       const { opened, streams } = createHarness();
-      const childEvents: Array<[string, string | null, boolean | undefined]> =
-        [];
-      const parentEvents: Array<[string, string | null, boolean | undefined]> =
-        [];
+      const childEvents: RecordedEvent[] = [];
+      const parentEvents: RecordedEvent[] = [];
 
       const wChild = streams.open(child, false, (ev, name, gap) =>
         childEvents.push([ev, name, gap]),
@@ -82,47 +83,42 @@ export async function test_fsevents_streams_promotion_failure_and_root_handling(
 
       // Drain microtask for deferred handoff gap.
       await new Promise<void>((resolve) => queueMicrotask(resolve));
-      assert.deepEqual(childEvents, [["rename", null, true]]);
-      assert.deepEqual(parentEvents, []);
+      assert.deepEqual(drain(childEvents), [["rename", null, true]]);
+      assert.deepEqual(drain(parentEvents), []);
 
       // Sibling under open ancestor reuses existing stream (work-count guard: 0 new opens).
-      const siblingEvents: Array<[string, string | null, boolean | undefined]> =
-        [];
+      const siblingEvents: RecordedEvent[] = [];
       const wSibling = streams.open(sibling, false, (ev, name, gap) =>
         siblingEvents.push([ev, name, gap]),
       );
       assert.equal(opened.length, 2, "sibling reuses ancestor stream");
 
       // Modified file in child notifies both direct child and recursive parent.
-      childEvents.length = 0;
       opened[1]!.emit(path.join(child, "index.ts"), 0x1000);
-      assert.deepEqual(childEvents, [["change", "index.ts", undefined]]);
-      assert.deepEqual(parentEvents, [
+      assert.deepEqual(drain(childEvents), [["change", "index.ts", undefined]]);
+      assert.deepEqual(drain(parentEvents), [
         [
           "change",
           path.relative(root, path.join(child, "index.ts")),
           undefined,
         ],
       ]);
-      assert.deepEqual(siblingEvents, []);
+      assert.deepEqual(drain(siblingEvents), []);
 
       // Directory move on packages notifies sub-watches by their own basenames.
-      childEvents.length = 0;
-      siblingEvents.length = 0;
       opened[1]!.emit(path.join(root, "packages"), 0x200 | 0x20000);
       assert.ok(
-        childEvents.some(([, name]) => name === "app"),
+        drain(childEvents).some(([, name]) => name === "app"),
         "child watch hears moved ancestor via own basename",
       );
       assert.ok(
-        siblingEvents.some(([, name]) => name === "lib"),
+        drain(siblingEvents).some(([, name]) => name === "lib"),
         "sibling watch hears moved ancestor via own basename",
       );
 
       // Out-of-root event triggers gap on active subscribers.
-      childEvents.length = 0;
       opened[1]!.emit(path.resolve("/unrelated-outside-root/file.ts"), 0x1000);
-      assert.deepEqual(childEvents, [["rename", null, true]]);
+      assert.deepEqual(drain(childEvents), [["rename", null, true]]);
 
       wChild.close();
       wSibling.close();

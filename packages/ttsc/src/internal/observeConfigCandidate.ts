@@ -28,6 +28,9 @@ import { isMissingPathError } from "../system/path/isMissingPathError";
  * @param read Optional file reader override for callers with custom I/O seams;
  *   when omitted, performs the `O_NONBLOCK` + `fstatSync` guarded descriptor
  *   read.
+ * @param resolveRealpath Optional physical-path resolver override; defaults to
+ *   `RuntimeFilesystem.hostInputRealpath`. Missing-path errors (`ENOENT`/
+ *   `ENOTDIR`) return `absent` and other errors return `unreadable`.
  * @evidence contracts/common.md#principled-implementation Combines non-blocking regular-file open, dev/ino TOCTOU validation, directory-marker collision refusal, unreadable-error distinction and lossless realpath in one owner.
  * @evidence contracts/common.md#clear-and-simple-design Returns a four-variant discriminated union (`absent`, `unreadable`, `directory`, `file`) so callers handle every outcome explicitly.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Never treats unreadable paths as absent, never blocks on FIFOs, and never lets a regular file forge `DIRECTORY_HASH`.
@@ -40,6 +43,9 @@ import { isMissingPathError } from "../system/path/isMissingPathError";
 export function observeConfigCandidate(
   file: string,
   read?: (file: string) => Uint8Array,
+  resolveRealpath: (
+    file: string,
+  ) => string | null = RuntimeFilesystem.hostInputRealpath,
 ): observeConfigCandidate.Result {
   let stat: fs.BigIntStats | undefined;
   try {
@@ -50,7 +56,13 @@ export function observeConfigCandidate(
     }
   }
   if (stat === undefined) return ABSENT;
-  const realpath = RuntimeFilesystem.hostInputRealpath(file);
+  let realpath: string | null;
+  try {
+    realpath = resolveRealpath(file);
+  } catch (error) {
+    if (isMissingPathError(error)) return ABSENT;
+    return { kind: "unreadable", error, realpath: null };
+  }
   if (stat.isDirectory()) {
     return {
       kind: "directory",
