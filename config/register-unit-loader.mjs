@@ -117,6 +117,37 @@ function rewriteCommonJsReExports(filename, source) {
 
 /** The URL that begins every module of this checkout. */
 const CHECKOUT = new URL("../", import.meta.url).href;
+const PACKAGES_DIR = fileURLToPath(new URL("../packages/", import.meta.url));
+const { statSync } = fs;
+
+/**
+ * Redirect a specifier from inside the checkout targeting
+ * `packages/<owner>/lib/<subpath>.js` (or `.mjs`/`.cjs`) to its authored
+ * `packages/<owner>/src/<subpath>.ts` (or `.tsx`) when running workspace unit
+ * tests before a build.
+ */
+function authoredSourceOfBuiltLib(specifier, parentURL) {
+  if (!parentURL?.startsWith(CHECKOUT)) return undefined;
+  let target;
+  if (specifier.startsWith("."))
+    target = path.resolve(path.dirname(fileURLToPath(parentURL)), specifier);
+  else if (path.isAbsolute(specifier)) target = path.resolve(specifier);
+  else if (specifier.startsWith("file:")) target = fileURLToPath(specifier);
+  else return undefined;
+  const relative = path.relative(PACKAGES_DIR, target);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
+  const segments = relative.split(path.sep);
+  if (segments.length < 3 || segments[1] !== "lib") return undefined;
+  const stem = path
+    .join(PACKAGES_DIR, segments[0], "src", ...segments.slice(2))
+    .replace(/\.(?:js|mjs|cjs)$/, "");
+  for (const extension of [".ts", ".tsx"]) {
+    const candidate = `${stem}${extension}`;
+    if (statSync(candidate, { throwIfNoEntry: false })?.isFile())
+      return candidate;
+  }
+  return undefined;
+}
 
 const UNTRANSFORMED_TYPIA = new URL(
   "./untransformed-typia.cjs",
@@ -197,6 +228,8 @@ export const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     if (importsTypia(specifier, context))
       return nextResolve(UNTRANSFORMED_TYPIA.href, context);
+    const authored = authoredSourceOfBuiltLib(specifier, context.parentURL);
+    if (authored !== undefined) return resolve(authored, context, nextResolve);
     if (specifier === "@ttsc/unplugin/api")
       return resolve(
         fileURLToPath(
