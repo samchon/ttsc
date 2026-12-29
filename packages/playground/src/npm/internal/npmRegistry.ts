@@ -812,7 +812,6 @@ async function collectBoundedStream(
       throwIfAborted(signal);
       if (next.done) break;
       if (next.value.byteLength > maxBytes - length) {
-        void reader.cancel().catch(() => undefined);
         throw new Error(
           `tarball exceeds the ${formatByteLimit(maxBytes)} ${kind} byte limit.`,
         );

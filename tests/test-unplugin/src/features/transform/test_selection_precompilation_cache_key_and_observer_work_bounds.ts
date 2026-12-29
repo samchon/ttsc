@@ -295,12 +295,14 @@ export async function test_selection_precompilation_cache_key_and_observer_work_
       );
       const projectRoot = path.join(root, "project");
       const externalDir = path.join(root, "external");
+      const externalSubDir = path.join(externalDir, "sub");
       const extA = path.join(externalDir, "a.ts");
-      const extB = path.join(externalDir, "sub", "b.ts");
+      const extB = path.join(externalSubDir, "b.ts");
       let inOwnerB = false;
       let ownerBStatCalls = 0;
       let driftedAfterRealpath = false;
       let closedExternal = 0;
+      let openedExternalSub = 0;
       const observer = createInputObserver(() => undefined, {
         filesystem: {
           ...DEFAULT_FILESYSTEM_OPERATIONS,
@@ -311,9 +313,10 @@ export async function test_selection_precompilation_cache_key_and_observer_work_
               path.resolve(location) === path.resolve(externalDir)
             ) {
               ownerBStatCalls += 1;
-              // Call 1 in owner-b: pre-realpath check in ensureScope (matches).
-              // Call 2 in owner-b: post-realpath TOCTOU check (drifts -> failScope).
-              if (ownerBStatCalls === 2) {
+              // Call 1 in owner-b: replace() entry scopeLocationHolds check (matches).
+              // Call 2 in owner-b: ensureScope() pre-realpath check (matches).
+              // Call 3 in owner-b: ensureScope() post-realpath TOCTOU check (drifts -> failScope + continue).
+              if (ownerBStatCalls === 3) {
                 driftedAfterRealpath = true;
                 return Object.assign(
                   Object.create(Object.getPrototypeOf(stat)),
@@ -325,19 +328,29 @@ export async function test_selection_precompilation_cache_key_and_observer_work_
             return stat;
           },
         },
-        watch: (scope) => ({
-          close: () => {
-            if (path.resolve(scope) === path.resolve(externalDir)) {
-              closedExternal += 1;
-            }
-          },
-        }),
+        watch: (scope) => {
+          if (path.resolve(scope) === path.resolve(externalSubDir)) {
+            openedExternalSub += 1;
+          }
+          return {
+            close: () => {
+              if (path.resolve(scope) === path.resolve(externalDir)) {
+                closedExternal += 1;
+              }
+            },
+          };
+        },
       });
       try {
         observer.open(projectRoot, false);
         observer.replace("owner-a", [{ file: extA }], false, observer.begin());
         inOwnerB = true;
         observer.replace("owner-b", [{ file: extB }], false, observer.begin());
+        assert.equal(
+          ownerBStatCalls,
+          3,
+          "replace must validate scope at entry (1), pre-realpath (2), and post-realpath TOCTOU (3)",
+        );
         assert.equal(
           driftedAfterRealpath,
           true,
@@ -347,6 +360,11 @@ export async function test_selection_precompilation_cache_key_and_observer_work_
           closedExternal,
           1,
           "TOCTOU identity drift after realpath must fail and close the drifted scope",
+        );
+        assert.equal(
+          openedExternalSub,
+          1,
+          "post-realpath TOCTOU failure must open a dedicated scope for external/sub",
         );
       } finally {
         observer.dispose();

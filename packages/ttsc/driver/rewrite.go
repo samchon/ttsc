@@ -188,16 +188,15 @@ func (p *Program) EmitAllRaw(writeFile shimcompiler.WriteFile) (*shimcompiler.Em
   return p.emitAllRaw(program, writeFile)
 }
 
-func (p *Program) emitAllRaw(program *shimcompiler.Program, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
+func (p *Program) serializedWriteFile(writeFile shimcompiler.WriteFile) shimcompiler.WriteFile {
   // Native emission may invoke WriteFile concurrently under its selected
-  // threading policy. Serialize the whole callback
-  // under wfMu so a plugin's output rewriter sees one writer at a time: a
-  // callback that mutates shared state (e.g. @nestia/core's per-file rewrite
-  // cursors and runtime-alias cache) could otherwise race. Writer work and
-  // lock contention are included in emission cost; this does not change the
-  // native generation threading policy.
+  // threading policy. Serialize the whole callback under wfMu so a plugin's
+  // output rewriter sees one writer at a time: a callback that mutates shared
+  // state (e.g. per-file rewrite cursors and runtime-alias cache) could
+  // otherwise race. Writer work and lock contention are included in emission
+  // cost; this does not change the native generation threading policy.
   var wfMu sync.Mutex
-  wf := func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
+  return func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
     wfMu.Lock()
     defer wfMu.Unlock()
     if p.outputEscapesOutDir(fileName) {
@@ -213,8 +212,11 @@ func (p *Program) emitAllRaw(program *shimcompiler.Program, writeFile shimcompil
     }
     return DefaultWriteFile(string(fileName), text)
   }
+}
+
+func (p *Program) emitAllRaw(program *shimcompiler.Program, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   result, err := p.emitProgram(program, shimcompiler.EmitOptions{
-    WriteFile: wf,
+    WriteFile: p.serializedWriteFile(writeFile),
   })
   if err != nil {
     return nil, nil, err
@@ -255,22 +257,7 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
   if err != nil {
     return nil, nil, 0, err
   }
-  var wfMu sync.Mutex
-  wf := func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
-    wfMu.Lock()
-    defer wfMu.Unlock()
-    if p.outputEscapesOutDir(fileName) {
-      if data != nil {
-        data.SkippedDtsWrite = true
-      }
-      return nil
-    }
-    if writeFile != nil {
-      return writeFile(fileName, text, data)
-    }
-    return DefaultWriteFile(string(fileName), text)
-  }
-  result, rawDiags, checked, err := p.emitWithBuildInfo(program, shimcompiler.EmitOptions{WriteFile: wf}, true, buildInfoBytes)
+  result, rawDiags, checked, err := p.emitWithBuildInfo(program, shimcompiler.EmitOptions{WriteFile: p.serializedWriteFile(writeFile)}, true, buildInfoBytes)
   if err != nil {
     return nil, nil, 0, err
   }

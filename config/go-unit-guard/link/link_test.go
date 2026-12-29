@@ -12,12 +12,14 @@ import (
 // `-toolexec` linker wrapper decodes Go's quoted response files and replaces
 // only the guarded packages in `importcfg`.
 //
-//  1. Unpack a response file with quoted paths containing escaped quotes and
-//     backslashes, and verify the returned arguments and `.rest` file content.
-//  2. Reject a malformed response file lacking a tool and argument lines.
-//  3. Substitute guarded entries into an `importcfg` and verify replaced
-//     packages appear once from the guarded list while unguarded packages
-//     remain intact.
+//  1. Unpack LF and Windows CRLF response files with quoted paths containing
+//     escaped quotes and backslashes, and verify returned arguments, `.rest`
+//     content, and single-quote lines without panicking.
+//  2. Reject malformed response files and truncated argument lists (`run`)
+//     without panicking.
+//  3. Substitute guarded entries into an `importcfg` (with and without a
+//     trailing newline in the guarded file) and verify replaced packages appear
+//     once from the guarded list while unguarded packages remain intact.
 func TestLinkUnpacksResponseFilesAndSubstitutesImportCfg(t *testing.T) {
   dir := t.TempDir()
 
@@ -76,5 +78,58 @@ func TestLinkUnpacksResponseFilesAndSubstitutesImportCfg(t *testing.T) {
   wantCfg := "packagefile os=/guarded/os.a\npackagefile net=/guarded/net.a\npackagefile fmt=/plain/fmt.a\n"
   if string(gotBytes) != wantCfg {
     t.Fatalf("substituted importcfg =\n%s\nwant:\n%s", string(gotBytes), wantCfg)
+  }
+
+  crlf := filepath.Join(dir, "crlf.rsp")
+  crlfContent := "\"C:\\\\Program Files\\\\guard\\\\importcfg\"\r\n\"C:\\\\Go\\\\pkg\\\\tool\\\\link.exe\"\r\n-o\r\nout.exe\r\n"
+  if err := os.WriteFile(crlf, []byte(crlfContent), 0o600); err != nil {
+    t.Fatal(err)
+  }
+  crlfArgs, err := unpack(crlf)
+  if err != nil {
+    t.Fatalf("unpack CRLF failed: %v", err)
+  }
+  wantCRLF := []string{
+    `C:\Program Files\guard\importcfg`,
+    `C:\Go\pkg\tool\link.exe`,
+    "@" + crlf + rest,
+  }
+  if !slices.Equal(crlfArgs, wantCRLF) {
+    t.Fatalf("unpack CRLF args = %q, want %q", crlfArgs, wantCRLF)
+  }
+
+  singleQuote := filepath.Join(dir, "quote.rsp")
+  if err := os.WriteFile(singleQuote, []byte("\"\n\"\nrest\n"), 0o600); err != nil {
+    t.Fatal(err)
+  }
+  if _, err := unpack(singleQuote); err != nil {
+    t.Fatalf("unpack single-quote line returned unexpected error: %v", err)
+  }
+
+  for _, bad := range [][]string{
+    nil,
+    {"guarded.cfg"},
+    {"guarded.cfg", "link", "-importcfg"},
+  } {
+    if _, err := run(bad); err == nil {
+      t.Fatalf("run(%q) = nil error, want refusal", bad)
+    }
+  }
+
+  noNewline := filepath.Join(dir, "no-newline.cfg")
+  if err := os.WriteFile(noNewline, []byte("packagefile os=/guarded/os.a"), 0o600); err != nil {
+    t.Fatal(err)
+  }
+  noNewlineTarget, err := substitute(noNewline, original)
+  if err != nil {
+    t.Fatalf("substitute without trailing newline failed: %v", err)
+  }
+  gotNoNewline, err := os.ReadFile(noNewlineTarget)
+  if err != nil {
+    t.Fatal(err)
+  }
+  wantNoNewline := "packagefile os=/guarded/os.a\npackagefile fmt=/plain/fmt.a\npackagefile net=/plain/net.a\n"
+  if string(gotNoNewline) != wantNoNewline {
+    t.Fatalf("substituted no-newline importcfg =\n%q\nwant:\n%q", string(gotNoNewline), wantNoNewline)
   }
 }

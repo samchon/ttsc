@@ -274,7 +274,11 @@ func canonicalDumpPath(location string) string {
 }
 
 func dumpPathUsesHostFilesystem(path string) bool {
-  if runtime.GOOS == "windows" {
+  return dumpPathUsesHostFilesystemFor(path, runtime.GOOS)
+}
+
+func dumpPathUsesHostFilesystemFor(path, goos string) bool {
+  if goos == "windows" {
     return strings.HasPrefix(path, "//") || (len(path) >= 2 && path[1] == ':')
   }
   return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//")

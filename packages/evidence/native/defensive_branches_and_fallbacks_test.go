@@ -277,10 +277,13 @@ func TestDefensiveBranchesAndFallbacks(t *testing.T) {
       t.Fatalf("readHostTags duplicate node dedup: cited=%d reviewed=%d, want 1 and 1", len(cited.order), len(reviewed.byKey))
     }
 
-    bodiless := parseTestSourceFile(t, "src/bodiless.ts", "export namespace Empty;\n")
+    bodiless := parseTestSourceFile(t, "src/bodiless.ts", "export declare module \"ambient\";\n")
+    if len(bodiless.Statements.Nodes) != 1 || bodiless.Statements.Nodes[0].AsModuleDeclaration().Body != nil {
+      t.Fatalf("expected shorthand ambient module to parse with nil Body")
+    }
     inv := scanTypeScriptInventory("src/bodiless.ts", bodiless)
-    if len(inv.Units) != 1 || inv.Units[0].Target != "Empty" {
-      t.Fatalf("bodiless namespace units = %+v, want [Empty]", inv.Units)
+    if len(inv.Units) != 1 || inv.Units[0].Target != "ambient" {
+      t.Fatalf("bodiless shorthand ambient module units = %+v, want [ambient]", inv.Units)
     }
   })
 

@@ -18,6 +18,8 @@ import { createInputObserver } from "../../../../../packages/unplugin/src/core/o
 import { openIsolatedRecursiveWatch } from "../../../../../packages/unplugin/src/core/observer/openIsolatedRecursiveWatch";
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
+import { projectMembershipDigest } from "../../../../../packages/unplugin/src/core/transform/project/projectMembershipDigest";
+import { walkProjectInputs } from "../../../../../packages/unplugin/src/core/transform/project/walkProjectInputs";
 import type { WatchBrokerSink } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/WatchBrokerSink";
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
@@ -83,7 +85,7 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
   await ledger.rowAsync(
     "openHostWatchBridge falls back on refused restored signals, handles closed retry errors, and retains mid-pass changes on failed builds",
     async () => {
-      // 2a. Refused restored signal falls back to moving project signal (lines 301, 303).
+      // 2a. Restored signal move & refused restored signal fallback announce owed() === true (lines 301, 303).
       const project = createSignalProject();
       const host = openSignalHost(project, { modules: true, passes: true });
       try {
@@ -92,10 +94,16 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
         host.deliver("b.ts");
         host.deliver("c.ts");
         host.bridge.compiled(undefined, true);
-        const secondHost = openSignalHost(project, {
-          modules: true,
-          passes: true,
-        });
+        const announced: Array<[string, boolean]> = [];
+        const secondHost = openSignalHost(
+          project,
+          {
+            modules: true,
+            passes: true,
+          },
+          {},
+          (file, owed) => void announced.push([file, owed()]),
+        );
         try {
           secondHost.begin();
           secondHost.deliver("a.ts");
@@ -110,12 +118,25 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
           secondHost.begin();
           secondHost.deliver("b.ts");
           secondHost.bridge.compiled(undefined, true);
-          // Now block c.ts's restored signal file with a directory so moveSignal returns false.
           const signalC = projectSignals.ofModule(
             project.record,
             project.source("c.ts"),
           );
           const projectSignal = projectSignals.ofProject(project.record);
+          // First verify a succeeding restored-signal move invokes its owed() === true callback (line 301).
+          announced.length = 0;
+          fs.writeFileSync(project.source("a.ts"), "export const a = 1;\n");
+          secondHost.bridge.changed(project.source("a.ts"));
+          assert.deepEqual(
+            announced,
+            [[signalC, true]],
+            "restored module signal move must announce with owed() === true",
+          );
+          secondHost.begin();
+          secondHost.deliver("a.ts");
+          secondHost.bridge.compiled(undefined, true);
+          // Now block c.ts's restored signal file with a directory so moveSignal returns false and falls back to projectSignal (line 303).
+          announced.length = 0;
           fs.rmSync(signalC, { force: true });
           fs.mkdirSync(signalC, { recursive: true });
           const projectSignalBefore = fs.readFileSync(projectSignal, "utf8");
@@ -127,6 +148,11 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
             projectSignalAfter,
             projectSignalBefore,
             "refused restored module signal must fall back to moving the project signal",
+          );
+          assert.deepEqual(
+            announced,
+            [[projectSignal, true]],
+            "refused restored signal fallback must announce the project signal with owed() === true",
           );
           fs.rmSync(signalC, { force: true, recursive: true });
         } finally {
@@ -301,11 +327,25 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
       const basePolicy = readProjectMembershipPolicy(
         path.join(root, "tsconfig.json"),
       );
+      const initialWalk = walkProjectInputs(
+        root,
+        DEFAULT_FILESYSTEM_OPERATIONS,
+        basePolicy,
+      );
+      assert.equal(initialWalk.complete, true);
+      const initialDigest = projectMembershipDigest(
+        basePolicy,
+        initialWalk.directories,
+      );
       let failPolicyRead = false;
+      let compareThrows = 0;
       const throwingPolicy = {
         ...basePolicy,
         get excludedDirectories() {
-          if (failPolicyRead) throw new Error("membership compare failure");
+          if (failPolicyRead) {
+            compareThrows += 1;
+            throw new Error("membership compare failure");
+          }
           return basePolicy.excludedDirectories;
         },
       };
@@ -313,8 +353,12 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
         | ((eventType: string, file: string | null) => void)
         | undefined;
       const invalidated: string[] = [];
+      const reloaded: string[] = [];
       const observer = createInputObserver(
-        ({ invalidate }) => invalidated.push(...invalidate),
+        ({ invalidate, reload }) => {
+          invalidated.push(...invalidate);
+          reloaded.push(...reload);
+        },
         {
           filesystem: DEFAULT_FILESYSTEM_OPERATIONS,
           poll: () => ({ close: () => undefined }),
@@ -335,18 +379,28 @@ export async function test_adapter_bridge_observer_and_fallback_edge_branches():
               missing: false,
               state: {
                 codec: "membership",
-                digest: "stale-digest",
-                directories: [root],
+                digest: initialDigest,
+                directories: initialWalk.directories.map((d) => d.path),
                 policy: throwingPolicy,
               },
             },
           },
         ]);
+        assert.deepEqual(
+          invalidated,
+          [],
+          "matching initial membership digest must stay registered until compare fails",
+        );
         failPolicyRead = true;
         assert.ok(notify !== undefined);
         notify("rename", "src");
         await observerWaves();
+        assert.ok(
+          compareThrows > 0,
+          "membership comparison must throw into compare() -> assumeChanged()",
+        );
         assert.deepEqual(invalidated, [owner]);
+        assert.deepEqual(reloaded, []);
       } finally {
         await observer.dispose();
       }

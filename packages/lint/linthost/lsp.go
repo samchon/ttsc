@@ -241,13 +241,20 @@ func computeLSPCodeActions(opts *lspCommandOptions) ([]lspCodeAction, int) {
   if !acceptsLint && !acceptsQuickFix && !acceptsFormat {
     return []lspCodeAction{}, 0
   }
-  if lspProjectTargetHasSegment(opts, "node_modules") {
+  resolved, err := resolveLSPTarget(opts)
+  if err != nil {
+    stderr := opts.stderrWriter()
+    if opts.uri == "" {
+      fmt.Fprintln(stderr, "@ttsc/lint: lsp command requires --uri")
+    } else {
+      fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
+    }
+    return nil, 2
+  }
+  if resolved.hasSegment("node_modules") || !resolved.insideCwd() {
     return []lspCodeAction{}, 0
   }
-  if lspProjectTargetOutsideCwd(opts) {
-    return []lspCodeAction{}, 0
-  }
-  found, _, closeProgram, code := lspFindings(opts, acceptsLint || acceptsQuickFix, acceptsFormat)
+  found, _, closeProgram, code := lspFindingsForTarget(opts, resolved.target, acceptsLint || acceptsQuickFix, acceptsFormat)
   if closeProgram != nil {
     defer closeProgram()
   }
@@ -431,17 +438,21 @@ type lspDocumentFindings struct {
 // second evaluation of the project rules would repeat the first.
 func lspFindings(opts *lspCommandOptions, lint bool, format bool) (lspDocumentFindings, *program, func(), int) {
   stderr := opts.stderrWriter()
-  found := lspDocumentFindings{}
   if opts.uri == "" {
     fmt.Fprintln(stderr, "@ttsc/lint: lsp command requires --uri")
-    return found, nil, nil, 2
+    return lspDocumentFindings{}, nil, nil, 2
   }
   target, err := pathidentity.FromURI(opts.uri)
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
-    return found, nil, nil, 2
+    return lspDocumentFindings{}, nil, nil, 2
   }
-  found.target = target
+  return lspFindingsForTarget(opts, target, lint, format)
+}
+
+func lspFindingsForTarget(opts *lspCommandOptions, target string, lint bool, format bool) (lspDocumentFindings, *program, func(), int) {
+  stderr := opts.stderrWriter()
+  found := lspDocumentFindings{target: target}
   rules, generation, err := loadEditorRules(opts, format)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -504,32 +515,35 @@ func lspFindings(opts *lspCommandOptions, lint bool, format bool) (lspDocumentFi
 // spelling of either side cannot smuggle a document in. The returned path keeps
 // the LOGICAL spelling of the URI, which is the one the Program and the copy of
 // the project use for a link inside the project (samchon/ttsc#614).
-func lspCommandTarget(opts *lspCommandOptions) (target string, code int, ok bool) {
+func resolveLSPCommandTarget(opts *lspCommandOptions) (resolvedLSPTarget, int, bool) {
   stderr := opts.stderrWriter()
-  target, err := pathidentity.FromURI(opts.uri)
+  resolved, err := resolveLSPTarget(opts)
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
-    return "", 2, false
+    return resolvedLSPTarget{}, 2, false
   }
-  if lspProjectTargetHasSegment(opts, "node_modules") {
-    return "", 0, false
+  if resolved.hasSegment("node_modules") {
+    return resolvedLSPTarget{}, 0, false
   }
-  physicalCwd := pathidentity.Location(opts.cwd)
-  physicalTarget := pathidentity.Location(target)
-  if _, inside := projectRelativePath(physicalCwd, physicalTarget); !inside {
-    fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
-    return "", 2, false
+  if !resolved.insideCwd() {
+    fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", resolved.physicalTarget, resolved.physicalCwd)
+    return resolvedLSPTarget{}, 2, false
   }
-  return target, 0, true
+  return resolved, 0, true
+}
+
+func lspCommandTarget(opts *lspCommandOptions) (target string, code int, ok bool) {
+  resolved, code, ok := resolveLSPCommandTarget(opts)
+  return resolved.target, code, ok
 }
 
 func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
-  target, code, ok := lspCommandTarget(opts)
+  resolved, code, ok := resolveLSPCommandTarget(opts)
   if !ok {
     return nil, code
   }
-  physicalTarget := pathidentity.Location(target)
+  physicalTarget := resolved.physicalTarget
   selection, err := suggestionSelectionArgument(opts.argumentsJSON)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -538,7 +552,7 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
   if current, ok := readSourceText(physicalTarget); !ok || lspSourceHash(current) != selection.SourceHash {
     return nil, 0
   }
-  found, _, closeProgram, code := lspFindings(opts, true, false)
+  found, _, closeProgram, code := lspFindingsForTarget(opts, resolved.target, true, false)
   if closeProgram != nil {
     defer closeProgram()
   }
@@ -854,25 +868,52 @@ func projectPathHasSegment(cwd string, file string, segment string) bool {
   return pathHasSegment(rel, segment)
 }
 
-func lspProjectTargetHasSegment(opts *lspCommandOptions, segment string) bool {
+type resolvedLSPTarget struct {
+  target         string
+  physicalCwd    string
+  physicalTarget string
+  logicalRoot    string
+}
+
+func resolveLSPTarget(opts *lspCommandOptions) (resolvedLSPTarget, error) {
   target, err := pathidentity.FromURI(opts.uri)
+  if err != nil {
+    return resolvedLSPTarget{}, err
+  }
+  return resolvedLSPTarget{
+    target:         target,
+    physicalCwd:    pathidentity.Location(opts.cwd),
+    physicalTarget: pathidentity.Location(target),
+    logicalRoot:    opts.projectIdentity.LogicalProjectRoot,
+  }, nil
+}
+
+func (r resolvedLSPTarget) hasSegment(segment string) bool {
+  if r.logicalRoot != "" && projectPathHasSegment(r.logicalRoot, r.target, segment) {
+    return true
+  }
+  return projectPathHasSegment(r.physicalCwd, r.physicalTarget, segment)
+}
+
+func (r resolvedLSPTarget) insideCwd() bool {
+  _, ok := projectRelativePath(r.physicalCwd, r.physicalTarget)
+  return ok
+}
+
+func lspProjectTargetHasSegment(opts *lspCommandOptions, segment string) bool {
+  resolved, err := resolveLSPTarget(opts)
   if err != nil {
     return false
   }
-  if opts.projectIdentity.LogicalProjectRoot != "" &&
-    projectPathHasSegment(opts.projectIdentity.LogicalProjectRoot, target, segment) {
-    return true
-  }
-  return projectPathHasSegment(pathidentity.Location(opts.cwd), pathidentity.Location(target), segment)
+  return resolved.hasSegment(segment)
 }
 
 func lspProjectTargetOutsideCwd(opts *lspCommandOptions) bool {
-  target, err := pathidentity.FromURI(opts.uri)
+  resolved, err := resolveLSPTarget(opts)
   if err != nil {
     return false
   }
-  _, ok := projectRelativePath(pathidentity.Location(opts.cwd), pathidentity.Location(target))
-  return !ok
+  return !resolved.insideCwd()
 }
 
 // projectRelativePath returns what file adds to cwd, or false for cwd itself and

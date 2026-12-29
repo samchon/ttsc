@@ -41,9 +41,6 @@ func (formatQuotes) Visits() []shimast.Kind {
 }
 
 func (formatQuotes) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   // JSX attribute initializers parse as plain StringLiteral, but their
   // delimiter style belongs to jsxSingleQuote rather than singleQuote.
   if parent := node.Parent; parent != nil && parent.Kind == shimast.KindJsxAttribute {

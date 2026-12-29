@@ -238,9 +238,41 @@ export const test_npm_registry_edge_cases_and_tar_headers =
       assert.equal(toTypesPackageName("@scope/pkg"), "@types/scope__pkg");
       assert.equal(toTypesPackageName("@broken"), "@types/@broken");
 
+      // Valid POSIX tar directory entry with all-NUL size field exercises parseOctal empty return 0.
+      const dirHeader = new Uint8Array(512);
+      const encoder = new TextEncoder();
+      dirHeader.set(encoder.encode("package/"), 0);
+      dirHeader[156] = "5".charCodeAt(0);
+      const pkgBody = encoder.encode(
+        JSON.stringify({ name: "fixture", version: "1.0.0" }),
+      );
+      const pkgHeader = new Uint8Array(512);
+      pkgHeader.set(encoder.encode("package/package.json"), 0);
+      pkgHeader.set(
+        encoder.encode(pkgBody.length.toString(8).padStart(11, "0")),
+        124,
+      );
+      pkgHeader[156] = "0".charCodeAt(0);
+      const pad = new Uint8Array((512 - (pkgBody.length % 512)) % 512);
+      const nulSizeTar = new Uint8Array(
+        512 + 512 + pkgBody.length + pad.length + 1024,
+      );
+      nulSizeTar.set(dirHeader, 0);
+      nulSizeTar.set(pkgHeader, 512);
+      nulSizeTar.set(pkgBody, 1024);
+      const nulSizeGz = gzipSync(nulSizeTar);
+      const nulInstalled = await installNpmFixture({
+        tarball: nulSizeGz.buffer.slice(
+          nulSizeGz.byteOffset,
+          nulSizeGz.byteOffset + nulSizeGz.byteLength,
+        ) as ArrayBuffer,
+      });
+      assert.ok(
+        "node_modules/fixture/package.json" in nulInstalled.compilerFiles,
+      );
+
       // Invalid non-octal entry size in tar header offset 124..136.
       const badTar = new Uint8Array(1536);
-      const encoder = new TextEncoder();
       badTar.set(encoder.encode("package/a.js"), 0);
       badTar.set(encoder.encode("notoctal"), 124);
       badTar[156] = "0".charCodeAt(0);
@@ -271,8 +303,11 @@ export const test_npm_registry_edge_cases_and_tar_headers =
         /integrity/,
       );
 
-      // Stream cancel() rejection during overflow is swallowed cleanly so the byte-limit error surfaces.
+      // Stream cancel() rejection during overflow is swallowed cleanly so the byte-limit error surfaces,
+      // and cancel() receives the actual Error reason once (no redundant double-cancel).
       let overflowPulls = 0;
+      let overflowCancelCalls = 0;
+      let overflowCancelReason: unknown;
       const rejectingOverflowFetch = async () =>
         new Response(
           new ReadableStream<Uint8Array>({
@@ -281,7 +316,9 @@ export const test_npm_registry_edge_cases_and_tar_headers =
               controller.enqueue(new Uint8Array([1, 2, 3]));
               if (overflowPulls >= 3) controller.close();
             },
-            cancel() {
+            cancel(reason) {
+              overflowCancelCalls++;
+              overflowCancelReason = reason;
               return Promise.reject(new Error("cancel failed on overflow"));
             },
           }),
@@ -296,17 +333,25 @@ export const test_npm_registry_edge_cases_and_tar_headers =
           ),
         /compressed byte limit/,
       );
+      assert.equal(overflowCancelCalls, 1);
+      assert.ok(
+        overflowCancelReason instanceof Error,
+        "overflow stream cancel must pass the Error reason",
+      );
 
       // Stream cancel() rejection during mid-read abort is swallowed cleanly so the abort reason surfaces.
       const midReadAbort = new AbortController();
+      let abortCancelCalls = 0;
       const rejectingAbortFetch = async () =>
         new Response(
           new ReadableStream<Uint8Array>({
             pull() {
-              midReadAbort.abort(new Error("mid-read stop"));
-              return new Promise(() => {});
+              queueMicrotask(() =>
+                midReadAbort.abort(new Error("mid-read stop")),
+              );
             },
             cancel() {
+              abortCancelCalls++;
               return Promise.reject(new Error("cancel failed on abort"));
             },
           }),
@@ -320,6 +365,11 @@ export const test_npm_registry_edge_cases_and_tar_headers =
             validateNpmByteLimit(64, "compressed"),
           ),
         /mid-read stop/,
+      );
+      assert.equal(
+        abortCancelCalls,
+        1,
+        "mid-read abort must invoke ReadableStream cancel()",
       );
 
       // Response body.cancel() rejection during post-fetch abort handoff is swallowed cleanly.

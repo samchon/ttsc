@@ -563,7 +563,7 @@ func (c *checked) writes(source *ast.File) {
     case *ast.CallExpr:
       switch function := ast.Unparen(node.Fun).(type) {
       case *ast.Ident:
-        if builtin, _ := c.types.Uses[function].(*types.Builtin); builtin != nil && slices.Contains([]string{"clear", "copy", "delete"}, builtin.Name()) {
+        if builtin, _ := c.types.Uses[function].(*types.Builtin); builtin != nil && slices.Contains([]string{"append", "clear", "copy", "delete"}, builtin.Name()) {
           write(node.Args[0], true)
         }
       case *ast.SelectorExpr:

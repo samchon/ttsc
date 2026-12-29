@@ -67,8 +67,8 @@ type T struct{}
 // calls.
 //
 //  1. Build a synthetic Go package on disk containing direct, aliased, slice,
-//     builtin (`clear`, `copy`, `delete`), atomic, `sync.Map`, and unknown
-//     `syscall` calls alongside clean local operations.
+//     builtin (`append`, `clear`, `copy`, `delete`), atomic, `sync.Map`, and
+//     unknown `syscall` calls alongside clean local operations.
 //  2. Inspect the package in process through `inspect` with an in-memory
 //     synthetic importer (no child `go` process and no `GOROOT` lookup).
 //  3. Require exact refusal substrings for every forbidden operation and zero
@@ -111,6 +111,7 @@ func TestForbidden(t *testing.T) {
   clear(GlobalSlice)
   copy(GlobalSlice, []int{4})
   delete(GlobalMap, "a")
+  _ = append(GlobalSlice[:0], 7)
   GlobalAtomic.Store(5)
   GlobalSyncMap.Store("k", "v")
   _ = syscall.Rmdir("")
@@ -149,9 +150,10 @@ func TestAllowed(t *testing.T) {
     {"sample_test.go:15:", "A test changes sample.GlobalSlice"},
     {"sample_test.go:16:", "A test changes sample.GlobalSlice"},
     {"sample_test.go:17:", "A test changes sample.GlobalMap"},
-    {"sample_test.go:18:", "A test changes sample.GlobalAtomic"},
-    {"sample_test.go:19:", "A test changes sample.GlobalSyncMap"},
-    {"sample_test.go:20:", "syscall.Rmdir is unknown to the guard of the unit tests"},
+    {"sample_test.go:18:", "A test changes sample.GlobalSlice"},
+    {"sample_test.go:19:", "A test changes sample.GlobalAtomic"},
+    {"sample_test.go:20:", "A test changes sample.GlobalSyncMap"},
+    {"sample_test.go:21:", "syscall.Rmdir is unknown to the guard of the unit tests"},
   } {
     matched := slices.ContainsFunc(refusals, func(got string) bool {
       return strings.Contains(got, want.line) && strings.Contains(got, want.substr)
@@ -161,7 +163,7 @@ func TestAllowed(t *testing.T) {
     }
   }
   for _, got := range refusals {
-    if strings.Contains(got, "sample_test.go:2") && !strings.Contains(got, "sample_test.go:20:") {
+    if strings.Contains(got, "sample_test.go:2") && !strings.Contains(got, "sample_test.go:20:") && !strings.Contains(got, "sample_test.go:21:") {
       t.Errorf("unexpected refusal in TestAllowed: %s", got)
     }
     if strings.Contains(got, "sample_test.go:3") {

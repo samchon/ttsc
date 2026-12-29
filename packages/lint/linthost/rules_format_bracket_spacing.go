@@ -50,9 +50,6 @@ func (formatBracketSpacing) Visits() []shimast.Kind {
 }
 
 func (formatBracketSpacing) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   opts, _ := formatBracketSpacingOptionsCache.getForContext(ctx)
   spacing := true
   if opts.Spacing != nil {

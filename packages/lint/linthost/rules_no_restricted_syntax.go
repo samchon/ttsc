@@ -60,9 +60,6 @@ func (noRestrictedSyntax) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (noRestrictedSyntax) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || node == nil {
-    return
-  }
   options, err := noRestrictedSyntaxOptionsCache.getForContext(ctx)
   if err != nil {
     // Engine construction already records this as ConfigError. Check stays

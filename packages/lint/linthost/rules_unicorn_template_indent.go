@@ -128,9 +128,6 @@ func (unicornTemplateIndent) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornTemplateIndent) Check(ctx *Context, root *shimast.Node) {
-  if ctx == nil || ctx.File == nil || root == nil {
-    return
-  }
   options, err := unicornTemplateIndentOptionsCache.getForContext(ctx)
   if err != nil {
     // Engine construction reports malformed options as a configuration error.

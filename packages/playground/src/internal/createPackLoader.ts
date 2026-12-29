@@ -70,13 +70,18 @@ function start(
   };
   const read = async (): Promise<Record<string, string>> => {
     const response = await Promise.race([transport(url, { signal }), aborted]);
-    if (!response.ok)
-      throw new Error(`${name}: failed to fetch ${url}: ${response.status}`);
-    phase = `reading JSON from ${url}`;
-    const pack: unknown = await Promise.race([response.json(), aborted]);
-    if (!isPack(pack))
-      throw new Error(`${name}: expected a source-text record map.`);
-    return pack;
+    try {
+      if (!response.ok)
+        throw new Error(`${name}: failed to fetch ${url}: ${response.status}`);
+      phase = `reading JSON from ${url}`;
+      const pack: unknown = await Promise.race([response.json(), aborted]);
+      if (!isPack(pack))
+        throw new Error(`${name}: expected a source-text record map.`);
+      return pack;
+    } catch (error) {
+      void response.body?.cancel().catch(() => undefined);
+      throw error;
+    }
   };
   load.promise = read()
     .catch((error: unknown) => {

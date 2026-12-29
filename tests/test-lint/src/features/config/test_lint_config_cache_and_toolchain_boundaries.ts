@@ -287,6 +287,19 @@ export function test_lint_config_cache_and_toolchain_boundaries(): void {
     assert.equal(
       configDependenciesAreCurrent([
         {
+          digest: "not-a-valid-sha256-digest",
+          identityStable: true,
+          kind: "file",
+          path: filePath,
+          realpath: realFile,
+          scope: "watch",
+        },
+      ]),
+      false,
+    );
+    assert.equal(
+      configDependenciesAreCurrent([
+        {
           digest: fileHash,
           identityStable: true,
           kind: "file",
@@ -621,6 +634,20 @@ export function test_lint_config_cache_and_toolchain_boundaries(): void {
     );
     assert.equal(crossVolumeResult, "D:\\ambient-temp\\ttsc-lint-cfg-ok");
     assert.deepEqual(removedDirs, ["C:\\junction-target\\ttsc-lint-cfg-bad"]);
+    // Ambient candidate pointing to a regular file is skipped cleanly
+    assert.equal(
+      createConfigLoaderTempDirectory(
+        "D:\\project\\lint.config.ts",
+        "C:\\other-sys",
+        undefined,
+        "D:\\project",
+        { TMPDIR: "D:\\ambient-file", TEMP: "D:\\ambient-temp" },
+        makeVolume({
+          isDirectory: (loc) => loc !== "D:\\ambient-file",
+        }),
+      ),
+      "D:\\ambient-temp\\ttsc-lint-cfg-0001",
+    );
     // Missing projectRoot falls through to ambient candidate cleanly
     assert.equal(
       createConfigLoaderTempDirectory(
@@ -808,6 +835,8 @@ export function test_lint_config_cache_and_toolchain_boundaries(): void {
     }
     const noTsconfigCtx = {
       ...LintConfigCase.context(entryCfg, diamondRoot),
+      plugin: { transform: "@ttsc/lint" },
+      pluginConfigDir: undefined,
       tsconfig: "",
     };
     const noTsconfigDesc = describeLintPlugin(noTsconfigCtx, {

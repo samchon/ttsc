@@ -17,6 +17,7 @@ import { systemTempOutsideProject } from "../../../internal/systemTempOutsidePro
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { ttscPackageVersion } from "../../../plugin/internal/source/ttscPackageVersion";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
+import { BoundedRuntimeCache } from "./BoundedRuntimeCache";
 import { CommonJsRuntimeSource } from "./CommonJsRuntimeSource";
 import type { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { JavaScriptExportMetadata } from "./JavaScriptExportMetadata";
@@ -32,7 +33,6 @@ import type { RuntimeHookOptions } from "./RuntimeHookOptions";
 import { RuntimeLoaderCapabilities } from "./RuntimeLoaderCapabilities";
 import type { RuntimeManifest } from "./RuntimeManifest";
 import type { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
-import { RuntimeProjectMarker } from "./RuntimeProjectMarker";
 import { RuntimeSpecifierRescue } from "./RuntimeSpecifierRescue";
 import { TypeScriptExportScan } from "./TypeScriptExportScan";
 import { advertiseTypeScriptExtensions } from "./advertiseTypeScriptExtensions";
@@ -98,7 +98,7 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * @evidence contracts/portability.md#os-neutral-implementation Node URL conversion, native filesystem paths and physical resolution preserve OS spelling boundaries. Actual public-hook probes select runtime capabilities, native emit uses executable arguments without shell interpolation, and unresolved filesystem observation refuses reusable descriptor proof.
  * @evidence contracts/performance.md#efficient-algorithms Source ownership indexes replace repeated whole-emit scans with indexed source/native-identity queries. On runtimes whose require.resolve consults public hooks and whose loader keeps native require, CommonJS JavaScript loads pass through without reading, parsing or rewriting source, and CommonJS TypeScript loads omit CommonJsRuntimeSource.prepare. Export discovery processes source/emit bytes, reexport edges, native resolution and Set/name unions under traversal-local seen sets; separate roots can repeat traversal. Config-chain validation reads discovered inputs and shares ancestor metadata inspections within each before/after batch. Compiler identity brackets and streams executable bytes on valid lookups, refusing failed observations. Native build/name-scan/orphan paths add compilation, path/metadata/IO cost; recursive graphs remain subject to stack limits.
  * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection memoizes once per directory for the process lifetime outside descriptor recording (which always probes candidates afresh). Descriptor resolutions share one recorder (PluginDescriptorInputRecorder), which reads each input once and keeps that first reading authoritative. Project and failed-build memos use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Entry URL tracking (`runtimeEntryUrls`, `esmEntryUrls`), nearest-config memos (`nearestConfigs`), and served-build reverse maps (`servedBuilds`) use bounded FIFO caps. A failed dependency publication releases its private bundle before checking removal authority. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Entry URL tracking (`runtimeEntryUrls`, `esmEntryUrls`), nearest-config memos (`nearestConfigs`), owning-config caches (`ownerConfigs`, `ownerExpansions`), and served-build reverse maps (`servedBuilds`) use bounded FIFO caps. A failed dependency publication releases its private bundle before checking removal authority. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
  */
 export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
   if (options.prepareEntry !== undefined) {
@@ -279,29 +279,8 @@ function resolveCommonJsRequest(
 const MAX_ENTRY_URLS = 4096;
 const MAX_SERVED_BUILDS = 8192;
 const MAX_NEAREST_CONFIGS = 4096;
-
-function rememberInSet<T>(set: Set<T>, value: T, limit: number): void {
-  if (set.has(value)) return;
-  if (set.size >= limit) {
-    const oldest = set.values().next().value;
-    if (oldest !== undefined) set.delete(oldest);
-  }
-  set.add(value);
-}
-
-function rememberInMap<K, V>(
-  map: Map<K, V>,
-  key: K,
-  value: V,
-  limit: number,
-): void {
-  map.delete(key);
-  if (map.size >= limit) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-  map.set(key, value);
-}
+const MAX_OWNER_CONFIGS = 1024;
+const MAX_OWNER_EXPANSIONS = 512;
 
 const {
   isRelativeSpecifier,
@@ -371,14 +350,16 @@ let prepareRuntimeEntry: ((filename: string) => RuntimeManifest) | undefined;
 let onDependencyCompile: ((tsconfig: string) => void) | undefined;
 
 /** TypeScript URLs resolved at a JavaScript-to-TypeScript entry boundary. */
-const runtimeEntryUrls = new Set<string>();
+const runtimeEntryUrls = new BoundedRuntimeCache.FifoSet<string>(
+  MAX_ENTRY_URLS,
+);
 
 /**
  * The process entry, where Node's ESM loader opens it: resolved with no parent
  * and without the `require` condition, as an `--import` preload makes Node run
  * every entry. The facade of a CommonJS entry loads it as the main module.
  */
-const esmEntryUrls = new Set<string>();
+const esmEntryUrls = new BoundedRuntimeCache.FifoSet<string>(MAX_ENTRY_URLS);
 
 /**
  * Rescue an extensionless or directory relative specifier that Node's resolver
@@ -449,7 +430,7 @@ function resolve(
       if (url !== undefined) return { shortCircuit: true, url };
     }
     if (context.parentURL === undefined && !hasCondition(context, "require"))
-      rememberInSet(esmEntryUrls, result.url, MAX_ENTRY_URLS);
+      esmEntryUrls.add(result.url);
     return result;
   } finally {
     PluginDescriptorInputRecorder.end(observation, selected, failure);
@@ -489,7 +470,7 @@ function rememberRuntimeEntry(
       !context.parentURL.startsWith("file:") ||
       !isTypeScriptSource(fileURLToPath(context.parentURL)))
   ) {
-    rememberInSet(runtimeEntryUrls, result.url, MAX_ENTRY_URLS);
+    runtimeEntryUrls.add(result.url);
   }
   return result;
 }
@@ -1555,7 +1536,7 @@ function serveBuiltDependency(
   if (emitted === null) {
     return null;
   }
-  rememberInMap(servedBuilds, real, built, MAX_SERVED_BUILDS);
+  servedBuilds.set(real, built);
   return {
     emittedFile: emitted,
     moduleOptions: built.moduleOptions,
@@ -1570,7 +1551,10 @@ function serveBuiltDependency(
  * its physical path, so a relative import inside it resolves to what that build
  * compiled ({@link compiledSourceOf}).
  */
-const servedBuilds = new Map<string, DependencyBuildGeneration.BuiltProject>();
+const servedBuilds = new BoundedRuntimeCache.FifoMap<
+  string,
+  DependencyBuildGeneration.BuiltProject
+>(MAX_SERVED_BUILDS);
 
 /**
  * The TypeScript source a relative import of a served module names, where
@@ -1752,8 +1736,7 @@ function buildRoot(
   const { cacheDir, metaPath, compilerProof, plugins, canChange } = paths;
   const {
     DependencyBuildGeneration,
-    EmitOwnershipIndex,
-    RuntimeEmitProvenance,
+    DependencyGenerationLifecycle,
     buildSingleRootProject,
     projectModuleOptions,
     resolvePhysicalPath,
@@ -1769,14 +1752,7 @@ function buildRoot(
     cacheDir,
     generation,
   );
-  if (canChange === undefined)
-    fs.rmSync(emitDir, { force: true, recursive: true });
-  else {
-    if (!canChange(emitDir))
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.mkdirSync(emitDir);
-  }
+  DependencyGenerationLifecycle.prepareEmitDir(cacheDir, emitDir, canChange);
   try {
     const compilerCacheDir = dependencyCompilerCache(project.root, cacheDir);
     const { parkIn, runtimeCacheDir } = dependencyRuntimeStore(
@@ -1808,57 +1784,26 @@ function buildRoot(
       tsconfig,
     });
     const emittedProjectMarkers =
-      canChange === undefined
-        ? undefined
-        : RuntimeProjectMarker.capture(emitDir, built.emittedSources ?? {});
-    if (
-      !runtimeBuildPath().readDependencyCache.canUseEmit(
+      DependencyGenerationLifecycle.verifyEmitMarkers(
         emitDir,
-        emitDir,
-        built.emittedSources ?? {},
+        built.emittedSources,
         canChange,
-        emittedProjectMarkers,
-      )
-    )
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    const rootDir = resolvePhysicalPath(built.rootDir);
-    const moduleOptions = projectModuleOptions(built.project.compilerOptions);
-    const outputs = EmitOwnershipIndex.listOutputs(
-      emitDir,
-      built.bundledOutputs === true,
-    );
-    const emittedSources = built.emittedSources;
-    const emittedSourceProofFailures = built.emittedSourceProofFailures;
-    if (!RuntimeEmitProvenance.isRecord(emittedSources)) {
-      throw new Error(
-        `ttsx: root build of ${source} did not report authoritative emit provenance`,
       );
-    }
-    assertCompilerStillCurrent(tsconfig, compilerProof);
-    DependencyBuildGeneration.publish(
-      metaPath,
-      {
-        generation,
-        bundledOutputs: built.bundledOutputs,
-        moduleOptions,
-        outputs,
-        rootDir,
-        emittedSources,
-        emittedProjectMarkers,
-        emittedSourceProofFailures,
-      },
-      input,
-    );
-    return {
-      emitDir,
+    return DependencyGenerationLifecycle.finalize({
       bundledOutputs: built.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
+      emitDir,
       emittedProjectMarkers,
-      emittedSourceProofFailures,
-    };
+      emittedSourceProofFailures: built.emittedSourceProofFailures,
+      emittedSources: built.emittedSources,
+      generation,
+      input,
+      metaPath,
+      missingProvenanceMessage: `ttsx: root build of ${source} did not report authoritative emit provenance`,
+      moduleOptions: projectModuleOptions(built.project.compilerOptions),
+      rootDir: resolvePhysicalPath(built.rootDir),
+      assertCompilerCurrent: () =>
+        assertCompilerStillCurrent(tsconfig, compilerProof),
+    });
   } catch (error) {
     return abandonDependencyGeneration(error, emitDir, canChange);
   }
@@ -2289,8 +2234,7 @@ function buildDependency(
   const canChangeRuntimeBuild = paths.canChange;
   const {
     DependencyBuildGeneration,
-    EmitOwnershipIndex,
-    RuntimeEmitProvenance,
+    DependencyGenerationLifecycle,
     dependencyBuildRejection,
     privateRuntimeRootDir,
     projectModuleOptions,
@@ -2310,14 +2254,11 @@ function buildDependency(
     cacheDir,
     generation,
   );
-  if (canChangeRuntimeBuild === undefined)
-    fs.rmSync(emitDir, { force: true, recursive: true });
-  else {
-    if (!canChangeRuntimeBuild(emitDir))
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.mkdirSync(emitDir);
-  }
+  DependencyGenerationLifecycle.prepareEmitDir(
+    cacheDir,
+    emitDir,
+    canChangeRuntimeBuild,
+  );
   // One runBuild hands off at most one publication, fresh or adopted. Keep it
   // here until the marker commits. The worker skips publishPrebuilt on any
   // failure, so queuing earlier would strand this request's lock (#3515).
@@ -2400,19 +2341,11 @@ function buildDependency(
     if (rejection !== undefined) throw rejection;
     // An emit can still produce usable JavaScript alongside diagnostics.
     const emittedProjectMarkers =
-      canChangeRuntimeBuild === undefined
-        ? undefined
-        : RuntimeProjectMarker.capture(emitDir, result.emittedSources ?? {});
-    if (
-      !runtimeBuildPath().readDependencyCache.canUseEmit(
+      DependencyGenerationLifecycle.verifyEmitMarkers(
         emitDir,
-        emitDir,
-        result.emittedSources ?? {},
+        result.emittedSources,
         canChangeRuntimeBuild,
-        emittedProjectMarkers,
-      )
-    )
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
+      );
     if (
       !DependencyBuildGeneration.emittedAnything(
         emitDir,
@@ -2446,42 +2379,23 @@ function buildDependency(
     }
     // Absence above serves and publishes nothing. Every actual emitted byte
     // still requires the selected producer's authoritative ownership record.
-    const emittedSources = result.emittedSources;
-    const emittedSourceProofFailures = result.emittedSourceProofFailures;
-    if (!RuntimeEmitProvenance.isRecord(emittedSources)) {
-      throw new Error(
-        `ttsx: dependency build of ${tsconfig} did not report authoritative emit provenance`,
-        { cause: result },
-      );
-    }
-    const rootDir = resolveDependencySourceRoot(project);
-    const moduleOptions = projectModuleOptions(project.compilerOptions);
-    const outputs = EmitOwnershipIndex.listOutputs(
-      emitDir,
-      result.bundledOutputs === true,
-    );
-    assertCompilerStillCurrent(tsconfig, compilerProof);
-    DependencyBuildGeneration.publish(metaPath, {
-      generation,
+    const published = DependencyGenerationLifecycle.finalize({
       bundledOutputs: result.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
+      emitDir,
       emittedProjectMarkers,
-      emittedSourceProofFailures,
+      emittedSourceProofFailures: result.emittedSourceProofFailures,
+      emittedSources: result.emittedSources,
+      generation,
+      metaPath,
+      missingProvenanceCause: result,
+      missingProvenanceMessage: `ttsx: dependency build of ${tsconfig} did not report authoritative emit provenance`,
+      moduleOptions: projectModuleOptions(project.compilerOptions),
+      rootDir: resolveDependencySourceRoot(project),
+      assertCompilerCurrent: () =>
+        assertCompilerStillCurrent(tsconfig, compilerProof),
     });
     if (publication !== undefined) prebuiltPublications.push(publication);
-    return {
-      emitDir,
-      bundledOutputs: result.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
-      emittedProjectMarkers,
-      emittedSourceProofFailures,
-    };
+    return published;
   } catch (error) {
     publication?.abandon();
     return abandonDependencyGeneration(error, emitDir, canChangeRuntimeBuild);
@@ -2530,8 +2444,7 @@ function owningTsconfig(real: string): string | null {
       real,
       recordPluginDescriptorProjectInputs,
     );
-    if (!recording)
-      rememberInMap(nearestConfigs, directory, nearest, MAX_NEAREST_CONFIGS);
+    if (!recording) nearestConfigs.set(directory, nearest);
   }
   if (nearest === null) return null;
   // The project this selects is built once per process (`ensureProjectBuilt`),
@@ -2554,21 +2467,33 @@ function owningTsconfig(real: string): string | null {
  * What each config `owningTsconfig` read declares as references, with the
  * metadata it had; an unchanged one is not parsed again per module.
  */
-const ownerConfigs: NonNullable<
-  Parameters<
-    typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
-  >[0]["configs"]
-> = new Map();
+const ownerConfigs = new BoundedRuntimeCache.FifoMap<
+  string,
+  NonNullable<
+    Parameters<
+      typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
+    >[0]["configs"]
+  > extends Map<string, infer V>
+    ? V
+    : never
+>(MAX_OWNER_CONFIGS);
 
 /** The nearest config of each directory a served module lived in. */
-const nearestConfigs = new Map<string, string | null>();
+const nearestConfigs = new BoundedRuntimeCache.FifoMap<string, string | null>(
+  MAX_NEAREST_CONFIGS,
+);
 
 /** Reference roots `owningTsconfig` expanded in this process, by config. */
-const ownerExpansions: NonNullable<
-  Parameters<
-    typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
-  >[0]["expansions"]
-> = new Map();
+const ownerExpansions = new BoundedRuntimeCache.FifoMap<
+  string,
+  NonNullable<
+    Parameters<
+      typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
+    >[0]["expansions"]
+  > extends Map<string, infer V>
+    ? V
+    : never
+>(MAX_OWNER_EXPANSIONS);
 
 function readFileOrNull(file: string | null): string | null {
   if (file === null) {
