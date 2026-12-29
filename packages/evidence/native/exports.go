@@ -285,14 +285,13 @@ func traverseEntryUnits(
 ) traversedPopulation {
   byID := map[string]*evidenceUnit{}
   order := []string{}
-  candidates := newOwnedUnitIndex(loader)
   exports := newTypeScriptExportResolver(loader, entries)
   for _, entry := range entries {
     for _, symbol := range exports.traverse(entry, nil, map[string]bool{}, false) {
       if symbol.Local == "" {
         continue
       }
-      for _, unit := range candidates.of(symbol.Path, symbol.Local) {
+      for _, unit := range exports.owned.of(symbol.Path, symbol.Local) {
         // Local is one module export, including a quoted name containing a dot.
         suffix := unit.Identity[1:]
         // A type-only edge exposes no value, so nothing reached only through

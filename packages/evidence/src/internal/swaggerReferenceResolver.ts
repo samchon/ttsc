@@ -183,21 +183,41 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
   /** Settles targets that all reach each other, or a single one. */
   const settleGroup = (targets: ITarget[]): void => {
     const group = new Set(targets.map((target) => target.pointer));
-    const texts = writeOut(targets, group);
+    let named: { members: Record<string, unknown>; tally: ITally } | undefined;
+    if (targets.length > 1) {
+      // The text of each target holds every other one at least once, nested in
+      // the worst case. Compute the named form once and reuse it if expansion
+      // exceeds the inline size budget.
+      const tally = emptyTally();
+      const members = nameEachOther(targets, {
+        tally,
+        group,
+        openObjects: new Set(),
+        memo: new Map(),
+      });
+      named = { members, tally };
+    }
+    const texts =
+      named !== undefined && named.tally.size * targets.length > MAX_INLINE_SIZE
+        ? undefined
+        : writeOut(targets, group);
     if (texts !== undefined) {
       for (const [pointer, text] of texts) settled.set(pointer, text);
       return;
     }
-    const tally = emptyTally();
-    const members = nameEachOther(targets, {
-      tally,
-      group,
-      openObjects: new Set(),
-      memo: new Map(),
-    });
+    if (named === undefined) {
+      const tally = emptyTally();
+      const members = nameEachOther(targets, {
+        tally,
+        group,
+        openObjects: new Set(),
+        memo: new Map(),
+      });
+      named = { members, tally };
+    }
     const digest = canonicalDigest({
-      components: [...tally.components].sort(),
-      members,
+      components: [...named.tally.components].sort(),
+      members: named.members,
     });
     for (const pointer of group) settled.set(pointer, { digest });
   };
@@ -216,18 +236,6 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
     targets: ITarget[],
     group: ReadonlySet<string>,
   ): Map<string, IWrittenTarget> | undefined => {
-    if (targets.length > 1) {
-      // The text of each target holds every other one at least once, nested in
-      // the worst case. So this also bounds the depth of the walk below.
-      const tally = emptyTally();
-      nameEachOther(targets, {
-        tally,
-        group,
-        openObjects: new Set(),
-        memo: new Map(),
-      });
-      if (tally.size * targets.length > MAX_INLINE_SIZE) return undefined;
-    }
     const texts = new Map<string, IWrittenTarget>();
     const budget = { left: MAX_INLINE_SIZE };
     const memo = new Map<object, IMemoizedNode>();
@@ -364,11 +372,14 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
     for (const [key, element] of Object.entries(holder)) {
       if (element === undefined || (key === "$ref" && referring)) continue;
       spend(state, key.length);
-      if (isData(holder, key)) {
-        const data = emptyTally();
-        own.push([key, literalValue(element, data)]);
-        spend(state, data.size);
-      } else own.push([key, walk(element, state)]);
+      if (isData(holder, key))
+        own.push([
+          key,
+          literalValue(element, undefined, undefined, (size) =>
+            spend(state, size),
+          ),
+        ]);
+      else own.push([key, walk(element, state)]);
     }
     return Object.fromEntries(own);
   };
@@ -407,9 +418,14 @@ export const literalValue = (
   value: unknown,
   tally?: ITally,
   open: Set<object> = new Set<object>(),
+  onSpend?: (size: number) => void,
 ): unknown => {
+  const charge = (size: number): void => {
+    if (onSpend !== undefined) onSpend(size);
+    else if (tally !== undefined) tally.size += size;
+  };
   if (value === null || typeof value !== "object") {
-    if (tally !== undefined) tally.size += String(value).length;
+    charge(String(value).length);
     return value;
   }
   if (open.has(value))
@@ -417,11 +433,11 @@ export const literalValue = (
   open.add(value);
   try {
     return Array.isArray(value)
-      ? value.map((element) => literalValue(element, tally, open))
+      ? value.map((element) => literalValue(element, tally, open, onSpend))
       : Object.fromEntries(
           Object.entries(value).map(([key, element]) => {
-            if (tally !== undefined) tally.size += key.length;
-            return [key, literalValue(element, tally, open)];
+            charge(key.length);
+            return [key, literalValue(element, tally, open, onSpend)];
           }),
         );
   } finally {

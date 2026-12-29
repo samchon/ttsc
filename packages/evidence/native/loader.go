@@ -523,14 +523,8 @@ func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
     return physicalTypeScriptPath(cleaned, loader.inputs)
   }
   candidate := filepath.Join(dirIdentity.Path, filepath.Base(cleaned))
-  if info, err := loader.inputs.Lstat(candidate); err == nil && info.Mode().IsRegular() {
-    // The directory is already physical. A regular file is that directory
-    // plus its name; EvalSymlinks would walk the whole path again. A short
-    // name still needs the native expansion.
-    if !strings.Contains(candidate, "~") {
-      return candidate, true
-    }
-    return expandTypeScriptPath(candidate, loader.inputs), true
+  if resolved, ok := resolveSettledRegularFile(candidate, loader.inputs); ok {
+    return resolved, true
   }
   return physicalTypeScriptPath(candidate, loader.inputs)
 }

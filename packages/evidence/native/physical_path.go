@@ -113,6 +113,20 @@ func physicalTypeScriptPath(absolute string, inputs evidenceInputReader) (string
   return current, false
 }
 
+// resolveSettledRegularFile resolves a regular file inside an already-physical
+// directory without re-walking every ancestor via EvalSymlinks. Links,
+// non-files, and tilde-bearing short names still expand through the filesystem.
+func resolveSettledRegularFile(candidate string, inputs evidenceInputReader) (string, bool) {
+  info, err := inputs.Lstat(candidate)
+  if err != nil || !info.Mode().IsRegular() {
+    return "", false
+  }
+  if !strings.Contains(filepath.Base(candidate), "~") {
+    return candidate, true
+  }
+  return expandTypeScriptPath(candidate, inputs), true
+}
+
 // expandTypeScriptPath expands the deepest existing prefix so Windows short
 // names do not reappear when EvalSymlinks cannot read an unsaved or deleted
 // path, then restores the missing suffix without changing its case.
