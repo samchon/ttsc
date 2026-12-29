@@ -397,9 +397,6 @@ func reactIsComponentClass(class *shimast.Node) bool {
 
 func checkReactNoFindDOMNode(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil {
-    return
-  }
   if identifierText(call.Expression) == "findDOMNode" || reactIsNamedPropertyCall(call, "findDOMNode") {
     ctx.Report(node, "Do not use findDOMNode.")
   }
@@ -617,31 +614,17 @@ func checkReactJSXNoUselessFragment(ctx *Context, node *shimast.Node) {
 // JsxSelfClosingElement is included so an empty `<Fragment />` is still
 // considered a useless wrapper.
 func reactUselessFragmentChildren(node *shimast.Node) (*shimast.NodeList, bool) {
-  if node == nil {
-    return nil, false
-  }
   switch node.Kind {
   case shimast.KindJsxFragment:
-    frag := node.AsJsxFragment()
-    if frag == nil {
-      return nil, false
-    }
-    return frag.Children, true
+    return node.AsJsxFragment().Children, true
   case shimast.KindJsxElement:
     el := node.AsJsxElement()
-    if el == nil || el.OpeningElement == nil {
-      return nil, false
-    }
     if !reactIsFragmentTagName(el.OpeningElement.TagName()) {
       return nil, false
     }
     return el.Children, true
   case shimast.KindJsxSelfClosingElement:
-    el := node.AsJsxSelfClosingElement()
-    if el == nil {
-      return nil, false
-    }
-    if !reactIsFragmentTagName(el.TagName) {
+    if !reactIsFragmentTagName(node.AsJsxSelfClosingElement().TagName) {
       return nil, false
     }
     return nil, true
@@ -893,9 +876,6 @@ func reactIsMapCallback(ctx *Context, fn *shimast.Node) bool {
 }
 
 func reactIsNamedPropertyCall(call *shimast.CallExpression, name string) bool {
-  if call == nil {
-    return false
-  }
   _, prop, ok := propertyAccessParts(call.Expression)
   return ok && prop == name
 }
