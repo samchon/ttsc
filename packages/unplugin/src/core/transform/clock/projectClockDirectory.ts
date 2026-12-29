@@ -4,6 +4,7 @@ import { ProcessIdentity } from "ttsc/internal/process";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import { sweepAbandonedWatchProbes } from "../tracker/broker/sweepAbandonedWatchProbes";
+import { BoundedMap } from "../utils/BoundedMap";
 import { ExitRemoval } from "../utils/ExitRemoval";
 import { ClockProbe } from "./ClockProbe";
 
@@ -30,13 +31,13 @@ import { ClockProbe } from "./ClockProbe";
  * @evidence contracts/portability.md#os-neutral-implementation The installation owner qualifies native components; no drive or platform name is inspected.
  * @evidence contracts/performance.md#efficient-algorithms The first call per root resolves the installation and lists one directory; later calls cost one mkdir attempt.
  * @evidence contracts/performance.md#reuse-equivalent-work The resolved directory serves every later mint of that root, and a removed one is created again.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One memo entry per project root and one registered removal per directory; removal at exit is best effort.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Retains at most 64 least-recently-used project-root memo entries via BoundedMap plus one registered exit removal per directory; removal at exit is best effort.
  */
 export function projectClockDirectory(
   /** Project whose installation holds the directory. */
   projectRoot: string,
 ): string | undefined {
-  let directory = DIRECTORIES.get(projectRoot);
+  let directory = BoundedMap.touch(DIRECTORIES, projectRoot);
   try {
     if (directory === undefined) {
       const parent = systemTempOutsideProject.installationTemp(projectRoot);
@@ -46,7 +47,7 @@ export function projectClockDirectory(
         parent,
         `${ClockProbe.DIRECTORY_PREFIX}${ProcessIdentity.name()}`,
       );
-      DIRECTORIES.set(projectRoot, directory);
+      BoundedMap.set(DIRECTORIES, projectRoot, directory, MAX_DIRECTORIES);
       ExitRemoval.register(directory);
     }
     fs.mkdirSync(directory, { mode: 0o700, recursive: true });
@@ -57,4 +58,5 @@ export function projectClockDirectory(
   }
 }
 
+const MAX_DIRECTORIES = 64;
 const DIRECTORIES = new Map<string, string>();

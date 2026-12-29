@@ -4,6 +4,7 @@ import { CallbackScope } from "ttsc/internal/callback-scope";
 import { ProcessIdentity } from "ttsc/internal/process";
 
 import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTransformFilesystemOperations";
+import { BoundedMap } from "../../utils/BoundedMap";
 import { ExitRemoval } from "../../utils/ExitRemoval";
 import { stopWatchHelper } from "../stopWatchHelper";
 import { WATCH_BROKER } from "./WATCH_BROKER";
@@ -268,7 +269,9 @@ export function openBrokeredWatch(
   };
 }
 
-/** Probe directories already prepared by this process, by project root. */
+const MAX_PROBE_DIRECTORIES = 64;
+
+/** Probe directories already prepared by this process, bounded per process. */
 const PROBE_DIRECTORIES = new Map<string, string>();
 
 /**
@@ -279,7 +282,7 @@ const PROBE_DIRECTORIES = new Map<string, string>();
  * with the process and not with the thread that named it (samchon/ttsc#3932).
  */
 function probeDirectory(probeRoot: string): string {
-  const existing = PROBE_DIRECTORIES.get(probeRoot);
+  const existing = BoundedMap.touch(PROBE_DIRECTORIES, probeRoot);
   if (existing !== undefined) return existing;
   const parent = path.join(probeRoot, "node_modules", ".cache", "ttsc");
   fs.mkdirSync(parent, { recursive: true });
@@ -289,6 +292,11 @@ function probeDirectory(probeRoot: string): string {
     `${WATCH_PROBE_DIRECTORY_PREFIX}${ProcessIdentity.name()}`,
   );
   ExitRemoval.register(directory);
-  PROBE_DIRECTORIES.set(probeRoot, directory);
+  BoundedMap.set(
+    PROBE_DIRECTORIES,
+    probeRoot,
+    directory,
+    MAX_PROBE_DIRECTORIES,
+  );
   return directory;
 }

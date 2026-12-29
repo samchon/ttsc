@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { normalizePath } from "../filesystem/normalizePath";
 import { pathIsWithin } from "../filesystem/pathIsWithin";
+import { BoundedMap } from "../utils/BoundedMap";
 import { normalizeAliases } from "./normalizeAliases";
 
 /**
@@ -49,9 +50,9 @@ import { normalizeAliases } from "./normalizeAliases";
  *   by the reporting owner; compiler-output identity reuse belongs to callers.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Classification/output maps and copies are call-local, while returned own
- *   mappings transfer to the caller. The reporting helper retains one description
- *   per noticed find string for this loaded module's lifetime, without a count/
- *   byte cap or reset. A description is retained even if stderr writing throws.
+ *   mappings transfer to the caller. The reporting helper retains at most 256
+ *   least-recently-used noticed find descriptions per process via BoundedMap.
+ *   A description is retained even if stderr writing throws.
  */
 export function createAliasPaths(
   aliases: unknown,
@@ -182,6 +183,8 @@ export function createAliasPaths(
  * reloads its config reports again only for a new find description, not for
  * another replacement/reason with the same find. There is no reset or cap.
  */
+const MAX_REPORTED_ALIASES = 256;
+
 const REPORTED_UNTRANSLATABLE_ALIASES = new Set<string>();
 
 /**
@@ -205,7 +208,11 @@ function reportUntranslatableAlias(
   if (REPORTED_UNTRANSLATABLE_ALIASES.has(description)) {
     return;
   }
-  REPORTED_UNTRANSLATABLE_ALIASES.add(description);
+  BoundedMap.add(
+    REPORTED_UNTRANSLATABLE_ALIASES,
+    description,
+    MAX_REPORTED_ALIASES,
+  );
   notice(
     `ttsc: the Vite alias ${description} was not forwarded to the compile, because ${reason}. Declare it in your tsconfig's "paths" if ttsc must resolve through it.\n`,
   );

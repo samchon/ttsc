@@ -7,6 +7,7 @@ import { DirectoryLock } from "ttsc/internal/lock";
 import { ProcessIdentity } from "ttsc/internal/process";
 
 import { compilerEnvironment } from "../tsconfig/compilerEnvironment";
+import { BoundedMap } from "../utils/BoundedMap";
 import { WireSchema } from "../utils/WireSchema";
 import { processIsGone } from "../utils/processIsGone";
 import { SharedCompilePayloads } from "./SharedCompilePayloads";
@@ -102,7 +103,12 @@ export interface SharedCompileStoreLimits {
   bytes: number;
 }
 
-/** Stores this process pruned on its first claim. */
+const MAX_PRUNED_STORES = 64;
+const MAX_STORE_MEMOS = 32;
+const MAX_REFUSED_STORES = 32;
+const MAX_REFUSED_FINGERPRINTS = 256;
+
+/** Stores this process pruned on its first claim, bounded per process. */
 const PRUNED = new Set<string>();
 
 /**
@@ -362,7 +368,7 @@ export async function claimSharedCompile(
     // A process's first claim brings the store within its budgets, so the
     // publications of sessions that ended are released (samchon/ttsc#2143).
     if (!PRUNED.has(store)) {
-      PRUNED.add(store);
+      BoundedMap.add(PRUNED, store, MAX_PRUNED_STORES);
       // Most processes only adopt, so what this prune learns is not retained.
       const memo: StoreMemo = { manifests: new Map(), sizes: new Map() };
       await prunePublications(shared, undefined, memo).catch(() => undefined);
@@ -554,10 +560,10 @@ function holdLock(
           if (refused.size === 0) REFUSED.delete(store);
         }
         await markUsed(store, publication);
-        let memo = MEMOS.get(store);
+        let memo = BoundedMap.touch(MEMOS, store);
         if (memo === undefined) {
           memo = { manifests: new Map(), sizes: new Map() };
-          MEMOS.set(store, memo);
+          BoundedMap.set(MEMOS, store, memo, MAX_STORE_MEMOS);
         }
         await prunePublications(shared, lock, memo);
       } catch {
@@ -1155,12 +1161,12 @@ async function readPublication(
     const reads = restoreEnvironment(value.environment, result, environment);
     if (reads === undefined) return undefined;
     const refuse = () => {
-      let refused = REFUSED.get(store);
+      let refused = BoundedMap.touch(REFUSED, store);
       if (refused === undefined) {
         refused = new Set();
-        REFUSED.set(store, refused);
+        BoundedMap.set(REFUSED, store, refused, MAX_REFUSED_STORES);
       }
-      refused.add(fingerprint);
+      BoundedMap.add(refused, fingerprint, MAX_REFUSED_FINGERPRINTS);
     };
     const section = <T>(keys: unknown, decode: (text: string) => T) =>
       SharedCompilePayloads.lazy(
