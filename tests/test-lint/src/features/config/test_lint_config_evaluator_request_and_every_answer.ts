@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/createTtscPlugin";
+import { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/internal/evaluateLintConfig";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 

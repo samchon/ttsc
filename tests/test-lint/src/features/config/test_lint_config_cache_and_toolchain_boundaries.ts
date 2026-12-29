@@ -752,6 +752,112 @@ export function test_lint_config_cache_and_toolchain_boundaries(): void {
     );
     assert.equal(Object.hasOwn(conflictDesc.hostInputHashes!, entryCfg), false);
 
+    // Additional coverage: equalDependencyEntries mismatched key count, missing
+    // directory catch in configDependenciesAreCurrent, win32 symlink digest,
+    // empty tsconfig fallback, and invalid cached plugin entry re-evaluation.
+    assert.equal(
+      normalizeConfigDependencyFingerprints([
+        {
+          digest: validHex,
+          entries: { "a.ts": otherHex },
+          identityStable: true,
+          kind: "directory",
+          path: dirPath,
+          realpath: realDir,
+          scope: "watch",
+        },
+        {
+          digest: validHex,
+          entries: { "a.ts": otherHex, "b.ts": otherHex },
+          identityStable: true,
+          kind: "directory",
+          path: dirPath,
+          realpath: realDir,
+          scope: "watch",
+        },
+      ]),
+      undefined,
+    );
+    assert.equal(
+      configDependenciesAreCurrent([
+        {
+          digest: validHex,
+          identityStable: true,
+          kind: "directory",
+          path: missingPath,
+          realpath: null,
+          scope: "watch",
+        },
+      ]),
+      false,
+    );
+    const symDir = path.join(root, "sym-dir");
+    fs.mkdirSync(symDir, { recursive: true });
+    try {
+      fs.symlinkSync(
+        filePath,
+        path.join(symDir, "link.ts"),
+        process.platform === "win32" ? "file" : undefined,
+      );
+      assert.equal(
+        configDirectoryDigest(symDir, "win32"),
+        configDirectoryDigest(symDir, "linux"),
+      );
+    } catch {
+      // Windows without symlink privilege still exercises directory digest above.
+    }
+    const noTsconfigCtx = {
+      ...LintConfigCase.context(entryCfg, diamondRoot),
+      tsconfig: "",
+    };
+    const noTsconfigDesc = describeLintPlugin(noTsconfigCtx, {
+      cached: false,
+      evaluate: () => ({
+        dependencies: [LintConfigCase.fileRecord(entryCfg)],
+        entries: [{ namespace: "shared", source: contribDir }],
+        environment: { reads: [] },
+      }),
+    });
+    assert.deepEqual(noTsconfigDesc.contributors, [
+      { name: "shared", source: contribDir },
+    ]);
+    const badCacheKey = configCacheKey(
+      "plugins",
+      entryCfg,
+      fs.readFileSync(entryCfg),
+    );
+    writeConfigCache(
+      badCacheKey,
+      {
+        dependencies: [LintConfigCase.fileRecord(entryCfg)],
+        entries: [{ namespace: "INVALID_NS", source: "relative/dir" }],
+        environment: { reads: [] },
+      },
+      entryCfg,
+      diamondRoot,
+      {},
+    );
+    let reEvaluated = 0;
+    const recoveredDesc = describeLintPlugin(
+      LintConfigCase.context(entryCfg, diamondRoot),
+      {
+        cached: true,
+        env: {},
+        evaluate: () => {
+          reEvaluated++;
+          return {
+            dependencies: [LintConfigCase.fileRecord(entryCfg)],
+            entries: [{ namespace: "shared", source: contribDir }],
+            environment: { reads: [] },
+          };
+        },
+      },
+    );
+    assert.equal(reEvaluated, 1);
+    assert.deepEqual(recoveredDesc.contributors, [
+      { name: "shared", source: contribDir },
+    ]);
+
     // removeEvaluationTempDir removes existing directory and tolerates missing ones
     removeEvaluationTempDir(tempLinkDir);
     assert.equal(fs.existsSync(tempLinkDir), false);

@@ -25,8 +25,6 @@ import {
 import { normalizeContributors } from "./internal/normalizeContributors";
 import type { ITtscLintPluginConfig } from "./structures";
 
-export { evaluateConfigWithTtsx };
-
 /** A resolved contributor: Go sub-package name + absolute source directory. */
 type TtscPluginContributor = {
   name: string;

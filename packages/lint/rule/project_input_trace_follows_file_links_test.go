@@ -102,8 +102,34 @@ func TestProjectInputTraceFollowsFileLinks(t *testing.T) {
   if listed.Touches(filepath.Join(root, "second", "missing-unrelated.ts")) {
     t.Error("claimed missing child under unrelated directory")
   }
+  // Missing child under a linked directory whose target was NOT recorded
+  // exercises the parent-directory physical-path check and returns false.
+  unrecordedDirLink := filepath.Join(root, "unrecorded-dir-link")
+  secondDir := filepath.Join(root, "second")
+  if runtime.GOOS == "windows" {
+    if err := windowsjunction.Create(unrecordedDirLink, secondDir); err != nil {
+      t.Fatal(err)
+    }
+  } else if err := os.Symlink(secondDir, unrecordedDirLink); err != nil {
+    t.Fatal(err)
+  }
+  if listed.Touches(filepath.Join(unrecordedDirLink, "missing-child.ts")) {
+    t.Error("claimed missing child under unrecorded linked directory")
+  }
+  // File symlink inside a non-linked directory pointing to an unrecorded file
+  // exercises the final fallback return false when parent has no link.
+  if runtime.GOOS != "windows" {
+    unrecordedFileLink := filepath.Join(root, "unrecorded-file-link.ts")
+    if err := os.Symlink(second, unrecordedFileLink); err != nil {
+      t.Fatal(err)
+    }
+    if listed.Touches(unrecordedFileLink) {
+      t.Error("claimed unrecorded file symlink")
+    }
+  }
 
-  // WalkProjectInputs honors fs.SkipDir returned by visit on a ReadDir failure.
+  // WalkProjectInputs honors fs.SkipDir returned by visit on a ReadDir failure
+  // and fs.SkipAll returned from the root callback.
   if err := WalkProjectInputs(unreadableDirReader{}, "/virtual-unreadable", func(_ string, _ fs.DirEntry, walkErr error) error {
     if walkErr != nil {
       return fs.SkipDir
@@ -111,6 +137,11 @@ func TestProjectInputTraceFollowsFileLinks(t *testing.T) {
     return nil
   }); err != nil {
     t.Errorf("WalkProjectInputs did not honor SkipDir on ReadDir error: %v", err)
+  }
+  if err := WalkProjectInputs(unreadableDirReader{}, "/virtual-unreadable", func(_ string, _ fs.DirEntry, _ error) error {
+    return fs.SkipAll
+  }); err != nil {
+    t.Errorf("WalkProjectInputs did not honor SkipAll: %v", err)
   }
 }
 
