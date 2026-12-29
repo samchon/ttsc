@@ -74,10 +74,13 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     props: {
       answer?: (output: string) => Answer;
       env?: NodeJS.ProcessEnv;
+      execPath?: string;
+      inProcessRegisterHooks?: boolean;
       /** The lines that the compiler lists for the project of a failure. */
       listed?: (directory: string) => string[];
       platform?: NodeJS.Platform;
       probe?: (candidate: string) => Answer;
+      probeCache?: Map<string, string | null>;
       /** The directories that anchor both tools, instead of the project. */
       sites?: { config: string; descriptor: string; project: string };
     } = {},
@@ -109,8 +112,10 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
             TTSC_TSGO_BINARY: "pinned-tsgo",
             ...props.env,
           },
-          execPath: "/host/runtime",
+          execPath: props.execPath ?? "/host/runtime",
+          inProcessRegisterHooks: props.inProcessRegisterHooks,
           platform: props.platform ?? "linux",
+          probeCache: props.probeCache,
           run: (command, args, options) => {
             const request = { command, args, options };
             if (args[0] === "-e") {
@@ -404,6 +409,34 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
         first,
       ),
     );
+  failures.row("the interpreter: in-process Node skips the probe", () => {
+    const direct = evaluate("lint.config.ts", {
+      execPath: node,
+      inProcessRegisterHooks: true,
+    });
+    assert.equal(direct.probes.length, 0);
+    assert.equal(direct.requests[0]?.command, node);
+    const pinned = evaluate("lint.config.ts", {
+      env: { TTSC_NODE_BINARY: "pinned-node" },
+      execPath: node,
+      inProcessRegisterHooks: true,
+    });
+    assert.deepEqual(
+      pinned.probes.map((probe) => probe.command),
+      ["pinned-node"],
+    );
+  });
+  failures.row(
+    "the interpreter: shared probe cache runs once across bases",
+    () => {
+      const cache = new Map<string, string | null>();
+      const first = evaluate("lint.config.ts", { probeCache: cache });
+      const second = evaluate("lint.config.mts", { probeCache: cache });
+      assert.equal(first.probes.length, 1);
+      assert.equal(second.probes.length, 0);
+      assert.equal(second.requests[0]?.command, node);
+    },
+  );
 
   // The answers. A failure names the files that a repair may touch: what the
   // evaluation read until then or, when no record says it, the sources of its

@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { type SpawnSyncOptions, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import nodeModule, { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -154,10 +154,11 @@ const FRAMEWORK_KEYS = new Set<string>(["enabled", "transform"]);
 export default function createTtscPlugin(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
 ): TtscPluginDescriptor {
+  const host = defaultLintConfigHost();
   return describeLintPlugin(context, {
     cached: !process.env.TTSC_LINT_DISABLE_CONFIG_CACHE,
     evaluate: (configPath, chain) =>
-      evaluateConfigWithTtsx(context, configPath, chain),
+      evaluateConfigWithTtsx(context, configPath, chain, host),
   });
 }
 
@@ -296,7 +297,17 @@ type LintConfigEvaluator = {
 type LintConfigHost = {
   env: NodeJS.ProcessEnv;
   execPath: string;
+  /**
+   * True when `execPath` is this Node process and already exposes
+   * `module.registerHooks`.
+   */
+  inProcessRegisterHooks?: boolean;
   platform: NodeJS.Platform;
+  /**
+   * Call-scoped probe memo shared across typed `extends` bases of one
+   * descriptor load.
+   */
+  probeCache?: Map<string, string | null>;
   run: (
     command: string,
     args: readonly string[],
@@ -309,6 +320,20 @@ type LintConfigHost = {
     stdout: string | Buffer | null;
   };
 };
+
+function defaultLintConfigHost(): LintConfigHost {
+  return {
+    env: process.env,
+    execPath: process.execPath,
+    inProcessRegisterHooks:
+      typeof (globalThis as { Bun?: unknown }).Bun !== "object" &&
+      typeof (nodeModule as { registerHooks?: unknown }).registerHooks ===
+        "function",
+    platform: process.platform,
+    probeCache: new Map<string, string | null>(),
+    run: (command, args, options) => spawnSync(command, args, options),
+  };
+}
 
 /**
  * Resolves the contributor lint plugins declared in the project's lint config
@@ -1019,10 +1044,7 @@ function readPluginEntries(
         `@ttsc/lint: lint config ${configPath} plugin ${JSON.stringify(entry.namespace)} "source" must be absolute; got ${JSON.stringify(entry.source)}`,
       );
     }
-    if (
-      !fs.existsSync(entry.source) ||
-      !fs.statSync(entry.source).isDirectory()
-    ) {
+    if (!findNearestNodeModules.leadsToDirectory(entry.source)) {
       // The config can be right and the directory still to come.
       throw withHostInputs(
         new Error(
@@ -1096,12 +1118,7 @@ export function evaluateConfigWithTtsx(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
   configPath: string,
   chain: readonly string[],
-  host: LintConfigHost = {
-    env: process.env,
-    execPath: process.execPath,
-    platform: process.platform,
-    run: (command, args, options) => spawnSync(command, args, options),
-  },
+  host: LintConfigHost = defaultLintConfigHost(),
 ): LintConfigEvaluatorResult {
   const tempDir = createConfigLoaderTempDirectory(
     configPath,
@@ -1111,7 +1128,8 @@ export function evaluateConfigWithTtsx(
     host.env,
   );
   try {
-    linkNearestNodeModules(tempDir, path.dirname(configPath));
+    const nearestNodeModules = findNearestNodeModules(path.dirname(configPath));
+    linkNearestNodeModules(tempDir, nearestNodeModules);
     const loaderPath = path.join(tempDir, "loader.mts");
     const outputPath = path.join(tempDir, "result.json");
     const tsconfigPath = path.join(tempDir, "tsconfig.json");
@@ -1215,7 +1233,7 @@ export function evaluateConfigWithTtsx(
       args.unshift("--binary", tsgoBinary);
     }
     const env = {
-      ...nodeConfigLoaderEnv(configPath, host.env),
+      ...nodeConfigLoaderEnv(nearestNodeModules, host.env),
     };
     const command = ttsxThroughNodeIfNeeded(ttsxBinary, env, tempDir, host);
     const result = runTraced(
@@ -1851,8 +1869,10 @@ function nearestPackageType(configPath: string): "commonjs" | "module" {
   }
 }
 
-function linkNearestNodeModules(tempDir: string, sourceDir: string): void {
-  const nodeModules = findNearestNodeModules(sourceDir);
+function linkNearestNodeModules(
+  tempDir: string,
+  nodeModules: string | undefined,
+): void {
   if (!nodeModules) return;
   const link = path.join(tempDir, "node_modules");
   try {
@@ -1870,7 +1890,7 @@ function linkNearestNodeModules(tempDir: string, sourceDir: string): void {
 }
 
 function nodeConfigLoaderEnv(
-  configPath: string,
+  nodeModules: string | undefined,
   inherited: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...inherited };
@@ -1879,7 +1899,6 @@ function nodeConfigLoaderEnv(
   // evaluator's disposable bootstrap and its ambient package-scope probes.
   env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE = "0";
   const parts: string[] = [];
-  const nodeModules = findNearestNodeModules(path.dirname(configPath));
   if (nodeModules) parts.push(nodeModules);
   if (env.NODE_PATH) parts.push(env.NODE_PATH);
   if (parts.length > 0) {
@@ -2091,6 +2110,20 @@ function ttsxThroughNodeIfNeeded(
   for (const candidate of [explicit, host.execPath, "node"]) {
     if (!candidate?.trim() || seen.has(candidate)) continue;
     seen.add(candidate);
+    if (
+      candidate === host.execPath &&
+      host.inProcessRegisterHooks === true &&
+      path.isAbsolute(candidate)
+    ) {
+      return { binary: candidate, prefix: [binary] };
+    }
+    if (host.probeCache?.has(candidate)) {
+      const cached = host.probeCache.get(candidate);
+      if (cached !== null && cached !== undefined) {
+        return { binary: cached, prefix: [binary] };
+      }
+      continue;
+    }
     const result = runTraced(
       host,
       "lint-config-node-runtime-probe",
@@ -2105,7 +2138,10 @@ function ttsxThroughNodeIfNeeded(
         windowsHide: true,
       },
     );
-    if (result.status !== 0) continue;
+    if (result.status !== 0) {
+      host.probeCache?.set(candidate, null);
+      continue;
+    }
     try {
       const actual = JSON.parse(String(result.stdout)) as {
         bun?: unknown;
@@ -2118,11 +2154,13 @@ function ttsxThroughNodeIfNeeded(
         typeof actual.executable === "string" &&
         path.isAbsolute(actual.executable)
       ) {
+        host.probeCache?.set(candidate, actual.executable);
         return { binary: actual.executable, prefix: [binary] };
       }
     } catch {
       // An incompatible candidate did not report the required Node capability.
     }
+    host.probeCache?.set(candidate, null);
   }
   throw new Error(
     "@ttsc/lint: isolated config evaluation requires Node.js with module.registerHooks; no compatible interpreter was found",
