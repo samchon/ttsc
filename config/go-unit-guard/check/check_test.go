@@ -1,8 +1,11 @@
 package main
 
 import (
-  "go/importer"
+  "fmt"
+  "go/ast"
+  "go/parser"
   "go/token"
+  "go/types"
   "os"
   "path/filepath"
   "slices"
@@ -10,16 +13,64 @@ import (
   "testing"
 )
 
+type syntheticImporter map[string]*types.Package
+
+func (s syntheticImporter) Import(path string) (*types.Package, error) {
+  if pkg, ok := s[path]; ok {
+    return pkg, nil
+  }
+  return nil, fmt.Errorf("unexpected import %q", path)
+}
+
+func makeSyntheticImporter(t *testing.T) types.Importer {
+  t.Helper()
+  files := token.NewFileSet()
+  stubs := map[string]string{
+    "sync": `package sync
+type Map struct{}
+func (*Map) Store(key, value any) {}
+func (*Map) Load(key any) (any, bool) { return nil, false }
+`,
+    "sync/atomic": `package atomic
+type Int64 struct{}
+func (*Int64) Store(int64) {}
+func (*Int64) Load() int64 { return 0 }
+`,
+    "slices": `package slices
+func Clone[S ~[]E, E any](s S) S { return s }
+`,
+    "syscall": `package syscall
+func Rmdir(string) error { return nil }
+`,
+    "testing": `package testing
+type T struct{}
+`,
+  }
+  pkgs := make(syntheticImporter, len(stubs))
+  for importPath, src := range stubs {
+    file, err := parser.ParseFile(files, importPath+".go", src, 0)
+    if err != nil {
+      t.Fatalf("parse stub %s: %v", importPath, err)
+    }
+    pkg, err := (&types.Config{}).Check(importPath, files, []*ast.File{file}, nil)
+    if err != nil {
+      t.Fatalf("type-check stub %s: %v", importPath, err)
+    }
+    pkgs[importPath] = pkg
+  }
+  return pkgs
+}
+
 // TestCheckRefusesPackageMutationsAndUnknownSystemCalls verifies that the
 // static unit-guard checker refuses every package-variable mutation form and
 // every unguarded system call while admitting local mutations and allowlisted
 // calls.
 //
-//  1. Build synthetic Go packages on disk containing direct, aliased, slice,
-//     builtin (`clear`, `copy`, `delete`, `append`), atomic, `sync.Map`, and
-//     `//go:linkname` mutations alongside clean local operations.
-//  2. Inspect each package in process through `inspect` with Go's default
-//     importer (no child `go` process).
+//  1. Build a synthetic Go package on disk containing direct, aliased, slice,
+//     builtin (`clear`, `copy`, `delete`), atomic, `sync.Map`, and unknown
+//     `syscall` calls alongside clean local operations.
+//  2. Inspect the package in process through `inspect` with an in-memory
+//     synthetic importer (no child `go` process and no `GOROOT` lookup).
 //  3. Require exact refusal substrings for every forbidden operation and zero
 //     refusals for allowed code.
 func TestCheckRefusesPackageMutationsAndUnknownSystemCalls(t *testing.T) {
@@ -82,7 +133,7 @@ func TestAllowed(t *testing.T) {
     Dir:        dir,
     GoFiles:    []string{"prod.go", "sample_test.go"},
   }
-  refusals, _, err := inspect(files, found, true, importer.Default())
+  refusals, _, err := inspect(files, found, true, makeSyntheticImporter(t))
   if err != nil {
     t.Fatalf("inspect failed: %v", err)
   }
