@@ -64,6 +64,7 @@ export function guardUnitTime(
 
   const held = new Map<NodeJS.Timeout, IPeriod>();
   const waiters: IWaiter[] = [];
+  let generation = 0;
   /** Refuse a deed later, with the stack of the code that asks for it now. */
   const teller = (deed: string): (() => never) => {
     const { stack } = new Error("It was asked for here");
@@ -210,7 +211,9 @@ export function guardUnitTime(
   return {
     expire: async (milliseconds) => {
       const tell = teller(`end a timer of ${milliseconds} ms that never began`);
+      const ownerGeneration = generation;
       let hung = false;
+      let forgotten = false;
       let waiter: IWaiter | undefined;
       let resolveWait: (() => void) | undefined;
       const wake = (): void => {
@@ -223,6 +226,10 @@ export function guardUnitTime(
         resolveWait = undefined;
         resolve?.();
       };
+      const cancel = (): void => {
+        forgotten = true;
+        wake();
+      };
       const limit = start(() => {
         hung = true;
         wake();
@@ -234,18 +241,18 @@ export function guardUnitTime(
       };
       try {
         await new Promise<void>((resolve) => setImmediate(resolve));
-        while (!hung) {
+        while (!hung && !forgotten && generation === ownerGeneration) {
           const found = find();
           if (found !== undefined) return end(found[0], found[1]);
           await new Promise<void>((resolve) => {
             resolveWait = resolve;
-            waiter = { milliseconds, wake };
+            waiter = { milliseconds, wake, cancel };
             waiters.push(waiter);
           });
-          if (hung) break;
+          if (hung || forgotten || generation !== ownerGeneration) break;
           await new Promise<void>((resolve) => setImmediate(resolve));
         }
-        tell();
+        if (hung && !forgotten && generation === ownerGeneration) tell();
       } finally {
         wake();
         stop(limit);
@@ -258,6 +265,8 @@ export function guardUnitTime(
         return [period.milliseconds];
       }),
     forget: () => {
+      ++generation;
+      for (const waiter of waiters.splice(0)) waiter.cancel();
       for (const timer of held.keys()) stop(timer);
       held.clear();
     },
@@ -293,6 +302,7 @@ interface IPeriod {
 interface IWaiter {
   milliseconds: number;
   wake: () => void;
+  cancel: () => void;
 }
 
 /** The functions through which a thread lets time pass; each is replaced. */

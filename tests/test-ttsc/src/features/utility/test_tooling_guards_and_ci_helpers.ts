@@ -8,11 +8,12 @@ import {
 } from "../../../../../config/findClockLoops";
 import { judgeRaceTests } from "../../../../../config/judgeRaceTests";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { guardUnitTime } from "../../../../utils/src/internal/guardUnitTime";
 import { scheduleWaitDelay } from "../../../../utils/src/internal/waitFor";
 
 /**
- * Verifies shared utility guards and CI helpers added/hardened for #4083 and
- * #4084:
+ * Verifies shared utility guards and CI helpers added/hardened for #4083,
+ * #4084, and #4100:
  *
  * 1. `CLOCK_LOOP_PREFILTER` and `findClockLoops` match destructured `const { now:
  *    tick } = performance` and `new Date` / `Date(...)`.
@@ -25,10 +26,13 @@ import { scheduleWaitDelay } from "../../../../utils/src/internal/waitFor";
  * 5. `isMainModule` detects the entry script cleanly when `import.meta.main` is
  *    `undefined` (Node 22.15.0 floor) or boolean (Node 22.18+ / 24.x), and
  *    importing all three CI scripts triggers zero CLI side effects.
+ * 6. `guardUnitTime.forget()` cancels and drains suspended `expire()` waiters and
+ *    their `limit` timers so a forgotten waiter cannot fire the next case's
+ *    matching timer or leave a dangling refusal timer.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises production findClockLoops, scheduleWaitDelay, judgeRaceTests, selectSecondGoToolchain, isMainModule, and CI script imports directly.
+ * @evidence contracts/testing.md#behavioral-verification Exercises production findClockLoops, scheduleWaitDelay, judgeRaceTests, selectSecondGoToolchain, isMainModule, guardUnitTime.forget, and CI script imports directly.
  * @evidence contracts/testing.md#independent-expectations Authored source snippets, timer traces, Go JSON event streams, Go version strings, and relative/absolute entry paths determine every expected outcome.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts destructured now vs unrelated code, unguarded vs guarded timers, planned vs unplanned skips, patch vs minor vs floor Go versions, and boolean vs undefined metaMain with relative, absolute, non-matching, empty, and missing argv[1].
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts destructured now vs unrelated code, unguarded vs guarded timers, planned vs unplanned skips, patch vs minor vs floor Go versions, boolean vs undefined metaMain, and forgotten vs active expire() waiters.
  * @evidence contracts/testing.md#execution-ownership Pure in-process unit with injected timer callbacks; starts no processes or real timers.
  */
 export async function test_tooling_guards_and_ci_helpers(): Promise<void> {
@@ -224,6 +228,100 @@ export async function test_tooling_guards_and_ci_helpers(): Promise<void> {
       assert.equal(typeof ciEnv.selectSecondGoToolchain, "function");
       assert.equal(typeof boundary.selectBoundaryAttempts, "function");
       assert.equal(typeof transfers.verifyTestTransfers, "function");
+    },
+  );
+
+  await ledger.rowAsync(
+    "guardUnitTime.forget drains suspended expire() waiters and clears their limit timers",
+    async () => {
+      const activeTimers = new Set<NodeJS.Timeout>();
+      let nextId = 1;
+      const fakeTimers = {
+        setTimeout: ((_fn: () => void) => {
+          const handle = {
+            id: nextId++,
+            hasRef: () => true,
+            unref() {
+              return this;
+            },
+          } as unknown as NodeJS.Timeout;
+          activeTimers.add(handle);
+          return handle;
+        }) as typeof setTimeout,
+        setInterval: ((_fn: () => void) => {
+          const handle = {
+            id: nextId++,
+            hasRef: () => true,
+            unref() {
+              return this;
+            },
+          } as unknown as NodeJS.Timeout;
+          activeTimers.add(handle);
+          return handle;
+        }) as typeof setInterval,
+        clearTimeout: ((handle: NodeJS.Timeout) => {
+          activeTimers.delete(handle);
+        }) as typeof clearTimeout,
+        clearInterval: ((handle: NodeJS.Timeout) => {
+          activeTimers.delete(handle);
+        }) as typeof clearInterval,
+      };
+      const refused: string[] = [];
+      const time = guardUnitTime(
+        {
+          timers: fakeTimers,
+          promises: {
+            setTimeout: (async (_ms?: number, value?: unknown) =>
+              value) as typeof import("node:timers/promises").setTimeout,
+            setInterval: (() => {
+              throw new Error("unused");
+            }) as unknown as typeof import("node:timers/promises").setInterval,
+            scheduler: {
+              wait: async () => undefined,
+            } as unknown as typeof import("node:timers/promises").scheduler,
+          },
+          atomics: { wait: (() => "ok") as typeof Atomics.wait },
+          signals: {
+            timeout: (() =>
+              new AbortController().signal) as typeof AbortSignal.timeout,
+          },
+          mainThread: true,
+        },
+        (deed) => {
+          refused.push(deed);
+          throw new Error(deed);
+        },
+      );
+
+      // Case A leaves an unsettled expire(500) waiter behind.
+      const pending = time.expire(500);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(activeTimers.size, 1, "limit timer is active before forget");
+
+      // Case boundary calls forget(); the waiter and its limit timer must clear.
+      time.forget();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      // Case B starts a 500 ms timer; Case A's forgotten waiter must NOT fire it.
+      let caseBFired = 0;
+      const caseBTimer = fakeTimers.setTimeout(() => {
+        ++caseBFired;
+      }, 500);
+      await pending;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      assert.equal(
+        caseBFired,
+        0,
+        "forgotten expire() waiter must not fire a later case's timer",
+      );
+      assert.deepEqual(refused, []);
+      fakeTimers.clearTimeout(caseBTimer);
+      assert.equal(
+        activeTimers.size,
+        0,
+        "forgotten expire() must leave zero dangling limit timers",
+      );
     },
   );
 
